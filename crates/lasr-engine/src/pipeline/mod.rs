@@ -1,0 +1,621 @@
+//! The model of a pipeline (EN-1 to EN-3): an ordered list of stages, the
+//! files they run over and the options of the run.
+//!
+//! A pipeline is made in one of two ways, which give equal pipelines (EN-3):
+//!
+//! - [`read`] reads the JSON document that lasR writes (EN-4 to EN-7);
+//! - the functions of [`stages`] make stages with the arguments of lasR's
+//!   `api.h`, and [`Pipeline::new`] puts them together.
+//!
+//! Every [`Stage`] and every [`Pipeline`] that exists has passed the checks
+//! that need no file: what is known only from the catalog (the chunks, the
+//! names of the outputs, the attributes) is checked by the planner (EN-10).
+//!
+//! The rules are those of `Engine::parse` (`src/LASRcore/parser.cpp`),
+//! `api::execute` (`src/LASRapi/execute.cpp`), the builders of
+//! `src/LASRapi/api.cpp` and the `set_parameters` of each stage, in lasR at
+//! `c16f7aa9` (GPL-3.0, THIRD_PARTY.md).
+
+mod catalogue;
+mod error;
+mod json;
+pub mod stages;
+mod texts;
+
+use std::collections::HashSet;
+use std::num::NonZeroUsize;
+use std::path::PathBuf;
+
+use lasr_core::{Attribute, BoundingBox};
+use lasr_io::Location;
+
+pub use catalogue::Unsupported;
+pub use error::{PipelineError, PipelineWarning, StageName};
+pub use json::{Document, read};
+pub use texts::{Filter, Metrics};
+
+// What the filters and the metrics of a pipeline are parsed into.
+pub use lasr_algo::{MetricSet, ReaderFilter, StageFilter};
+
+/// The files a pipeline runs over, and how they are cut into chunks: what
+/// the stage `build_catalog` of a document holds (EN-7).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogOptions {
+    /// The inputs (IO-43), at least one.
+    pub files: Vec<Location>,
+    /// The buffer the user asked for, 0 or more; that of the run is at least
+    /// what its stages need (EN-15).
+    pub buffer: f64,
+    /// The size of by-grid chunks (DM-18), 0 for none.
+    pub chunk: f64,
+    /// Whether each source serves as a buffer only (DM-17), one value for each
+    /// source of the catalog; `None` when nothing was said. The files of a
+    /// directory are sources, so only the planner can compare the numbers: a
+    /// list that is there and empty is one of the wrong length, as in lasR.
+    pub noprocess: Option<Vec<bool>>,
+    /// Whether each file is processed alone (EN-6).
+    pub independent_files: bool,
+}
+
+impl CatalogOptions {
+    /// These files, one chunk each, without a buffer.
+    pub fn new(files: Vec<Location>) -> Self {
+        Self {
+            files,
+            buffer: 0.0,
+            chunk: 0.0,
+            noprocess: None,
+            independent_files: false,
+        }
+    }
+
+    /// Checks each value alone.
+    fn check(&self) -> Result<(), String> {
+        if self.files.is_empty() {
+            return Err("it names no input file".into());
+        }
+        for (name, value) in [("buffer", self.buffer), ("chunk", self.chunk)] {
+            if !(value >= 0.0 && value.is_finite()) {
+                return Err(format!("`{name}` must be a number from 0"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A filter given to what uses none (D112).
+const UNUSED_FILTER: &str = "it takes no `filter`";
+
+const INDEPENDENT_FILES: &str = "`independent_files` requires a `buffer` and a `chunk` of 0";
+
+/// The options of a run: the `processing` of a document (EN-6).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// The number of threads asked for, `None` for all that can run at once:
+    /// [`Options::threads`] gives that of the run.
+    pub ncores: Option<NonZeroUsize>,
+    /// Whether progress is shown.
+    pub progress: bool,
+    /// Whether the run says more of what it does.
+    pub verbose: bool,
+    /// The file that holds the percentage done (EN-48).
+    pub progress_file: Option<PathBuf>,
+    /// The file of the log (EN-48).
+    pub log_file: Option<PathBuf>,
+    /// The file of the timings of the stages (EN-48).
+    pub profile_file: Option<PathBuf>,
+}
+
+impl Default for Options {
+    /// Those of a document whose `processing` is empty.
+    fn default() -> Self {
+        Self {
+            ncores: Some(NonZeroUsize::MIN),
+            progress: true,
+            verbose: false,
+            progress_file: None,
+            log_file: None,
+            profile_file: None,
+        }
+    }
+}
+
+impl Options {
+    /// The number of threads of a run where `available` can run at once
+    /// (EN-6).
+    pub fn threads(&self, available: NonZeroUsize) -> NonZeroUsize {
+        self.ncores.map_or(available, |asked| asked.min(available))
+    }
+}
+
+/// One stage of a pipeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stage {
+    uid: Option<Box<str>>,
+    filter: Filter,
+    output: Option<Box<str>>,
+    operation: Operation,
+}
+
+impl Stage {
+    /// A stage that does this operation. `filter` holds the texts of its
+    /// filter, none for no condition; `output` is the name of its output
+    /// (EN-34), empty for none.
+    ///
+    /// # Errors
+    ///
+    /// A parameter that has no meaning, a filter that cannot be read, a
+    /// `write_las` without output, or one that lasr-rs does not support.
+    pub fn new(
+        operation: Operation,
+        filter: Vec<String>,
+        output: &str,
+    ) -> Result<Self, PipelineError> {
+        let refused = |reason: String| PipelineError::Stage {
+            stage: StageName::new(None, operation.algoname()),
+            reason,
+        };
+        operation.check().map_err(refused)?;
+        let on_reader = matches!(operation, Operation::Reader(_));
+        // Before the texts are read: advice on how to write one would be wrong.
+        if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
+            // Ignored, the filter would not leave the points it was meant to.
+            let changes = match operation.needs_points() {
+                true if !matches!(operation, Operation::Nothing { .. }) => {
+                    ", and would change every point"
+                }
+                _ => "",
+            };
+            return Err(refused(format!("{UNUSED_FILTER}{changes}")));
+        }
+        let filter = Filter::new(filter, on_reader);
+        let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
+        if matches!(operation, Operation::WriteLas { .. }) {
+            if output.is_empty() {
+                return Err(refused("`output`, the file to write, is missing".into()));
+            }
+            if is_copc(output) {
+                return Err(PipelineError::Unsupported {
+                    stage: StageName::new(None, operation.algoname()),
+                    form: Some("to a `.copc.laz` file"),
+                    support: catalogue::COPC,
+                });
+            }
+        }
+        Ok(Self {
+            uid: None,
+            filter,
+            output: Some(output).filter(|o| !o.is_empty()).map(Box::from),
+            operation,
+        })
+    }
+
+    /// The same stage with this identifier, by which later stages connect to
+    /// it. Without one, the pipeline gives it one (EN-2). A stage that is used
+    /// twice in a pipeline has the same one twice (D111).
+    pub fn with_uid(mut self, uid: &str) -> Self {
+        self.uid = Some(uid.into());
+        self
+    }
+
+    /// The identifier: always there in a [`Pipeline`], where several stages
+    /// may have the same (D111).
+    pub fn uid(&self) -> Option<&str> {
+        self.uid.as_deref()
+    }
+
+    /// The filter.
+    pub fn filter(&self) -> &Filter {
+        &self.filter
+    }
+
+    /// The name of the output as it was given, wildcards and all (EN-34).
+    pub fn output(&self) -> Option<&str> {
+        self.output.as_deref()
+    }
+
+    /// What the stage does.
+    pub fn operation(&self) -> &Operation {
+        &self.operation
+    }
+}
+
+/// Whether an output is a COPC file: its name ends with `.copc.laz`, in any
+/// case, as LASlib tells it.
+fn is_copc(output: &str) -> bool {
+    const SUFFIX: &[u8] = b".copc.laz";
+    let name = output.as_bytes();
+    name.len() >= SUFFIX.len() && name[name.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+}
+
+/// What a stage does, with its parameters: the stages of phase 2 (section 8).
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Operation {
+    /// `reader`, also written `reader_las` (ST-1): the queries, circles first
+    /// (DM-19), none for the whole catalog.
+    Reader(Vec<Query>),
+    /// `info` (ST-2).
+    Info,
+    /// `summarise` (ST-3).
+    Summarise {
+        /// The width of the bins of the histogram of Z.
+        zwbin: f64,
+        /// The width of the bins of the histogram of the intensity.
+        iwbin: f64,
+        /// The metrics of each chunk.
+        metrics: Metrics,
+    },
+    /// `filter`, lasR's `delete_points()`: deletes the points that match its
+    /// filter, every point without one (EN-29).
+    DeletePoints,
+    /// `edit_attribute` (ST-4).
+    EditAttribute {
+        /// The attribute, by its exact name.
+        attribute: String,
+        /// The value it takes.
+        value: f64,
+    },
+    /// `add_attribute`, lasR's `add_extrabytes()` (ST-5).
+    AddAttribute(Box<Attribute>),
+    /// `remove_attribute` and `remove_attributes` (ST-6).
+    RemoveAttributes(Vec<String>),
+    /// `keep_attributes`, and `remove_attributes` with `keep` (ST-6).
+    KeepAttributes(Vec<String>),
+    /// `add_rgb` (ST-7).
+    AddRgb,
+    /// `remove_rgb`.
+    RemoveRgb,
+    /// `set_crs` (DM-37): a code, a WKT, or both.
+    SetCrs {
+        /// The EPSG code, which is not looked up here.
+        epsg: Option<u32>,
+        /// The WKT.
+        wkt: Option<String>,
+    },
+    /// `stop_if` (EN-47).
+    StopIf(StopCondition),
+    /// `nothing`, for tests.
+    Nothing {
+        /// Asks for the points.
+        read: bool,
+        /// Asks for them by batches.
+        stream: bool,
+        /// Goes through them, which needs them loaded.
+        r#loop: bool,
+    },
+    /// `rasterize` without `connect` (ST-8).
+    Rasterize {
+        /// The size of a cell.
+        res: f64,
+        /// The side of the square a point counts in; no larger than `res`, it
+        /// has no effect (FX-15).
+        window: f64,
+        /// The metrics, one band each, at least one.
+        method: Metrics,
+        /// The value of a cell whose points the filter all rejects (FX-14).
+        default_value: Option<f32>,
+    },
+    /// `write_las` to a LAS or LAZ file (ST-9).
+    WriteLas {
+        /// Whether the points of the buffer are written too.
+        keep_buffer: bool,
+        /// The minor version, 0 to 4 for LAS 1.0 to 1.4 (IO-25).
+        version: Option<u8>,
+        /// The point format, 0 to 10.
+        pdrf: Option<u8>,
+    },
+}
+
+/// The shape of one query of a reader (DM-22).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Query {
+    /// A disc.
+    Circle {
+        /// X of its centre.
+        x: f64,
+        /// Y of its centre.
+        y: f64,
+        /// Its radius, above 0.
+        radius: f64,
+    },
+    /// A rectangle.
+    Rectangle(BoundingBox),
+}
+
+/// When a chunk skips the stages from a `stop_if` on (EN-47).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StopCondition {
+    /// `outside_bbox`: its box does not meet this one.
+    OutsideBox(BoundingBox),
+    /// `chunk_id_below`: its index, from 0, is less than this number less 1.
+    ChunkIdBelow(i32),
+}
+
+impl Operation {
+    /// The `algoname` that lasR's builders write for it.
+    pub fn algoname(&self) -> &'static str {
+        match self {
+            Self::Reader(_) => "reader",
+            Self::Info => "info",
+            Self::Summarise { .. } => "summarise",
+            Self::DeletePoints => "filter",
+            Self::EditAttribute { .. } => "edit_attribute",
+            Self::AddAttribute(_) => "add_attribute",
+            Self::RemoveAttributes(_) | Self::KeepAttributes(_) => "remove_attributes",
+            Self::AddRgb => "add_rgb",
+            Self::RemoveRgb => "remove_rgb",
+            Self::SetCrs { .. } => "set_crs",
+            Self::StopIf(_) => "stop_if",
+            Self::Nothing { .. } => "nothing",
+            Self::Rasterize { .. } => "rasterize",
+            Self::WriteLas { .. } => "write_las",
+        }
+    }
+
+    /// Whether it needs the points of a chunk, and so a reader before it
+    /// (8.1).
+    pub fn needs_points(&self) -> bool {
+        match self {
+            Self::Reader(_) | Self::Info | Self::SetCrs { .. } | Self::StopIf(_) => false,
+            Self::Nothing {
+                read,
+                stream,
+                r#loop,
+            } => *read || *stream || *r#loop,
+            _ => true,
+        }
+    }
+
+    /// Whether the filter of the stage has a meaning (EN-29).
+    fn takes_filter(&self) -> bool {
+        matches!(
+            self,
+            Self::Reader(_)
+                | Self::Summarise { .. }
+                | Self::DeletePoints
+                | Self::EditAttribute { .. }
+                | Self::Rasterize { .. }
+                | Self::WriteLas { .. }
+        )
+    }
+
+    /// Whether the stage writes to its output.
+    fn takes_output(&self) -> bool {
+        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+    }
+
+    /// Checks the parameters alone.
+    fn check(&self) -> Result<(), String> {
+        let positive = |name: &str, value: f64| {
+            if value > 0.0 && value.is_finite() {
+                Ok(())
+            } else {
+                Err(format!("`{name}` must be a number above 0"))
+            }
+        };
+        match self {
+            Self::Reader(queries) => {
+                for (number, query) in (1..).zip(queries) {
+                    if let Query::Circle { x, y, radius } = query {
+                        if !(x.is_finite() && y.is_finite()) {
+                            return Err(format!("the centre of circle {number} is not a point"));
+                        }
+                        if !(*radius > 0.0 && radius.is_finite()) {
+                            return Err(format!("the radius of circle {number} is not above 0"));
+                        }
+                    }
+                }
+                Ok(())
+            }
+            Self::Summarise { zwbin, iwbin, .. } => {
+                positive("zwbin", *zwbin)?;
+                positive("iwbin", *iwbin)
+            }
+            Self::EditAttribute { attribute, value } => {
+                if attribute.is_empty() {
+                    Err("`attribute`, the name of the attribute to edit, is missing".into())
+                } else if is_coordinate(attribute) {
+                    Err("editing the coordinates of points is not allowed".into())
+                } else if !value.is_finite() {
+                    Err("`value` must be a number".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Self::AddAttribute(attribute) if attribute.name().is_empty() => {
+                Err("`name`, the name of the attribute to add, is empty".into())
+            }
+            Self::RemoveAttributes(names) if names.iter().any(|name| is_coordinate(name)) => {
+                Err("removing the coordinates of points is not allowed".into())
+            }
+            Self::SetCrs { epsg, wkt } => {
+                if epsg.is_none_or(|code| code == 0) && wkt.as_ref().is_none_or(String::is_empty) {
+                    Err(
+                        "it gives no CRS: neither an EPSG code above 0 in `epsg` nor a `wkt`"
+                            .into(),
+                    )
+                } else {
+                    Ok(())
+                }
+            }
+            Self::Rasterize {
+                res,
+                window,
+                method,
+                default_value,
+            } => {
+                positive("res", *res)?;
+                if !window.is_finite() {
+                    return Err("`window` must be a number".into());
+                }
+                if method.is_empty() {
+                    return Err("`method` names no metric".into());
+                }
+                if default_value.is_some_and(|value| !value.is_finite()) {
+                    return Err("`default_value` does not fit in a 32-bit number".into());
+                }
+                Ok(())
+            }
+            Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Whether this names a coordinate, which no stage edits or removes; the
+/// aliases of the other attributes are not read here (DM-5).
+fn is_coordinate(name: &str) -> bool {
+    matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
+}
+
+/// The version and the point format of a file to write, each alone and
+/// together, as the builder of lasR checks them (IO-25).
+fn check_format(version: Option<u8>, pdrf: Option<u8>) -> Result<(), String> {
+    if version.is_some_and(|version| version > 4) {
+        return Err("`version` must be a minor version of LAS from 0 to 4".into());
+    }
+    let Some(pdrf) = pdrf else {
+        return Ok(());
+    };
+    let oldest = match pdrf {
+        0 | 1 => 0,
+        2 | 3 => 2,
+        4 | 5 => 3,
+        6..=10 => 4,
+        _ => return Err("`pdrf` must be a point format from 0 to 10".into()),
+    };
+    match version {
+        Some(version) if version < oldest => Err(format!(
+            "`pdrf` {pdrf} needs a `version` of {oldest} or more, and `version` is {version}"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// A pipeline: the files, the options and the stages of a run.
+///
+/// Two pipelines are equal when these are, the identifiers of the stages
+/// included, wherever the first stage stood in a document.
+#[derive(Clone, Debug)]
+pub struct Pipeline {
+    catalog: CatalogOptions,
+    options: Options,
+    stages: Vec<Stage>,
+    /// The place of the first stage: 2 after a `build_catalog`.
+    first: usize,
+}
+
+impl PartialEq for Pipeline {
+    fn eq(&self, other: &Self) -> bool {
+        // Named one by one, so that a new field is not forgotten.
+        let Self {
+            catalog,
+            options,
+            stages,
+            first: _,
+        } = self;
+        *catalog == other.catalog && *options == other.options && *stages == other.stages
+    }
+}
+
+impl Pipeline {
+    /// Puts a pipeline together. A stage without identifier gets
+    /// `stage-<n>`, `n` its place (EN-2), so that the same stages always have
+    /// the same identifiers.
+    ///
+    /// # Errors
+    ///
+    /// No reader, or more than one; a stage that needs points before the
+    /// reader (EN-1); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
+    /// or queries (EN-6).
+    pub fn new(
+        catalog: CatalogOptions,
+        options: Options,
+        stages: Vec<Stage>,
+    ) -> Result<Self, PipelineError> {
+        Self::numbered(catalog, options, stages, 1)
+    }
+
+    /// As [`Pipeline::new`], the first stage having this number in messages.
+    fn numbered(
+        catalog: CatalogOptions,
+        options: Options,
+        mut stages: Vec<Stage>,
+        first: usize,
+    ) -> Result<Self, PipelineError> {
+        catalog.check().map_err(PipelineError::Options)?;
+        if catalog.independent_files && (catalog.buffer != 0.0 || catalog.chunk != 0.0) {
+            return Err(PipelineError::Options(INDEPENDENT_FILES.into()));
+        }
+        let mut has_reader = false;
+        for (number, stage) in (first..).zip(&stages) {
+            let refused = |reason: &str| {
+                Err(PipelineError::Stage {
+                    stage: StageName::new(Some(number), stage.operation.algoname()),
+                    reason: reason.into(),
+                })
+            };
+            if let Operation::Reader(queries) = &stage.operation {
+                if has_reader {
+                    return refused("the pipeline has a reader already, and can have only one");
+                }
+                if catalog.independent_files && !queries.is_empty() {
+                    return refused("`independent_files` cannot be combined with queries");
+                }
+                has_reader = true;
+            } else if stage.operation.needs_points() && !has_reader {
+                return refused("it needs points, and no reader comes before it");
+            }
+        }
+        if !has_reader {
+            return Err(PipelineError::Options("it has no reader".into()));
+        }
+        name_stages(&mut stages, first);
+        Ok(Self {
+            catalog,
+            options,
+            stages,
+            first,
+        })
+    }
+
+    /// Names a stage for a message, given its index in
+    /// [`Pipeline::stages`]: its place is that of the document it was read
+    /// from, where `build_catalog` counts (EN-8).
+    pub fn stage_name(&self, index: usize) -> Option<StageName> {
+        let stage = self.stages.get(index)?;
+        let place = Some(self.first + index);
+        Some(StageName::new(place, stage.operation.algoname()))
+    }
+
+    /// The files and how they are cut into chunks.
+    pub fn catalog(&self) -> &CatalogOptions {
+        &self.catalog
+    }
+
+    /// The options of the run.
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// The stages, in order.
+    pub fn stages(&self) -> &[Stage] {
+        &self.stages
+    }
+}
+
+/// Gives an identifier to the stages that have none, one that no stage was
+/// given (EN-2).
+fn name_stages(stages: &mut [Stage], first: usize) {
+    let given: HashSet<Box<str>> = stages.iter().filter_map(|s| s.uid.clone()).collect();
+    for (place, stage) in (first..).zip(stages) {
+        if stage.uid.is_none() {
+            let mut uid = format!("stage-{place}");
+            while given.contains(uid.as_str()) {
+                uid.push('_');
+            }
+            stage.uid = Some(uid.into());
+        }
+    }
+}

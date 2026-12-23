@@ -1,0 +1,1 @@
+{"processing":{"files":["a"]},"pipeline":[{"algoname":"reader","filter":["Z > 1",null]}]}

@@ -422,15 +422,18 @@ impl MetricSet {
     ///
     /// Those of [`Metric::parse`].
     pub fn parse<S: AsRef<str>>(names: &[S]) -> Result<Self, Error> {
-        let metrics: Vec<Metric> = names
-            .iter()
-            .map(|name| Metric::parse(name.as_ref()))
-            .collect::<Result<_, _>>()?;
+        // In one block, since a list that grows holds three times its size,
+        // but no more than the text can hold: no name is shorter than `sd`.
+        let text: usize = names.iter().map(|name| name.as_ref().len()).sum();
+        let mut metrics = Vec::with_capacity(names.len().min(text / 2));
+        for name in names {
+            metrics.push(Metric::parse(name.as_ref())?);
+        }
         let mut index = std::collections::HashMap::new();
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for (i, metric) in metrics.iter().enumerate().filter(|(_, m)| m.reads()) {
             let group = *index.entry(metric.operand.clone()).or_insert_with(|| {
-                groups.push(Vec::new());
+                groups.push(Vec::with_capacity(1));
                 groups.len() - 1
             });
             groups[group].push(i);
