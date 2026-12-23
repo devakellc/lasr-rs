@@ -623,20 +623,29 @@ fn find_probe(
     if tried == 0 && ledger.skipped().is_empty() {
         return Ok(None);
     }
-    let why = match first_failure {
-        Some(error) => format!("; the first that could not be opened: {error}"),
-        None => String::new(),
-    };
-    let which = match tried {
+    let gives = "gives the schema of its points";
+    let mut reason = match tried {
+        0 => "the pages of its hierarchy that were read list no tile with points".to_owned(),
         MAX_PROBES => format!(
             "none of the first {tried} tiles that its hierarchy lists with points, after which \
-             the search ends,"
+             the search ends, {gives}"
         ),
-        _ => format!("none of the {tried} tiles that its hierarchy lists with points"),
+        _ => format!("none of the {tried} tiles that its hierarchy lists with points {gives}"),
     };
+    if let Some(error) = first_failure {
+        reason += &format!("; the first that could not be opened: {error}");
+    }
+    let skipped = ledger.skipped();
+    if let Some(first) = skipped.first() {
+        reason += &format!(
+            "; pages of it that were left out: {}, the first because: {}",
+            skipped.len(),
+            first.reason
+        );
+    }
     Err(Error::InvalidEpt {
         location: policy.location.to_string(),
-        reason: format!("{which} gives the schema of its points{why}"),
+        reason,
     })
 }
 

@@ -197,6 +197,14 @@ fn an_empty_dataset_is_left_out() {
             let input = [Location::Local(path.clone())];
             let error = Catalog::build_with(&input, &sources(), options).unwrap_err();
             assert!(!matches!(error, Error::Catalog { .. }), "{error}");
+            let text = error.to_string();
+            assert!(text.contains("1-1-0-0.json"), "{text}");
+            if missing == MissingUnits::Skip {
+                let expected = "ept.json: the pages of its hierarchy that were read list no tile \
+                                with points; pages of it that were left out: 1, the first \
+                                because: cannot open ";
+                assert!(text.contains(expected), "{text}");
+            }
         }
     }
     // It counts points that its hierarchy does not list.
@@ -204,6 +212,34 @@ fn an_empty_dataset_is_left_out() {
     dir.write("ept-hierarchy/0-0-0-0.json", empty.to_string());
     let text = refused(&[&path]);
     assert!(text.contains("it counts 3002 points"), "{text}");
+}
+
+/// Pages that were left out are told beside the tiles that do not serve.
+#[test]
+fn pages_left_out_are_told_when_no_tile_serves() {
+    let (dir, path) = dataset(json!({}));
+    let page = json!({"0-0-0-0": 9, "1-1-0-0": -1, "1-1-1-0": -1});
+    dir.write("ept-hierarchy/0-0-0-0.json", page.to_string());
+    std::fs::remove_file(dir.0.join("ept-hierarchy/1-1-0-0.json")).unwrap();
+    std::fs::remove_file(dir.0.join("ept-data/0-0-0-0.laz")).unwrap();
+    let options = CatalogOptions {
+        missing: MissingUnits::Skip,
+        ..CatalogOptions::default()
+    };
+    let input = [Location::Local(path)];
+    let error = Catalog::build_with(&input, &sources(), options).unwrap_err();
+    let text = error.to_string();
+    let parts = [
+        "none of the 1 tiles that its hierarchy lists with points gives the schema",
+        "0-0-0-0.laz",
+        "; pages of it that were left out: 2, the first because: cannot open ",
+        "1-1-0-0.json",
+    ];
+    let found: Vec<_> = parts.iter().map(|part| text.find(part)).collect();
+    assert!(
+        found.iter().all(Option::is_some) && found.is_sorted(),
+        "{text}"
+    );
 }
 
 /// A directory gives its `.las` and `.laz` files (IO-43): an `ept.json` in it
