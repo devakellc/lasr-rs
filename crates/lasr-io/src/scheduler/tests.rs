@@ -12,6 +12,7 @@
 //! at the server for the test turn them off, so that only the test's clock
 //! counts.
 
+mod empty;
 mod panics;
 
 use std::sync::mpsc;

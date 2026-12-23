@@ -254,7 +254,6 @@ fn what_is_no_unit_at_all_ends_the_run() {
     for unit in UNITS {
         for (text, words) in [
             (SIGN_IN, &*html),
-            ("", "nothing, 0 bytes"),
             (" ", "something else, 1 byte long"),
             ("Session expired: S3CR3T", "something else, 23 bytes long"),
             ("[{\"error\":\"S3CR3T\"}]", "something else"),
@@ -337,20 +336,14 @@ fn an_empty_root_page_is_a_page() {
     }
 }
 
-/// So does an answer without `Content-Length` or chunks that ends before the
-/// first four bytes of a tile, or before the first of a page.
+/// So does an answer without `Content-Length` or chunks that ends within the
+/// first four bytes of a tile.
 #[test]
 fn an_answer_cut_before_it_begins_ends_the_run() {
-    for (unit, sent) in [
-        (Unit::Tile, 0),
-        (Unit::Tile, 3),
-        (Unit::Probe, 3),
-        (Unit::Page, 0),
-        (Unit::PageOfSearch, 0),
-    ] {
-        let spoil = |server: &TestServer| server.faults(unit.path(), [Fault::Unframed(Some(sent))]);
+    for unit in [Unit::Tile, Unit::Probe] {
+        let spoil = |server: &TestServer| server.faults(unit.path(), [Fault::Unframed(Some(3))]);
         let errors = ends_the_run(unit, "", sources, spoil, |_| {});
-        is_no_unit(&errors, unit, &format!("{sent} bytes"));
+        is_no_unit(&errors, unit, "3 bytes");
     }
 }
 
@@ -425,7 +418,8 @@ fn a_damaged_unit_is_left_out() {
 }
 
 /// D149: a failure that lasts after the retries, or that no retry mends, and
-/// that leaves open whether the unit is there.
+/// that leaves open whether the unit is there; an answer that stays empty among
+/// them (D176), however it is framed.
 #[test]
 fn a_failure_of_the_server_ends_the_run() {
     for unit in UNITS {
@@ -435,6 +429,9 @@ fn a_failure_of_the_server_ends_the_run() {
             (Fault::Status(500), Failure::TransientStatus, 2),
             (Fault::Drop, Failure::ConnectionLost, 2),
             (Fault::Truncate(3), Failure::ConnectionLost, 2),
+            (body(""), Failure::Empty, 2),
+            (Fault::ContentLength(0), Failure::Empty, 2),
+            (Fault::Unframed(Some(0)), Failure::Empty, 2),
             (Fault::Status(401), Failure::Final, 1),
             (Fault::Status(400), Failure::Final, 1),
             // To a read of the whole object, which asks for no range.
@@ -515,7 +512,10 @@ fn a_root_page_that_is_none_ends_the_run() {
         for missing in BOTH {
             let server = Unit::Page.serve();
             let sources = sources();
-            server.faults("/ept-hierarchy/0-0-0-0.json", [body(text)]);
+            // An empty answer is asked for again once (D176).
+            let times = if text.is_empty() { 2 } else { 1 };
+            let faults = vec![body(text); times];
+            server.faults("/ept-hierarchy/0-0-0-0.json", faults);
             let open = || EptDataset::open(&sources, &link(&server, SIGNED), missing);
             let error = open().unwrap_err();
             assert_eq!(error.concerns_run(), run, "{error}");
@@ -532,7 +532,7 @@ fn nothing_is_kept_of_pages_asked_for_together() {
     let name = |x: usize| format!("/ept-hierarchy/3-{x}-0-0.json");
     for (sent, words) in [
         (SIGN_IN, "HTML or XML"),
-        ("", "nothing, 0 bytes"),
+        ("", "stayed empty, 0 bytes"),
         (r#"{"error":"S3CR3T"}"#, "names none"),
     ] {
         for missing in BOTH {
@@ -547,7 +547,7 @@ fn nothing_is_kept_of_pages_asked_for_together() {
             let ept = EptDataset::open(&sources, &link(&server, SIGNED), missing).unwrap();
             for _ in 0..2 {
                 let error = ept.nodes(&sources, &EptQuery::default()).unwrap_err();
-                assert!(matches!(error, Error::NotTheFile { .. }), "{error:?}");
+                assert!(error.concerns_run(), "{error:?}");
                 assert!(error.to_string().contains(words), "{error}");
                 is_clean(&error);
             }

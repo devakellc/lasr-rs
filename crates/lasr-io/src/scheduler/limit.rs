@@ -747,6 +747,7 @@ mod tests {
                 Failure::ConnectionLost,
                 Failure::ConnectFailed,
                 Failure::TransientStatus,
+                Failure::Empty,
             ] {
                 let mut limit = limit_from(8, start);
                 end(&mut limit, start, 100, answers, None);

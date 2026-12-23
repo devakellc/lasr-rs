@@ -571,6 +571,7 @@ mod tests {
             (Failure::ConnectionLost, 4),
             (Failure::ConnectFailed, 4),
             (Failure::TransientStatus, 4),
+            (Failure::Empty, 4),
             (Failure::NotFound, 8),
             (Failure::Final, 8),
         ];

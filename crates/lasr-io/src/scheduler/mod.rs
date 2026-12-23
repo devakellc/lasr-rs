@@ -126,6 +126,9 @@ pub(crate) struct Object {
     host: Arc<str>,
     length: OnceLock<u64>,
     redirected: AtomicBool,
+    /// Whether the whole of it cannot be 0 bytes: a tile or a hierarchy page
+    /// of an EPT dataset. An answer without a byte is then retried (D176).
+    never_empty: bool,
 }
 
 impl Object {
@@ -140,6 +143,7 @@ impl Object {
             s3: None,
             length: OnceLock::new(),
             redirected: AtomicBool::new(false),
+            never_empty: false,
         }
     }
 
@@ -153,6 +157,24 @@ impl Object {
         object.name.of_s3 = true;
         object.s3 = Some(s3);
         object
+    }
+
+    /// Fails an answer without a byte to a read of the whole of an object that
+    /// is never empty, as IO-9 fails one with status 503 (D176). Its length is
+    /// not learned: the next answer would contradict it (IO-1).
+    fn check_empty(&self, answer: &Answer, asked: &Asked) -> Result<(), Error> {
+        let whole = matches!(asked, Asked::Whole { .. });
+        if !(self.never_empty && whole && answer.bytes.is_empty()) {
+            return Ok(());
+        }
+        Err(Error::Request {
+            url: Box::new(self.url.clone()),
+            range: None,
+            failure: Failure::Empty,
+            cause: "the answer stayed empty, 0 bytes: the server, or a gateway before it, may be \
+                    in trouble, or the file is empty there"
+                .to_owned(),
+        })
     }
 
     /// Learns the length an answer gives, or fails when the answer contradicts
@@ -1310,6 +1332,7 @@ impl Shared {
                 self.client.request(&url, &asked, &options, &observer)
             })?,
         };
+        data.object.check_empty(&answer, &data.asked)?;
         data.object.learn(&answer, &data.asked.range())?;
         Ok(answer)
     }
@@ -1572,6 +1595,15 @@ impl ScheduledObject {
             location,
             object: Arc::new(Object::of_s3(s3)),
         }
+    }
+
+    /// The same object, of which an empty answer to a read of the whole is
+    /// retried ([`Object::never_empty`]).
+    pub(crate) fn never_empty(mut self) -> Self {
+        if let Some(object) = Arc::get_mut(&mut self.object) {
+            object.never_empty = true;
+        }
+        self
     }
 
     /// One read, waited for.

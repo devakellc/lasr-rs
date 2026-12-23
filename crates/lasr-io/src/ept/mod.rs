@@ -767,7 +767,7 @@ fn find_probe(
             }
             Step::Page(key) => {
                 let read = sources
-                    .open(&policy.locate(EptUnit::Page, key)?)
+                    .open_unit(&policy.locate(EptUnit::Page, key)?)
                     .and_then(|source| source.read_all_metadata(MAX_PAGE))
                     .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
                     .and_then(|bytes| {
@@ -791,7 +791,7 @@ fn find_probe(
                 (tried, last) = (tried + 1, Some(node.key));
                 let location = policy.locate(EptUnit::Tile, node.key)?;
                 let opened = sources
-                    .open(&location)
+                    .open_unit(&location)
                     .and_then(|source| source.read_all(sources.settings().max_tile_bytes))
                     .map_err(advise)
                     .and_then(|bytes| {
@@ -939,6 +939,7 @@ mod tests {
                 failed(Failure::Access),
                 failed(Failure::Throttled),
                 failed(Failure::Timeout),
+                failed(Failure::Empty),
                 failed(Failure::Final),
                 local(std::io::ErrorKind::Other),
             ] {

@@ -370,6 +370,9 @@ pub enum Failure {
     /// Another transient status: 408, 500, 502 or 504, and any with which S3
     /// gives the code `RequestTimeout` or `OperationAborted`.
     TransientStatus,
+    /// An answer of status 200 with no byte, in place of an object that is
+    /// never empty: a tile or a hierarchy page of an EPT dataset (D176).
+    Empty,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
     /// The object is not given to whoever asks: 403 for a link without a query
@@ -397,7 +400,8 @@ pub enum Failure {
 impl Failure {
     /// Whether IO-9 retries a request that failed this way: connection
     /// errors, timeouts, the statuses 408, 429, 500, 502, 503 and 504, and the
-    /// codes `RequestTimeout` and `OperationAborted` of S3 with any status.
+    /// codes `RequestTimeout` and `OperationAborted` of S3 with any status, and
+    /// an empty answer in place of what is never empty (D176).
     pub fn is_transient(self) -> bool {
         matches!(
             self,
@@ -406,6 +410,7 @@ impl Failure {
                 | Self::ConnectionLost
                 | Self::ConnectFailed
                 | Self::TransientStatus
+                | Self::Empty
         )
     }
 
@@ -420,6 +425,7 @@ impl Failure {
             | Self::ConnectionLost
             | Self::ConnectFailed
             | Self::TransientStatus
+            | Self::Empty
             | Self::Access
             | Self::Final => false,
         }
@@ -906,6 +912,7 @@ mod tests {
             Failure::ConnectionLost,
             Failure::ConnectFailed,
             Failure::TransientStatus,
+            Failure::Empty,
         ];
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
@@ -1006,6 +1013,7 @@ mod tests {
             (Failure::ConnectionLost, true),
             (Failure::ConnectFailed, true),
             (Failure::TransientStatus, true),
+            (Failure::Empty, true),
             (Failure::Access, true),
             (Failure::Final, true),
         ] {

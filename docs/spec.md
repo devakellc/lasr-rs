@@ -211,6 +211,7 @@ a default that a later step must confirm with evidence; the step is named.
 | D165 | A remote EPT hierarchy page that is no index page at all | The run ends, also with `--allow-missing`, by the same rule as for tiles (D163): an answer that does not even start like an index page (JSON) ends the run, and a damaged index page is still left out (IO-17, IO-39). The owner was told that a sign-in page may come in place of an index page too, and that every tile listed below that page was then left out. Built in P1-8c. Answers OQ-118 with option (b) | User, 2026-12-23 |
 | D171 | A remote EPT hierarchy page that is a message in JSON | The run ends, also with `--allow-missing`, when the answer is complete JSON and none of its entries looks like an entry of an index page; index pages that are cut or partly damaged are still left out (IO-17, IO-39). The owner was told that `{"error": "session expired"}` begins like an index page, and by D165 was left out as a damaged one, with everything listed below it. Built in P1-8c. Answers OQ-135 with option (b) | User, 2026-12-23 |
 | D172 | A remote LAS or LAZ file that is none at all, in the middle of a run | The run ends, also with `--keep-going`, as for EPT tiles (D163) and as when the server refuses access (401): a sign-in page may arrive in place of a file, and every later file may fail the same way (IO-17, EN-44). For `lasr info` it is one unreadable file (D104). Built in P1-8c, before `--keep-going` exists. Answers OQ-136 with option (b) | User, 2026-12-23 |
+| D176 | An empty answer in place of an EPT tile or index page | It is retried first, like a server error (503), and ends the run only when it stays empty (IO-9, IO-17). The owner was told that a server may answer with success and send nothing, for example when a gateway is briefly in trouble, that this ended the run at the first empty answer, and that a file that really is empty costs a few extra requests. Built in P1-8c. Answers OQ-137 with option (b) | User, 2026-12-23 |
 
 ## 2. Terms
 
@@ -982,7 +983,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
     last raise is undone, once, and the limit is held for 5 s.
   - **Halved.** A failure that IO-9 retries, whatever its kind (429, 503, 408,
     500, 502 and 504, the codes of S3 that IO-9 names, a timeout, a lost
-    connection, one that cannot be opened), makes the limit
+    connection, one that cannot be opened, an empty answer in place of what is
+    never empty, which a gateway in trouble sends), makes the limit
     `max(1, floor(limit / 2))` when more than 1 in 20 of the requests that ended
     in the last three intervals failed so; at most once in an interval, since
     the answers of requests sent together tell one state of the server. Each
@@ -1063,7 +1065,10 @@ of tiles, 487 of the 1,592 tiles having more than one request
   and jitter when the failure is transient: connection errors, timeouts, HTTP
   408, 429, 500, 502, 503, 504, and from S3 the codes `RequestTimeout`, which
   comes with 400, and `OperationAborted`, which comes with 409, whatever their
-  status. Retry k, counted from 0, waits `0.2 s × 2^k × u`, with `u` drawn
+  status. So is an answer of status 200 with no byte to a read of a whole tile
+  or hierarchy page of an EPT dataset, neither of which is ever empty (D176);
+  any other object may be empty, and is taken as it comes.
+  Retry k, counted from 0, waits `0.2 s × 2^k × u`, with `u` drawn
   uniformly in [0.5, 1.5], and at most 20 s. Other failures are final. The
   transient connection errors are: a name that does not resolve, a connection
   refused or a host that cannot be reached, a connection reset or ended before
@@ -1135,7 +1140,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   is handed to a thread, a moment before the attempt, and taken off again when
   the run is cancelled before a thread takes it. A throttling answer is a 429
   or a 503, but not a 503 with which S3 gives `OperationAborted` or
-  `RequestTimeout`: it says nothing of the load. A read unit fetched again is
+  `RequestTimeout`: it says nothing of the load; nor is an empty answer (D176)
+  one. A read unit fetched again is
   counted when the cache of read units of IO-12, which alone knows that it
   dropped it, asks for it again and says so. Time waiting is the time requests
   spend in the scheduler without being in flight: queued for a place under the
@@ -1326,13 +1332,13 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | 416, unless it shows that the range starts at or after the end, which gives no bytes (IO-15): nothing is asked for past the length that is known, so that the object changed (IO-1) or the server is wrong and the data is there; when no length is known, nothing tells whether it is | the run |
   | An object longer than its reader takes (IO-15, D109) | the unit |
   | A tile, page or node that arrives and is damaged or cut in the store itself: it does not decode, or holds other points than its hierarchy counts | the unit; what a damaged COPC hierarchy means is D84 |
-  | A remote tile that does not begin as a LAS file (`LASF`), such as a sign-in page sent with 200, or nothing (D163) | the run |
-  | A remote EPT hierarchy page that does not begin as a JSON object, such as the same sign-in page, or nothing (D165) | the run |
+  | A remote tile that does not begin as a LAS file (`LASF`), such as a sign-in page sent with 200 (D163) | the run |
+  | A remote EPT hierarchy page that does not begin as a JSON object, such as the same sign-in page (D165) | the run |
   | A remote EPT hierarchy page that is a whole JSON object none of whose members is named like a node, such as `{"error": "session expired"}` (D171) | the run |
   | A remote LAS or LAZ file, COPC among them, that does not begin with `LASF` (D172); one that begins so and is damaged, and any local file that is no LAS file, are errors of that file | the run |
   | A local file that is not there, may not be opened, is no regular file, or has a name that the system does not take (D162) | the unit |
   | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, a loop of symbolic links, any error met once it is open (D162) | the run |
-  | After the retries of IO-9: a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504 | the run |
+  | After the retries of IO-9: a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504, an answer with 200 and no byte in place of a tile or page of an EPT dataset (D176) | the run |
   | TLS and certificates, a proxy that refuses, 407 | the run |
   | A body that is cut or does not match its length, as `Content-Length`, chunks, `Content-Range` or the length known show it, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
   | An object whose length changed while it was read (IO-1) | the run |
@@ -1346,13 +1352,10 @@ of tiles, 487 of the 1,592 tiles having more than one request
   else is made of it. A LAS or LAZ file, a tile among them, begins with the
   four bytes `LASF`. A page of an EPT hierarchy begins with `{`, after a
   byte-order mark and the white space of JSON, which its parser passes over
-  too. Anything else ends the run: an empty body, fewer than four bytes of a
-  tile, white space alone, an array, a string or a number for a page, data
-  compressed with gzip, which is not read. An empty body may also be a file
-  whose upload was broken off; the run then stops at it, with its cause, since
-  a gateway in trouble sends the same (OQ-137 asks whether it is retried
-  first). What begins as it should and is wrong further on is damaged and is
-  the unit's, but for a page that names no node (D171).
+  too. Anything else ends the run: fewer than four bytes of a tile, white space
+  alone, an array, a string or a number for a page, data compressed with gzip,
+  which is not read. What begins as it should and is wrong further on is damaged
+  and is the unit's, but for a page that names no node (D171).
 
   That is asked only of a page that cannot be read, so that no page of a sound
   dataset is refused by it. It must be whole, valid JSON to its end, and an
@@ -1365,6 +1368,19 @@ of tiles, 487 of the 1,592 tiles having more than one request
   sound dataset (IO-39), and there `{}` ends the run. A message in JSON that is
   cut is a damaged page, and so is a template such as `{{ login }}`, which
   begins with `{` and is no JSON.
+
+  An answer without a byte in place of a tile or a page may be that of a gateway
+  in trouble for a moment. It is a transient failure of the request
+  (`Failure::Empty`), retried like a 503 (IO-9, D176), and ends the run when it
+  stays empty: the message says so, with the attempts. It may also be a file
+  whose upload was broken off, which costs the same few requests. So for an
+  empty body framed by a `Content-Length` of 0, by chunks or by the end of the
+  connection alone, which may as well be a cut; a body that ends short of the
+  length announced is a lost connection, as ever. Nothing of an empty answer is
+  learned or kept, not even the length of 0, which the next answer would
+  contradict (IO-1). It is of tiles and pages alone: a remote LAS or LAZ file
+  that is empty ends the run at once (D172), and an empty `ept.json` or `.vpc`
+  file keeps the source from being opened, without a retry.
 
   The rules of the answer come first (IO-15): a body in an encoding that was
   not asked for or cut short is a failure of the request, and one longer than
@@ -4252,7 +4268,7 @@ they stay cheap:
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
-| OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset, or of the start of a remote LAS file. It ends the run (D163, D165, D172) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Recommendation: (b) | Open |
+| OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
 
 ## 15. References
 
@@ -4837,8 +4853,9 @@ tile or page of an EPT dataset, and `--allow-missing` left it out. The changes:
   ends the run, what comes first when the answer has other faults, and what a
   local file is that does not begin so. `Error::NotTheFile` is its error, and
   EN-44, IO-38 and IO-39 name the rule.
-- An empty answer, and one of fewer bytes than a tile begins with, end the run
-  too: no tile and no page is empty.
+- An answer of fewer bytes than a tile begins with ends the run too. One without
+  any, in place of a tile or a page, is first retried like a 503 (D176, OQ-137):
+  no tile and no page is empty. IO-9 and IO-6 name it.
 - A message in JSON in place of a page ends the run too, when it is whole and
   names no node (D171, OQ-135), an object without members but for the root page.
 - So does a remote LAS or LAZ file that is none at all (D172, OQ-136), which was
