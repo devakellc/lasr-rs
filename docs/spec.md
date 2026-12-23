@@ -157,7 +157,10 @@ a default that a later step must confirm with evidence; the step is named.
 | D130 | A panic in the I/O scheduler's own bookkeeping | It cancels the run, with the cause: every read that waits or comes later ends with an internal error that carries the panic's message, and nothing hangs (EN-43, 5.2). The owner was told that a request that panics is already handled; that if the bookkeeping itself panicked, the worker would die while still counted as idle, a read of metadata would hang for ever, and another read would be told wrongly that the run was cancelled; that no such panic is known today, but the rule for the limit of requests is about to be replaced (P1-5c) and that code runs there; and that the specification did not say what should happen. The other options were to catch the panic and go on with bookkeeping that may be half updated, and to leave it | User, 2026-12-22 |
 | D135 | The metadata kept for a run | At most 256 MiB, a setting (IO-11). Beyond it what was used longest ago is dropped, and fetched again if it is needed, so that a run never fails for it; a reader gives its raw bytes back once it has parsed them, as the catalog does (`forget_metadata`); an object of more than a quarter of the limit is used and not kept. Built with P2a-4, which owns what a run keeps in memory. The owner was told that nothing limits it today, that a server with many large index pages could fill the memory, and that the limit covers only what is kept: bytes arriving at the same moment can still reach about 2 GiB with a hostile server. The other options were no limit for now, and an error when the limit is passed. Answers OQ-93 with option (a) and two refinements of the reviewer | User, 2026-12-22 |
 | D136 | The coordinates that decide which chunk owns a point | Those the source gives, before they are converted to the scale of the chunk (DM-14, DM-16, DM-20 to DM-23), and the same for the cell of a raster (DM-29). Two chunks may have different first sources and so different scales; tested once converted, a point near their edge could have two owners or none | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
-| D138 | The buffer of a raster with a window | `h + res` (FX-15): `h`, half of what the window exceeds the cell by, counted from the cells a chunk writes and not from its core region. For a window not larger than a cell it is `res`, as before | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
+| D138 | The buffer of a raster with a window | `h + res` (FX-15): `h`, half of what the window exceeds the cell by, counted from the cells a chunk writes and not from its core region. For a window not larger than a cell it is `res`, as before. D142 adds `h` to it for merged rasters | User, 2026-12-22, when the owner asked for an outside critique of the specification to be checked and applied, with what was found |
+| D142 | The cells that only a window reaches | With a window larger than the cell, a chunk also writes the cells within `h` of its core box, with a buffer of `2h + res` (DM-30, FX-15), so that the raster does not depend on how the run is cut. The owner was told that such cells hold no point and only the window reaches them; that lasR leaves them empty in a chunked run, about 435 of 52,112 cells on the `bcts` tiles at 2 m with a window of 6 m; that in the author's model of 700 layouts the raster was then always that of a run in one piece, which the reviewer was checking, having preferred lasR's way before the model existed; that nothing changes when the window equals the cell; that it costs 3.6 % extra points in place of 2.4 %, and up to 15.0 % in place of 8.9 % for a window of 25 m on cells of 5 m; and that it is one more difference from lasR (V162). Queries keep to the cells of their own region. Answers OQ-95 with option (b) | User, 2026-12-22 |
+| D143 | The cells at the rim of a circle query | As lasR: the disc grown by the need is read, and a cell at the rim can miss points (FX-15, DM-32). The owner was told that whole cells would read 5 to 24 % more area. Answers OQ-94 with option (a) | User, 2026-12-22 |
+| D144 | Points outside the declared box of their file, in rasters of metrics that do not stream | They may be missing from the raster, and the report counts them (DM-24). The other options were an error, and reading every file once beforehand to correct its box. Answers OQ-98 with option (a) | User, 2026-12-22 |
 
 ## 2. Terms
 
@@ -489,13 +492,16 @@ Ownership decides which chunk a point is a core point of.
 - **DM-24.** A point of a source that lies outside the declared bounds of that
   source (a stale header, or EPT bounds tighter than the data) is kept and
   owned as DM-20 and DM-21 say. The run report counts such points per source.
-  Two things can still go wrong with one. By grid, it can lie in a square
-  that no declared box touches, inside the catalog box: that square is left
-  out (DM-18), and the point has no owner. The report counts it as such, once
-  for each chunk that decodes it, since nothing else knows of it. And in a
-  merged raster of metrics that do not stream, its cell can be one that no
-  chunk writes (DM-30, OQ-96); beyond the grid of the raster (DM-27) it has
-  none, whatever the metric.
+  Chunks are planned from declared boxes, so two things can still go wrong with
+  one (`summarise_strays_chunks`). By grid, it can have no owner: when it lies
+  in a square that no declared box touches, which is left out (DM-18), or in
+  one that is a chunk but does not read its file, whose declared box does not
+  touch the chunk's region. DM-23 asks for the units of such a file, and only
+  its data would say so. And in a merged raster of metrics that do not stream,
+  its cell can be one that no chunk writes (DM-30, D144). The report counts the
+  points outside their box, and those of them without an owner, each point
+  once: the points of a read unit are counted when the run first decodes it. A
+  unit that no chunk reads is not counted.
 - **DM-25.** With a buffer of 0, a by-file chunk reads no other source. lasR
   reads every source whose box meets the box of the chunk, even with a buffer
   of 0, and counts their points inside that box (V13,
@@ -557,7 +563,8 @@ ymax' = round((ymax − r/2) / r) × r + r
   cells of the aligned core region are written. In a merged raster a chunk
   writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
-    falls in, wherever it is (EN-27);
+    falls in (EN-27), but for the cells that the mask of a circle blanks
+    (DM-31);
   - for the others, the cells of the aligned core region and those that DM-29
     gives to the points of the closed box of the core region. The second adds
     cells where an edge lies on a cell line: at positive coordinates the row
@@ -565,7 +572,23 @@ ymax' = round((ymax − r/2) / r) × r + r
     since DM-28 rounds halves away from zero and DM-29 puts a point on a line
     south or east of it. lasR loses such a point where no neighbour writes
     the cell (V21, `rasterize_l_shape`, `rasterize_l_shape_negative`). For a
-    circle, it is the aligned region alone, masked (DM-31).
+    circle, it is the aligned region alone, masked;
+  - with a window larger than `res`, also the cells that the window of a point
+    anywhere in the closed box `[xmin, xmax] × [ymin, ymax]` of the core region
+    can reach (D142). By FX-15 they are the columns from
+    `floor((xmin − h − xmin') / r)` to `floor((xmax + h − xmin') / r)` and the
+    rows from `floor((ymax' − ymax − h) / r)` to
+    `floor((ymax' − ymin + h) / r)`, clipped to the grid. Without them, the
+    cells between and around the boxes of the files that hold no point, and
+    that only a window reaches, would depend on how the run is cut (V162).
+
+  The last does not apply to queries: a rectangle or a circle writes the cells
+  of its own region, and the chunks that an automatic split makes of a
+  rectangle (EN-12) write only the cells that the whole rectangle would, so
+  that the raster does not tell whether the engine split it
+  (`rasterize_l_shape_window_queries`). Nor does it apply with
+  `independent_files`, where a chunk reads no neighbour and would put a partial
+  value over the one of the file that holds the points.
 - **DM-31.** For a circular query whose chunk buffer is at least one cell, the
   written cells are masked as lasR masks a whole circle (`Raster::write`):
   with `nc` and `nr` the columns and rows of the window the whole circle would
@@ -579,7 +602,9 @@ ymax' = round((ymax − r/2) / r) × r + r
   of V16, and 84 cells differed); a circle whose core region is its clipped
   box (DM-19) is a rectangle and is not masked (`rasterize_circle_covering`,
   where the mask of the whole circle would blank one corner cell; D23).
-  With a buffer of 0 nothing is masked.
+  With a buffer of 0 nothing is masked. The mask holds for every metric, also
+  one that streams, as in lasR: a circle of 15 m on `Megaplot.las` with a
+  buffer of 10 m gives 657 cells for `count` and for `z_mean`.
 - **DM-32.** Cells of a merged raster that several chunks write (DM-30):
   - for the metrics that stream (FX-13), each chunk contributes its core
     points only and the cell takes the maximum of the maxima, the minimum of
@@ -599,28 +624,36 @@ ymax' = round((ymax − r/2) / r) × r + r
     half a step (DM-14), other attributes stored in another type, or dropped
     (DM-9), and the points that a condition near such a step passes or not
     (DM-16). It holds for every metric, `z_min` and `z_max` among them;
-  - with a window larger than `res`, the cells that only the window of a point
-    reaches, around the boxes of the files and in the gaps between them: no
-    chunk writes them and they hold no-data, as in lasR, where one chunk gives
-    a value (`rasterize_l_shape_window`, `rasterize_l_shape_window_whole`;
-    OQ-95).
+  - what works by chunk: `head n` keeps points of each (FX-16), a chunk of a
+    `noprocess` source writes nothing (DM-17), and with `independent_files`
+    cells near an edge miss the points of the neighbour (EN-15).
 
-  Points outside the declared box are the matter of DM-24 and OQ-96. Chunks of
-  queries are not parts of one: where rectangles touch or overlap, a point that
-  two of them own counts twice in a `count` that streams, and once in the
-  value of a metric that does not, which is one chunk's; circles that overlap
-  can disagree at their rims (OQ-94).
+  Points outside the declared box are the matter of DM-24. Chunks of queries
+  are not parts of one: where rectangles touch or overlap, a point that two of
+  them own counts twice in a `count` that streams, and once in the value of a
+  metric that does not, which is one chunk's; circles that overlap can disagree
+  at their rims (D143).
 - **DM-33.** A raster written as one file per chunk is the window of DM-30,
   computed from all the points the chunk read, core and buffer (DM-23), with
-  the cells of DM-29 on that window. With the buffer of FX-15, the cells that
-  the files of two chunks share have the same points. With a buffer of 0, a
-  by-grid chunk
+  the cells of DM-29 on that window. With a buffer of 0, a by-grid chunk
   still keeps the points on its edges that a neighbour owns, so a point on a
   shared chunk edge counts in the files of both chunks, as in lasR
   (`rasterize_tags`); a by-file chunk reads no other source (DM-25), so its
   file holds its own points only (lasR also counts the points of files that
   overlap, V13). The mosaic of the files then differs from the merged raster
   on the rows and columns of chunk edges (proposed, OQ-22).
+
+  Two more things are as in lasR. With a buffer, a point on a south edge that
+  lies on a cell line, or at negative coordinates on such an east edge, falls in
+  a cell of the buffer, which is not written, and can be in no file: the first
+  cell of the last row of `nw.las` of the L-shape counts 5 points with a `count`
+  alone, whose buffer is 0, and 4 when `z_mean` is asked for beside it (run in
+  the reference image). And with a window, the cells that two files share can
+  differ at resolutions that are not exact in `f64`, such as 0.1 to 0.3: each
+  file has its own origin, FX-15 has no `snap`, and a side of a window on a cell
+  line is computed to lie on one side of it in one file and on the other in the
+  next. In the model of the review 57 of 399 runs had such a cell, and none
+  when the resolution was a power of 2.
 
 ### 4.6 Vectors
 
@@ -2277,7 +2310,10 @@ Before reading any point the planner decides what to read and how.
   stage states its need from its parameters. A stage that makes or changes the
   cells of a raster counts from the cells a chunk writes, which reach up to one
   cell beyond its core region (FX-15), and adds the need of the raster it
-  reads, when it reads one, to its own. The region that DM-23 tests is grown by
+  reads, when it reads one, to its own. The buffer is one number for the run:
+  every stage that sees buffer points, and `write_las` with `keep_buffer`, gets
+  more of them than in lasR when the need of another stage is larger here
+  (D138, D142). The region that DM-23 tests is grown by
   the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶ of the
   cell that asks for it when that is more: a point exactly at the end of the
   need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a cell.
@@ -2679,29 +2715,37 @@ added (FX-16).
   filter. A cell without any point holds no-data.
 - **FX-15.** A `window` larger than `res` makes each point count in every
   cell that the square of half side `h = (window − res) / 2` around it
-  meets, with lasR's rule (`Grid::get_cells`): the columns from
-  `trunc((x − h − xmin') / r)` to `trunc((x + h − xmin') / r)` and the rows
-  from `trunc((ymax' − y − h) / r)` to `trunc((ymax' − y + h) / r)`,
-  truncated towards zero and clipped to the grid, so that a side of the
-  square on a cell line takes the cell beyond it.
+  meets: the columns from `floor((x − h − xmin') / r)` to
+  `floor((x + h − xmin') / r)` and the rows from `floor((ymax' − y − h) / r)`
+  to `floor((ymax' − y + h) / r)`, clipped to the grid, so that a side of the
+  square on a cell line takes the cell beyond it, and a point outside the grid
+  counts only in the cells that its square meets. These are lasR's cells
+  (`Grid::get_cells`): it truncates towards zero, but on a grid that includes
+  the cells of the buffer. On the grid of the raster, truncation would put a
+  buffer point that lies within `h + res` west or north of it in the first
+  column or row (`rasterize_l_shape_window_queries`).
 
-  The buffer need of a `rasterize` that cannot stream is `h + res`, with `h` 0
-  when the window is not larger than `res` (D138). A chunk writes the cells of
-  its aligned core region (DM-30), and their value needs the points up to `h`
-  beyond them. They reach beyond the core region by less than `res` where its
-  edge is within a cell. Where its edge is on a cell line they reach beyond it
-  by nothing or by a whole cell: DM-28 rounds halves away from zero, so for
-  positive coordinates the window of a chunk that ends at 1020 has, at 4 m, the
-  column from 1020 to 1024. The need is one number for the run and holds on the
-  four sides, whatever the edges, and for the cells that DM-30 adds. A point
-  exactly `h + res` away can count: with cells of 0.1 and 0.2, up to 480 of
-  12,800 such points were computed to lie beyond the sum (1015.0 against
-  1014.6999999999999 + 0.30000000000000004), and none with the tolerance of
-  EN-15. It is the same for by-file, by-grid and
-  split chunks and for rectangles. At the edge of the catalog nothing lies
-  beyond, and nothing is lost. For a circle it grows the radius, and the cells
-  at its rim can miss points (OQ-94). It is `res`, as in lasR, when the window
-  is not larger than `res`. lasR reads the larger of `res` and `h`: with cells
+  The buffer need of a `rasterize` that cannot stream reaches every point of
+  every cell that a chunk writes (DM-30). It is one number for the run, and
+  holds on the four sides, whatever the edges:
+  - `res` when the window is not larger than `res`, as in lasR;
+  - `h + res` for queries and for rasters written per chunk (D138). The cells of
+    the aligned core region need the points up to `h` beyond them. They reach
+    beyond the core region by less than `res` where its edge is within a cell.
+    Where its edge is on a cell line they reach beyond it by nothing or by a
+    whole cell: DM-28 rounds halves away from zero, so for positive coordinates
+    the window of a chunk that ends at 1020 has, at 4 m, the column from 1020
+    to 1024;
+  - `2h + res` for merged rasters of chunks made by file, by grid or by a split
+    of a file (D142): the cells that DM-30 adds reach `h + res` beyond the core
+    region at most, and their points `h` beyond that.
+
+  A point exactly at the end of the need can count: with cells of 0.1 and 0.2,
+  up to 480 of 12,800 points at `h + res` were computed to lie beyond the sum
+  (1015.0 against 1014.6999999999999 + 0.30000000000000004), and none with the
+  tolerance of EN-15. At the edge of the catalog nothing lies beyond, and
+  nothing is lost. For a circle the need grows the radius, and the cells at its
+  rim can miss points (D143). lasR reads the larger of `res` and `h`: with cells
   of 1 m, a window of 3 m and an edge at 1.25, the western chunk reads to 2.25
   and misses a point at 2.5 of the cell from 1 to 2, which it writes (V161).
 
@@ -3215,7 +3259,9 @@ v0.23 did not change how lasR reads EPT tiles.
     exactly one owner in by-grid chunks, in the cells of an automatic split and
     in rectangles that touch, but that a point on the edge two rectangles share
     is of both (DM-22). `fine_y.las` and `coarse_y.las` are the same along Y.
-    The points of DM-24 in a square that was left out have none;
+    The points of DM-24 outside their file's box can have none, by grid: in a
+    square that was left out, and in one whose chunk does not read their file
+    (`edges/strays`);
   - equivalence: one dataset stored as LAS, LAZ, COPC and EPT with the same
     scale and a point format of 6 or more gives the same multiset of points;
   - chunking: a raster computed in several chunks equals the raster computed
@@ -3224,7 +3270,7 @@ v0.23 did not change how lasR reads EPT tiles.
     (`rasterize_window_chunks`, D138), and with sources of other scales
     (`rasterize_scales_chunks`), where Z may differ by its rounding; by file,
     by grid and after an automatic split, not for queries, and but for the
-    cells that DM-32 names. The tiles include an empty corner
+    exceptions that DM-32 names. The tiles include an empty corner
     (`rasterize_l_shape`), gaps, and negative coordinates;
   - determinism: 1, 2 and 8 threads give the same output bytes;
   - round trip: read then write then read gives the same points, and the
@@ -3362,7 +3408,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V157 | An infinite value of an extra-bytes attribute stored as `f32` is read as ±3.4028235e38, the largest `f32` (`AttributeAccessor::write` clamps); one stored as `f64` is kept. With `t9_raw` of `extrabytes/all_types.las` made infinite in two points, `== Inf` keeps none, and the maximum is 3.4028235e38 (run in the reference image) | Read as it is (DM-1): `== Inf` keeps two points, and a sum or a mean over both infinities is not a number | Values are kept |
 | V158 | A point whose value is not a number is kept by every condition but `==` and `%in%`, since a condition says which points are dropped (run in the reference image on `extrabytes/all_types.las` with 10 values of `t9_raw` replaced) | Dropped by every condition (FX-1, D121) | A point without a height is not above 2 |
 | V160 | The coordinates of the first file of a chunk's list give the scale of the chunk, and the others are rounded into it before the test of the chunk's box; so a point near an edge between chunks can be in two or in none. Of the 39 points of `edges/scales/fine.las` read with `coarse.las` in chunks of 10 m, two are counted twice and one never, beside one on the edge that is counted twice for V1 (`summarise_scales_chunks`, and `summarise_scales_y_chunks` along Y); in a raster the point can also change cell (`rasterize_scales_chunks`) | The owner and the cell are decided on the coordinates of the source (DM-23, DM-29, D136) | Each point is processed once |
-| V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two (FX-15, D138) | A chunk has all points of the cells it writes |
+| V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
+| V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -3403,7 +3450,7 @@ they stay cheap:
 | OQ-19 | What a CRS known only by a code (`set_crs` with a code, EPT `srs`, GeoTIFF keys) becomes in written files. lasR writes GDAL's WKT and no GeoTIFF key, and keeps the source's keys (V37); without a CRS database this engine cannot make that WKT (D4). Options for LAS files: (a) GeoTIFF keys holding the code for formats 0 to 5, and the error of DM-38 for formats 6 and more; (b) no CRS record and a warning. Sub-question, for (a) and for the rasters of IO-56: which GeoTIFF keys a code becomes, when nothing tells whether the CRS is projected or geographic (4326 and 6318 are geographic, 3857 and 4087 projected, and a compound code such as 7415 has no separate part codes): (i) key 3072, with a warning that a projected CRS is assumed, and key 2048 for a short list of geographic codes; (ii) no keys and a warning; (iii) bring OQ-3 forward to phase 2a: an embedded table of EPSG codes to WKT (`crs-definitions`, CC0, about 6,000 horizontal definitions, no vertical ones), whose WKT gives the kind of each code and which also lifts DM-38 for its codes. Answered on 2026-12-12 (D19): (iii), built in phase 1 (P1-1), whose packages need it: a code of the table gives its WKT and its kind (DM-40); in formats 6 to 10 it is written as a WKT record, in formats 0 to 5 as GeoTIFF keys of its kind (IO-26); a code outside the table is an error at plan time for `set_crs` (DM-37). Its cost: a dependency outside the earlier list of QR-12 and about 4.5 MB of binary | Answered |
 | OQ-20 | The probe tile of an EPT source. lasR takes the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), visiting pages breadth first; IO-38 takes the lowest key by depth, then x, y, z. They differ when tiles disagree in schema, scale or CRS, which EPT forbids, and in what the probe tile supplies to outputs: the records lasR copies into written files (a `liblas` copy of the WKT record, OQ-17) and header fields such as the creation date. Options: (a) as lasR; (b) IO-38, with a deviation row. Recommendation: (b): the shallowest tile is the smallest. No corpus case shows it: the fixtures' tiles agree. Answered on 2026-12-21 (D21): (b), with V60 | Answered |
 | OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `v0.23`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
-| OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. Recommendation: (a) | Phase 2b (P2b-1) |
+| OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. (c) As (a), but a file also has the cells of the closed box of its core region (DM-30), so that with a buffer no point on an edge is lost, where (a) puts such a point in a cell of the buffer (DM-33): a file grows by a row or a column where its south edge, or at negative coordinates its east edge, lies on a cell line (a row in three of the four `bcts` files at 1, 2 and 5 m), overlaps its neighbour there, and has another size than lasR's. At a buffer of 0 (a) loses nothing. Recommendation: (a) | Phase 2b (P2b-1) |
 | OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side. P2a-2 built (b): V150, `summarise_extrabytes_metrics` and `summarise_metrics_name_tail`. Going back to (a) is a change of one function, `Metric::parse`. What (b) costs: a name such as `z_p99_max`, which lasR reads as `z_p99`, becomes the maximum of an attribute `z_p99`, which is 0 with the warning of DM-6 when there is none. Answered on 2026-12-22 (D123): (b) | Answered |
 | OQ-24 | How server certificates are checked against the bundled roots plus `SSL_CERT_FILE` or `AWS_CA_BUNDLE` (IO-16). `ureq` takes extra roots only as a list that replaces the bundled ones, and the roots its `rustls` feature bundles (`webpki-roots`) are trust anchors that cannot be turned back into certificates. Options: (a) the `webpki-root-certs` crate, the same roots as certificates, passed together with the user's bundle: one more crate, CDLA-Permissive-2.0 like `webpki-roots`, no native code; (b) an own rustls configuration through `ureq`'s `unversioned` connector API: no new crate, but an API outside `ureq`'s semver promise, and the TLS transport must be rewritten; (c) change IO-16 to the trust store of the system (`ureq`'s `platform-verifier` feature): it binds system libraries on macOS and Windows (QR-11, D5), fails on Linux without a certificate store, and reads `AWS_CA_BUNDLE` nowhere. Answered on 2026-12-12 (D20): (a) | Answered |
 | OQ-25 | The region of a circle query that crosses the catalog box. Since v0.23 (lasR issue 147) lasR keeps the centre and radius of such a circle: it reads the points of the disc, as DM-22 already asked, gives `summarise` the area of the whole disc although part of it lies outside the catalog box (`reader_circles`, `write_las_circle_edge`), and makes the merged raster cover the box of the whole circle, masked with it (`rasterize_circle_edge`). A circle whose disc holds the four corners of its box clipped to the catalog box becomes that box, a rectangle: the area of the box, no mask (`reader_circles_covering`, `rasterize_circle_covering`). Rectangles are still clipped to the catalog box. Options: (a) as lasR v0.23, which DM-19, DM-27, DM-31 and ST-3 now propose; V16 is no longer a deviation; the area of a circle centred on `Megaplot.las` jumps from the 53,133 m² of the box at a radius of 163.5 m to the 80,425 m² of the disc at 160 m; (b) draft 4: the core region is the disc intersected with the catalog box, for the area, the window and the grid, so that the density of a circle at the edge is that of the area that holds data and circles are clipped as rectangles are; V16 then stays a deviation for the area and the grid, and the five circle cases are tagged with it. Recommendation: (a): the points are the same, the area of the disc is lasR's deliberate choice (its test of issue 147 checks it), and the golden files then compare without exception. Answered on 2026-12-21 (D23): (a) | Answered |
@@ -3456,9 +3503,9 @@ they stay cheap:
 | OQ-89 | The most bytes of each kind of file that is read whole (IO-15). Without one, an `ept.json` that a server sent without end took 1.5 GB in 0.4 s and went on, and a remote `.vpc` the same until the process was killed (run in two reviews). Proposed: 16 MiB for `ept.json`: the ones seen hold 1 to 3 KB, and this leaves room for a schema of thousands of attributes and any WKT that is parsed (D75). 128 MiB for a hierarchy page: some 6 million nodes, where the largest page seen holds 488, enough for a writer that makes one page of a dataset of 3 · 10¹¹ points at 50,000 a node. 512 MiB for a tile: the largest of 77 seen holds 0.4 MB. 1 GiB for a remote `.vpc`: a feature like those of lasR's `bcts.vpc` takes 2.8 KB, so 200,000 make a file of 567 MB, and 1 GiB holds 370,000. A local `.vpc` file has 4 GiB, built: its length is known, and no server can make it grow. What a longer file means: an `ept.json` or a `.vpc` stops the run; a page or a tile is a unit that cannot be read (IO-17). What the user is told: the file, its length when it is known, and the most; for a `.vpc`, where real catalogs can come near the number, also to download the file, which is then read as a local one, or to raise the setting. Options: (a) these numbers, that of a remote `.vpc` being a setting (`HttpSettings`) and the others fixed, since a file so much longer than any seen is damaged or hostile; (b) every number a setting; (c) one number for all, a setting. Recommendation: (a) The review proposed less, for what it measured: up to 64 objects arrive at once, so the maximum of a tile counts 64 times (IO-14), that of a page as often as a server lists one (OQ-93), and parsing a `.vpc` of the smallest features takes 4.7 times its length. Answered on 2026-12-22 (D109): the numbers of the review | Answered |
 | OQ-90 | `lasr info a.las b.las mistyped.las`: a file given one by one that is missing or cannot be read. D104 was decided for a file of a directory or of a VPC. Options: (a) the same for a file that the command line names: the others are printed, this one is listed as unreadable, exit status 1; a long list of files made by a shell (`tiles/*.las`) then behaves as the directory does, and a mistyped name among several no longer stops the command; (b) it ends the command with nothing printed, as built: a mistake in the command line is seen at once, but `tiles/*.las` with one damaged file hides all the others. The implementer proposed (a), and the reviewer would choose it | P1-11, second half, when D104 is built |
 | OQ-93 | A bound of the metadata kept for the run (IO-11). It is kept without limit, and what is kept is what servers list and callers open: the pages of an EPT or a COPC hierarchy, as many as the hierarchy names, of 32 MiB each at most (D109; measured in the review: 32 pages of 16 MiB leave 546 MiB), and the first 64 KiB of each remote file of a catalog, 625 MiB for 10,000 files. Metadata on its way is not bounded either, since IO-14 never holds it back: as much as the limit of IO-6 times the maximum of the files asked for (measured in the review: 64 objects without end, of 16 MiB at most, held 1,050 MiB with `max_held_bytes` at 32 MiB). The options below bound what is kept, not what arrives. The 280 pages of the dataset of the remote benchmark hold 1.2 MB. Options: (a) at most 256 MiB, a setting, as for the read units of IO-12: beyond it, what was used longest ago is dropped, and fetched again if it is asked for again, so that no run fails and a run of many files costs requests; a page that a reader has parsed is not asked for again; (b) the same number, beyond which a run fails; (c) no bound, the memory being accounted for by P2a-4. Recommendation: (a) Answered on 2026-12-22 (D135): (a), with two refinements of the reviewer: a reader gives its raw bytes back once it has parsed them, and an object of more than a quarter of the limit is not kept | Answered |
-| OQ-94 | The cells at the rim of a circle. A circle chunk reads the disc grown by the buffer, but it writes square cells, and the corners of those at its rim reach beyond that disc: with random centres, 23 of 740 cells for a radius of 15 m and cells of 1 m, and 86 of 1,304 for 100 m, cells of 5 m and a window of 25 m. Such a cell can miss points, and in a merged raster of circles that overlap, the lower circle's value is kept (DM-32) although another circle may have the whole cell. Options: (a) as lasR: the disc grown by the need of FX-15; (b) a larger buffer for circles, so that every written cell is whole: more points read, and the rims of all circles then differ from lasR's. With whole cells the area read grows by 5 to 24 %. The implementer recommends (a), which is what is written: a rim cell is cut by the shape of the query anyway. The reviewer of D136 takes (a) too | P2b-1 |
-| OQ-95 | The cells that only a window reaches. With a window larger than `res`, a point counts in cells up to `h` from it (FX-15), and at the edge of the catalog, in gaps between tight file boxes and in an empty corner some of these belong to no chunk's core region: 435 of 52,112 cells at 2 m and 160 of 8,676 at 5 m on the `bcts` tiles by file with a window of 3 `res`, 925 and 294 with one of 5 `res`. Options: (a) as lasR: a chunked run leaves them empty and a run in one chunk fills them, which is what is written; the raster then depends on how the run was cut; (b) a chunk made by file, by grid or by a split also writes the cells that the window of a point in its closed core box can reach. Every chunk that writes a cell must then have read all its points, which needs a buffer of `2h + res` instead of `h + res`; the rule of DM-32 stays as it is, and nothing changes for a window not larger than `res`, nor for queries. Modelled on two axes, 700 random catalogs with tight boxes, L-shapes, gaps, diagonals and negative coordinates, by file, by grid and split: (b) with `2h + res` gave the raster of one chunk in all, a buffer a tenth of a cell shorter or `h + res` did not. It costs points read in the buffers: on the `bcts` tiles by file, at 2 m, 3.6 % more points than the files hold instead of 2.4 % for 3 `res` and 5.9 instead of 3.6 % for 5 `res`; at 5 m, 8.9 instead of 5.9 % and 15.0 instead of 8.9 %. The implementer recommends (b): the raster no longer depends on the chunks, which is why V8 and V21 differ from lasR already, for one to six points in a hundred there; the cells would be one more difference from lasR | P2b-1, P2b-3 |
-| OQ-96 | Points outside the declared box of their file (a stale header, DM-24) in a merged raster of metrics that do not stream. The metrics that stream take every core point inside the raster, whose grid comes from the declared boxes (DM-27); a point beyond it is in no raster. For the others a chunk writes the cells of its core region (DM-30), found from declared boxes before any point is read, and such a point can lie in a cell that no chunk writes. Options: (a) it may be missing from the raster, and the report counts the points outside their boxes, which is what is written; (b) such a point is an error when a metric does not stream: no silent difference, but a run fails on a header that is a little wrong; (c) the boxes are corrected from the data before planning: right, but every file is read twice. The implementer recommends (a), and the reviewer of D136 takes it too: lasR drops these points everywhere (V28), and the report says so | P2b-1 |
+| OQ-94 | The cells at the rim of a circle. A circle chunk reads the disc grown by the buffer, but it writes square cells, and the corners of those at its rim reach beyond that disc: with random centres, 23 of 740 cells for a radius of 15 m and cells of 1 m, and 86 of 1,304 for 100 m, cells of 5 m and a window of 25 m. Such a cell can miss points, and in a merged raster of circles that overlap, the lower circle's value is kept (DM-32) although another circle may have the whole cell. Options: (a) as lasR: the disc grown by the need of FX-15; (b) a larger buffer for circles, so that every written cell is whole: more points read, and the rims of all circles then differ from lasR's. With whole cells the area read grows by 5 to 24 %. The implementer recommends (a), which is what is written: a rim cell is cut by the shape of the query anyway. The reviewer of D136 takes (a) too. Answered on 2026-12-22 (D143): (a) | Answered |
+| OQ-95 | The cells that only a window reaches. With a window larger than `res`, a point counts in cells up to `h` from it (FX-15), and at the edge of the catalog, in gaps between tight file boxes and in an empty corner some of these belong to no chunk's core region: 435 of 52,112 cells at 2 m and 160 of 8,676 at 5 m on the `bcts` tiles by file with a window of 3 `res`, 925 and 294 with one of 5 `res`. Options: (a) as lasR: a chunked run leaves them empty and a run in one chunk fills them, which was written first; the raster then depends on how the run was cut; (b) a chunk made by file, by grid or by a split also writes the cells that the window of a point in its closed core box can reach. Every chunk that writes a cell must then have read all its points, which needs a buffer of `2h + res` instead of `h + res`; the rule of DM-32 stays as it is, and nothing changes for a window not larger than `res`, nor for queries. Modelled on two axes, 700 random catalogs with tight boxes, L-shapes, gaps, diagonals and negative coordinates, by file, by grid and split: (b) with `2h + res` gave the raster of one chunk in all, a buffer a tenth of a cell shorter or `h + res` did not. It costs points read in the buffers: on the `bcts` tiles by file, at 2 m, 3.6 % more points than the files hold instead of 2.4 % for 3 `res` and 5.9 instead of 3.6 % for 5 `res`; at 5 m, 8.9 instead of 5.9 % and 15.0 instead of 8.9 %. The review could not break (b) in 1,599 more catalogs, and found that the pieces of a split rectangle must write only the cells of the whole one. The implementer recommended (b), and the reviewer chose it too, after the model. Answered on 2026-12-22 (D142): (b) | Answered |
+| OQ-98 | Points outside the declared box of their file (a stale header, DM-24) in a merged raster of metrics that do not stream. The metrics that stream take every core point inside the raster, whose grid comes from the declared boxes (DM-27); a point beyond it is in none, but where its window reaches the grid (FX-15). For the others a chunk writes the cells of its core region (DM-30), found from declared boxes before any point is read, and such a point can lie in a cell that no chunk writes. Options: (a) it may be missing from the raster, and the report counts the points outside their boxes, which is what is written; (b) such a point is an error when a metric does not stream: no silent difference, but a run fails on a header that is a little wrong; (c) the boxes are corrected from the data before planning: right, but every file is read twice. The implementer recommends (a), and the reviewer of D136 takes it too: lasR drops these points everywhere (V28), and the report says so. Answered on 2026-12-22 (D144): (a) | Answered |
 
 ## 15. References
 
@@ -4648,8 +4695,28 @@ text around them too wide:
 - A run in several chunks is not always one in a single chunk: DM-32 names what
   differs, and OQ-95 asks about the cells that only a window reaches.
 - The units read are without end on outer edges (DM-23); a point can have no
-  owner in a square that was left out (DM-24, OQ-96); the need has a tolerance
+  owner in a square that was left out (DM-24, OQ-98); the need has a tolerance
   (EN-15); and the coordinate of an EPT source, a shared edge and "intersects"
   are defined (DM-16, DM-21, DM-18).
 - New fixtures: the pair of two scales along Y, points on the edges, and three
   tiles around an empty corner, also at negative coordinates, with eight cases.
+
+The owner's answers (D142 to D144) and the second pass of the review
+(2026-12-22) changed:
+
+- A chunk writes the cells that only a window reaches (DM-30, V162), with a
+  buffer of `2h + res` for merged rasters (FX-15). In 1,599 more random
+  catalogs of the reviewer, with files that overlap and windows of any size,
+  no raster differed from that of one chunk. A split rectangle keeps to the
+  cells of the whole one, and `independent_files` to those of its own region.
+- FX-15 truncated towards zero, as lasR's code does, but lasR's grid has the
+  cells of the buffer around it: on the grid of the raster, points of the
+  buffer of a query fell into its first column. It takes the floor now, which
+  changes nothing for a point inside the grid. Found with
+  `rasterize_l_shape_window_queries`, whose cells are then lasR's.
+- DM-24 names both ways for a point to have no owner, and each point is counted
+  once; DM-31 masks the metrics that stream too; DM-32 names what works by
+  chunk; DM-33 says what the files of chunks can lack, as in lasR, and OQ-22
+  has an option for it.
+- Five cases more, and a pair of files with points outside a header box
+  (`edges/strays`).
