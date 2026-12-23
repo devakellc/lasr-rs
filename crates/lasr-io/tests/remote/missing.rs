@@ -31,14 +31,19 @@ fn file_bytes() -> Vec<u8> {
 
 /// The file on a server, opened with one retry for each request.
 fn serve(read_timeout: Duration) -> (TestServer, CopcFile) {
+    serve_as("", read_timeout, Environment::default())
+}
+
+/// The same, by a link that ends in `query`, with the variables `env`.
+fn serve_as(query: &str, read_timeout: Duration, env: Environment) -> (TestServer, CopcFile) {
     let server = TestServer::start();
     server.put(PATH, file_bytes());
     let mut settings = HttpSettings::default();
     settings.read_timeout = read_timeout;
     settings.scheduler.backoff = Duration::from_millis(1);
     settings.scheduler.retries = 1;
-    let sources = Arc::new(ByteSources::new(settings, Environment::default()));
-    let location = Location::parse(&server.url(PATH)).unwrap();
+    let sources = Arc::new(ByteSources::new(settings, env));
+    let location = Location::parse(&(server.url(PATH) + query)).unwrap();
     let file = CopcFile::open(sources.open(&location).unwrap()).unwrap();
     (server, file)
 }
@@ -96,7 +101,11 @@ fn what_leaves_open_whether_a_page_is_there_ends_the_run() {
         // The requests of the run are not taken.
         (Fault::Status(400), Failure::Final, 1, long),
         (Fault::Status(401), Failure::Final, 1, long),
+        (Fault::Status(405), Failure::Final, 1, long),
+        (Fault::Status(407), Failure::Final, 1, long),
         (Fault::Status(501), Failure::Final, 1, long),
+        // A redirect that leads nowhere: it has no `Location`.
+        (Fault::Status(302), Failure::Final, 1, long),
     ] {
         let (server, file) = serve(timeout);
         fail_after_the_root_page(&server, &fault, attempts);
@@ -154,4 +163,115 @@ fn a_page_that_is_absent_or_refused_is_missing() {
             assert!(!page.error.concerns_run(), "{}", page.error);
         }
     }
+}
+
+/// The query string of a signed link, whose parts no message may show.
+const SIGNED: &str = "?X-Amz-Expires=3600&X-Amz-Signature=QZXJ";
+
+/// That the query ended with a refusal for which a signed link is to be
+/// renewed, and that nothing is kept of it: the same file is read whole when
+/// the server gives it again.
+fn ended_by_the_link(file: &CopcFile, status: u16) {
+    let error = query(file).unwrap_err();
+    assert!(error.concerns_run() && !error.is_transient(), "{error}");
+    let said = error.to_string();
+    let status = format!("the server answered {status} ");
+    for part in [&*status, "may have expired", "f.copc.laz", "(1 attempt"] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let shown = format!("{said} {error:?}");
+    for part in ["X-Amz", "3600", "QZXJ", "?"] {
+        assert!(!shown.contains(part), "{shown}");
+    }
+    assert_eq!(file.missing().0.len(), 0);
+    assert_eq!(query(file).unwrap(), (NODES, 0), "after {said}");
+}
+
+/// The signature of a link expires after the root page was read (D154): 400,
+/// 401 and 403 end the run, since each is what a server says then. Any other
+/// answer means what it means without a query string.
+#[test]
+fn a_signed_link_that_expires_ends_the_run() {
+    let long = Duration::from_secs(30);
+    let signed = || serve_as(SIGNED, long, Environment::default());
+    for status in [400, 401, 403] {
+        let (server, file) = signed();
+        fail_after_the_root_page(&server, &Fault::Status(status), 1);
+        ended_by_the_link(&file, status);
+    }
+    for status in [404, 410, 416] {
+        let (server, file) = signed();
+        fail_after_the_root_page(&server, &Fault::Status(status), 1);
+        assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
+    }
+    // Without a query string 400 and 401 say nothing of a signature.
+    let (server, file) = serve(long);
+    fail_after_the_root_page(&server, &Fault::Status(401), 1);
+    let error = query(&file).unwrap_err().to_string();
+    assert!(!error.contains("expired"), "{error}");
+}
+
+/// A redirect on the way does not hide the signature, whether it is in the
+/// link given or in the one that the redirect leads to; without one in
+/// either, the 403 is of the page.
+#[test]
+fn a_signature_before_or_after_a_redirect_counts() {
+    let long = Duration::from_secs(30);
+    for (given, target, run) in [(SIGNED, "", true), ("", SIGNED, true), ("", "", false)] {
+        let (server, file) = serve_as(given, long, Environment::default());
+        let other = TestServer::start();
+        other.faults("/f", [Fault::Status(403)]);
+        let to = other.url("/f") + target;
+        fail_after_the_root_page(&server, &Fault::Redirect(302, to), 1);
+        if run {
+            ended_by_the_link(&file, 403);
+        } else {
+            assert_eq!(query(&file).unwrap(), (NODES_OF_THE_ROOT_PAGE, 2));
+        }
+    }
+}
+
+/// A proxy that does not open its tunnel for one request, which a redirect
+/// sends to a host that only the proxy reaches: whatever it says, 403 and 404
+/// among it, it says it of the tunnel and not of the page.
+#[test]
+fn a_proxy_that_refuses_the_tunnel_ends_the_run() {
+    const HOST: &str = "lasr-rs-test.invalid:443";
+    for (status, failure, attempts) in [
+        (403, Failure::Final, 1),
+        (404, Failure::Final, 1),
+        (407, Failure::Final, 1),
+        (502, Failure::ConnectFailed, 2),
+    ] {
+        let proxy = TestServer::start();
+        proxy.faults(HOST, vec![Fault::Status(status); attempts]);
+        let proxy_url = proxy.url("");
+        let env = Environment::from_pairs([("HTTPS_PROXY", proxy_url.as_str())]);
+        let (server, file) = serve_as("", Duration::from_secs(30), env);
+        let to = Fault::Redirect(302, format!("https://{HOST}/f"));
+        fail_after_the_root_page(&server, &to, attempts);
+        let error = query(&file).unwrap_err();
+        assert_eq!(error.failure(), Some(failure), "{status}: {error}");
+        assert!(error.to_string().contains("the proxy"), "{error}");
+        assert!(error.concerns_run(), "{error}");
+        assert_eq!(proxy.seen().len(), attempts, "{error}");
+        assert_eq!(query(&file).unwrap(), (NODES, 0), "after {error}");
+    }
+}
+
+/// A run that is cancelled leaves nothing out either (D130): the root page is
+/// kept, and the others are not said to be missing.
+#[test]
+fn a_run_that_is_cancelled_has_no_missing_page() {
+    let server = TestServer::start();
+    server.put(PATH, file_bytes());
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let location = Location::parse(&server.url(PATH)).unwrap();
+    let source = sources.open(&location).unwrap();
+    let file = CopcFile::open(Arc::clone(&source)).unwrap();
+    source.read_metadata(file.info().root_page()).unwrap();
+    sources.cancel();
+    let error = query(&file).unwrap_err();
+    assert!(error.ended_run() && error.concerns_run(), "{error}");
+    assert_eq!(file.missing().0.len(), 0);
 }

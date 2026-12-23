@@ -21,8 +21,10 @@ use std::time::{Duration, Instant};
 use super::clock::ManualClock;
 use super::*;
 use crate::batch::{Batch, BatchRead};
+use crate::copc::{CopcFile, Query};
 use crate::env::Environment;
 use crate::http::test_server::{CLOSED_PORT, Fault, TestServer};
+use crate::las::Selection;
 use crate::settings::HttpSettings;
 
 const KIB: usize = 1 << 10;
@@ -1258,6 +1260,84 @@ fn without_a_thread_the_reads_that_wait_fail() {
         );
     }
     rig.server.grant(1 << 20, None);
+    assert!(within(&first).iter().all(Result::is_ok));
+}
+
+/// A COPC file with pages below its root page, whose root page is kept
+/// already: the next query asks for the two others alone.
+fn copc_after_its_root_page(rig: &Rig) -> Arc<CopcFile> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/copc/made/pages.copc.laz"
+    );
+    rig.server.put("/f.copc.laz", std::fs::read(path).unwrap());
+    let source = rig.source("/f.copc.laz");
+    let file = CopcFile::open(Arc::clone(&source)).unwrap();
+    source.read_metadata(file.info().root_page()).unwrap();
+    Arc::new(file)
+}
+
+/// How many nodes a query that allows missing pages gives, and the pages.
+fn nodes_and_missing(file: &CopcFile) -> Result<(usize, usize), Error> {
+    let selected = file.las().select(&Selection::all());
+    file.nodes_but_missing(&Query::default(), &selected)
+        .map(|(nodes, missing)| (nodes.len(), missing.len()))
+}
+
+/// A reader that skips units does not skip those whose request panicked: the
+/// query ends, and the file is read whole afterwards (IO-17, D149).
+#[test]
+fn a_panic_in_a_request_leaves_no_page_out() {
+    let rig = Rig::new(SchedulerSettings::default(), Jitter::fixed([1.0]));
+    let file = copc_after_its_root_page(&rig);
+    let panic_on = |path: Option<&str>| {
+        // The panic is raised while the lock is held, which poisons it.
+        let mut fault = rig
+            .scheduler
+            .shared
+            .panic_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *fault = path.map(String::from);
+    };
+    panic_on(Some("/f.copc.laz"));
+    let query = |file: &Arc<CopcFile>| {
+        let file = Arc::clone(file);
+        within(&background(move || nodes_and_missing(&file)))
+    };
+    let error = query(&file).unwrap_err();
+    assert!(error.to_string().contains("panicked"), "{error}");
+    assert!(error.concerns_run() && !error.ended_run(), "{error}");
+    assert_eq!(file.missing().0.len(), 0);
+    panic_on(None);
+    assert_eq!(query(&file).unwrap(), (149, 0));
+}
+
+/// Nor those for which no thread could be started.
+#[test]
+fn a_thread_that_cannot_be_started_leaves_no_page_out() {
+    let settings = SchedulerSettings {
+        initial_limit: 1,
+        ..SchedulerSettings::default()
+    };
+    let rig = Rig::new(settings, Jitter::fixed([1.0]));
+    let file = copc_after_its_root_page(&rig);
+    rig.server.limit_rate();
+    let first = rig.read_all(&rig.objects(1, 100));
+    rig.settle();
+    let query = {
+        let file = Arc::clone(&file);
+        background(move || nodes_and_missing(&file))
+    };
+    wait_for("the pages queued", || rig.scheduler.waiting() == 1);
+    let refusal = std::io::Error::other("no more threads");
+    let shared = &rig.scheduler.shared;
+    shared.locked(|state| shared.no_worker(state, &refusal));
+    let error = within(&query).unwrap_err();
+    assert!(error.to_string().contains("no more threads"), "{error}");
+    assert!(error.concerns_run() && !error.ended_run(), "{error}");
+    assert_eq!(file.missing().0.len(), 0);
+    rig.grant(1 << 20, None);
     assert!(within(&first).iter().all(Result::is_ok));
 }
 

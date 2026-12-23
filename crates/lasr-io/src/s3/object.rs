@@ -309,8 +309,10 @@ impl S3Object {
                     from()
                 ),
             ),
-            // A connection that S3 found idle, with the status 400.
-            Some("RequestTimeout") => fail(Failure::TransientStatus, ""),
+            // Asked for again whatever the status (IO-9): a connection that S3
+            // found idle, with 400, and an operation on the object that was
+            // under way, with 409.
+            Some("RequestTimeout" | "OperationAborted") => fail(Failure::TransientStatus, ""),
             // Not a missing unit of a data set (IO-17): nothing of it is there.
             Some("NoSuchBucket") => fail(
                 Failure::Access,
@@ -941,7 +943,7 @@ mod tests {
                 }
                 for name in of_the_server {
                     let expected = match name {
-                        "RequestTimeout" => Failure::TransientStatus,
+                        "OperationAborted" | "RequestTimeout" => Failure::TransientStatus,
                         _ => again.unwrap_or(Failure::Final),
                     };
                     let given = failure(env, code(status, name));

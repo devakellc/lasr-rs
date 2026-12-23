@@ -345,7 +345,11 @@ impl HttpClient {
         let mut target = url.clone();
         let mut headers = options.headers.as_slice();
         let mut hops = 0;
+        // Whether the URL given, or one that a redirect led to, has a query
+        // string, which may be a signature that expires (D154).
+        let mut signed = false;
         loop {
+            signed |= target.has_query();
             let outcome = self.attempt(&target, asked, headers, options, observer);
             let after = |cause: String| match hops {
                 0 => cause,
@@ -379,6 +383,14 @@ impl HttpClient {
                     })?;
                     headers = &[];
                     hops += 1;
+                }
+                Ok(Outcome::Status(status)) => {
+                    let cause = format!("the server answered {}", status_text(status));
+                    let (failure, cause) = match status {
+                        400 | 401 | 403 if signed => (Failure::Final, cause + LINK_EXPIRED),
+                        _ => (status_failure(status), cause),
+                    };
+                    return Err(fail(failure, after(cause)));
                 }
                 Err((failure, cause)) => return Err(fail(failure, after(cause))),
             }
@@ -616,10 +628,7 @@ impl HttpClient {
             }
             _ => {
                 drain(body);
-                Err((
-                    status_failure(status),
-                    format!("the server answered {}", status_text(status)),
-                ))
+                Ok(Outcome::Status(status))
             }
         }
     }
@@ -671,6 +680,8 @@ enum Outcome {
     Redirect(u16, Option<String>),
     /// A refusal that is kept.
     Refused(Refused),
+    /// Any other status, which gives nothing of the object.
+    Status(u16),
 }
 
 /// The headers of an answer that the client reads.
@@ -774,7 +785,15 @@ impl ContentRange {
     }
 }
 
-/// The kind of failure of a status that is not a success (IO-9, IO-17).
+/// What the message of a 400, 401 or 403 adds for a URL with a query string,
+/// which it does not show. Any of the three may be what a server says of a
+/// signature that has expired, so that a 403 leaves open there whether the
+/// object may be read (D154).
+const LINK_EXPIRED: &str = ": the URL has a query string, and when that is a signature it may \
+                            have expired: get a new link and run again";
+
+/// The kind of failure of a status that is not a success (IO-9, IO-17), for a
+/// URL without a query string (D154).
 fn status_failure(status: u16) -> Failure {
     match status {
         429 | 503 => Failure::Throttled,

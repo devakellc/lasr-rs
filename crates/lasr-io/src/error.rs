@@ -341,8 +341,8 @@ pub enum Failure {
     TransientStatus,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
-    /// The object is not given to whoever asks, or not these bytes of it: 403,
-    /// 416, and what S3 says of an object that is archived or whose name cannot
+    /// The object is not given to whoever asks, or not these bytes of it: 403
+    /// for a link without a query string (D154), 416, and what S3 says of an object that is archived or whose name cannot
     /// be one (IO-17). S3 answers 403 for a key that is not there, too.
     Refused,
     /// The object is longer than the most bytes that its reader takes of a
@@ -352,7 +352,8 @@ pub enum Failure {
     /// credentials, their account, the clock of this machine, the bucket or
     /// how requests are made ([`Error::concerns_run`], IO-17).
     Access,
-    /// Any other failure: another status, 400 and 401 among them, a TLS or certificate error, a proxy
+    /// Any other failure: another status, 400 and 401 among them, 403 for a
+    /// link with a query string (D154), a TLS or certificate error, a proxy
     /// that refuses the tunnel (4xx), an answer that breaks HTTP or
     /// the rules of IO-15, among them one that sends too much beyond its
     /// body, an object whose length changed while it was read, a panic in the
@@ -780,6 +781,54 @@ mod tests {
         ] {
             assert!(!failure.is_transient(), "{failure:?}");
         }
+    }
+
+    /// Each kind of failure of a request is of the object or of the run, as
+    /// the table of IO-17 says (D145, D149), and so are the errors that say
+    /// that the run has ended (D130).
+    #[test]
+    fn each_failure_is_of_the_object_or_of_the_run() {
+        let url = || Box::new(Url::parse("http://host/a").unwrap());
+        for (failure, run) in [
+            (Failure::NotFound, false),
+            (Failure::Refused, false),
+            (Failure::TooLong, false),
+            (Failure::Throttled, true),
+            (Failure::Timeout, true),
+            (Failure::ConnectionLost, true),
+            (Failure::ConnectFailed, true),
+            (Failure::TransientStatus, true),
+            (Failure::Access, true),
+            (Failure::Final, true),
+        ] {
+            let error = Error::Request {
+                url: url(),
+                range: None,
+                failure,
+                cause: "x".into(),
+            };
+            assert_eq!(error.concerns_run(), run, "{failure:?}");
+            assert!(!error.ended_run(), "{failure:?}");
+        }
+        for error in [
+            Error::Cancelled {
+                url: url(),
+                range: None,
+            },
+            Error::SchedulerPanicked {
+                url: url(),
+                range: None,
+                message: "x".into(),
+            },
+        ] {
+            assert!(error.concerns_run() && error.ended_run(), "{error:?}");
+        }
+        let damaged = Error::InvalidLas {
+            location: "x".into(),
+            offset: None,
+            reason: "x".into(),
+        };
+        assert!(!damaged.concerns_run());
     }
 
     /// An error of how the run is set up is of no unit (IO-17, D145).

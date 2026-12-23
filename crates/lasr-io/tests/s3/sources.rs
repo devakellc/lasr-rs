@@ -555,6 +555,7 @@ fn failures_of_s3_keep_their_kinds() {
         (code(404, "NoSuchBucket"), Failure::Access, 1),
         (code(503, "SlowDown"), Failure::Throttled, 6),
         (code(400, "RequestTimeout"), Failure::TransientStatus, 6),
+        (code(409, "OperationAborted"), Failure::TransientStatus, 6),
     ] {
         let before = server.seen().len();
         server.faults("/bucket/key", std::iter::repeat_n(fault, requests));

@@ -388,7 +388,7 @@ impl LasFile {
                 Ok(listed) => {
                     let _ = units.set(listed);
                 }
-                Err(error) if error.ended_run() => return Err(error),
+                Err(error) if error.concerns_run() => return Err(error),
                 // A failure is reported when they are asked for.
                 Err(_) => {}
             }

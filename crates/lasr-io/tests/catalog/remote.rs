@@ -561,6 +561,88 @@ fn the_hrefs_of_a_remote_vpc_resolve_against_its_location() {
     }
 }
 
+/// A header that cannot be read stops the catalog, whatever the reason, and
+/// the error says whether it is of the file or of the run (IO-17, D149, D154):
+/// for files given one by one, for those of a VPC when it is built and when it
+/// is filled, and beside a VPC that was redirected, which is only said of a
+/// file that is not there. What failed is not kept: the catalog is filled once
+/// the server answers.
+#[test]
+fn the_error_of_a_header_says_whether_it_is_of_the_run() {
+    let server = TestServer::start();
+    for path in ["/a.las", "/b.las"] {
+        server.put(path, bytes(KEYS));
+    }
+    let listed = |changes: Value| {
+        let features = ["a.las", "b.las"].map(|href| feature(href, changes.clone()));
+        collection(&features)
+    };
+    server.put("/full.vpc", listed(json!({})));
+    server.put("/partial.vpc", listed(json!({"pc:count": null})));
+    let at = |path: &str, query: &str| Location::parse(&(server.url(path) + query)).unwrap();
+    let signed = "?X-Amz-Expires=60&X-Amz-Signature=QZXJ";
+    for (fault, attempts, query, run) in [
+        (Fault::Status(404), 1, "", false),
+        (Fault::Status(403), 1, "", false),
+        (Fault::Status(404), 1, signed, false),
+        (Fault::Status(403), 1, signed, true),
+        (Fault::Status(400), 1, signed, true),
+        (Fault::Status(401), 1, "", true),
+        (Fault::Status(503), 6, "", true),
+        (Fault::Status(500), 6, "", true),
+        (Fault::Drop, 6, "", true),
+        (Fault::IgnoreRange, 1, "", true),
+    ] {
+        let told = |error: Error, redirected: bool| {
+            assert_eq!(error.concerns_run(), run, "{fault:?}: {error}");
+            assert!(!error.ended_run(), "{fault:?}: {error}");
+            let shown = error.to_string();
+            assert!(shown.contains("/b.las"), "{shown}");
+            assert!(!format!("{shown} {error:?}").contains("QZXJ"), "{shown}");
+            let said = redirected && error.is_not_found();
+            assert_eq!(shown.contains("was redirected"), said, "{shown}");
+        };
+        // A server that ignores `Range` gives a small file whole, which is
+        // then what was asked for: of one longer than that it is an error.
+        if matches!(fault, Fault::IgnoreRange) {
+            server.put("/b.las", long_las(KEYS));
+        }
+        let fail = || server.faults("/b.las", vec![fault.clone(); attempts]);
+        let moved = |to: &str| {
+            let to = Fault::Redirect(302, format!("{to}{query}"));
+            server.faults("/moved.vpc", [to]);
+        };
+        fail();
+        let files = [at("/a.las", query), at("/b.las", query)];
+        told(Catalog::build(&files, &sources(64)).err().unwrap(), false);
+        for (vpc, redirected) in [("/partial.vpc", false), ("/moved.vpc", true)] {
+            if redirected {
+                moved("/partial.vpc");
+            }
+            fail();
+            let vpc = [at(vpc, query)];
+            let built = Catalog::build(&vpc, &sources(64));
+            told(built.err().unwrap(), redirected);
+        }
+        for (vpc, redirected) in [("/full.vpc", false), ("/moved.vpc", true)] {
+            if redirected {
+                moved("/full.vpc");
+            }
+            let sources = sources(64);
+            let catalog = Catalog::build(&[at(vpc, query)], &sources).unwrap();
+            fail();
+            let error = catalog.fill_all(&sources).err();
+            told(
+                error.unwrap_or_else(|| panic!("{vpc} {fault:?}")),
+                redirected,
+            );
+            assert!(!catalog.sources().iter().any(|s| s.is_filled()));
+            catalog.fill_all(&sources).unwrap();
+            assert!(catalog.sources().iter().all(|s| s.is_filled()));
+        }
+    }
+}
+
 /// Names that writers put into hrefs as they are, beside a remote VPC: what a
 /// URL cannot hold is encoded, so that the file of that name is asked for and
 /// never another (D107). The same VPC on disk names the files themselves.

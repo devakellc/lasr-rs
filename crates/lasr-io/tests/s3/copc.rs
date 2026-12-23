@@ -129,6 +129,7 @@ fn a_server_in_trouble_leaves_no_page_out() {
         code(503, "SlowDown"),
         code(500, "InternalError"),
         code(400, "RequestTimeout"),
+        code(409, "OperationAborted"),
         // The status says that the code may not be the last word.
         code(503, "NoSuchKey"),
     ] {
