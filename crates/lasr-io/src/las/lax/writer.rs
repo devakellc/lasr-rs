@@ -1,4 +1,4 @@
-//! Makes the index of a `.lax` file (IO-79).
+//! Makes the index of a `.lax` file (IO-71).
 //!
 //! Ported from lasR and LASzip at the reference commit `c16f7aa9` (see the
 //! module above): the size of the cells from `LASio::write_lax`, the tree from
@@ -66,12 +66,52 @@ pub struct LaxBuilder {
     next: u64,
 }
 
+/// The cells of the index of a file, for who counts its points while a [`LaxBuilder`]
+/// takes the parts that are done.
+#[derive(Clone, Debug)]
+pub struct LaxCells(Quadtree);
+
 /// The cells of some records that follow each other.
 #[derive(Debug)]
 pub struct LaxPart {
     first: u64,
     end: u64,
     cells: HashMap<u32, Held>,
+}
+
+impl LaxCells {
+    /// The cells of the records from `first` on, whose X and Y `points` gives.
+    pub fn part(&self, first: u64, points: impl IntoIterator<Item = (f64, f64)>) -> LaxPart {
+        let mut cells: HashMap<u32, Held> = HashMap::new();
+        let mut record = first;
+        // Points that follow each other often lie in one cell.
+        let mut run: Option<(u32, Interval)> = None;
+        let mut put = |(cell, interval): (u32, Interval)| {
+            let held = cells.entry(cell).or_default();
+            held.points += interval.1 - interval.0 + 1;
+            held.push(interval);
+        };
+        for (x, y) in points {
+            let cell = self.0.cell(x, y);
+            match &mut run {
+                Some((of, interval)) if *of == cell => interval.1 = record,
+                _ => {
+                    if let Some(ended) = run.replace((cell, (record, record))) {
+                        put(ended);
+                    }
+                }
+            }
+            record += 1;
+        }
+        if let Some(ended) = run {
+            put(ended);
+        }
+        LaxPart {
+            first,
+            end: record,
+            cells,
+        }
+    }
 }
 
 impl LaxBuilder {
@@ -115,37 +155,14 @@ impl LaxBuilder {
         })
     }
 
-    /// The cells of the records from `first` on, whose X and Y `points` gives.
+    /// Its cells.
+    pub fn cells(&self) -> LaxCells {
+        LaxCells(self.tree.clone())
+    }
+
+    /// [`LaxCells::part`] of its cells.
     pub fn part(&self, first: u64, points: impl IntoIterator<Item = (f64, f64)>) -> LaxPart {
-        let mut cells: HashMap<u32, Held> = HashMap::new();
-        let mut record = first;
-        // Points that follow each other often lie in one cell.
-        let mut run: Option<(u32, Interval)> = None;
-        let mut put = |(cell, interval): (u32, Interval)| {
-            let held = cells.entry(cell).or_default();
-            held.points += interval.1 - interval.0 + 1;
-            held.push(interval);
-        };
-        for (x, y) in points {
-            let cell = self.tree.cell(x, y);
-            match &mut run {
-                Some((of, interval)) if *of == cell => interval.1 = record,
-                _ => {
-                    if let Some(ended) = run.replace((cell, (record, record))) {
-                        put(ended);
-                    }
-                }
-            }
-            record += 1;
-        }
-        if let Some(ended) = run {
-            put(ended);
-        }
-        LaxPart {
-            first,
-            end: record,
-            cells,
-        }
+        self.cells().part(first, points)
     }
 
     /// Adds the part that follows those added before.

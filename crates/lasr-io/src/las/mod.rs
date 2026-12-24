@@ -46,8 +46,8 @@ pub use file::{FileHeader, HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
 pub use lax::{
-    CandidateRead, Candidates, LaxBuilder, LaxFault, LaxIndex, LaxPart, LaxPlace, MAX_READ,
-    THRESHOLD,
+    CandidateRead, Candidates, LaxBuilder, LaxCells, LaxFault, LaxIndex, LaxPart, LaxPlace,
+    MAX_READ, THRESHOLD,
 };
 pub use laz::Unit;
 pub use records::{MAX_EVLR_BYTES, MAX_EVLRS, MAX_VLR_BYTES};

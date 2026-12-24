@@ -891,7 +891,7 @@ fn the_index_beside_a_file() {
             warning.to_string(),
             format!(
                 "{}: the spatial index {} is not used: {expected}; without it a query decodes \
-                 the whole file",
+                 the whole file; the stage `write_lax` with `overwrite` makes it anew",
                 las.display(),
                 lax.display()
             )

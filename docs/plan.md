@@ -1427,8 +1427,8 @@ Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
 IO-69) and `write_cog` (IO-60).
 
-Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
-and the EPT forms of OQ-14.
+Part 5b needs the vector model of phase 4: FlatGeobuf; and optionally the EPT
+forms of OQ-14. `write_lax` (ST-37) needed neither and was built before, by P5b-2.
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled

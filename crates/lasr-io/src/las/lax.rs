@@ -52,7 +52,7 @@ use lasr_core::schema::Schema;
 
 pub use self::embedded::LaxPlace;
 use self::quadtree::{Bounds, MAX_LEVELS, Place, Quadtree};
-pub use self::writer::{LaxBuilder, LaxPart};
+pub use self::writer::{LaxBuilder, LaxCells, LaxPart};
 use super::coordinates::{Conversion, ROUNDINGS};
 use super::file::{LasFile, Selected};
 use super::laz::Unit;

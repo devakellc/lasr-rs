@@ -235,6 +235,46 @@ impl Claims {
         self.add(owner, Path::new(&format!("{}{end}", output.name)), None)
     }
 
+    /// Claims the file at `path`, which goes with an input of the run.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`claim`](Self::claim).
+    pub(crate) fn claim_file(
+        &mut self,
+        owner: &str,
+        path: &Path,
+    ) -> Result<OutputPath, OutputError> {
+        self.add(owner, path, None)
+    }
+
+    /// Claims an input of the run, which `owner` replaces before anything is read.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`claim`](Self::claim), but for being an input.
+    pub(crate) fn claim_input(
+        &mut self,
+        owner: &str,
+        path: &Path,
+    ) -> Result<OutputPath, OutputError> {
+        let target = resolve(path).map_err(|error| OutputError::File {
+            doing: "look at the input",
+            name: shown(path),
+            error,
+        })?;
+        let key = self.key(&target);
+        if matches!(self.files.get(&key), Some(Holder::Input)) {
+            self.files.remove(&key);
+            if let Some(id) = file_id(&target)
+                && matches!(self.ids.get(&id), Some(Holder::Input))
+            {
+                self.ids.remove(&id);
+            }
+        }
+        self.add(owner, path, None)
+    }
+
     /// Whether a file is one that the run reads or writes, be it under another name.
     /// One that cannot be looked at counts as one.
     pub fn holds(&mut self, path: &Path) -> bool {

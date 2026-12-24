@@ -1018,12 +1018,12 @@ impl fmt::Display for Warning {
             WarningKind::IndexNotUsed { index, reason } if *index == self.location => write!(
                 f,
                 "the spatial index inside the file is not used: {reason}; without it a query \
-                 decodes the whole file"
+                 decodes the whole file; the stage `write_lax` with `overwrite` makes it anew"
             ),
             WarningKind::IndexNotUsed { index, reason } => write!(
                 f,
                 "the spatial index {index} is not used: {reason}; without it a query decodes the \
-                 whole file"
+                 whole file; the stage `write_lax` with `overwrite` makes it anew"
             ),
             WarningKind::WktNotParsed { feature, length } => {
                 match feature {

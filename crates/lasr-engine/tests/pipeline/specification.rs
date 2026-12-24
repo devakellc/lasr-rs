@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 16] = [
+const OF_PHASE_3: [&str; 17] = [
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",
@@ -49,6 +49,7 @@ const OF_PHASE_3: [&str; 16] = [
     "sampling_pixel",
     "sampling_poisson",
     "sort",
+    "write_lax",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -153,10 +154,10 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 34,
-        "the stages of phase 2 and sixteen of phase 3"
+        supported, 35,
+        "the stages of phase 2, sixteen of phase 3 and one of phase 5"
     );
-    assert_eq!(refused.len(), 15, "{refused:?}");
+    assert_eq!(refused.len(), 14, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -169,7 +170,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "write_cog",
         "write_vpc",
         "write_pcd",
-        "write_lax",
         "region_growing",
         "aggregate",
         "callback",

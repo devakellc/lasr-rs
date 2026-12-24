@@ -25,6 +25,7 @@ mod checks;
 mod depths;
 mod error;
 mod far;
+pub(crate) mod indexes;
 mod pieces;
 mod reuse;
 mod share;
@@ -610,7 +611,7 @@ impl<'c> ReadPlan<'c> {
         }
         checks::rasters(&plan, &mut warnings)?;
         warnings.extend(plan.store_blocks());
-        let (outputs, claims) = checks::outputs(&plan, inputs)?;
+        let (outputs, claims) = checks::outputs(&plan, inputs, &mut warnings)?;
         plan.outputs = outputs;
         plan.claims = Mutex::new(claims);
         plan.warnings = warnings;
@@ -804,6 +805,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::FilterGrid { .. }
             | Operation::ClassifyWithIvf { .. }
             | Operation::Sort { spatial: false }
+            | Operation::WriteLax { .. }
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
             | Operation::LoadMatrix { .. }
@@ -1250,13 +1252,17 @@ impl<'c> ReadPlan<'c> {
         let depth = depth(self.pipeline);
         let missing = self.settings.allow_missing;
         let opened = OpenSource::open(self.catalog, index, self.sources, depth, missing);
-        let (open, warnings) = match opened {
+        let (open, mut warnings) = match opened {
             Err(ReadError::Source(error)) if !error.concerns_run() => {
                 let error = slot.failed.insert(Arc::new(error));
                 return Err(ReadError::Unopened(Arc::clone(error)));
             }
             opened => opened?,
         };
+        if indexes::makes_anew(self.pipeline) {
+            // Said of an index that is replaced before the run reads.
+            warnings.retain(|warning| !indexes::is_of_index(warning));
+        }
         let open = Arc::new(open);
         slot.open = Some(Arc::clone(&open));
         slot.is_plain = matches!(open.reader(), Reader::Plain(_));
@@ -1308,6 +1314,14 @@ impl<'c> ReadPlan<'c> {
                 slot.close();
             }
         }
+    }
+
+    /// Closes a source whose file or index was replaced: what opens it next finds the
+    /// new one.
+    pub(crate) fn replaced(&self, source: usize) {
+        let mut slot = lock(&self.slots[source]);
+        slot.close();
+        slot.failed = None;
     }
 
     /// The source that decides the schema of a chunk, by its place in the catalog

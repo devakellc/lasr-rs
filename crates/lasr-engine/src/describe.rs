@@ -543,6 +543,7 @@ pub(crate) fn cell(
         | Operation::FilterGrid { .. }
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
+        | Operation::WriteLax { .. }
         | Operation::ClassifyWithCsf { .. }
         | Operation::WriteLas { .. } => None,
     };
@@ -698,7 +699,7 @@ impl Description {
                 let kept = names.iter().map(String::as_str).chain(coordinates);
                 d.attributes.removes = Names::AllBut(set(kept));
             }
-            Operation::SetCrs { .. } => {}
+            Operation::SetCrs { .. } | Operation::WriteLax { .. } => {}
             Operation::StopIf(_) => d.keeps_chunks = Some(KeepsChunks::StopIf),
             Operation::Nothing { stream, r#loop, .. } => {
                 if !stream || *r#loop {

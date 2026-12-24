@@ -85,19 +85,20 @@ fn an_index_is_that_of_lasr() {
         let cells =
             |index: &Index| -> Vec<(u32, u64)> { index.cells.iter().map(|c| (c.0, c.1)).collect() };
         assert_eq!(cells(&own), cells(&of_lasr), "{name}");
-        let intervals = |index: &Index| -> BTreeSet<(u32, u64, u64)> {
-            let of =
-                |c: &super::index::Cell| c.2.iter().map(|i| (c.0, i.0, i.1)).collect::<Vec<_>>();
-            index.cells.iter().flat_map(of).collect()
+        // The gaps that were left open, each by the records on its sides.
+        let gaps = |index: &Index| -> BTreeSet<(u32, u64, u64)> {
+            let mut all = BTreeSet::new();
+            for (cell, _, intervals) in &index.cells {
+                all.extend(intervals.windows(2).map(|p| (*cell, p[0].1, p[1].0)));
+            }
+            all
         };
-        let (a, b) = (intervals(&own), intervals(&of_lasr));
-        println!(
-            "{name}: {} intervals, {} of lasR's not here",
-            a.len(),
-            b.difference(&a).count()
-        );
+        let (a, b) = (gaps(&own), gaps(&of_lasr));
         assert_eq!(a.len(), b.len(), "{name}");
-        assert!(b.difference(&a).count() * 1000 <= b.len(), "{name}");
+        let others = a.symmetric_difference(&b);
+        let lengths: BTreeSet<u64> = others.map(|(_, end, start)| start - end).collect();
+        println!("{name}: {} gaps, others of {lengths:?} records", a.len());
+        assert!(lengths.len() <= 1, "{name}: {lengths:?}");
     }
 }
 

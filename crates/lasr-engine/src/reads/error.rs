@@ -120,6 +120,13 @@ pub enum ReadError {
         /// Why.
         reason: BesideTheGrid,
     },
+    /// A file that `write_lax` cannot index (ST-37).
+    Index {
+        /// The stage.
+        stage: StageName,
+        /// Which file, and why.
+        reason: String,
+    },
     /// An output that cannot be written (EN-34, EN-35).
     Output(OutputError),
 }
@@ -278,6 +285,7 @@ impl fmt::Display for ReadError {
                      a run have one grid"
                 )
             }
+            Self::Index { stage, reason } => write!(f, "{stage}: {reason}"),
             Self::Output(error) => error.fmt(f),
         }
     }

@@ -364,6 +364,11 @@ pub struct OutputFile {
 }
 
 impl OutputFile {
+    /// Where it is until it has its name.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// Which output it is.
     pub fn output(&self) -> &OutputPath {
         &self.output

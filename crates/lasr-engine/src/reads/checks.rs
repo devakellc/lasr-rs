@@ -18,6 +18,7 @@ use lasr_io::{Catalog, CatalogSource, ChunkWarnings, Location, describe_crs};
 
 use super::error::{GpsSources, NAMES_TOLD, ReadError, ReadWarning};
 use super::far::Fit;
+use super::indexes::{self, Indexes};
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
@@ -45,6 +46,8 @@ pub struct Outputs {
     pub(super) stages: Vec<Vec<(Option<usize>, OutputPath)>>,
     /// The VRT of a stage whose files, one for each chunk, are listed in one (IO-58).
     vrts: BTreeMap<usize, OutputPath>,
+    /// The indexes that are made before the chunks run (ST-37).
+    pub(super) indexes: Option<Indexes>,
 }
 
 impl Outputs {
@@ -65,6 +68,11 @@ impl Outputs {
     pub(crate) fn of_chunk(&self, stage: usize, place: usize) -> Option<&OutputPath> {
         self.of(stage, place)
             .filter(|_| self.of_run(stage).is_none() && self.vrt(stage).is_none())
+    }
+
+    /// The indexes that `write_lax` makes before the chunks run.
+    pub(crate) fn indexes(&self) -> Option<&Indexes> {
+        self.indexes.as_ref()
     }
 
     /// The VRT that lists the files of a stage.
@@ -870,6 +878,7 @@ fn points_at_most(
 pub(super) fn outputs(
     plan: &ReadPlan<'_>,
     inputs: &[Location],
+    warnings: &mut Vec<ReadWarning>,
 ) -> Result<(Outputs, Claims), ReadError> {
     let of_catalog = plan.catalog.sources().iter().map(|s| s.location());
     let given = plan.pipeline.catalog().files.iter();
@@ -914,6 +923,7 @@ pub(super) fn outputs(
         }
         outputs.stages.push(files);
     }
+    outputs.indexes = indexes::planned(plan, &mut claims, warnings)?;
     Ok((outputs, claims))
 }
 

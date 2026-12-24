@@ -930,6 +930,10 @@ def pipeline_seeds() -> dict:
                                    + b',"a"' * (room // 4) + b"]" + end),
         "refused_flag.pipeline": (
             head + b'},{"algoname":"summarise","filter":"-keep_first"}]}'),
+        # No case of the corpus has the stage: it writes beside its inputs, which
+        # are read-only there.
+        "write_lax.pipeline": (
+            head + b'},{"algoname":"write_lax","embedded":true,"overwrite":false}]}'),
         "budget_files.pipeline": head.replace(
             b'["a"]', b'["a"' + b',"a"' * 8192 + b"]") + end,
         # The shortest numbers of queries.

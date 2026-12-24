@@ -34,7 +34,8 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   and `classify_with_sor` for noise; `spikefree`, which makes a raster of the
   canopy without pits, and `focal` and `pit_fill`, which work on the cells of a
   raster; `load_matrix` with `transform_with`, which moves points by a matrix;
-  and `load_raster`, which reads GeoTIFF files. The
+  `load_raster`, which reads GeoTIFF files; and `write_lax`, which makes the
+  spatial indexes of LAS and LAZ files. The
   [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.

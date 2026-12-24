@@ -7,6 +7,7 @@
 //! - `late`: what is known once the last point is read: units left out, points beside
 //!   boxes, a server that sends something else;
 //! - `holds`: what holds chunks back: memory, a signal, an output;
+//! - `indexes`: the spatial indexes that a run makes before it reads;
 //! - `matrix`: points moved by a matrix, and what may follow;
 //! - `products`: what stages make for others, and the stages that connect to them;
 //! - `rasters`: the raster files that a run reads by window;
@@ -23,6 +24,7 @@ mod golden;
 mod contract;
 mod ending;
 mod holds;
+mod indexes;
 mod info;
 mod late;
 mod made;
