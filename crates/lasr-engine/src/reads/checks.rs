@@ -4,7 +4,8 @@
 //! chunk (DM-12), and the files that it writes (EN-34, EN-35).
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 
 use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::attribute::canonical;
@@ -18,7 +19,7 @@ use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::Names;
+use crate::describe::{Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{Operation, Pipeline, PixelMethod, Stage, StageName};
 use crate::plan::{Chunk, box_to_read};
@@ -34,6 +35,8 @@ pub struct Outputs {
     /// For each stage, the file of each chunk by its place, in order, or the
     /// one file of the run at the place `None`.
     pub(super) stages: Vec<Vec<(Option<usize>, OutputPath)>>,
+    /// The VRT of a stage whose files, one for each chunk, are listed in one (IO-58).
+    vrts: BTreeMap<usize, OutputPath>,
 }
 
 impl Outputs {
@@ -49,10 +52,30 @@ impl Outputs {
         files.get(at.ok()?).map(|(_, file)| file)
     }
 
-    /// The file that a stage writes for this chunk alone.
+    /// The file that a stage writes for this chunk alone, and that gets its name when
+    /// the chunk ends: no file of a VRT, which is a part of an output of the run.
     pub(crate) fn of_chunk(&self, stage: usize, place: usize) -> Option<&OutputPath> {
         self.of(stage, place)
-            .filter(|_| self.of_run(stage).is_none())
+            .filter(|_| self.of_run(stage).is_none() && self.vrt(stage).is_none())
+    }
+
+    /// The VRT that lists the files of a stage.
+    pub(crate) fn vrt(&self, stage: usize) -> Option<&OutputPath> {
+        self.vrts.get(&stage)
+    }
+
+    /// The files of a stage that get their names when the run ends, each with the place
+    /// of the chunk that it is made of alone.
+    pub(crate) fn at_the_end(
+        &self,
+        stage: usize,
+    ) -> impl Iterator<Item = (Option<usize>, &OutputPath)> {
+        let vrt = self.vrt(stage);
+        let files = self.stages.get(stage).into_iter().flatten();
+        files
+            .filter(move |(place, _)| place.is_none() || vrt.is_some())
+            .map(|(place, file)| (*place, file))
+            .chain(vrt.map(|file| (None, file)))
     }
 
     /// The one file that a stage writes for the run.
@@ -65,7 +88,8 @@ impl Outputs {
 
     /// All of them.
     pub fn iter(&self) -> impl Iterator<Item = &OutputPath> {
-        self.stages.iter().flatten().map(|(_, file)| file)
+        let files = self.stages.iter().flatten().map(|(_, file)| file);
+        files.chain(self.vrts.values())
     }
 }
 
@@ -113,8 +137,12 @@ fn too_fine(
         Some([bounds.ymin(), bounds.ymax()]),
         source.z(),
     ];
+    // Behind a `transform_with` the points are not in that box any more.
     let before = plan.pipeline.stages().iter().enumerate();
-    for (index, stage) in before.take(stopped.unwrap_or(usize::MAX)) {
+    let before = before
+        .take(stopped.unwrap_or(usize::MAX))
+        .take_while(|(_, stage)| !matches!(stage.operation(), Operation::TransformWith { .. }));
+    for (index, stage) in before {
         let sizes = cells(stage.operation()).into_iter().flatten().zip(ends);
         for (size, ends) in sizes.filter_map(|(size, ends)| size.zip(ends)) {
             lasr_algo::check_between(size, ends).map_err(|error| ReadError::Cells {
@@ -156,7 +184,9 @@ pub(crate) fn change(
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
         // Of some of the points.
-        Operation::ClassifyWithIvf { .. } => {
+        Operation::ClassifyWithIvf { .. }
+        | Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. } => {
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
@@ -169,13 +199,35 @@ pub(crate) fn change(
 pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
-    for stage in pipeline.stages() {
+    for (index, stage) in pipeline.stages().iter().enumerate() {
         all.push(schema.clone());
         if let Ok(change) = change(stage, &schema, Descriptors::AllRead) {
             let _ = change.apply_to_schema(&mut schema);
         }
+        if let Some(matrix) = pipeline.moves_by(index) {
+            let _ = matrix.schema(&mut schema);
+        }
     }
     all
+}
+
+/// That the stages after a matrix can do with the chunks of the run (D251).
+pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let chunks = plan.chunks.len();
+    let mut all = 0..plan.descriptions.len();
+    let found = all.find_map(|index| {
+        let reason = needs_one_chunk(plan.pipeline, &plan.descriptions, index)?;
+        Some((index, reason))
+    });
+    match found {
+        Some((stage, (moved, reason))) if chunks > 1 => Err(ReadError::AfterMatrix {
+            stage: name(plan.pipeline, stage),
+            moved: name(plan.pipeline, moved),
+            reason,
+            chunks,
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Checks each `set_crs` (DM-37).
@@ -196,6 +248,20 @@ pub(super) fn crs(pipeline: &Pipeline, warnings: &mut Vec<ReadWarning>) -> Resul
         }
     }
     Ok(())
+}
+
+/// The first stage with a radius that lasR takes for another one (D288): one warning
+/// tells a user of lasR what the numbers of all are.
+pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
+    let mut stages = pipeline.stages().iter().enumerate();
+    stages.find_map(|(index, stage)| match stage.operation() {
+        // Both are the same for 1.
+        Operation::ClassifyWithIpf { radius, .. } if *radius != 1.0 => Some(ReadWarning::Radius {
+            stage: name(pipeline, index),
+            radius: *radius,
+        }),
+        _ => None,
+    })
 }
 
 /// The sources that have GPS times, by their encoding, each once and in the
@@ -437,12 +503,15 @@ fn stages(
         let new = unread.into_iter().filter(|unread| told.first(unread));
         warnings.extend(new.map(ReadWarning::Unread));
         let change = change(stage, &schema, descriptors).map_err(refused)?;
-        change
-            .apply_to_schema(&mut schema)
-            .map_err(|error| ReadError::Stage {
-                stage: name(plan.pipeline, index),
-                error,
-            })?;
+        let moved = change.apply_to_schema(&mut schema);
+        let moved = moved.and_then(|()| match plan.pipeline.moves_by(index) {
+            Some(matrix) => matrix.schema(&mut schema),
+            None => Ok(()),
+        });
+        moved.map_err(|error| ReadError::Stage {
+            stage: name(plan.pipeline, index),
+            error,
+        })?;
     }
     Ok(())
 }
@@ -548,7 +617,14 @@ pub(super) fn outputs(
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
             let is_raster = matches!(stage.operation(), Operation::Rasterize { .. });
-            let output = if is_raster {
+            let is_vrt = Path::new(output)
+                .extension()
+                .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));
+            let output = if is_raster && is_vrt {
+                let (vrt, files) = OutputName::of_vrt(owner, output)?;
+                outputs.vrts.insert(index, claims.claim(&vrt, None)?);
+                files
+            } else if is_raster {
                 OutputName::new(owner, output)?
             } else {
                 OutputName::of_las(owner, output)?

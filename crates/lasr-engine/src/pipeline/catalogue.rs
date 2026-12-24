@@ -58,9 +58,8 @@ pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "triangulate" | "transform_with" | "load_raster" | "load_matrix" | "focal" | "pit_fill"
-        | "spikefree" | "classify_with_sor" | "classify_with_ipf" | "classify_with_csf"
-        | "classify_with_ptd" => Unsupported::Planned(3),
+        "triangulate" | "load_raster" | "focal" | "pit_fill" | "spikefree"
+        | "classify_with_csf" | "classify_with_ptd" => Unsupported::Planned(3),
         "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
             Unsupported::Planned(4)
         }

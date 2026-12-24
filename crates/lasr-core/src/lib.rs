@@ -12,6 +12,7 @@
 //! | [`cloud`] | The point cloud of a chunk and what it carries (DM-7, DM-8) |
 //! | [`record`] | LAS records, as read |
 //! | [`grid`] | Grid alignment (DM-28), the cell of a point (DM-29), the integer cell path (DM-16) |
+//! | [`places`] | The coordinates of points as their sources give them (DM-29, D136) |
 //! | [`raster`] | Rasters (DM-26) |
 //! | [`crs`] | CRS metadata (DM-35, DM-36) and the EPSG table (DM-40) |
 //!
@@ -30,6 +31,7 @@ pub mod crs;
 mod error;
 pub mod flags;
 pub mod grid;
+pub mod places;
 pub mod raster;
 pub mod record;
 pub mod schema;
@@ -42,7 +44,8 @@ pub use crs::{Crs, CrsInfo, CrsKind, CrsSource, LinearUnit};
 pub use error::Error;
 pub use flags::Flag;
 pub use grid::{BoundingBox, Cell, Grid, IntegerGrid, Refusal};
-pub use raster::{Band, NODATA, Raster, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
+pub use places::SourcePlaces;
+pub use raster::{Band, NODATA, Raster, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
 pub use record::{Payload, Record};
 pub use schema::{AttributeId, Schema};
 

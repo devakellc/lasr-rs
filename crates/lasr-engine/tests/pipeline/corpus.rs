@@ -3,8 +3,8 @@
 use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
-    CatalogOptions, Document, Extreme, Operation, Options, Pipeline, PixelMethod, Query, Stage,
-    StopCondition, stages,
+    CatalogOptions, Document, Extreme, Operation, Operator, Options, Pipeline, PixelMethod, Query,
+    Stage, StopCondition, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -12,10 +12,14 @@ use serde_json::{Value, json};
 use super::{cases, fuzz_pipeline, load, path, read};
 
 /// The messages of the cases that are refused, in their order.
-const REFUSED: [(&str, &str); 5] = [
+const REFUSED: [(&str, &str); 6] = [
     (
         "filter_text_after_number",
         "stage 3, 'summarise': `filter`: the filter 'Z > 205 & Z < 210' is not a condition: '205 & Z < 210' is not a decimal number; give several conditions as several filters",
+    ),
+    (
+        "load_matrix_check",
+        "stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows",
     ),
     (
         "processing_independent_files_query",
@@ -168,6 +172,21 @@ fn construct(json: &Value) -> Stage {
                 default,
             )
         }
+        "load_matrix" => {
+            let matrix = numbers(take("matrix")).try_into().unwrap();
+            stages::load_matrix(matrix, boolean(take("check")))
+        }
+        "transform_with" => {
+            let operator = match string(take("operator")) {
+                "-" => Operator::Subtract,
+                "+" => Operator::Add,
+                "=" => Operator::Set,
+                other => panic!("{other}"),
+            };
+            let store = Some(string(take("store_in_attribute"))).filter(|name| !name.is_empty());
+            let bilinear = boolean(take("bilinear"));
+            stages::transform_with(string(take("connect")), operator, store, bilinear)
+        }
         "write_las" => {
             let [version, pdrf] =
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
@@ -206,6 +225,16 @@ fn construct(json: &Value) -> Stage {
             stages::classify_with_ivf(&res, n, class, &filter)
         }
         "sort" => stages::sort_points(boolean(take("spatial"))),
+        "classify_with_sor" => {
+            let [k, class] = ["k", "class"].map(|key| take(key).as_u64().unwrap());
+            let m = number(take("m"));
+            stages::classify_with_sor(k as usize, m, class as u8, &filter)
+        }
+        "classify_with_ipf" => {
+            let [n, class] = ["n", "class"].map(|key| take(key).as_u64().unwrap());
+            let radius = number(take("radius"));
+            stages::classify_with_ipf(radius, n as usize, class as u8, &filter)
+        }
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -267,9 +296,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and the
-    // six on voxels and cells.
-    assert_eq!(seen.len(), 21, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, and ten of
+    // phase 3.
+    assert_eq!(seen.len(), 25, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
@@ -363,6 +392,22 @@ fn absent_keys_take_the_defaults_of_lasr() {
         (json!({"algoname": "sort"}), stages::sort_points(true)),
     ] {
         assert_eq!(of(stage.clone()), second(made.unwrap()), "{stage}");
+    }
+    // Those that classify noise have no such case.
+    for (name, made) in [
+        (
+            "classify_with_sor",
+            stages::classify_with_sor(10, 3.0, 18, &[]),
+        ),
+        (
+            "classify_with_ipf",
+            stages::classify_with_ipf(1.0, 0, 18, &[]),
+        ),
+    ] {
+        let stages = json!([{"algoname": "build_catalog", "files": ["a.las"]},
+                            {"algoname": "reader"}, {"algoname": name}]);
+        let read = read(&json!({"pipeline": stages})).unwrap().pipeline;
+        assert_eq!(read.stages()[1], uid(made.unwrap()));
     }
 
     let both = handwritten("hw_reader_circles_and_rectangles").pipeline;
@@ -492,6 +537,10 @@ fn constructors_check_their_arguments() {
             stages::classify_with_ivf(&[1.0, 1.0, 0.0], 6, 18, &[]),
             "`res_z`",
         ),
+        (stages::classify_with_sor(1, 6.0, 18, &[]), "`k`"),
+        (stages::classify_with_sor(8, nan, 18, &[]), "`m`"),
+        (stages::classify_with_ipf(0.0, 1, 18, &[]), "`radius`"),
+        (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),

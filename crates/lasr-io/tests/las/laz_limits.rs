@@ -308,6 +308,7 @@ fn the_layers_of_what_is_not_selected_are_not_decoded() {
     let unit = &f.units().unwrap().unwrap()[0];
     let chunk = &data[unit.bytes().start as usize..unit.bytes().end as usize];
     let layers: Vec<_> = point.iter().chain(&color).collect();
+    let plane = f.select_plane().unwrap();
     let sizes = size + 4;
     let mut at = sizes + 4 * layers.len();
     for (k, (layer, holds)) in layers.iter().enumerate() {
@@ -321,6 +322,14 @@ fn the_layers_of_what_is_not_selected_are_not_decoded() {
         let cut_unit = Unit::chunk(0..100, 0..cut.len() as u64);
         let read = |s: &Selection| f.decode(&cut_unit, &cut, &f.select(s));
         assert!(read(&Selection::all()).is_err(), "{layer}");
+        // X and Y alone need the first.
+        match f.decode(&cut_unit, &cut, &plane) {
+            Ok(cloud) => {
+                assert!(k > 0);
+                assert_eq!([cloud.x(), cloud.y()], [whole.x(), whole.y()]);
+            }
+            Err(e) => assert_eq!(k, 0, "{layer}: {e}"),
+        }
         for attribute in names(&f) {
             let needed = holds.contains(&"*") || holds.contains(&attribute.as_str());
             match read(&Selection::of([attribute.clone()])) {
@@ -333,6 +342,11 @@ fn the_layers_of_what_is_not_selected_are_not_decoded() {
         }
     }
     assert_eq!(at, chunk.len());
+    // Nothing is spared where a record is stored in one piece.
+    let of_one_piece = made("laszip/formats_las1.2_pdrf3.laz");
+    assert!(of_one_piece.select_plane().is_none());
+    let uncompressed = open("synthetic/formats/las1.4_pdrf8.las");
+    assert!(uncompressed.select_plane().is_none());
 }
 
 /// D43: 4,096 points per byte of a unit are accepted, one more refused,

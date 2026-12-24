@@ -265,6 +265,11 @@ impl Attribute {
         }
     }
 
+    /// Another scale and offset, for the coordinates.
+    pub(crate) fn set_scaling(&mut self, scaling: Scaling) {
+        self.scaling = scaling;
+    }
+
     /// The name.
     pub fn name(&self) -> &str {
         &self.name

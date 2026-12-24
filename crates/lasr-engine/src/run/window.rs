@@ -9,24 +9,26 @@ use lasr_io::copc::CopcFile;
 use lasr_io::las::{CandidateRead, Candidates, LasFile, Selected, Selection};
 use lasr_io::{BatchRead, Error, ReadKind, Units};
 
+use super::first::First;
 use super::memory::{Admission, Kept, Shortfalls, keeping};
 use super::shared::Shared;
 use super::{RunSettings, lock};
 use crate::plan::{Chunk, ChunkSource};
 use crate::reads::{
-    ChunkEstimate, FilePiece, Mode, OpenSource, Plain, ReadError, ReadPlan, ReadUnit, Reader,
-    Window, WindowUnit,
+    ChunkEstimate, Estimate, Extent, FilePiece, Mode, OpenSource, Plain, ReadError, ReadPlan,
+    ReadUnit, Reader, Window, WindowUnit,
 };
 
 /// Whether the chunks of a run share units: those that cut files, by a grid, by
-/// queries or by themselves (EN-12). A chunk by file reads the whole of its own, and
-/// strips of its neighbours for the buffer, which are decoded again (OQ-9).
+/// queries or by themselves (EN-12), and those by file that read their neighbours for
+/// a buffer. Without one, each file is of one chunk.
 pub(super) fn shares(plan: &ReadPlan<'_>) -> bool {
     let chunks = plan.chunks();
-    let mut all = chunks.iter();
-    let cuts = plan.pipeline().catalog().chunk != 0.0
-        || all.any(|c| c.query().is_some() || c.piece().is_some());
-    cuts && chunks.len() > 1 && plan.mode() != Mode::NoPoints
+    if chunks.len() < 2 || plan.mode() == Mode::NoPoints {
+        return false;
+    }
+    let shares = |c: Chunk| c.query().is_some() || c.piece().is_some() || c.sources().len() > 1;
+    plan.pipeline().catalog().chunk != 0.0 || chunks.iter().any(shares)
 }
 
 /// Whether a piece of a file is read in one go after another: through a cursor when
@@ -104,14 +106,16 @@ impl Other {
 }
 
 /// What a chunk reads.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Listed {
     /// Its units, in reading order.
-    pub(super) units: Vec<usize>,
+    pub(super) units: Arc<[usize]>,
     /// What it is estimated to take, with what the run has learned.
     pub(super) estimate: ChunkEstimate,
     /// What it is estimated to keep of each of its sources, without that.
     pub(super) kept: Vec<Kept>,
+    /// The memory that it is let in with.
+    admitted: u64,
 }
 
 pub(super) struct WindowRun {
@@ -120,7 +124,7 @@ pub(super) struct WindowRun {
     /// Of every chunk, beside its estimate.
     beside: u64,
     units: Vec<WindowUnit>,
-    /// What each chunk reads, until it does.
+    /// What each chunk reads, until it ended.
     chunks: Mutex<Vec<Option<Result<Listed, ReadError>>>>,
     /// The units that are fetched ahead, those of remote sources, and for each unit
     /// its number among them.
@@ -173,7 +177,7 @@ impl WindowRun {
             places,
             units,
             chunks,
-            kept,
+            of_sources,
         } = window;
         let shares = shares(plan);
         let mut sources = HashMap::new();
@@ -226,21 +230,31 @@ impl WindowRun {
             }
         }
         let others = chunks.iter().map(|_| OnceLock::new()).collect();
-        let listed = places.clone().zip(chunks).zip(kept);
-        let listed = listed.map(|((place, chunk), kept)| {
-            chunk.map(|(units, estimate)| {
+        let extents: HashMap<usize, Option<Extent>> = sources
+            .into_iter()
+            .map(|(index, open)| (index, open.map(|open| open.extent())))
+            .collect();
+        let listed = places.clone().zip(chunks).zip(of_sources);
+        let listed = listed.map(|((place, chunk), of_sources)| {
+            chunk.map(|(units, mut estimate)| {
+                if settings.gathers {
+                    estimate = estimate.gathering();
+                }
                 let chunk = plan.chunks().get(place);
                 let sources = chunk.iter().flat_map(|chunk| chunk.sources());
-                let of_source = |(source, points): (&ChunkSource, f64)| Kept {
+                let of_source = |(source, of): (&ChunkSource, Estimate)| Kept {
                     source: source.index,
-                    points,
+                    points: of.kept,
+                    decoded: of.decoded as f64,
+                    extent: extents.get(&source.index).copied().flatten(),
                     by_boxes: false,
                 };
-                let kept = sources.zip(kept).map(of_source).collect();
+                let kept = sources.zip(of_sources).map(of_source).collect();
                 Listed {
-                    units,
+                    units: units.into(),
                     estimate,
                     kept,
+                    admitted: 0,
                 }
             })
         });
@@ -303,7 +317,11 @@ impl WindowRun {
         let mut chunks = lock(&self.chunks);
         let listed = &mut chunks[place - self.places.start];
         match listed {
-            Some(Ok(listed)) => Ok(self.admit(plan, listed, batches, memory)),
+            Some(Ok(listed)) => {
+                let admission = self.admit(plan, listed, batches, memory);
+                listed.admitted = admission.estimate;
+                Ok(admission)
+            }
             _ => match listed.take() {
                 Some(Err(error)) => Err(error),
                 _ => Ok(Admission::NONE),
@@ -342,7 +360,46 @@ impl WindowRun {
             sum += lock(shortfalls).corrected(*kept);
         }
         listed.estimate = keeping(listed.estimate, sum);
-        Some(self.admit(plan, listed, batches, memory))
+        let admission = self.admit(plan, listed, batches, memory);
+        listed.admitted = admission.estimate;
+        Some(admission)
+    }
+
+    /// The most memory that a chunk may take which runs or is about to start: as long
+    /// as the points that it keeps are estimated by the box that a source declares,
+    /// what the first units of the source say of that box (EN-24). It is asked for each
+    /// chunk that runs, for each that is to start: where all points that it decodes
+    /// take no more than `little` nothing is looked up.
+    pub(super) fn at_most(
+        &self,
+        place: usize,
+        little: u64,
+        shortfalls: &Mutex<Shortfalls>,
+        first: &First,
+    ) -> Option<u64> {
+        let chunks = lock(&self.chunks);
+        let listed = chunks.get(place.checked_sub(self.places.start)?)?;
+        let listed = listed.as_ref()?.as_ref().ok()?;
+        let with = |points: f64| {
+            let more = (points - listed.estimate.reads.kept).max(0.0);
+            // Saturates.
+            let more = (more * listed.estimate.per_point).ceil() as u64;
+            listed.admitted.saturating_add(more)
+        };
+        let all = with(listed.estimate.reads.decoded as f64);
+        if all <= little {
+            return Some(all);
+        }
+        let shortfalls = lock(shortfalls);
+        let estimated = |kept: &Kept| shortfalls.corrected(*kept).min(kept.decoded);
+        Some(with(first.at_most(&listed.kept, estimated)))
+    }
+
+    /// What a chunk reads that has not ended.
+    fn listed(&self, place: usize) -> Option<Listed> {
+        let at = place.checked_sub(self.places.start)?;
+        let chunks = lock(&self.chunks);
+        chunks.get(at)?.as_ref()?.as_ref().ok().cloned()
     }
 
     fn admit(
@@ -381,9 +438,8 @@ impl WindowRun {
         batches: usize,
         memory: u64,
     ) -> (Listed, Admission) {
-        let listed = lock(&self.chunks)[place - self.places.start].take();
-        match listed {
-            Some(Ok(listed)) => {
+        match self.listed(place) {
+            Some(listed) => {
                 let admission = self.admit(plan, &listed, batches, memory);
                 (listed, admission)
             }
@@ -405,6 +461,7 @@ impl WindowRun {
 
     /// The chunk will not read, or no more.
     pub(super) fn leave(&self, place: usize) {
+        let _ = lock(&self.chunks)[place - self.places.start].take();
         self.ahead.skip(place - self.places.start);
     }
 

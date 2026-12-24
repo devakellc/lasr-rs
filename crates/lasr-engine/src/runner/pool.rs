@@ -97,6 +97,11 @@ impl Pool {
         self.threads
     }
 
+    /// The pool for who takes one of rayon; `None` for the global one.
+    pub(crate) fn own(&self) -> Option<&rayon::ThreadPool> {
+        self.own.as_ref()
+    }
+
     /// Runs `job` on the pool while the calling thread waits, or at once on a
     /// thread of the pool itself. A panic of the job, or of what it started on
     /// other threads of the pool, is an error (EN-20).

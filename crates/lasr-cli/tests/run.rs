@@ -24,16 +24,17 @@ use serde_json::Value;
 const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (101, 21);
-const LEAST_LARGE: (usize, usize) = (77, 20);
+const LEAST: (usize, usize) = (142, 21);
+const LEAST_LARGE: (usize, usize) = (103, 21);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
-const REFUSED: [&str; 7] = [
+const REFUSED: [&str; 8] = [
     "filter_text_after_number",
     "reader_flag_on_stage",
     "reader_head_on_stage",
     "summarise_las15",
     "summarise_metrics_name_tail",
+    "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
@@ -110,6 +111,7 @@ fn lasr(arguments: &[&str]) -> Command {
 
 /// Gives a command its arguments, no input, and pipes for what it writes.
 fn set(command: &mut Command, arguments: &[&str]) {
+    let arguments = running::with_memory(arguments);
     command.args(arguments).stdin(Stdio::null());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
 }
@@ -289,11 +291,12 @@ impl Case<'_> {
                 assert!(deviates, "{id}: lasR fails");
             }
             for stage in found.as_array().unwrap() {
-                let files = stage
+                // One of `load_matrix` is the bare matrix.
+                let values = stage
                     .as_object()
-                    .unwrap()
-                    .values()
-                    .filter_map(Value::as_array);
+                    .into_iter()
+                    .flat_map(|stage| stage.values());
+                let files = values.filter_map(Value::as_array);
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
@@ -503,18 +506,20 @@ fn streams_that_take_nothing() {
     assert_eq!(status, Some(0));
     assert!(serde_json::from_str::<Value>(&out).is_ok());
 
-    // A pipe whose reader is gone, on either stream.
+    // A pipe whose reader is gone, on either stream, before the program starts: one that
+    // goes later leaves room for the few bytes, which are then written.
     for closed in ["1", "2"] {
-        let mut child = lasr(&["run", &damaged]).spawn().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = lasr(&["run", &damaged]);
         if closed == "1" {
-            drop(child.stdout.take());
+            command.stdout(writer);
         } else {
-            drop(child.stderr.take());
+            command.stderr(writer);
         }
-        let output = Running::of(child).end();
-        let error = String::from_utf8(output.stderr).unwrap();
-        let status = if closed == "1" { 1 } else { 0 };
-        assert_eq!(output.status.code(), Some(status), "{error}");
+        let (status, _, error) = ran(&mut command);
+        let expected = if closed == "1" { 1 } else { 0 };
+        assert_eq!(status, Some(expected), "{error}");
         assert!(!error.contains("panic"), "{error}");
     }
 
@@ -632,6 +637,32 @@ fn every_warning_is_told_once() {
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
 }
 
+/// `plan` names the buffer of the stages that find noise and `run` gives the points their
+/// class; both warn of a radius that lasR takes for a square, once (ST-17, D288).
+#[test]
+fn stages_that_find_noise() {
+    let scratch = Scratch::new();
+    let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let stages = r#", {"algoname": "classify_with_sor", "k": 8, "m": 1, "class": 30},
+        {"algoname": "classify_with_ipf", "radius": 14.5, "n": 0, "class": 31},
+        {"algoname": "summarise"}"#;
+    let file = scratch.pipeline(&[&west, &east], stages);
+    let (status, plan, error) = run(&["plan", &file, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert!(plan.contains(r#""buffer": 24.5"#), "{plan}");
+    assert_eq!(error.matches("square root").count(), 1, "{error}");
+    let (status, printed, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert_eq!(error.matches("square root").count(), 1, "{error}");
+    let result: Value = serde_json::from_str(&printed).unwrap();
+    let classes = &result[0]["summary"]["npoints_per_class"];
+    let of = |class: u64| {
+        let classes = classes.as_array().unwrap();
+        classes.iter().any(|entry| entry[0].as_u64() == Some(class))
+    };
+    assert!(of(30) && of(31), "{classes}");
+}
+
 /// A signal while the result waits for its reader ends the program, with nothing left
 /// to clean up.
 #[cfg(unix)]
@@ -675,57 +706,64 @@ fn with_options(file: &str, options: &str) {
 #[cfg(unix)]
 #[test]
 fn a_signal_while_nobody_reads_a_pipe() {
-    for name in [
-        "--result",
-        "--report",
-        "/dev/stdout",
-        "log_file",
-        "progress_file",
-    ] {
-        let Some(mut command) = running::heeding("TERM", env!("CARGO_BIN_EXE_lasr")) else {
-            return;
-        };
-        let scratch = Scratch::new();
-        let source = data("synthetic/edges/tiles/west.las");
-        // More than a pipe holds.
-        let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
-        let pipe = pipe_at(&scratch, "pipe");
-        let mut arguments = vec!["run", &file];
-        let is_of_run = match name {
-            "/dev/stdout" => {
-                arguments.extend(["--result", name]);
-                true
-            }
-            "--result" | "--report" => {
-                arguments.extend([name, &pipe]);
-                true
-            }
-            _ => {
-                with_options(&file, &format!("\"{name}\": \"{pipe}\""));
-                false
-            }
-        };
-        set(&mut command, &arguments);
-        let mut child = command.spawn().unwrap();
-        let unread = child.stdout.take().unwrap();
-        let mut child = Running::of(child);
-        if is_of_run {
-            child.says("100 %");
-        }
-        std::thread::sleep(Duration::from_millis(200));
-        assert!(child.runs(), "{name}: {}", child.error());
-        child.kill("TERM");
-        assert_eq!(
-            child.status().code(),
-            Some(143),
-            "{name}: {}",
-            child.error()
-        );
-        let printed = std::io::read_to_string(unread).unwrap();
-        assert!(printed.is_empty() || name == "/dev/stdout", "{name}");
-        let names = ["p.json", "pipe"].map(String::from);
-        assert_eq!(scratch.names(), BTreeSet::from(names), "{name}");
+    for name in ["--result", "--report", "/dev/stdout"] {
+        assert!(signal_at_a_pipe(name, Duration::from_millis(200)), "{name}");
     }
+    // Nothing says that these wait for a reader.
+    for name in ["log_file", "progress_file"] {
+        running::patiently(|pause| signal_at_a_pipe(name, pause));
+    }
+}
+
+/// A run with a pipe that nobody reads, and a signal after a pause. `false` when the
+/// program did not listen to signals yet.
+#[cfg(unix)]
+fn signal_at_a_pipe(name: &str, pause: Duration) -> bool {
+    use std::os::unix::process::ExitStatusExt;
+
+    let Some(mut command) = running::heeding("TERM", env!("CARGO_BIN_EXE_lasr")) else {
+        return true;
+    };
+    let scratch = Scratch::new();
+    let source = data("synthetic/edges/tiles/west.las");
+    // More than a pipe holds.
+    let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
+    let pipe = pipe_at(&scratch, "pipe");
+    let mut arguments = vec!["run", &file];
+    let is_of_run = match name {
+        "/dev/stdout" => {
+            arguments.extend(["--result", name]);
+            true
+        }
+        "--result" | "--report" => {
+            arguments.extend([name, &pipe]);
+            true
+        }
+        _ => {
+            with_options(&file, &format!("\"{name}\": \"{pipe}\""));
+            false
+        }
+    };
+    set(&mut command, &arguments);
+    let mut child = command.spawn().unwrap();
+    let unread = child.stdout.take().unwrap();
+    let mut child = Running::of(child);
+    if is_of_run {
+        child.says("100 %");
+    }
+    std::thread::sleep(pause);
+    assert!(child.runs(), "{name}: {}", child.error());
+    child.kill("TERM");
+    let status = child.status();
+    if !is_of_run && status.signal() == Some(15) {
+        return false;
+    }
+    assert_eq!(status.code(), Some(143), "{name}: {}", child.error());
+    let printed = std::io::read_to_string(unread).unwrap();
+    assert!(printed.is_empty() || name == "/dev/stdout", "{name}");
+    let names = ["p.json", "pipe"].map(String::from);
+    assert_eq!(scratch.names(), BTreeSet::from(names), "{name}");
+    true
 }
 
 /// The reader of a progress or a log file that is a pipe leaves while the run goes on:
@@ -812,10 +850,17 @@ fn interrupt_twice(child: &Running) {
 #[cfg(unix)]
 #[test]
 fn a_second_interrupt_ends_a_run_that_is_stuck() {
+    // At first 0.4 s without another line.
+    running::patiently(|pause| interrupts_at_a_full_pipe(2 * pause));
+}
+
+/// `false` when the run was not stuck yet, and ended at the first signal.
+#[cfg(unix)]
+fn interrupts_at_a_full_pipe(pause: Duration) -> bool {
     use std::os::unix::process::ExitStatusExt;
 
     let Some(shell) = running::heeding("INT", "sh") else {
-        return;
+        return true;
     };
     let scratch = Scratch::new();
     let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
@@ -836,7 +881,7 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
     let size = || fs::metadata(&timings).map_or(0, |file| file.len());
     let mut before = 0;
     loop {
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(pause);
         assert!(child.runs(), "{}", child.error());
         child.wait_a_little("it is not stuck");
         let now = size();
@@ -851,10 +896,23 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
         let numbers: Vec<&str> = of_files.unwrap().split_whitespace().skip(3).collect();
         assert_eq!(numbers[0], numbers[1], "{limits}");
     }
-    interrupt_twice(&child);
-    // As if nobody listened.
+    child.kill("INT");
+    // One that comes less than half a second after the first is the same Ctrl-C, and a
+    // machine under load may bring the two together.
+    while child.runs() {
+        child.wait_a_little("it does not end");
+        std::thread::sleep(Duration::from_millis(700));
+        if child.runs() {
+            child.kill("INT");
+        }
+    }
     let status = child.status();
+    if status.code() == Some(130) {
+        return false;
+    }
+    // As if nobody listened.
     assert_eq!(status.signal(), Some(2), "{status}");
+    true
 }
 
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when

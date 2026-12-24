@@ -308,14 +308,24 @@ pub const CELLS: [&str; 14] = [
     "sort_spatial",
 ];
 
+/// The cases of the stages that classify noise, which `noise` compares.
+pub const NOISE: [&str; 4] = [
+    "classify_ipf",
+    "classify_sor",
+    "hw_classify_ipf_filter",
+    "hw_classify_sor_filter",
+];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 23] = [
+    const STAGES: [&str; 25] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
+        "classify_with_ipf",
         "classify_with_ivf",
+        "classify_with_sor",
         "delete_points",
         "edit_attribute",
         "filter",
@@ -342,6 +352,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(CELLS);
+    named.extend(NOISE);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);
@@ -491,6 +502,37 @@ fn the_points_are_those_that_lasr_writes() {
                 assert_eq!(ours.storage(), attribute.storage(), "{id}");
                 assert_eq!(ours.scaling(), attribute.scaling(), "{id}");
             }
+        }
+    }
+}
+
+/// ST-14, V297: lasR cuts coordinates off, so they are within a step of its own. The
+/// scales, the offsets and everything else are the same.
+#[test]
+fn a_matrix_moves_the_points_as_in_lasr() {
+    for (id, file) in [
+        ("transform_matrix_rotate", "rotated.las"),
+        ("transform_matrix_translate", "translated.las"),
+    ] {
+        let case = Manifest::load().case(id);
+        let golden = super::deviating::read(case.dir.join(file));
+        let run = engine::try_run(id, 2).unwrap();
+        let of_lasr = super::golden::json(&case.dir.join("result.json"));
+        assert_eq!(run.results[0], of_lasr[0], "{id}");
+        let cloud = super::pipeline::joined(run.written).unwrap();
+        let scalings = cloud.schema().coordinates();
+        assert_eq!(scalings, golden.schema().coordinates(), "{id}");
+        for attribute in golden.schema().attributes() {
+            let name = attribute.name();
+            let (found, lasr) = (values(&cloud, name), values(&golden, name));
+            let (found, lasr) = (found.unwrap(), lasr.unwrap());
+            assert_eq!(found.len(), lasr.len(), "{id}");
+            let step = match ["X", "Y", "Z"].iter().position(|axis| *axis == name) {
+                Some(axis) => scalings[axis].scale() * 1.001,
+                None => 0.0,
+            };
+            let mut both = found.iter().zip(&lasr);
+            assert!(both.all(|(a, b)| (a - b).abs() <= step), "{id}: {name}");
         }
     }
 }

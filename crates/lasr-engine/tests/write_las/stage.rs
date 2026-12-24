@@ -423,7 +423,9 @@ fn an_interrupted_run() {
             hook: &|chunk, _| {
                 if chunk.plan().place() == 1 {
                     asked.store(true, Ordering::SeqCst);
+                    let waits = std::time::Instant::now();
                     while chunk.runner().check().is_ok() {
+                        assert!(waits.elapsed().as_secs() < 60, "nothing stops the chunk");
                         std::thread::sleep(std::time::Duration::from_millis(1));
                     }
                 }

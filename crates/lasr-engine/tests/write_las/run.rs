@@ -77,6 +77,9 @@ pub struct How<'a> {
     /// The memory for the pieces that wait, beside the file for others.
     pub waiting: u64,
     pub before: Before<'a>,
+    /// The chunk and the batch before which, after `before`, the chunk waits until the
+    /// runner has stopped it, which looks for a signal now and then.
+    pub until_stopped: Option<(usize, usize)>,
     /// What becomes of a batch before the first stage.
     pub change: &'a (dyn Fn(PointCloud) -> PointCloud + Sync),
     pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
@@ -90,6 +93,7 @@ impl Default for How<'_> {
             keep_going: false,
             waiting: WAITING_MEMORY,
             before: &|_, _| Ok(()),
+            until_stopped: None,
             change: &|cloud| cloud,
             interrupted: &|| None,
         }
@@ -321,6 +325,12 @@ fn of_chunk(
         let mut number = 0;
         batches(pipeline, reads, planned, batch, &mut |mut cloud| {
             (how.before)(chunk.place(), number)?;
+            let waits = std::time::Instant::now();
+            while how.until_stopped == Some((chunk.place(), number)) {
+                chunk.check()?;
+                assert!(waits.elapsed().as_secs() < 60, "nothing stops the chunk");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             number += 1;
             cloud = (how.change)(cloud);
             for (index, stage) in pipeline.stages().iter().enumerate().take(stopped) {
@@ -330,7 +340,10 @@ fn of_chunk(
                         writer.add(chunk, *to, &cloud, TileTimes::default())?
                     }
                     Some((_, None)) => {}
-                    None => chunk.compute(|| apply(stage, &mut cloud))?,
+                    None => chunk.compute(|| match pipeline.moves_by(index) {
+                        Some(matrix) => matrix.apply(&mut cloud).unwrap(),
+                        None => apply(stage, &mut cloud),
+                    })?,
                 }
             }
             Ok(())

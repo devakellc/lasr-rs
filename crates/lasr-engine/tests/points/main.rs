@@ -14,6 +14,8 @@
 //!   lasR, in one chunk and in many;
 //! - `cases`: every case of point stages: run, refused, or named with the part
 //!   of the engine that it waits for;
+//! - `noise`: `classify_with_sor` and `classify_with_ipf` (FX-23, FX-24), against loops
+//!   over all pairs of points and lasR, in one chunk and in many;
 //! - `deviating`: what the specification says of the fields that a deviation
 //!   names, computed otherwise than by the product;
 //! - `pruning`: pipelines made at random, with and without what is not decoded;
@@ -30,6 +32,7 @@ mod cases;
 mod cells;
 mod deviating;
 mod engine;
+mod noise;
 mod pipeline;
 mod pruning;
 mod stages;

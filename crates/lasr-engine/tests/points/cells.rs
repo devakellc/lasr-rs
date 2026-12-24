@@ -643,6 +643,74 @@ fn a_chunk_has_the_whole_cells_of_its_points() {
     }
 }
 
+/// D323: whole cells and voxels lie along the axes of the points that a matrix turned,
+/// across those of the buffer, and their corners are farther away than their sides; a
+/// distance around a point is as long as before. Chunks see all that one chunk sees.
+#[test]
+fn behind_a_turn_the_needs_of_cells_grow_and_those_of_distances_do_not() {
+    let turn = |degrees: f64| {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let matrix = json!([cos, -sin, 0, 0, sin, cos, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+        let turn = json!({"algoname": "load_matrix", "uid": "turn", "matrix": matrix});
+        let turned = json!({"algoname": "transform_with", "connect": "turn"});
+        vec![turn, turned]
+    };
+    let grid = json!({"algoname": "filter_grid", "res": 4});
+    let pixel = sampled("sampling_pixel", 1);
+    let voxel = sampled("sampling_voxel", 1);
+    let ivf = json!({"algoname": "classify_with_ivf", "res_x": 3, "res_y": 4, "res_z": 2,
+                     "n": 20});
+    let poisson = sampled("sampling_poisson", 1);
+    let first = sampled("sampling_poisson", 0);
+    let half = 2f64.sqrt();
+    for (stages, straight, turned) in [
+        (vec![grid.clone()], 4.0, 4.0 * half),
+        (vec![pixel.clone()], 4.0, 4.0 * half),
+        (vec![voxel.clone()], 4.0, 4.0 * half),
+        // The diagonal of two voxels.
+        (vec![ivf.clone()], 8.0, 10.0),
+        (vec![poisson.clone()], 20.0, 20.0),
+        (vec![first], 4.0, 4.0),
+        (vec![grid.clone(), poisson], 24.0, 20.0 + 4.0 * half),
+    ] {
+        for (degrees, expected) in [(0.0, straight), (90.0, straight), (45.0, turned)] {
+            let mut all = turn(degrees);
+            all.extend(stages.iter().cloned());
+            let found = width_of(&files(&FILE, 16.0), &all);
+            assert!((found - expected).abs() < 1e-9, "{stages:?}: {found}");
+        }
+    }
+    for stages in [
+        vec![grid],
+        vec![pixel],
+        vec![voxel.clone()],
+        vec![ivf.clone()],
+        vec![voxel, ivf],
+    ] {
+        for degrees in [45.0, 20.0] {
+            let mut all = turn(degrees);
+            all.extend(stages.iter().cloned());
+            let of = |chunk| sorted(core(&run(&files(&FILE, chunk), &all, HOW).points));
+            let one = of(ONE);
+            for chunk in [7.0, 11.0, 16.0] {
+                assert!(of(chunk) == one, "{stages:?}, {degrees} degrees: {chunk}");
+            }
+        }
+    }
+}
+
+/// The buffer of a run (EN-15).
+fn width_of(catalog: &Value, stages: &[Value]) -> f64 {
+    let mut all = vec![catalog.clone(), json!({"algoname": "reader"})];
+    all.extend(stages.iter().cloned());
+    let text = json!({ "pipeline": all }).to_string();
+    let read = pipeline::read(text.as_bytes()).unwrap().pipeline;
+    let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+    let catalog = Catalog::build(&read.catalog().files, &sources).unwrap();
+    let plan = ReadPlan::new(&read, &catalog, &sources, ReadSettings::default(), &[]);
+    plan.unwrap().chunks().buffer().width()
+}
+
 /// D272: the points that a `sampling_poisson` keeps in their order.
 #[test]
 fn a_choice_that_depends_on_the_chunks_is_a_warning() {

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use lasr_core::PointCloud;
 
-use super::contract::{Execute, Needs, StageChunk, StageRun};
+use super::contract::{Connectable, Execute, Needs, RunKind, StageChunk, StageRun};
 use crate::output::OutputFiles;
 use crate::plan;
 use crate::result::StageResult;
@@ -17,8 +17,10 @@ pub(super) type Made = Box<dyn Any + Send>;
 
 /// An [`Execute`].
 pub(super) trait AnyStage: Sync {
+    fn told(&mut self, run: RunKind);
     fn needs(&self, threads: usize) -> Needs;
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error>;
+    fn product(&self) -> Option<&dyn Connectable>;
     fn sink(&self) -> Option<&dyn Ordered>;
     fn begin<'e>(&'e self, chunk: &StageChunk<'_>) -> Result<Box<dyn InChunk + 'e>, Error>;
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Made, Error>;
@@ -31,6 +33,7 @@ pub(super) trait InChunk {
     fn take(&mut self, chunk: &StageChunk<'_>, part: Made) -> Result<(), Error>;
     fn end(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error>;
     fn commit(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error>;
+    fn merge(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error>;
     /// Its output, and what that [holds](Execute::held).
     fn output(self: Box<Self>) -> Result<(Made, usize), Error>;
 }
@@ -51,12 +54,20 @@ const OF_ANOTHER: Error = Error::Misused("a stage gets what another made");
 const OUT_OF_TURN: Error = Error::Misused("the calls of a stage come out of their order");
 
 impl<S: Execute> AnyStage for S {
+    fn told(&mut self, run: RunKind) {
+        Execute::told(self, run);
+    }
+
     fn needs(&self, threads: usize) -> Needs {
         Execute::needs(self, threads)
     }
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
         Execute::prepare(self, files)
+    }
+
+    fn product(&self) -> Option<&dyn Connectable> {
+        Execute::product(self)
     }
 
     fn sink(&self) -> Option<&dyn Ordered> {
@@ -107,6 +118,11 @@ impl<S: Execute> InChunk for OfChunk<'_, S> {
     fn commit(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error> {
         let output = self.output.as_mut().ok_or(OUT_OF_TURN)?;
         self.stage.commit(chunk, output)
+    }
+
+    fn merge(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error> {
+        let output = self.output.as_mut().ok_or(OUT_OF_TURN)?;
+        self.stage.merge(chunk, output)
     }
 
     fn output(self: Box<Self>) -> Result<(Made, usize), Error> {

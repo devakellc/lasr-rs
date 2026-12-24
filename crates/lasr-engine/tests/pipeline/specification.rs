@@ -31,7 +31,21 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
-/// The least that a stage that is built needs.
+/// The stages of phase 3 that are read.
+const OF_PHASE_3: [&str; 10] = [
+    "load_matrix",
+    "transform_with",
+    "classify_with_sor",
+    "classify_with_ipf",
+    "classify_with_ivf",
+    "filter_grid",
+    "sampling_voxel",
+    "sampling_pixel",
+    "sampling_poisson",
+    "sort",
+];
+
+/// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
         "build_catalog" => json!({"files": ["a.las"]}),
@@ -46,6 +60,10 @@ pub(super) fn least(algoname: &str) -> Value {
         "write_las" => json!({"output": "a.las"}),
         "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
         "sampling_poisson" => json!({"distance": 1}),
+        "load_matrix" => {
+            json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
+        }
+        "transform_with" => json!({"connect": "m"}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -57,6 +75,11 @@ pub(super) fn with(stage: Value) -> Value {
     match stage["algoname"].as_str().unwrap() {
         "build_catalog" => json!({"pipeline": [stage, {"algoname": "reader"}]}),
         "reader" | "reader_las" => document(json!([stage])),
+        "transform_with" => {
+            let mut matrix = least("load_matrix");
+            matrix["uid"] = "m".into();
+            document(json!([{"algoname": "reader"}, matrix, stage]))
+        }
         _ => document(json!([{"algoname": "reader"}, stage])),
     }
 }
@@ -85,8 +108,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            // Of a later phase, and here already.
-            if phase == "2" || notes == "Built" {
+            if phase == "2" || OF_PHASE_3.contains(&name) {
                 if name != "build_catalog" {
                     read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
                 }
@@ -117,29 +139,22 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(
-        supported, 24,
-        "the 18 stages of phase 2, and those built since"
-    );
-    assert_eq!(refused.len(), 25, "{refused:?}");
+    assert_eq!(supported, 28, "the stages of phase 2 and ten of phase 3");
+    assert_eq!(refused.len(), 21, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
         "classify_with_csf",
         "classify_with_ptd",
-        "classify_with_ipf",
-        "classify_with_sor",
         "focal",
         "hulls",
-        "load_matrix",
         "load_raster",
         "local_maximum",
         "neighborhood_metrics",
         "pit_fill",
         "spikefree",
         "svd",
-        "transform_with",
         "triangulate",
         "write_cog",
         "write_vpc",
@@ -218,7 +233,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
         let shape = found.unwrap_or_else(|| panic!("no shape for `{stage}`.`{key}`"));
         shape.replace(", or string", "")
     };
-    let built = [
+    let phase2 = [
         "build_catalog",
         "reader",
         "info",
@@ -236,17 +251,11 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
         "nothing",
         "rasterize",
         "write_las",
-        "sampling_voxel",
-        "sampling_pixel",
-        "sampling_poisson",
-        "filter_grid",
-        "classify_with_ivf",
-        "sort",
     ];
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !built.contains(&stage) {
+            if !phase2.contains(&stage) && !OF_PHASE_3.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();
@@ -256,6 +265,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
+            keys.extend((stage == "transform_with").then_some("connect"));
             for key in keys {
                 let mut one = least(stage);
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
@@ -279,6 +289,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 one["foo"] = json!({});
                 let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
+                let expected = expected.replace("2, 'transform", "3, 'transform");
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }

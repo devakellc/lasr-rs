@@ -132,8 +132,22 @@ pub fn keep(
     run(plan, &Runner::new(pool, 1 << 34), settings, &[], &Keep)
 }
 
+/// Runs a plan with so much memory, and interrupts it when it does not end.
+pub fn keep_in(
+    memory: u64,
+    plan: &ReadPlan<'_>,
+    pool: &Pool,
+    settings: RunSettings,
+) -> RunOutcome<Vec<(u64, PointCloud)>> {
+    let start = Instant::now();
+    let is_late = || (start.elapsed() > LIMIT).then_some(Signal::Interrupt);
+    let mut runner = Runner::new(pool, memory);
+    runner.interrupted = &is_late;
+    run(plan, &runner, settings, &[], &Keep)
+}
+
 /// Far more than any of these runs takes, on any machine.
-const LIMIT: Duration = Duration::from_secs(60);
+pub const LIMIT: Duration = Duration::from_secs(60);
 
 /// Runs a plan, and interrupts it when it does not end.
 pub fn within<S: Stages>(

@@ -251,6 +251,7 @@ fn a_window_opens_its_files_side_by_side() {
     let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
     asked(&server);
     server.delay(Duration::from_millis(DELAY));
+    server.gather(5);
     let start = std::time::Instant::now();
     let window = plan.window(0, WindowLimits::default()).unwrap();
     println!(

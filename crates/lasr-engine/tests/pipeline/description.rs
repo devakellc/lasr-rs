@@ -280,7 +280,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
                 by_query: 2.0,
                 by_area: 2.0,
                 cell: 2.0,
-                ..BufferNeed::default()
+                metres: 0.0,
             };
             assert_eq!(
                 of(2.0, window, &["max", method], "a.tif"),
@@ -293,7 +293,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
         by_query: 4.0,
         by_area,
         cell: 2.0,
-        ..BufferNeed::default()
+        metres: 0.0,
     };
     for (output, by_area) in [("a.tif", 6.0), ("", 6.0), ("*.tif", 4.0), ("a.vrt", 4.0)] {
         assert_eq!(
@@ -349,7 +349,11 @@ fn stages_on_voxels_and_cells() {
         ),
     ] {
         let found = form(name, more.clone());
-        assert_eq!(found.loads, Some(Loads::Neighbours), "{name}");
+        let loads = match name {
+            "sampling_poisson" => Loads::Neighbours,
+            _ => Loads::Cells,
+        };
+        assert_eq!(found.loads, Some(loads), "{name}");
         assert_eq!(found.attributes.reads, reads, "{name} {more}");
         let buffer = found.buffer.unwrap();
         // Beyond a disc the corner of a cell is as far as its diagonal (FX-17).
@@ -378,6 +382,36 @@ fn stages_on_voxels_and_cells() {
     assert!(nothing.attributes.reads.is_empty() && nothing.reads_points);
 }
 
+/// 8.3: what the stages that classify noise read, write and need.
+#[test]
+fn stages_that_classify_noise() {
+    let class = "Classification";
+    for (name, more, need) in [
+        ("classify_with_sor", json!({}), BufferNeed::of_metres(10.0)),
+        (
+            "classify_with_ipf",
+            json!({"radius": 2.5}),
+            BufferNeed {
+                cell: 2.5,
+                ..BufferNeed::of(2.5)
+            },
+        ),
+    ] {
+        let mut more = more;
+        more["filter"] = json!(["UserData > 1"]);
+        let found = form(name, more);
+        assert_eq!(found.loads, Some(Loads::Neighbours));
+        assert_eq!(
+            found.attributes.reads,
+            names(&["X", "Y", "Z", class, "UserData"])
+        );
+        assert!(found.attributes.writes.iter().eq([class]));
+        assert_eq!(found.buffer, Some(need));
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+        assert_eq!(found.product, Product::None);
+    }
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -402,6 +436,8 @@ fn what_depends_on_the_order_of_the_points() {
         ("classify_with_ivf", json!({}), true),
         ("sort", json!({}), true),
         ("sort", json!({"spatial": false}), false),
+        ("classify_with_sor", json!({}), true),
+        ("classify_with_ipf", json!({}), false),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -437,8 +473,8 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("remove_rgb", json!({}), 0.0, false),
         ("summarise", json!({}), 0.0, false),
         ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
-        ("rasterize", json!({"method": ["max"]}), 0.0, false),
-        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("rasterize", json!({"method": ["max"]}), 24.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
         // FX-17, a voxel for each point.
         ("sampling_voxel", filter.clone(), 40.125, true),
@@ -457,6 +493,16 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
+    // FX-23 and FX-24, with the points that are found.
+    for (name, least, most) in [
+        ("classify_with_sor", 34.0, 34.2),
+        ("classify_with_ipf", 20.0, 20.2),
+    ] {
+        let found = memory(name, json!({})).per_point;
+        assert!((least..most).contains(&found), "{name} {found}");
+        let filtered = memory(name, filter.clone()).per_point;
+        assert_eq!(filtered, found + 0.125, "{name}");
+    }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
     let deleted = memory("filter", filter);
@@ -466,8 +512,11 @@ fn the_memory_grows_with_what_a_stage_holds() {
     assert_eq!(deleted.for_schema(&schema), 10.125);
     assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
     let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
-    assert_eq!(raster(1).per_area, 8.0);
-    assert_eq!(raster(2).per_area, 2.0);
+    assert_eq!((raster(1).patch_per_area, raster(1).per_area), (8.0, 0.0));
+    assert_eq!(
+        (raster(2).patch_per_area, raster(2).patch_per_point),
+        (2.0, 16.0)
+    );
 }
 
 /// Every stage of every pipeline of the corpus that can be read, in the
@@ -482,9 +531,13 @@ fn the_stages_of_the_corpus_are_described() {
         let pipeline = document.pipeline;
         let described = describe(&pipeline);
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
-        for (stage, description) in pipeline.stages().iter().zip(&described) {
+        let all = pipeline.stages().iter().zip(&described);
+        for (index, (stage, description)) in all.enumerate() {
             stages += 1;
-            assert_eq!(description, &Description::of(stage), "{name}");
+            // What a connection adds is tested in `connect`.
+            if pipeline.connection(index).is_none() && !pipeline.is_taken(index) {
+                assert_eq!(description, &Description::of(stage), "{name}");
+            }
             assert_eq!(description.uid.as_deref(), stage.uid());
             assert_eq!(description.name, stage.operation().algoname());
             // Its filter is read, whatever the stage.
