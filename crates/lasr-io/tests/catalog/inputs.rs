@@ -57,6 +57,7 @@ fn each_fixture_gives_what_its_manifest_says() {
         };
         assert_eq!(source.kind(), Some(kind), "{name}");
         assert_eq!(source.point_count(), entry["point_count"].as_u64());
+        assert!(source.is_counted());
         assert_eq!(catalog.point_count(), source.point_count());
         let b = source.bounds();
         let [zmin, zmax] = source.z().unwrap();
@@ -533,6 +534,45 @@ fn sources_of_several_crs_give_a_warning_and_the_first_is_used() {
         let catalog = build(&[crs(name), copy]).unwrap();
         assert_eq!(told(&catalog), [], "{name}");
     }
+}
+
+/// DM-39: keys that say the unit of the heights and keys that do not, or that say another,
+/// are one CRS where the codes are.
+#[test]
+fn the_unit_of_the_heights_makes_no_other_crs() {
+    let dir = Scratch::new();
+    let file = "synthetic/crs/geotiff_projected_vertical.las";
+    // The keys 4096 and 4099, of the vertical CRS and its unit.
+    let with = |crs: u16, unit: u16| {
+        let bytes = edited(file, |bytes| {
+            let keys = [4096, 0, 1, 5703, 4099, 0, 1, 9001]
+                .map(u16::to_le_bytes)
+                .concat();
+            let at = bytes.windows(16).position(|w| w == keys).unwrap();
+            bytes[at + 6..at + 8].copy_from_slice(&crs.to_le_bytes());
+            bytes[at + 14..at + 16].copy_from_slice(&unit.to_le_bytes());
+        });
+        dir.write(&format!("{crs}-{unit}.las"), &bytes)
+    };
+    let [metres, feet, unknown] = [9001, 9003, 0].map(|unit| with(0, unit));
+    let units = [&metres, &feet, &unknown].map(|path| {
+        let catalog = build(std::slice::from_ref(path)).unwrap();
+        let unit = catalog.crs().unwrap().info().vertical_unit.clone();
+        unit.map(|unit| unit.factor)
+    });
+    assert_eq!(units, [Some(1.0), Some(1200.0 / 3937.0), None]);
+    let plain = fixture("synthetic/crs/geotiff_projected.las");
+    for pair in [
+        [&metres, &feet],
+        [&metres, &unknown],
+        [&unknown, &feet],
+        [&plain, &feet],
+    ] {
+        assert_eq!(told(&build(&pair.map(Clone::clone)).unwrap()), []);
+    }
+    // The code of a vertical CRS is a part of it, as before.
+    let coded = with(5703, 9001);
+    assert_eq!(told(&build(&[coded, metres]).unwrap()).len(), 1);
 }
 
 /// Key records that differ in what is no part of the CRS, the description of

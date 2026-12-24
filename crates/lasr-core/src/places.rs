@@ -98,6 +98,32 @@ impl SourcePlaces {
         }
     }
 
+    /// Puts them into another order: the point at `order[i]` comes to place `i`. Each
+    /// change of source along it costs a scale and an offset.
+    ///
+    /// # Panics
+    ///
+    /// When the order is not of as many points, or names one that is not there.
+    pub fn reorder(&mut self, order: &[u32]) {
+        assert_eq!(order.len(), self.len(), "the order of other points");
+        let before = std::mem::take(self);
+        let gather = |from: &[i32]| order.iter().map(|&point| from[point as usize]).collect();
+        self.x = gather(&before.x);
+        self.y = gather(&before.y);
+        let mut run = 0;
+        for (place, &point) in order.iter().enumerate() {
+            let point = point as usize;
+            let holds = |run: usize| {
+                let start = if run > 0 { before.runs[run - 1].0 } else { 0 };
+                (start..before.runs[run].0).contains(&point)
+            };
+            if !holds(run) {
+                run = before.runs.partition_point(|&(end, _)| end <= point);
+            }
+            self.run_to(place + 1, before.runs[run].1);
+        }
+    }
+
     /// Calls `each` with the index and the coordinates of these points, in their
     /// order.
     ///
@@ -189,6 +215,12 @@ mod tests {
                 assert_eq!(within(&places, start..end), all[start..end]);
             }
         }
+        let mut turned = places.clone();
+        turned.reorder(&[5, 1, 0, 4, 2, 3]);
+        assert_eq!(within(&turned, 0..6), [1.0, 0.5, 0.25, 0.99, 0.96, 0.97]);
+        assert_eq!(turned.runs.len(), 2);
+        turned.reorder(&[2, 1, 4, 5, 3, 0]);
+        assert!(turned == places);
         // The first run goes whole, and one point of the second.
         places.retain(&[REMOVED, REMOVED, REMOVED, 0, 0, 0]);
         assert_eq!(within(&places, 0..3), all[3..]);

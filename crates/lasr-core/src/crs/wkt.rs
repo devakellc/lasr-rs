@@ -422,12 +422,16 @@ fn summarize(node: &Node<'_>) -> CrsInfo {
                 horizontal_kind: horizontal.and_then(|h| h.kind),
                 vertical: vertical.and_then(|v| v.code),
                 linear_unit: horizontal.and_then(|h| h.linear_unit.clone()),
+                vertical_unit: vertical.and_then(|v| v.vertical_unit.clone()),
             }
         }
         Some(CrsKind::Vertical) => CrsInfo {
             code,
             kind: Some(CrsKind::Vertical),
             vertical: code,
+            vertical_unit: node
+                .linear_unit()
+                .or_else(|| code.and_then(super::vertical::unit)),
             ..CrsInfo::default()
         },
         Some(k) => CrsInfo {
@@ -441,6 +445,12 @@ fn summarize(node: &Node<'_>) -> CrsInfo {
             } else {
                 node.linear_unit()
             },
+            // Of a CRS of three axes of WKT 2.
+            vertical_unit: node
+                .nodes()
+                .filter(|n| n.is(&["AXIS"]))
+                .nth(2)
+                .and_then(Node::linear_unit),
         },
         None => CrsInfo {
             code,

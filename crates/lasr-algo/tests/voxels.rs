@@ -298,6 +298,78 @@ fn threads_that_race_keep_the_same_points() {
     }
 }
 
+/// `sampling_poisson` goes from point to point on few threads and by voxels on more, and
+/// how many of them are free changes the time alone.
+fn keeps_the_same_on_any_threads(cloud: &Cloud, distances: &[f64]) {
+    let coordinates = cloud.coordinates();
+    let n = cloud.len();
+    for points in [Mask::all(n), Mask::from_fn(n, |i| i % 3 != 0)] {
+        for (&distance, order) in distances
+            .iter()
+            .flat_map(|d| [Order::Cloud, RANDOM].map(|order| (d, order)))
+        {
+            let of = || sampling::poisson(&coordinates, &points, distance, order).unwrap();
+            let pool = |threads| {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+                pool.build().unwrap()
+            };
+            let one = pool(1).install(of);
+            assert!(one.count() < points.count());
+            for threads in [2, 3, 4, 8] {
+                let pool = pool(threads);
+                assert!(pool.install(of) == one, "{threads} {distance} {order:?}");
+                // All workers but one have something else to do.
+                let (started, starts) = std::sync::mpsc::channel();
+                let ended = std::sync::Barrier::new(threads);
+                pool.in_place_scope(|scope| {
+                    for _ in 1..threads {
+                        let started = started.clone();
+                        scope.spawn(|_| {
+                            let started = started;
+                            started.send(()).unwrap();
+                            ended.wait();
+                        });
+                    }
+                    (1..threads).for_each(|_| starts.recv().unwrap());
+                    let busy = pool.install(of);
+                    ended.wait();
+                    assert!(busy == one, "{threads} {distance} {order:?}, busy");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn the_threads_and_how_many_are_free_do_not_change_the_points() {
+    let mut random = Random(5);
+    // Some hundred points in a voxel, many of them at one place, and most of them near
+    // the sides.
+    let crowded: Vec<[i32; 3]> = (0..20_000)
+        .map(|_| [60, 60, 12].map(|top| random.within(0, top) * 10 + random.within(-1, 1)))
+        .collect();
+    keeps_the_same_on_any_threads(&Cloud::new(&crowded, 0.01, [0.0; 3]), &[0.1, 0.5, 1.0]);
+}
+
+/// All points of `Topography.las`, of an uncompressed LAS file.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_threads_do_not_change_the_points() {
+    let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
+    let las = std::fs::read(Path::new(&data).join("lasr/Topography.las")).unwrap();
+    let int = |at: usize| i32::from_le_bytes(las[at..at + 4].try_into().unwrap());
+    let float = |at: usize| f64::from_le_bytes(las[at..at + 8].try_into().unwrap());
+    let size = usize::from(u16::from_le_bytes([las[105], las[106]]));
+    let points: Vec<[i32; 3]> = las[int(96) as usize..]
+        .chunks_exact(size)
+        .take(int(107) as usize)
+        .map(|p| [0, 4, 8].map(|at| i32::from_le_bytes(p[at..at + 4].try_into().unwrap())))
+        .collect();
+    assert_eq!(points.len(), 73_403);
+    let cloud = Cloud::new(&points, float(131), [155, 163, 171].map(float));
+    keeps_the_same_on_any_threads(&cloud, &[1.0, 5.0, 20.0]);
+}
+
 /// Points of a random order are kept one by one too: the order that a voxel as
 /// large as the cloud shows, whose first point is taken away again and again.
 #[test]

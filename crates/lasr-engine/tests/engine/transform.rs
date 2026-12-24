@@ -227,8 +227,8 @@ fn chunks_give_what_one_chunk_gives() {
     }
 }
 
-/// A raster that the run makes itself, of metrics or of triangles, gives the points the
-/// same in chunks as in one; those that its cells do not settle are told.
+/// A raster that the run makes itself, of metrics, of triangles or of the cells of another,
+/// gives the points the same in chunks as in one; those that its cells do not settle are told.
 #[test]
 fn a_raster_of_the_run_gives_the_same_in_chunks() {
     let metric = json!([{"algoname": "rasterize", "uid": "r", "res": 5, "method": ["min", "max"]}]);
@@ -236,7 +236,19 @@ fn a_raster_of_the_run_gives_the_same_in_chunks() {
         {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
         {"algoname": "rasterize", "uid": "r", "res": 5, "connect": "t"},
     ]);
-    for (raster, bilinear) in [(&metric, true), (&metric, false), (&mesh, true)] {
+    let of_metric = |filter: Value| {
+        let first = json!({"algoname": "rasterize", "uid": "m", "res": 5, "method": "max"});
+        json!([first, filter])
+    };
+    let mean = of_metric(json!({"algoname": "focal", "uid": "r", "connect": "m", "size": 12}));
+    let surface = json!([{"algoname": "spikefree", "uid": "r", "res": 5}]);
+    for (raster, bilinear) in [
+        (&metric, true),
+        (&metric, false),
+        (&mesh, true),
+        (&mean, true),
+        (&surface, true),
+    ] {
         let mut all = stages(json!({}), "-", "height", bilinear);
         all.splice(1..2, raster.as_array().unwrap().iter().cloned());
         let of = |catalog: Value, threads| {
@@ -277,9 +289,8 @@ fn a_raster_of_the_run_gives_the_same_in_chunks() {
     }
 }
 
-/// In circles the points have the same values too. A chunk of a circle knows that the
-/// cells of its raster are whole only where its buffer reaches around all files: the points
-/// of any other are all told as not sure, though their values are right.
+/// In circles the points have the same values too, and nothing is told: a chunk of a circle
+/// knows of each cell whether it is whole, also where its buffer ends within the files.
 #[test]
 fn a_raster_of_the_run_in_circles() {
     let raster = json!({"algoname": "rasterize", "uid": "r", "res": 5, "method": "min"});
@@ -290,35 +301,50 @@ fn a_raster_of_the_run_in_circles() {
         1,
     );
     let whole = whole.by_place();
-    let mut all = vec![
-        json!({"algoname": "build_catalog", "files": tiles(), "buffer": 100}),
-        json!({"algoname": "reader", "xcenter": [1030, 1100], "ycenter": [2040, 2050],
-            "radius": [25, 30]}),
-    ];
-    all.extend(stages);
-    all.push(json!({"algoname": "nothing"}));
-    let input = Input::of(json!({ "pipeline": all }).to_string().as_bytes());
-    let found = left(&input, "height", 2);
-    assert!(found.points.len() > 20);
-    for (place, values) in found.by_place() {
-        assert_eq!(whole[&place], values, "{place:?}");
+    // The one that the stages need by themselves ends within the files.
+    for buffer in [0, 100] {
+        let mut all = vec![
+            json!({"algoname": "build_catalog", "files": tiles(), "buffer": buffer}),
+            json!({"algoname": "reader", "xcenter": [1030, 1100], "ycenter": [2040, 2050],
+                "radius": [25, 30]}),
+        ];
+        all.extend(stages.clone());
+        all.push(json!({"algoname": "nothing"}));
+        let input = Input::of(json!({ "pipeline": all }).to_string().as_bytes());
+        let found = left(&input, "height", 2);
+        assert!(found.points.len() > 20);
+        for (place, values) in found.by_place() {
+            assert_eq!(whole[&place], values, "{place:?}");
+        }
+        assert_eq!(found.warnings, [""; 0], "{buffer}");
     }
-    let [warning] = &found.warnings[..] else {
-        panic!("{:?}", found.warnings)
+}
+
+/// The raster of a `pit_fill`, which leaves no cell of the small tiles: with the cells that
+/// it reaches read around each chunk, the points have the same values as in one chunk.
+#[test]
+fn a_filled_raster_gives_the_same_in_chunks() {
+    let mut all = stages(json!({}), "-", "height", true);
+    let filled = json!([
+        {"algoname": "rasterize", "uid": "m", "res": 5, "method": "max"},
+        {"algoname": "pit_fill", "uid": "r", "connect": "m"},
+    ]);
+    all.splice(1..2, filled.as_array().unwrap().iter().cloned());
+    let of = |catalog: Value, threads| {
+        left(
+            &over(&[data(POINTS)], &catalog, all.clone()),
+            "height",
+            threads,
+        )
     };
-    let unsure = warning.split("the value of ").nth(1).unwrap();
-    let unsure: usize = unsure.split(' ').next().unwrap().parse().unwrap();
-    let in_circles =
-        [([1030.0, 2040.0], 25.0_f64), ([1100.0, 2050.0], 30.0)].map(|(at, radius)| {
-            let within = |x: f64, y: f64| (x - at[0]).hypot(y - at[1]) <= radius;
-            found
-                .points
-                .iter()
-                .filter(|(p, _)| within(p[0], p[1]))
-                .count()
-        });
-    println!("{unsure} of {in_circles:?}");
-    assert!(in_circles.contains(&unsure), "{in_circles:?}: {warning}");
+    let whole = of(json!({"chunk": 1_000_000}), 2);
+    assert_eq!(whole.warnings, [""; 0]);
+    assert_eq!(whole.points.len(), 46_779);
+    let found = of(json!({"chunk": 150}), 4);
+    println!("{:?}", found.warnings);
+    let (whole, found) = (whole.by_place(), found.by_place());
+    assert_eq!(whole.len(), found.len());
+    assert!(whole == found);
 }
 
 /// The same over many points and large holes.

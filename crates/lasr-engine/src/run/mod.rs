@@ -162,6 +162,8 @@ pub struct RunningChunk<'r> {
     spare: u64,
     /// What [`TileTimes`] holds.
     times: AtomicU8,
+    /// The bytes that its estimate has for what one stage lays over its points.
+    laid: u64,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -173,6 +175,12 @@ impl<'r> RunningChunk<'r> {
     /// The chunk of the plan: its name, its core region, its index.
     pub fn plan(&self) -> &'r plan::Chunk {
         self.plan
+    }
+
+    /// The bytes that its estimate has for what one stage lays over its points, a cloth
+    /// or a triangulation (ST-18, ST-19).
+    pub(crate) fn laid(&self) -> u64 {
+        self.laid
     }
 
     /// Whether points of it are read. Not when no stage needs any, or the first
@@ -255,11 +263,38 @@ pub struct RunSettings {
     /// first, where they are stored apart: 0 for never. The points do not depend
     /// on it.
     pub look_below: f64,
-    /// The bytes that every chunk which reads needs beside its estimate (EN-24).
-    pub beside: u64,
+    /// What every chunk which reads needs beside its estimate (EN-24).
+    pub beside: Beside,
     /// Whether a streaming chunk gathers its cells
     /// ([`ChunkEstimate::gathered`](crate::reads::ChunkEstimate::gathered)).
     pub gathers: bool,
+}
+
+/// The bytes that the stages take for a chunk beside its points and its rasters
+/// (EN-24).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Beside {
+    /// Whatever the size of the chunk.
+    pub chunk: u64,
+    /// For each point that its units hold, up to [`at_most`](Self::at_most).
+    pub point: u64,
+    /// The most for its points.
+    pub at_most: u64,
+}
+
+impl Beside {
+    /// That of a chunk whose units hold so many points. It goes by those that are
+    /// decoded, which are counted, and not by those that the chunk is estimated to
+    /// keep, which a wrong box makes too few.
+    pub fn of(&self, decoded: u64) -> u64 {
+        let points = self.point.saturating_mul(decoded).min(self.at_most);
+        self.chunk.saturating_add(points)
+    }
+
+    /// That of the largest chunk.
+    pub fn most(&self) -> u64 {
+        self.chunk.saturating_add(self.at_most)
+    }
 }
 
 impl Default for RunSettings {
@@ -270,7 +305,7 @@ impl Default for RunSettings {
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
             look_below: 0.4,
-            beside: 0,
+            beside: Beside::default(),
             gathers: false,
         }
     }
@@ -464,8 +499,8 @@ pub fn run<S: Stages>(
         .iter()
         .next()
         .is_some_and(|c| c.query().is_none())
-        // What the stages take for each chunk does not shrink with it.
-        && settings.beside < runner.memory;
+        // Where the stages may take all of it, fewer threads are the advice.
+        && settings.beside.most() < runner.memory;
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),
@@ -519,7 +554,9 @@ impl<S: Stages> Run<'_, '_, S> {
                     sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
                     sum.kept += estimate.reads.kept;
                     sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
-                    let memory = estimate.memory.saturating_add(self.settings.beside);
+                    let memory = estimate
+                        .memory
+                        .saturating_add(self.settings.beside.of(estimate.reads.decoded));
                     sum.memory = sum.memory.max(memory);
                 }
                 Ok(admission.estimate)

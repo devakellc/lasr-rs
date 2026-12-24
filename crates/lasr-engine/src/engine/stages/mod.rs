@@ -2,14 +2,18 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cells;
 mod cloth;
 mod delete;
+mod densify;
+mod filtered;
 mod info;
 mod interpolate;
 mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
+mod spikefree;
 mod summarise;
 mod transform;
 mod triangulate;
@@ -108,8 +112,15 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Triangulate {
             max_edge,
             attribute,
-        } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
-        Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. } => {
+        } => {
+            making.warnings.extend(triangulate::by_chunk(setup));
+            some(triangulate::Triangulate::new(setup, *max_edge, attribute))
+        }
+        Operation::Rasterize { .. }
+        | Operation::RasterizeTriangulation { .. }
+        | Operation::Spikefree { .. }
+        | Operation::Focal { .. }
+        | Operation::PitFill { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
@@ -143,6 +154,21 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => some(densify::ground(setup, *parameters, *ring, *class)),
+        // Without `spatial` it does nothing (ST-20).
+        Operation::Sort { spatial: false } => None,
+        Operation::Sort { spatial: true } => some(cells::sort(setup)?),
+        Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. } => some(cells::keep(setup)),
+        Operation::ClassifyWithIvf { res, n, class } => {
+            some(cells::isolated(setup, *res, *n, *class))
+        }
         Operation::ClassifyWithCsf { parameters, class } => {
             some(cloth::ground(setup, *parameters, *class))
         }

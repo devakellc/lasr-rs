@@ -15,7 +15,7 @@ use lasr_core::{AttributeId, PointCloud, RasterView, Scaling};
 use rayon::prelude::*;
 
 use crate::engine::{Connectable, Execute, Setup, StageChunk, StageRun};
-use crate::pipeline::{ProductKind, Stage};
+use crate::pipeline::{Operation, ProductKind, Stage};
 use crate::plan::{self, Known};
 use crate::result::StageResult;
 use crate::runner::Error;
@@ -401,6 +401,41 @@ fn of_run(error: delaunay::Error) -> Error {
         delaunay::Error::Stopped => Error::Stopped,
         error => Error::Stage(Box::new(error)),
     }
+}
+
+/// What is said before a run of several chunks when an earlier stage has a rule for each
+/// chunk, a threshold (D254), a cloth or a densification (D256): what it does to the points is then no
+/// matter of the buffer, and differs in cells that are called sure (ST-11).
+pub(super) fn by_chunk(setup: &Setup<'_, '_>) -> Option<String> {
+    let pipeline = setup.plan().pipeline();
+    if !setup.is_taken() || pipeline.catalog().independent_files || setup.plan().chunks().len() < 2
+    {
+        return None;
+    }
+    let mut names: Vec<_> = pipeline.stages()[..setup.index()]
+        .iter()
+        .map(Stage::operation)
+        .filter(|of| {
+            matches!(
+                of,
+                Operation::ClassifyWithSor { .. }
+                    | Operation::ClassifyWithCsf { .. }
+                    | Operation::ClassifyWithPtd { .. }
+            )
+        })
+        .map(|of| format!("'{}'", of.algoname()))
+        .collect();
+    names.dedup();
+    let names = match &names[..] {
+        [] => return None,
+        names => names.join(" and "),
+    };
+    Some(format!(
+        "{}: {names} before it decides for each chunk by itself, so that values of the \
+         triangulation can differ from those of a run in one chunk, whatever the `buffer`; no \
+         warning counts these",
+        setup.name()
+    ))
 }
 
 /// The stage. It does nothing when no stage takes what it makes.

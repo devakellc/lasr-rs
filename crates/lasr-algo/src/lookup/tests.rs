@@ -28,6 +28,8 @@ struct Window {
     rows: Range<u32>,
     cols: Range<u32>,
     complete: [Range<u32>; 2],
+    /// Cells of the window that are complete outside of that block.
+    also: Vec<Cell>,
     /// Cells that are known though the window does not have them.
     beside: Vec<(Cell, f32)>,
 }
@@ -79,6 +81,11 @@ impl RasterView for Window {
     fn complete(&self) -> [Range<u32>; 2] {
         self.complete.clone()
     }
+
+    fn is_complete(&self, cell: Cell) -> bool {
+        let [rows, cols] = &self.complete;
+        (rows.contains(&cell.row) && cols.contains(&cell.col)) || self.also.contains(&cell)
+    }
 }
 
 /// All cells of a raster of cells of side 1, its south-west corner at 0.
@@ -91,6 +98,7 @@ fn whole(size: [u32; 2], cells: Vec<f32>) -> Window {
         rows: 0..size[0],
         cols: 0..size[1],
         complete: [0..size[0], 0..size[1]],
+        also: Vec::new(),
         beside: Vec::new(),
     }
 }
@@ -209,12 +217,17 @@ fn what_is_sure_is_what_the_whole_says() {
         let mut of_chunk = Window {
             rows,
             cols,
-            complete: complete.clone(),
+            complete,
             ..all.clone()
         };
         for row in 0..all.size[0] {
             for col in 0..all.size[1] {
-                if !(complete[0].contains(&row) && complete[1].contains(&col)) {
+                let cell = Cell { row, col };
+                let is_in = of_chunk.rows.contains(&row) && of_chunk.cols.contains(&col);
+                if is_in && random.below(3) == 0 {
+                    of_chunk.also.push(cell);
+                }
+                if !of_chunk.is_complete(cell) {
                     let other = [NODATA, 5000.0, f32::INFINITY][random.below(3) as usize];
                     of_chunk.cells[(row * all.size[1] + col) as usize] = other;
                 }
@@ -239,6 +252,25 @@ fn what_is_sure_is_what_the_whole_says() {
     println!("{sure:?} sure, {unsure} not, {wrong} of them others");
     assert!(sure[0] > 100 && sure[1] > 3_000, "{sure:?}");
     assert!(wrong > 5_000 && unsure < 3 * wrong, "{unsure} {wrong}");
+}
+
+/// A circle has complete cells that no block of them holds: a point whose cells all are is
+/// sure, one whose nearest cell must be looked for is not.
+#[test]
+fn a_complete_cell_outside_of_the_block_is_sure() {
+    let mut raster = whole([2, 2], vec![1.0, 2.0, 3.0, NODATA]);
+    raster.complete = [0..1, 0..1];
+    raster.also = vec![Cell { row: 0, col: 1 }];
+    let at = |raster: &Window, bilinear, x, y| {
+        let found = Lookup::new(raster, bilinear).at(x, y);
+        (found.value, found.is_sure)
+    };
+    assert_eq!(at(&raster, false, 1.5, 1.5), (Some(2.0), true));
+    assert_eq!(at(&raster, true, 1.0, 1.5), (Some(1.5), true));
+    assert_eq!(at(&raster, false, 0.5, 0.5), (Some(3.0), false));
+    assert_eq!(at(&raster, true, 0.5, 1.0), (Some(2.0), false));
+    raster.also.push(Cell { row: 1, col: 1 });
+    assert!(!at(&raster, false, 1.5, 0.5).1);
 }
 
 /// D287: of cells equally near, the one of the smaller x, then of the smaller y.

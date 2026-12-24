@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::csf;
+use lasr_algo::{Operand, csf, focal, pit_fill, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -41,6 +41,10 @@ pub use texts::{Filter, Metrics};
 // What the filters and the metrics of a pipeline are parsed into.
 pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
 
+// The parameters of `classify_with_ptd`.
+pub use lasr_algo::ptd::Parameters as Densification;
+// Which point of a cell `filter_grid` keeps.
+pub use lasr_algo::sampling::Extreme;
 // The parameters of the cloth of `classify_with_csf`.
 pub use lasr_algo::csf::Parameters as Cloth;
 
@@ -337,13 +341,6 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
-    /// `load_raster` (ST-15): reads a band of a GeoTIFF file.
-    LoadRaster {
-        /// The file.
-        file: Location,
-        /// The band, counted from 1.
-        band: u32,
-    },
     /// `rasterize` with `connect` (ST-12): the values of a triangulation at the centres
     /// of the cells.
     RasterizeTriangulation {
@@ -357,6 +354,13 @@ pub enum Operation {
         max_edge: f64,
         /// The attribute whose values are interpolated in them, by its exact name.
         attribute: String,
+    },
+    /// `load_raster` (ST-15): reads a band of a GeoTIFF file.
+    LoadRaster {
+        /// The file.
+        file: Location,
+        /// The band, counted from 1.
+        band: u32,
     },
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
@@ -375,6 +379,39 @@ pub enum Operation {
         /// The attribute that takes the value in the place of Z.
         store_in: Option<String>,
     },
+    /// `spikefree` (ST-16).
+    Spikefree {
+        /// The size of a cell.
+        res: f64,
+        /// The longest side of a triangle that can freeze; 0 takes it from the density
+        /// of the points.
+        freeze_distance: f64,
+        /// How far below its corners a point must lie to freeze it.
+        height_buffer: f64,
+    },
+    /// `focal` (ST-21).
+    Focal {
+        /// The diameter of the window around a cell, in the unit of the coordinates.
+        size: f64,
+        /// What is made of the values in it.
+        function: focal::Function,
+    },
+    /// `pit_fill` (ST-22).
+    PitFill {
+        /// What is a pit or a spike, and how it is filled.
+        parameters: pit_fill::Parameters,
+    },
+    /// `classify_with_ptd` (ST-19): a class for the ground points that the progressive
+    /// densification of a triangulation finds.
+    ClassifyWithPtd {
+        /// Those of the densification. The `buffer` is in metres (D253).
+        parameters: ptd::Parameters,
+        /// `buffer_size`, which counts in the place of that `buffer`, in the unit of the
+        /// coordinates.
+        ring: Option<f64>,
+        /// The class.
+        class: u8,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -386,6 +423,55 @@ pub enum Operation {
         /// Which encoding the GPS times are of, whatever the headers of the
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
+    },
+    /// `sampling_voxel` (FX-18): one point of each voxel.
+    SamplingVoxel {
+        /// The side of a voxel.
+        res: f64,
+        /// The order of the points: random above 0, else that of the cloud.
+        shuffle_size: i32,
+    },
+    /// `sampling_pixel` (FX-18, FX-19): one point of each cell.
+    SamplingPixel {
+        /// The side of a cell.
+        res: f64,
+        /// Which point stays.
+        method: PixelMethod,
+        /// The attribute whose value `min` and `max` compare.
+        use_attribute: String,
+        /// As that of `sampling_voxel`, for `random` alone.
+        shuffle_size: i32,
+    },
+    /// `sampling_poisson` (FX-20): no two points nearer than a distance.
+    SamplingPoisson {
+        /// The distance.
+        distance: f64,
+        /// As that of `sampling_voxel`.
+        shuffle_size: i32,
+    },
+    /// `filter_grid`, lasR's `filter_with_grid()` (FX-19): the highest or the lowest
+    /// point of each cell.
+    FilterGrid {
+        /// The side of a cell.
+        res: f64,
+        /// Which point stays.
+        operator: Extreme,
+    },
+    /// `classify_with_ivf` (FX-21): a class for the points of voxels with few others
+    /// around.
+    ClassifyWithIvf {
+        /// The sides of a voxel along X, Y and Z.
+        res: [f64; 3],
+        /// How many points in the 26 voxels around are enough.
+        n: u32,
+        /// The class.
+        class: u8,
+    },
+    /// `sort`, lasR's `sort_points()` (FX-22): the points in the order of cells of
+    /// 50 m, or as they are.
+    Sort {
+        /// Whether they are put in that order.
+        spatial: bool,
     },
     /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
     /// simulation finds.
@@ -415,6 +501,17 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+}
+
+/// Which point of a cell `sampling_pixel` keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelMethod {
+    /// Any: the first in the order of the stage.
+    Random,
+    /// The one with the lowest value.
+    Min,
+    /// The one with the highest value.
+    Max,
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -471,10 +568,20 @@ impl Operation {
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
             Self::Triangulate { .. } => "triangulate",
+            Self::Spikefree { .. } => "spikefree",
+            Self::Focal { .. } => "focal",
+            Self::PitFill { .. } => "pit_fill",
             Self::LoadRaster { .. } => "load_raster",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithPtd { .. } => "classify_with_ptd",
+            Self::SamplingVoxel { .. } => "sampling_voxel",
+            Self::SamplingPixel { .. } => "sampling_pixel",
+            Self::SamplingPoisson { .. } => "sampling_poisson",
+            Self::FilterGrid { .. } => "filter_grid",
+            Self::ClassifyWithIvf { .. } => "classify_with_ivf",
+            Self::Sort { .. } => "sort",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
@@ -487,9 +594,9 @@ impl Operation {
         connect::links(self.algoname())
     }
 
-    /// Whether it makes a raster.
+    /// Whether the stage makes a raster, which goes to its output if it has one.
     pub(crate) fn makes_raster(&self) -> bool {
-        self.links().makes == Some(ProductKind::Raster)
+        self.links().makes == Some(ProductKind::Raster) && !self.links().of_run
     }
 
     /// Whether it needs the points of a chunk, and so a reader before it
@@ -500,6 +607,8 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::Focal { .. }
+            | Self::PitFill { .. }
             | Self::LoadRaster { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
@@ -521,7 +630,14 @@ impl Operation {
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
                 | Self::Triangulate { .. }
+                | Self::Spikefree { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithPtd { .. }
+                | Self::SamplingVoxel { .. }
+                | Self::SamplingPixel { .. }
+                | Self::SamplingPoisson { .. }
+                | Self::FilterGrid { .. }
+                | Self::ClassifyWithIvf { .. }
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
@@ -587,6 +703,24 @@ impl Operation {
                     Ok(())
                 }
             }
+            Self::Focal { size, .. } if !(size.is_finite() && *size >= 0.0) => {
+                Err("`size` must be a number of 0 or more".into())
+            }
+            Self::Spikefree {
+                res,
+                freeze_distance,
+                height_buffer,
+            } => {
+                positive("res", *res)?;
+                if !(freeze_distance.is_finite() && *freeze_distance >= 0.0) {
+                    return Err("`freeze_distance` must be a number of 0 or more".into());
+                }
+                positive("height_buffer", *height_buffer)?;
+                if *height_buffer as f32 == 0.0 {
+                    return Err("`height_buffer` is 0 as a 32-bit number".into());
+                }
+                Ok(())
+            }
             Self::Rasterize {
                 res,
                 window,
@@ -605,7 +739,6 @@ impl Operation {
                 }
                 Ok(())
             }
-            Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
             Self::RasterizeTriangulation { res } => positive("res", *res),
             Self::Triangulate {
                 max_edge,
@@ -623,6 +756,7 @@ impl Operation {
                     Ok(())
                 }
             }
+            Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
             Self::LoadMatrix {
                 matrix,
                 check: true,
@@ -633,6 +767,47 @@ impl Operation {
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithPtd {
+                parameters, ring, ..
+            } => {
+                let parameters = ptd::Parameters {
+                    buffer: ring.unwrap_or(parameters.buffer),
+                    ..*parameters
+                };
+                parameters.check().map_err(|error| match error {
+                    ptd::Error::Parameter { name, needs, .. } => {
+                        format!("`{name}` must be {needs}")
+                    }
+                    error => error.to_string(),
+                })
+            }
+            Self::SamplingVoxel { res, .. } | Self::FilterGrid { res, .. } => positive("res", *res),
+            Self::SamplingPixel {
+                res,
+                method,
+                use_attribute,
+                ..
+            } => {
+                positive("res", *res)?;
+                // `random` does not read it.
+                if *method != PixelMethod::Random && Operand::parse(use_attribute).is_none() {
+                    return Err("`use_attribute` names no attribute".into());
+                }
+                Ok(())
+            }
+            Self::SamplingPoisson { distance, .. } => {
+                positive("distance", *distance)?;
+                // Squares are compared.
+                if !(distance * distance).is_normal() {
+                    return Err("`distance` is too small or too large to be compared".into());
+                }
+                Ok(())
+            }
+            Self::ClassifyWithIvf { res: [x, y, z], .. } => {
+                positive("res_x", *x)?;
+                positive("res_y", *y)?;
+                positive("res_z", *z)
+            }
             Self::ClassifyWithCsf { parameters, .. } => {
                 parameters.check().map_err(|error| match error {
                     csf::Error::Parameter { name, expected, .. } => {
@@ -653,6 +828,25 @@ impl Operation {
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
             _ => Ok(()),
         }
+    }
+}
+
+/// A number in the precision in which lasR takes the parameters of some stages, so that
+/// it compares as there.
+fn as_single(value: f64) -> f64 {
+    f64::from(value as f32)
+}
+
+/// The parameters of a `classify_with_ptd` in that precision.
+fn single(of: &ptd::Parameters) -> ptd::Parameters {
+    ptd::Parameters {
+        distance: as_single(of.distance),
+        angle: as_single(of.angle),
+        res: as_single(of.res),
+        spacing: as_single(of.spacing),
+        buffer: as_single(of.buffer),
+        max_iter: of.max_iter,
+        outlier: of.outlier,
     }
 }
 
@@ -697,6 +891,9 @@ pub struct Pipeline {
     stages: Vec<Stage>,
     /// The place of the stage that each connects to.
     connections: Vec<Option<usize>>,
+    /// For each stage that makes a raster out of another, the place of the one with which
+    /// they begin; its own for any other.
+    makers: Vec<usize>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
 }
@@ -710,6 +907,7 @@ impl PartialEq for Pipeline {
             stages,
             // They follow from the stages.
             connections: _,
+            makers: _,
             first: _,
         } = self;
         *catalog == other.catalog && *options == other.options && *stages == other.stages
@@ -725,8 +923,9 @@ impl Pipeline {
     ///
     /// No reader, or more than one; a stage that needs points before the
     /// reader (EN-1); a `connect` that names no earlier stage that makes what the stage
-    /// takes, or one of several with the same identifier (ST-10, D111); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
-    /// or queries (EN-6).
+    /// takes, or one of several with the same identifier (ST-10, D111); a `pit_fill` of a raster
+    /// of several bands (ST-10); no input file, a negative buffer or chunk, or
+    /// `independent_files` with a buffer, chunks or queries (EN-6).
     pub fn new(
         catalog: CatalogOptions,
         options: Options,
@@ -771,13 +970,40 @@ impl Pipeline {
         }
         name_stages(&mut stages, first);
         let connections = connect::resolve(&stages, first)?;
-        Ok(Self {
+        let mut makers: Vec<usize> = Vec::with_capacity(stages.len());
+        for (index, from) in connections.iter().enumerate() {
+            let is_raster =
+                |of: &usize| stages[*of].operation.links().makes == Some(ProductKind::Raster);
+            let from = from.filter(|from| is_raster(&index) && is_raster(from));
+            makers.push(from.map_or(index, |from| makers[from]));
+        }
+        let pipeline = Self {
             catalog,
             options,
             connections,
+            makers,
             stages,
             first,
-        })
+        };
+        for (index, stage) in pipeline.stages.iter().enumerate() {
+            let bands = pipeline.band_count(index);
+            if let (Operation::PitFill { .. }, true) = (&stage.operation, bands > 1) {
+                let name = |of: usize| {
+                    StageName::new(Some(first + of), pipeline.stages[of].operation.algoname())
+                };
+                let from = pipeline.connection(index).unwrap_or_default();
+                // lasR finds it when it comes to the cells (ST-10).
+                return Err(PipelineError::Stage {
+                    stage: name(index),
+                    reason: format!(
+                        "`connect` names {}, whose raster has {bands} bands, and it fills the \
+                         pits of a raster of one",
+                        name(from)
+                    ),
+                });
+            }
+        }
+        Ok(pipeline)
     }
 
     /// Names a stage for a message, given its index in
@@ -819,19 +1045,30 @@ impl Pipeline {
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
     /// out of another those of that one, as in lasR; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
-        let makes_raster = |stage: &usize| {
-            self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
-        };
-        if !makes_raster(&index) {
+        if self.band_count(index) == 0 {
             return Vec::new();
         }
-        if let Some(from) = self.connection(index).filter(makes_raster) {
-            return self.bands(from);
-        }
-        match self.stages[index].operation() {
+        match self.stages[self.maker(index)].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),
             _ => vec![String::new()],
         }
+    }
+
+    /// How many bands the raster has that the stage at a place makes.
+    pub(crate) fn band_count(&self, index: usize) -> usize {
+        if self.stages[index].operation().links().makes != Some(ProductKind::Raster) {
+            return 0;
+        }
+        match self.stages[self.maker(index)].operation() {
+            Operation::Rasterize { method, .. } => method.names().len(),
+            _ => 1,
+        }
+    }
+
+    /// The stage that made the raster out of which the stage at a place makes its own, be
+    /// it through others; that stage itself when it takes none.
+    pub(crate) fn maker(&self, index: usize) -> usize {
+        self.makers[index]
     }
 
     /// Whether a later stage takes the product of the stage at a place.

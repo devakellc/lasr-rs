@@ -138,6 +138,8 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         Needs {
             run: memory.run,
             chunk: memory.chunk,
+            point: memory.point,
+            at_most: memory.at_most,
         }
     }
 

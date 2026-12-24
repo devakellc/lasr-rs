@@ -12,18 +12,20 @@ use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
-use lasr_core::{Attribute, Crs, Schema};
+use lasr_core::{Attribute, Crs, CrsKind, LinearUnit, Schema};
 use lasr_io::las::PointFormat;
-use lasr_io::{CatalogSource, ChunkWarnings, Location};
+use lasr_io::{Catalog, CatalogSource, ChunkWarnings, Location, describe_crs};
 
 use super::error::{GpsSources, NAMES_TOLD, ReadError, ReadWarning};
 use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Names, needs_one_chunk, replaces_gps_times};
+use crate::describe::{Description, Names, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName, is_coordinate};
+use crate::pipeline::{
+    Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
+};
 use crate::plan::{Chunk, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
@@ -107,7 +109,73 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
-/// What the stage at a place does to the attributes of points of this schema.
+/// Whether a stage is a `sampling_poisson` in the order of the points: what it leaves
+/// depends on how the run is cut, whatever the buffer (D272).
+fn depends_on_chunks(operation: &Operation) -> bool {
+    matches!(operation, Operation::SamplingPoisson { shuffle_size, .. } if *shuffle_size <= 0)
+}
+
+/// The sizes of the voxels or cells of a stage along X, Y and Z, where it has some whose
+/// number goes by the coordinates (FX-17); a cell has none along Z.
+fn cells(operation: &Operation) -> Option<[Option<f64>; 3]> {
+    match operation {
+        Operation::SamplingVoxel { res, .. } => Some([Some(*res); 3]),
+        Operation::SamplingPixel { res, .. } | Operation::FilterGrid { res, .. } => {
+            Some([Some(*res), Some(*res), None])
+        }
+        Operation::ClassifyWithIvf { res, .. } => Some(res.map(Some)),
+        _ => None,
+    }
+}
+
+/// That the voxels and cells of the stages before `stopped` can be told apart in the box
+/// that a source declares, at one place of it at least (EN-10): what its points say more
+/// is known in the run.
+fn too_fine(
+    plan: &ReadPlan<'_>,
+    source: &CatalogSource,
+    stopped: Option<usize>,
+) -> Result<(), ReadError> {
+    if source.point_count() == Some(0) {
+        return Ok(());
+    }
+    let bounds = source.bounds();
+    let ends = [
+        Some([bounds.xmin(), bounds.xmax()]),
+        Some([bounds.ymin(), bounds.ymax()]),
+        source.z(),
+    ];
+    // Behind a `transform_with` the points are not in that box any more.
+    let before = plan.pipeline.stages().iter().enumerate();
+    let before = before
+        .take(stopped.unwrap_or(usize::MAX))
+        .take_while(|(_, stage)| !matches!(stage.operation(), Operation::TransformWith { .. }));
+    for (index, stage) in before {
+        let sizes = cells(stage.operation()).into_iter().flatten().zip(ends);
+        for (size, ends) in sizes.filter_map(|(size, ends)| size.zip(ends)) {
+            lasr_algo::check_between(size, ends).map_err(|error| ReadError::Cells {
+                stage: name(plan.pipeline, index),
+                source: source.location().to_string(),
+                error,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// The value by which a `sampling_pixel` chooses.
+fn compared(operation: &Operation) -> Option<Operand> {
+    match operation {
+        Operation::SamplingPixel {
+            method: PixelMethod::Min | PixelMethod::Max,
+            use_attribute,
+            ..
+        } => Operand::parse(use_attribute),
+        _ => None,
+    }
+}
+
+/// What a stage does to the attributes of points of this schema.
 pub(crate) fn change(
     pipeline: &Pipeline,
     index: usize,
@@ -126,9 +194,11 @@ pub(crate) fn change(
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
         // Of some of the points.
-        Operation::ClassifyWithSor { .. }
+        Operation::ClassifyWithIvf { .. }
+        | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
-        | Operation::ClassifyWithCsf { .. } => {
+        | Operation::ClassifyWithCsf { .. }
+        | Operation::ClassifyWithPtd { .. } => {
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
@@ -175,6 +245,60 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
         }),
         _ => Ok(()),
     }
+}
+
+/// That no stage which measures in space ([`measures_space`]) gets points with
+/// geographic coordinates (D343), given the CRS of the points where each stage is.
+///
+/// [`measures_space`]: crate::describe::Description::measures_space
+pub(super) fn measures_space(
+    pipeline: &Pipeline,
+    descriptions: &[Description],
+    crs: &[Option<Crs>],
+) -> Result<(), ReadError> {
+    for (index, (description, crs)) in descriptions.iter().zip(crs).enumerate() {
+        let info = crs.as_ref().map(Crs::info);
+        if let Some(info) = info.filter(|_| description.measures_space)
+            && info.horizontal_kind == Some(CrsKind::Geographic)
+        {
+            return Err(ReadError::Geographic {
+                stage: name(pipeline, index),
+                crs: describe_crs(info),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Warns of a stage that measures in space where the sources have heights in units that
+/// are known and differ (D342): it takes that of the first. After a `set_crs` they are
+/// in its unit. A CRS that says nothing of heights is no reason for a warning.
+pub(super) fn units_of_heights(
+    pipeline: &Pipeline,
+    descriptions: &[Description],
+    catalog: &Catalog,
+) -> Option<ReadWarning> {
+    let stages = pipeline.stages();
+    let before = stages
+        .iter()
+        .take_while(|stage| !matches!(stage.operation(), Operation::SetCrs { .. }));
+    let index = descriptions[..before.count()]
+        .iter()
+        .position(|d| d.measures_space)?;
+    let unit = |source: &CatalogSource| source.crs()?.info().vertical_unit.clone();
+    let source = catalog.sources().first()?;
+    let first = unit(source)?;
+    // The two feet differ by 2e-6, which is nothing to a length of a stage.
+    let differs = |unit: &LinearUnit| (unit.factor / first.factor - 1.0).abs() > 1e-5;
+    let mut others = (catalog.sources().iter())
+        .filter_map(|source| Some((source, unit(source).filter(differs)?)));
+    let (other, its) = others.next()?;
+    Some(ReadWarning::Heights {
+        stage: name(pipeline, index),
+        first: (source.location().clone(), first.name),
+        other: (other.location().clone(), its.name),
+        count: 1 + others.count(),
+    })
 }
 
 /// Checks the raster files against the points: that each meets a chunk, as lasR asks, and
@@ -391,6 +515,14 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
+    // How many chunks come to each stage that depends on them.
+    let depending = (0..).zip(plan.pipeline.stages());
+    let mut depending: Vec<(usize, usize)> = depending
+        .filter(|(_, stage)| depends_on_chunks(stage.operation()))
+        .map(|(index, _)| (index, 0))
+        .collect();
+    // The sources whose boxes the voxels and cells were checked for.
+    let mut boxes = HashSet::new();
     let mut fit = Fit::new(plan);
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
@@ -398,6 +530,9 @@ pub(super) fn chunks(
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
+        for (stage, chunks) in &mut depending {
+            *chunks += usize::from(stopped.is_none_or(|stopped| stopped > *stage));
+        }
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
         fit.chunk(&chunk, schema.first)?;
@@ -416,6 +551,9 @@ pub(super) fn chunks(
         }
 
         for source in chunk.sources() {
+            if source.core && boxes.insert((source.index, stopped)) {
+                too_fine(plan, &sources[source.index], stopped)?;
+            }
             read.add(source.index, sources[source.index].gps_encoding());
         }
         for writer in &mut writers {
@@ -467,6 +605,10 @@ pub(super) fn chunks(
             sources,
         });
     }
+    let several = depending.into_iter().filter(|&(_, chunks)| chunks > 1);
+    warnings.extend(several.map(|(stage, _)| ReadWarning::DependsOnChunks {
+        stage: name(plan.pipeline, stage),
+    }));
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())
 }
@@ -626,6 +768,9 @@ fn stages(
         }
         if let Operation::Triangulate { attribute, .. } = stage.operation() {
             unread.extend(Operand::canonical(attribute).unread(&schema));
+        }
+        if let Some(value) = compared(stage.operation()) {
+            unread.extend(value.unread(&schema));
         }
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));
