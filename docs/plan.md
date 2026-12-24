@@ -1402,8 +1402,10 @@ higher than the lines below: there each cell is judged by its cause (D418).
 What holds each line, prepared on 2026-12-24 and gone through again that day
 with every stage of the phase in. `tools/bench/terrain.sh` measures every line
 but the time beside lasR, on the three clouds, and says which hold; its numbers
-are in `docs/benchmarks.md`, P3-2. The time waits for a quiet machine. "Square"
-is the 200 by 200 m of the tile, "the script" is that one, and "the corpus"
+are in `docs/benchmarks.md`, P3-2. One does not hold: of normalised heights one
+point of the square, beyond the hull of the ground by 0.07 mm, is 0.16 m from
+lasR's (OQ-341). The time waits for a quiet machine. "Square" is the 200 by 200
+m of the tile, "the script" is that one, and "the corpus"
 `the_rasters_of_the_corpus_are_those_of_lasr` in `rasters.rs` of `lasr-cli`,
 with its large fixtures.
 

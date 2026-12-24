@@ -4508,7 +4508,7 @@ nothing leads there: single runs differ by as much.
 `tools/bench/terrain.sh` runs each line of the exit but the time on both
 programs, lasR on one thread in the reference image, and prints this table. "The
 square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
-the machine of P3-0, with 034f55c0, in 4 minutes:
+the machine of P3-0, with b97083f7, in 4 minutes:
 
 ```sh
 sg docker -c 'tools/bench/terrain.sh OUT'
@@ -4520,8 +4520,11 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | DTM of 0.5 m | Topography.las | 326,151 | 0, and 1 with data in one only | 0.000549 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 1 m | MixedConifer.las | 8,085 | 0, and 0 with data in one only | 6.57e-06 m | 1 in 5,000, 0.1 m | yes |
 | DTM of 0.5 m | MixedConifer.las | 32,270 | 1, and 0 with data in one only | 0.00635 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 1 m | The square | 40,000 | 2, and 0 with data in one only | 0.005 m | 1 in 5,000, 0.1 m | yes |
-| DTM of 0.5 m | The square | 159,995 | 5, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | The square | 40,000 | 5, and 0 with data in one only | 0.0176 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | The square | 159,995 | 7, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| Normalised heights | Topography.las | 73,403 | 0 by more than a step | 0.00025 m | 1 in 10,000, 0.1 m | yes |
+| Normalised heights | MixedConifer.las | 37,657 | 0 by more than a step | 0.01 m | 1 in 10,000, 0.1 m | yes |
+| Normalised heights | The square | 1,601,917 | 1 by more than a step | 0.16 m | 1 in 10,000, 0.1 m | no |
 | `max`, 2 m | Topography.las | 17,182 | 0, and 0 with data in one only | 0 m | none | yes |
 | `max`, `pit_fill`, 2 m | Topography.las | 15,717 | 0, and 0 with data in one only | 0 m | none | yes |
 | `max`, 0.5 m | MixedConifer.las | 23,156 | 0, and 0 with data in one only | 0 m | none | yes |
@@ -4536,8 +4539,8 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 | First returns, `pit_fill` | Topography.las | 323,972 | 4 outside; of a further run of lasR 0 | 0.00232 m | 1 in 1,000 (*) | yes |
 | First returns | MixedConifer.las | 32,375 | 2 outside; of a further run of lasR 0 | 0.448 m | 1 in 1,000 (*) | yes |
 | First returns, `pit_fill` | MixedConifer.las | 31,375 | 0 outside; of a further run of lasR 0 | 0.00034 m | 1 in 1,000 (*) | yes |
-| First returns | The square | 160,000 | 11 outside; of a further run of lasR 1 | 9.67 m | 1 in 1,000 (*) | yes |
-| First returns, `pit_fill` | The square | 157,265 | 23 outside; of a further run of lasR 5 | 1.58 m | 1 in 1,000 (*) | yes |
+| First returns | The square | 160,000 | 12 outside; of a further run of lasR 0 | 9.67 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | The square | 157,265 | 18 outside; of a further run of lasR 0 | 1.56 m | 1 in 1,000 (*) | yes |
 | `classify_with_csf` | Topography.las | 73,403 | 0; ground 0, outliers 0 |  | none | yes |
 | `classify_with_csf` | MixedConifer.las | 37,657 | 0; ground 0, outliers 0 |  | none | yes |
 | `classify_with_csf` | The square | 1,601,917 | 0; ground 0, outliers 0 |  | none | yes |
@@ -4548,8 +4551,16 @@ sg docker -c 'tools/bench/terrain.sh OUT'
 (*) Outside the range of 20 runs of lasR, widened by 1 mm. These are evidence:
 the ten runs in the golden files of `chm_tin_first` decide that line (D413).
 
-- Normalised heights are not in the table: `transform_with` a triangulation was
-  not there yet (P3b-5).
+- The line of normalised heights does not hold on the square, by one point of
+  1,601,917. It lies at the eastern edge, 0.07 mm beyond the hull of the ground
+  points, on a side of 5.9 m. lasR counts what lies up to 0.14 mm beside a
+  triangle as inside (V329) and gives it the height between the two ends of that
+  side, 1647.22 m; lasr-rs gives it that of the nearest ground point, as every
+  point beyond the hull has in both (D250), 1647.06 m. lasR gave the same in 12
+  further runs. Of the 146 points beyond the hull no other differs. The other
+  point that differed by more than a step, by 2 in 6 of the 12 runs, is in a
+  rectangle of four ground points, where lasR does not repeat itself (V296).
+  What the exit makes of the first is OQ-341.
 - `max` and `pit_fill` are two runs of lasR, the second on the file of the
   first. In one pipeline lasR gives the points a buffer, and those on the
   southern edge of the square, which is a line between cells, are then in no
