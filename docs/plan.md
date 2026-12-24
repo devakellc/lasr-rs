@@ -1686,6 +1686,7 @@ exits.
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
 | AL-1 to AL-5 | P3b-1 |
+| AL-6 to AL-8 | P3b-2 |
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |

@@ -4543,6 +4543,30 @@ The stages are parts of phase 3.
   is longer than its amount, and with 0 all, as in lasR.
 - **AL-5.** The memory is known beforehand (EN-13): 72 bytes for each point while
   the triangles are made, 60 of which stay, and at most 2 more to find places.
+- **AL-6.** `lasr_algo::delaunay::incremental` takes points one after the
+  other, for `classify_with_ptd` and `spikefree`. Its first two triangles make
+  a square with its corners at the ends of the numbers that can be stored, on
+  the tests of AL-1. Without frozen triangles, its triangles without a corner
+  of that square are those of AL-1 whose circles hold none, whatever the order
+  of the points: what is missing are slivers along the hull, less than a step
+  wide on sides of up to 92,000 steps, unless the points lie near a corner of
+  the range (OQ-280). Such a corner has no height, and a place in a triangle
+  with one has no value. A point at a place that is taken is told and left out,
+  so that the first to come stays, and one whose X or Y is the least or the
+  greatest `i32` is refused.
+- **AL-7.** A triangle can be frozen, for good. It then stays as it is: a point
+  in it or on one of its sides is refused (OQ-279), and its sides are not
+  turned. Between two triangles that are not frozen the far corner of one never
+  lies in the circle of the other. The result then depends on the order of the
+  points, which the caller fixes with no two that tie (OQ-281). An insertion
+  ends: it turns fewer sides than there are vertices, frozen triangles or not.
+- **AL-8.** The triangulation says of a place whether its triangle may have
+  changed since a given number of vertices, and never says no when it has. A
+  stage that goes over the points in passes leaves out those for which nothing
+  changed since the start of the pass before, which gives the result of going
+  over all of them, whatever the size of the cells in which the changes are
+  noted. The memory is known beforehand (EN-13): at most 156 bytes for each
+  point, of which 64 are for the cells.
 
 ## 9. Command line
 
@@ -4938,17 +4962,17 @@ v0.23 did not change how lasR reads EPT tiles.
 | `miniz_oxide` | Deflate for GeoTIFF | `lasr-io` |
 | `tiff` | Reading GeoTIFF inputs (phase 3), without its `zstd` feature, which is its only native code | `lasr-io` |
 | `ruzstd` | Decoding ZSTD tiles of GeoTIFF inputs (phase 3) | `lasr-io` |
-| `spade` | Incremental triangulation (phase 3, after evaluation, OQ-8) | `lasr-algo` |
 | `lexopt` | Command-line parsing | `lasr-cli` |
 | `libc` on Unix, `windows-sys` on Windows | Bindings for the `platform` module (AR-5); they add no native code | `lasr-engine` |
 
-- **QR-13.** The `delaunator` crate is not used as it is: its in-circle test
-  is a plain floating-point determinant, the defect lasR fixed in its own
-  copy (lasR pull request 316) because near-cocircular ground points made the
+- **QR-13.** The `delaunator` crate is not used as it is: its in-circle test is
+  a plain floating-point determinant, the defect lasR fixed in its own copy
+  (lasR pull request 316) because near-cocircular ground points made the
   triangulation loop for ever. The triangulation is a port of lasR's patched
-  code (AL-1). Its tests are exact, on the stored whole numbers and without a
-  dependency; `robust`, a port of the predicates that lasR uses, checks them in
-  the tests. The head of `lasr_algo::plane` proves that it ends.
+  code (AL-1), and that to which points are added one by one of lasR's
+  incremental code (AL-6). Their tests are exact, on the stored whole numbers
+  and without a dependency; `robust`, a port of the predicates that lasR uses,
+  checks them in the tests. The head of `lasr_algo::plane` proves that it ends.
 - **QR-14.** A check in continuous integration (`cargo deny`) verifies every
   dependency, direct or not, against a list of licenses that this project
   maintains and that holds only licenses compatible with GPL-3, reports open
@@ -5175,6 +5199,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
 | V317 | `triangulate` moves every X and Y by a random amount of about 1e-10, with another seed in each run (`LASRtriangulate::process`), so that the sides between points on one circle, which grids have everywhere, differ from run to run | No point is moved, and points on one circle have one triangulation (AL-1) | EN-40 |
 | V318 | The random amounts bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
+| V321 | A point on the side of a frozen triangle splits it when the triangle beyond, which is not frozen, is the one that was found: `delaunayInsertion` asks the found triangle alone. One half stays frozen, the other is open to points again (set `side` of `tests/golden/delaunay/frozen.txt`, computed by lasR's code in the reference image) | The point is refused (AL-7, OQ-279) | A frozen triangle is there at the end, and which triangle was found decides nothing |
+| V322 | `classify_with_ptd` leaves out, in each pass, the points whose cell of 1 unit had no change in the pass before, also when the present pass has already changed it, so that the size of the cells is a part of the result: with cells of 5 units in place of 1, 5 of some 72,700 ground points differ (the first 300,000 points of a benchmark tile, `res` 20, lasR's code compiled with either size) | A point is left out only when nothing changed since it was looked at (AL-8) | The cells are there for speed |
+| V323 | `spikefree` sorts by Z in single precision and `classify_with_ptd` by Z, both with `std::sort`, which leaves the order of equal heights open. The same points in another order in the file give another surface: 25 of 6,938 cells differ, by up to 12.6 m (the first 300,000 points of a benchmark tile, 1 m cells, `freeze_distance` 2, lasR's code compiled alone) | An order without ties (AL-7, OQ-281) | EN-40 |
+| V324 | The outer square of the incremental triangulation has its corners 10⁸ units from the middle of the box of the points | At the ends of the numbers that can be stored (AL-6, OQ-280). Slivers along the hull are missing in both, but not the same ones | Every test is on whole numbers, and the box decides nothing |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5357,6 +5385,9 @@ they stay cheap:
 | OQ-274 | Which triangles points on one circle get (AL-1). On a square of a grid it is the choice between the two diagonals, and with other heights it gives another surface. Options: (a) by the coordinates, the first point by X and then Y being joined to the others, as built: all squares of a grid are cut the same way, and a chunk agrees with its neighbour; (b) by the heights, for example the diagonal between the two whose heights differ least: a ridge along the other direction is kept, but the rule must be shown to fit together on circles of five points and more, and the triangulation is no longer that of the places alone; (c) at random, as lasR. Recommendation: (a) | Built, to be decided |
 | OQ-275 | Points whose scales of X and Y differ (AL-1). Options: (a) the test of the circle takes the ratio of the scales rounded to 22 binary digits, which is exact for all decimal scales in use, and refuses a ratio of 2²² or more, as built; (b) an error for every pair of scales that differ; (c) the circles of the stored numbers, which are ellipses on the ground. Recommendation: (a) | Built, to be decided |
 | OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a) | Open; the function is built |
+| OQ-279 | A point on the side between a frozen triangle and one that is not (AL-7). Options: (a) it is refused, as in the frozen triangle, as built; (b) it splits both, as lasR does when it finds the other triangle first (V321), and both halves of the frozen one stay frozen; (c) as lasR, whichever is found first. With (a) the point is lost for the triangle beyond too, which for points of a survey is rare and for gridded ones is not. Recommendation: (a) | Built, to be decided |
+| OQ-280 | The outer square of the incremental triangulation (AL-6). Options: (a) at the ends of the numbers that can be stored, as built: the triangles depend on the points alone, but a cloud whose X and Y are both stored as numbers near ±2³¹ loses more slivers along its hull, and a point on the last step is refused, which the stage reports; (b) around the box of the points, as lasR: the box is a part of the result, and points in the whole range of the numbers do not fit; (c) corners at infinity, which loses no sliver, with a test of its own for every triangle along the hull. Recommendation: (a) | Built, to be decided |
+| OQ-281 | The order of points at one height, where the order decides the result: `classify_with_ptd` and `spikefree` (AL-7). lasR leaves it open (V323). Options: (a) by the place in the cloud, so that the order of the points in the file is a part of the result, and that of the files of a chunk; (b) by X, then Y, then the place in the cloud: the surface is a function of the set of points, for one more comparison between equal heights. Recommendation: (b) | The stages of phase 3 |
 
 ## 15. References
 
@@ -7213,3 +7244,9 @@ P3b-1, the triangulation of a cloud (2026-12-24), in `lasr_algo::delaunay` and
 - New: 8.3 with AL-1 to AL-5; V317 and V318; OQ-274 to OQ-276.
 - QR-13 says what the triangulation is a port of and what its tests compute on;
   `robust` is no longer a dependency of the product (QR-12).
+
+P3b-2, the triangulation to which points are added one by one (2026-12-24), in
+`lasr_algo::delaunay::incremental`:
+
+- New: AL-6 to AL-8; V321 to V324; OQ-279 to OQ-281.
+- QR-13 names it, and `spade` is no longer listed in QR-12.

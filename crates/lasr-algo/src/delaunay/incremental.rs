@@ -1,6 +1,5 @@
 //! A Delaunay triangulation to which points are added one after the other, and
-//! in which triangles can be frozen: the ground of `classify_with_ptd` and of
-//! `spikefree`.
+//! in which triangles can be frozen, for `classify_with_ptd` and `spikefree`.
 //!
 //! Ported from lasR's `src/vendor/hporro/delaunay.cpp` at commit c16f7aa9,
 //! Copyright (c) 2020 Heinich Porro and (c) 2026 Jean-Romain Roussel, MIT: the
@@ -15,15 +14,16 @@
 //!   such as its height, the caller keeps in a list of its own, which grows by
 //!   one with every [`Insertion::New`].
 //! - The first triangles, and those along the border later, have a corner of the
-//!   outer square ([`Incremental::is_outer`]). They hold no ground: no height is
-//!   to be taken from one.
+//!   outer square ([`Incremental::is_outer`]), which has no height: none is to be
+//!   taken from such a triangle.
 //! - Without frozen triangles the result is a function of the set of points, and
 //!   the order in which they come decides the numbers alone. **With frozen
 //!   triangles, or when the triangles that are there decide whether a point is
-//!   inserted, the order decides the result.** The points then have to come in an
-//!   order that no two of them share: by Z, and those at one height by their
-//!   place in the cloud. lasR sorts by Z alone, with a sort that leaves the order
-//!   of equal heights open, and for `spikefree` by Z in single precision.
+//!   inserted, the order decides the result.** Such a caller has to sort the points
+//!   so that no two of them tie: by Z, then X, Y and the place in the cloud, which
+//!   makes the result one of the set of points (OQ-281). lasR sorts by Z alone,
+//!   with a sort that leaves the order of equal heights open, and for `spikefree`
+//!   by Z in single precision (V323).
 //! - A triangle keeps its number until a point is inserted, and then the number
 //!   can mean another triangle. One that is frozen keeps its number and its
 //!   corners.
@@ -35,14 +35,14 @@
 //! inside it: one whose X or Y is stored as the least or the greatest `i32` is
 //! refused ([`Insertion::Outside`]).
 //!
-//! The triangles without a corner of the square are those of
-//! the Delaunay triangulation of the points whose circles hold no corner of it.
-//! What is missing are slivers along the convex hull. With `d` steps from the
-//! points to the nearest corner of the square, a triangle over a side of the hull
-//! of `l` steps can be missing when its third point is less than about
-//! `l² / 4d` steps from that side: for points around the middle of the numbers,
-//! where `d` is 2³¹, that is less than a step up to `l` = 92,000, which is 920 m
-//! with a scale of 0.01. Only a cloud near a corner of the range, both its X and
+//! Without frozen triangles, the triangles without a corner of the square are
+//! those of the Delaunay triangulation of the points ([`Delaunay`]) whose circles
+//! hold no corner of it. What is missing are slivers along the convex hull. With
+//! `d` steps from the points to the nearest corner of the square, a triangle over
+//! a side of the hull of `l` steps can be missing when its third point is less
+//! than about `l² / 4d` steps from that side: for points around the middle of the
+//! numbers, where `d` is 2³¹, that is less than a step up to `l` = 92,000, which
+//! is 920 m with a scale of 0.01. Only a cloud near a corner of the range, both its X and
 //! its Y stored as numbers near ±2³¹, loses more. A place in such a sliver lies in
 //! a triangle with an outer corner. lasR's square has its corners 10⁸ units from
 //! the middle of the box of the points, so that its slivers are others.
@@ -86,11 +86,16 @@
 //! each block of 2 by 2, 4 by 4 and so on, up to one cell. A search starts at the
 //! vertex of the smallest cell around the place that has one and follows the
 //! straight line to the place, from triangle to triangle. That ends in every
-//! triangulation, since each triangle on the line is met once; lasR's walk, which
-//! goes to any neighbour nearer to the place, can go round in circles when the
-//! triangulation is not Delaunay, as beside frozen triangles, and then gives up.
-//! The cells decide the time and no result.
+//! triangulation, since each triangle on the line is met once. lasR's walk goes to
+//! any neighbour on whose side the place lies, which is known to end where the
+//! triangulation is Delaunay, but not beside frozen triangles, and gives up after
+//! as many steps as there are triangles. Within a cell of the smallest grid the
+//! quarters of the cell, their quarters and so on have a vertex each, so that
+//! points crowded in one cell, as when a stray point makes the box large, are
+//! found as fast. The cells decide the time and no result.
 
+#[cfg(doc)]
+use crate::delaunay::Delaunay;
 use crate::plane::{Place, Plane, Site, orient, orient_place};
 
 /// The number of a vertex.
@@ -199,6 +204,23 @@ impl Beside {
 }
 
 /// The triangulation. See the head of the module for what a caller keeps to.
+///
+/// ```
+/// use lasr_algo::delaunay::incremental::{Incremental, Insertion};
+/// use lasr_algo::plane::Plane;
+/// use lasr_core::Scaling;
+///
+/// let step = Scaling::new(0.01, 0.0)?;
+/// let mut d = Incremental::new(Plane::new(step, step)?, [[0, 0], [900, 900]], 1.0, 4);
+/// for (vertex, site) in (4..).zip([[0, 0], [0, 900], [900, 0]]) {
+///     assert_eq!(d.insert(site), Insertion::New(vertex));
+/// }
+/// let triangle = d.locate([300, 300]).expect("a place inside the square");
+/// assert!(!d.is_outer(triangle));
+/// d.freeze(triangle);
+/// assert_eq!(d.insert_in(triangle, [300, 300]), Insertion::Frozen);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Debug)]
 pub struct Incremental {
     plane: Plane,
@@ -546,7 +568,7 @@ impl Incremental {
             }
             debug_assert!(left > 0, "a side is turned for ever");
             left = left.saturating_sub(1);
-            // s = pab and n = dba become pad and pdb.
+            // s = pab and n = dba become pad and pdb. What n was to d it stays.
             let [nb, na] = [1, 2].map(|i| far.beyond[(j + i) % 3]);
             self.set(s, [p, a, d], [nb, n, sb]);
             self.set(n, [p, d, b], [na, sa, s]);
@@ -554,7 +576,6 @@ impl Incremental {
             self.relink(sa, s, n);
             self.vertices[a as usize].triangle = s;
             self.vertices[b as usize].triangle = n;
-            self.vertices[d as usize].triangle = s;
             self.open.extend([s, n]);
         }
     }

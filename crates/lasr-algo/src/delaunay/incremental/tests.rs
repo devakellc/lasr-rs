@@ -4,6 +4,7 @@ use lasr_core::Scaling;
 use robust::{Coord, incircle};
 
 use super::*;
+use crate::delaunay::Delaunay;
 
 /// SplitMix64.
 struct Random(u64);
@@ -291,6 +292,40 @@ fn scales_that_differ() {
         check("scales", &d);
         assert_eq!(d.all(), plain.all());
     }
+}
+
+/// The triangles of the batch triangulation, but for those whose circles hold a
+/// corner of the outer square.
+#[test]
+fn without_frozen_triangles_it_is_the_batch_triangulation() {
+    let mut r = Random(9);
+    let mut sets = nasty();
+    sets.push(("dense", r.sites(3000, 60, 60)));
+    sets.push(("more", r.sites(3000, 100_000, 100_000)));
+    let scaling = [Scaling::new(1.0, 0.0).unwrap(); 3];
+    let (mut same, mut lost) = (0, 0);
+    for (name, sites) in sets {
+        let d = of(&sites);
+        let inner: BTreeSet<[Site; 3]> = d
+            .triangles()
+            .filter(|&t| !d.is_outer(t))
+            .map(|t| turned(d.sites(t)))
+            .collect();
+        let x: Vec<i32> = sites.iter().map(|s| s[0]).collect();
+        let y: Vec<i32> = sites.iter().map(|s| s[1]).collect();
+        let z = vec![0; x.len()];
+        let batch = Delaunay::new([&x, &y, &z], scaling, None).unwrap();
+        let all: BTreeSet<[Site; 3]> = batch
+            .iter()
+            .flat_map(|b| (0..b.len() as u32).map(|t| turned(b.sites(t))))
+            .collect();
+        let far = |[a, b, c]: [Site; 3]| (0..OUTER).any(|v| d.plane.in_circle(a, b, c, d.site(v)));
+        let kept: BTreeSet<_> = all.iter().copied().filter(|&t| !far(t)).collect();
+        assert!(inner == kept, "{name}");
+        same += kept.len();
+        lost += all.len() - kept.len();
+    }
+    assert!(same > 12_000 && lost > 10, "{same} {lost}");
 }
 
 /// Points and frozen triangles by chance, against the obvious method, after
