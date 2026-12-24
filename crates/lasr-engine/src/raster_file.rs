@@ -12,7 +12,6 @@ use lasr_io::geotiff::{GeoTiff, Placement};
 use lasr_io::{ByteSources, Error, Location, Warning};
 
 use crate::pipeline::{Matrix, ProductKind};
-use crate::runner;
 
 /// A part of the plane: the lowest x and y, then the highest. It may have no end.
 pub(crate) type Area = [f64; 4];
@@ -27,7 +26,7 @@ const EVERYWHERE: Area = [
 
 /// The bytes of the cells of a window that are read before the run is asked whether to go
 /// on.
-const PART: u64 = 4 << 20;
+pub(crate) const PART: u64 = 4 << 20;
 
 /// The points that a matrix moves out of an area and these heights, `None` when they are
 /// not known.
@@ -246,18 +245,11 @@ impl RasterFile {
         self.file.store_for(rows, cols)
     }
 
-    /// The bytes of the strips and tiles that two windows share, unpacked; 0 for a file
-    /// that is not compressed.
-    pub(crate) fn shared_bytes(&self, a: &[Range<u32>; 2], b: &[Range<u32>; 2]) -> u64 {
+    /// The rows and the columns of the strips or tiles that a window meets.
+    pub(crate) fn blocks_of(&self, [rows, cols]: &[Range<u32>; 2]) -> [Range<u32>; 2] {
         let (height, width) = self.file.block_shape();
-        let blocks = |of: &Range<u32>, size: u32| of.start / size..of.end.div_ceil(size);
-        let shared = |axis: usize, size: u32| {
-            let (a, b) = (blocks(&a[axis], size), blocks(&b[axis], size));
-            a.end.min(b.end).saturating_sub(a.start.max(b.start))
-        };
-        let count = u64::from(shared(0, height)) * u64::from(shared(1, width));
-        // One cell is in one of them.
-        count.saturating_mul(self.file.store_for(1, 1))
+        let of = |cells: &Range<u32>, size: u32| cells.start / size..cells.end.div_ceil(size);
+        [of(rows, height), of(cols, width)]
     }
 
     /// The same file, that keeps the strips and tiles it unpacks up to `most` bytes.
@@ -294,7 +286,7 @@ impl RasterFile {
         mut check: impl FnMut() -> Result<(), E>,
     ) -> Result<RasterWindow, E> {
         let [rows, cols] = self.grid.window(area);
-        let mut cells = room_for(&self.location, &rows, &cols)?;
+        let mut cells = room_for(&self.location, rows.len() as u64 * cols.len() as u64)?;
         let mut rest = cells.as_mut_slice();
         for part in parts(&rows, cols.len(), self.file.block_shape().0) {
             check()?;
@@ -314,22 +306,18 @@ impl RasterFile {
     }
 }
 
-/// Cells without data for this part of a raster.
-fn room_for(location: &Location, rows: &Range<u32>, cols: &Range<u32>) -> Result<Vec<f32>, Error> {
+/// So many cells without data, for a chunk that reads them.
+fn room_for(location: &Location, count: u64) -> Result<Vec<f32>, Error> {
     let mut cells = Vec::new();
-    let count = rows.len().checked_mul(cols.len());
-    let is_there = count.is_some_and(|count| cells.try_reserve_exact(count).is_ok());
+    let of = usize::try_from(count).ok();
+    let is_there = of.is_some_and(|count| cells.try_reserve_exact(count).is_ok());
     if !is_there {
         return Err(Error::UnsupportedRaster {
             location: location.to_string(),
-            reason: format!(
-                "there is no memory for the {} rows and {} columns that a chunk needs of it",
-                rows.len(),
-                cols.len()
-            ),
+            reason: format!("there is no memory for the {count} cells that a chunk needs of it"),
         });
     }
-    cells.resize(count.unwrap_or(0), NODATA);
+    cells.resize(of.unwrap_or(0), NODATA);
     Ok(cells)
 }
 
@@ -442,47 +430,54 @@ impl RasterWindow {
     }
 
     /// The window with these cells [beside](Self::beside) it, read from the file, from a
-    /// thread that may wait (EN-19): those of strips or tiles side by side together, in
-    /// parts of [`PART`] bytes, or within one strip or tile where that is more. What it
-    /// takes counts in the chunk from now on.
-    pub(crate) fn with(
+    /// thread that may wait (EN-19). Many strips and tiles are asked for together, up to
+    /// `part` bytes of cells, or those within one strip or tile where that is more.
+    /// `needs` is told of each number of bytes before they are taken, and `check` asked
+    /// before each part whether to go on (EN-45).
+    pub(crate) fn with<E: From<Error>>(
         &self,
         cells: Vec<Cell>,
-        chunk: &runner::Chunk<'_>,
-    ) -> Result<Wider<'_>, runner::Error> {
-        let mut known: Vec<(Cell, f32)> = Vec::with_capacity(cells.len());
+        part: u64,
+        mut needs: impl FnMut(u64),
+        mut check: impl FnMut() -> Result<(), E>,
+    ) -> Result<Wider<'_>, E> {
         let of_each = size_of::<Cell>() + size_of::<(Cell, f32)>();
-        chunk.needs_more((cells.len() * of_each) as u64);
+        needs((cells.len() * of_each) as u64);
+        let mut known: Vec<(Cell, f32)> = Vec::with_capacity(cells.len());
         let (mut rest, mut counted) = (cells.as_slice(), 0);
-        while let Some(&cell) = rest.first() {
-            let first = self.block_of(cell);
-            let mut part = [cell.row..cell.row + 1, cell.col..cell.col + 1];
-            let (mut last, mut count) = (first, 0);
-            for &cell in rest {
-                let (more, block) = (with_cell(&part, cell), self.block_of(cell));
-                let is_near = block.row == first.row && block.col - last.col <= 1;
-                if block != first && !(is_near && bytes_of(&more) <= PART) {
+        while !rest.is_empty() {
+            // Each strip or tile has a part of its own, around its cells.
+            let (mut parts, mut bytes, mut count) = (Vec::new(), 0, 0);
+            for of_block in rest.chunk_by(|a, b| self.block_of(*a) == self.block_of(*b)) {
+                let own = around(of_block);
+                if count > 0 && bytes + bytes_of(&own) > part {
                     break;
                 }
-                (part, last, count) = (more, block, count + 1);
+                bytes += bytes_of(&own);
+                count += of_block.len();
+                parts.push((own, of_block.len()));
             }
-            chunk.check()?;
-            let bytes = bytes_of(&part);
-            chunk.needs_more(bytes.saturating_sub(counted));
-            counted = counted.max(bytes);
-            let [rows, cols] = part;
-            let mut read = room_for(&self.location, &rows, &cols)?;
-            let of_file = (rows.clone(), cols.clone());
-            self.file.read(self.band, of_file.0, of_file.1, &mut read)?;
-            let (now, later) = rest.split_at(count);
-            known.extend(now.iter().map(|&cell| {
-                let row = (cell.row - rows.start) as usize;
-                (
-                    cell,
-                    read[row * cols.len() + (cell.col - cols.start) as usize],
-                )
-            }));
-            rest = later;
+            check()?;
+            if bytes > counted {
+                needs(bytes - counted);
+                counted = bytes;
+            }
+            let windows: Vec<_> = parts.iter().map(|(part, _)| part.clone()).collect();
+            let mut read = room_for(&self.location, bytes / size_of::<f32>() as u64)?;
+            self.file.read_parts(self.band, &windows, &mut read)?;
+            let mut read = read.as_slice();
+            for ([rows, cols], count) in parts {
+                let (now, later) = rest.split_at(count);
+                known.extend(now.iter().map(|&cell| {
+                    let row = (cell.row - rows.start) as usize;
+                    (
+                        cell,
+                        read[row * cols.len() + (cell.col - cols.start) as usize],
+                    )
+                }));
+                rest = later;
+                read = &read[rows.len() * cols.len()..];
+            }
         }
         known.sort_unstable_by_key(|(cell, _)| (cell.row, cell.col));
         Ok(Wider {
@@ -552,10 +547,14 @@ struct BlockOf {
     col: u32,
 }
 
-/// The rows and columns around a part and one cell more.
-fn with_cell([rows, cols]: &[Range<u32>; 2], cell: Cell) -> [Range<u32>; 2] {
-    let with = |all: &Range<u32>, at: u32| all.start.min(at)..all.end.max(at + 1);
-    [with(rows, cell.row), with(cols, cell.col)]
+/// The rows and columns around cells, of which there is one.
+fn around(cells: &[Cell]) -> [Range<u32>; 2] {
+    let of = |line: fn(&Cell) -> u32| {
+        let lines = cells.iter().map(line);
+        let first = lines.clone().min().unwrap_or(0);
+        first..lines.max().map_or(0, |last| last + 1)
+    };
+    [of(|cell| cell.row), of(|cell| cell.col)]
 }
 
 /// The bytes of the cells of a part.
@@ -661,7 +660,7 @@ mod tests {
     use lasr_io::{Environment, HttpSettings};
 
     use super::*;
-    use lasr_core::Crs;
+    use lasr_core::{Crs, Scaling, Schema, ValuesMut};
 
     fn grid(xmin: f64, ymax: f64, width: f64, height: f64) -> FileGrid {
         FileGrid {
@@ -740,6 +739,143 @@ mod tests {
         }
     }
 
+    /// A file of 130 rows and 140 columns in 4 tiles of 128 by 128 cells.
+    fn tiles() -> RasterFile {
+        let path = "../../tests/golden/geotiff_read/cog.tif";
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        RasterFile::open(&sources, &Location::Local(path), 1).unwrap()
+    }
+
+    /// So many points of these places in turn, in quarters of a cell to the east and to the
+    /// south of the north-west corner.
+    fn in_quarters(file: &RasterFile, places: &[[i32; 2]], count: usize) -> PointCloud {
+        let place = file.grid().placement();
+        let of = |scale, offset| Scaling::new(scale, offset).unwrap();
+        let schema = Schema::new(
+            of(place.width / 4.0, place.xmin),
+            of(place.height / 4.0, place.ymax),
+            Scaling::IDENTITY,
+        );
+        let mut cloud = PointCloud::new(schema, count);
+        for (axis, sign) in [(0, 1), (1, -1)] {
+            let ValuesMut::I32(values) = cloud.values_mut(axis) else {
+                unreachable!()
+            };
+            let all = places.iter().cycle();
+            all.zip(values)
+                .for_each(|(place, value)| *value = sign * place[axis]);
+        }
+        cloud
+    }
+
+    /// D346: a cell that many points need is asked for once, and those of a tile
+    /// together.
+    #[test]
+    fn the_cells_beside_a_window_are_told_once() {
+        let file = tiles();
+        let window = file.read::<Error>([f64::INFINITY; 4], || Ok(())).unwrap();
+        // In the lower right quarter of a cell, 1,000 times each.
+        let quarter = |row: i32, col: i32| [col * 4 + 3, row * 4 + 3];
+        let points = [quarter(127, 10), quarter(5, 127), quarter(5, 11)];
+        let cloud = in_quarters(&file, &points, 3000);
+        let found = window.beside(&cloud).unwrap();
+        let expected = [
+            [5, 11],
+            [5, 12],
+            [5, 127],
+            [6, 11],
+            [6, 12],
+            [6, 127],
+            [127, 10],
+            [127, 11],
+            // The tile east of it, then the one south.
+            [5, 128],
+            [6, 128],
+            [128, 10],
+            [128, 11],
+        ];
+        assert_eq!(found, expected.map(|[row, col]| Cell { row, col }));
+        // Those of a window that has them all are none.
+        let all = file.read::<Error>(EVERYWHERE, || Ok(())).unwrap();
+        assert_eq!(all.beside(&cloud).unwrap(), []);
+    }
+
+    /// D346: points that are all beside the raster, by less than half a cell, are between
+    /// the centres of its outermost cells all the same.
+    #[test]
+    fn points_beside_the_raster_need_its_outermost_cells() {
+        let file = tiles();
+        let window = file.read::<Error>([f64::INFINITY; 4], || Ok(())).unwrap();
+        let of = |place: [i32; 2]| -> Vec<[u32; 2]> {
+            let cells = window.beside(&in_quarters(&file, &[place], 100)).unwrap();
+            cells.iter().map(|cell| [cell.row, cell.col]).collect()
+        };
+        // It has 130 rows and 140 columns. West, north, east and south of it, then beside
+        // a corner.
+        assert_eq!(of([-1, 23]), [[5, 0], [6, 0]]);
+        assert_eq!(of([47, -1]), [[0, 11], [0, 12]]);
+        assert_eq!(of([561, 23]), [[5, 139], [6, 139]]);
+        assert_eq!(of([47, 521]), [[129, 11], [129, 12]]);
+        assert_eq!(of([561, 521]), [[129, 139]]);
+        // By more than half a cell.
+        for place in [[-3, 23], [47, -3], [563, 23], [47, 523]] {
+            assert_eq!(of(place), [[0; 2]; 0]);
+        }
+    }
+
+    /// The cells of many tiles are read together, no more than so many bytes at once;
+    /// the bytes are told before they are taken, and a run that stops is heard before
+    /// each part.
+    #[test]
+    fn cells_beside_a_window_are_read_in_parts() {
+        let file = tiles();
+        let window = file.read::<Error>([f64::INFINITY; 4], || Ok(())).unwrap();
+        let all = file.read::<Error>(EVERYWHERE, || Ok(())).unwrap();
+        // The boxes of the tiles are of 6, 2, 1 and 1 cells.
+        let places = [[3, 4], [4, 6], [100, 128], [100, 129], [128, 7], [129, 139]];
+        let cells = places.map(|[row, col]| Cell { row, col }).to_vec();
+        let of_each = 6 * (8 + 12);
+        let asked = |part: u64| {
+            let (mut needs, mut checks) = (Vec::new(), 0);
+            let check = || -> Result<(), Error> {
+                checks += 1;
+                Ok(())
+            };
+            let wider = window.with(cells.clone(), part, |more| needs.push(more), check);
+            let wider = wider.unwrap();
+            for &cell in &cells {
+                assert_eq!(window.value(0, cell), None);
+                assert!(all.value(0, cell).is_some());
+                assert_eq!(wider.value(0, cell), all.value(0, cell));
+            }
+            // Between two that were asked for.
+            assert_eq!(wider.value(0, Cell { row: 3, col: 5 }), None);
+            (needs, checks)
+        };
+        assert_eq!(asked(PART), (vec![of_each, 40], 1));
+        // The first two tiles have just room, then each is alone, the first one larger
+        // than a part, and only what is more counts.
+        assert_eq!(asked(32), (vec![of_each, 32], 2));
+        assert_eq!(asked(31), (vec![of_each, 24], 2));
+        assert_eq!(asked(4), (vec![of_each, 24], 4));
+
+        let mut left = 2;
+        let stops = || {
+            left -= 1;
+            match left {
+                0 => Err(Error::UnsupportedRaster {
+                    location: String::new(),
+                    reason: "stopped".into(),
+                }),
+                _ => Ok(()),
+            }
+        };
+        let stopped = window.with(cells.clone(), 4, |_| (), stops);
+        assert!(stopped.err().unwrap().to_string().contains("stopped"));
+        assert_eq!(left, 0);
+    }
+
     /// D321: a NaN is no value, whether or not the file names one.
     #[test]
     fn a_window_has_values_where_the_file_has_some() {
@@ -747,6 +883,13 @@ mod tests {
         let value = |col| window.value(0, Cell { row: 1, col });
         assert_eq!([1, 2, 3, 4].map(value), [None, None, None, Some(7.5)]);
         assert_eq!(window.value(0, Cell { row: 0, col: 4 }), None);
+        // So has a cell beside it.
+        let of = |(col, value)| (Cell { row: 3, col }, value);
+        let beside = [(0, f32::NAN), (1, NODATA), (2, 8.5)].map(of).to_vec();
+        let window = &window;
+        let wider = Wider { window, beside };
+        let value = |col| wider.value(0, Cell { row: 3, col });
+        assert_eq!([0, 1, 2, 3].map(value), [None, None, Some(8.5), None]);
     }
 
     /// It has the band that was asked for, whichever that is in the file.

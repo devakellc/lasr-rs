@@ -11,7 +11,7 @@ use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
 use crate::output::OutputFiles;
 use crate::pipeline::StageName;
-use crate::raster_file::{RasterWindow, Wider};
+use crate::raster_file::{PART, RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
 use crate::runner::{Error, OrderedSink, caught};
@@ -115,7 +115,10 @@ fn wider<'c>(chunk: &StageChunk<'c>, points: &PointCloud) -> Result<Option<Wider
     let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
     match cells.is_empty() {
         true => Ok(None),
-        false => window.with(cells, runner).map(Some),
+        false => {
+            let needs = |bytes| runner.needs_more(bytes);
+            window.with(cells, PART, needs, || runner.check()).map(Some)
+        }
     }
 }
 
