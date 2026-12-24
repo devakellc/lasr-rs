@@ -388,6 +388,7 @@ with evidence; the step is named.
 | D345 | Which of several points with the same value a cell keeps | The first in the order of the catalog: the source, then the place in it, whatever chunk looks. Chunks by file, each of which reads its own file first, thus keep the same point as one chunk, and one chunk keeps lasR's. Before, each kept that of its own file, and a cell across the edge of two files two points: overlapping halves of `Topography.las`, `sampling_pixel` at 5 m with `min` of `ReturnNumber`, kept 3,652 where one chunk keeps 3,042, and `MixedConifer.las` in two tiles, `filter_grid` at 20 m with `min`, 28 against 25. A loaded chunk with such a stage has its points in that order (EN-26), so that it holds for a `shuffle_size` of 0 and behind a `sort` too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D346 | A point whose cell a raster file has and the window of its chunk has not (EN-33) | It takes its own cell, as in lasR, which holds the whole raster. The window goes by the declared boxes, so points can be beside it when a header declares too small a box (DM-24), and when a stage changed Z before a matrix that tilts. The cells that these points are in, and those whose centres are around them, are read before the stage gets the points, in parts, and count in the chunk. The value of a neighbour (D250) is for a point beside the raster or whose cell has no data, never for one whose cell was not read | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows, and what they need follows from their order: files down the columns of a grid need the strips of a whole column, those along its rows the strips of one file. It is as much as leaves a tenth to be unpacked again, and there is no warning when no more than that is. The chunks that run at once count, two for each thread (D214), also of a grid, which gets a row at least: with what does for one chunk after the other, up to 40 % came again. The tenth holds while no chunk takes far longer than those beside it, which the plan cannot tell. Cells beside the window (D346) get no warning: a chunk reads each strip and tile that its points lie in once, and that is what it takes, 549 MB for 3,000 points scattered over a remote file of long strips | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D394 | The points of `max`, `min` and `count` in a query with a buffer | All that the chunk read, core and buffer, in the cells that the other metrics write there: the aligned region, masked for a circle. In a cell that several queries write, one query gives the value, the earlier one that has a value, as for the other metrics (DM-32). Before, they took the core points alone, so that `max` and `z_mean` of one run were not of the same points: on `Megaplot.las` at 1 m, with a buffer of 10 m, a circle of 10 m had 281 cells of `max` and 295 of `z_mean`, and 17 counts differed from lasR's. lasR takes all points it read. It was run with overlapping circles, rectangles with a common edge and one query inside another, in both orders: a cell is always that of one query, the last, and never a sum. Chunks by file and by square keep to their core points: a neighbour completes their cells. In line with D143 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -918,7 +919,9 @@ ymax' = round((ymax − r/2) / r) × r + r
   are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
-    (DM-31);
+    (DM-31). With queries and a buffer they are written in the cells of the
+    others instead (D394), but behind a matrix (ST-14), where only cells with a
+    point of the core are written (D251) and a batch cannot know them;
   - for the others, the cells of the aligned core region and those that DM-29
     gives to the points of the closed box of the core region. The second adds
     cells where an edge lies on a cell line: at positive coordinates the row
@@ -960,13 +963,24 @@ ymax' = round((ymax − r/2) / r) × r + r
   where the mask of the whole circle would blank one corner cell; D23).
   With a buffer of 0 nothing is masked. The mask holds for every metric, also
   one that streams, as in lasR: a circle of 15 m on `Megaplot.las` with a
-  buffer of 10 m gives 657 cells for `count` and for `z_mean`.
+  buffer of 10 m gives 657 cells for `count` and for `z_mean`, and one of 10 m
+  gives 297 for every metric (`rasterize_circle_rim`).
 - **DM-32.** Cells of a merged raster that several chunks write (DM-30):
-  - for the metrics that stream (FX-13), each chunk contributes its core
-    points only and the cell takes the maximum of the maxima, the minimum of
-    the minima, or the sum of the counts. No buffer is needed. Counts are
+  - for the metrics that stream (FX-13), but for queries with a buffer, each
+    chunk contributes its core points only and the cell takes the maximum of the
+    maxima, the minimum of the minima, or the sum of the counts. No buffer is
+    needed. Counts are
     summed as whole numbers, up to 4,294,967,295, and rounded to `f32` when the
     raster is written;
+  - the same metrics of queries with a buffer, which no neighbour completes, take
+    all points that the chunk read, core and buffer, and only one query gives a
+    cell its value, as for the other metrics (D394): a value wins over no-data,
+    and the earlier query wins. So all metrics of a run are of the same points,
+    and a point that two queries read counts once. lasR takes the points so too,
+    and gives the cell of the last query (V8). The pieces of a query that was
+    split (EN-12) are put together as above, each point in one piece: one of the
+    buffer that lies beyond the query counts in the piece that holds the place of
+    the query nearest to it;
   - for the other metrics each chunk computes the cell from all the points it
     read, core and buffer, with the buffer of FX-15, which reaches every point
     of every cell a chunk writes. The chunks then agree on the points of a cell
@@ -994,9 +1008,9 @@ ymax' = round((ymax − r/2) / r) × r + r
 
   Points outside the declared box are the matter of DM-24. Chunks of queries
   are not parts of one: where rectangles touch or overlap, a point that two of
-  them own counts twice in a `count` that streams, and once in the value of a
-  metric that does not, which is one chunk's; circles that overlap can disagree
-  at their rims (D143).
+  them own counts twice in a `count` that streams without a buffer, and once in
+  the value of any metric with one, which is one chunk's; circles that overlap
+  can disagree at their rims (D143).
 - **DM-33.** A raster written as one file per chunk is the window of DM-30,
   computed from all the points the chunk read, core and buffer (DM-23), with
   the cells of DM-29 on that window. With a buffer of 0, a by-grid chunk
@@ -4242,7 +4256,7 @@ Before reading any point the planner decides what to read and how.
   proportional to the batch size and the thread count, not to the chunk: a
   streaming `rasterize` adds the cells a batch touches to the raster store
   and holds no window of the whole chunk. With `--keep-going` it gathers the
-  cells that the core points of the chunk fall in and adds them at its end, so
+  cells that the points it counts (DM-32) fall in and adds them at its end, so
   that a chunk that fails leaves nothing; the estimate of the chunk counts them
   (D269). A LAZ file without a usable chunk
   table is read through a sequential cursor to be so (D44, IO-29).
@@ -4856,7 +4870,8 @@ added (FX-16).
   of one point, and `null` to a chunk without points.
 - **FX-13.** A `rasterize` streams when all its metrics are among `max`,
   `min`, `count`, `z_max`, `z_min` and its `window` is not larger than `res`.
-  These metrics skip the points the stage filter rejects.
+  These metrics skip the points the stage filter rejects. In a query with a
+  buffer they take the points of the buffer as well (DM-32, D394).
 - **FX-14.** `default_value` applies to the other metrics only, as in lasR: it
   is written in a cell that contains points of which none passes the stage
   filter. A cell without any point holds no-data.

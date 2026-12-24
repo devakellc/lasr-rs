@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use lasr_core::{BoundingBox, Grid, PointCloud};
 use lasr_engine::engine::{Ended, Engine, Execute, Message, Needs, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::plan::Split;
 use lasr_engine::platform::Signal;
+use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
@@ -254,6 +256,9 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
             "rasterize_default_value",
             "rasterize_streaming_metrics",
             "rasterize_streaming_filter",
+            "rasterize_circle_rim",
+            "rasterize_rectangles_rim",
+            "rasterize_rectangles_rim_streaming",
             "rasterize_dsm",
             "rasterize_window",
             "rasterize_per_chunk",
@@ -263,6 +268,133 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
         ],
         &WAYS,
     );
+}
+
+/// A run with rasters whose chunks are split into pieces of few points, or not.
+fn split_or_not(text: &str, dir: &Dir, way: Way, target: Option<u64>) -> (Made, usize) {
+    let input = Input::of(text.as_bytes());
+    let mut settings = ReadSettings::default();
+    if let Some(target) = target {
+        settings.split = Split {
+            target,
+            max_depth: 3,
+        };
+    }
+    let plan = ReadPlan::new(
+        &input.pipeline,
+        &input.catalog,
+        &input.sources,
+        settings,
+        &[],
+    );
+    let plan = plan.unwrap();
+    let pieces = plan.chunks().iter().filter(|c| c.piece().is_some()).count();
+    let (pool, files) = (pool(way.threads), OutputFiles::new(false, None).unwrap());
+    let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
+        settings.budget = way.budget;
+        settings.keep_going = way.keep_going;
+    });
+    let made = Made {
+        ended,
+        warnings: Vec::new(),
+        files: files_of(dir),
+    };
+    (made.well(), pieces)
+}
+
+/// DM-32: in a query with a buffer a metric that streams has the value that it has beside
+/// one that does not, in a run that streams and in one that is loaded, whether the query
+/// is split or not, and where queries overlap, touch or lie in one another.
+#[test]
+fn the_metrics_of_a_query_are_of_the_same_points() {
+    metrics_of_queries(&[1, 3], &WAYS[2..3], &[Some(200)]);
+}
+
+#[test]
+#[ignore = "takes a minute without optimizations"]
+fn large_fixtures_the_metrics_of_many_queries_are_of_the_same_points() {
+    metrics_of_queries(&[0, 1, 2, 3, 4], &WAYS, &[None, Some(200)]);
+}
+
+fn metrics_of_queries(numbers: &[usize], ways: &[Way], targets: &[Option<u64>]) {
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    let document = json!({"pipeline": [{"algoname": "build_catalog", "files": [file.clone()]},
+        {"algoname": "reader"}, {"algoname": "nothing"}]});
+    let b = Input::of(document.to_string().as_bytes()).catalog.sources()[0].bounds();
+    let at = |x: f64, y: f64| {
+        [
+            b.xmin() + x * (b.xmax() - b.xmin()),
+            b.ymin() + y * (b.ymax() - b.ymin()),
+        ]
+    };
+    let rectangles = |of: &[[f64; 4]]| {
+        let ends = |low: usize, axis: usize| -> Vec<f64> {
+            of.iter().map(|r| at(r[low], r[low + 1])[axis]).collect()
+        };
+        json!({"algoname": "reader", "xmin": ends(0, 0), "ymin": ends(0, 1),
+            "xmax": ends(2, 0), "ymax": ends(2, 1)})
+    };
+    let circles = |of: &[[f64; 3]]| {
+        let centre =
+            |axis: usize| -> Vec<f64> { of.iter().map(|c| at(c[0], c[1])[axis]).collect() };
+        let radius: Vec<f64> = of.iter().map(|c| c[2] * (b.xmax() - b.xmin())).collect();
+        json!({"algoname": "reader", "xcenter": centre(0), "ycenter": centre(1),
+            "radius": radius})
+    };
+    let mut pieces = [0; 2];
+    let readers = [
+        circles(&[[0.5, 0.45, 0.23]]),
+        circles(&[[0.4, 0.45, 0.2], [0.6, 0.5, 0.25]]),
+        rectangles(&[[0.12, 0.21, 0.83, 0.77]]),
+        rectangles(&[[0.1, 0.2, 0.47, 0.8], [0.47, 0.2, 0.9, 0.8]]),
+        rectangles(&[[0.3, 0.3, 0.6, 0.6], [0.1, 0.1, 0.9, 0.9]]),
+    ];
+    for (number, reader) in numbers.iter().map(|&number| (number, &readers[number])) {
+        let filter = [json!([""]), json!(["Intensity >= 3"])][number % 2].clone();
+        let raster = |dir: &Dir, method: Value, name: &str| {
+            json!({"algoname": "rasterize", "res": 1, "window": 1, "method": method,
+                    "filter": filter, "output": dir.text(name)})
+        };
+        let of = |rasters: &dyn Fn(&Dir) -> Vec<Value>, way: Way, target: Option<u64>| {
+            let dir = Dir::new();
+            let mut stages = vec![
+                json!({"algoname": "build_catalog", "files": [file.clone()], "buffer": 2}),
+                reader.clone(),
+            ];
+            stages.extend(rasters(&dir));
+            let text = json!({ "pipeline": stages }).to_string();
+            split_or_not(&text, &dir, way, target)
+        };
+        let streams = json!(["max", "min", "count"]);
+        let alone = |dir: &Dir| vec![raster(dir, streams.clone(), "a.tif")];
+        let both = |dir: &Dir| {
+            let all = json!(["max", "min", "count", "z_mean"]);
+            vec![
+                raster(dir, streams.clone(), "a.tif"),
+                raster(dir, all, "b.tif"),
+            ]
+        };
+        let (made, _) = of(&alone, WAYS[0], None);
+        let expected = made.image("a.tif");
+        assert!(expected.bands[2].1.iter().any(|&count| count > 1.0));
+        for &way in ways {
+            assert!(
+                of(&alone, way, None).0.files == made.files,
+                "{reader} {way:?}"
+            );
+            for &target in targets {
+                let (loaded, of_run) = of(&both, way, target);
+                pieces[usize::from(target.is_some())] += of_run;
+                assert!(
+                    loaded.files["a.tif"] == made.files["a.tif"],
+                    "{reader} {way:?}"
+                );
+                let beside = loaded.image("b.tif");
+                assert!(beside.bands[..3] == expected.bands[..], "{reader} {way:?}");
+            }
+        }
+    }
+    assert!(pieces[0] == 0 && pieces[1] > 3, "{pieces:?}");
 }
 
 /// The document of a pipeline over the two sources whose scales differ.

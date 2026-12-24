@@ -379,7 +379,8 @@ fn queries(
     for chunk in chunks.iter() {
         for (at, z) in of_query(&chunk, &chunks, raster, &lines, all) {
             let cell = cells.entry(at).or_default();
-            if raster.streams() || cell.is_empty() {
+            let adds_up = raster.streams() && chunks.buffer().width() == 0.0;
+            if adds_up || cell.is_empty() {
                 cell.extend(z);
             }
         }
@@ -437,7 +438,7 @@ fn of_query(
         } else {
             lines.cell(x, y)
         };
-        let counts = match raster.streams() {
+        let counts = match raster.streams() && chunks.buffer().width() == 0.0 {
             true => inside,
             false => within(&grown, x, y, reach) && lines.holds(at) && writes(at),
         };

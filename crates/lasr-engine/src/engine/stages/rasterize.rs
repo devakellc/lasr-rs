@@ -174,6 +174,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         } else if let Some(path) = plan.outputs().of_run(index) {
             let cells = of_run()?;
             let layout = makes.layout(*cells.grid())?;
+            let layout = layout.of_queries(cells.tells_queries());
             let file = planned(path, cells.grid())?;
             let aux = file.aux_xml().map(|_| {
                 let mut claims = plan.claims();
@@ -283,13 +284,11 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         layout.map_err(|error| Error::Stage(Box::new(error)))
     }
 
-    /// What points give to these cells. `of_core` leaves those of the buffer out where
-    /// the raster streams.
+    /// What points give to these cells.
     fn patches(
         &self,
         cells: &ChunkCells,
         points: &PointCloud,
-        of_core: bool,
         chunk: &StageChunk<'_>,
     ) -> Result<Vec<Patch>, Error> {
         let Makes::Metrics(metrics, filter) = &self.makes;
@@ -301,7 +300,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             cells,
         };
         if metrics.streams() {
-            return Ok(cloud.streamed(of_core));
+            return Ok(cloud.streamed());
         }
         Ok(vec![cloud.whole(chunk.spare(), || chunk.runner().check())?])
     }
@@ -887,12 +886,11 @@ impl Execute for Rasterize<'_, '_> {
         if self.goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
             return Err(Error::Misused("points without the places of their sources"));
         }
-        let of_core = matches!(self.to, To::Run(_));
         let cells = self.cells(chunk.plan())?;
-        let patches = cells.map(|cells| self.patches(&cells, points, of_core, chunk));
+        let patches = cells.map(|cells| self.patches(&cells, points, chunk));
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
-            let patches = self.patches(&cells, points, false, chunk)?;
+            let patches = self.patches(&cells, points, chunk)?;
             self.window(windows, chunk.plan(), patches)
         });
         Ok(Part {

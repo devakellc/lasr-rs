@@ -33,6 +33,7 @@ use lasr_io::{CatalogSource, Location};
 use crate::pipeline::Query;
 pub(crate) use boxes::Boxes;
 use boxes::{Edges, edges, grown, touch};
+pub(crate) use chunk::Share;
 use owner::Cell;
 use squares::{Lattice, Square};
 
@@ -263,6 +264,13 @@ impl Chunks {
     /// Whether there is no chunk.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Whether there are several, the pieces of one that was split taken as one.
+    pub(crate) fn has_several(&self) -> bool {
+        // They are in the order of their indexes.
+        let ends = (self.entries.first(), self.entries.last());
+        matches!(ends, (Some(first), Some(last)) if first.index != last.index)
     }
 
     /// The chunk at a place in the order, from 0. The place is not its index

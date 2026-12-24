@@ -89,6 +89,18 @@ pub struct Piece {
     pub whole: BoundingBox,
 }
 
+/// See [`Chunk::share`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Share(Cell);
+
+impl Share {
+    /// Whether a point is in it.
+    #[inline]
+    pub(crate) fn holds(&self, x: f64, y: f64) -> bool {
+        self.0.owns_of([x, y, x, y])
+    }
+}
+
 /// A chunk of a run, or a piece of one that was split.
 #[derive(Clone, Debug)]
 pub struct Chunk {
@@ -150,6 +162,13 @@ impl Chunk {
     /// What it was cut from, when it is a piece.
     pub fn piece(&self) -> Option<Piece> {
         self.piece
+    }
+
+    /// Which of the points that the pieces of a query read are those of this piece and of
+    /// no other: its own, and beyond the query those beyond its outer sides. `None` for a
+    /// chunk that is whole, which has all that it reads.
+    pub(crate) fn share(&self) -> Option<Share> {
+        self.piece.map(|_| Share(self.cell))
     }
 
     /// Its query, as the reader has it, neither cut nor clipped: the whole one

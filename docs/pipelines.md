@@ -779,6 +779,10 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
 
+With queries and a buffer, the cells at the rim of a query take the points of the
+buffer too, for every metric. A cell that two queries reach has the value of the
+earlier one.
+
 The name of `output` says how many files there are:
 
 - `top.tif` is one GeoTIFF for the run. It is the same whatever the chunks.

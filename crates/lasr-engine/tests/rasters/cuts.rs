@@ -50,8 +50,10 @@ fn a_circle_is_masked_whatever_the_metric() {
         .collect();
     let sources = [source(&points)];
     let declared = declared(&[[0.0, 0.0, 40.0, 40.0]]);
-    // The second crosses the box of the file.
-    for (x, y) in [(20.0, 20.0), (38.0, 20.0)] {
+    let mut differ = false;
+    // The second crosses the box of the file, and the third has a rim that few points of
+    // its own reach.
+    for (x, y) in [(20.0, 20.0), (38.0, 20.0), (20.0, 20.8)] {
         let queries = [Query::Circle { x, y, radius: 10.0 }];
         let valid = |method: &str, buffer: f64| {
             let raster = Raster::new(1.0, 1.0, &[method]);
@@ -71,17 +73,21 @@ fn a_circle_is_masked_whatever_the_metric() {
                 .map(|&v| v != NODATA)
                 .collect::<Vec<bool>>()
         };
-        // The buffer gives a point to every cell that is not blank and not
-        // outside the file; a metric that streams has those with a core point.
+        // The buffer gives a point to every cell that is not blank and not outside the
+        // file, also for a metric that streams (D394). A smaller one gives it to some.
         let not_blank = valid("z_mean", 5.0);
         assert!(not_blank.iter().filter(|&&v| v).count() > 100);
+        assert_eq!(valid("count", 5.0), not_blank);
         let with_a_point = valid("count", 0.0);
         let both = with_a_point.iter().zip(&not_blank);
-        let expected: Vec<bool> = both.map(|(a, b)| *a && *b).collect();
-        assert_ne!(expected, with_a_point);
-        assert_eq!(valid("count", 5.0), expected);
-        assert_eq!(valid("max", 0.3), expected);
+        let of_core: Vec<bool> = both.map(|(a, b)| *a && *b).collect();
+        assert_ne!(of_core, with_a_point);
+        differ |= of_core != not_blank;
+        let with_little = valid("max", 0.3);
+        let all = of_core.iter().zip(&with_little).zip(&not_blank);
+        assert!(all.into_iter().all(|((a, b), c)| a <= b && b <= c));
     }
+    assert!(differ);
     // One that holds the box of the file is that box, without a mask
     // (DM-19), which would blank a cell at a corner.
     let queries = [Query::Circle {
