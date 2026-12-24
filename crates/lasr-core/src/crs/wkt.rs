@@ -57,6 +57,24 @@ pub(crate) fn info(text: &[u8]) -> Result<CrsInfo, Error> {
     Ok(info)
 }
 
+/// The name of the root of a WKT string ([`Crs::name`](super::Crs::name)).
+pub(crate) fn name(text: &[u8]) -> Option<String> {
+    fn of(node: &Node<'_>) -> Option<String> {
+        if node.is(&["BOUNDCRS"]) {
+            return of(node.child_node(&["SOURCECRS"])?.nodes().next()?);
+        }
+        if let Some(Child::Text(name)) = node.children.first() {
+            return Some(String::from_utf8_lossy(name).into_owned());
+        }
+        let parts: Option<Vec<String>> = crs_parts(node).map(of).collect();
+        parts.filter(|p| !p.is_empty()).map(|p| p.join(" + "))
+    }
+    if text.len() > MAX_PARSED_WKT {
+        return None;
+    }
+    of(&parse(text).ok()?).filter(|name| !name.is_empty())
+}
+
 /// Decision D29: the codes of the parts of a compound CRS whose root carries
 /// a code of the EPSG table (GDAL writes every compound code of the table so
 /// in WKT 2, EPSG:7415 for one), taken from the table's WKT of that code,
@@ -680,6 +698,31 @@ mod tests {
             codes(compound("", &[projected(""), vertical("")])),
             (None, None, p, None)
         );
+    }
+
+    /// ST-2: as GDAL names a CRS.
+    #[test]
+    fn a_crs_has_the_name_of_its_root() {
+        let of = |text: &str| name(text.as_bytes());
+        let some = |name: &str| Some(name.to_owned());
+        assert_eq!(of(r#"PROJCS["a ""b""",GEOGCS["c"]]"#), some(r#"a "b""#));
+        let bound = r#"BOUNDCRS[SOURCECRS[PROJCRS["a"]],TARGETCRS[GEOGCRS["b"]]]"#;
+        assert_eq!(of(bound), some("a"));
+        // ESRI's compound CRS has no name of its own.
+        assert_eq!(of(r#"PROJCS["a"],VERTCS["b"]"#), some("a + b"));
+        assert_eq!(of(r#"COMPD_CS["c",PROJCS["a"],VERT_CS["b"]]"#), some("c"));
+        for none in [
+            "",
+            "PROJCS",
+            r#"PROJCS["a""#,
+            r#"PROJCS[""]"#,
+            "PROJCS[1]",
+            "BOUNDCRS[1]",
+        ] {
+            assert_eq!(of(none), None, "{none}");
+        }
+        let long = format!(r#"PROJCS["{}"]"#, "a".repeat(MAX_PARSED_WKT));
+        assert_eq!(of(&long), None);
     }
 
     #[test]

@@ -6,7 +6,7 @@
   ],
   "estimate": {"bytes":29024,"bytes_once":29024,"chunks_over_memory":0,"largest_memory":243027,"points_decoded":3002,"points_kept":332},
   "kept_whole_by": null,
-  "memory": {"budget":4294967296,"chunks":2885681152},
+  "memory": {"budget":4294967296,"chunks":3959422976},
   "mode": "streaming",
   "requested": {"bytes":0,"requests":0},
   "sources": [

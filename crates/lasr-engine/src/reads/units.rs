@@ -428,11 +428,16 @@ impl<'c> OpenSource<'c> {
             region,
             depth: self.depth,
         };
+        self.nodes_of(file, &query)
+    }
+
+    /// The nodes that a query needs, in the order of their keys.
+    pub(super) fn nodes_of(&self, file: &CopcFile, query: &Query) -> Result<Vec<Node>, Error> {
         let selected = as_stored(file.las());
         let mut nodes = if self.allow_missing {
-            file.nodes_but_missing(&query, &selected)?.0
+            file.nodes_but_missing(query, &selected)?.0
         } else {
-            file.nodes(&query, &selected)?
+            file.nodes(query, &selected)?
         };
         // Which come in the order of the file.
         nodes.sort_unstable_by_key(Node::key);
