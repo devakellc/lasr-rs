@@ -20,6 +20,24 @@ const LEAF: usize = 16;
 /// several threads.
 const PARALLEL: usize = if cfg!(test) { 64 } else { 1 << 14 };
 
+/// The most results of `for_each_point` that are held before they are in their
+/// places.
+const AT_ONCE: usize = if cfg!(test) { 1 << 8 } else { 1 << 20 };
+
+/// Along which axes the points of a node are cut in turn: those of which the
+/// widest is at most so many times as wide.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct InTurn(f64);
+
+impl InTurn {
+    /// The widest alone, and all when they are as wide, such as those of points on
+    /// one spot. It is the best for points that are nowhere crowded.
+    const WIDEST: Self = Self(1.0);
+    /// For shapes that pass close by many points on a slanted line: the axes on
+    /// which it was not cut would not tell it from what is beside it.
+    pub(super) const SLANTED: Self = Self(8.0);
+}
+
 /// The most neighbours that are kept in order while they are searched for.
 const SORTED: usize = 48;
 
@@ -103,12 +121,12 @@ impl<const D: usize> KdTree<D> {
     /// Builds the tree of some points. It takes the memory that
     /// [`bytes`](Self::bytes) says, and none beside it.
     pub fn new(points: &Points<'_, D>) -> Self {
-        Self::of_items(points.space, points.items())
+        Self::of_items(points.space, points.items(), InTurn::WIDEST)
     }
 
-    pub(super) fn of_items(space: Space<D>, mut items: Vec<Item<D>>) -> Self {
+    pub(super) fn of_items(space: Space<D>, mut items: Vec<Item<D>>, turn: InTurn) -> Self {
         let mut nodes = vec![Node::default(); (1 << depth(items.len())) - 1];
-        let extent = build(&space.weights, &mut items, &mut nodes);
+        let extent = build(&space.weights, turn, &mut items, &mut nodes);
         Self {
             space,
             items,
@@ -134,7 +152,9 @@ impl<const D: usize> KdTree<D> {
         self.items.is_empty()
     }
 
-    /// The position of some coordinates.
+    /// The position of some coordinates. For that of a point of the cloud take
+    /// [`at_stored`](Self::at_stored): by its coordinates, which are rounded, a
+    /// point can lie some 10⁻⁹ m beside itself, outside a very small radius.
     pub fn at(&self, position: [f64; D]) -> At<D> {
         self.space.at(position)
     }
@@ -193,6 +213,7 @@ impl<const D: usize> KdTree<D> {
         if k == 0 {
             return;
         }
+        found.reserve_exact(most_found(k, self.len()));
         let mut nearest = Nearest {
             k,
             found,
@@ -242,7 +263,9 @@ impl<const D: usize> KdTree<D> {
     /// The calls go through the points in the order of the tree, where points
     /// near to one another follow each other: their searches read the same
     /// memory. `find` is given a buffer that it may fill, which is kept from one
-    /// call to the next for some thousands of points, as rayon cuts the work.
+    /// call to the next for some thousands of points, as rayon cuts the work; what
+    /// a search of the nearest keeps in it, [`bytes_to_search`](Self::bytes_to_search)
+    /// says.
     ///
     /// # Panics
     ///
@@ -253,23 +276,58 @@ impl<const D: usize> KdTree<D> {
         T: Copy + Default + Send,
         F: Fn(&At<D>, u32, &mut Vec<Neighbour>) -> T + Sync,
     {
-        // Values are found for some points at a time, so that they take little
-        // memory before they are in their places.
-        const AT_ONCE: usize = if cfg!(test) { 1 << 8 } else { 1 << 20 };
+        self.for_each_point_while(out, || true, find);
+    }
+
+    /// As [`for_each_point`](Self::for_each_point), as long as `go_on` says so, which is
+    /// asked before each point. Whether it did to the end: else some values are missing.
+    pub fn for_each_point_while<T, F>(
+        &self,
+        out: &mut [T],
+        go_on: impl Fn() -> bool + Sync,
+        find: F,
+    ) -> bool
+    where
+        T: Copy + Default + Send,
+        F: Fn(&At<D>, u32, &mut Vec<Neighbour>) -> T + Sync,
+    {
         const BLOCK: usize = if cfg!(test) { 1 << 5 } else { 1 << 10 };
         let mut values = vec![T::default(); AT_ONCE.min(self.len())];
         for items in self.items.chunks(AT_ONCE) {
             let values = &mut values[..items.len()];
             let blocks = values.par_chunks_mut(BLOCK).zip(items.par_chunks(BLOCK));
-            blocks.for_each_init(Vec::new, |found, (values, items)| {
+            let ended = blocks.try_for_each_init(Vec::new, |found, (values, items)| {
                 for (value, item) in values.iter_mut().zip(items) {
+                    if !go_on() {
+                        return Err(());
+                    }
                     *value = find(&self.at_stored(item.at), item.id, found);
                 }
+                Ok(())
             });
+            if ended.is_err() {
+                return false;
+            }
             for (value, item) in values.iter().zip(items) {
                 out[item.id as usize] = *value;
             }
         }
+        true
+    }
+
+    /// The memory that [`for_each_point`](Self::for_each_point) takes with a tree
+    /// of `points` points and results of `size` bytes, without the buffers of the
+    /// threads.
+    pub const fn bytes_for_each(points: usize, size: usize) -> u64 {
+        let held = if points < AT_ONCE { points } else { AT_ONCE };
+        held as u64 * size as u64
+    }
+
+    /// The memory of the buffer in which each thread looks for the `k` nearest of
+    /// `points` points, in bytes.
+    pub const fn bytes_to_search(points: usize, k: usize) -> u64 {
+        let k = if k < points { k } else { points };
+        most_found(k, points) as u64 * size_of::<Neighbour>() as u64
     }
 
     fn neighbour(&self, squared: f64, point: u32) -> Neighbour {
@@ -430,6 +488,7 @@ thread_local! {
 /// Puts the points of a node in their order and fills its nodes, itself first.
 fn build<const D: usize>(
     weights: &[f64; D],
+    turn: InTurn,
     items: &mut [Item<D>],
     nodes: &mut [Node],
 ) -> Extent<D> {
@@ -438,17 +497,17 @@ fn build<const D: usize>(
         items.sort_unstable_by_key(|item| item.id);
         return extent;
     };
-    // Points on one spot are cut along each axis in turn: all but a few of their
-    // nodes then tell the spot, on whichever axis it was reached.
+    // All but a few nodes of points on one spot, which are cut along each axis in
+    // turn, then tell the spot on whichever axis it was reached.
+    let spreads: [f64; D] = std::array::from_fn(|axis| {
+        (f64::from(extent.max[axis]) - f64::from(extent.min[axis])) * weights[axis]
+    });
+    let widest = spreads.iter().fold(0.0, |a: f64, &b| a.max(b));
     let level = (below.len() + 2).trailing_zeros() as usize;
-    let mut axis = level % D;
-    let mut widest = 0.0;
-    for a in 0..D {
-        let spread = (f64::from(extent.max[a]) - f64::from(extent.min[a])) * weights[a];
-        if spread > widest {
-            (axis, widest) = (a, spread);
-        }
-    }
+    let axis = (level..level + D)
+        .map(|axis| axis % D)
+        .find(|&axis| spreads[axis] * turn.0 >= widest)
+        .expect("the widest is one of them");
     let half = items.len() / 2;
     // The coordinate, moved to where unsigned numbers keep its order, then the
     // number of the point: no two are equal, and which points go left does not
@@ -459,8 +518,8 @@ fn build<const D: usize>(
     let parallel = items.len() >= PARALLEL;
     let (left_items, right_items) = items.split_at_mut(half);
     let (left_nodes, right_nodes) = below.split_at_mut(below.len() / 2);
-    let mut left = || build(weights, left_items, left_nodes);
-    let mut right = || build(weights, right_items, right_nodes);
+    let mut left = || build(weights, turn, left_items, left_nodes);
+    let mut right = || build(weights, turn, right_items, right_nodes);
     let (left, right) = if parallel {
         rayon::join(left, right)
     } else {
@@ -509,6 +568,13 @@ impl Sink for One {
         (self.squared, self.point) = (squared, point);
         ControlFlow::Continue(())
     }
+}
+
+/// The most neighbours that a search for the `k` nearest of `points` points holds
+/// at once.
+const fn most_found(k: usize, points: usize) -> usize {
+    let most = if k > SORTED { k.saturating_mul(2) } else { k };
+    if most < points { most } else { points }
 }
 
 /// The `k` nearest, `k` from 1. Their distances are squares until the end.

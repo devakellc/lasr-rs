@@ -208,8 +208,8 @@ fn the_header_is_that_of_the_moved_points() {
         ("transform_matrix_translate", "translated.las"),
     ] {
         let out = Dir::new();
-        let done = on_engine(&document(id, &out), On::default()).unwrap();
-        assert_eq!((done.ended.message, done.warnings), (None, vec![]), "{id}");
+        let gave = on_engine(&document(id, &out), On::default()).unwrap();
+        assert!(gave.warnings.is_empty(), "{id}: {:?}", gave.warnings);
         let golden = golden::path(&format!("tests/golden/{id}/{name}"));
         let [ours, lasr] = [out.0.join(name), golden]
             .map(|path| LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap());

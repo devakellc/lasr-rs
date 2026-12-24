@@ -54,7 +54,7 @@ fn the_rasters_of_some_cases_are_written_alike() {
 #[ignore = "takes long unoptimised"]
 fn large_fixtures_all_the_rasters_of_the_corpus_are_written_alike() {
     let count = written_alike(&Manifest::load().cases());
-    assert!(count >= 84, "{count} rasters");
+    assert!(count >= 118, "{count} rasters");
 }
 
 fn written_alike(ids: &[String]) -> usize {
@@ -65,22 +65,20 @@ fn written_alike(ids: &[String]) -> usize {
         let files = case.files.clone();
         for file in files.iter().filter_map(|f| f.strip_suffix(".tif.json")) {
             let file = format!("{file}.tif");
-            // The cells of a large raster are not kept, and its summary says so.
+            // Those of many cells have none in the repository.
             if case.summary(&file)["cells"].is_null() {
                 continue;
             }
             let raster = raster(&case, &file);
             let bytes = write(&raster, None);
             assert_holds(&bytes, &raster, &format!("{id}/{file}"));
+            // The one band of a triangulation has no name.
             let names = raster.bands().iter().map(|b| b.name());
+            let names: Vec<&str> = names.filter(|name| !name.is_empty()).collect();
             read(&bytes, |tiff| {
+                assert_eq!(tiff.tags.contains_key(&42112), !names.is_empty(), "{id}");
                 for name in names {
-                    // That of a triangulation has no name.
-                    if name.is_empty() {
-                        assert!(!tiff.tags.contains_key(&42112), "{id}/{file}");
-                    } else {
-                        assert!(tiff.text(42112).contains(&format!(">{name}</Item>")));
-                    }
+                    assert!(tiff.text(42112).contains(&format!(">{name}</Item>")));
                 }
             });
             count += 1;

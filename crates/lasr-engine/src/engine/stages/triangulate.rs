@@ -1,5 +1,9 @@
 //! `triangulate` (ST-11): the triangles of the points of a chunk, for the stages that
 //! take their values (ST-12, ST-13).
+//!
+//! A run in one chunk makes triangles across a gap between files, and a raster of them
+//! has values there. In a run by file no chunk has the cells of the gap: they stay
+//! without data (D354).
 
 use std::cmp::Ordering;
 use std::sync::Arc;

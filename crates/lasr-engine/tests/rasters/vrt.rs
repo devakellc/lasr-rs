@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lasr_engine::engine::{Message, Needs, StageChunk};
+use lasr_engine::engine::{Engine, Message, Needs, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Dir, Input, hooked, pool, run, text, tiles};
+use super::made::{Dir, Input, data, hooked, pool, run, text, tiles};
 use super::runs::{FAR, Made, WAYS, image, made};
 use super::tiff::Vrt;
 
@@ -406,4 +406,155 @@ fn a_vrt_behind_a_link_finds_its_files() {
         }
         assert!(of_link.with_file_name("west_a.tif").is_file());
     }
+}
+
+/// D328: a file that cannot get its name, as a directory has it by then. An older VRT
+/// goes with the first of the files that it may list, and is there when none of them was
+/// replaced; the error says how many files are new.
+#[test]
+fn a_name_that_cannot_be_given_leaves_no_vrt_of_old_and_new_files() {
+    struct Case {
+        there: &'static [&'static str],
+        /// What a directory has the name of when the run ends.
+        blocked: &'static str,
+        new: &'static [&'static str],
+        /// Whether the older VRT is there.
+        stays: bool,
+        /// What the error says of the others.
+        told: &'static [&'static str],
+    }
+    let all = &["a.vrt", "west_a.tif", "east_a.tif"][..];
+    for case in [
+        Case {
+            there: all,
+            blocked: "west_a.tif",
+            new: &[],
+            stays: true,
+            told: &[],
+        },
+        Case {
+            there: all,
+            blocked: "east_a.tif",
+            new: &["west_a.tif"],
+            stays: false,
+            told: &["1 of the 2 rasters", "was removed"],
+        },
+        Case {
+            there: &["a.vrt"],
+            blocked: "east_a.tif",
+            new: &["west_a.tif"],
+            stays: true,
+            told: &["1 of the 2 rasters"],
+        },
+        Case {
+            there: &["west_a.tif", "east_a.tif"],
+            blocked: "a.vrt",
+            new: &["west_a.tif", "east_a.tif"],
+            stays: false,
+            told: &["2 of the 2 rasters"],
+        },
+    ] {
+        let dir = Dir::new();
+        for name in case.there {
+            std::fs::write(dir.0.join(name), "old").unwrap();
+        }
+        let stages = json!([raster(&dir, "a.vrt", &["count"]),
+            {"algoname": "filter", "filter": ["Z < 0"]}]);
+        let input = Input::new(&tiles(), &json!({}), &stages);
+        let plan = input.plan();
+        let blocked = dir.0.join(case.blocked);
+        let call = |call: &'static str, _: Option<&StageChunk<'_>>| {
+            if call == "finish" {
+                let _ = std::fs::remove_file(&blocked);
+                std::fs::create_dir(&blocked).unwrap();
+            }
+            Ok(())
+        };
+        let (pool, files) = (pool(2), OutputFiles::new(false, None).unwrap());
+        let ended = run(
+            hooked(&plan, Needs::default(), &call),
+            &pool,
+            &files,
+            |_| {},
+        );
+        let message = ended.message.unwrap();
+        assert!(message.contains(case.blocked), "{message}");
+        assert_eq!(message.contains("rasters"), !case.told.is_empty());
+        assert_eq!(message.contains("was removed"), case.told.len() == 2);
+        assert!(case.told.iter().all(|t| message.contains(t)), "{message}");
+        std::fs::remove_dir(&blocked).unwrap();
+        for name in dir.names() {
+            let is_old = std::fs::read(dir.0.join(&name)).unwrap() == b"old";
+            assert_eq!(is_old, !case.new.contains(&&name[..]), "{name}: {message}");
+        }
+        let mut left: Vec<&str> = case.there.iter().chain(case.new).copied().collect();
+        left.retain(|name| *name != case.blocked && (*name != "a.vrt" || case.stays));
+        left.sort_unstable();
+        left.dedup();
+        assert_eq!(dir.names(), left, "{message}");
+    }
+}
+
+/// EN-10: the directory of a VRT, which a link can make another than that of its files,
+/// is looked at before a point is read.
+#[cfg(unix)]
+#[test]
+fn a_vrt_that_cannot_be_written_is_found_first() {
+    let dir = Dir::new();
+    std::fs::create_dir(dir.0.join("real")).unwrap();
+    std::os::unix::fs::symlink("real/b.vrt", dir.0.join("a.vrt")).unwrap();
+    let stages = json!([raster(&dir, "a.vrt", &["max"]),
+        {"algoname": "filter", "filter": ["Z < 0"]}]);
+    let input = Input::new(&tiles(), &json!({}), &stages);
+    let plan = input.plan();
+    let engine_call = |call: &'static str, _: Option<&StageChunk<'_>>| -> Result<(), Error> {
+        panic!("{call} is called")
+    };
+    let engine = hooked(&plan, Needs::default(), &engine_call);
+    std::fs::remove_dir(dir.0.join("real")).unwrap();
+    std::fs::write(dir.0.join("real"), "a file").unwrap();
+    let files = OutputFiles::new(false, None).unwrap();
+    let ended = run(engine, &pool(1), &files, |_| {});
+    let message = ended.message.unwrap();
+    assert!(
+        message.contains("a.vrt") || message.contains("real"),
+        "{message}"
+    );
+    assert!(!message.contains("is called"), "{message}");
+    assert_eq!(dir.names(), ["a.vrt", "real"]);
+}
+
+/// IO-58: the names of the files, which are those of the sources, are checked before
+/// the run as that of the VRT is.
+#[cfg(unix)]
+#[test]
+fn the_names_of_the_files_of_a_vrt_are_checked() {
+    let dir = Dir::new();
+    std::fs::copy(&tiles()[0], dir.0.join("x<VRTDataset.las")).unwrap();
+    let files = [dir.text("x<VRTDataset.las")];
+    for (name, is_refused) in [("a.vrt", true), ("*_a.tif", false)] {
+        let input = Input::new(&files, &json!({}), &json!([raster(&dir, name, &["max"])]));
+        let plan = input.plan();
+        let refused = Engine::new(&plan).err().map(|error| error.to_string());
+        assert_eq!(refused.is_some(), is_refused, "{refused:?}");
+        assert!(refused.is_none_or(|text| text.contains("needs another name")));
+    }
+}
+
+/// IO-58: what the VRT does not hold of the CRS is told before the run, beside what its
+/// files do not.
+#[test]
+fn a_vrt_tells_what_it_loses_of_the_crs() {
+    let dir = Dir::new();
+    let files = [data("synthetic/crs/geotiff_user_defined.las")];
+    let warnings = |name: &str| {
+        let input = Input::new(&files, &json!({}), &json!([raster(&dir, name, &["max"])]));
+        let plan = input.plan();
+        Engine::new(&plan).unwrap().warnings().to_vec()
+    };
+    let (vrt, alone) = (warnings("a.vrt"), warnings("*_a.tif"));
+    let of_vrt = |w: &&String| w.contains("a.vrt");
+    assert_eq!(vrt.iter().filter(of_vrt).count(), 1, "{vrt:?}");
+    assert_eq!(alone.iter().filter(of_vrt).count(), 0, "{alone:?}");
+    assert_eq!(vrt.len(), alone.len() + 1);
 }

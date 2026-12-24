@@ -473,6 +473,12 @@ pub enum WarningKind {
         /// What is not written, and why.
         reason: String,
     },
+    /// A raster without a CRS of its own, beside which there may be one that was
+    /// not read (IO-59).
+    CrsNotRead {
+        /// Why it was not.
+        reason: String,
+    },
     /// A written file of extra-bytes attributes in a version below LAS 1.4,
     /// which was asked for: extra bytes are defined in LAS 1.4, and some
     /// programs show none in an older file, PDAL among them (D64).
@@ -650,6 +656,7 @@ impl WarningKind {
             Self::AttributesOfPdal { .. } => "AttributesOfPdal",
             Self::GeoKeysNotWritten => "GeoKeysNotWritten",
             Self::CrsNotWritten { .. } => "CrsNotWritten",
+            Self::CrsNotRead { .. } => "CrsNotRead",
             Self::ExtraBytesInOldVersion { .. } => "ExtraBytesInOldVersion",
             Self::LongWkt { .. } => "LongWkt",
             Self::Omitted { .. } => "Omitted",
@@ -1234,7 +1241,9 @@ impl fmt::Display for Warning {
                 "its source holds a CRS as a WKT and as GeoTIFF keys; the WKT is written, not \
                  the keys"
             ),
-            WarningKind::CrsNotWritten { reason } => write!(f, "{reason}"),
+            WarningKind::CrsNotWritten { reason } | WarningKind::CrsNotRead { reason } => {
+                write!(f, "{reason}")
+            }
             WarningKind::ExtraBytesInOldVersion { version } => write!(
                 f,
                 "it holds extra-bytes attributes in LAS 1.{version}, which some programs, PDAL \

@@ -225,6 +225,61 @@ impl OutputFiles {
         }
     }
 
+    /// Takes the file that has the name of an output away, to a temporary name beside
+    /// it, until it is [put back](SetAside::put_back) or removed: an index that must not
+    /// be read while what it lists is replaced. `None` when no regular file is there.
+    ///
+    /// # Errors
+    ///
+    /// What the system refuses; a run that has ended. The file is then still there.
+    pub(crate) fn set_aside(&self, output: &OutputPath) -> Result<Option<SetAside>, OutputError> {
+        let target = output.target();
+        if !target.symlink_metadata().is_ok_and(|of| of.is_file()) {
+            return Ok(None);
+        }
+        let failed = |error| OutputError::File {
+            doing: "replace",
+            name: output.shown(),
+            error,
+        };
+        let mut state = self.0.lock();
+        if state.ended {
+            return Err(OutputError::Ended {
+                name: output.shown(),
+            });
+        }
+        // The name is taken by a file, which the other then replaces.
+        let created = create_new(target, &OpenOptions::new(), &mut state.made, random);
+        let path = created.map_err(failed)?.1;
+        let id = state.next;
+        state.next += 1;
+        let part = Part {
+            path: path.clone(),
+            is_discarded: true,
+        };
+        state.open.insert(id, part);
+        drop(state);
+        if let Err(error) = rename(&self.0, target, &path, |_| {}) {
+            let mut state = self.0.lock();
+            if remove(&path).is_ok() {
+                state.open.remove(&id);
+            }
+            return Err(error.map_or_else(
+                || OutputError::Ended {
+                    name: output.shown(),
+                },
+                failed,
+            ));
+        }
+        Ok(Some(SetAside {
+            run: Arc::clone(&self.0),
+            id,
+            target: target.to_owned(),
+            path,
+            is_stale: false,
+        }))
+    }
+
     /// Whether a file was created for an output, and neither committed nor discarded:
     /// a defect of who wrote it, when all went well.
     pub(crate) fn is_unnamed(&self, output: &OutputPath) -> bool {
@@ -362,29 +417,15 @@ impl OutputFile {
             // A share may have none: the file is whole all the same.
             let _ = fs::set_permissions(&self.path, mode);
         }
-        let mut wait = FIRST_WAIT;
-        loop {
-            // Held while the file is renamed, so that nothing appears after
-            // the end of the run; not while waiting.
-            let mut state = self.run.lock();
-            if state.ended {
-                return Err(OutputError::Ended { name });
-            }
-            match fs::rename(&self.path, self.output.target()) {
-                Ok(()) => {
-                    state.open.remove(&self.id);
-                    state.settled(self.output.target());
-                    state.named.insert(self.output.target().to_owned());
-                    return Ok(());
-                }
-                Err(error) if may_pass(&error, wait) => {
-                    drop(state);
-                    std::thread::sleep(wait);
-                    wait *= 2;
-                }
-                Err(error) => return Err(failed("give its name to", error)),
-            }
-        }
+        let renamed = rename(&self.run, &self.path, self.output.target(), |state| {
+            state.open.remove(&self.id);
+            state.settled(self.output.target());
+            state.named.insert(self.output.target().to_owned());
+        });
+        renamed.map_err(|error| match error {
+            Some(error) => failed("give its name to", error),
+            None => OutputError::Ended { name: name.clone() },
+        })
     }
 
     /// Removes the file, which is not to be there after all, also when incomplete
@@ -442,6 +483,91 @@ impl Read for OutputFile {
 impl Seek for OutputFile {
     fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
         self.file()?.seek(to)
+    }
+}
+
+/// Gives a file another name while the run goes on, and calls `then`. The error is
+/// `None` when the run has ended.
+fn rename(
+    run: &Shared,
+    from: &Path,
+    to: &Path,
+    then: impl FnOnce(&mut State),
+) -> Result<(), Option<io::Error>> {
+    let mut wait = FIRST_WAIT;
+    loop {
+        // Held while the file is renamed, so that nothing appears after
+        // the end of the run; not while waiting.
+        let mut state = run.lock();
+        if state.ended {
+            return Err(None);
+        }
+        match fs::rename(from, to) {
+            Ok(()) => {
+                then(&mut state);
+                return Ok(());
+            }
+            Err(error) if may_pass(&error, wait) => {
+                drop(state);
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            Err(error) => return Err(Some(error)),
+        }
+    }
+}
+
+/// A file of before the run that lost its name for a while
+/// ([`OutputFiles::set_aside`]). Dropped, it is removed when it is
+/// [stale](Self::is_stale), and else put back.
+#[derive(Debug)]
+pub(crate) struct SetAside {
+    run: Arc<Shared>,
+    id: u64,
+    target: PathBuf,
+    path: PathBuf,
+    /// What it lists was replaced: nobody may read it again.
+    pub(crate) is_stale: bool,
+}
+
+impl SetAside {
+    /// Gives the file its name back, unless another run has written one meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// What the system refuses: the error says where the file is, and it stays there.
+    pub(crate) fn put_back(mut self) -> Result<(), OutputError> {
+        self.is_stale = true;
+        if is_there(&self.target) {
+            return Ok(());
+        }
+        let renamed = rename(&self.run, &self.path, &self.target, |state| {
+            state.open.remove(&self.id);
+        });
+        renamed.map_err(|error| {
+            self.run.lock().open.remove(&self.id);
+            OutputError::File {
+                doing: "give its name back to",
+                name: shown(&self.path),
+                error: error.unwrap_or_else(|| io::Error::other("the run has ended")),
+            }
+        })
+    }
+}
+
+impl Drop for SetAside {
+    fn drop(&mut self) {
+        if !self.is_stale && !is_there(&self.target) {
+            let _ = rename(&self.run, &self.path, &self.target, |state| {
+                state.open.remove(&self.id);
+            });
+            return;
+        }
+        // Else put back, or left where the error says.
+        let mut state = self.run.lock();
+        if state.open.contains_key(&self.id) && remove(&self.path).is_ok() {
+            state.open.remove(&self.id);
+        }
     }
 }
 

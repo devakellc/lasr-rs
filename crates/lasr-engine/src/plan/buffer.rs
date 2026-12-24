@@ -16,42 +16,53 @@ pub struct Need {
     pub cell: f64,
 }
 
+impl Need {
+    /// The distance with its tolerance, 0 for none.
+    pub fn reach(&self) -> f64 {
+        match self.distance > 0.0 {
+            true => self.distance + TOLERANCE * self.cell,
+            false => 0.0,
+        }
+    }
+}
+
 /// Adds to the need of each stage that of the stage whose product it takes, which
 /// `connection` gives by its place, always an earlier one: a raster of 1 m made of a
-/// triangulation needs what both need (ST-10). `None` is a stage without a need of its
-/// own.
-pub fn add_up(own: &[Option<Need>], connection: impl Fn(usize) -> Option<usize>) -> Vec<Need> {
+/// triangulation needs what both need (ST-10). A stage that changes or removes points,
+/// as `changes` says, leaves the others right only where it had all that it needs: what
+/// a later one needs comes on top of that too (EN-15). Of the two the larger, which
+/// holds the other when the product was made of such points. `None` is a stage without
+/// a need of its own.
+///
+/// Besides gives of each stage what the last earlier one that changes points needs, with
+/// all before it: so far from the edge of what a chunk reads the points that the stage
+/// gets can be wrong (D344).
+pub fn add_up(
+    own: &[Option<Need>],
+    connection: impl Fn(usize) -> Option<usize>,
+    changes: impl Fn(usize) -> bool,
+) -> (Vec<Need>, Vec<Need>) {
     let none = Need {
         distance: 0.0,
         cell: 0.0,
     };
+    let mut before = none;
     let mut all: Vec<Need> = Vec::with_capacity(own.len());
+    let mut wrong = Vec::with_capacity(own.len());
     for (stage, own) in own.iter().enumerate() {
         let from = connection(stage).and_then(|from| all.get(from)).copied();
         let (own, from) = (own.unwrap_or(none), from.unwrap_or(none));
-        all.push(Need {
-            distance: own.distance + from.distance,
-            cell: own.cell + from.cell,
-        });
-    }
-    all
-}
-
-/// How far from the edge of what a chunk reads the points can be wrong that each stage
-/// gets: the sum of the needs of the earlier stages that change or remove points by
-/// their neighbours, which `judges` tells by their places (D344). It is a part of the
-/// need of the stage, so that the buffer of a run has it in it (D339).
-pub fn judged(own: &[Option<Need>], judges: impl Fn(usize) -> bool) -> Vec<f64> {
-    let mut sum = 0.0;
-    let own = own.iter().enumerate();
-    own.map(|(stage, own)| {
-        let before = sum;
-        if let Some(own) = own.filter(|_| judges(stage)) {
-            sum += own.distance + TOLERANCE * own.cell;
+        let need = Need {
+            distance: own.distance + from.distance.max(before.distance),
+            cell: own.cell + from.cell.max(before.cell),
+        };
+        wrong.push(before);
+        if changes(stage) {
+            before = need;
         }
-        before
-    })
-    .collect()
+        all.push(need);
+    }
+    (all, wrong)
 }
 
 /// The buffer of a run (EN-15).
@@ -82,11 +93,11 @@ impl Buffer {
             reach: asked,
         };
         let mut all_valid = valid(asked);
-        for Need { distance, cell } in needs {
-            all_valid &= valid(distance) && valid(cell);
-            if distance > 0.0 {
-                buffer.width = buffer.width.max(distance);
-                buffer.reach = buffer.reach.max(distance + TOLERANCE * cell);
+        for need in needs {
+            all_valid &= valid(need.distance) && valid(need.cell);
+            if need.distance > 0.0 {
+                buffer.width = buffer.width.max(need.distance);
+                buffer.reach = buffer.reach.max(need.reach());
             }
         }
         if all_valid && valid(buffer.reach) {
@@ -126,7 +137,8 @@ mod tests {
             Some(need(4.0, 2.0)),
         ];
         let from = [None, Some(0), Some(0), None, Some(2)];
-        let all = add_up(&own, |stage| from[stage]);
+        let (all, wrong) = add_up(&own, |stage| from[stage], |_| false);
+        assert_eq!(wrong, [need(0.0, 0.0); 5]);
         let expected = [
             (20.0, 0.0),
             (21.0, 1.0),
@@ -136,15 +148,23 @@ mod tests {
         ];
         assert_eq!(all, expected.map(|(distance, cell)| need(distance, cell)));
         assert_eq!(Buffer::new(0.0, all).unwrap().width(), 24.0);
-    }
-
-    #[test]
-    fn needs_of_earlier_judges_are_summed() {
-        let need = |distance, cell| Some(Need { distance, cell });
-        let own = [need(1.0, 0.0), need(20.0, 0.0), None, need(4.0, 2.0), None];
-        // The second is a triangulation, which changes no point.
-        let all = judged(&own, |stage| stage != 1);
-        assert_eq!(all, [0.0, 1.0, 1.0, 1.0, 5.0 + 4e-6]);
+        // When 3 changes points, 4 needs what is right around it, whichever is farther:
+        // what 3 needs, or what 2 does.
+        for (of_3, of_4) in [(3.0, 24.0), (30.0, 34.0)] {
+            let mut own = own;
+            own[3] = Some(need(of_3, 5.0));
+            let (all, wrong) = add_up(&own, |stage| from[stage], |stage| stage == 3);
+            let (without, _) = add_up(&own, |stage| from[stage], |_| false);
+            assert_eq!(all[..3], without[..3]);
+            assert_eq!(wrong[..4], [need(0.0, 0.0); 4]);
+            assert_eq!(wrong[4], need(of_3, 5.0));
+            assert_eq!(all[3..], [need(of_3, 5.0), need(of_4, 7.0)]);
+        }
+        // 0 changes them too: 3 comes on top of it, and 1 has it once.
+        let (all, wrong) = add_up(&own, |stage| from[stage], |stage| stage == 0);
+        assert_eq!(wrong[1..], [need(20.0, 0.0); 4]);
+        let distances: Vec<f64> = all.iter().map(|need| need.distance).collect();
+        assert_eq!(distances, [20.0, 21.0, 20.0, 23.0, 24.0]);
     }
 
     #[test]

@@ -2,15 +2,15 @@
   "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld","Overlap"]},
   "buffer": 12.0,
   "chunks": [
-    {"bounds":[500016.0,4400024.0,500024.0,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1233501665,"points_decoded":29710031,"points_kept":12986252},"index":0,"name":"ept_0","piece":0,"sources":[0],"stopped_at":null,"whole":null},
-    {"bounds":[500024.0,4400024.0,500032.0,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1375971606,"points_decoded":29710031,"points_kept":16836791},"index":0,"name":"ept_1","piece":1,"sources":[0],"stopped_at":null,"whole":null},
-    {"bounds":[500032.0,4400016.0,500047.99,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1583776238,"points_decoded":29710031,"points_kept":22453131},"index":0,"name":"ept_2","piece":2,"sources":[0],"stopped_at":null,"whole":null},
-    {"bounds":[500016.0,4400016.0,500024.0,4400024.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1395854340,"points_decoded":29710031,"points_kept":17374162},"index":0,"name":"ept_3","piece":3,"sources":[0],"stopped_at":null,"whole":null},
-    {"bounds":[500024.0,4400016.0,500032.0,4400024.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1610562727,"points_decoded":29710031,"points_kept":23177092},"index":0,"name":"ept_4","piece":4,"sources":[0],"stopped_at":null,"whole":null},
-    {"bounds":[500016.0,4400000.02,500032.0,4400016.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1601092687,"points_decoded":29710031,"points_kept":22921143},"index":0,"name":"ept_5","piece":5,"sources":[0],"stopped_at":null,"whole":null},
-    {"bounds":[500032.0,4400000.02,500047.99,4400016.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1584887628,"points_decoded":29710031,"points_kept":22483169},"index":0,"name":"ept_6","piece":6,"sources":[0],"stopped_at":null,"whole":null}
+    {"bounds":[500016.0,4400024.0,500024.0,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1389336689,"points_decoded":29710031,"points_kept":12986252},"index":0,"name":"ept_0","piece":0,"sources":[0],"stopped_at":null,"whole":null},
+    {"bounds":[500024.0,4400024.0,500032.0,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1578013097,"points_decoded":29710031,"points_kept":16836791},"index":0,"name":"ept_1","piece":1,"sources":[0],"stopped_at":null,"whole":null},
+    {"bounds":[500032.0,4400016.0,500047.99,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1853213811,"points_decoded":29710031,"points_kept":22453131},"index":0,"name":"ept_2","piece":2,"sources":[0],"stopped_at":null,"whole":null},
+    {"bounds":[500016.0,4400016.0,500024.0,4400024.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1604344287,"points_decoded":29710031,"points_kept":17374162},"index":0,"name":"ept_3","piece":3,"sources":[0],"stopped_at":null,"whole":null},
+    {"bounds":[500024.0,4400016.0,500032.0,4400024.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1888687826,"points_decoded":29710031,"points_kept":23177092},"index":0,"name":"ept_4","piece":4,"sources":[0],"stopped_at":null,"whole":null},
+    {"bounds":[500016.0,4400000.02,500032.0,4400016.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1876146406,"points_decoded":29710031,"points_kept":22921143},"index":0,"name":"ept_5","piece":5,"sources":[0],"stopped_at":null,"whole":null},
+    {"bounds":[500032.0,4400000.02,500047.99,4400016.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2255087196,"memory":1854685651,"points_decoded":29710031,"points_kept":22483169},"index":0,"name":"ept_6","piece":6,"sources":[0],"stopped_at":null,"whole":null}
   ],
-  "estimate": {"bytes":15785610372,"bytes_once":2255087196,"chunks_over_memory":0,"largest_memory":1610562727,"points_decoded":207970217,"points_kept":138231740},
+  "estimate": {"bytes":15785610372,"bytes_once":2255087196,"chunks_over_memory":0,"largest_memory":1888687826,"points_decoded":207970217,"points_kept":138231740},
   "kept_whole_by": null,
   "memory": {"budget":4294967296,"chunks":3755999232},
   "mode": "loaded",

@@ -13,6 +13,15 @@ use crate::plan::{Buffer, Chunk, Chunks, Core};
 /// what `snap` allows at every other line (DM-29, V287).
 const ON_THE_EDGE: f64 = 1e-6;
 
+/// How many cells the window of one point can meet along a row more than that of
+/// another: one by where it lies in its cell, and one by the rounding at each end.
+pub(super) const SPREAD: u32 = 3;
+
+/// The most cells along a row or a column that a point is taken to count in: more than
+/// a block of cells whose values are computed has, of which such a point meets all from
+/// one side on.
+const MOST_MET: u32 = 1 << 29;
+
 /// A rectangle of cells of a grid.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Block {
@@ -664,17 +673,62 @@ impl ChunkCells {
             return Block::default();
         };
         let [rows, cols] = square_of(&self.frame, self.half, &point);
-        let without = |ends: [i64; 2]| {
-            let more = i64::from(self.shift) - i64::from(self.margin);
-            ends.map(|v| v.saturating_add(more))
-        };
-        Block::clipped(&self.grid, without(rows), without(cols)).shared(&self.hull)
+        Block::clipped(&self.grid, self.on_grid(rows), self.on_grid(cols)).shared(&self.hull)
+    }
+
+    /// Rows or columns of `frame` as `grid` counts them.
+    fn on_grid(&self, ends: [i64; 2]) -> [i64; 2] {
+        let more = i64::from(self.shift) - i64::from(self.margin);
+        ends.map(|at| at.saturating_add(more))
     }
 
     /// Whether the chunk writes only the cells that a point of its core counts in,
     /// whatever the metric: where a matrix has moved the points ([`Moved`]).
     pub fn of_core(&self) -> bool {
         self.of_core
+    }
+
+    /// The first and the last row and column of the cells that a point counts in, all
+    /// included: its own ([`cell`](Self::cell)), or those of its
+    /// [`window`](Self::window), of which some can lie beyond [`block`](Self::block).
+    /// `None` when all do.
+    #[inline]
+    pub(super) fn met(&self, x: f64, y: f64) -> Option<[[i64; 2]; 2]> {
+        if !self.has_window() {
+            let cell = self.cell(x, y).filter(|&cell| self.hull.contains(cell))?;
+            return Some([cell.row, cell.col].map(|at| [i64::from(at); 2]));
+        }
+        let point = BoundingBox::new(x, y, x, y).ok()?;
+        let ends = square_of(&self.frame, self.half, &point).map(|ends| self.on_grid(ends));
+        let meets = |[first, last]: [i64; 2], of: &Range<u32>| {
+            first < i64::from(of.end) && last >= i64::from(of.start)
+        };
+        let is_met = meets(ends[0], &self.hull.rows) && meets(ends[1], &self.hull.cols);
+        let shown = |[first, last]: [i64; 2], of: &Range<u32>| {
+            let most = i64::from(MOST_MET);
+            if last - first < most {
+                [first, last]
+            } else if first >= i64::from(of.start) {
+                [first, first + most - 1]
+            } else {
+                let last = last.min(i64::from(of.end) - 1);
+                [last - most + 1, last]
+            }
+        };
+        is_met.then(|| {
+            [
+                shown(ends[0], &self.hull.rows),
+                shown(ends[1], &self.hull.cols),
+            ]
+        })
+    }
+
+    /// Every point counts in at least as many cells along a row, and along a column, and
+    /// in no more than [`SPREAD`] others.
+    pub(super) fn least_met(&self) -> u32 {
+        // Saturates.
+        let least = (2.0 * self.half / self.frame.resolution()).floor() as u32;
+        least.clamp(1, MOST_MET - SPREAD)
     }
 
     /// Whether points count in the cells of a window and not in one.

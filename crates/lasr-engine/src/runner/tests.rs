@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Barrier, Mutex, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 
@@ -233,6 +233,7 @@ fn chunks_start_in_order_and_within_the_memory() {
             Ok(())
         });
         assert_eq!(error(&outcome), None);
+        assert_eq!(outcome.peak_estimate, 250);
         let mut started = started.into_inner().unwrap();
         // Two that start together reach the list in any order.
         for group in groups {
@@ -437,6 +438,97 @@ fn a_batch_that_nobody_takes_is_not_computed() {
     });
 }
 
+/// No more than it is told to, one at least, and never more than without a bound.
+#[test]
+fn batches_are_as_few_as_asked_for() {
+    ends(|| {
+        let pool = pool(3);
+        for (most, expected) in [(0, 1), (1, 1), (3, 3), (100, 4)] {
+            let (given, taken) = (AtomicUsize::new(0), AtomicUsize::new(0));
+            let largest = AtomicUsize::new(0);
+            let outcome = Runner::new(&pool, 1).run(&[1], &[], |chunk| {
+                chunk.in_order_within(
+                    most,
+                    || {
+                        let number = given.fetch_add(1, SeqCst);
+                        if number == 50 {
+                            return Ok(None);
+                        }
+                        largest.fetch_max(number + 1 - taken.load(SeqCst), SeqCst);
+                        Ok(Some(()))
+                    },
+                    |_, ()| {
+                        // Until as many are there as there may be.
+                        let start = Instant::now();
+                        while largest.load(SeqCst) < expected {
+                            assert!(start.elapsed().as_secs() < 60, "{largest:?} at once");
+                            thread::yield_now();
+                        }
+                        Ok(())
+                    },
+                    |_, ()| {
+                        taken.fetch_add(1, SeqCst);
+                        Ok(())
+                    },
+                )
+            });
+            assert_eq!(error(&outcome), None);
+            assert_eq!(largest.into_inner(), expected, "{most}");
+        }
+    });
+}
+
+/// A chunk that may take more than its estimate has none beside it that would not fit
+/// then, until it is known better; one that is alone starts, and nobody is told that
+/// it is too large.
+#[test]
+fn a_chunk_that_may_take_more_keeps_others_from_starting() {
+    ends(|| {
+        let pool = pool(2);
+        let is_known = AtomicBool::new(false);
+        let at_most = |place: usize| match place {
+            0 if !is_known.load(SeqCst) => 100,
+            1 => 4,
+            3 => panic!("no answer"),
+            _ => 0,
+        };
+        let runner = Runner {
+            at_most: &at_most,
+            // It is told, and does not look by itself.
+            look: Duration::from_secs(3600),
+            ..Runner::new(&pool, 10)
+        };
+        let begun = Mutex::new(Vec::new());
+        let (sender, has_begun) = signal();
+        let (seen, is_seen) = signal();
+        let (sender, seen) = (Mutex::new(sender), Mutex::new(seen));
+        let outcome = runner.run(&[5, 3, 3, 3], &[], |chunk| {
+            begun.lock().unwrap().push(chunk.place());
+            match chunk.place() {
+                0 => {
+                    thread::sleep(Duration::from_millis(30));
+                    assert_eq!(*begun.lock().unwrap(), [0]);
+                    is_known.store(true, SeqCst);
+                    chunk.learned();
+                    // 5 and 4 fit, and 3 beside them do not.
+                    wait(&has_begun);
+                    thread::sleep(Duration::from_millis(30));
+                    assert_eq!(*begun.lock().unwrap(), [0, 1]);
+                    seen.lock().unwrap().send(()).unwrap();
+                }
+                1 => {
+                    sender.lock().unwrap().send(()).unwrap();
+                    wait(&is_seen);
+                }
+                _ => {}
+            }
+            Ok(())
+        });
+        assert_eq!(error(&outcome), None);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+    });
+}
+
 /// Batch 1 fails once the stream panicked at batch 2, which one thread would
 /// not have come to.
 #[test]
@@ -566,13 +658,14 @@ fn start<'r>(
     count: usize,
     estimate: &'r mut dyn FnMut(usize) -> Option<u64>,
     large: &'r mut Vec<(usize, u64)>,
-    peak: &'r mut Peak,
+    (peak, most_estimated): (&'r mut Peak, &'r mut u128),
 ) -> Start<'r> {
     Start {
         count,
         estimate,
         large,
         peak,
+        most_estimated,
     }
 }
 
@@ -605,7 +698,12 @@ fn a_run_asks_again_for_a_thread() {
         thread::scope(|scope| {
             runner.start(
                 &shared,
-                start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                start(
+                    9,
+                    &mut |_| Some(1),
+                    &mut Vec::new(),
+                    (&mut Peak::start(), &mut 0),
+                ),
                 |index| {
                     if index == 2 && !refused.swap(true, SeqCst) {
                         both.wait();
@@ -643,7 +741,12 @@ fn a_run_asks_again_for_a_thread() {
         thread::scope(|scope| {
             runner.start(
                 &shared,
-                start(41, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                start(
+                    41,
+                    &mut |_| Some(1),
+                    &mut Vec::new(),
+                    (&mut Peak::start(), &mut 0),
+                ),
                 |index| {
                     if index > 0 && asked.fetch_add(1, SeqCst) % 4 < 3 {
                         return none();
@@ -673,7 +776,12 @@ fn a_run_asks_again_for_a_thread() {
         thread::scope(|scope| {
             runner.start(
                 &ended,
-                start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                start(
+                    9,
+                    &mut |_| Some(1),
+                    &mut Vec::new(),
+                    (&mut Peak::start(), &mut 0),
+                ),
                 |index| {
                     if index > 0 {
                         return none();
@@ -688,7 +796,12 @@ fn a_run_asks_again_for_a_thread() {
         let asked = AtomicUsize::new(0);
         runner.start(
             &shared,
-            start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+            start(
+                9,
+                &mut |_| Some(1),
+                &mut Vec::new(),
+                (&mut Peak::start(), &mut 0),
+            ),
             |_| {
                 asked.fetch_add(1, SeqCst);
                 none()

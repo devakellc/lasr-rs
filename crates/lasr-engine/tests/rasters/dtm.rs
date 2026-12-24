@@ -182,16 +182,18 @@ fn counted(made: &Made) -> u64 {
 fn chunks_against_one(
     files: &[String],
     [catalog, one]: [&Value; 2],
+    before: &[Value],
     filter: &str,
     max_edge: f64,
     res: f64,
 ) -> (usize, usize) {
     let stages = |output: &str| {
-        json!([
+        let made = json!([
             {"algoname": "triangulate", "max_edge": max_edge, "use_attribute": "Z",
                 "uid": "t", "filter": [filter]},
             {"algoname": "rasterize", "connect": "t", "res": res, "uid": "r", "output": output},
-        ])
+        ]);
+        json!([before, made.as_array().unwrap()].concat())
     };
     let of = |catalog: &Value| {
         let document = |dir: &Dir| text(files, catalog, &stages(&dir.text("a.tif")));
@@ -254,10 +256,12 @@ fn chunks_against_one(
             }
         }
     };
-    let engine = Engine::with(&plan, |setup| match setup.index() {
-        3 => Some(Own::new(Taker(&of_triangles))),
-        4 => Some(Own::new(Taker(&of_raster))),
-        _ => None,
+    let engine = Engine::with(&plan, |setup| {
+        match setup.index() - before.len().min(setup.index()) {
+            3 => Some(Own::new(Taker(&of_triangles))),
+            4 => Some(Own::new(Taker(&of_raster))),
+            _ => None,
+        }
     });
     let warnings = Mutex::new(Vec::new());
     let tell = |message: Message<'_>| {
@@ -319,7 +323,8 @@ fn large_fixtures_chunks_say_which_cells_they_do_not_know() {
     ] {
         let catalog = json!({"chunk": 100, "buffer": buffer});
         let ground = "Classification %in% 2 9";
-        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], ground, max_edge, 2.0);
+        let (unsure, differ) =
+            chunks_against_one(&files, [&catalog, &one], &[], ground, max_edge, 2.0);
         println!("buffer {buffer}, {max_edge}: {unsure} not sure, {differ} differ");
         assert_eq!(
             [unsure.min(1), differ.min(1)],
@@ -342,8 +347,42 @@ fn chunks_say_which_cells_they_do_not_know() {
         json!({"chunk": 30, "buffer": 1000}),
     ] {
         let max_edge = 0.0;
-        let (unsure, differ) = chunks_against_one(&tiles, [&catalog, &one], "", max_edge, 1.0);
+        let (unsure, differ) = chunks_against_one(&tiles, [&catalog, &one], &[], "", max_edge, 1.0);
         println!("{catalog}: {unsure} not sure, {differ} differ");
+        all = [all[0] + unsure, all[1] + differ];
+    }
+    assert!(all[0] > 0, "{all:?}");
+}
+
+/// D344: behind stages that judge points by their neighbours a chunk is wrong near the
+/// edge of what it read, and does not call sure what these points say.
+#[test]
+fn what_judged_points_say_is_not_sure() {
+    let mut points = Vec::new();
+    let mut state = 11_u64;
+    let mut next = |below: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        ((state >> 33) % below) as i32
+    };
+    for _ in 0..4000 {
+        points.push([next(10_000), next(6000), next(2000)]);
+    }
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let mut all = [0; 2];
+    // The points with few others around them are gone: more where a chunk ends.
+    for radius in [2, 6] {
+        let before = [
+            json!({"algoname": "classify_with_ipf", "radius": radius, "n": radius * radius / 2,
+                "class": 18}),
+            json!({"algoname": "filter", "filter": ["Classification == 18"]}),
+        ];
+        let files = [from.text("a.las")];
+        let (catalog, one) = (json!({"chunk": 25}), json!({}));
+        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], &before, "", 0.0, 0.5);
+        println!("radius {radius}: {unsure} not sure, {differ} differ");
         all = [all[0] + unsure, all[1] + differ];
     }
     assert!(all[0] > 0, "{all:?}");
