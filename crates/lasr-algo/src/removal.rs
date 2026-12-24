@@ -63,6 +63,55 @@ pub fn compact(cloud: &mut PointCloud) -> Result<usize, Error> {
     Ok(removed)
 }
 
+/// The points of `mask`, in their order, as a cloud of their own: for points that
+/// others still need. [`compact`] takes less memory where nobody does.
+///
+/// # Errors
+///
+/// None that a cloud can give: those of [`PointCloud::from_columns`].
+///
+/// # Panics
+///
+/// When the mask is not of as many points as the cloud.
+pub fn picked(cloud: &PointCloud, mask: &Mask) -> Result<PointCloud, Error> {
+    assert_eq!(mask.len(), cloud.len(), "the mask of another cloud");
+    fn pick<T: Copy>(values: &[T], mask: &Mask, count: usize) -> Vec<T> {
+        let mut out = Vec::with_capacity(count);
+        out.extend(mask.iter().map(|point| values[point]));
+        out
+    }
+    let n = mask.count();
+    let column = |column: &Column| -> Result<Column, Error> {
+        Ok(match column.values() {
+            Values::U8(v) => pick(v, mask, n).into(),
+            Values::I8(v) => pick(v, mask, n).into(),
+            Values::U16(v) => pick(v, mask, n).into(),
+            Values::I16(v) => pick(v, mask, n).into(),
+            Values::U32(v) => pick(v, mask, n).into(),
+            Values::I32(v) => pick(v, mask, n).into(),
+            Values::U64(v) => pick(v, mask, n).into(),
+            Values::I64(v) => pick(v, mask, n).into(),
+            Values::F32(v) => pick(v, mask, n).into(),
+            Values::F64(v) => pick(v, mask, n).into(),
+            Values::Bytes { width, data } => {
+                let size = usize::from(width.get());
+                let mut out = Vec::with_capacity(n * size);
+                for point in mask.iter() {
+                    out.extend_from_slice(&data[point * size..][..size]);
+                }
+                Column::from_bytes(width, out)?
+            }
+        })
+    };
+    let columns = cloud.columns().iter().map(column);
+    let columns = columns.collect::<Result<Vec<_>, _>>()?;
+    let flags = pick(cloud.flags(), mask, n);
+    let mut out = PointCloud::from_columns(cloud.schema().clone(), columns, flags)?;
+    out.set_crs(cloud.crs().cloned());
+    *out.header_mut() = cloud.header().clone();
+    Ok(out)
+}
+
 struct Marks<'a> {
     flags: &'a [u8],
     /// The points that stay of each block.
@@ -209,6 +258,16 @@ pub(crate) mod tests {
         };
         out.replace_columns(flags, pick).unwrap();
         out
+    }
+
+    #[test]
+    fn points_are_picked_for_another() {
+        let cloud = cloud(100);
+        for every in [1, 7, 200] {
+            let mask = Mask::from_fn(cloud.len(), |i| i % every == every / 2);
+            let stay: Vec<usize> = mask.iter().collect();
+            assert!(super::picked(&cloud, &mask).unwrap() == picked(&cloud, &stay));
+        }
     }
 
     #[test]

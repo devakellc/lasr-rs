@@ -372,12 +372,20 @@ impl FlagTest {
             }
             Self::KeepPointSource(ids) => keep(cloud, mask, one(), |v| has(ids, v)),
             Self::DropPointSource(ids) => keep(cloud, mask, one(), |v| !has(ids, v)),
-            Self::KeepEveryNth(nth) => {
-                let nth = u64::from(nth.get());
+            Self::KeepEveryNth(_) => {
                 mask.and(&Mask::from_fn(cloud.len(), |i| {
-                    (first + i as u64 + 1).is_multiple_of(nth)
+                    self.keeps_number(first + i as u64)
                 }));
             }
+        }
+    }
+
+    /// Whether the flag keeps the record of a number, counted from 0: each does
+    /// that tests something else.
+    pub(crate) fn keeps_number(&self, record: u64) -> bool {
+        match self {
+            Self::KeepEveryNth(nth) => (record + 1).is_multiple_of(u64::from(nth.get())),
+            _ => true,
         }
     }
 }

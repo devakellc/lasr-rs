@@ -697,6 +697,19 @@ fn pages_after_one_at_fault_are_withdrawn(sent: &str) {
             .unwrap();
         sources.forget_metadata(&source);
     }
+    let (dataset, sources) = if sent == "{" {
+        // The dataset knows of its damaged page, and does not ask for it again.
+        let again = dataset.nodes(&sources, &EptQuery::default()).unwrap_err();
+        assert_eq!(again.to_string(), error.to_string());
+        assert_eq!(rig.server.waiting(), 0);
+        let opened = background(move || {
+            let dataset = EptDataset::open(&sources, &input, MissingUnits::Fail);
+            (dataset.unwrap(), sources)
+        });
+        served(&rig, &opened)
+    } else {
+        (dataset, sources)
+    };
     let query = background(move || dataset.nodes(&sources, &EptQuery::default()));
     assert_eq!(served(&rig, &query).unwrap().len(), 9);
 }
