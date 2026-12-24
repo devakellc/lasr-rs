@@ -33,6 +33,23 @@ pub struct ChunkSummary {
     pub metrics: Vec<Option<f32>>,
 }
 
+impl ChunkSummary {
+    /// The memory that it holds beside itself, in bytes, and rather more than less.
+    pub fn held(&self) -> usize {
+        // A node of the tree has places for 11 entries of 16 bytes, and 5 at least.
+        const ENTRY: usize = 48;
+        let counts = &self.counts;
+        let maps = [
+            &counts.per_return,
+            &counts.per_class,
+            &counts.z,
+            &counts.intensity,
+        ];
+        let entries: usize = maps.iter().map(|map| map.len()).sum();
+        entries * ENTRY + self.metrics.capacity() * size_of::<Option<f32>>()
+    }
+}
+
 /// The chunks of a run that count, added up in their order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Total {
@@ -209,6 +226,18 @@ mod tests {
 
     fn stage(metrics: &[&str], filter: &[&str]) -> Stage {
         stages::summarise(2.0, 50.0, metrics, filter).unwrap()
+    }
+
+    #[test]
+    fn a_summary_says_what_its_histograms_hold() {
+        let cloud = cloud(&(0..10_000).collect::<Vec<_>>());
+        let of = |width| {
+            let stage = stages::summarise(width, 50.0, &[], &[]).unwrap();
+            let stage = Summarise::of(&stage).unwrap();
+            stage.counted(stage.batch(&cloud), 1.0).held()
+        };
+        assert!(of(1e6) < 1 << 10);
+        assert!(of(1.0) > 10_000 * 16);
     }
 
     #[test]

@@ -66,7 +66,7 @@ pub use location::{Location, Url};
 pub use memory::MemorySource;
 pub use open_files::{MAX_OPEN_FILES, open_files_lowered};
 pub use settings::{HttpSettings, SchedulerSettings};
-pub use source::{ByteSource, ByteSources, LocalFile};
+pub use source::{ByteSource, ByteSources, LocalFile, count_refetched};
 pub use units::{ChunkUnits, UnitBytes, Units};
 pub use warning::{AliasRenamed, MAX_LISTED_ALIASES, MAX_WARNINGS_PER_KIND, Warning, WarningKind};
 
