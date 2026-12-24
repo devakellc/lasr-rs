@@ -1,10 +1,12 @@
 # Continuous integration of plan 2.5. Its minutes are billed, those of macOS at
 # ten times the price of Linux, so it runs once for a pull request, when that is
 # ready to be merged: a draft runs nothing, and neither does a change of
-# documents alone, which the checks on the development machine cover. A push to
-# main runs it only for the files that the caches depend on, since pull requests
-# can restore the caches of main and not those of each other; what else is merged
-# was tested as it is before. By hand, for a branch that needs it earlier:
+# documents alone, which the checks on the development machine cover. A branch
+# takes in main before its run, so that the merge gives the tree that was tested
+# and need not run again. A push to main runs only for the files that the caches
+# depend on, since pull requests can restore the caches of main and not those of
+# each other. By hand, for a branch that needs it earlier, or for main when its
+# caches are gone, which GitHub drops after a week without use:
 #   gh workflow run ci.yml --ref <branch>
 # The toolchain comes from rust-toolchain.toml, installed by the rustup of the
 # hosted runners.
