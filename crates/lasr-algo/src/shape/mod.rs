@@ -6,7 +6,7 @@
 //! Here the covariance is added up in whole numbers, from the stored coordinates relative
 //! to the point. So it has no error but that of its conversion to `f64` at the end, its
 //! bits depend neither on the order of the neighbours nor on where the cloud lies, and
-//! points on a line or in a plane are known for that. The solver is in [`solver`].
+//! points on a line or in a plane are known for that.
 
 mod functions;
 mod solver;

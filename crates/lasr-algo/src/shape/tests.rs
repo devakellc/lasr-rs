@@ -189,6 +189,19 @@ fn lines_planes_and_lattices_are_exact() {
         assert_eq!(found.values[2], 0.0);
         assert_eq!(found.omnivariance(), 0.0);
     }
+    // Lines that lie anyhow.
+    for _ in 0..500 {
+        let way = [0; 3].map(|_| r.around(99));
+        let places = [0; 9].map(|_| r.around(99)).map(|i| way.map(|v| v * i));
+        let found = Shape::of(places, [0.01, 0.1, 0.003]);
+        assert_eq!(found.values[1..], [0.0, 0.0]);
+    }
+    // A normal that points down, (2, 0, -1), unless it is asked to point up.
+    let steep = shape(&[[0, 0, 0], [1, 0, 2], [0, 5, 0], [1, 5, 2]]);
+    let [down, up] = [false, true].map(|up| steep.normal(up));
+    assert!(down[0] > 0.8 && down[2] < -0.4, "{down:?}");
+    assert_eq!(up, down.map(|v| -v));
+    assert!((steep.inclination() - 2.0_f64.atan().to_degrees()).abs() < 1e-13);
     // At 45 degrees.
     let slope = shape(&[[0, 0, 0], [1, 0, 1], [0, 1, 0], [1, 1, 1], [2, 0, 2]]);
     assert!((slope.inclination() - 45.0).abs() < 1e-13);
@@ -243,17 +256,20 @@ fn nothing_overflows_and_nothing_goes_on_for_ever() {
             solves(&found, covariance(&places, ONE), 1e-13);
         }
     }
-    // As many places as there can be, half at each end: the sums wrap, the result does not.
-    let half = 1i128 << 31;
-    let far = i128::from(FAR);
+    // As many places as there can be, one apart from all others: the products wrap, the
+    // result does not.
+    let (others, far) = ((1i128 << 32) - 1, i128::from(FAR));
     let most = Sums {
         count: 1 << 32,
-        of: [half * far; 3],
-        products: [half * far * far; 6],
+        of: [others * far; 3],
+        products: [others * far * far; 6],
     };
     let found = most.shape(ONE);
-    let expected = 3.0 * (FAR as f64 / 2.0).powi(2);
-    assert!((found.values[0] / expected - 1.0).abs() < 1e-9, "{found:?}");
+    let expected = 3.0 * (FAR as f64).powi(2) / (1u64 << 32) as f64;
+    assert!(
+        (found.values[0] / expected - 1.0).abs() < 1e-14,
+        "{found:?}"
+    );
     // Not what a cloud gives: it ends all the same.
     let hostile = [
         0.0,
@@ -323,10 +339,9 @@ fn shapes_are_those_of_a_search_through_all_points() {
             let points =
                 Points::new([&columns[0], &columns[1], &columns[2]], scalings, mask).unwrap();
             let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
-            let made = pool.build().unwrap().install(|| {
+            pool.build().unwrap().install(|| {
                 shapes(&points, near, |shape, found| Some((*shape, found.len()))).unwrap()
-            });
-            made
+            })
         };
     let ten = NonZeroUsize::new(10).unwrap();
     for near in [
@@ -393,4 +408,21 @@ fn a_radius_and_a_stop() {
     assert_eq!(stopped, Ok(None));
     let counts = shapes(&points, near, |_, found| found.len());
     assert_eq!(counts, Ok(vec![4; 4]));
+}
+
+/// The digest is that of one machine: every other has the same bits.
+#[test]
+fn every_processor_gives_the_same_bits() {
+    let mut r = Random(7);
+    let mut digest = 0xCBF2_9CE4_8422_2325_u64;
+    for _ in 0..2000 {
+        let places = [[0; 3]; 7].map(|p| p.map(|_: i64| r.around(3000)));
+        let found = Shape::of(places, [0.01, 0.01, 0.001]);
+        let made = [found.omnivariance(), found.inclination(), found.curvature()];
+        let all = found.values.iter().chain(found.directions.as_flattened());
+        for value in all.chain(&made) {
+            digest = (digest ^ value.to_bits()).wrapping_mul(0x100_0000_01B3);
+        }
+    }
+    assert_eq!(digest, 0x5C5E_7CDA_E855_44C7);
 }
