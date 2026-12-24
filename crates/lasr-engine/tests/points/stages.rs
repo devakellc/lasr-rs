@@ -4,8 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
 use lasr_algo::Descriptors;
@@ -16,15 +14,15 @@ use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Operation};
 use lasr_engine::plan;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
-use lasr_engine::result::{StageResult, to_json};
+use lasr_engine::result::StageResult;
 use lasr_engine::runner::{Error, Pool};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::{Value, json};
 
 use super::deviating::read;
-use super::pipeline::{apply, corpus, joined, plan as change, same_points, writes};
+use super::pipeline::{apply, plan as change, writes};
 use super::pruning::{NAMES, Rng, condition, filter};
-use super::{cases, engine, golden};
+use super::{engine, golden};
 
 /// A point: its flags and the bytes of its values, by the order of the attributes.
 type Row = Vec<u8>;
@@ -112,9 +110,8 @@ impl Execute for Keep<'_> {
     }
 }
 
-/// What the engine gives for a pipeline: the results, and the points that come to its
-/// `write_las`. The error is that of the plan: a run that was planned does not fail.
-fn run(text: &str, threads: usize) -> Result<(Mode, Vec<StageResult>, Vec<PointCloud>), String> {
+/// The mode of a pipeline, and the points that come to its `write_las` on the engine. The error is that of the plan: a run that was planned does not fail.
+fn run(text: &str, threads: usize) -> Result<(Mode, Vec<PointCloud>), String> {
     let pipeline = pipeline::read(text.as_bytes()).map_err(|error| error.to_string())?;
     let pipeline = pipeline.pipeline;
     let sources = ByteSources::new(HttpSettings::default(), Environment::default());
@@ -128,11 +125,11 @@ fn run(text: &str, threads: usize) -> Result<(Mode, Vec<StageResult>, Vec<PointC
     let files = OutputFiles::new(false, None).unwrap();
     let ended = engine.run(Settings::new(&pool, 1 << 32, &files));
     assert!(ended.message.is_none(), "{text}: {:?}", ended.message);
-    Ok((plan.mode(), ended.results, kept.into_inner().unwrap()))
+    Ok((plan.mode(), kept.into_inner().unwrap()))
 }
 
 fn on_the_engine(text: &str, threads: usize, loaded: bool) -> Result<Vec<PointCloud>, String> {
-    let (mode, _, points) = run(text, threads)?;
+    let (mode, points) = run(text, threads)?;
     let expected = if loaded {
         Mode::Loaded
     } else {
@@ -140,73 +137,6 @@ fn on_the_engine(text: &str, threads: usize, loaded: bool) -> Result<Vec<PointCl
     };
     assert_eq!(mode, expected, "{text}");
     Ok(points)
-}
-
-/// The cases of the corpus, on the engine with its own stages, and as `cases` compares
-/// them with lasR.
-fn cases_agree(large: bool) {
-    let ids = cases::that_run(large);
-    let next = AtomicUsize::new(0);
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                while let Some(id) = ids.get(next.fetch_add(1, Relaxed)) {
-                    case_agrees(id);
-                }
-            });
-        }
-    });
-}
-
-fn case_agrees(id: &str) {
-    let expected = engine::try_run(id, 3).unwrap();
-    let written = joined(expected.written);
-    let text = case_text(id);
-    for threads in [1, 8] {
-        let (_, results, points) = run(&text, threads).unwrap();
-        let of = |result: StageResult| {
-            let result: Value = serde_json::from_str(&to_json(&[result])).unwrap();
-            result[0]["summary"].clone()
-        };
-        let results = results.into_iter().map(of);
-        // The `write_las` of the tests gives no result.
-        let summaries = expected.results.iter().filter(|result| !result.is_null());
-        assert!(results.eq(summaries.cloned()), "{id}: other results");
-        let points = joined(points);
-        assert_eq!(points.is_some(), written.is_some(), "{id}");
-        same_points(points.as_slice(), written.as_slice(), id);
-    }
-}
-
-/// The JSON of a case, with the directories of this machine.
-fn case_text(id: &str) -> String {
-    let quoted = |path: PathBuf| {
-        let path = path.to_str().unwrap();
-        let path = path.strip_prefix(r"\\?\").unwrap_or(path);
-        let quoted = Value::from(path).to_string();
-        quoted[1..quoted.len() - 1].to_owned()
-    };
-    let mut text = std::fs::read_to_string(corpus(id)).unwrap();
-    text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
-    // Nothing is written there.
-    text = text.replace("@OUT@", &quoted(std::env::temp_dir()));
-    if text.contains("@DATA@") {
-        let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
-        text = text.replace("@DATA@", &quoted(data.into()));
-    }
-    text
-}
-
-#[test]
-fn the_cases_of_the_corpus_run_on_the_engine() {
-    cases_agree(false);
-}
-
-#[test]
-#[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_the_cases_of_the_corpus_run_on_the_engine() {
-    cases_agree(true);
 }
 
 /// What the functions of the stages leave of the whole files, one after the other.
@@ -389,7 +319,7 @@ fn what_the_stages_refuse_does_not_come_to_them() {
         "add_attribute_conflict_source",
     ];
     for id in cases {
-        assert!(run(&case_text(id), 1).is_err(), "{id}");
+        assert!(engine::try_run(id, 1).is_err(), "{id}");
     }
     let path = golden::path("tests/data/lasr/Example.las");
     let path = path.to_str().unwrap();

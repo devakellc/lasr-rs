@@ -4,6 +4,8 @@
 //! - `contract`: the order of the calls, products, chunks that are stopped or empty;
 //! - `ending`: the files that a run writes and leaves, its result, report, progress and
 //!   logs, with everything that can fail;
+//! - `late`: what is known once the last point is read: units left out, points beside
+//!   boxes, a server that sends something else;
 //! - `made`: what the tests run.
 
 // Miri isolates the tests from the file system.
@@ -15,4 +17,9 @@ mod golden;
 mod contract;
 mod ending;
 mod info;
+mod late;
 mod made;
+#[cfg(feature = "remote")]
+#[allow(dead_code)]
+#[path = "../requests/server.rs"]
+mod server;

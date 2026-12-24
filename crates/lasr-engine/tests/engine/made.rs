@@ -3,13 +3,15 @@
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use lasr_engine::engine::{Ended, Engine, Settings};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Pipeline};
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::runner::Pool;
-use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+use lasr_io::ept::MissingUnits;
+use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings};
 use serde_json::{Value, json};
 
 use super::golden;
@@ -33,40 +35,66 @@ pub fn pool(threads: usize) -> Pool {
     Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap()
 }
 
+/// The document of a pipeline over these files, with these arguments of the catalog and
+/// these stages after the reader.
+pub fn text(files: &[String], catalog: &Value, stages: &Value) -> Vec<u8> {
+    let mut first = json!({"algoname": "build_catalog", "files": files});
+    let arguments = catalog.as_object().unwrap().clone();
+    first.as_object_mut().unwrap().extend(arguments);
+    let mut all = vec![first, json!({"algoname": "reader"})];
+    all.extend(stages.as_array().unwrap().iter().cloned());
+    json!({ "pipeline": all }).to_string().into_bytes()
+}
+
 /// A pipeline with what its plan is made of.
 pub struct Input {
     pub pipeline: Pipeline,
     pub catalog: Catalog,
     pub sources: ByteSources,
+    missing: bool,
 }
 
 impl Input {
-    /// Over these files, with these arguments of the catalog and these stages after
-    /// the reader.
+    /// That of [`text`].
     pub fn new(files: &[String], catalog: &Value, stages: &Value) -> Self {
-        let mut first = json!({"algoname": "build_catalog", "files": files});
-        let arguments = catalog.as_object().unwrap().clone();
-        first.as_object_mut().unwrap().extend(arguments);
-        let mut all = vec![first, json!({"algoname": "reader"})];
-        all.extend(stages.as_array().unwrap().iter().cloned());
-        Self::of(json!({ "pipeline": all }).to_string().as_bytes())
+        Self::of(&text(files, catalog, stages))
     }
 
     pub fn of(text: &[u8]) -> Self {
-        let pipeline = pipeline::read(text)
-            .unwrap_or_else(|e| panic!("{e}"))
-            .pipeline;
-        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
-        let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+        Self::allowing(text, false)
+    }
+
+    /// With `--allow-missing` or without.
+    pub fn allowing(text: &[u8], missing: bool) -> Self {
+        let document = pipeline::read(text).unwrap_or_else(|e| panic!("{e}"));
+        let pipeline = document.pipeline;
+        let mut settings = HttpSettings::default();
+        settings.scheduler.backoff = Duration::from_millis(1);
+        settings.scheduler.retries = 1;
+        let sources = ByteSources::new(settings, Environment::default());
+        let options = CatalogOptions {
+            missing: if missing {
+                MissingUnits::Skip
+            } else {
+                MissingUnits::Fail
+            },
+            ..CatalogOptions::default()
+        };
+        let files = &pipeline.catalog().files;
+        let catalog = Catalog::build_with(files, &sources, options).unwrap();
         Self {
             pipeline,
             catalog,
             sources,
+            missing,
         }
     }
 
     pub fn plan(&self) -> ReadPlan<'_> {
-        let settings = ReadSettings::default();
+        let settings = ReadSettings {
+            allow_missing: self.missing,
+            ..ReadSettings::default()
+        };
         ReadPlan::new(&self.pipeline, &self.catalog, &self.sources, settings, &[]).unwrap()
     }
 }

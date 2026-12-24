@@ -20,6 +20,8 @@ struct Shared {
     /// The requests that wait now, and the most that did.
     waiting: Mutex<[usize; 2]>,
     failing: Mutex<bool>,
+    /// A path and the bytes of it that are not there.
+    lost: Mutex<Option<(String, std::ops::Range<usize>)>>,
 }
 
 /// It serves until the process of the tests ends.
@@ -61,6 +63,15 @@ impl Server {
     /// Answers 503 to everything, or no longer.
     pub fn fail(&self, on: bool) {
         *self.shared.failing.lock().unwrap() = on;
+    }
+
+    /// Answers 404 to every request for some of these bytes, from now on.
+    #[allow(
+        dead_code,
+        reason = "not every program that has this server loses bytes"
+    )]
+    pub fn lose(&self, path: &str, bytes: std::ops::Range<usize>) {
+        *self.shared.lost.lock().unwrap() = Some((path.to_owned(), bytes));
     }
 
     /// The most requests that waited at once.
@@ -111,6 +122,8 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
         let is_head = words.next() == Some("HEAD");
         let path = words.next().unwrap_or_default().to_owned();
         let object = shared.objects.lock().unwrap().get(&path).cloned();
+        let lost = shared.lost.lock().unwrap().clone();
+        let lost = lost.filter(|(of, _)| *of == path).map(|(_, bytes)| bytes);
         shared.asked.lock().unwrap().push(path);
         let delay = *shared.delay.lock().unwrap();
         if !delay.is_zero() {
@@ -131,6 +144,11 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
             (Some(object), Some(value)) => {
                 let length = object.len();
                 match range(&value, length) {
+                    Some((from, to))
+                        if lost.is_some_and(|lost| from < lost.end && lost.start <= to) =>
+                    {
+                        ("404 Not Found".to_owned(), &[][..])
+                    }
                     Some((from, to)) => {
                         let head = "206 Partial Content\r\nContent-Range: bytes";
                         (format!("{head} {from}-{to}/{length}"), &object[from..=to])
