@@ -401,7 +401,7 @@ impl Surface {
     }
 
     /// The height of the surface at a place, `None` outside the triangles of the
-    /// points, and for coordinates that are not finite.
+    /// points and on their outline, and for coordinates that are not finite.
     pub fn at(&self, x: f64, y: f64) -> Option<f64> {
         let place = self.plane.place(x, y)?;
         let triangle = self.tin.locate_place(place)?;
@@ -1096,12 +1096,13 @@ mod tests {
             [0, 0, 700],
             [900, 0, 1],
             [0, 900, 1],
+            [-900, -900, 1],
             [0, 0, 300],
         ];
-        assert_eq!(
-            surface(&points, parameters(0.5, 0.5)).at(0.0, 0.0),
-            Some(7.0)
-        );
+        let made = surface(&points, parameters(0.5, 0.5));
+        assert_eq!(made.at(0.0, 0.0), Some(7.0));
+        // A corner of the outline and a place on a side of it.
+        assert_eq!([made.at(9.0, 0.0), made.at(4.5, 4.5)], [None; 2]);
     }
 
     #[test]

@@ -345,18 +345,53 @@ impl Incremental {
     /// The triangle that holds a site, `None` on the border of the outer square.
     ///
     /// Of several, for a site on a side or at a vertex, it is the one that holds
-    /// the places a little to the right of the site, and by far less above it. But when
-    /// that one has a corner of the outer square and another has none, it is this one, at
-    /// a vertex the first clockwise: a site on the outline of the points is within it.
+    /// the places a little to the right of the site, and by far less above it.
     pub fn locate(&self, site: Site) -> Option<Triangle> {
         is_inside(site).then(|| self.beside(site, self.find(site, site)))
     }
 
     /// As [`locate`](Incremental::locate), for a place, `None` for one that is
     /// less than a step from the border of the outer square, or beyond it.
+    ///
+    /// But when any of several has a corner of the outer square, it is such a one: a
+    /// place on the outline of the points is outside, on whichever side of them it lies.
     pub fn locate_place(&self, place: Place) -> Option<Triangle> {
         let site = place.floor().filter(|&site| is_inside(site))?;
-        Some(self.beside(place, self.find(place, site)))
+        let triangle = self.find(place, site);
+        let on = self.sides(place, triangle).map(|s| s == 0);
+        // Most places are on no side.
+        if on == [false; 3] {
+            return Some(Triangle(triangle));
+        }
+        let outer = self.outer_beside(on, triangle);
+        Some(outer.unwrap_or_else(|| self.beside(place, triangle)))
+    }
+
+    /// One with an outer corner of the triangles that hold what lies on the sides `on` of
+    /// `triangle`, one side or the two at a corner.
+    fn outer_beside(&self, on: [bool; 3], triangle: u32) -> Option<Triangle> {
+        let is_outer = |&t: &Triangle| self.is_outer(t);
+        let face = &self.faces[triangle as usize];
+        if on.iter().filter(|&&on| on).count() == 1 {
+            let k = Face::place(on.map(u32::from), 1);
+            return [triangle, face.beyond[k]]
+                .map(Triangle)
+                .into_iter()
+                .find(is_outer);
+        }
+        // The corner between the two sides.
+        let vertex = face.corners[Face::place(on.map(u32::from), 0)];
+        let mut t = triangle;
+        loop {
+            if is_outer(&Triangle(t)) {
+                return Some(Triangle(t));
+            }
+            let face = &self.faces[t as usize];
+            t = face.beyond[(Face::place(face.corners, vertex) + 1) % 3];
+            if t == triangle {
+                return None;
+            }
+        }
     }
 
     /// Whether the triangles around `site` may have changed since there were
@@ -501,37 +536,7 @@ impl Incremental {
                 self.around(vertex, |to| Beside.is_right_of(site, to))
             }
         };
-        // `on` first: most targets are on no side.
-        if on != [false; 3] && self.is_outer(Triangle(found)) {
-            return Triangle(self.within(found, target, on, triangle));
-        }
         Triangle(found)
-    }
-
-    /// Of the triangles that hold a target on the sides `on` of `triangle` one without an
-    /// outer corner, `found` when there is none: at a corner the first one clockwise.
-    #[cold]
-    fn within(&self, found: u32, target: impl Target, on: [bool; 3], triangle: u32) -> u32 {
-        let is_within = |t: u32| !self.is_outer(Triangle(t));
-        let face = &self.faces[triangle as usize];
-        if on.iter().filter(|&&on| on).count() == 1 {
-            let k = Face::place(on.map(|on| u32::from(!on)), 0);
-            let two = [triangle, face.beyond[k]];
-            return two.into_iter().find(|&t| is_within(t)).unwrap_or(found);
-        }
-        let corner = face.corners.into_iter();
-        let mut corner = corner.filter(|&v| target.is_at(self.site(v)));
-        let Some(vertex) = corner.next() else {
-            return found;
-        };
-        let mut t = found;
-        loop {
-            let face = &self.faces[t as usize];
-            t = face.beyond[(Face::place(face.corners, vertex) + 1) % 3];
-            if t == found || is_within(t) {
-                return t;
-            }
-        }
     }
 
     /// Inserts a point in a triangle that holds it, with `sides` as

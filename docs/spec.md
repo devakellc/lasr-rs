@@ -402,6 +402,7 @@ with evidence; the step is named.
 | D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D421 | A cell of `spikefree` whose centre lies on the outline of the triangulation | It has no value (AL-9), as 393 of 401 on `Megaplot.las` in lasR; the other 8 go by the triangle that lasR's index names first (V341). Refused: a value, as `triangulate` gives, with 393 cells unlike lasR's | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5793,19 +5794,17 @@ The stages are parts of phase 3.
   whose longest side is longer than its amount, and with 0 all, as in lasR.
 - **AL-5.** The memory is known beforehand (EN-13): 72 bytes for each point while
   the triangles are made, 60 of which stay, and at most 2 more to find places.
-- **AL-6.** `lasr_algo::delaunay::incremental` takes points one after the other,
-  for `classify_with_ptd` and `spikefree`. Its first two triangles make a square
-  with its corners at the ends of the numbers that can be stored, on the tests
-  of AL-1. Without frozen triangles, its triangles without a corner of that
-  square are those of AL-1 whose circles hold none, whatever the order of the
-  points: what is missing are slivers along the hull, less than a step wide on
-  sides of up to 92,000 steps, unless the points lie near a corner of the range
-  (OQ-280). Such a corner has no height, and a place in a triangle with one has
-  no value. A place on a side or at a corner of several triangles is in the one
-  to its right, but in one without such a corner where there is one: a place on
-  the outline of the points has a value, as in AL-4. A point at a place that is
-  taken is told and left out, so that the first to come stays, and one whose X
-  or Y is the least or the greatest `i32` is refused.
+- **AL-6.** `lasr_algo::delaunay::incremental` takes points one after the
+  other, for `classify_with_ptd` and `spikefree`. Its first two triangles make
+  a square with its corners at the ends of the numbers that can be stored, on
+  the tests of AL-1. Without frozen triangles, its triangles without a corner
+  of that square are those of AL-1 whose circles hold none, whatever the order
+  of the points: what is missing are slivers along the hull, less than a step
+  wide on sides of up to 92,000 steps, unless the points lie near a corner of
+  the range (OQ-280). Such a corner has no height, and a place in a triangle
+  with one has no value. A point at a place that is taken is told and left out,
+  so that the first to come stays, and one whose X or Y is the least or the
+  greatest `i32` is refused.
 - **AL-7.** A triangle can be frozen, for good. It then stays as it is: a point
   in it or on one of its sides is refused (OQ-279), and its sides are not
   turned. Between two triangles that are not frozen the far corner of one never
@@ -5852,6 +5851,8 @@ The stages are parts of phase 3.
   it does not make the last one denser.
   The points go in on one thread; sorting them and filling the cells use all. At
   most 284 bytes are held for each point (EN-13), those of AL-8 included.
+  A place on the outline of the triangles, on a side or at a corner of it, has no
+  value (D421); one on a side between two of them has.
 - **AL-10.** `lasr_algo::ptd` finds the ground for `classify_with_ptd`, step by
   step as lasR: the lowest point of each cell of `spacing` is a candidate; the
   lowest candidates of the cells of `res`, in two grids half a cell apart, are
@@ -6696,7 +6697,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; only the CRS of a local file without GeoTIFF keys comes from its `.aux.xml` (D316). What is not read is refused by name (IO-59) | No native code; what decides the cells and their place is in one file |
 | V339 | The cells of `spikefree`, those of the density and those whose highest points go in first, begin at the corner of the box of each chunk. With a `freeze_distance` of 0 the surface then depends on how the run is cut, however wide the buffer: in chunks of 100 m with a buffer of 40, 36,781 of 327,184 cells of 0.5 m of `Topography.las` are more than 1 mm from the whole, up to 13 m, and with one corner for all chunks 229 (the kernel of lasr-rs with either corner) | The kernel takes the box of the run from its caller (AL-9, D306, D325) | EN-40 |
 | V340 | `spikefree` sorts the heights in single precision and then stops at the first that is above the one before in double precision: "Point are not inserted in Z order". `Topography.las`, whose Z has steps of 0.25 mm, raised by 5,000 m fails so (run in the reference image) | Heights are sorted as they are stored | Defect: a valid file is refused |
-| V341 | A point on the side between two triangles, one of which is frozen or would freeze, is judged in `spikefree` by the triangle that the search finds first, which depends on how lasR numbers its triangles and on how it rounds the coordinates (V470). Three or more points on one side of the box of a cloud lie so too: with ten on each side 85 of 200 generated clouds of 340 points have a cell that differs, 165 cells in all, and with one or two on each side none. So is the centre of a cell on the outline, which has a value or not: of the 220 on the outline of a lattice of 31 by 26 points lasR leaves 184 empty, and of the 401 on the north side of `Megaplot.las` 393, the same ones with the points in three other orders (`spikefree_megaplot`; all run in the reference image) | By the triangle to the right of the point, and on the outline by the one within (AL-6), the same for every order: a centre on the outline has a value, as in a `triangulate` of either program. So three tests of `test-spikefree.R` count fewer empty cells than they expect, the first 634 in place of 1,027 | EN-40. With V321, V323, V369, V470 and points on one circle, all of the difference that was found: `docs/benchmarks.md`, P3b-3b |
+| V341 | A point on the side between two triangles, one of which is frozen or would freeze, is judged in `spikefree` by the triangle that the search finds first, which depends on how lasR numbers its triangles and on how it rounds the coordinates (V470). Three or more points on one side of the box of a cloud lie so too: with ten on each side 85 of 200 generated clouds of 340 points have a cell that differs, 165 cells in all, and with one or two on each side none. So is the centre of a cell on the outline, which has a value or not: of the 220 on the outline of a lattice of 31 by 26 points lasR gives a value to 36, on three of its sides, and of the 401 on the north side of `Megaplot.las` to 8, the same ones with the points in three other orders (`spikefree_megaplot`; all run in the reference image) | By the triangle to the right of the point (AL-6), the same for every order; no centre on the outline has a value (D421, AL-9). So three tests of `test-spikefree.R` count 8 empty cells more than they expect, the first 1,035 in place of 1,027 | EN-40. With V321, V323, V369, V470 and points on one circle, all of the difference that was found: `docs/benchmarks.md`, P3b-3b |
 | V342 | The no-data value of a raster file marks the cells that equal it as `f32` (`Raster.cpp`). A file whose text for the lowest `f32` is rounded, `-3.402823e+38`, as programs write it, gives heights of −3.4e38 | Where the value is close to the largest or lowest `f32`, the cells that GDAL's mask of no data marks (IO-59); else those that equal it | No cell of a terrain has such a height |
 | V343 | `classify_with_ptd` fails with "Invalid grid dimensions." when the points, or their middle moved by half of `res`, lie on one line along an axis at a whole number of units: 60 points along X at Y = 0 and `res` 5, or at Y = 0.5 (lasR's code compiled alone) | They are classified | Defect |
 | V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las`. Where the points lie at regular places the vertices differ too, 0.8 to 2.1 in 1,000 at steps of 10 cm and 58 to 93 on a grid of 1 m, and are as near to the true ground as lasR's (`docs/benchmarks.md`) | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
@@ -9406,8 +9407,8 @@ P3-2, the preparation of the exit of phase 3 (2026-12-24):
 
 After lasR's own tests, the outline of a `spikefree` (2026-12-24):
 
-- AL-6 and V341: a place on the outline of the points is in the triangle within,
-  and has a value. All 401 cells there of `Megaplot.las` were empty; lasR fills
-  8. In a `triangulate` it was so (AL-4), on the sides that `max_edge` leaves
-  too, as in lasR.
-- New: the case `spikefree_megaplot`.
+- AL-9: a centre on the outline has no value. So it was on the north and the east
+  side, where the triangle to the right is outside, and not on the others.
+- V341 has what lasR does there: it fills 8 of 401 cells of `Megaplot.las`. A
+  `triangulate` has a value there (AL-4), in both programs.
+- New: D421, the case `spikefree_megaplot`.

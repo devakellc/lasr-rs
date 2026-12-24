@@ -87,8 +87,8 @@ fn one_in(id: &str) -> Option<usize> {
 const AT_THE_EDGE: (i64, usize) = (7, 150);
 
 /// The cells of the first row of `spikefree_megaplot` whose centres are on the outline
-/// of the points and which lasR leaves empty (V341): it fills 8 of 401.
-const ON_THE_OUTLINE: usize = 393;
+/// of the points and to which lasR gives a value (V341): it leaves 393 more empty.
+const ON_THE_OUTLINE: usize = 8;
 
 /// Compares the cells of a file with those of lasR, but for those that a deviation
 /// names: the tests of `lasr-engine` say what these are.
@@ -154,7 +154,10 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
             }
             if one_in(id).is_some() {
                 if id == "spikefree_megaplot" && (ours == -9999.0 || lasr == -9999.0) {
-                    assert!(i < ncols && lasr == -9999.0, "{id}: {ours} in cell {i}");
+                    assert!(
+                        i < ncols && ours == -9999.0,
+                        "{id}: {ours} in cell {i}, lasR {lasr}"
+                    );
                     on_the_outline += 1;
                     continue;
                 }

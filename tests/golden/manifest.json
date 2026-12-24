@@ -25769,7 +25769,7 @@
           "ids": [
             "V341"
           ],
-          "touches": "393 of the 401 cells on the north side of the outline, which lasR leaves empty",
+          "touches": "8 of the 401 cells on the north side of the outline, to which lasR gives a value",
           "fields": [
             "megaplot_spikefree.tif"
           ]

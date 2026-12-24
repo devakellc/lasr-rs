@@ -4979,7 +4979,7 @@
       "file": "tests/corpus/spikefree_megaplot.json",
       "handwritten": false,
       "description": "spikefree() of 3 m on Megaplot.las, with the options of a test of lasR's own (test-spikefree.R). The outline of the points runs through the centres of 401 cells of the first row, and most points share their height with another.",
-      "covers": "spikefree (ST-16), a place on the outline has a value (AL-6)",
+      "covers": "spikefree (ST-16), a place on the outline has no value (AL-9)",
       "shows": "",
       "golden": true,
       "golden_stdout": false,
@@ -4991,7 +4991,7 @@
           "ids": [
             "V341"
           ],
-          "touches": "393 of the 401 cells on the north side of the outline, which lasR leaves empty",
+          "touches": "8 of the 401 cells on the north side of the outline, to which lasR gives a value",
           "fields": [
             "megaplot_spikefree.tif"
           ]

@@ -456,30 +456,49 @@ fn large_fixtures_a_query_with_the_buffer_of_lasr_has_its_cells() {
 }
 
 /// Centres of cells on the four sides and at the corners of the outline of the points
-/// have a value, also those between two points, and however the run is cut.
+/// have no value (D421), in whatever order the points come and however the run is cut.
+/// All others have one, on the sides between triangles too, frozen or not, and where a
+/// chunk ends.
 #[test]
-fn a_cell_on_the_outline_has_a_value() {
+fn a_cell_on_the_outline_has_no_value() {
     let dir = Dir::new();
     let file = dir.text("lattice.las");
     // Each 2 m from 100.5 to 160.5 and from 200.5 to 250.5, on a plane that freezes
-    // nothing; in one more file without the points in the middle of its west side.
+    // nothing.
     let whole = (0..=30).flat_map(|x| (0..=25).map(move |y| [x, y]));
-    for hole in [false, true] {
-        let points = whole.clone();
-        let points = points.filter(|&[x, y]| !hole || x >= 5 || !(10..=14).contains(&y));
-        let points = points.map(|[x, y]| [10_050 + 200 * x, 20_050 + 200 * y, 1000 + 2 * x + y]);
-        std::fs::write(&file, las(&points.collect::<Vec<_>>(), 0.01)).unwrap();
-        for catalog in [json!({}), json!({"chunk": 17}), json!({"chunk": 25})] {
-            let found = made(&file, &catalog, &[], 1.0, [3.0, 0.5]).image("a.tif");
-            assert_eq!((found.size, found.origin), ([61, 51], [100.0, 251.0, 1.0]));
-            for (at, value) in found.bands[0].1.iter().enumerate() {
-                let (row, col) = ((at / 61) as f64, (at % 61) as f64);
-                // The surface spans the hole.
-                let expected = 10.0 + (2.0 * col + (50.0 - row)) / 200.0;
-                assert!(
-                    (f64::from(*value) - expected).abs() < 1e-4,
-                    "{hole} {catalog} {row} {col}: {value}, not {expected}"
-                );
+    let whole = whole.map(|[x, y]| [10_050 + 200 * x, 20_050 + 200 * y, 1000 + 2 * x + y]);
+    let whole: Vec<_> = whole.collect();
+    let inside = whole.iter().filter(|p| p[0] < 16_050 && p[1] < 25_050);
+    // Points 5 m below, one or two in each of the triangles, which they freeze.
+    let low = inside.flat_map(|&[x, y, z]| {
+        [[50, 100], [150, 100], [100, 50], [100, 150]].map(|[i, j]| [x + i, y + j, z - 500])
+    });
+    let frozen: Vec<_> = low.chain(whole.iter().copied()).collect();
+    // Without those in the middle of the west side, which the surface spans.
+    let bay = |p: &&[i32; 3]| p[0] >= 11_050 || !(22_050..=22_850).contains(&p[1]);
+    let bay: Vec<_> = whole.iter().filter(bay).copied().collect();
+    for (name, mut points) in [("whole", whole), ("frozen", frozen), ("bay", bay)] {
+        for order in 0..3 {
+            match order {
+                0 => {}
+                1 => points.reverse(),
+                _ => points.sort_by_key(|p| (p[1], p[0] * 7919 % 1009)),
+            }
+            std::fs::write(&file, las(&points, 0.01)).unwrap();
+            let cuts = [json!({}), json!({"chunk": 17}), json!({"chunk": 25})];
+            for catalog in cuts.iter().take(if order == 0 { 3 } else { 1 }) {
+                let found = made(&file, catalog, &[], 1.0, [3.0, 0.5]).image("a.tif");
+                assert_eq!((found.size, found.origin), ([61, 51], [100.0, 251.0, 1.0]));
+                for (at, value) in found.bands[0].1.iter().enumerate() {
+                    let (row, col) = (at / 61, at % 61);
+                    let plane = 10.0 + (2.0 * col as f64 + (50.0 - row as f64)) / 200.0;
+                    let is_rim = [0, 50].contains(&row) || [0, 60].contains(&col);
+                    let expected = if is_rim { -9999.0 } else { plane };
+                    assert!(
+                        (f64::from(*value) - expected).abs() < 1e-4,
+                        "{name} {order} {catalog} {row} {col}: {value}, not {expected}"
+                    );
+                }
             }
         }
     }
