@@ -454,6 +454,45 @@ fn the_units_needed_last_are_dropped() {
     assert_eq!((store.kept(), rig.scheduler.held()), (0, 0));
 }
 
+/// A chunk may ask for its units one by one, and do without some. What was dropped
+/// is not asked for ahead for one that likely does without, and still comes when it
+/// asks after all.
+#[test]
+fn a_chunk_asks_for_the_units_that_it_uses() {
+    let rig = rig_with(|s| s.max_shared_bytes = 0);
+    let paths = rig.objects(3, KIB);
+    let units = Units::new(units_of(&rig, &paths), vec![vec![0, 1, 2]; 3]);
+    let store = Arc::clone(units.remote.as_ref().unwrap());
+    let spared = |chunk, _| chunk > 0;
+    let mut first = units.chunk_with(0, spared);
+    for index in [2, 0, 1] {
+        let bytes = first.unit(index).unwrap().unwrap();
+        assert_eq!(bytes[..], pattern(KIB, index)[..]);
+        assert!(first.unit(index).is_none());
+    }
+    assert_eq!(
+        (first.size_hint(), first.next().is_none()),
+        ((0, Some(0)), true)
+    );
+    // Nothing was kept, and nobody asked again.
+    let mut second = units.chunk_with(1, spared);
+    second.give_up(0);
+    second.give_up(0);
+    assert!(second.unit(0).is_none());
+    assert_eq!(second.size_hint(), (2, Some(2)));
+    assert_eq!(rig.scheduler.counts().total.points.refetched, 0);
+    let bytes = second.unit(1).unwrap().unwrap();
+    assert_eq!(bytes[..], pattern(KIB, 1)[..]);
+    assert_eq!(rig.scheduler.counts().total.points.refetched, 1);
+    // Also when it takes them as they come.
+    assert_eq!(second.map(|(index, _)| index).collect::<Vec<_>>(), [2]);
+    units.skip(2);
+    drop(bytes);
+    let counts = rig.scheduler.counts().total.points;
+    assert_eq!((counts.requests, counts.refetched), (5, 2));
+    assert_eq!((store.kept(), rig.scheduler.held()), (0, 0));
+}
+
 /// A unit that a chunk names twice is asked for once, also when the chunk
 /// before it asks for it again.
 #[test]

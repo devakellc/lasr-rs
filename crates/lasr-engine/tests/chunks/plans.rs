@@ -517,7 +517,7 @@ fn octree(points: &[[f64; 3]], half: f64) -> Value {
 /// octree (EN-13): for chunks above a million points kept is right to 10 %.
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_estimates_of_an_octree() {
+fn large_fixtures_benchmark_estimates_of_an_octree() {
     let data = std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA");
     let path = Path::new(&data).join("benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502379.laz");
     let source = std::sync::Arc::new(LocalFile::open(path).unwrap());
