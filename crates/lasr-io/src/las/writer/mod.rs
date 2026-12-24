@@ -536,6 +536,11 @@ impl LasPlan {
         self.0.codec.is_some()
     }
 
+    /// Whether the file holds the GPS times of its points.
+    pub fn keeps_gps_times(&self) -> bool {
+        self.0.keeps_times
+    }
+
     /// The bytes of a point record, before compression.
     pub fn record_length(&self) -> u16 {
         self.0.record_length

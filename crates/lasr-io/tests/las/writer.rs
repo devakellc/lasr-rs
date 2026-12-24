@@ -23,16 +23,16 @@ use lasr_core::cloud::{Header, PointCloud};
 use lasr_core::column::Column;
 use lasr_core::crs::{Crs, CrsSource, GEO_ASCII_PARAMS, GEOKEY_DIRECTORY, LASF_PROJECTION};
 use lasr_core::flags::Flag;
-use lasr_core::record::{Payload, Record};
+use lasr_core::record::Record;
 use lasr_core::schema::Schema;
 use lasr_io::las::{
     LasContent, LasFile, LasOptions, LasPlan, LasWriter, Piece, Selection, TimedSource,
 };
 use lasr_io::{Location, WarningKind};
-use serde_json::Value;
 
-use super::cases::extra_bytes;
-use super::golden::{self, Case, Digest};
+pub(super) use super::files::all_records;
+use super::files::{self, extra_bytes, raw_points};
+use super::golden::{self, Case};
 use super::{bytes, open, open_bytes, read_all, try_open};
 
 /// LAS, chosen format and version.
@@ -181,21 +181,6 @@ pub(super) fn fixtures() -> Vec<String> {
     out
 }
 
-/// Every record of a file, the extended ones after the others, their
-/// payloads read.
-pub(super) fn all_records(file: &LasFile) -> Vec<Record> {
-    let mut records = file.records().to_vec();
-    records.extend_from_slice(file.extended_records().unwrap());
-    for r in &mut records {
-        if let Payload::Unread { offset, length } = r.payload {
-            let bytes = file.source().read(offset..offset + length).unwrap();
-            assert_eq!(bytes.len() as u64, length);
-            r.payload = Payload::Bytes(bytes);
-        }
-    }
-    records
-}
-
 fn is_projection(r: &Record) -> bool {
     r.user() == LASF_PROJECTION.as_bytes()
 }
@@ -216,13 +201,6 @@ pub(super) fn passed_through(source: &[Record], wkt: bool) -> Vec<Record> {
         })
         .cloned()
         .collect()
-}
-
-/// The raw point records of an uncompressed file.
-fn raw_points(data: &[u8], file: &LasFile) -> Vec<u8> {
-    let start = file.header().offset_to_point_data() as usize;
-    let size = file.point_count() as usize * usize::from(file.record_length());
-    data[start..start + size].to_vec()
 }
 
 #[test]
@@ -370,42 +348,6 @@ fn extra_bytes_descriptors_are_rebuilt_as_lasr_rebuilds_them() {
     }
 }
 
-/// The value of a header field as the golden summaries give it.
-fn header_field(file: &LasFile, key: &str) -> Value {
-    let h = file.header();
-    let four = h.las14();
-    match key {
-        "version" => format!("{}.{}", h.version().0, h.version().1).into(),
-        "file_source_id" => h.file_source_id().into(),
-        "global_encoding" => h.global_encoding().into(),
-        "guid" => golden::sha256::hex(&h.guid()).into(),
-        "system_identifier" => {
-            assert_eq!(h.system_identifier(), &[0; 32]);
-            "".into()
-        }
-        "creation_day" => h.creation_day().into(),
-        "creation_year" => h.creation_year().into(),
-        "header_size" => h.header_size().into(),
-        "offset_to_point_data" => h.offset_to_point_data().into(),
-        "number_of_vlrs" => h.number_of_vlrs().into(),
-        "point_format_byte" => h.point_format_byte().into(),
-        "point_format" => h.point_format().id().into(),
-        "compressed" => h.is_compressed().into(),
-        "point_record_length" => h.point_record_length().into(),
-        "legacy_point_count" => h.legacy_point_count().into(),
-        "legacy_points_by_return" => h.legacy_points_by_return().to_vec().into(),
-        "scale" => h.scaling().map(|s| s.scale()).to_vec().into(),
-        "offset" => h.scaling().map(|s| s.offset()).to_vec().into(),
-        "bounds" => h.bounds().to_vec().into(),
-        "start_of_waveform_data" => h.start_of_waveform_data().into(),
-        "start_of_first_evlr" => four.map(|f| f.start_of_first_evlr()).into(),
-        "number_of_evlrs" => four.map(|f| f.number_of_evlrs()).into(),
-        "point_count" => four.map(|f| f.point_count()).into(),
-        "points_by_return" => four.map(|f| f.points_by_return().to_vec()).into(),
-        other => panic!("{other} is not a field of a golden header"),
-    }
-}
-
 /// The records of a file as `(user, id, extended)`.
 fn names(file: &LasFile) -> Vec<(String, u16, bool)> {
     all_records(file)
@@ -425,104 +367,9 @@ fn vlrs(names: &[(&str, u16)]) -> Vec<(String, u16, bool)> {
         .collect()
 }
 
-/// A written file against the golden file of a case: every field of the
-/// header, every record, and every attribute, but what the deviations of the
-/// case name. Returns the fields the deviations name.
+/// Compares the bytes of a file with a golden one.
 fn compare(case: &Case, file: &str, data: &[u8], problems: &mut Vec<String>) {
-    let summary = case.summary(file);
-    let what = |field: &str| format!("{} {file} {field}", case.id);
-    let ours = reopen(data.to_vec());
-    let extended = ours.header().point_format().is_extended();
-    if extended && case.skips_header(file, "global_encoding") {
-        // The WKT bit, which lasR leaves out without a CRS (D65, V95).
-        assert_eq!(ours.header().global_encoding() & 0x10, 0x10, "{file}");
-    }
-    let h = summary["header"].as_object().unwrap();
-    // The fields of LAS 1.4 are in the golden header of such a file only.
-    for (key, expected) in h {
-        if key == "generating_software" || case.skips_header(file, key) {
-            continue;
-        }
-        let actual = header_field(&ours, key);
-        if *expected != actual {
-            problems.push(format!("{} {actual} where {expected}", what(key)));
-        }
-    }
-    let software = ours.header().generating_software();
-    let name = format!("lasr-rs {}", lasr_io::VERSION);
-    assert!(software.starts_with(name.as_bytes()) && software[name.len()] == 0);
-
-    if !case.skips_records(file) {
-        // Names, order, lengths and payloads; not the descriptions, nor the
-        // payload of the LASzip record, which names the encoder.
-        let entry = |user: &str, id: u64, length: u64, sha: &str| {
-            let sha = if user == "laszip encoded" { "" } else { sha };
-            format!("{user} {id} {length} {sha}")
-        };
-        let expected: Vec<String> = summary["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| {
-                assert_eq!(r["kind"], "vlr");
-                entry(
-                    r["user_id"].as_str().unwrap(),
-                    r["record_id"].as_u64().unwrap(),
-                    r["length"].as_u64().unwrap(),
-                    r["sha256"].as_str().unwrap(),
-                )
-            })
-            .collect();
-        let actual: Vec<String> = all_records(&ours)
-            .iter()
-            .map(|r| {
-                let (user, _, length, sha) = golden::record_entry(r);
-                entry(&user, u64::from(r.record_id), length, &sha)
-            })
-            .collect();
-        if expected != actual {
-            problems.push(format!("{} {actual:?} where {expected:?}", what("records")));
-        }
-    }
-
-    let points = &summary["points"];
-    let cloud = read_all(&ours);
-    if !case.skips_points(file) {
-        assert_eq!(points["count"].as_u64(), Some(cloud.len() as u64));
-        if !ours.is_compressed() {
-            let raw = raw_points(data, &ours);
-            let digest = golden::sha256::hex(&golden::sha256::sha256(&raw));
-            if points["records_sha256"].as_str() != Some(&digest) {
-                problems.push(what("records_sha256"));
-            }
-        }
-    }
-    for (name, expected) in points["attributes"].as_object().unwrap() {
-        if case.skips_attribute(file, name) {
-            continue;
-        }
-        let digest = match golden::attribute_values(&cloud, name) {
-            Some(Ok(values)) => Digest::of_integers(&values),
-            Some(Err(values)) => Digest::of_floats(&values),
-            None => {
-                problems.push(format!("{}: absent", what(name)));
-                continue;
-            }
-        };
-        problems.extend(digest.differences(expected, &what(name)));
-    }
-    if !case.skips_extra_bytes(file) {
-        let records = extra_bytes(&cloud);
-        let flat: Vec<u8> = records.iter().flatten().copied().collect();
-        let per_record = records.first().map_or(0, Vec::len) as u64;
-        if points["extra_bytes_per_record"].as_u64() != Some(per_record) {
-            problems.push(format!("{} {per_record}", what("extra_bytes_per_record")));
-        }
-        let digest = golden::sha256::hex(&golden::sha256::sha256(&flat));
-        if per_record > 0 && points["extra_bytes_sha256"].as_str() != Some(&digest) {
-            problems.push(what("extra_bytes_sha256"));
-        }
-    }
+    files::compare(case, file, data, &reopen(data.to_vec()), problems);
 }
 
 fn case(id: &str) -> Case {
