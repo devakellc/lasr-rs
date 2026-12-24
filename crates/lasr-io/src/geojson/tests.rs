@@ -268,8 +268,8 @@ fn the_extension_says_the_format() {
     for name in ["a.geojson", "/b.c/a.x.GeoJSON", "*.geojson"] {
         assert_eq!(of(name).unwrap(), VectorFormat::GeoJson, "{name}");
     }
+    assert_eq!(of("a.b/c.FGB").unwrap(), VectorFormat::FlatGeobuf);
     for (name, reason) in [
-        ("a.fgb", "FlatGeobuf, .fgb, is planned and not built yet"),
         ("a.gpkg", ".gpkg is no format of vector outputs"),
         ("a.shp", ".shp is no format of vector outputs"),
         ("a.json", ".json is no format"),
@@ -279,7 +279,8 @@ fn the_extension_says_the_format() {
     ] {
         let said = of(name).unwrap_err().to_string();
         assert!(said.contains(reason), "{said}");
-        assert!(said.ends_with("write .geojson (GeoJSON)"), "{said}");
+        let known = "write .geojson (GeoJSON) or .fgb (FlatGeobuf)";
+        assert!(said.ends_with(known), "{said}");
     }
 }
 

@@ -1413,8 +1413,28 @@ Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
 IO-69) and `write_cog` (IO-60).
 
-Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
-and the EPT forms of OQ-14.
+Part 5b needs the vector model of phase 4: FlatGeobuf (P5b-1, built: IO-70);
+optionally `write_lax` and the EPT forms of OQ-14.
+
+*Writing straight to S3 (OQ-10).* It would take a multipart upload for each
+output: requests with a body, signed, tried again by part, with the rate limit
+that reads have; parts of at least 5 MiB and at most 10,000 of them, so that 16
+MiB each allow 156 GiB. The parts are held in memory, which the budget counts,
+or in a scratch file. The commit is easy: an object appears whole when its
+upload is completed, and an older one stays until then, as EN-37 asks. The
+formats are the work. The header of a LAS or LAZ file and the directory of a
+GeoTIFF come first and are known last, so that the first part is held back and
+sent at the end, which S3 allows; COPC and FlatGeobuf files are copied at the
+end from a scratch file, which needs a disk all the same; and what
+`--keep-going` takes back (D212) may have been sent. A run that fails has to
+abort its uploads. One that is killed cannot, and leaves parts that no listing
+of objects shows and that are paid for until a rule of the bucket removes them.
+Those who would need it run on machines of a cloud with a disk smaller than
+their output, in batch jobs or functions; all others copy the files when the run
+is done, with a program that has all this. Recommendation: do not build it in
+phase 5. If somebody asks, start with outputs of one file per chunk: each is
+written to the disk, uploaded when its chunk is done and removed, which needs
+neither parts held back nor a change of any format.
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
@@ -1481,6 +1501,7 @@ exits.
 | IO-57 | P2b-1a, P2b-1b |
 | IO-59 | P3a-3 |
 | IO-61, IO-62 | Phase 4 |
+| IO-70 | P5b-1 |
 | EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, P3a-2 |
 | EN-10 to EN-16 | P2a-3 |
 | EN-17 | P2a-8 |

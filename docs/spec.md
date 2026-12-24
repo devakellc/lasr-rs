@@ -3725,6 +3725,31 @@ needs no native code (section 12, V5).
   `urn:ogc:def:crs,crs:EPSG::<h>,crs:EPSG::<v>`; for EPSG 4326
   `urn:ogc:def:crs:OGC:1.3:CRS84`. Without a code the member is left out,
   with a warning.
+- **IO-70.** A FlatGeobuf file is written by code of our own (OQ-4), in version
+  3 of the format, and has the packed Hilbert R-tree with 16 children for a
+  node, unless it has no feature. Its features stand in the order of that index,
+  which is the one that GDAL gives: from the end of the curve through the
+  middles of their boxes to its start, and at one place in the order of EN-38.
+  The file is thus the same for any number of threads. Coordinates and numbers
+  are the `f64` and `i64` of the feature. An attribute without a value, or a
+  real that is not finite, is left out of its feature, which is null. The number
+  of a feature is the attribute `id` (OQ-410).
+
+  The CRS is a WKT when one is known that can be parsed and is no longer than
+  GDAL reads, with the EPSG code of the whole CRS beside it when the EPSG table
+  has that code (V461); else the code. A warning says when the table does not
+  have it, when the vertical part is lost (OQ-411), when the CRS is a vertical
+  one alone, and when it has neither code nor WKT. A layer without a CRS gives a
+  file without one and no warning: GDAL then gives none either.
+
+  The index stands before the features and is known after them, so that the
+  encoded features wait in a scratch file (EN-37). At the end their boxes are
+  sorted in runs, which are merged while the nodes of all levels and the
+  features are written. That takes 64 MiB at most, however many features there
+  are. The scratch file needs the bytes of the features and 84 for each; for
+  points that is a quarter more than the file. A feature of nearly 2 GiB or
+  more, more than 65,535 attributes, or names of more than 10 MiB are errors;
+  features of more than 10 MiB give a warning (V462).
 
 ### 5.13 COPC, writing (phase 5)
 
@@ -5934,8 +5959,10 @@ v0.23 did not change how lasR reads EPT tiles.
   `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
   keys (DM-36) `crs`, the `.lax` index `lax`, filters and metrics `filter_parse`
   and `metric_parse`, pipeline JSON `pipeline_read`, and the reader of rasters
-  `geotiff_read`. One target is of a writer: `geojson_write` gives it any
-  features, and a JSON parser reads the file (IO-62). The nightly job runs
+  `geotiff_read`. Two targets are of writers: `geojson_write` and
+  `flatgeobuf_write` give them any features, and a JSON parser reads the first
+  file (IO-62), a reader made for the test the second, also through its index
+  (IO-70). The nightly job runs
   them with libFuzzer; the body of a target is a function that uses only the
   public interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures. The targets check the memory of each
@@ -6375,6 +6402,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
 | V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for 3,813,010.76, which is the same `f64`, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
+| V460 | A `.fgb` file of lasR that is given more than one feature cannot be read: `local_maximum` on `MixedConifer.las` writes 177, 13 and 4 tops for `ws` 5, 30 and 60 as GeoJSON, and as FlatGeobuf a file that says 1 feature, of which GDAL reads none ("Invalid size detected: feature"). Files of one feature, such as those of `hulls`, are sound (run in the reference image) | Every feature is there, in the order of the index that GDAL gives its own files (IO-70) | Defect |
+| V461 | GDAL takes the CRS of a FlatGeobuf file from its code when it has one. When it does not know the code, the CRS is one without a name and without a word, even with a sound WKT beside it; and it does not read two codes, `32617+5703`, in `code_string` (GDAL 3.8.4; `tests/golden/flatgeobuf/gdal.json` has a code alone and a WKT alone) | A code stands beside a WKT only when the EPSG table has it (IO-70) | The CRS of the source is not lost |
+| V462 | The Rust library of FlatGeobuf (7.2.0) refuses a file with a header or a feature of more than 10 MiB; GDAL 3.8.4 opened one with a header of 256 MiB | A header above 10 MiB is an error, a feature above it a warning (IO-70) | A header is long only by thousands of names; GDAL and QGIS read the features |
+| V463 | Of a FlatGeobuf file without an index GDAL offers neither a fast spatial filter nor a feature by its place: in a file of a million points, 0.7 s for a window of 99 points and 0.5 s for one feature, and with the index 0.8 ms and 0.01 ms. QGIS reads such files through GDAL (run in the reference image) | Every file with a feature has the index (IO-70) | - |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6397,13 +6428,13 @@ they stay cheap:
 | OQ-1 | Name. `lasr` is taken on crates.io, and that crate installs a binary of the same name; `lasr-rs`, `lasr-core` and `lasr-io` were free on 2026-12-11. Nothing in version 1 requires publishing | Before any release |
 | OQ-2 | Relationship with the lasR project: when to open the repository, shared issue tracker and test data | Before the first release |
 | OQ-3 | Embed an EPSG table (code to WKT) so that `set_crs` with a code can feed COPC and LAS 1.4 writers. The `crs-definitions` crate (CC0) has about 6,000 horizontal definitions and no vertical ones. Answered on 2026-12-12 (D19): the table is embedded in phase 1 (DM-40, P1-1) | Answered |
-| OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index | Phase 5 |
+| OQ-4 | FlatGeobuf: the `flatgeobuf` crate and its dependencies, or a writer of our own without spatial index. Neither, as built: a writer of our own with the index (IO-70). The crate (7.2.0) keeps every box in memory, 649 MB at the end for 10 million points against 63 MB; waits in a file of its own in the directory for temporary files, not the one that EN-37 asks for; cannot take a chunk back (D212); and brings 16 crates that the workspace did not have, a licence to add to `deny.toml` (BSD-2-Clause) and the `unsafe` code of FlatBuffers. The index costs 43 bytes a feature, and without it GDAL finds neither a window nor a feature by its place except by reading from the start (V463). Recommendation: as built. To be undone, `lasr_io::flatgeobuf` is one module | Proposed; built (P5b-1) |
 | OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? Answered on 2026-12-12: refused in version 1 (D14) | Answered |
 | OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14). Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept, computed from the hierarchy for chunks in row order, and 6 MB waiting, measured), and a model of a wider query needs about 100 MB kept (computed); nothing was learned about IO-10 or about halving after throttling, which never occurred. P1-5 builds IO-6 and IO-10 with these values as settings and tests the halving against the local server throttling; P2a-4 checks IO-12 on the recorded replay (QR-4); P2b-4b runs the remote benchmark at default settings on a second host that the owner names, and confirms or changes the defaults. D80 and D81 replaced the halving and the rule of IO-6 on a simulation and a local server, and leave to that run what the note for P2b-4b in the plan lists: how often and when real servers refuse, which decides the one in twenty, what they do to a client that lets some refusals pass, and whether the limit comes back after each fall | Phase 2b (P2b-4b) |
 | OQ-7 | The split target of EN-12 and the constants of the memory estimates. lasR's best result on a 58-million-point query was about 36 chunks, for a pipeline without buffer | Phase 2 |
 | OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both. Measured in P3-0 (`docs/benchmarks.md`): the same triangles where they are unique, times within a factor of two of each other, 572 MB for the port and 1,450 for `spade` with 10 million points. `spade` keeps the diagonal that came first when four points lie on one circle, so that the order of the points and the cut of the run show in the result, and has no place for a rule; its interface (read, not tried) does not tell which regions an insertion changed, which `classify_with_ptd` needs to be fast, and frozen triangles, for `spikefree`, would have to be made of constrained edges; and it brings a crate under Zlib, which `deny.toml` does not list. Recommendation: the port, for both. Answered on 2026-12-24 (D259): the port | Answered; to be built by P3b-1 and P3b-2 |
 | OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? Measured in P3-0 on the four benchmark tiles: with a buffer of 20 m the neighbours of a file decode 16 to 23 % of its points again, once the boxes of its LAZ chunks are known (IO-49), and the strips hold 7.5 to 8.3 %. A tile of 45 million points decodes at 32 million points per second with 8 threads, so a cache saves about 0.3 s of a tile whose ground alone takes many seconds to triangulate. Options: (a) no cache; (b) the cache, its memory in the budget and its strips kept until the last neighbour has run. Recommendation: (a), and to look again only if the benchmark of the phase 3 exit shows decoding above a quarter of the time. Answered on 2026-12-24: (b), in the form of D301, which replaces D260: runs by file share the units of neighbours within the bound of IO-50 | Answered |
-| OQ-10 | Writing outputs directly to S3 | Phase 5 |
+| OQ-10 | Writing outputs directly to S3. Recommendation: not in phase 5, and only once somebody asks who has no disk for the output: section 10 of the plan says what it would take | Phase 5 |
 | OQ-11 | AWS web identity tokens (EKS with IAM roles for service accounts), role profiles and single sign-on | When a deployment needs it |
 | OQ-12 | `write_vpc`: a WGS 84 footprint needs the inverse projection of the CRS. Bring a small projection engine for this one purpose, or wait for reprojection | With the CRS scope of version 2 |
 | OQ-13 | Default for unreadable tiles (IO-17): fail, as specified, or warn and continue, as lasR does. Answered on 2026-12-12: fail unless `--allow-missing` is given (D15) | Answered |
@@ -6641,6 +6672,8 @@ they stay cheap:
 | OQ-330 | The oldest glibc that the binaries of a release for Linux run with. A program needs the version of the machine that links it, or a later one that its functions ask for. Options: (a) 2.35, by building on Ubuntu 22.04, the oldest image of GitHub's runners: Ubuntu 22.04, Debian 12, Fedora 36 and later, but not RHEL 8 and 9, Debian 11 or Ubuntu 20.04, whose users build from source; (b) 2.28, by building in a container of an older system, which adds an image to pin and to keep; (c) no glibc, by linking musl, whose memory allocator is slower with many threads and would have to be measured or replaced by a new dependency. Recommendation: (a) for 0.1.0, as built, and (b) once somebody asks, since clusters often run RHEL. Answered on 2026-12-24 (D334): (a) | Answered; built |
 | OQ-331 | Whether the binaries of a release are signed. They are not: a browser on macOS marks what it fetched, and the system then refuses to start it until the user allows it, and Windows warns of a program that it does not know. `curl` and `tar` do not mark. Options: (a) no signature, and the README says what to do, as built; (b) an Apple developer account and a certificate for Windows, which cost money each year and need secrets in the workflow. Recommendation: (a). Answered on 2026-12-24 (D335): (a) | Answered; built |
 | OQ-332 | A name in `remove_attribute(s)` or `keep_attributes` that is of no attribute. The names are full ones, so that `i` in the first removes nothing, and in the second drops `Intensity`, which reads as 0 from then on; lasR says nothing (V365). Options: (a) as lasR; (b) the result of lasR, with a warning that names the stage and the names; (c) an error at plan time, which stops pipelines that run in lasR, such as one that removes an attribute that only some datasets have. Recommendation: (b). Answered on 2026-12-24 (D341): (b) | Answered; built |
+| OQ-410 | The numbers of the features of a FlatGeobuf file, such as those of trees, which `region_growing` writes into its raster (ST-30). The format has none: GDAL gives a feature its place in the order of the index. Options: (a) an integer attribute `id`, the last one, when a feature has a number, and `id_2` or the next that is free when the layer has an attribute of that name, in small or capital letters, as built; (b) none, as lasR, so that a crown finds no tree; (c) features in the order of their numbers and no index. Recommendation: (a) | Proposed; built (P5b-1) |
+| OQ-411 | A CRS known by a horizontal and a vertical code, as from GeoTIFF keys or EPT, in a FlatGeobuf file, which has one code or a WKT. The EPSG table has no WKT of a vertical CRS alone. Options: (a) the horizontal code, with a warning that names the vertical one, as built; (b) a WKT made of both, for which the names, datums and units of the 280 vertical CRS that GDAL knows have to be added. Recommendation: (a), and (b) once somebody needs it: a GeoJSON file names both codes | Proposed; built (P5b-1) |
 
 ## 15. References
 
@@ -8868,3 +8901,9 @@ P4a-1, the vector model and the writer of GeoJSON files (2026-12-24), in
 
 - QR-8: the target `geojson_write`, which reads back what was written.
 - New: V430 to V433.
+
+P5b-1, the writer of FlatGeobuf files (2026-12-24), in `lasr_io::flatgeobuf`:
+
+- New: IO-70; OQ-410, OQ-411; V460 to V463. OQ-4 and OQ-10 have a
+  recommendation.
+- QR-8: the target `flatgeobuf_write`.

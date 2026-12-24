@@ -142,7 +142,7 @@ pub(super) fn has_codes(crs: &Crs) -> bool {
 /// with the reason: GDAL then does not open the raster, or does not give its
 /// CRS, for a program that asks for exceptions; and it would take a path, an
 /// address or a code for the place or the name of a CRS.
-pub(super) fn wkt(crs: &Crs) -> Result<Option<&[u8]>, String> {
+pub(crate) fn wkt(crs: &Crs) -> Result<Option<&[u8]>, String> {
     let wkt = crs.wkt().unwrap_or_default();
     let end = wkt.iter().position(|&b| b == 0).unwrap_or(wkt.len());
     let wkt = wkt[..end].trim_ascii();
