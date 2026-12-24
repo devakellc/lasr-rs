@@ -454,3 +454,33 @@ fn large_fixtures_a_query_with_the_buffer_of_lasr_has_its_cells() {
     let others = found.iter().zip(lasr).filter(|&pair| !near(pair)).count();
     assert!(others <= found.len() / 200, "{others} of {}", found.len());
 }
+
+/// Centres of cells on the four sides and at the corners of the outline of the points
+/// have a value, also those between two points, and however the run is cut.
+#[test]
+fn a_cell_on_the_outline_has_a_value() {
+    let dir = Dir::new();
+    let file = dir.text("lattice.las");
+    // Each 2 m from 100.5 to 160.5 and from 200.5 to 250.5, on a plane that freezes
+    // nothing; in one more file without the points in the middle of its west side.
+    let whole = (0..=30).flat_map(|x| (0..=25).map(move |y| [x, y]));
+    for hole in [false, true] {
+        let points = whole.clone();
+        let points = points.filter(|&[x, y]| !hole || x >= 5 || !(10..=14).contains(&y));
+        let points = points.map(|[x, y]| [10_050 + 200 * x, 20_050 + 200 * y, 1000 + 2 * x + y]);
+        std::fs::write(&file, las(&points.collect::<Vec<_>>(), 0.01)).unwrap();
+        for catalog in [json!({}), json!({"chunk": 17}), json!({"chunk": 25})] {
+            let found = made(&file, &catalog, &[], 1.0, [3.0, 0.5]).image("a.tif");
+            assert_eq!((found.size, found.origin), ([61, 51], [100.0, 251.0, 1.0]));
+            for (at, value) in found.bands[0].1.iter().enumerate() {
+                let (row, col) = ((at / 61) as f64, (at % 61) as f64);
+                // The surface spans the hole.
+                let expected = 10.0 + (2.0 * col + (50.0 - row)) / 200.0;
+                assert!(
+                    (f64::from(*value) - expected).abs() < 1e-4,
+                    "{hole} {catalog} {row} {col}: {value}, not {expected}"
+                );
+            }
+        }
+    }
+}

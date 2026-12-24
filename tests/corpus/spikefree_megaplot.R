@@ -1,0 +1,11 @@
+# spikefree() of 3 m on Megaplot.las, with the options of a test of lasR's own
+# (test-spikefree.R). The outline of the points runs through the centres of 401
+# cells of the first row, and most points share their height with another.
+#
+# Covers: spikefree (ST-16), a place on the outline has a value (AL-6)
+# Golden: yes
+# Deviations: V341: 393 of the 401 cells on the north side of the outline, which
+#   lasR leaves empty [megaplot_spikefree.tif]
+pipeline <- reader() + spikefree(freeze_distance = 3, ofile = out("megaplot_spikefree.tif"))
+on <- large("lasr", "Megaplot.las")
+with <- list(ncores = sequential())

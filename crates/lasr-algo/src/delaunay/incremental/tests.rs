@@ -627,3 +627,65 @@ fn turning_ends() {
     let e = of(&sites);
     check("parabola from outside", &e);
 }
+
+/// A place on the outline of the points, on a side or at a corner of it, is in the
+/// triangle within, whatever the order of the points and the numbers of the triangles.
+#[test]
+fn a_place_on_the_outline_is_within_it() {
+    let mut r = Random(31);
+    let (mut on_sides, mut at_corners) = (0, 0);
+    for round in 0..60 {
+        // A lattice, a part of one, or points at random, turned in some rounds so that
+        // the outline has slanted sides with places on them.
+        let mut sites: Vec<Site> = match round % 3 {
+            0 => (0..5)
+                .flat_map(|x| (0..4).map(move |y| [4 * x, 4 * y]))
+                .collect(),
+            1 => (0..24).map(|_| [4 * r.below(6), 4 * r.below(6)]).collect(),
+            _ => r.sites(9, 20, 20),
+        };
+        if round % 2 == 1 {
+            sites
+                .iter_mut()
+                .for_each(|[x, y]| (*x, *y) = (*x + *y, *y - *x));
+        }
+        r.shuffle(&mut sites);
+        let d = of(&sites);
+        r.shuffle(&mut sites);
+        let same = of(&sites);
+        for x in -2..84 {
+            for y in -42..84 {
+                // Each half of a step.
+                let place = d
+                    .plane
+                    .place(f64::from(x) / 2.0, f64::from(y) / 2.0)
+                    .unwrap();
+                let holds = |t: Triangle| d.sides(place, t.0).iter().all(|&s| s >= 0);
+                let within: Vec<_> = d
+                    .triangles()
+                    .filter(|&t| !d.is_outer(t) && holds(t))
+                    .collect();
+                let found = d.locate_place(place).unwrap();
+                assert!(holds(found));
+                assert_eq!(!d.is_outer(found), !within.is_empty(), "{x} {y} {sites:?}");
+                if within.is_empty() {
+                    continue;
+                }
+                let other = same.locate_place(place).unwrap();
+                assert_eq!(turned(d.sites(found)), turned(same.sites(other)));
+                if x % 2 == 0 && y % 2 == 0 {
+                    assert_eq!(d.locate([x / 2, y / 2]), Some(found));
+                }
+                if d.triangles().any(|t| d.is_outer(t) && holds(t)) {
+                    let is_corner = sites.iter().any(|&site| place.is_at(site));
+                    on_sides += usize::from(!is_corner);
+                    at_corners += usize::from(is_corner);
+                }
+            }
+        }
+    }
+    assert!(
+        on_sides > 500 && at_corners > 200,
+        "{on_sides} {at_corners}"
+    );
+}
