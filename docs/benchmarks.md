@@ -3421,13 +3421,14 @@ is named. The tiles hold 3,919 units. "Before" is the engine of P2a-4f.
 | By file, buffer 20 m, loaded | 7,208 | 260 | 4,094 | 2,855 | 192 to 207 |
 | Grid of 250 m, buffer 10 m, streaming | 7,192 | 287 | 4,278 | 3,215 | 177 to 199 |
 | Grid of 250 m, buffer 10 m, loaded | 7,179 | 293 | 4,245 | 3,189 | 193 to 244 |
-| Squares of 20 m, buffer 5 m, streaming, 1 GiB | 10,274 | 385 | 6,415 | 4,745 | 305 |
+| Squares of 20 m, buffer 5 m, streaming, 1 GiB | 10,281 | 469 | 6,458 | 4,743 | 403 |
 
-- "Before" of the last row is the present engine without a look.
+- "Before" of the last row is the present engine without a look; both ran side by
+  side, on 4 CPUs each.
 - One run each. The CPU time of a run grows with the load of the machine, since
   two threads share a core. Where two are given, the lower is of a build that
-  differed in when it stops looking (OQ-220), at a lower load; the last row is of
-  that build alone, and the first of one before the look.
+  differed in when it stops looking (OQ-220), at a lower load; the first row is
+  of a build before the look.
 
 What a look at X and Y costs, as a part of decoding, on one thread, the best of
 five:
