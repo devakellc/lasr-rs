@@ -139,8 +139,8 @@ fn main() -> std::io::Result<()> {
             ground.points.iter().filter(|&&g| g).count(),
             ground.points.len(),
         );
-        if let Some(movement) = ground.falling {
-            println!("the cloth still fell, by {movement} in the last step");
+        if let Some(hanging) = ground.hanging {
+            println!("the cloth did not arrive: {hanging:?}");
         }
     }
     Ok(())

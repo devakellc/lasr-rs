@@ -417,12 +417,16 @@ pub fn write_las(
 ///   0.9 % and 3.6 %, and read 2.9 times the points.
 /// - Large files with an octree are cut into chunks when the user gives no `chunk`; the
 ///   run then warns.
-/// - Remove noise far below the ground before, or leave it out with the filter: a single
-///   point holds the cloth up around it, and makes it start lower everywhere in its
-///   chunk.
+/// - Leave noise far below the ground out with the filter, or find it before with
+///   `classify_with_ivf` and leave out its class: a single point holds the cloth up around
+///   it, and makes it start lower everywhere in its chunk. A few some hundred metres too
+///   low can leave next to no ground, and more `iterations` do not help then.
 /// - The cloth falls 3.6 units a step at most with the default `time_step`. Where the
 ///   ground of a chunk lies far above its lowest point, it may not arrive within
-///   `iterations`, and finds no ground there; the run then warns.
+///   `iterations`, and finds no ground there; the run then warns, but may not on steep
+///   ground with few `iterations`, where the cloth is held up.
+/// - With a `time_step` below about 0.4 the cloth ends at its first step and finds next to
+///   no ground, whatever the `iterations`; the run warns.
 /// - A class above 31 cannot be written to a file of a point format below 6.
 ///
 /// # Errors

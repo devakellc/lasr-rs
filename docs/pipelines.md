@@ -358,9 +358,16 @@ first, and those of class 9, water, keep it. It reads a buffer of 5 times
 
 Every chunk has a cloth of its own, which starts at its lowest point, so that a
 few classes differ when the chunks are others. Leave noise far below the ground
-out first, by the filter or with a stage for noise: one such point holds the
-cloth up. A warning says when a cloth still fell at the end of its steps, and
-ground is therefore missing.
+out by the filter, after a stage for noise has found it: one such point holds
+the cloth up around it, and a few can leave next to no ground, however many the
+steps.
+
+Two warnings say that ground is missing, each with what helps:
+
+- the cloth still fell when its `iterations` were used up: give more. On steep
+  ground with few `iterations` a cloth can be held up without this warning;
+- the cloth ended at its first step, since `time_step` is below about 0.4: give
+  a larger one. More `iterations` do not help.
 
 ```json
 {
