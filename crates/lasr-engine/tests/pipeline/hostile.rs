@@ -167,7 +167,7 @@ fn every_message_is_short() {
     documents.extend([
         json!({"algoname": "rasterize", "method": ["max"], "res": 1, "output": "a", "connect": "b"}),
         json!({"algoname": "set_crs", "wkt": "a"}),
-        json!({"algoname": "write_las", "output": "a", "filter": "Z > 1"}),
+        json!({"algoname": "write_las", "output": "a.las", "filter": "Z > 1"}),
         json!({"algoname": "add_rgb", "filter": "Z > 1"}),
     ].map(|stage| super::document(json!([{"algoname": "reader"}, stage]))));
 
