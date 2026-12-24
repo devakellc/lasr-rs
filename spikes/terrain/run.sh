@@ -11,3 +11,4 @@ python3 compare.py
 Rscript chunks.R; python3 chunks.py
 python3 findings.py make; Rscript findings.R; python3 findings.py check
 python3 filters.py
+python3 order.py

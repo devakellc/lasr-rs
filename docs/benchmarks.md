@@ -3398,5 +3398,25 @@ difference among the pairs 1 and 1, 1 and 8, 8 and 8 threads; "square" is 200 by
   differ from those of 1 thread and, in the second series, from each other (106
   and 2 points); those of PTD differ on `Topography.las`, also between runs.
 
-- `spikefree` on the square takes 11 to 18 s, on 1 and on 8 threads, and `ptd` 6
+- `spikefree` on the square takes 11 to 19 s, on 1 and on 8 threads, and `ptd` 6
   to 13 s: the two most to gain.
+
+What the order of the points changes in lasR on one thread
+(`spikes/terrain/order.py`, [p3-0-order.log](../spikes/results/p3-0-order.log)):
+three shuffles against the order of the file, the largest difference. "Distinct"
+keeps the first point of each height.
+
+| Cloud | Points | `spikefree`, 0.5 m: cells | PTD: ground | PTD: outliers |
+|---|---|---|---|---|
+| `Topography.las` | 73,403 | 0 of 326,940 | 0 of 24,460 | 0 of 1,023 |
+| `MixedConifer.las` | 37,657 | 15 of 32,375, 13.5 m | 110 of 7,652 | 45 of 60 |
+| Square | 1,601,917 | 458 of 160,000, 26.7 m | 15,839 of 422,154 | 22 of 9 |
+| `Topography.las`, distinct | 46,779 | 0 of 326,920 | 0 of 14,284 | 0 of 1,061 |
+| `MixedConifer.las`, distinct | 2,804 | 0 of 31,896 | 0 of 168 | 0 of 188 |
+| Square, distinct | 12,381 | 0 of 115,351 | 0 of 1,429 | 0 of 222 |
+
+- Differences count the points or cells of either; two of the 9 points of class
+  7 of the square have it in the file.
+- `max` leaves 61,942 of the 327,184 cells of 0.5 m of `Topography.las` with
+  data, `pit_fill` after it 89. At 2 m it is 17,182 and 15,717 of 20,736, and on
+  `MixedConifer.las` at 0.5 m 23,156 and 23,472 of 32,400.
