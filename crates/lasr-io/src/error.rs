@@ -312,7 +312,7 @@ pub enum Error {
     },
     /// A point that does not lie where the spatial index of its file says:
     /// the index was made for other points, and what it selects may miss
-    /// some (IO-48).
+    /// some, in chunks that are done too: it ends the run (IO-48, D191).
     IndexMismatch {
         /// The file, as its location prints it (IO-4).
         location: String,
@@ -669,8 +669,9 @@ impl Error {
     /// disk that fails, of the run. So are a panic of a reader of headers, a
     /// defect of lasr-rs ([`HeaderPanicked`](Self::HeaderPanicked)), and an
     /// error that says that answers given before may be short
-    /// ([`EptPlaces`](Self::EptPlaces), D132, and
-    /// [`CopcPlaces`](Self::CopcPlaces), D161), or that a dataset cannot be
+    /// ([`EptPlaces`](Self::EptPlaces), D132,
+    /// [`CopcPlaces`](Self::CopcPlaces), D161, and
+    /// [`IndexMismatch`](Self::IndexMismatch), D191), or that a dataset cannot be
     /// read whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge),
     /// D159). A reader that skips units that cannot be read (IO-17), and an
     /// engine that keeps going after a failed chunk (EN-44), ask this first and
@@ -691,6 +692,7 @@ impl Error {
             | Self::CopcPlaces { .. }
             | Self::EptPlaces { .. }
             | Self::EptTooLarge { .. }
+            | Self::IndexMismatch { .. }
             | Self::NotTheFile { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
@@ -713,7 +715,6 @@ impl Error {
             | Self::LasNotWritten { .. }
             | Self::PointValue { .. }
             | Self::Output { .. }
-            | Self::IndexMismatch { .. }
             | Self::Catalog { .. }
             | Self::SameFile { .. }
             | Self::UnknownInput { .. }
@@ -937,7 +938,8 @@ impl fmt::Display for Error {
             } => write!(
                 f,
                 "the spatial index of {location} does not fit its points: record {record}, at \
-                 {x}, {y}, lies outside the cell the index puts it in"
+                 {x}, {y}, lies outside the cell the index puts it in; what was read through it \
+                 may lack points: delete the `.lax` file beside it, or write it again"
             ),
             Self::Catalog { reason } => write!(f, "cannot build the catalog: {reason}"),
             Self::SameFile { first, second } if first == second => write!(

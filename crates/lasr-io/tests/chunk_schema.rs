@@ -1076,6 +1076,67 @@ fn a_selection_reads_and_checks_what_it_names() {
     assert!(text.contains("'X' as i32 of scale 0.5"), "{text}");
 }
 
+/// Everything but what a run removes before it is used (EN-11): what is left out
+/// neither stops the run nor is told of, and what only a later source has under a
+/// generated name, which nobody could name, is.
+#[test]
+fn a_selection_of_all_but_some() {
+    let d = |name| descriptor(name, 1, 0);
+    let a = las(
+        "a.las",
+        &[d("keep"), descriptor("amp", 5, 0)],
+        &[&[1, 2, 0, 0, 0]],
+    );
+    let b = las(
+        "b.las",
+        // One of another type, one that the first file lacks, and a byte
+        // without a descriptor, which it lacks too.
+        &[d("keep"), descriptor("amp", 9, 0), d("other")],
+        &[&[5, 0, 0, 0, 0, 6, 7]],
+    );
+    let schemas = [&a, &b].map(|f| Arc::new(f.schema().clone()));
+    let of = |selection: &Selection, chunk: &[usize]| {
+        let files = [&a, &b];
+        let sources: Vec<_> = chunk
+            .iter()
+            .map(|&i| ChunkSource {
+                location: files[i].location(),
+                schema: &schemas[i],
+                only_buffer: false,
+            })
+            .collect();
+        ChunkSchema::new(&sources, selection, selection)
+    };
+    // The byte without a descriptor fits nothing there.
+    of(&Selection::all_but(["amp", "other"]), &[0, 1]).unwrap_err();
+    of(&Selection::all(), &[1, 0]).unwrap_err();
+    let without_amp = Selection::all_but(["amp"]);
+    let chunk = of(&without_amp, &[1, 0]).unwrap();
+    assert_eq!(told(&[&chunk]), []);
+    assert_eq!(bytes_of(&read(&chunk, 1, &a), "keep"), [1]);
+    assert!(chunk.schema().find("amp").is_none());
+    assert!(chunk.schema().find("other").is_some());
+
+    // One that only a later source has: told of unless it is left out.
+    let c = las("c.las", &[d("keep")], &[&[1]]);
+    let e = las("e.las", &[d("keep"), d("other"), d("z")], &[&[1, 2, 3]]);
+    let schemas = [&c, &e].map(|f| Arc::new(f.schema().clone()));
+    let sources = [(&c, &schemas[0]), (&e, &schemas[1])].map(|(file, schema)| ChunkSource {
+        location: file.location(),
+        schema,
+        only_buffer: false,
+    });
+    let count = |names: &[&str]| {
+        let selection = Selection::all_but(names.iter().copied());
+        told(&[&ChunkSchema::new(&sources, &selection, &selection).unwrap()]).len()
+    };
+    assert_eq!(count(&[]), 2);
+    assert_eq!(count(&["other"]), 1);
+    // `z` is read as `extrabytes_2`, which means nothing in the first file.
+    assert_eq!(count(&["other", "extrabytes_2"]), 1);
+    assert_eq!(Selection::all_but(["X"; 0]), Selection::all());
+}
+
 /// A source that only fills the buffer: it does not decide the schema, it is
 /// held to the rules for what is used there alone, and the rest reads as 0. Not
 /// so when it turns out to hold a point of the chunk.

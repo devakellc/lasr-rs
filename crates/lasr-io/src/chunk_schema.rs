@@ -112,8 +112,10 @@ impl ChunkSchema {
     /// The names of both are those of the first source. A generated name
     /// (`extrabytes_<k>`) means the attribute that has it there, so that an
     /// attribute under a generated name that the first source lacks is looked at
-    /// only with [`Selection::all`]: a run that writes every attribute gives that,
-    /// not a list.
+    /// only with [`Selection::all`] and [`Selection::all_but`]: a run that writes
+    /// every attribute gives one of these, not a list. The names that the second
+    /// leaves out mean the same as those of a list: it leaves out nothing that the
+    /// first source has under another name, or lacks under a generated one.
     ///
     /// # Errors
     ///
@@ -400,10 +402,14 @@ impl Matching<'_> {
     fn is_meant(&self, names: &Selection, attribute: &Attribute) -> bool {
         let name = attribute.name();
         let generated = is_bare(attribute) || name != attribute.name_in_file();
-        *names == Selection::all()
-            || (!generated
-                && names.contains(name)
-                && (self.base.schema.find(name).is_none() || self.is_bare_there(name)))
+        let is_named =
+            !generated && (self.base.schema.find(name).is_none() || self.is_bare_there(name));
+        if names.is_open() {
+            // Left out only when it is named.
+            !is_named || names.contains(name)
+        } else {
+            is_named && names.contains(name)
+        }
     }
 
     /// Whether the first source has bytes without a descriptor under a name.

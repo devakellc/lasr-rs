@@ -723,6 +723,10 @@ fn the_points_of_several_ranges_are_checked() {
         matches!(error, Error::IndexMismatch { record: 1501, .. }),
         "{error}"
     );
+    // Of the run, and it says what to do (D191).
+    assert!(error.concerns_run());
+    let advice = "delete the `.lax` file beside it, or write it again";
+    assert!(error.to_string().ends_with(advice), "{error}");
 }
 
 /// The interval of a large uncompressed file is cut in reads of a million

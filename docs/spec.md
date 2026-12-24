@@ -3702,11 +3702,10 @@ pub trait StreamingStage: Stage {
   may be short; that of a `.lax` index that the points show to be wrong (IO-48,
   D191), for the same reason; and that of an EPT dataset whose hierarchy is too
   large (IO-39, D159), which cannot be read whole whatever comes next.
-  `Error::concerns_run` is true for all of them, for the index once P2a-3b is
-  built. A COPC file that is too large (D87) is an error of
-  that file: its hierarchy is read whole before any of its points, so that no
-  chunk was made from it, and each query finds the same. So is one whose
-  hierarchy is damaged (D84).
+  `Error::concerns_run` is true for all of them. A COPC file that is too large
+  (D87) is an error of that file: its hierarchy is read whole before any of its
+  points, so that no chunk was made from it, and each query finds the same. So
+  is one whose hierarchy is damaged (D84).
 - **EN-45.** An interrupt signal cancels the run the same way as an error.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its

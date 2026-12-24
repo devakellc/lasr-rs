@@ -45,12 +45,36 @@ pub const HEADER_READ: u64 = 64 << 10;
 /// have selects nothing: what the engine does about it is its own business
 /// (DM-6).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Selection(Option<HashSet<String>>);
+pub struct Selection(Names);
+
+/// The names of a [`Selection`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Names {
+    These(HashSet<String>),
+    AllBut(HashSet<String>),
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        Self::AllBut(HashSet::new())
+    }
+}
 
 impl Selection {
     /// Every attribute of the file.
     pub fn all() -> Self {
-        Self(None)
+        Self::default()
+    }
+
+    /// Every attribute of the file but those of these names: what a run reads
+    /// that writes points and removes these before anything uses them (EN-11).
+    /// `X`, `Y` and `Z` are decoded even when they are among them.
+    pub fn all_but<I, S>(names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self(Names::AllBut(names.into_iter().map(Into::into).collect()))
     }
 
     /// The attributes of these names, with `X`, `Y` and `Z`.
@@ -59,14 +83,20 @@ impl Selection {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self(Some(names.into_iter().map(Into::into).collect()))
+        Self(Names::These(names.into_iter().map(Into::into).collect()))
+    }
+
+    /// Whether it names what it leaves out, if anything, and not what it reads:
+    /// then it selects attributes whose names nobody knew too.
+    pub fn is_open(&self) -> bool {
+        matches!(self.0, Names::AllBut(_))
     }
 
     /// Whether the attribute of this name is selected.
     pub fn contains(&self, name: &str) -> bool {
         match &self.0 {
-            None => true,
-            Some(names) => names.contains(name),
+            Names::These(names) => names.contains(name),
+            Names::AllBut(names) => !names.contains(name),
         }
     }
 }
