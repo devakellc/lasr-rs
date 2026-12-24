@@ -382,6 +382,21 @@ fn a_chunk_of_too_many_points_is_refused() {
     of(json!({"chunk": 1000.0}), count()).plan();
 }
 
+/// A damaged page of a local dataset is found while the run is planned (D133).
+#[test]
+fn a_damaged_page_is_refused_while_planned() {
+    let made = directory();
+    let hierarchy = json!({"0-0-0-0": 50, "1-1-1-0": -1});
+    let file = [dataset(&made.0, 100.0, [100.0; 2], &hierarchy)];
+    fs::write(made.0.join("ept-hierarchy/1-1-1-0.json"), "{ damaged").unwrap();
+    // Of one chunk, elsewhere.
+    let reader = json!({"xmin": [-90.0], "ymin": [-90.0], "xmax": [-80.0], "ymax": [-80.0]});
+    // Neither split nor held in memory, for which the nodes are looked at.
+    let stages = json!([{"algoname": "summarise"}]);
+    let error = refusal(&run(&file, json!({}), reader, stages));
+    assert!(error.contains("1-1-1-0"), "{error}");
+}
+
 /// Points that lie in a corner of a local dataset: the nodes say so while the
 /// run is planned, where the share of the box does not (DM-12, OQ-179).
 #[test]

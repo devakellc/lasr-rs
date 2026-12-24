@@ -3141,8 +3141,9 @@ a neighbour, or the area of a query.
     interval in the wider form. Any other index is not used, with a warning
     that says why, and the file is read as one without index (IO-49) (D55,
     V86).
-  - An index is not used for a LAZ file whose small chunks are read together
-    (IO-29), which is then read as one without index.
+  - Of a LAZ file whose neighbouring chunks are read together (IO-29) the units
+    that hold a record of an interval are decoded, whole, and checked against
+    the index as below.
   - The first and the last record of each interval of a cell are points of
     that cell. When records are read through an index, those among them that
     do not lie in their cell, by more than one stored unit of the file and
@@ -3183,7 +3184,7 @@ a neighbour, or the area of a query.
   touch the region. The boxes are in the coordinates of the file (DM-16), so
   that they serve chunks of any scale. An uncompressed file is read in pieces of
   1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
-  those of small chunks that are read together (IO-29).
+  those of chunks that are read together (IO-29).
 - **IO-50.** When several query chunks read the same plain file, the file is
   decoded once and its points are routed to those chunks.
 - **IO-51.** The engine never writes index files next to the inputs unless
@@ -3468,7 +3469,9 @@ Before reading any point the planner decides what to read and how.
   requests of a remote source: that a chunk has too many points (DM-12), and
   that a remote COPC file has a damaged hierarchy, which is an error with
   `-depth` and without (IO-34). They are reported when the units of the chunk
-  are listed. A local file is opened for `-depth` here.
+  are listed. What a local source says is known here: a local COPC file is
+  opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
+  so that a damaged page is refused.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -6903,9 +6906,9 @@ P2a-3b, read plans: what a run reads, decided before it reads points
   time (OQ-176).
 - DM-12 says when a chunk of an octree source is looked at (OQ-179), and IO-49
   that an uncompressed file is read in pieces (OQ-178).
-- IO-29 bounds the units of a LAZ file of very many chunks, for which an index
-  beside it is not used (IO-48): 10,000,000 chunks of a point took 4.1 GB in a
-  window. EN-13 says what is estimated where a share cannot be told and of a
-  sequential unit, and EN-10 which errors come later.
+- IO-29 bounds the units of a LAZ file of very many chunks, of which an index
+  beside it chooses whole ones (IO-48): 10,000,000 chunks of a point took 4.1 GB
+  in a window. EN-13 says what is estimated where a share cannot be told and of
+  a sequential unit, and EN-10 which errors come later.
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179.

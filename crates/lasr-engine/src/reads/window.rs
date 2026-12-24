@@ -66,7 +66,8 @@ pub struct Window {
     /// For each chunk, the units that it needs, by their index in
     /// [`units`](Self::units), and what it takes: none for a chunk that reads
     /// no points. The error of a chunk whose units cannot be listed is that of
-    /// the chunk, or of the run when it says so ([`ReadError::concerns_run`]).
+    /// the chunk, or of the run when it says so ([`ReadError::concerns_run`]):
+    /// the window then ends with that chunk.
     pub chunks: Vec<Result<(Vec<usize>, ChunkEstimate), ReadError>>,
 }
 
@@ -118,8 +119,14 @@ impl ReadPlan<'_> {
             let reads = match failed.map_or_else(|| self.units(&chunk), Err) {
                 Ok(reads) => reads,
                 Err(error) => {
+                    // Such as a server that does not answer: each later chunk
+                    // would wait for it as long again.
+                    let ends = error.concerns_run();
                     window.chunks.push(Err(error));
                     window.places.end += 1;
+                    if ends {
+                        break;
+                    }
                     continue;
                 }
             };
