@@ -6,20 +6,20 @@ use serde_json::{Value, json};
 
 use super::pipeline::Pipeline;
 
-struct Rng(u64);
+pub struct Rng(pub u64);
 impl Rng {
-    fn below(&mut self, n: usize) -> usize {
+    pub fn below(&mut self, n: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         ((self.0 >> 11) % n as u64) as usize
     }
-    fn of<'a>(&mut self, list: &[&'a str]) -> &'a str {
+    pub fn of<'a>(&mut self, list: &[&'a str]) -> &'a str {
         list[self.below(list.len())]
     }
 }
 
-const NAMES: [&str; 24] = [
+pub const NAMES: [&str; 24] = [
     "Intensity",
     "i",
     "ReturnNumber",
@@ -46,7 +46,7 @@ const NAMES: [&str; 24] = [
     "t4_scaled",
 ];
 
-fn condition(r: &mut Rng) -> String {
+pub fn condition(r: &mut Rng) -> String {
     let name = r.of(&NAMES);
     match r.below(5) {
         0 => format!("{name} > {}", r.below(4)),
@@ -57,7 +57,7 @@ fn condition(r: &mut Rng) -> String {
     }
 }
 
-fn filter(r: &mut Rng) -> Value {
+pub fn filter(r: &mut Rng) -> Value {
     match r.below(3) {
         0 => json!([condition(r)]),
         1 => json!([condition(r), condition(r)]),

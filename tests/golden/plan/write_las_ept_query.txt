@@ -1,6 +1,6 @@
 mode         streaming, in batches of points
 threads      1
-memory       4.0 GiB, of which 2.7 GiB for chunks
+memory       4.0 GiB, of which 3.7 GiB for chunks
 buffer       0
 sources      1
 chunks       1
@@ -11,9 +11,9 @@ estimate
   decoded    73403 points
   kept       about 2304 points
   read       358.2 KiB
-  memory     2.0 MiB at most for a chunk, ept_0
+  memory     7.2 MiB at most for a chunk, ept_0
 chunk 0, ept_0
   x          273450 to 273500
   y          5274450 to 5274500
   sources    1
-  points     about 2304, in 2.0 MiB of memory
+  points     about 2304, in 7.2 MiB of memory

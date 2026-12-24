@@ -1,4 +1,4 @@
-//! `lasr plan` and the checks of `lasr run` as a user runs them (section 9,
+//! `lasr plan`, and the checks that `lasr run` shares with it, as a user runs them (section 9,
 //! EN-10, EN-17): the golden files of plans, the options, the exit statuses and
 //! what goes to which stream.
 //!
@@ -12,6 +12,8 @@
 //! ```
 //!
 //! writes them again, to be read in the diff before they are committed.
+
+mod running;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -111,12 +113,15 @@ impl Drop for Scratch {
 }
 
 fn lasr(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_lasr"))
-        .args(arguments)
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .output()
-        .expect("lasr does not start")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.args(arguments).current_dir(directory);
+    piped(&mut command)
+}
+
+/// Runs a command without an input, and reads what it writes.
+fn piped(command: &mut Command) -> Output {
+    command.stdin(Stdio::null());
+    running::output(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
 }
 
 /// Copies a directory of files and of directories of files.
@@ -302,7 +307,11 @@ fn plans_of_other_pipelines() {
         for (form, end) in [(&["--json"][..], "json"), (&[], "txt")] {
             let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..], form].concat());
             let error = String::from_utf8(output.stderr).unwrap();
-            assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
+            assert_eq!(output.status.code(), Some(0), "{error}");
+            // `lasr run` refuses the stage, and a plan of it is of use.
+            assert!(error.contains("stage 3, 'rasterize': "), "{error}");
+            assert!(error.contains("does not run this stage yet"), "{error}");
+            assert_eq!(error.lines().count(), 1, "{error}");
             let printed = String::from_utf8(output.stdout).unwrap();
             let path = golden.join(format!("{name}.{end}"));
             if bless {
@@ -383,20 +392,15 @@ fn a_plan_over_more_files_than_may_be_open() {
         "ulimit -n 200 && exec '{}' plan '{file}' --json",
         env!("CARGO_BIN_EXE_lasr")
     );
-    let output = Command::new("sh")
-        .args(["-c", &limited])
-        .current_dir(&scratch.0)
-        .output()
-        .unwrap();
+    let mut command = Command::new("sh");
+    let output = piped(command.args(["-c", &limited]).current_dir(&scratch.0));
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
     let out = String::from_utf8(output.stdout).unwrap();
     assert_eq!(out.matches(r#""index":"#).count(), 400);
 }
 
-/// Every option is taken by both commands, and none of them has a file written.
-/// Only `plan` succeeds: `run` ends with a status that nobody takes for a run
-/// that was done, and prints no result (P2a-8b).
+/// Every option is taken by `lasr plan`, and none of them has a file written.
 #[test]
 fn every_option_is_taken_and_nothing_is_written() {
     let scratch = Scratch::new();
@@ -428,14 +432,11 @@ fn every_option_is_taken_and_nothing_is_written() {
     let (status, out, error) = run(&[&["plan", &file, "--json"], &options[..]].concat());
     assert_eq!((status, error.as_str()), (Some(0), ""));
     assert!(out.contains("\"threads\": 1\n"), "{out}");
-    // Half of 2 GiB is for what the I/O layer keeps, and a sixteenth for the results
-    // that wait (EN-23, EN-31).
-    let memory = r#""memory": {"budget":2147483648,"chunks":939524096}"#;
+    // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
+    // I/O layer, which local files do not use (EN-23). The rest is for what waits at
+    // the file.
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920}"#;
     assert!(out.contains(memory), "{out}");
-    let (status, out, error) = run(&[&["run", &file], &options[..]].concat());
-    assert_eq!((status, out.as_str()), (Some(1), ""));
-    assert!(error.contains("does not run pipelines yet"), "{error}");
-    assert_eq!(error.lines().count(), 1, "{error}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
 
@@ -453,6 +454,9 @@ fn refusals_of_plan_time() {
     let input = write("c.json", pipeline(WEST, &to_itself));
     let damaged = r#""synthetic/defects/truncated_last_record.las""#;
     let damaged = write("d.json", pipeline(damaged, SUMMARISE));
+    let later = r#", {"algoname": "write_las", "output": "never-made/a.las"}"#;
+    let times = r#""synthetic/gps/adjusted.las", "synthetic/gps/week.las""#;
+    let times = write("f.json", pipeline(times, later));
     let twice = write("e.json", pipeline(&format!("{WEST}, {WEST}"), SUMMARISE));
     let two = scratch.0.join("r.json").to_str().unwrap().to_owned();
     let directory = scratch.0.to_str().unwrap();
@@ -465,6 +469,8 @@ fn refusals_of_plan_time() {
         (&[&input], "it is an input of the run"),
         (&[&damaged], "the last point record is cut"),
         (&[&twice], "west.las"),
+        // What a stage refuses, by the headers.
+        (&[&times], "GPS times of two encodings"),
         (&[&good, "--report", &good], "it is an input of the run"),
         (&[&good, "--report", &two, "--result", &two], "--report"),
         (&[&good, "--result", directory], "it is a directory"),
@@ -513,11 +519,12 @@ fn warnings_of_a_plan() {
         of_memory.starts_with("warning: `--memory` gives "),
         "{error}"
     );
-    for (command, status, last) in [("plan", 0, 0), ("run", 1, 1)] {
-        let (given, out, error) = run(&[command, &file, "--threads", "1000000"]);
-        assert_eq!(given, Some(status), "{error}");
+    for command in ["plan", "run"] {
+        let options = ["--threads", "1000000", "--no-progress"];
+        let (given, out, error) = run(&[&[command, &file], &options[..]].concat());
+        assert_eq!(given, Some(0), "{error}");
         let lines: Vec<&str> = error.lines().collect();
-        assert_eq!(lines.len(), 3 + last, "{error}");
+        assert_eq!(lines.len(), 3, "{error}");
         assert!(
             lines[..3].iter().all(|l| l.starts_with("warning: ")),
             "{error}"
@@ -530,6 +537,65 @@ fn warnings_of_a_plan() {
     }
 }
 
+/// What a stage warns of before the run is told by both commands, once, and is in
+/// the report.
+#[test]
+fn warnings_of_a_stage() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("a.las")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}", "version": 2}}"#);
+    let source = r#""synthetic/pdrf6/dataset.laz""#;
+    let file = scratch.write("p.json", pipeline(source, &writer));
+    let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+    for (command, options) in [("plan", &[][..]), ("run", &["--no-progress"])] {
+        let arguments = [&[command, &file, "--report", &report], options].concat();
+        let (status, _, error) = run(&arguments);
+        assert_eq!(status, Some(0), "{error}");
+        assert_eq!(error.lines().count(), 1, "{error}");
+        assert!(error.starts_with("warning: ") && error.contains("no field for"));
+    }
+    let report = fs::read_to_string(report).unwrap();
+    assert_eq!(report.matches("no field for").count(), 1, "{report}");
+}
+
+/// The plan and the run say the same of the memory of the chunks (EN-13, EN-23): what
+/// the stages take is in both.
+#[test]
+fn a_run_takes_the_memory_that_its_plan_says() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("*.laz")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let mut found = Vec::new();
+    for stage in ["", &writer] {
+        let file = scratch.write("p.json", pipeline(WEST, &format!("{SUMMARISE}{stage}")));
+        let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+        let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+        let options = ["--no-progress", "--report", &report];
+        let (status, _, error) = run(&[&["run", &file], &options[..], &MACHINE].concat());
+        assert_eq!(status, Some(0), "{error}");
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(report).unwrap()).unwrap();
+        let largest = &plan["estimate"]["largest_memory"];
+        assert_eq!(report["plan"]["estimated"]["chunk_memory"], *largest);
+        let for_chunks = plan["memory"]["chunks"].as_u64().unwrap();
+        found.push((largest.as_u64().unwrap(), for_chunks));
+    }
+    // The writer takes some for each chunk.
+    assert!(found[1].0 > found[0].0, "{found:?}");
+}
+
 /// A chunk that needs more than the budget is told of (EN-25).
 #[test]
 fn a_chunk_beyond_the_budget() {
@@ -540,13 +606,38 @@ fn a_chunk_beyond_the_budget() {
     assert_eq!(status, Some(0), "{error}");
     assert!(out.contains(r#""chunks_over_memory":1"#), "{out}");
     assert!(
-        error.starts_with("warning: 1 of 1 chunks need more memory than the 448.0 KiB"),
+        error.starts_with("warning: 1 of 1 chunks need more memory than the 960.0 KiB"),
         "{error}"
     );
     assert!(
         error.ends_with("; the `chunk` option makes smaller chunks\n"),
         "{error}"
     );
+}
+
+/// Smaller chunks are no advice where the stages take more than there is for each,
+/// whatever its size (EN-24).
+#[test]
+fn chunks_that_a_stage_makes_too_large() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("*.laz")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let file = scratch.write(
+        "p.json",
+        pipeline(r#""lasr/ept-test-multi/ept.json""#, &writer),
+    );
+    let options = ["--threads", "8", "--memory", "4M", "--no-progress"];
+    let (status, _, error) = run(&[&["plan", &file], &options[..]].concat());
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.ends_with("; fewer threads need less\n"), "{error}");
+    let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.contains("may exceed the budget\n"), "{error}");
 }
 
 /// The name of a chunk is that of a file, and acts on no terminal.
@@ -576,12 +667,14 @@ fn a_pipeline_from_a_pipe() {
     let (reader, mut writer) = std::io::pipe().unwrap();
     std::io::Write::write_all(&mut writer, pipeline(WEST, SUMMARISE).as_bytes()).unwrap();
     drop(writer);
-    let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command
         .args(["plan", "/dev/stdin"])
         .current_dir(data())
         .stdin(reader)
-        .output()
-        .unwrap();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = running::output(&mut command);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
 }
@@ -595,14 +688,14 @@ fn a_closed_standard_output() {
     for form in [&[][..], &["--json"]] {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);
-        let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        command
             .args(["plan", &file])
             .args(form)
             .current_dir(data())
             .stdout(writer)
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
+            .stderr(Stdio::piped());
+        let output = running::output(&mut command);
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }

@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use lasr_algo::Mask;
 use lasr_core::PointCloud;
@@ -16,6 +16,7 @@ use super::join::join;
 use super::memory::Admission;
 use super::shared::Part;
 use super::supply::{Item, Supply, Work};
+use super::times::TileTimes;
 use super::window::{Indexed, Listed, WindowRun};
 use super::{Run, RunningChunk, Stages, error_of, lock, of_cloud};
 use crate::plan;
@@ -59,6 +60,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             runner,
             plan: &chunk,
             points: None,
+            times: AtomicU8::new(0),
         };
         if !self.plan.reads(&chunk) {
             let state = self.stages.begin(&running)?;
@@ -203,6 +205,15 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             Points(u64, Box<PointCloud>),
             Done(T),
         }
+        // Known in reading order, as all that a chunk finds.
+        let then = |number, mut points: PointCloud| {
+            let times = TileTimes::taken(&mut points);
+            Ok::<_, Error>((times, then(number, points)?))
+        };
+        let mut take = |source, (times, made): (TileTimes, T)| {
+            running.times.fetch_or(times.0, Ordering::Relaxed);
+            take(source, made)
+        };
         let is_ordered = self.filter.needs_reading_order();
         let (runner, chunk) = (running.runner, running.plan);
         let window = supply.window();
@@ -243,7 +254,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             if is_over.get() {
                 return Ok(());
             }
-            let taken: Taken<Made<T>> = made?;
+            let taken: Taken<Made<_>> = made?;
             if let Some(of) = &sources[source] {
                 self.tell(of, id, &taken, &mut boxes);
             }
@@ -398,7 +409,10 @@ fn decode(
                 return Ok(None);
             };
             match tile.whole(&tile.select(&source.selection))? {
-                Some(points) => Raw::whole(points),
+                Some(mut points) => {
+                    TileTimes::note(&mut points, tile.file());
+                    Raw::whole(points)
+                }
                 None => return Ok(None),
             }
         }

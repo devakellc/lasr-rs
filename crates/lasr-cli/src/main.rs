@@ -1,12 +1,11 @@
 //! Command line of lasr-rs: the `lasr` binary (section 9 of the
 //! specification).
 //!
-//! It has `lasr version` (CL-3), `lasr info` (CL-4), `lasr plan` (EN-17) and the
-//! checks that `lasr run` makes before it reads a point; the run itself comes
-//! with P2a-8b. What a command was asked for goes to standard output, warnings
-//! and errors to standard error (CL-2), and the exit status says what happened
-//! (CL-1): 0, done; 1, the command failed; 2, the command line or the pipeline
-//! is refused; 130, 143 or 129, a signal stopped it.
+//! It has `lasr run`, `lasr plan` (EN-17), `lasr info` (CL-4) and `lasr version`
+//! (CL-3). What a command was asked for goes to standard output, warnings and
+//! errors to standard error (CL-2), and the exit status says what happened (CL-1):
+//! 0, done; 1, the command failed; 2, the command line or the pipeline is refused;
+//! 130, 143 or 129, a signal stopped it.
 //!
 //! A location may be a signed URL (IO-4). An argument that is refused is
 //! repeated only when it can be the name of a command or an option; the
@@ -33,8 +32,8 @@ use lexopt::{Arg, Parser, ValueExt};
 
 const HELP: &str = "\
 Usage:
-  lasr run <pipeline> [options]    check a pipeline, a JSON file; this version
-                                   does not run it yet
+  lasr run <pipeline> [options]    run a pipeline, a JSON file, and print its
+                                   result as JSON
   lasr plan <pipeline> [options] [--json]
                                    print what a run would read, and how, with
                                    estimates, reading no point

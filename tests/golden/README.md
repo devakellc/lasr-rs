@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 4.7 MB: 213 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB.
 
 ## Layout
 
@@ -29,6 +29,8 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/spikefree.txt   surfaces of lasR's spikefree
+  raster_filters/          what lasR's focal and pit_fill make of rasters
+  index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -46,6 +48,8 @@ tests/golden/
   copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
+  geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
+  geotiff/gdal.json        what GDAL reads from them (geotiff.py)
 ```
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
@@ -88,6 +92,14 @@ points of a file lasR wrote from it, and the `epsg` of `summarise`).
 `alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
 dimension Z: its `pdal` holds the values of that attribute there.
 
+Nor are those of `geotiff/`: tests of `lasr-io`
+([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
+that the writer still writes the same bytes and that GDAL read what it was given.
+`vrt.vrt` names its files `vrt_<i>.tif`, in their order, by names that not every
+system has, which the script gives them. `past_4_gib.head` and
+`past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
+4.3 GB.
+
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
 
@@ -118,6 +130,8 @@ has:
   - `<file>#records` for the list of records, `<file>#attribute:<name>` for
     one attribute of `points`, `<file>#points` for the count, the bounds and
     the record digests, `<file>#extra_bytes` for the extra-bytes digests;
+  - `<file>#order` for the order of the points: the sorted digests are
+    compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
@@ -351,6 +365,26 @@ so that lasR leaves nothing open. The format is at the head of
 is `crates/lasr-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
 relative, and the same cells without data.
 
+## Filters of rasters
+
+`raster_filters/` is not made from a corpus run:
+[raster_filter_cases.py](../../tools/reference/raster_filter_cases.py) calls the
+functions of lasR's own library in the reference image
+(`tools/reference/run.sh filters`). `golden.py` neither compares nor removes the
+directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <raster>` for each input, whose
+cells are the first band of `<raster>` of this directory, or are in `cells.f32`
+when that is `-`, and after it a line for each case: `focal <fun> <size> <res>`
+or `pit_fill <lap_size> <thr_lap> <thr_spk> <med_size> <dil_radius>`.
+`cells.f32` holds, in the order of the lines, the cells of each input marked `-`
+and those that lasR makes in each case, little-endian `f32`, no data −9999.
+
+The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
+bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
+141 cells of V310.
+
 ## The fixtures as PDAL reads them
 
 `inputs/` is not made from a corpus run either:
@@ -396,6 +430,18 @@ numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
 which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
 `crates/lasr-io/tests/las/fixtures.rs`.
+
+## Points kept by voxels and cells
+
+`voxels/` is not made from a corpus run:
+[voxels.py](../../tools/reference/voxels.py) runs the stages `sampling_voxel`,
+`sampling_pixel`, `sampling_poisson`, `filter_grid`, `classify_with_ivf` and
+`sort` of lasR on four clouds of 300 to 1,990 points, one of them a piece of
+`Topography.las` (`tools/reference/run.sh voxels`). `golden.py` neither compares
+nor removes the directory. Each file holds the points of a cloud, then for each
+stage what lasR ran and what it kept, classified or sorted; the lines are
+described at the top of the script. Where lasR draws random numbers only the
+count is kept. The tier 1 test is `crates/lasr-algo/tests/voxels.rs`.
 
 ## Intervals selected with `.lax` files
 
