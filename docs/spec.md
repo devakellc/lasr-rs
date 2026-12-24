@@ -404,6 +404,7 @@ with evidence; the step is named.
 | D374 | The `filter` of `local_maximum` with `connect` | An error at plan time, whose text names `min_height` (ST-31). Answers OQ-359 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D375 | How many triangles a feature of `triangulate` holds | At most 50,000: a chunk with more writes several features, in the order of ST-34. Answers OQ-360 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D384 | `svd` with fewer than three neighbours | All λ are 0, and what follows from them is as in D368: no plane can be told from two points (FX-35, V445) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D385 | What a tree is known by in every chunk | The X and Y of its point as its source gives them. No two tops share a place (D360), so that the source and the place in it, which were planned, tell no more; and of a point that two overlapping sources hold there is one tree, whichever chunk looks | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D387 | Which stage takes the crowns of `region_growing` | `transform_with` with `=`, in a run of one chunk: there the numbers are final once the tops are known. With several chunks it is an error at plan time that names the way that works, one run that writes the crowns and a second that takes them by `load_raster`. Another operator, and another stage that takes the raster, is an error (ST-32, V399, OQ-361) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D388 | The chunk of a triangle | That of its first corner, by X and then Y, among the corners that belong to a chunk, so that under a query a triangle with one corner in it has an owner whichever side it lies on (ST-33, ST-34) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
@@ -3840,8 +3841,9 @@ and optional connections to earlier stages by identifier.
 
 - **EN-1.** A pipeline has exactly one reader, before any stage that needs
   points. A connection must name an earlier stage whose product has the kind
-  the stage expects. Violations are reported before anything is read, with the
-  names of both stages (ST-10).
+  the stage expects. A stage with two has a key for each, `connect1` and
+  `connect2`, and takes no `connect`. Violations are reported before anything is
+  read, with the key and the names of both stages (ST-10).
 - **EN-2.** A stage without `uid` gets a generated one, `stage-<n>` with the
   place `n` that messages give (EN-8), followed by underscores when another
   stage was given that name: the same document always has the same
@@ -4089,7 +4091,8 @@ Before reading any point the planner decides what to read and how.
   takes the largest need alone (`Engine::need_buffer`). A stage that makes or
   changes the cells of a raster counts from the cells a chunk writes, which
   reach up to one cell beyond its core region (FX-15), and adds the need of the
-  raster it reads, when it reads one, to its own. Where that raster and earlier
+  raster it reads, when it reads one, to its own; one that takes two products
+  adds the larger of their needs (ST-30). Where that raster and earlier
   stages that change points both have a need, the larger is added and not the
   two: a raster made of such points holds theirs. The buffer is one number for
   the run: every stage that sees buffer points, and `write_las` with
@@ -4212,8 +4215,12 @@ Before reading any point the planner decides what to read and how.
   those of a second row while all stay within 256 MiB. Of chunks by file or by
   query, those that two chunks after each other share stand for the first row.
   Where an eighth of the budget has no room for that, the plan warns, with the
-  budget that has (D350). A run with a remote raster takes the settings of the
-  I/O layer off like one with a remote point cloud.
+  budget that has (D350).
+  A run with a remote raster takes the settings of the I/O layer off like one
+  with a remote point cloud.
+  The table of the numbers of trees (ST-30) grows with the trees that are found.
+  It is not reserved but counted as it is, 25 to 57 bytes for each tree: a chunk
+  starts beside others when it fits with them and with the table.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -4421,7 +4428,7 @@ pub trait Execute: Sync {
 
 - **EN-32.** A product is immutable once made. It is addressed by the
   identifier of the stage that made it. Chunk products (a raster window, a
-  triangulation, features) live as long as their chunk, and what they hold
+  triangulation, trees, features) live as long as their chunk, and what they hold
   counts in its memory, beyond its estimate too (EN-24). A product of the run (a
   matrix) is there before the first chunk, and counts in the
   reservations (EN-23). A stage that "modifies" a connected raster (`pit_fill`,
@@ -5967,8 +5974,10 @@ vectors (DM-34, IO-61).
   its own. It holds the tops of the whole region of the chunk, buffer included,
   in the order of FX-30: the place, the height, the values to be recorded,
   whether the chunk *owns* the tree, and a key that is the same in every chunk
-  that sees it: the source of the point and its place in that (D345), or the row
-  and the column of the cell in the raster of the run.
+  that sees it: the X and the Y of the point in its source, before the
+  coordinates of a chunk round them (D385), or the row and the column of the
+  cell in the raster of the run. A point that two overlapping sources hold is
+  one tree: the first in the order of the catalog (D345), which one chunk owns.
   - A chunk owns the tops whose point is in its core region (DM-21), and of a
     raster those whose cell it is the first to write (DM-32). So each tree is
     written once, those on an edge and those in cells beyond the box of the
@@ -5982,7 +5991,12 @@ vectors (DM-34, IO-61).
     thread count (EN-40). In a run of one chunk on one thread these are lasR's
     numbers where the tops are the same. Trees that have a crown in the region
     of the run, but have no feature, because it lies beyond that region or its
-    chunk failed, come after all others, in the order of their keys.
+    chunk failed, come after all others, in the order of their keys: from the
+    west, then from the south, and of cells from the north, then from the west.
+    Trees that only failed chunks saw have none. Where queries overlap, or
+    with `independent_files`, several chunks can own one tree. Each writes a
+    feature with a number of its own, which the tree also has in the cells of
+    that chunk; in those of the others it has the first of these numbers.
   - A number is known when the chunks before have ended, and a crown can belong
     to a tree of a later chunk. Until the end of the run cells therefore hold a
     provisional number, given at first sight, and the files of `region_growing`
@@ -9483,3 +9497,9 @@ P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
 
 - EN-46 has the vector file of a chunk without a point or a feature, and EN-37
   when a file of a chunk is written whose features carry numbers of the run.
+
+P4b-1, the contract of stages for trees (2026-12-24):
+
+- ST-30 has the key of a tree (D385), and the numbers of one that several chunks
+  own; EN-1 the two keys of `region_growing`, EN-15 the larger need of the two,
+  EN-23 the table of the numbers, EN-32 trees among the products.
