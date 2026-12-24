@@ -7099,8 +7099,11 @@ its stage's parameter needs (phase 3 onwards).
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |
-| `matrix` | array of numbers |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes` | boolean |
+| `matrix`, `ws_lut` | array of numbers |
+| `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `svd`, `neighborhood_metrics`: `r` | number |
+| `connect1`, `connect2`, `features` | string |
 
 ## Appendix C. Changes since draft 1
 
