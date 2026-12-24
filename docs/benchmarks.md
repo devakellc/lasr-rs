@@ -4369,8 +4369,8 @@ one chunk, on 1, 4 and 16 threads, lasR with `concurrent_points(n)`.
   each class are held side by side, to see that both did the same work. In a
   trial on 730,000 points the classes of `classify_with_sor` and
   `classify_with_csf` were the same in number. Point by point:
-  - `classify_with_ipf`: one point differs. It has six neighbours within 1 m, and a
-    seventh at exactly 1 m, which lasR counts and D290 does not.
+  - `classify_with_ipf`: one point differs. It has six neighbours within 1 m,
+    and a seventh at exactly 1 m, which lasR counts and D290 does not.
   - `classify_with_ptd`, on 425,858 points: 51 differ, 39 of them in whether
     they are vertices and 12 in whether a vertex is ground or an outlier, though
     the numbers by class are only 1 to 3 apart. With the places made 20 times
