@@ -404,6 +404,7 @@ with evidence; the step is named.
 | D374 | The `filter` of `local_maximum` with `connect` | An error at plan time, whose text names `min_height` (ST-31). Answers OQ-359 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D375 | How many triangles a feature of `triangulate` holds | At most 50,000: a chunk with more writes several features, in the order of ST-34. Answers OQ-360 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D385 | What a tree is known by in every chunk | The X and Y of its point as its source gives them. No two tops share a place (D360), so that the source and the place in it, which were planned, tell no more; and of a point that two overlapping sources hold there is one tree, whichever chunk looks | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D408 | A tree that several queries own | It is one tree. It has one number, the first, in every chunk; a file of the run has it once, as lasR's GeoPackage skips the repeat; files for each chunk have it each, with the same number; and so do the crowns, in one raster or in many. It goes with D403, a point that several queries own counts once. With `independent_files` each file stays a world of its own, with its own trees; if a raster of the run is made of those, the first number holds in a cell (ST-30) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4216,8 +4217,11 @@ Before reading any point the planner decides what to read and how.
   A run with a remote raster takes the settings of the I/O layer off like one
   with a remote point cloud.
   The table of the numbers of trees (ST-30) grows with the trees that are found.
-  It is not reserved but counted as it is, 25 to 57 bytes for each tree: a chunk
-  starts beside others when it fits with them and with the table.
+  It is not reserved but counted as it is, 25 to 57 bytes for each tree, and up
+  to 140 with `independent_files`, where each file has numbers of its own. So is
+  the table by which files leave out the trees that several queries own, up to 57
+  bytes for each tree more. A chunk starts beside others when it fits with them
+  and with the tables.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -5982,10 +5986,17 @@ vectors (DM-34, IO-61).
     of the run, but have no feature, because it lies beyond that region or its
     chunk failed, come after all others, in the order of their keys: from the
     west, then from the south, and of cells from the north, then from the west.
-    Trees that only failed chunks saw have none. Where queries overlap, or
-    with `independent_files`, several chunks can own one tree. Each writes a
-    feature with a number of its own, which the tree also has in the cells of
-    that chunk; in those of the others it has the first of these numbers.
+    Trees that only failed chunks saw have none.
+  - A tree that several queries own is one tree (D408), as a point that several
+    own counts once (D403). It has one number, the first, in every chunk. A file
+    of the run holds its feature once, as lasR's GeoPackage skips the repeat,
+    and the numbers of the features have no gap. Files for each chunk hold it
+    each, with the same number, and so do the crowns, in one raster or in many.
+    Where the first chunk that owns it failed, the next counts as the first.
+  - With `independent_files` each file is a world of its own, with its own
+    trees: one that two files hold is a feature of each, with two numbers, and
+    in the cells of each it has the number of the feature there. In a cell that
+    several files write into a raster of the run, the first number holds.
   - A number is known when the chunks before have ended, and a crown can belong
     to a tree of a later chunk. Until the end of the run cells therefore hold a
     provisional number, given at first sight, and the files of `region_growing`
@@ -9457,3 +9468,8 @@ P4b-1, the contract of stages for trees (2026-12-24):
 - ST-30 has the key of a tree (D385), and the numbers of one that several chunks
   own; EN-1 the two keys of `region_growing`, EN-15 the larger need of the two,
   EN-23 the table of the numbers, EN-32 trees among the products.
+- After its review: a tree of several queries has one number and not one for each
+  (ST-30, D408); the points keep the places of their sources in every run that
+  makes trees, and not only beside a `rasterize` of points, without which files
+  with two offsets had trees with a second number; and EN-23 says what the table
+  takes with `independent_files`.
