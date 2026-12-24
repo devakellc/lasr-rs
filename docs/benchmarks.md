@@ -3307,3 +3307,116 @@ what would be fetched without a shared cache.
 ```sh
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
+
+## P3-0: terrain
+
+Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
+8124M) that about a dozen other jobs kept at a load of 40 to 170. Times are
+therefore rough: only series of the same round are compared, and P3-2 measures
+again on a quiet machine. Counts and memory do not depend on the load.
+
+### OQ-8: the triangulation
+
+A port of lasR's `delaunator` (`spikes/src/delaunay.rs`), `spade` 2.15.1
+(`bulk_load`) and lasR's own C++ (GCC 15.2, `-O2`), each on one pinned thread.
+Results: [p3-0-triangulation.log](../spikes/results/p3-0-triangulation.log).
+Seconds in the rounds 2 and 3; round 1 fell into a time when the disk held the
+machine up, and is in the log. Memory is what the call adds to the peak.
+
+| Points | Port | `spade` | lasR | Port, MB | `spade`, MB | lasR, MB |
+|---|---|---|---|---|---|---|
+| 1,000,000 ground points of a tile | 1.03, 0.81 | 1.58, 1.23 | 1.21, 0.89 | 57 | 145 | 130 |
+| 10,000,000 ground points | 14.8, 18.1 | 17.3, 22.1 | 13.1, 15.1 | 572 | 1,450 | 1,297 |
+| 10,000,000 random points, to the centimetre | 27.5, 19.6 | 19.4, 18.6 | 28.0, 24.3 | 572 | 1,450 | 1,297 |
+
+Triangles that differ, on sets of 10,000 points and the 8,159 ground points of
+`Topography.las`. "Port, order kept" has no rule for four points on one circle,
+as lasR's code. lasR adds its noise with two seeds. "Order" shuffles the points,
+and "cut" leaves out those in the east and compares the triangles well inside.
+
+| Set | Triangles | Port and `spade` | Port and lasR without noise | Two seeds of lasR | Port: order, cut | Port, order kept: order, cut |
+|---|---|---|---|---|---|---|
+| Random | 19,977 | 0 | 0 | 0 | 0, 0 | 0, 0 |
+| Random, to the centimetre | 19,975 | 0 | 0 | 0 | 0, 0 | 0, 0 |
+| Grid of 100 by 100 | 19,602 | 9,802 | 9,802 | 10,204 | 0, 0 | 396, 6,396 |
+| Rows of points | 19,569 | 4 | 6 | 258 | 0, 0 | 0, 0 |
+| Several points at each place | 4,718 | 2,292 | 2,294 | 2,342 | 0, 0 | 536, 1,681 |
+| On one circle | 9,998 | 0 | 0 | 8,003 | 0, 1 | 0, 1 |
+| `Topography.las` | 16,297 | 0 | 0 | 0 | 0, 0 | 0, 0 |
+
+- The columns that compare two programs count the triangles of the first that the
+  second lacks; "order" and "cut" count those of either.
+- The one difference of the circle is a triangle that the points left out change.
+- `spade` was measured with the same program, but is no dependency of `spikes/`:
+  it brings `foldhash`, whose license, Zlib, is not in the list of `deny.toml`.
+  Its part was a `DelaunayTriangulation` of `bulk_load` over positions of `f64`,
+  whose `inner_faces` were counted.
+- None of the three has `unsafe` in Rust; `robust` and `spade` are MIT or
+  Apache-2.0, `delaunator` is MIT.
+
+### OQ-9: edge strips
+
+`spikes/src/bin/strips.rs`, for the four benchmark tiles. For each buffer: the
+points of the LAZ chunks whose box meets the strips that the eight neighbours of
+a file read, and the points in these strips, as shares of the points of the file.
+
+| Tile | Points | 2 m | 5 m | 10 m | 20 m | 30 m |
+|---|---|---|---|---|---|---|
+| 502378 | 45,243,335 | 17 / 0.8 % | 17 / 2.1 % | 22 / 4.1 % | 22 / 8.2 % | 29 / 12.5 % |
+| 502379 | 59,552,763 | 16 / 0.7 % | 16 / 1.8 % | 16 / 3.7 % | 16 / 7.5 % | 23 / 11.3 % |
+| 503378 | 46,207,076 | 18 / 0.8 % | 18 / 2.0 % | 18 / 4.1 % | 23 / 8.3 % | 29 / 12.8 % |
+| 503379 | 44,847,974 | 19 / 0.8 % | 19 / 1.9 % | 19 / 3.9 % | 19 / 7.8 % | 31 / 11.7 % |
+
+- This holds once the boxes are known (IO-49). A file that a neighbour reads
+  before its own chunk is decoded whole for its strip, so a run pays that once
+  for each such file; a cache would save it too. How often it happens depends on
+  the order and the number of chunks at a time, and was not measured.
+- At the 32 million points per second of P0-4 with 8 threads, 20 % of 45 million
+  points are 0.3 s.
+
+### lasR against itself
+
+`spikes/terrain/run.sh` in the reference image: two runs with 1 thread and two
+with 8. Results: [p3-0-lasr.log](../spikes/results/p3-0-lasr.log). The largest
+difference among the pairs 1 and 1, 1 and 8, 8 and 8 threads; "square" is 200 by
+200 m of the tile 502378, 1,601,917 points.
+
+| Pipeline | `Topography.las` | `MixedConifer.las` | Square |
+|---|---|---|---|
+| DTM, 1 m | 0 | 0 | 4 of 40,000, 0.0176 m |
+| DTM, 0.5 m | 2 of 326,151, 0.000366 m | 4 of 32,270, 0.00635 m | 5 of 159,995, 0.00427 m |
+| Normalised heights | 1, 1 step | 0 | 9, 2 steps |
+| CHM from a triangulation of first returns, 0.5 m | 6 of 326,914, 0.000244 m | 11 of 32,375, 3.45 m | 515 of 160,000, 26 m |
+| `max` of 0.5 m and `pit_fill` | 0 | 0 | 0 |
+| That CHM and `pit_fill` | 7 of 323,972, 0.000244 m | 51 of 31,375, 2.03 m | 3,419 of 157,257, 16.5 m |
+| `spikefree`, 0.5 m | 0 | 0 | 0 |
+| `classify_with_csf` | 118 | 7 | 6,802 |
+| `classify_with_ptd` | 25 | 0 | 0 |
+| `classify_with_sor` | 0 | 0 | 0 |
+
+- With 1 thread the classes were the same in every run. With 8, those of CSF
+  differ from those of 1 thread and, in the second series, from each other (106
+  and 2 points); those of PTD differ on `Topography.las`, also between runs.
+
+- `spikefree` on the square takes 11 to 19 s, on 1 and on 8 threads, and `ptd` 6
+  to 13 s: the two most to gain.
+
+What the order of the points changes in lasR on one thread
+(`spikes/terrain/order.py`, [p3-0-order.log](../spikes/results/p3-0-order.log)):
+three shuffles against the order of the file, the largest difference. "Distinct"
+keeps the first point of each height.
+
+| Cloud | Points | `spikefree`, 0.5 m: cells | PTD: ground | PTD: outliers |
+|---|---|---|---|---|
+| `Topography.las` | 73,403 | 0 of 326,940 | 0 of 24,460 | 0 of 1,023 |
+| `MixedConifer.las` | 37,657 | 15 of 32,375, 13.5 m | 110 of 7,652 | 45 of 60 |
+| Square | 1,601,917 | 458 of 160,000, 26.7 m | 15,839 of 422,154 | 22 of 9 |
+| `Topography.las`, distinct | 46,779 | 0 of 326,920 | 0 of 14,284 | 0 of 1,061 |
+| `MixedConifer.las`, distinct | 2,804 | 0 of 31,896 | 0 of 168 | 0 of 188 |
+| Square, distinct | 12,381 | 0 of 115,351 | 0 of 1,429 | 0 of 222 |
+
+- Differences count the points or cells of either; two of the 9 points of class
+  7 of the square have it in the file.
+- `max` leaves 61,942 of the 327,184 cells of 0.5 m of `Topography.las` with
+  data, `pit_fill` after it 89. At 2 m it is 17,182 and 15,717 of 20,736, and on
+  `MixedConifer.las` at 0.5 m 23,156 and 23,472 of 32,400.

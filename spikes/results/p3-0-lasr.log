@@ -1,0 +1,435 @@
+# spikes/terrain/run.sh in the reference image, 2026-12-24
+res 0.1 size 0.3: cells 810000 data in 7085 data out 7085 out==in True disc of 9 cells, equals lasR in 761158
+res 0.1 size 0.44: cells 810000 data in 7085 data out 7085 out==in True disc of 13 cells, equals lasR in 742468
+res 0.1 size 0.45: cells 810000 data in 7085 data out 101217 out==in False disc of 21 cells, equals lasR in 810000
+res 0.25 size 0.6: cells 129600 data in 6426 data out 6426 out==in True disc of 5 cells, equals lasR in 113880
+res 0.25 size 0.75: cells 129600 data in 6426 data out 23864 out==in False disc of 9 cells, equals lasR in 129600
+res 0.5 size 0.9: cells 32400 data in 4393 data out 4393 out==in True disc of 1 cells, equals lasR in 32400
+res 0.5 size 1.0: cells 32400 data in 4393 data out 6339 out==in False disc of 5 cells, equals lasR in 32400
+res 1 size 1.4: cells 8100 data in 1555 data out 1555 out==in True disc of 1 cells, equals lasR in 8100
+res 1 size 2: cells 8100 data in 1555 data out 1638 out==in False disc of 5 cells, equals lasR in 8100
+res 1 size 3: cells 8100 data in 1555 data out 1640 out==in False disc of 9 cells, equals lasR in 8100
+res 2 size 4: cells 2070 data in 400 data out 440 out==in False disc of 5 cells, equals lasR in 2070
+res 10 size 20: cells 90 data in 16 data out 24 out==in False disc of 5 cells, equals lasR in 90
+topo dtm a 1 0.13 s
+topo dtm05 a 1 0.22 s
+topo norm a 1 0.16 s
+topo tinchm a 1 0.31 s
+topo pit a 1 0.23 s
+topo pittin a 1 0.43 s
+topo sf a 1 1.64 s
+topo csf a 1 6.78 s
+topo ptd a 1 1.01 s
+topo sor a 1 0.38 s
+mixed dtm a 1 0.08 s
+mixed dtm05 a 1 0.08 s
+mixed norm a 1 0.09 s
+mixed tinchm a 1 0.15 s
+mixed pit a 1 0.11 s
+mixed pittin a 1 0.18 s
+mixed sf a 1 0.61 s
+mixed csf a 1 0.4 s
+mixed ptd a 1 0.31 s
+mixed sor a 1 0.19 s
+dense dtm a 1 2.19 s
+dense dtm05 a 1 2.23 s
+dense norm a 1 5.13 s
+dense tinchm a 1 2.98 s
+dense pit a 1 0.95 s
+dense pittin a 1 3.09 s
+dense sf a 1 19.34 s
+dense csf a 1 5.27 s
+dense ptd a 1 12.8 s
+dense sor a 1 6.88 s
+topo dtm b 1 0.17 s
+topo dtm05 b 1 0.21 s
+topo norm b 1 0.16 s
+topo tinchm b 1 0.32 s
+topo pit b 1 0.23 s
+topo pittin b 1 0.42 s
+topo sf b 1 1.23 s
+topo csf b 1 6.07 s
+topo ptd b 1 0.96 s
+topo sor b 1 0.36 s
+mixed dtm b 1 0.06 s
+mixed dtm05 b 1 0.08 s
+mixed norm b 1 0.09 s
+mixed tinchm b 1 0.12 s
+mixed pit b 1 0.08 s
+mixed pittin b 1 0.18 s
+mixed sf b 1 0.55 s
+mixed csf b 1 0.43 s
+mixed ptd b 1 0.3 s
+mixed sor b 1 0.15 s
+dense dtm b 1 2.08 s
+dense dtm05 b 1 2.11 s
+dense norm b 1 4 s
+dense tinchm b 1 2.62 s
+dense pit b 1 0.53 s
+dense pittin b 1 2.39 s
+dense sf b 1 13.38 s
+dense csf b 1 4.67 s
+dense ptd b 1 13.14 s
+dense sor b 1 7.33 s
+topo dtm a 8 0.18 s
+topo dtm05 a 8 0.18 s
+topo norm a 8 0.13 s
+topo tinchm a 8 0.21 s
+topo pit a 8 0.24 s
+topo pittin a 8 0.35 s
+topo sf a 8 1.45 s
+topo csf a 8 5.62 s
+topo ptd a 8 0.92 s
+topo sor a 8 0.17 s
+mixed dtm a 8 0.06 s
+mixed dtm05 a 8 0.06 s
+mixed norm a 8 0.15 s
+mixed tinchm a 8 0.16 s
+mixed pit a 8 0.09 s
+mixed pittin a 8 0.17 s
+mixed sf a 8 0.6 s
+mixed csf a 8 15.89 s
+mixed ptd a 8 0.26 s
+mixed sor a 8 0.13 s
+dense dtm a 8 1.37 s
+dense dtm05 a 8 1.36 s
+dense norm a 8 2.78 s
+dense tinchm a 8 2.01 s
+dense pit a 8 0.51 s
+dense pittin a 8 2.06 s
+dense sf a 8 17.57 s
+dense csf a 8 4.27 s
+dense ptd a 8 9.45 s
+dense sor a 8 3.29 s
+topo dtm b 8 0.16 s
+topo dtm05 b 8 0.14 s
+topo norm b 8 0.12 s
+topo tinchm b 8 0.23 s
+topo pit b 8 0.24 s
+topo pittin b 8 0.32 s
+topo sf b 8 1.46 s
+topo csf b 8 4.18 s
+topo ptd b 8 0.77 s
+topo sor b 8 0.18 s
+mixed dtm b 8 0.05 s
+mixed dtm05 b 8 0.05 s
+mixed norm b 8 0.06 s
+mixed tinchm b 8 0.09 s
+mixed pit b 8 0.07 s
+mixed pittin b 8 0.12 s
+mixed sf b 8 0.51 s
+mixed csf b 8 4.1 s
+mixed ptd b 8 0.21 s
+mixed sor b 8 0.08 s
+dense dtm b 8 1.39 s
+dense dtm05 b 8 1.43 s
+dense norm b 8 2.55 s
+dense tinchm b 8 1.97 s
+dense pit b 8 0.5 s
+dense pittin b 8 2.04 s
+dense sf b 8 17.63 s
+dense csf b 8 9.8 s
+dense ptd b 8 9.52 s
+dense sor b 8 3.3 s
+dense_csf a_1 b_1 points 1601917 class differs 0 (class 2: 622680, 622680; 7/18: 63, 63) Z differs 0 max 0 steps of 0.01
+dense_csf a_1 a_8 points 1601917 class differs 6801 (class 2: 622680, 627395; 7/18: 63, 63) Z differs 0 max 0 steps of 0.01
+dense_csf a_8 b_8 points 1601917 class differs 106 (class 2: 627395, 627337; 7/18: 63, 63) Z differs 0 max 0 steps of 0.01
+dense_dtm a_1 b_1 cells 40401 data 40000 no-data differs 0 differ 3 max 0.0176 >1e-5 3 >1e-3 3 >0.01 2 >0.1 0
+dense_dtm a_1 a_8 cells 40401 data 40000 no-data differs 0 differ 4 max 0.0176 >1e-5 4 >1e-3 4 >0.01 2 >0.1 0
+dense_dtm a_8 b_8 cells 40401 data 40000 no-data differs 0 differ 1 max 0.0176 >1e-5 1 >1e-3 1 >0.01 1 >0.1 0
+dense_dtm05 a_1 b_1 cells 160801 data 159995 no-data differs 0 differ 2 max 0.00195 >1e-5 2 >1e-3 2 >0.01 0 >0.1 0
+dense_dtm05 a_1 a_8 cells 160801 data 159995 no-data differs 0 differ 4 max 0.00415 >1e-5 4 >1e-3 4 >0.01 0 >0.1 0
+dense_dtm05 a_8 b_8 cells 160801 data 159995 no-data differs 0 differ 5 max 0.00415 >1e-5 5 >1e-3 4 >0.01 0 >0.1 0
+dense_norm a_1 b_1 points 1601917 class differs 0 (class 2: 523664, 523664; 7/18: 66, 66) Z differs 6 max 2 steps of 0.01
+dense_norm a_1 a_8 points 1601917 class differs 0 (class 2: 523664, 523664; 7/18: 66, 66) Z differs 6 max 1 steps of 0.01
+dense_norm a_8 b_8 points 1601917 class differs 0 (class 2: 523664, 523664; 7/18: 66, 66) Z differs 5 max 2 steps of 0.01
+dense_pit a_1 b_1 cells 160801 data 157828 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_pit a_1 a_8 cells 160801 data 157828 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_pit a_8 b_8 cells 160801 data 157828 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_pittin a_1 b_1 cells 160801 data 157257 no-data differs 3 differ 3236 max 16.5 >1e-5 3236 >1e-3 3109 >0.01 2919 >0.1 2256
+dense_pittin a_1 a_8 cells 160801 data 157257 no-data differs 5 differ 3200 max 16.5 >1e-5 3200 >1e-3 3116 >0.01 2882 >0.1 2286
+dense_pittin a_8 b_8 cells 160801 data 157260 no-data differs 5 differ 3008 max 10.7 >1e-5 3008 >1e-3 2894 >0.01 2712 >0.1 2146
+dense_ptd a_1 b_1 points 1601917 class differs 0 (class 2: 422171, 422171; 7/18: 72, 72) Z differs 0 max 0 steps of 0.01
+dense_ptd a_1 a_8 points 1601917 class differs 0 (class 2: 422171, 422171; 7/18: 72, 72) Z differs 0 max 0 steps of 0.01
+dense_ptd a_8 b_8 points 1601917 class differs 0 (class 2: 422171, 422171; 7/18: 72, 72) Z differs 0 max 0 steps of 0.01
+dense_sf a_1 b_1 cells 160801 data 160000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_sf a_1 a_8 cells 160801 data 160000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_sf a_8 b_8 cells 160801 data 160000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_sor a_1 b_1 points 1601917 class differs 0 (class 2: 523661, 523661; 7/18: 3391, 3391) Z differs 0 max 0 steps of 0.01
+dense_sor a_1 a_8 points 1601917 class differs 0 (class 2: 523661, 523661; 7/18: 3391, 3391) Z differs 0 max 0 steps of 0.01
+dense_sor a_8 b_8 points 1601917 class differs 0 (class 2: 523661, 523661; 7/18: 3391, 3391) Z differs 0 max 0 steps of 0.01
+dense_tinchm a_1 b_1 cells 160801 data 160000 no-data differs 0 differ 496 max 17.2 >1e-5 496 >1e-3 492 >0.01 435 >0.1 364
+dense_tinchm a_1 a_8 cells 160801 data 160000 no-data differs 0 differ 498 max 14.2 >1e-5 498 >1e-3 491 >0.01 437 >0.1 370
+dense_tinchm a_8 b_8 cells 160801 data 160000 no-data differs 0 differ 515 max 26 >1e-5 515 >1e-3 509 >0.01 451 >0.1 376
+mixed_csf a_1 b_1 points 37657 class differs 0 (class 2: 8833, 8833; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_csf a_1 a_8 points 37657 class differs 4 (class 2: 8833, 8829; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_csf a_8 b_8 points 37657 class differs 2 (class 2: 8829, 8827; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_dtm a_1 b_1 cells 8100 data 8085 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm a_1 a_8 cells 8100 data 8085 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm a_8 b_8 cells 8100 data 8085 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm05 a_1 b_1 cells 32400 data 32270 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm05 a_1 a_8 cells 32400 data 32270 no-data differs 0 differ 4 max 0.00635 >1e-5 2 >1e-3 1 >0.01 0 >0.1 0
+mixed_dtm05 a_8 b_8 cells 32400 data 32270 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_norm a_1 b_1 points 37657 class differs 0 (class 2: 5820, 5820; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_norm a_1 a_8 points 37657 class differs 0 (class 2: 5820, 5820; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_norm a_8 b_8 points 37657 class differs 0 (class 2: 5820, 5820; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_pit a_1 b_1 cells 32400 data 23472 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_pit a_1 a_8 cells 32400 data 23472 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_pit a_8 b_8 cells 32400 data 23472 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_pittin a_1 b_1 cells 32400 data 31375 no-data differs 0 differ 12 max 0.127 >1e-5 12 >1e-3 12 >0.01 8 >0.1 2
+mixed_pittin a_1 a_8 cells 32400 data 31375 no-data differs 0 differ 9 max 0.0761 >1e-5 9 >1e-3 9 >0.01 6 >0.1 0
+mixed_pittin a_8 b_8 cells 32400 data 31375 no-data differs 0 differ 43 max 0.742 >1e-5 43 >1e-3 42 >0.01 34 >0.1 17
+mixed_ptd a_1 b_1 points 37657 class differs 0 (class 2: 7652, 7652; 7/18: 60, 60) Z differs 0 max 0 steps of 0.01
+mixed_ptd a_1 a_8 points 37657 class differs 0 (class 2: 7652, 7652; 7/18: 60, 60) Z differs 0 max 0 steps of 0.01
+mixed_ptd a_8 b_8 points 37657 class differs 0 (class 2: 7652, 7652; 7/18: 60, 60) Z differs 0 max 0 steps of 0.01
+mixed_sf a_1 b_1 cells 32400 data 32375 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_sf a_1 a_8 cells 32400 data 32375 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_sf a_8 b_8 cells 32400 data 32375 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_sor a_1 b_1 points 37657 class differs 0 (class 2: 5817, 5817; 7/18: 62, 62) Z differs 0 max 0 steps of 0.01
+mixed_sor a_1 a_8 points 37657 class differs 0 (class 2: 5817, 5817; 7/18: 62, 62) Z differs 0 max 0 steps of 0.01
+mixed_sor a_8 b_8 points 37657 class differs 0 (class 2: 5817, 5817; 7/18: 62, 62) Z differs 0 max 0 steps of 0.01
+mixed_tinchm a_1 b_1 cells 32400 data 32375 no-data differs 0 differ 8 max 3.2 >1e-5 8 >1e-3 8 >0.01 5 >0.1 3
+mixed_tinchm a_1 a_8 cells 32400 data 32375 no-data differs 0 differ 7 max 0.283 >1e-5 7 >1e-3 7 >0.01 6 >0.1 1
+mixed_tinchm a_8 b_8 cells 32400 data 32375 no-data differs 0 differ 11 max 3.45 >1e-5 11 >1e-3 11 >0.01 10 >0.1 6
+topo_csf a_1 b_1 points 73403 class differs 0 (class 2: 17469, 17469; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_csf a_1 a_8 points 73403 class differs 118 (class 2: 17469, 17445; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_csf a_8 b_8 points 73403 class differs 0 (class 2: 17445, 17445; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_dtm a_1 b_1 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm a_1 a_8 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm a_8 b_8 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm05 a_1 b_1 cells 327184 data 326151 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm05 a_1 a_8 cells 327184 data 326151 no-data differs 0 differ 2 max 0.000366 >1e-5 2 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm05 a_8 b_8 cells 327184 data 326151 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_norm a_1 b_1 points 73403 class differs 0 (class 2: 8159, 8159; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_norm a_1 a_8 points 73403 class differs 0 (class 2: 8159, 8159; 7/18: 0, 0) Z differs 1 max 1 steps of 0.00025
+topo_norm a_8 b_8 points 73403 class differs 0 (class 2: 8159, 8159; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_pit a_1 b_1 cells 327184 data 89 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pit a_1 a_8 cells 327184 data 89 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pit a_8 b_8 cells 327184 data 89 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pittin a_1 b_1 cells 327184 data 323972 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pittin a_1 a_8 cells 327184 data 323972 no-data differs 0 differ 7 max 0.000244 >1e-5 7 >1e-3 0 >0.01 0 >0.1 0
+topo_pittin a_8 b_8 cells 327184 data 323972 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_ptd a_1 b_1 points 73403 class differs 0 (class 2: 24460, 24460; 7/18: 1023, 1023) Z differs 0 max 0 steps of 0.00025
+topo_ptd a_1 a_8 points 73403 class differs 25 (class 2: 24460, 24467; 7/18: 1023, 1016) Z differs 0 max 0 steps of 0.00025
+topo_ptd a_8 b_8 points 73403 class differs 14 (class 2: 24467, 24471; 7/18: 1016, 1012) Z differs 0 max 0 steps of 0.00025
+topo_sf a_1 b_1 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_sf a_1 a_8 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_sf a_8 b_8 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_sor a_1 b_1 points 73403 class differs 0 (class 2: 8158, 8158; 7/18: 59, 59) Z differs 0 max 0 steps of 0.00025
+topo_sor a_1 a_8 points 73403 class differs 0 (class 2: 8158, 8158; 7/18: 59, 59) Z differs 0 max 0 steps of 0.00025
+topo_sor a_8 b_8 points 73403 class differs 0 (class 2: 8158, 8158; 7/18: 59, 59) Z differs 0 max 0 steps of 0.00025
+topo_tinchm a_1 b_1 cells 327184 data 326914 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_tinchm a_1 a_8 cells 327184 data 326914 no-data differs 0 differ 6 max 0.000244 >1e-5 6 >1e-3 0 >0.01 0 >0.1 0
+topo_tinchm a_8 b_8 cells 327184 data 326914 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dtm whole / chunks of 100, buffer 20 cells 81796 data 81653 no-data differs 162 differ 364 max 2.74 >1e-5 364 >1e-3 319 >0.01 214 >0.1 11
+dtm whole / chunks of 100, buffer 40 cells 81796 data 81653 no-data differs 90 differ 34 max 2.74 >1e-5 34 >1e-3 29 >0.01 9 >0.1 8
+dtm whole / chunks of 100, buffer 80 cells 81796 data 81653 no-data differs 11 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dtm whole / chunks of 100, buffer 160 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+normalize, buffer 20 points 73403 73403 xyz in one only 69
+normalize, buffer 80 points 73403 73403 xyz in one only 11
+al points 73403 value of their own cell 73403 column shifts [] row shifts [] no value 0
+half points 73403 value of their own cell 17532 column shifts [-1.  0.] row shifts [-1.  0.] no value 0
+rect points 73403 value of their own cell 73403 column shifts [] row shifts [] no value 0
+ptd filter first: not first 19865 of which class 2 before 2669 and after 0 classes changed among them 2669
+identity matrix: points moved 54609 of 73403
+filter_grid on ground: points left 2578 of 73403 classes [2]
+sor chunks of 100 m: points that differ from the whole 21
+csf chunks of 100 m: points that differ from the whole 3269
+ptd chunks of 100 m: points that differ from the whole 1221
+sor class 18: 0 of which not of class 2 before: 0
+ipf class 18: 73295 of which not of class 2 before: 65231
+ivf class 18: 39 of which not of class 2 before: 0
+sor m 0 [''] class 18: 31954 not of class 2: 27646
+sor m 0 ['Classification == 2'] class 18: 0 not of class 2: 0
+sor m 1 [''] class 18: 10005 not of class 2: 8499
+sor m 1 ['Classification == 2'] class 18: 0 not of class 2: 0
+sor m 3 [''] class 18: 887 not of class 2: 804
+sor m 3 ['Classification == 2'] class 18: 0 not of class 2: 0
+dense.las first returns 815998 places with several points 2609 with another Z 2529 largest difference in steps 4130
+dense.las ground 523664 places with several points 1 with another Z 0 largest difference in steps 0
+MixedConifer.las first returns 37657 places with several points 7 with another Z 6 largest difference in steps 458
+MixedConifer.las ground 5820 places with several points 0 with another Z 0 largest difference in steps 0
+Topography.las first returns 53538 places with several points 0 with another Z 0 largest difference in steps 0
+Topography.las ground 8159 places with several points 0 with another Z 0 largest difference in steps 0
+
+# A first series of two.R and compare.py, an hour before
+topo dtm b 1 0.37 s
+topo dtm05 b 1 0.16 s
+topo norm b 1 0.11 s
+topo tinchm b 1 0.2 s
+topo pit b 1 0.18 s
+topo pittin b 1 0.37 s
+topo sf b 1 1.16 s
+topo csf b 1 5.71 s
+topo ptd b 1 0.68 s
+topo sor b 1 0.23 s
+mixed dtm b 1 0.05 s
+mixed dtm05 b 1 0.11 s
+mixed norm b 1 0.08 s
+mixed tinchm b 1 0.12 s
+mixed pit b 1 0.05 s
+mixed pittin b 1 0.14 s
+mixed sf b 1 0.49 s
+mixed csf b 1 0.3 s
+mixed ptd b 1 0.27 s
+mixed sor b 1 0.14 s
+dense dtm b 1 2.98 s
+dense dtm05 b 1 2.18 s
+dense norm b 1 4.81 s
+dense tinchm b 1 2.93 s
+dense pit b 1 0.92 s
+dense pittin b 1 3.16 s
+dense sf b 1 18.61 s
+dense csf b 1 5.12 s
+dense ptd b 1 10.13 s
+dense sor b 1 6.38 s
+topo dtm a 8 0.14 s
+topo dtm05 a 8 0.24 s
+topo norm a 8 0.11 s
+topo tinchm a 8 0.18 s
+topo pit a 8 0.16 s
+topo pittin a 8 0.23 s
+topo sf a 8 1.44 s
+topo csf a 8 2.17 s
+topo ptd a 8 0.61 s
+topo sor a 8 0.14 s
+mixed dtm a 8 0.07 s
+mixed dtm05 a 8 0.05 s
+mixed norm a 8 0.07 s
+mixed tinchm a 8 0.1 s
+mixed pit a 8 0.08 s
+mixed pittin a 8 0.14 s
+mixed sf a 8 0.42 s
+mixed csf a 8 0.14 s
+mixed ptd a 8 0.13 s
+mixed sor a 8 0.07 s
+dense dtm a 8 1.13 s
+dense dtm05 a 8 1.28 s
+dense norm a 8 2.51 s
+dense tinchm a 8 1.87 s
+dense pit a 8 0.36 s
+dense pittin a 8 1.4 s
+dense sf a 8 11.2 s
+dense csf a 8 1.6 s
+dense ptd a 8 6.37 s
+dense sor a 8 1.96 s
+topo dtm b 8 0.1 s
+topo dtm05 b 8 0.09 s
+topo norm b 8 0.07 s
+topo tinchm b 8 0.15 s
+topo pit b 8 0.17 s
+topo pittin b 8 0.23 s
+topo sf b 8 0.95 s
+topo csf b 8 1.9 s
+topo ptd b 8 0.57 s
+topo sor b 8 0.09 s
+mixed dtm b 8 0.03 s
+mixed dtm05 b 8 0.03 s
+mixed norm b 8 0.04 s
+mixed tinchm b 8 0.07 s
+mixed pit b 8 0.04 s
+mixed pittin b 8 0.09 s
+mixed sf b 8 0.33 s
+mixed csf b 8 0.22 s
+mixed ptd b 8 0.15 s
+mixed sor b 8 0.08 s
+dense dtm b 8 0.97 s
+dense dtm05 b 8 0.95 s
+dense norm b 8 1.86 s
+dense tinchm b 8 1.41 s
+dense pit b 8 0.35 s
+dense pittin b 8 1.38 s
+dense sf b 8 11.77 s
+dense csf b 8 1.66 s
+dense ptd b 8 5.92 s
+dense sor b 8 1.9 s
+dense_csf a_1 b_1 points 1601917 class differs 0 (class 2: 622680, 622680; 7/18: 63, 63) Z differs 0 max 0 steps of 0.01
+dense_csf a_1 a_8 points 1601917 class differs 6802 (class 2: 622680, 627394; 7/18: 63, 63) Z differs 0 max 0 steps of 0.01
+dense_csf a_8 b_8 points 1601917 class differs 0 (class 2: 627394, 627394; 7/18: 63, 63) Z differs 0 max 0 steps of 0.01
+dense_dtm a_1 b_1 cells 40401 data 40000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_dtm a_1 a_8 cells 40401 data 40000 no-data differs 0 differ 3 max 0.0176 >1e-5 3 >1e-3 3 >0.01 2 >0.1 0
+dense_dtm a_8 b_8 cells 40401 data 40000 no-data differs 0 differ 2 max 0.0176 >1e-5 2 >1e-3 2 >0.01 2 >0.1 0
+dense_dtm05 a_1 b_1 cells 160801 data 159995 no-data differs 0 differ 4 max 0.00427 >1e-5 4 >1e-3 3 >0.01 0 >0.1 0
+dense_dtm05 a_1 a_8 cells 160801 data 159995 no-data differs 0 differ 4 max 0.00427 >1e-5 4 >1e-3 3 >0.01 0 >0.1 0
+dense_dtm05 a_8 b_8 cells 160801 data 159995 no-data differs 0 differ 4 max 0.00427 >1e-5 4 >1e-3 2 >0.01 0 >0.1 0
+dense_norm a_1 b_1 points 1601917 class differs 0 (class 2: 523664, 523664; 7/18: 66, 66) Z differs 9 max 2 steps of 0.01
+dense_norm a_1 a_8 points 1601917 class differs 0 (class 2: 523664, 523664; 7/18: 66, 66) Z differs 4 max 2 steps of 0.01
+dense_norm a_8 b_8 points 1601917 class differs 0 (class 2: 523664, 523664; 7/18: 66, 66) Z differs 7 max 1 steps of 0.01
+dense_pit a_1 b_1 cells 160801 data 157828 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_pit a_1 a_8 cells 160801 data 157828 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_pit a_8 b_8 cells 160801 data 157828 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_pittin a_1 b_1 cells 160801 data 157261 no-data differs 7 differ 3370 max 15.2 >1e-5 3370 >1e-3 3262 >0.01 3047 >0.1 2249
+dense_pittin a_1 a_8 cells 160801 data 157261 no-data differs 6 differ 3082 max 11.2 >1e-5 3082 >1e-3 2952 >0.01 2688 >0.1 2064
+dense_pittin a_8 b_8 cells 160801 data 157263 no-data differs 7 differ 3419 max 16.5 >1e-5 3419 >1e-3 3342 >0.01 3120 >0.1 2418
+dense_ptd a_1 b_1 points 1601917 class differs 0 (class 2: 422171, 422171; 7/18: 72, 72) Z differs 0 max 0 steps of 0.01
+dense_ptd a_1 a_8 points 1601917 class differs 0 (class 2: 422171, 422171; 7/18: 72, 72) Z differs 0 max 0 steps of 0.01
+dense_ptd a_8 b_8 points 1601917 class differs 0 (class 2: 422171, 422171; 7/18: 72, 72) Z differs 0 max 0 steps of 0.01
+dense_sf a_1 b_1 cells 160801 data 160000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_sf a_1 a_8 cells 160801 data 160000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_sf a_8 b_8 cells 160801 data 160000 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+dense_sor a_1 b_1 points 1601917 class differs 0 (class 2: 523661, 523661; 7/18: 3391, 3391) Z differs 0 max 0 steps of 0.01
+dense_sor a_1 a_8 points 1601917 class differs 0 (class 2: 523661, 523661; 7/18: 3391, 3391) Z differs 0 max 0 steps of 0.01
+dense_sor a_8 b_8 points 1601917 class differs 0 (class 2: 523661, 523661; 7/18: 3391, 3391) Z differs 0 max 0 steps of 0.01
+dense_tinchm a_1 b_1 cells 160801 data 160000 no-data differs 0 differ 510 max 17.2 >1e-5 510 >1e-3 506 >0.01 452 >0.1 384
+dense_tinchm a_1 a_8 cells 160801 data 160000 no-data differs 0 differ 500 max 26 >1e-5 500 >1e-3 493 >0.01 449 >0.1 388
+dense_tinchm a_8 b_8 cells 160801 data 160000 no-data differs 0 differ 496 max 26 >1e-5 496 >1e-3 490 >0.01 441 >0.1 359
+mixed_csf a_1 b_1 points 37657 class differs 0 (class 2: 8833, 8833; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_csf a_1 a_8 points 37657 class differs 7 (class 2: 8833, 8826; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_csf a_8 b_8 points 37657 class differs 0 (class 2: 8826, 8826; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_dtm a_1 b_1 cells 8100 data 8085 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm a_1 a_8 cells 8100 data 8085 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm a_8 b_8 cells 8100 data 8085 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_dtm05 a_1 b_1 cells 32400 data 32270 no-data differs 0 differ 1 max 0.00635 >1e-5 1 >1e-3 1 >0.01 0 >0.1 0
+mixed_dtm05 a_1 a_8 cells 32400 data 32270 no-data differs 0 differ 4 max 0.00635 >1e-5 2 >1e-3 1 >0.01 0 >0.1 0
+mixed_dtm05 a_8 b_8 cells 32400 data 32270 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_norm a_1 b_1 points 37657 class differs 0 (class 2: 5820, 5820; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_norm a_1 a_8 points 37657 class differs 0 (class 2: 5820, 5820; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_norm a_8 b_8 points 37657 class differs 0 (class 2: 5820, 5820; 7/18: 0, 0) Z differs 0 max 0 steps of 0.01
+mixed_pit a_1 b_1 cells 32400 data 23472 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_pit a_1 a_8 cells 32400 data 23472 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_pit a_8 b_8 cells 32400 data 23472 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_pittin a_1 b_1 cells 32400 data 31375 no-data differs 0 differ 26 max 2.03 >1e-5 26 >1e-3 26 >0.01 22 >0.1 11
+mixed_pittin a_1 a_8 cells 32400 data 31375 no-data differs 0 differ 25 max 2.03 >1e-5 25 >1e-3 25 >0.01 22 >0.1 11
+mixed_pittin a_8 b_8 cells 32400 data 31375 no-data differs 0 differ 51 max 2.03 >1e-5 51 >1e-3 50 >0.01 44 >0.1 24
+mixed_ptd a_1 b_1 points 37657 class differs 0 (class 2: 7652, 7652; 7/18: 60, 60) Z differs 0 max 0 steps of 0.01
+mixed_ptd a_1 a_8 points 37657 class differs 0 (class 2: 7652, 7652; 7/18: 60, 60) Z differs 0 max 0 steps of 0.01
+mixed_ptd a_8 b_8 points 37657 class differs 0 (class 2: 7652, 7652; 7/18: 60, 60) Z differs 0 max 0 steps of 0.01
+mixed_sf a_1 b_1 cells 32400 data 32375 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_sf a_1 a_8 cells 32400 data 32375 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_sf a_8 b_8 cells 32400 data 32375 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+mixed_sor a_1 b_1 points 37657 class differs 0 (class 2: 5817, 5817; 7/18: 62, 62) Z differs 0 max 0 steps of 0.01
+mixed_sor a_1 a_8 points 37657 class differs 0 (class 2: 5817, 5817; 7/18: 62, 62) Z differs 0 max 0 steps of 0.01
+mixed_sor a_8 b_8 points 37657 class differs 0 (class 2: 5817, 5817; 7/18: 62, 62) Z differs 0 max 0 steps of 0.01
+mixed_tinchm a_1 b_1 cells 32400 data 32375 no-data differs 0 differ 10 max 0.499 >1e-5 10 >1e-3 10 >0.01 9 >0.1 1
+mixed_tinchm a_1 a_8 cells 32400 data 32375 no-data differs 0 differ 9 max 3.45 >1e-5 9 >1e-3 9 >0.01 9 >0.1 6
+mixed_tinchm a_8 b_8 cells 32400 data 32375 no-data differs 0 differ 9 max 3.2 >1e-5 9 >1e-3 9 >0.01 5 >0.1 1
+topo_csf a_1 b_1 points 73403 class differs 0 (class 2: 17469, 17469; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_csf a_1 a_8 points 73403 class differs 118 (class 2: 17469, 17445; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_csf a_8 b_8 points 73403 class differs 0 (class 2: 17445, 17445; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_dtm a_1 b_1 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm a_1 a_8 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm a_8 b_8 cells 81796 data 81653 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm05 a_1 b_1 cells 327184 data 326151 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm05 a_1 a_8 cells 327184 data 326151 no-data differs 0 differ 2 max 0.000366 >1e-5 2 >1e-3 0 >0.01 0 >0.1 0
+topo_dtm05 a_8 b_8 cells 327184 data 326151 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_norm a_1 b_1 points 73403 class differs 0 (class 2: 8159, 8159; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_norm a_1 a_8 points 73403 class differs 0 (class 2: 8159, 8159; 7/18: 0, 0) Z differs 1 max 1 steps of 0.00025
+topo_norm a_8 b_8 points 73403 class differs 0 (class 2: 8159, 8159; 7/18: 0, 0) Z differs 0 max 0 steps of 0.00025
+topo_pit a_1 b_1 cells 327184 data 89 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pit a_1 a_8 cells 327184 data 89 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pit a_8 b_8 cells 327184 data 89 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pittin a_1 b_1 cells 327184 data 323972 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_pittin a_1 a_8 cells 327184 data 323972 no-data differs 0 differ 7 max 0.000244 >1e-5 7 >1e-3 0 >0.01 0 >0.1 0
+topo_pittin a_8 b_8 cells 327184 data 323972 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_ptd a_1 b_1 points 73403 class differs 0 (class 2: 24460, 24460; 7/18: 1023, 1023) Z differs 0 max 0 steps of 0.00025
+topo_ptd a_1 a_8 points 73403 class differs 21 (class 2: 24460, 24465; 7/18: 1023, 1018) Z differs 0 max 0 steps of 0.00025
+topo_ptd a_8 b_8 points 73403 class differs 15 (class 2: 24465, 24466; 7/18: 1018, 1017) Z differs 0 max 0 steps of 0.00025
+topo_sf a_1 b_1 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_sf a_1 a_8 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_sf a_8 b_8 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_sor a_1 b_1 points 73403 class differs 0 (class 2: 8158, 8158; 7/18: 59, 59) Z differs 0 max 0 steps of 0.00025
+topo_sor a_1 a_8 points 73403 class differs 0 (class 2: 8158, 8158; 7/18: 59, 59) Z differs 0 max 0 steps of 0.00025
+topo_sor a_8 b_8 points 73403 class differs 0 (class 2: 8158, 8158; 7/18: 59, 59) Z differs 0 max 0 steps of 0.00025
+topo_tinchm a_1 b_1 cells 327184 data 326914 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+topo_tinchm a_1 a_8 cells 327184 data 326914 no-data differs 0 differ 6 max 0.000244 >1e-5 6 >1e-3 0 >0.01 0 >0.1 0
+topo_tinchm a_8 b_8 cells 327184 data 326914 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0

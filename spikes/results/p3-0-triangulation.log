@@ -1,0 +1,159 @@
+# P3-0: triangulate METHOD FILE, and lasr FILE, on one pinned thread; round, file, method. The loads of the machine were 40 to 170 on 36 logical CPUs.
+# g1 and g10: the first 1,000,000 and 10,000,000 ground points of USGS_LPC_CA_NorthCoastRanges_B23_502378.laz; cm10: gen cm 10000000.
+1 g1 port: points 1000000 triangles 1999774 seconds 2.631 peak_mb 57 lost 0 duplicates 2 ties 796
+1 g1 port-asis: points 1000000 triangles 1999774 seconds 2.361 peak_mb 57 lost 0 duplicates 2 ties 796
+1 g1 spade: points 1000000 triangles 1999774 seconds 3.925 peak_mb 145 vertices 999998
+1 g1 lasr: triangles 1999774 seconds 2.387 peak_mb 130
+1 cm10 port: points 10000000 triangles 19998871 seconds 95.582 peak_mb 573 lost 0 duplicates 495 ties 140
+1 cm10 port-asis: points 10000000 triangles 19998871 seconds 92.443 peak_mb 572 lost 0 duplicates 495 ties 140
+1 cm10 spade: points 10000000 triangles 19998871 seconds 41.142 peak_mb 1450 vertices 9999505
+1 cm10 lasr: triangles 19998871 seconds 48.973 peak_mb 1297
+1 g10 port: points 10000000 triangles 19999485 seconds 21.509 peak_mb 573 lost 0 duplicates 9 ties 6460
+1 g10 port-asis: points 10000000 triangles 19999485 seconds 22.892 peak_mb 572 lost 0 duplicates 9 ties 6449
+1 g10 spade: points 10000000 triangles 19999485 seconds 33.124 peak_mb 1450 vertices 9999991
+1 g10 lasr: triangles 19999485 seconds 22.094 peak_mb 1297
+2 g1 port: points 1000000 triangles 1999774 seconds 1.027 peak_mb 57 lost 0 duplicates 2 ties 796
+2 g1 port-asis: points 1000000 triangles 1999774 seconds 1.127 peak_mb 57 lost 0 duplicates 2 ties 796
+2 g1 spade: points 1000000 triangles 1999774 seconds 1.583 peak_mb 145 vertices 999998
+2 g1 lasr: triangles 1999774 seconds 1.209 peak_mb 130
+2 cm10 port: points 10000000 triangles 19998871 seconds 27.476 peak_mb 572 lost 0 duplicates 495 ties 140
+2 cm10 port-asis: points 10000000 triangles 19998871 seconds 28.092 peak_mb 572 lost 0 duplicates 495 ties 140
+2 cm10 spade: points 10000000 triangles 19998871 seconds 19.404 peak_mb 1450 vertices 9999505
+2 cm10 lasr: triangles 19998871 seconds 28.005 peak_mb 1297
+2 g10 port: points 10000000 triangles 19999485 seconds 14.752 peak_mb 573 lost 0 duplicates 9 ties 6460
+2 g10 port-asis: points 10000000 triangles 19999485 seconds 14.132 peak_mb 572 lost 0 duplicates 9 ties 6449
+2 g10 spade: points 10000000 triangles 19999485 seconds 17.265 peak_mb 1450 vertices 9999991
+2 g10 lasr: triangles 19999485 seconds 13.131 peak_mb 1297
+3 g1 port: points 1000000 triangles 1999774 seconds 0.811 peak_mb 57 lost 0 duplicates 2 ties 796
+3 g1 port-asis: points 1000000 triangles 1999774 seconds 0.814 peak_mb 57 lost 0 duplicates 2 ties 796
+3 g1 spade: points 1000000 triangles 1999774 seconds 1.234 peak_mb 145 vertices 999998
+3 g1 lasr: triangles 1999774 seconds 0.888 peak_mb 130
+3 cm10 port: points 10000000 triangles 19998871 seconds 19.613 peak_mb 573 lost 0 duplicates 495 ties 140
+3 cm10 port-asis: points 10000000 triangles 19998871 seconds 23.203 peak_mb 573 lost 0 duplicates 495 ties 140
+3 cm10 spade: points 10000000 triangles 19998871 seconds 18.582 peak_mb 1450 vertices 9999505
+3 cm10 lasr: triangles 19998871 seconds 24.266 peak_mb 1297
+3 g10 port: points 10000000 triangles 19999485 seconds 18.066 peak_mb 572 lost 0 duplicates 9 ties 6460
+3 g10 port-asis: points 10000000 triangles 19999485 seconds 16.505 peak_mb 573 lost 0 duplicates 9 ties 6449
+3 g10 spade: points 10000000 triangles 19999485 seconds 22.148 peak_mb 1450 vertices 9999991
+3 g10 lasr: triangles 19999485 seconds 15.080 peak_mb 1297
+
+# cmp of small sets, and the order and cuts (shuffled)
+== uniform
+port: points 10000 triangles 19977 seconds 0.009 peak_mb 1 lost 0 duplicates 0 ties 0
+port-asis: points 10000 triangles 19977 seconds 0.018 peak_mb 1 lost 0 duplicates 0 ties 0
+spade: points 10000 triangles 19977 seconds 0.026 peak_mb 1 vertices 10000
+lasr: triangles 19977 seconds 0.013 peak_mb 1
+lasr-naive: triangles 19977 seconds 0.007 peak_mb 1
+lasr noise: triangles 19977 seconds 0.018 peak_mb 1
+  port / port-asis: 19977 and 19977 triangles, 0 in the first alone, 0 in the second alone
+  port / spade: 19977 and 19977 triangles, 0 in the first alone, 0 in the second alone
+  port / lasr: 19977 and 19977 triangles, 0 in the first alone, 0 in the second alone
+  port-asis / lasr: 19977 and 19977 triangles, 0 in the first alone, 0 in the second alone
+  port / n1: 19977 and 19977 triangles, 0 in the first alone, 0 in the second alone
+  n1 / n2: 19977 and 19977 triangles, 0 in the first alone, 0 in the second alone
+== cm
+port: points 10000 triangles 19975 seconds 0.012 peak_mb 1 lost 0 duplicates 1 ties 1
+port-asis: points 10000 triangles 19975 seconds 0.008 peak_mb 0 lost 0 duplicates 1 ties 1
+spade: points 10000 triangles 19975 seconds 0.022 peak_mb 1 vertices 9999
+lasr: triangles 19975 seconds 0.013 peak_mb 1
+lasr-naive: triangles 19975 seconds 0.008 peak_mb 1
+lasr noise: triangles 19975 seconds 0.015 peak_mb 1
+  port / port-asis: 19975 and 19975 triangles, 0 in the first alone, 0 in the second alone
+  port / spade: 19975 and 19975 triangles, 0 in the first alone, 0 in the second alone
+  port / lasr: 19975 and 19975 triangles, 0 in the first alone, 0 in the second alone
+  port-asis / lasr: 19975 and 19975 triangles, 0 in the first alone, 0 in the second alone
+  port / n1: 19975 and 19975 triangles, 0 in the first alone, 0 in the second alone
+  n1 / n2: 19975 and 19975 triangles, 0 in the first alone, 0 in the second alone
+== grid
+port: points 10000 triangles 19602 seconds 0.017 peak_mb 1 lost 0 duplicates 0 ties 9801
+port-asis: points 10000 triangles 19602 seconds 0.009 peak_mb 0 lost 0 duplicates 0 ties 9801
+spade: points 10000 triangles 19602 seconds 0.051 peak_mb 1 vertices 10000
+lasr: triangles 19602 seconds 0.058 peak_mb 1
+lasr-naive: triangles 19602 seconds 0.032 peak_mb 1
+lasr noise: triangles 19975 seconds 0.053 peak_mb 1
+  port / port-asis: 19602 and 19602 triangles, 9808 in the first alone, 9808 in the second alone
+  port / spade: 19602 and 19602 triangles, 9802 in the first alone, 9802 in the second alone
+  port / lasr: 19602 and 19602 triangles, 9802 in the first alone, 9802 in the second alone
+  port-asis / lasr: 19602 and 19602 triangles, 178 in the first alone, 178 in the second alone
+  port / n1: 19602 and 19975 triangles, 9778 in the first alone, 10151 in the second alone
+  n1 / n2: 19975 and 19976 triangles, 10204 in the first alone, 10205 in the second alone
+== strip
+port: points 10000 triangles 19569 seconds 0.027 peak_mb 1 lost 0 duplicates 11 ties 6
+port-asis: points 10000 triangles 19569 seconds 0.023 peak_mb 0 lost 0 duplicates 11 ties 6
+spade: points 10000 triangles 19569 seconds 0.039 peak_mb 1 vertices 9989
+lasr: triangles 19569 seconds 0.005 peak_mb 1
+lasr-naive: triangles 19569 seconds 0.008 peak_mb 1
+lasr noise: triangles 19889 seconds 0.010 peak_mb 1
+  port / port-asis: 19569 and 19569 triangles, 6 in the first alone, 6 in the second alone
+  port / spade: 19569 and 19569 triangles, 4 in the first alone, 4 in the second alone
+  port / lasr: 19569 and 19569 triangles, 6 in the first alone, 6 in the second alone
+  port-asis / lasr: 19569 and 19569 triangles, 0 in the first alone, 0 in the second alone
+  port / n1: 19569 and 19889 triangles, 4 in the first alone, 324 in the second alone
+  n1 / n2: 19889 and 19872 triangles, 258 in the first alone, 241 in the second alone
+== dup
+port: points 10000 triangles 4718 seconds 0.009 peak_mb 0 lost 0 duplicates 7544 ties 2298
+port-asis: points 10000 triangles 4718 seconds 0.004 peak_mb 0 lost 0 duplicates 7544 ties 2298
+spade: points 10000 triangles 4718 seconds 0.008 peak_mb 1 vertices 2456
+lasr: triangles 4718 seconds 0.008 peak_mb 1
+lasr-naive: triangles 4718 seconds 0.004 peak_mb 1
+lasr noise: triangles 4909 seconds 0.003 peak_mb 1
+  port / port-asis: 4718 and 4718 triangles, 2280 in the first alone, 2280 in the second alone
+  port / spade: 4718 and 4718 triangles, 2292 in the first alone, 2292 in the second alone
+  port / lasr: 4718 and 4718 triangles, 2294 in the first alone, 2294 in the second alone
+  port-asis / lasr: 4718 and 4718 triangles, 90 in the first alone, 90 in the second alone
+  port / n1: 4718 and 4909 triangles, 2288 in the first alone, 2479 in the second alone
+  n1 / n2: 4909 and 4918 triangles, 2342 in the first alone, 2351 in the second alone
+== circle
+port: points 10000 triangles 9998 seconds 0.154 peak_mb 0 lost 0 duplicates 0 ties 0
+port-asis: points 10000 triangles 9998 seconds 0.178 peak_mb 0 lost 0 duplicates 0 ties 0
+spade: points 10000 triangles 9998 seconds 0.079 peak_mb 2 vertices 10000
+lasr: triangles 9998 seconds 0.109 peak_mb 1
+lasr-naive: triangles 9998 seconds 0.023 peak_mb 1
+lasr noise: triangles 9998 seconds 0.053 peak_mb 1
+  port / port-asis: 9998 and 9998 triangles, 0 in the first alone, 0 in the second alone
+  port / spade: 9998 and 9998 triangles, 0 in the first alone, 0 in the second alone
+  port / lasr: 9998 and 9998 triangles, 0 in the first alone, 0 in the second alone
+  port-asis / lasr: 9998 and 9998 triangles, 0 in the first alone, 0 in the second alone
+  port / n1: 9998 and 9998 triangles, 7387 in the first alone, 7387 in the second alone
+  n1 / n2: 9998 and 9998 triangles, 8003 in the first alone, 8003 in the second alone
+== topo
+port: points 8159 triangles 16297 seconds 0.012 peak_mb 0 lost 0 duplicates 0 ties 0
+port-asis: points 8159 triangles 16297 seconds 0.011 peak_mb 1 lost 0 duplicates 0 ties 0
+spade: points 8159 triangles 16297 seconds 0.022 peak_mb 1 vertices 8159
+lasr: triangles 16297 seconds 0.029 peak_mb 1
+lasr-naive: triangles 16297 seconds 0.034 peak_mb 1
+lasr noise: triangles 16297 seconds 0.022 peak_mb 1
+  port / port-asis: 16297 and 16297 triangles, 0 in the first alone, 0 in the second alone
+  port / spade: 16297 and 16297 triangles, 0 in the first alone, 0 in the second alone
+  port / lasr: 16297 and 16297 triangles, 0 in the first alone, 0 in the second alone
+  port-asis / lasr: 16297 and 16297 triangles, 0 in the first alone, 0 in the second alone
+  port / n1: 16297 and 16297 triangles, 0 in the first alone, 0 in the second alone
+  n1 / n2: 16297 and 16297 triangles, 0 in the first alone, 0 in the second alone
+== uniform
+fixed_ties true: 0 triangles differ in another order; 0 of 9875 differ when the points east of the cut are missing
+fixed_ties false: 0 triangles differ in another order; 0 of 9875 differ when the points east of the cut are missing
+== cm
+fixed_ties true: 0 triangles differ in another order; 0 of 9882 differ when the points east of the cut are missing
+fixed_ties false: 0 triangles differ in another order; 0 of 9882 differ when the points east of the cut are missing
+== grid
+fixed_ties true: 0 triangles differ in another order; 0 of 9702 differ when the points east of the cut are missing
+fixed_ties false: 396 triangles differ in another order; 6396 of 9702 differ when the points east of the cut are missing
+== strip
+fixed_ties true: 0 triangles differ in another order; 0 of 9779 differ when the points east of the cut are missing
+fixed_ties false: 0 triangles differ in another order; 0 of 9779 differ when the points east of the cut are missing
+== dup
+fixed_ties true: 0 triangles differ in another order; 0 of 2312 differ when the points east of the cut are missing
+fixed_ties false: 536 triangles differ in another order; 1681 of 2312 differ when the points east of the cut are missing
+== circle
+fixed_ties true: 0 triangles differ in another order; 1 of 4986 differ when the points east of the cut are missing
+fixed_ties false: 0 triangles differ in another order; 1 of 4986 differ when the points east of the cut are missing
+== topo
+fixed_ties true: 0 triangles differ in another order; 0 of 8043 differ when the points east of the cut are missing
+fixed_ties false: 0 triangles differ in another order; 0 of 8043 differ when the points east of the cut are missing
+
+# strips
+file, points, chunks, then for each buffer: decoded again %, in the strips %
+USGS_LPC_CA_NorthCoastRanges_B23_502378.laz, 45243335, 905, 17 / 0.8, 17 / 2.1, 22 / 4.1, 22 / 8.2, 29 / 12.5
+USGS_LPC_CA_NorthCoastRanges_B23_502379.laz, 59552763, 1192, 16 / 0.7, 16 / 1.8, 16 / 3.7, 16 / 7.5, 23 / 11.3
+USGS_LPC_CA_NorthCoastRanges_B23_503378.laz, 46207076, 925, 18 / 0.8, 18 / 2.0, 18 / 4.1, 23 / 8.3, 29 / 12.8
+USGS_LPC_CA_NorthCoastRanges_B23_503379.laz, 44847974, 897, 19 / 0.8, 19 / 1.9, 19 / 3.9, 19 / 7.8, 31 / 11.7
