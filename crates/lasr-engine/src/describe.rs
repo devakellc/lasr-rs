@@ -20,7 +20,7 @@ use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
 use crate::engine::Triangulation;
-use crate::pipeline::{Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
+use crate::pipeline::{ConnectKey, Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -268,6 +268,8 @@ pub enum KeepsChunks {
     /// It comes after a matrix that moves the points, and runs over one chunk alone
     /// (D251).
     Moved,
+    /// A later stage takes the numbers of its trees, in a run of one chunk alone (D387).
+    Taken,
 }
 
 /// Why a stage after a matrix runs over one chunk alone (D251, ST-14).
@@ -436,6 +438,13 @@ pub fn describe_with(
                 description.memory.product_per_area = CELL / (res * res);
                 description.memory.per_area += SURE / (res * res);
             }
+            if let (true, Operation::RegionGrowing { .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                let res = cell(pipeline, index, &cell_of).unwrap_or(f64::INFINITY);
+                description.memory.product_per_area = CELL / (res * res);
+                description.keeps_chunks.get_or_insert(KeepsChunks::Taken);
+            }
             if let (Operation::TransformWith { .. }, &[(_, maker)]) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
@@ -462,11 +471,19 @@ pub fn describe_with(
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64>) -> Option<f64> {
+pub(crate) fn cell(
+    pipeline: &Pipeline,
+    stage: usize,
+    cell_of: &dyn Fn(usize) -> Option<f64>,
+) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
         Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => Some(*res),
         Operation::LoadRaster { .. } => cell_of(stage),
+        Operation::RegionGrowing { .. } => {
+            let from = pipeline.connection(stage, ConnectKey::Connect1)?;
+            cell(pipeline, from, cell_of)
+        }
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -496,7 +513,6 @@ fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64
         | Operation::Sort { .. }
         | Operation::ClassifyWithCsf { .. }
         | Operation::LocalMaximum { .. }
-        | Operation::RegionGrowing { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);

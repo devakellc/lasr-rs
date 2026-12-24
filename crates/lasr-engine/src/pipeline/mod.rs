@@ -681,11 +681,7 @@ impl Operation {
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        self.makes_raster()
-            || matches!(
-                self,
-                Self::WriteLas { .. } | Self::LocalMaximum { .. } | Self::RegionGrowing { .. }
-            )
+        self.makes_raster() || matches!(self, Self::WriteLas { .. } | Self::LocalMaximum { .. })
     }
 
     /// Checks the parameters alone.
@@ -1082,7 +1078,8 @@ impl Pipeline {
     /// The names of the bands of the raster that the stage at a place makes, in their
     /// order, an empty one for a band without a name; none for a stage that makes no
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
-    /// out of another those of that one, as in lasR; else one band without a name.
+    /// out of another those of that one, as in lasR, and for `region_growing` the first of
+    /// them; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
         let makes_raster = |stage: &usize| {
             self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
@@ -1092,7 +1089,14 @@ impl Pipeline {
         }
         let mut taken = self.connections(index).iter().map(|&(_, from)| from);
         if let Some(from) = taken.find(makes_raster) {
-            return self.bands(from);
+            let mut bands = self.bands(from);
+            if matches!(
+                self.stages[index].operation(),
+                Operation::RegionGrowing { .. }
+            ) {
+                bands.truncate(1);
+            }
+            return bands;
         }
         match self.stages[index].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),

@@ -405,6 +405,7 @@ with evidence; the step is named.
 | D375 | How many triangles a feature of `triangulate` holds | At most 50,000: a chunk with more writes several features, in the order of ST-34. Answers OQ-360 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D384 | `svd` with fewer than three neighbours | All λ are 0, and what follows from them is as in D368: no plane can be told from two points (FX-35, V445) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D385 | What a tree is known by in every chunk | The X and Y of its point as its source gives them. No two tops share a place (D360), so that the source and the place in it, which were planned, tell no more; and of a point that two overlapping sources hold there is one tree, whichever chunk looks | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D386 | A cell at half of `max_cr` from the seed | It is outside, and the squares of the distances are compared as `f32`, that of the limit less a millionth of itself, not as `f64` as in lasR, where the last bits of a centre decide (FX-33, V442): the answer must not hang on the chunk | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D387 | Which stage takes the crowns of `region_growing` | `transform_with` with `=`, in a run of one chunk: there the numbers are final once the tops are known. With several chunks it is an error at plan time that names the way that works, one run that writes the crowns and a second that takes them by `load_raster`. Another operator, and another stage that takes the raster, is an error (ST-32, V399, OQ-361) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D388 | The chunk of a triangle | That of its first corner, by X and then Y, among the corners that belong to a chunk, so that under a query a triangle with one corner in it has an owner whichever side it lies on (ST-33, ST-34) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -5154,12 +5155,18 @@ stages are in 8.6.
     the mean of the cells of the region, taken before the four are looked at
     (V387, OQ-353);
   - are not above 1.05 × the height of the seed;
-  - have their centre nearer to the seed than half of `max_cr`, a diameter.
+  - have their centre nearer to the seed than half of `max_cr`, a diameter. The
+    squares of the two distances are compared as `f32`, that of the limit less a
+    millionth of itself, so that a cell at the limit is outside in every chunk,
+    whatever the last bits of its centre are (V442, D386).
 
   It ends with a round in which no cell joined. Of two seeds in one cell the
   higher has the region, of equal ones the first (V389). A seed whose cell has
-  no data or is not there has none. The result is a label for each cell, the
-  number of the seed in the list or none, as `u32`.
+  no data or is not there has none (V440), nor has one whose height is not
+  finite; an infinite height of a cell is no data (V441). `max_cr` is not below
+  0 (V443), and all parameters are numbers, all but `th_tree` finite. The result
+  is a label for each cell, the number of the seed in the list or none, as
+  `u32`, and the seeds without a region.
 - **FX-34.** *Outline of triangles.* The polygons that the kept triangles of a
   triangulation cover: one for each set of triangles that hang together by their
   sides, with the holes in it. The sides of the border (`border` of the
@@ -5974,7 +5981,7 @@ vectors (DM-34, IO-61).
 |---|---|---|---|
 | `local_maximum` | half of the largest window | nothing | trees |
 | `local_maximum` with `connect` | half of the largest window, and a cell | a raster | trees |
-| `region_growing` | `max_cr` | `connect1` a raster, `connect2` trees | a raster file |
+| `region_growing` | `max_cr` | `connect1` a raster, `connect2` trees | a raster, which `transform_with` with `=` alone takes, in one chunk (D387) |
 | `hulls` | 0 | nothing, or a triangulation | features |
 | `triangulate` with `output` | 20 m, as without | nothing | a triangulation and features |
 | `svd` | `r`, or 10 m where `r` is 0 | nothing | attributes of the points |
@@ -6063,6 +6070,12 @@ vectors (DM-34, IO-61).
     on two clouds with `max_cr` 20, 40 and 60; with the 10 of lasR up to 258 of
     35,198 (V388, OQ-354, `docs/benchmarks.md`). For a given cut the crowns do
     not depend on the threads.
+  - The cells of the files for each chunk and of a virtual raster wait in one
+    scratch file (EN-37) until the numbers are known, and all files are written
+    after the last chunk, one after the other. The number of a cell is then
+    replaced tile by tile, so that nothing holds the raster of the run.
+  - In a run of one chunk the raster that `transform_with` takes has the numbers
+    of the files at once.
 - **ST-33.** `hulls`. Without `connect` a feature is the box of the core region
   of each chunk, as in lasR. With a triangulation it is the outline (FX-34) of
   the triangles that the chunk owns, a multipolygon without Z, one feature a
@@ -6879,6 +6892,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
 | V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
+| V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
+| V441 | `region_growing` takes infinite heights for heights. A cell of −∞ under a seed makes a crown of all that is above `th_tree`, and a seed of ∞ lets no cell join whose height is not above a share of the mean alone; a seed that is not a number has its one cell (lasR's code run in the reference image) | An infinite height is no data, as in `pit_fill`, and a seed whose height is not finite has no crown (FX-33) | No height of a tree; arithmetic with it says nothing |
+| V442 | `region_growing` compares the squares of two distances as `f64`, from centres that it rounds to 1/10,000 of the unit of the CRS. Whether a cell at half of `max_cr` belongs to a crown then depends on the last bits of its centre, and in degrees the centres lie up to 5 m away. On the two fixtures and 600 made rasters, with seeds in steps of 0.01 of a cell, 2 of 612,041 cells of crowns are at the limit and inside by 10⁻⁹, both in made rasters (318 and 574 of `crown_cases.py --made 600`), none on the fixtures (lasR's code run in the reference image) | The centres as they are, and the squares compared as `f32`, that of the limit less a millionth of itself, since one between two `f32` would leave the cell to the origin of the raster: a cell at the limit is outside (FX-33) | The chunks of a run agree on a cell; no other of these cells differs, and none of 8,000,000 more that were made |
+| V443 | `region_growing` takes a `max_cr` below 0 for one above it, since only its square is used (`regiongrowing.cpp`, read) | An error (FX-33) | A mistyped sign would go unnoticed |
 | V445 | `svd` divides by the number of neighbours less one, whatever that is: of two it gives λ1, half the square of their distance, and ratios from it; of one, the point itself, nothing is a number, λ neither (`svd.cpp`; read, and run in the reference image on `MixedConifer.las` within 1 m). With a radius it also lets in some of the neighbours that are exactly that far, by the rounding of V306, and such a point then has other values | With fewer than three neighbours λ, their sum and omnivariance are 0, and all else is not a number (FX-35) | Two places say nothing of a surface; a λ that is not a number would spoil sums |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -7155,9 +7172,9 @@ they stay cheap:
 | OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
 | OQ-350 | Which of equal heights in one window is the tree top (V380). lasR: the first of the points that is not beside a top already, in the order in which they come, so that threads and chunks change it. Options: (a) one that has no equal before it in its window, whether that is a top or not: the points in the window decide, and a chunk with a buffer of half the window gives what the run gives; of a row of equal heights longer than the window one top is left where lasR has several; (b) as lasR, on one thread within a chunk: its tops exactly in a run of one chunk, but chunks differ at their edges and the kernel cannot use threads. Of 3,743 tops of `Megaplot.las` with `ws` 3 (a) has 35 fewer and no other, of 1,007 with `ws` 5 5, on a raster of 1 m 7 of 954, which changes 205 of 35,886 cells of crowns; lasR itself differs by 16 to 20 when the points come in another order. Recommendation: (a). Answered on 2026-12-24 (D360): (a) | Answered; to be built by P4a-2 |
 | OQ-351 | The number of a tree (V381, V382). Options: (a) its place among the features of the run, 0 to n − 1, given at the end: the files of crowns wait for the end of the run; (b) given when a chunk that sees the tree comes to its turn: files of chunks are done with their chunk, but numbers are not in the order of the features, and cells wait for their turn; (c) from the place of the tree, unique without a table, but larger than `f32` holds and different for each resolution. In one chunk (a) and (b) are lasR's. Recommendation: (a). Answered on 2026-12-24 (D361): (a) | Answered; to be built by P4b-1 |
-| OQ-352 | The type of the cells of `region_growing` (V390). Options: (a) `f32` as every raster here and in lasR, and an error beyond 16,777,216 trees; (b) `i32`, for which the store and the writer of rasters need a second type. Recommendation: (a), and (b) when a run needs it: at 400 trees a hectare the limit is 419 square kilometres in one file, and files by chunk do not help, since the numbers are those of the run. Answered on 2026-12-24 (D362): (a) | Answered; to be built by P4c-2 |
+| OQ-352 | The type of the cells of `region_growing` (V390). Options: (a) `f32` as every raster here and in lasR, and an error beyond 16,777,216 trees; (b) `i32`, for which the store and the writer of rasters need a second type. Recommendation: (a), and (b) when a run needs it: at 400 trees a hectare the limit is 419 square kilometres in one file, and files by chunk do not help, since the numbers are those of the run. Answered on 2026-12-24 (D362): (a) | Answered; built |
 | OQ-353 | The two limits of `region_growing` (V387). Options: (a) the lower counts, as in lasR; (b) both must hold, as its documentation says; (c) (a), with a parameter for (b). Recommendation: (a): the exit compares with lasR. Answered on 2026-12-24 (D363): (a) | Answered; to be built by P4a-3 |
-| OQ-354 | The need of `region_growing` (V388). Options: (a) `max_cr`, two radii of the largest crown: no cell differed where it was measured; (b) half of `max_cr`: 4 of 35,951 cells differ with 20, and 4 of 35,189 with 40 and `ws` 10; (c) 10, as lasR. No need makes a chunk exact. Recommendation: (a). Answered on 2026-12-24 (D364): (a) | Answered; to be built by P4c-2 |
+| OQ-354 | The need of `region_growing` (V388). Options: (a) `max_cr`, two radii of the largest crown: no cell differed where it was measured; (b) half of `max_cr`: 4 of 35,951 cells differ with 20, and 4 of 35,189 with 40 and `ws` 10; (c) 10, as lasR. No need makes a chunk exact. Recommendation: (a). Answered on 2026-12-24 (D364): (a) | Answered; built |
 | OQ-355 | The features of `hulls` with a triangulation in chunks. Options: (a) one a chunk, of the triangles that the chunk owns: no overlap, and jagged edges between chunks; (b) one for the run, dissolved over the chunks, which must hold the open sides along the edges of chunks until the end; (c) one a chunk of its whole region, as lasR, which overlap (V393). Recommendation: (a) now; (b) can come later as an option. Answered on 2026-12-24 (D365): (a) | Answered; to be built by P4c-3 |
 | OQ-356 | Two seeds in one cell (V389). Options: (a) the higher has the crown, and a warning counts the trees without one; (b) the last, as lasR. Recommendation: (a). Answered on 2026-12-24 (D366): (a) | Answered; to be built by P4a-3 |
 | OQ-357 | The need of `svd` and `neighborhood_metrics` when `k` alone is given (V394). Options: (a) 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond; (b) 0 as lasR, and the warning. Recommendation: (a). Answered on 2026-12-24 (D367): (a) | Answered; to be built by P4c-4 |
@@ -9529,6 +9546,13 @@ P4b-1, the contract of stages for trees (2026-12-24):
   with two offsets had trees with a second number; and EN-23 says what the table
   takes with `independent_files`.
 
+P4a-3, the kernel of crowns (2026-12-24), in `lasr_algo::crowns`:
+
+- It is FX-33 as the plan of phase 4 has it, with D363 and D366, and gives lasR's
+  crowns in every cell from lasR's seeds.
+- New: V440 to V443, what lasR does with seeds and heights without data, at the
+  limit of the distance and with a `max_cr` below 0. FX-33 has them, and D386.
+
 P4a-1, the vector model and the writer of GeoJSON files (2026-12-24), in
 `lasr_core::vector` and `lasr_io::geojson`:
 
@@ -9562,3 +9586,10 @@ P4c-1, the stage `local_maximum` (2026-12-24):
 
 - ST-31 has what sources of other scales do to the tops, and that `ws_lut` wins
   over `ws`. Appendix B has the shapes of the four keys that it lacked.
+
+P4c-2, the stage `region_growing` (2026-12-24):
+
+- ST-32: where cells wait for the numbers of trees. Table 8.6: its raster is a
+  product, for `transform_with` alone (D387).
+- FX-33 and D386: the limit of the distance is a millionth lower, so that a cell
+  at it is outside from every origin.

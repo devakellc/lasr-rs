@@ -6,7 +6,7 @@ use std::fmt;
 
 use lasr_core::attribute::canonical;
 
-use super::{Operation, PipelineError, Stage, StageName};
+use super::{Operation, Operator, PipelineError, Stage, StageName};
 
 /// What a stage makes for later ones that [connect](Stage::with_connect) to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -181,7 +181,7 @@ pub(super) const LINKS: &[(&str, Links)] = {
                     },
                 ],
                 alone: false,
-                ..NONE
+                ..makes(Raster)
             },
         ),
     ]
@@ -308,6 +308,23 @@ impl Resolver<'_> {
                 self.name(from),
                 kind.with_article(),
                 alternatives(kinds)
+            ));
+        }
+        // Its cells hold the numbers of trees, which nothing can be computed with (D387).
+        if matches!(self.stages[from].operation, Operation::RegionGrowing { .. })
+            && !matches!(
+                self.stages[place].operation,
+                Operation::TransformWith {
+                    operator: Operator::Set,
+                    bilinear: false,
+                    ..
+                }
+            )
+        {
+            return Err(format!(
+                "`{key}` names {}, whose cells hold the numbers of trees: a `transform_with` with \
+                 the operator `=` and without `bilinear` alone can take them",
+                self.name(from)
             ));
         }
         // A stage in between that takes a matrix moves the points (OQ-321).
@@ -450,8 +467,6 @@ mod tests {
                         .into_iter()
                         .filter(is_made)
                         .map(|kind| kind.to_string());
-                    // The file of a `region_growing` is no product.
-                    let expected = expected.filter(|_| makes != "a raster file");
                     assert_eq!(made, expected.collect::<Vec<_>>(), "{line}");
                     assert_eq!(found.of_run, makes.contains("of the run"), "{line}");
                     // These have a form without `connect` too.

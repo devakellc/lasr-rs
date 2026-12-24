@@ -927,6 +927,69 @@ where lasR loses or changes cells along the edges; with `connect` that holds for
 all cells but those of the warning, and those in a gap between files (see
 [`triangulate`](#triangulate)). Other formats of GDAL are not written.
 
+### `region_growing`
+
+Finds the crowns of trees in a raster of heights. From the top of each tree, one
+of an earlier `local_maximum`, a crown takes in one cell after the other. It
+writes a raster whose cells hold the number of their tree, the `id` that the tree
+has among the features of `local_maximum`. Cells without a crown are no-data.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect1` | required | The `uid` of the stage with the raster of heights, such as [`rasterize`](#rasterize); its first band counts |
+| `connect2` | required | The `uid` of the `local_maximum` with the trees |
+| `th_tree` | 2 | A cell of a crown is above this height |
+| `th_seed`, `th_cr` | 0.45, 0.55 | A cell of a crown is above one of two heights at least: `th_seed` times that of the top, or `th_cr` times the mean of the crown so far |
+| `max_cr` | 20 | The largest diameter of a crown: the centre of its cells is nearer to the top than half of it |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt`, as for [`rasterize`](#rasterize) |
+
+It needs a reader before it, and reads by itself a buffer of `max_cr`. A crown
+hangs on those beside it, so that a chunk can differ in a few cells from a run in
+one: with a smaller `max_cr` than the crowns have more do. `max_cr` also bounds
+the work: a crown of twice the cells takes more than twice the time, which is
+felt from some hundred thousand cells in one crown on. All files, also those of
+each chunk, get their names when the run ends, for the numbers are known then.
+
+The trees should come from the same raster: a warning says when they are those of
+points or of another one. Of two trees in one cell the higher has the crown, and
+one in a cell without data has none. A warning counts the trees without a crown.
+There can be 16,777,216 trees in a run, the most whose numbers a raster can hold.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "heights", "res": 5, "method": "max"},
+    {"algoname": "local_maximum", "uid": "trees", "connect": "heights",
+     "ws": 15},
+    {"algoname": "region_growing", "connect1": "heights", "connect2": "trees",
+     "max_cr": 30, "output": "crowns.tif"}
+  ]
+}
+```
+
+To label points with the number of their tree, connect `transform_with` to this
+stage, with `"operator": "="` and the name of an attribute in
+`store_in_attribute`:
+
+- `bilinear` must be `false` then, which is not its default in lasR's R function:
+  a mean of two numbers is that of a third tree.
+- A point in a cell without a crown gets the number of the nearest tree, as in
+  lasR. Who wants only the points under a crown removes the low ones before, with
+  [`filter`](#filter).
+- The run must have one chunk. With several, write the crowns in one run and take
+  them in a second with [`load_raster`](#load_raster).
+
+This version cannot run `transform_with` with a raster yet. No other operator and
+no other stage takes these crowns.
+
+Unlike lasR: the numbers are those of the features in a run of several chunks
+too, where lasR's have gaps and doubles; a tree whose cell has no data has no
+crown, where lasR gives it one of all that is above `th_tree`; and a cell at half
+of `max_cr` is always outside. As in lasR, and not as its manual says, the lower
+of the two heights of `th_seed` and `th_cr` counts.
+
 ### `remove_attribute`
 
 Removes attributes. A name that no source has nor a stage before it adds is no
@@ -1468,9 +1531,9 @@ limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `load_matrix`, `local_maximum`,
-`rasterize`, `summarise` and `write_las`. A pipeline without such a stage gives
-`[]`.
-Progress, warnings, errors and the text of `info` go to standard error.
+`rasterize`, `region_growing`, `summarise` and `write_las`. A pipeline without
+such a stage gives `[]`. Progress, warnings, errors and the text of `info` go to
+standard error.
 
 **The report** says how the run went:
 
@@ -1507,7 +1570,7 @@ that names the stage.
 |---|---|
 | `transform_with` a raster or a triangulation | planned, phase 3 |
 | `focal`, `pit_fill`, `spikefree` | planned, phase 3 |
-| `hulls`, `neighborhood_metrics`, `region_growing` | planned, phase 4 |
+| `hulls`, `neighborhood_metrics` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
