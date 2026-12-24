@@ -429,6 +429,16 @@ pub fn describe_with(
     all
 }
 
+/// Whether a stage leaves no point the GPS time of its source: it gives every one another,
+/// or removes them.
+pub(crate) fn replaces_gps_times(stage: &Stage, attributes: &Attributes) -> bool {
+    let gps = canonical::GPS_TIME;
+    // With it, a point without a value keeps what it has (ST-13).
+    let is_all =
+        !matches!(stage.operation(), Operation::TransformWith { .. }) && stage.filter().is_empty();
+    attributes.removes.contains(gps.name()) || (is_all && attributes.writes.contains(gps.name()))
+}
+
 /// The sides of the cells of the raster that a stage makes, `None` when it makes none.
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be

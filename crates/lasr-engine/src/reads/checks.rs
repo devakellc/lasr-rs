@@ -21,7 +21,7 @@ use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Names, needs_one_chunk};
+use crate::describe::{Names, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName, is_coordinate};
 use crate::plan::{Chunk, box_to_read};
@@ -342,10 +342,10 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
             (_, Names::These(names)) => names.contains(gps.name()),
             (_, Names::AllBut(_)) => false,
         };
-        // An `edit_attribute` with a condition counts as reading what it keeps:
+        // One that may keep what a point has counts as reading it:
         // it compares nothing, but its condition may.
         let compares = match stage.operation() {
-            Operation::EditAttribute { .. } => filtered(),
+            Operation::EditAttribute { .. } | Operation::TransformWith { .. } => filtered(),
             _ => reads,
         };
         if compares && reader.is_none() {
@@ -371,8 +371,7 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
         }
         // From here on the times are not those of the sources: they are gone, or
         // a stage gave every point its own (P2a-7).
-        let sets_all = attributes.writes.contains(gps.name()) && stage.filter().is_empty();
-        if attributes.removes.contains(gps.name()) || sets_all {
+        if replaces_gps_times(stage, attributes) {
             break;
         }
     }

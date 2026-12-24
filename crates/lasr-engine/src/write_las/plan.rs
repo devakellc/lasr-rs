@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lasr_algo::{Descriptors, StageFilter};
-use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, Header};
 use lasr_core::{Crs, Schema};
 use lasr_io::las::{LasContent, LasOptions, LasPlan, TimedSource};
@@ -16,6 +15,7 @@ use lasr_io::{
 };
 
 use super::{WriteError, WriteWarning};
+use crate::describe::replaces_gps_times;
 use crate::output::OutputPath;
 use crate::pipeline::{Operation, Pipeline, Stage, StageName};
 use crate::plan::Chunk;
@@ -228,7 +228,6 @@ impl<'c> LasOutputs<'c> {
 
     /// The `write_las` stages, with what the stages before each do.
     fn writers(&self, reads: &ReadPlan<'_>) -> Result<Vec<Writer<'c>>, WriteError> {
-        let gps = canonical::GPS_TIME;
         let mut crs = self.catalog.crs().cloned();
         let mut all_set = false;
         let mut changed: Vec<String> = Vec::new();
@@ -272,11 +271,7 @@ impl<'c> LasOutputs<'c> {
                     changed.push(name.clone());
                 }
             }
-            // One without a value keeps what it has (ST-13).
-            let is_all = !matches!(stage.operation(), Operation::TransformWith { .. })
-                && stage.filter().is_empty();
-            let sets_all = attributes.writes.contains(gps.name()) && is_all;
-            all_set |= sets_all || attributes.removes.contains(gps.name());
+            all_set |= replaces_gps_times(stage, attributes);
         }
         Ok(found)
     }
