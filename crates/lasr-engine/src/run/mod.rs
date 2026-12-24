@@ -220,7 +220,8 @@ impl<'r> RunningChunk<'r> {
     }
 
     /// The memory, in bytes, that the chunk was let in with to decode its units and that
-    /// a stage may use while it has all points: 0 in a run that streams. It is free
+    /// a stage may use while it has all points: 0 in a run that streams, and for a stage
+    /// that gets batches ([`Stages::lead`]), as others are decoded beside it. It is free
     /// again when the stage returns.
     pub fn spare(&self) -> u64 {
         self.spare
