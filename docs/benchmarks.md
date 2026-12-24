@@ -4315,7 +4315,7 @@ by two sevenths, but then no round may be disturbed.
   when a peak or the requests of a run are not known; the tables say which it
   was, and `tools/bench/test_tables.py` tries each on logs with one thing wrong.
 - **A peak counts** whatever disturbed its round. That of lasR includes R, some
-  200 MiB before anything runs, and is held against `lasr` with and without it.
+  100 MiB before anything runs, and is held against `lasr` with and without it.
 - Every second round runs in the opposite order.
 - **The compression of rasters is not the same**: `lasr` writes Deflate at level
   6, lasR ZSTD at level 9, which its code fixes. The log has the size of both
