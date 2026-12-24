@@ -3426,16 +3426,17 @@ one before, by Y and then X. "X, then Y" is the order that D308 replaced.
 
 | Step | Flat | Flat, X, then Y | Slope |
 |---|---|---|---|
-| 0.01 m | 3.9 | not run | not run |
+| 0.01 m | 3.9 | not run | more than 110 |
 | 0.1 m | 3.8 | more than 25 | 9.6 |
 | 0.16 m | 3.3 | not run | 6.9 |
-| 1 m | 3.6 | 3.0 | not run |
-| 10 m | 4.6 | not run | not run |
+| 1 m | 3.6 | 3.0 | 2.5 |
+| 10 m | 4.6 | not run | 10.1 |
 
 - 360,000 points 10 m apart: 1.8 s on the slope, and 21.9 when the highest points
   of the cells go in by their heights instead of their mixed numbers.
 - On the slope the points within a cell of 10 m still go in side by side, since
-  their heights order them. That is a part of the algorithm.
+  their heights order them. That is a part of the algorithm. At 0.01 m all points
+  are in one cell; 90,000 of them took 3.7 s.
 
 The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
 cells, as the most that the resident set held less the columns: 156 bytes for each
