@@ -1,0 +1,99 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/lasr/Example.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "de5b900a3d82"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "75dd88dc9d84"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification == 2"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "9ed3c13ca0ec",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "double",
+      "description": "",
+      "filter": [],
+      "name": "ground",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "80d4de8cd022"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "9ed3c13ca0ec",
+      "filter": [],
+      "operator": "=",
+      "output": "",
+      "store_in_attribute": "ground",
+      "uid": "78d58a8abea0"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/kept.las",
+      "uid": "53d7206793e9"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "9ed3c13ca0ec",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "a92686d1491e"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "4851a7bb3011",
+      "zwbin": 2.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

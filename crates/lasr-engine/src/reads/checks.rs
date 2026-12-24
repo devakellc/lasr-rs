@@ -18,7 +18,7 @@ use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::Names;
+use crate::describe::{Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{Operation, Pipeline, Stage, StageName};
 use crate::plan::{Chunk, box_to_read};
@@ -93,6 +93,11 @@ pub(crate) fn change(
         Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, descriptors),
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
+        // Of some of the points.
+        Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+            let class = canonical::CLASSIFICATION;
+            attributes::plan_edit(schema, class.name(), false, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }
@@ -102,13 +107,35 @@ pub(crate) fn change(
 pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
-    for stage in pipeline.stages() {
+    for (index, stage) in pipeline.stages().iter().enumerate() {
         all.push(schema.clone());
         if let Ok(change) = change(stage, &schema, Descriptors::AllRead) {
             let _ = change.apply_to_schema(&mut schema);
         }
+        if let Some(matrix) = pipeline.moves_by(index) {
+            let _ = matrix.schema(&mut schema);
+        }
     }
     all
+}
+
+/// That the stages after a matrix can do with the chunks of the run (D251).
+pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let chunks = plan.chunks.len();
+    let mut all = 0..plan.descriptions.len();
+    let found = all.find_map(|index| {
+        let reason = needs_one_chunk(plan.pipeline, &plan.descriptions, index)?;
+        Some((index, reason))
+    });
+    match found {
+        Some((stage, (moved, reason))) if chunks > 1 => Err(ReadError::AfterMatrix {
+            stage: name(plan.pipeline, stage),
+            moved: name(plan.pipeline, moved),
+            reason,
+            chunks,
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// Checks each `set_crs` (DM-37).
@@ -129,6 +156,20 @@ pub(super) fn crs(pipeline: &Pipeline, warnings: &mut Vec<ReadWarning>) -> Resul
         }
     }
     Ok(())
+}
+
+/// The first stage with a radius that lasR takes for another one (D288): one warning
+/// tells a user of lasR what the numbers of all are.
+pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
+    let mut stages = pipeline.stages().iter().enumerate();
+    stages.find_map(|(index, stage)| match stage.operation() {
+        // Both are the same for 1.
+        Operation::ClassifyWithIpf { radius, .. } if *radius != 1.0 => Some(ReadWarning::Radius {
+            stage: name(pipeline, index),
+            radius: *radius,
+        }),
+        _ => None,
+    })
 }
 
 /// The sources that have GPS times, by their encoding, each once and in the
@@ -349,12 +390,15 @@ fn stages(
         let new = unread.into_iter().filter(|unread| told.first(unread));
         warnings.extend(new.map(ReadWarning::Unread));
         let change = change(stage, &schema, descriptors).map_err(refused)?;
-        change
-            .apply_to_schema(&mut schema)
-            .map_err(|error| ReadError::Stage {
-                stage: name(plan.pipeline, index),
-                error,
-            })?;
+        let moved = change.apply_to_schema(&mut schema);
+        let moved = moved.and_then(|()| match plan.pipeline.moves_by(index) {
+            Some(matrix) => matrix.schema(&mut schema),
+            None => Ok(()),
+        });
+        moved.map_err(|error| ReadError::Stage {
+            stage: name(plan.pipeline, index),
+            error,
+        })?;
     }
     Ok(())
 }

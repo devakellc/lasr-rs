@@ -471,6 +471,8 @@ pub fn run<S: Stages>(
         sinks,
         |chunk| state.chunk(chunk),
     );
+    // The lists of a window go with its last chunk, and not with the run.
+    debug_assert!(outcome.error.is_some() || lock(&state.started).is_empty());
     RunOutcome {
         outcome,
         strays: state.tally.sums(),

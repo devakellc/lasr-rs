@@ -16,8 +16,6 @@ use super::engine::{Input, pipeline, pool};
 use super::random::stages;
 
 const CASE: &str = "LASR_RS_MEMORY_CASE";
-/// What a run may take beyond its budget, a part of it.
-const BEYOND: f64 = 0.15;
 
 struct Count;
 
@@ -53,6 +51,8 @@ struct Case {
     budget: u64,
     /// By how many metres to each side the box that the file declares is wider.
     wider: f64,
+    /// What the run may take beyond its budget, a part of it.
+    beyond: f64,
 }
 
 fn cases() -> [Case; 5] {
@@ -71,14 +71,20 @@ fn cases() -> [Case; 5] {
         streams,
         budget,
         wider: 0.0,
+        beyond: 0.15,
     };
     [
         of(&small, json!({}), false, 1024),
         of(&large, json!({}), false, 2048),
         of(&json!({}), circles, false, 1024),
         of(&small, json!({}), true, 512),
+        // It took 835 to 1,166 MiB in 24 runs on a busy machine, of which what glibc
+        // keeps of freed blocks is a part that differs from run to run (OQ-296): the
+        // limit is 18 % above the highest. When the chunks do not wait for the first
+        // units it takes more than 2,500.
         Case {
             wider: 5000.0,
+            beyond: 0.35,
             ..of(&json!({}), discs, false, 1024)
         },
     ]
@@ -143,6 +149,7 @@ fn one(case: usize) {
         streams,
         budget,
         wider,
+        beyond,
     } = cases().into_iter().nth(case).unwrap();
     let wider = (wider > 0.0).then(|| Wider::of(&file, wider));
     if let Some(Wider(path)) = &wider {
@@ -186,7 +193,7 @@ fn one(case: usize) {
     );
     assert!(points > 10_000_000, "{points}");
     assert!(
-        peak as f64 <= budget as f64 * (1.0 + BEYOND),
+        peak as f64 <= budget as f64 * (1.0 + beyond),
         "{peak} of {budget}"
     );
 }

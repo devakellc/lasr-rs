@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/lattice_4m.tif"
+    ]
+  }
+]

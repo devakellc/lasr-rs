@@ -9,7 +9,7 @@ use lasr_engine::describe::{
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
 
-use super::specification::{least, rows, specification, ticks, with};
+use super::specification::{OF_PHASE_3, least, rows, specification, ticks, with};
 use super::{cases, load, read};
 
 /// The description of a stage of a document, the last one.
@@ -97,7 +97,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 24] = [
+    let table: [(&str, Value, bool); 28] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("stop_if", json!({}), true),
@@ -122,23 +122,30 @@ fn which_stages_lead_in_a_loaded_run() {
         ("rasterize", json!({"method": ["max"]}), false),
         ("rasterize", json!({"method": ["z_mean"]}), false),
         ("rasterize", json!({"method": ["max"], "ofile": ""}), false),
+        ("load_matrix", json!({}), true),
+        ("transform_with", json!({}), true),
+        ("classify_with_sor", json!({}), false),
+        ("classify_with_ipf", json!({}), false),
         // No stage after it.
         ("reader", json!({}), true),
         ("reader", json!({"filter": ["head 5"]}), false),
     ];
     let text = specification();
     let rows = rows(&text, "### 8.1 Phase 2 stages in detail", "- **ST-1.**");
-    for row in &rows {
-        for name in ticks(row[0]) {
-            let name = name.trim_end_matches("(s)");
-            assert!(table.iter().any(|(of, ..)| *of == name), "{name}");
-        }
+    let of_phase_2 = rows.iter().flat_map(|row| ticks(row[0]));
+    for name in of_phase_2.chain(OF_PHASE_3) {
+        let name = name.trim_end_matches("(s)");
+        assert!(table.iter().any(|(of, ..)| *of == name), "{name}");
     }
     for (name, more, leads) in table {
         let found = form(name, more.clone());
         assert_eq!(found.can_lead(), leads, "{name} {more}");
         assert!(found.streams() || !leads, "{name} {more}");
     }
+    // What is kept for each point goes by the points that come together (EN-24).
+    let mut keeps = form("info", json!({}));
+    keeps.memory.product_per_point = 1.0;
+    assert!(!keeps.can_lead());
 }
 
 #[test]
@@ -329,6 +336,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
                 by_query: 2.0,
                 by_area: 2.0,
                 cell: 2.0,
+                metres: 0.0,
             };
             assert_eq!(
                 of(2.0, window, &["max", method], "a.tif"),
@@ -341,6 +349,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
         by_query: 4.0,
         by_area,
         cell: 2.0,
+        metres: 0.0,
     };
     for (output, by_area) in [("a.tif", 6.0), ("", 6.0), ("*.tif", 4.0), ("a.vrt", 4.0)] {
         assert_eq!(
@@ -348,6 +357,36 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
             (Some(Loads::Window), Some(need(by_area))),
             "{output}"
         );
+    }
+}
+
+/// 8.3: what the stages that classify noise read, write and need.
+#[test]
+fn stages_that_classify_noise() {
+    let class = "Classification";
+    for (name, more, need) in [
+        ("classify_with_sor", json!({}), BufferNeed::of_metres(10.0)),
+        (
+            "classify_with_ipf",
+            json!({"radius": 2.5}),
+            BufferNeed {
+                cell: 2.5,
+                ..BufferNeed::of(2.5)
+            },
+        ),
+    ] {
+        let mut more = more;
+        more["filter"] = json!(["UserData > 1"]);
+        let found = form(name, more);
+        assert_eq!(found.loads, Some(Loads::Neighbours));
+        assert_eq!(
+            found.attributes.reads,
+            names(&["X", "Y", "Z", class, "UserData"])
+        );
+        assert!(found.attributes.writes.iter().eq([class]));
+        assert_eq!(found.buffer, Some(need));
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+        assert_eq!(found.product, Product::None);
     }
 }
 
@@ -367,6 +406,8 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("classify_with_sor", json!({}), true),
+        ("classify_with_ipf", json!({}), false),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -413,6 +454,16 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
+    // FX-23 and FX-24, with the points that are found.
+    for (name, least, most) in [
+        ("classify_with_sor", 34.0, 34.2),
+        ("classify_with_ipf", 20.0, 20.2),
+    ] {
+        let found = memory(name, json!({})).per_point;
+        assert!((least..most).contains(&found), "{name} {found}");
+        let filtered = memory(name, filter.clone()).per_point;
+        assert_eq!(filtered, found + 0.125, "{name}");
+    }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
     let deleted = memory("filter", filter);
@@ -438,9 +489,13 @@ fn the_stages_of_the_corpus_are_described() {
         let pipeline = document.pipeline;
         let described = describe(&pipeline);
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
-        for (stage, description) in pipeline.stages().iter().zip(&described) {
+        let all = pipeline.stages().iter().zip(&described);
+        for (index, (stage, description)) in all.enumerate() {
             stages += 1;
-            assert_eq!(description, &Description::of(stage), "{name}");
+            // What a connection adds is tested in `connect`.
+            if pipeline.connection(index).is_none() && !pipeline.is_taken(index) {
+                assert_eq!(description, &Description::of(stage), "{name}");
+            }
             assert_eq!(description.uid.as_deref(), stage.uid());
             assert_eq!(description.name, stage.operation().algoname());
             // Its filter is read, whatever the stage.

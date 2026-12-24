@@ -1,0 +1,75 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 5.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/bcts/bcts_1.laz",
+        "@DATA@/lasr/bcts/bcts_2.laz",
+        "@DATA@/lasr/bcts/bcts_3.laz",
+        "@DATA@/lasr/bcts/bcts_4.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "d5fd98720a7f"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "e9edfc8d15ce"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "min"
+      ],
+      "output": "@OUT@/low.tif",
+      "res": 5.0,
+      "uid": "b28f57934ba5",
+      "window": 5.0
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "b28f57934ba5",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "9099410bd46d"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        "X >= 885100",
+        "X < 885101.05"
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/strip.laz",
+      "uid": "ffef1016e78d"
+    }
+  ],
+  "processing": {
+    "buffer": 5.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

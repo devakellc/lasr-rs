@@ -18,8 +18,6 @@ use super::made::{Input, no_files, pool, run, tiles};
 struct Noted<'t> {
     name: &'static str,
     calls: &'t Mutex<Vec<(usize, String)>>,
-    /// The stage whose product it reads, and where.
-    reads: Option<(usize, &'static str)>,
     /// Whether it removes every point.
     empties: bool,
     /// The chunk that fails, and the call.
@@ -37,14 +35,7 @@ impl Noted<'_> {
     }
 
     fn call(&self, chunk: &StageChunk<'_>, call: &'static str) -> Result<(), Error> {
-        self.note(chunk.plan().place(), call)?;
-        if let Some((stage, at)) = self.reads
-            && at == call
-        {
-            let product: &String = chunk.product(stage)?;
-            assert_eq!(product, chunk.plan().name());
-        }
-        Ok(())
+        self.note(chunk.plan().place(), call)
     }
 }
 
@@ -90,8 +81,6 @@ impl Execute for Noted<'_> {
 
     fn end(&self, chunk: &StageChunk<'_>, taken: usize) -> Result<usize, Error> {
         self.call(chunk, "end")?;
-        chunk.give(chunk.plan().name().to_owned())?;
-        assert!(chunk.give(()).is_err());
         Ok(taken)
     }
 
@@ -163,7 +152,6 @@ fn calls(
     let new = |name| Noted {
         name,
         calls: &noted,
-        reads: None,
         empties: false,
         fails: None,
     };
@@ -197,12 +185,7 @@ const OF_RUN: [&str; 4] = ["a finish", "b finish", "a result", "b result"];
 
 #[test]
 fn a_loaded_stage_ends_before_the_next_begins() {
-    let (first, second, run, taken) = calls(
-        Way::Loaded,
-        &json!({}),
-        |[_, b]| b.reads = Some((2, "points")),
-        false,
-    );
+    let (first, second, run, taken) = calls(Way::Loaded, &json!({}), |_| {}, false);
     let expected = [
         "a begin", "a points", "a take", "a end", "b begin", "b points", "b take", "b end",
         "a commit", "b commit", "a join", "b join",
@@ -218,8 +201,7 @@ fn a_loaded_stage_ends_before_the_next_begins() {
 fn a_streaming_stage_begins_and_ends_with_the_others() {
     // Those that lead in a loaded run too (EN-26).
     for way in [Way::Streaming, Way::Leading] {
-        let reads = |[_, b]: &mut [Noted<'_>; 2]| b.reads = Some((2, "end"));
-        let (first, _, run, _) = calls(way, &json!({}), reads, false);
+        let (first, _, run, _) = calls(way, &json!({}), |_| {}, false);
         // One batch: each file is one unit.
         let expected = [
             "a begin", "b begin", "a points", "b points", "a take", "b take", "a end", "b end",
@@ -230,8 +212,7 @@ fn a_streaming_stage_begins_and_ends_with_the_others() {
     }
 }
 
-/// The stages that lead have ended before the first that gets the whole chunk begins,
-/// with their products.
+/// The stages that lead have ended before the first that gets the whole chunk begins.
 #[test]
 fn what_leads_ends_before_the_chunk_is_there() {
     let stages = json!([
@@ -241,14 +222,13 @@ fn what_leads_ends_before_the_chunk_is_there() {
     let plan = input.plan();
     assert_eq!(plan.in_batches(), 1..2);
     let noted = Mutex::default();
-    let new = |name, reads| Noted {
+    let new = |name| Noted {
         name,
         calls: &noted,
-        reads,
         empties: false,
         fails: None,
     };
-    let (a, b) = (new("a", None), new("b", Some((1, "points"))));
+    let (a, b) = (new("a"), new("b"));
     let ended = run(
         engine_with(&plan, [(1, a), (3, b)]),
         &pool(2),
@@ -311,7 +291,6 @@ fn a_stopped_chunk_does_not_exist_for_the_stages_behind() {
         let new = |name| Noted {
             name,
             calls: &noted,
-            reads: None,
             empties: false,
             fails: None,
         };

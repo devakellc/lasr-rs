@@ -1,0 +1,7 @@
+[
+  {
+    "write_las": [
+      "@OUT@/csf_chunks.laz"
+    ]
+  }
+]

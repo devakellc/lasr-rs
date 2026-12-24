@@ -64,13 +64,9 @@ impl Units {
         } else {
             around * (of.points as f64 / self.points.max(1) as f64)
         };
-        let denser = area(of.declared) / takes;
-        // Of a box without an area, or one that no number tells, nothing is known.
-        if denser.is_nan() {
-            1.0
-        } else {
-            denser.max(1.0)
-        }
+        // Of two boxes without an area nothing is known: the greater of one and of what
+        // is no number is one.
+        (area(of.declared) / takes).max(1.0)
     }
 }
 
@@ -203,7 +199,12 @@ mod tests {
             is_octree: true,
             ..DECLARED
         };
-        assert_eq!(told(&octree, |_| [0.0, 0.0, 50.0, 100.0])[..], [100.0; 100]);
+        // The root and then nodes that lie in it, a hundredth of it each.
+        let nodes = |n: u64| match n {
+            0 => [0.0, 0.0, 50.0, 100.0],
+            _ => [0.0, n as f64, 5.0, n as f64 + 1.0],
+        };
+        assert_eq!(told(&octree, nodes)[..], [100.0; 100]);
     }
 
     #[test]
@@ -241,6 +242,11 @@ mod tests {
             ..kept()
         };
         assert_eq!(most(&of, 50.0), 50.0);
+        // Nor do units without one, of such a box.
+        let of_points = |edge: f64| [edge, 0.0, edge, 0.0];
+        assert!(first.saw(5, &line, id(0), 10_000, of_points(5.0)));
+        let of_line = Kept { source: 5, ..of };
+        assert_eq!(most(&of_line, 40.0), 50.0);
         // The sources of a chunk together, one of which cannot be opened.
         let unknown = Kept {
             extent: None,

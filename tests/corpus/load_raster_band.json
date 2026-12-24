@@ -1,0 +1,89 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "2177cf52702e"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "bde2c6a1c8cb",
+      "xmax": [
+        273500.0
+      ],
+      "xmin": [
+        273400.0
+      ],
+      "ymax": [
+        5274500.0
+      ],
+      "ymin": [
+        5274400.0
+      ]
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "double",
+      "description": "Value of the cell",
+      "filter": [],
+      "name": "cell",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "c13c45607ee6"
+    },
+    {
+      "algoname": "load_raster",
+      "band": 2,
+      "file": "@TESTDATA@/raster/topo_10m_beside.tif",
+      "filter": [],
+      "output": "",
+      "uid": "8bb911e7c3a8"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": false,
+      "connect": "8bb911e7c3a8",
+      "filter": [],
+      "operator": "=",
+      "output": "",
+      "store_in_attribute": "cell",
+      "uid": "6a14b7974bda"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/band.laz",
+      "uid": "928ea6b992bc"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

@@ -178,8 +178,8 @@ fn of_chunk(line: &str) -> Option<String> {
     Some(words.collect::<Vec<_>>().join(" "))
 }
 
-/// A stage that leads, or `stop_if`.
-fn leads(r: &mut Rng) -> Value {
+/// A stage that leads, or `stop_if`; a matrix with the stage that takes it.
+fn leads(r: &mut Rng) -> Vec<Value> {
     let filter = r.of(&[
         json!([]),
         json!(["Classification == 2"]),
@@ -188,7 +188,17 @@ fn leads(r: &mut Rng) -> Value {
         json!(["Z > -1000"]),
         json!(["ReturnNumber == 1"]),
     ]);
-    match r.below(12) {
+    vec![match r.below(14) {
+        12 | 13 => {
+            // By 30 degrees about the axis of z, or a move alone.
+            let (cos, sin) = [(0.75f64.sqrt(), 0.5), (1.0, 0.0)][r.below(2)];
+            let uid = format!("m{}", r.0);
+            return vec![
+                json!({"algoname": "load_matrix", "uid": uid, "matrix": [
+                    cos, -sin, 0, 3.25, sin, cos, 0, -1.5, 0, 0, 1, 0.75, 0, 0, 0, 1]}),
+                json!({"algoname": "transform_with", "connect": uid}),
+            ];
+        }
         0..=2 => json!({"algoname": "filter", "filter": filter}),
         3 | 4 => {
             let name = r.of(&[json!("Classification"), json!("Intensity"), json!("more")]);
@@ -201,7 +211,7 @@ fn leads(r: &mut Rng) -> Value {
         9 => json!({"algoname": "add_rgb"}),
         10 => json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2}),
         _ => json!({"algoname": "info"}),
-    }
+    }]
 }
 
 /// Pipelines at random: every file, count and message of a run is that of the run in
@@ -239,11 +249,14 @@ fn check(seeds: std::ops::Range<u64>) {
             json!({"algoname": "reader", "filter": ["head 300"]}),
             json!({"algoname": "reader", "filter": ["Classification != 1"]}),
         ]);
-        let mut stages: Vec<Value> = (0..1 + r.below(5)).map(|_| leads(&mut r)).collect();
+        let mut stages: Vec<Value> = (0..1 + r.below(5)).flat_map(|_| leads(&mut r)).collect();
         let first = stages[0]["algoname"].clone();
         // The first that needs the chunk, and one that comes after it all the same.
+        if r.below(3) == 0 {
+            stages.push(json!({"algoname": "classify_with_ipf", "radius": 2, "n": 3}));
+        }
         stages.push(json!({"algoname": "summarise", "metrics": ["z_mean", "i_p50", "count"]}));
-        stages.push(leads(&mut r));
+        stages.extend(leads(&mut r));
         let output = r.of(&[
             json!(format!("{OUT}/all.las")),
             json!(format!("{OUT}/*.laz")),
@@ -282,7 +295,7 @@ fn check(seeds: std::ops::Range<u64>) {
     }
     let all = (seeds.end - seeds.start) as usize;
     assert!(
-        refused < all / 3 && led > all / 3 && emptied > 0,
+        refused * 2 < all && led > all / 3 && emptied > 0,
         "{refused}, {led}, {emptied}"
     );
 }

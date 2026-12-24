@@ -164,18 +164,20 @@ fn chunks_wait_until_a_wrong_box_is_known() {
 }
 
 /// With a right box the first units of a file are enough for others to start, long
-/// before the chunk that decoded them is done, also when it only looked at them.
+/// before the chunk that decoded them is done.
 #[test]
 fn chunks_start_once_the_first_units_agree_with_the_box() {
     let directory = directory();
-    let n = 100_000;
-    let path = file(&directory, &grid(n / 1000), [0.0, 0.0, 99.9, 9.9], true);
-    let of = |i: u32| [0.0, 2.5 * f64::from(i), 99.9, 2.5 * f64::from(i) + 2.4];
-    // The second first chunk takes the last five pieces alone.
-    for (first, expected) in [(of(0), n), ([0.0, 9.45, 99.9, 9.95], n / 100 * 80)] {
+    let n = 200_000;
+    let path = file(&directory, &grid(n / 1000), [0.0, 0.0, 99.9, 19.9], true);
+    let of = |i: u32| [0.0, 5.0 * f64::from(i), 99.9, 5.0 * f64::from(i) + 4.95];
+    let few = [40.0, 1.0, 40.2, 1.2];
+    let (least, per_point) = estimate(&rectangles(&path, &[few]).plan());
+    // The second first chunk keeps the last five pieces alone.
+    let last = [0.0, 19.45, 99.9, 19.95];
+    for (first, expected) in [(of(0), n), (last, n / 100 * 75 + 5000)] {
         let input = rectangles(&path, &[first, of(1), of(2), of(3)]);
         let plan = input.plan();
-        let (_, per_point) = estimate(&plan);
         let begun = Begun::default();
         let act = |step: &str, chunk: usize, _: u64| {
             match (step, chunk) {
@@ -187,9 +189,10 @@ fn chunks_start_once_the_first_units_agree_with_the_box() {
             Ok(())
         };
         let pool = pool(1);
-        // Two with a quarter of the points each, times 1.5, and not with all of them.
-        let points = f64::from(n) * per_point * 0.75;
-        let runner = Runner::new(&pool, points as u64 * 2 + 5 * DECODER);
+        // Two of two units at once, with a quarter of the points each, times 1.5, and
+        // not one that may have all of them beside one of these.
+        let points = f64::from(n) * per_point;
+        let runner = Runner::new(&pool, points as u64 + 2 * (least + DECODER));
         let settings = RunSettings {
             look_below: 100.0,
             ..RunSettings::default()
@@ -198,6 +201,52 @@ fn chunks_start_once_the_first_units_agree_with_the_box() {
         assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
         let found: u64 = run.outcome.results.iter().flatten().sum();
         assert_eq!(found, u64::from(expected));
+    }
+}
+
+/// The same where each file is of one chunk, whose units no other needs: also when it
+/// only looks at them.
+#[test]
+fn the_first_units_of_a_chunk_alone_agree_with_the_box() {
+    let directories = [directory(), directory()];
+    let n = 200_000;
+    let large = file(
+        &directories[0],
+        &grid(n / 1000),
+        [0.0, 0.0, 99.9, 19.9],
+        true,
+    );
+    let far = file(&directories[1], &[[500.0, 500.0]], [500.0; 4], true);
+    let (least, per_point) = estimate(&rectangles(&far, &[[499.0, 499.0, 501.0, 501.0]]).plan());
+    let files = [large, far];
+    // A quarter from pieces that it decodes, and the last five of those that it looks at.
+    for (south, north, look_below, expected) in
+        [(0.0, 4.95, 0.0, n / 4), (19.45, 19.95, 100.0, 5000)]
+    {
+        let reader = json!({"xmin": [0.0, 499.0], "ymin": [south, 499.0],
+            "xmax": [99.9, 501.0], "ymax": [north, 501.0]});
+        let input = Input::of(pipeline(&files, &json!({}), &reader, &stages(false, false)));
+        let plan = input.plan();
+        let begun = Begun::default();
+        let act = |step: &str, chunk: usize, _: u64| {
+            match (step, chunk) {
+                ("begin", _) => begun.begins(chunk),
+                ("points", 0) => assert!(begun.has(1, LIMIT), "chunk 1 waits for its end"),
+                _ => {}
+            }
+            Ok(())
+        };
+        let pool = pool(1);
+        // The first with a quarter of the points, times 1.5, and not with all of them.
+        let points = f64::from(n) * per_point * 0.7;
+        let runner = Runner::new(&pool, points as u64 + 2 * (least + DECODER));
+        let settings = RunSettings {
+            look_below,
+            ..RunSettings::default()
+        };
+        let run = run(&plan, &runner, settings, &[], &Do { act });
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        assert_eq!(run.outcome.results, [Some(u64::from(expected)), Some(1)]);
     }
 }
 
@@ -274,6 +323,85 @@ fn counts_with_what_it_keeps(deletes: bool) {
     assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
     let kept = if deletes { 0 } else { u64::from(n) };
     assert_eq!(run.outcome.results, [Some(0), Some(kept), Some(0)]);
+}
+
+/// A chunk that runs counts with what it was let in with, corrected by the chunks
+/// before it, and with what those find that end while it runs.
+#[test]
+fn a_chunk_counts_with_what_others_kept_since_it_began() {
+    let directory = directory();
+    let n = 400_000;
+    let path = cluster(&directory, n);
+    let everywhere = [-300.0, -300.0, 300.0, 300.0];
+    let nothing = [40.0, 40.0, 41.0, 41.0];
+    // As large as the box around the cluster, and one four times as large.
+    let elsewhere = [60.0, 60.0, 65.0, 65.0];
+    let wide = [5.0, 5.0, 15.0, 15.0];
+    let input = rectangles(
+        &path,
+        &[
+            everywhere,
+            nothing,
+            wide,
+            elsewhere,
+            AROUND_CLUSTER,
+            nothing,
+        ],
+    );
+    let plan = input.plan();
+    let ended = Begun::default();
+    let begun = Begun::default();
+    let act = |step: &str, chunk: usize, _: u64| {
+        match (step, chunk) {
+            ("begin", 3) => {
+                begun.begins(3);
+                // It is a quarter too large by what `wide` kept, and four times that
+                // by the one beside it.
+                assert!(ended.has(4, LIMIT), "chunk 4 did not run beside chunk 3");
+                let beside = begun.has(5, Duration::from_millis(300));
+                assert!(!beside, "chunk 5 started beside chunk 3");
+            }
+            ("begin", _) => begun.begins(chunk),
+            // So that chunk 3 cannot start before `wide` has told what it kept.
+            ("end", 1) => assert!(ended.has(2, LIMIT), "chunk 2 did not run beside chunk 1"),
+            ("end", _) => ended.begins(chunk),
+            _ => {}
+        }
+        Ok(())
+    };
+    let pool = pool(1);
+    let (memory, per_point) = estimate(&rectangles(&path, &[nothing]).plan());
+    let points = f64::from(n) * per_point;
+    let mut runner = Runner::new(&pool, 2 * memory + (0.9 * points) as u64);
+    runner.most = 2.try_into().unwrap();
+    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+    assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+}
+
+/// A chunk that streams holds batches, whatever it keeps: others start beside it.
+#[test]
+fn chunks_that_stream_do_not_wait_for_the_first_units() {
+    let directory = directory();
+    let path = file(&directory, &grid(100), [-5e3, -5e3, 5e3, 5e3], true);
+    let files = [path];
+    let reader = json!({"xmin": [0.0, 0.0], "ymin": [0.0, 0.0], "xmax": [100.0, 100.0],
+        "ymax": [100.0, 100.0]});
+    let input = Input::of(pipeline(&files, &json!({}), &reader, &stages(true, false)));
+    let plan = input.plan();
+    assert_eq!((plan.mode(), plan.chunks().len()), (Mode::Streaming, 2));
+    let (memory, _) = estimate(&plan);
+    let begun = Begun::default();
+    let act = |step: &str, chunk: usize, _: u64| {
+        if step == "begin" {
+            begun.begins(chunk);
+            assert!(begun.has(1, LIMIT), "chunk 1 waits for chunk 0");
+        }
+        Ok(())
+    };
+    let pool = pool(1);
+    let runner = Runner::new(&pool, 4 * memory);
+    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+    assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
 }
 
 /// The first chunk of which the run says that it is too large, of chunks that run one

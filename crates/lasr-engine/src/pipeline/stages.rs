@@ -29,7 +29,9 @@
 use lasr_core::{Attribute, BoundingBox};
 
 use super::json::{scaling, storage};
-use super::{Metrics, Operation, PipelineError, Query, Stage, StageName, StopCondition};
+use super::{
+    Matrix, Metrics, Operation, Operator, PipelineError, Query, Stage, StageName, StopCondition,
+};
 
 type Result = std::result::Result<Stage, PipelineError>;
 
@@ -300,6 +302,39 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
 }
 
+/// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]
+/// (ST-14). With `check`, lasR's default, it may only turn and move points.
+///
+/// # Errors
+///
+/// A number that is not finite, a last row that is not `0 0 0 1`; with `check`, a
+/// matrix that scales, shears or mirrors.
+pub fn load_matrix(matrix: [f64; 16], check: bool) -> Result {
+    let matrix = Matrix::new(matrix).map_err(|e| refused("load_matrix", e.to_string()))?;
+    plain(Operation::LoadMatrix { matrix, check })
+}
+
+/// Moves the points by the raster, the triangulation or the matrix of the stage whose
+/// identifier is `connect` (ST-13, ST-14). lasR's defaults are
+/// [`Operator::Subtract`], no attribute and `bilinear`.
+///
+/// # Errors
+///
+/// [`Operator::Set`] without `store_in_attribute`.
+pub fn transform_with(
+    connect: &str,
+    operator: Operator,
+    store_in_attribute: Option<&str>,
+    bilinear: bool,
+) -> Result {
+    let stage = plain(Operation::TransformWith {
+        operator,
+        bilinear,
+        store_in: store_in_attribute.map(str::to_owned),
+    })?;
+    Ok(stage.with_connect(connect))
+}
+
 /// Counts points and describes them (ST-3). lasR's bins are 2 and 50 wide, and
 /// it has no metric.
 ///
@@ -341,6 +376,37 @@ pub fn write_las(
         gps_time_type: None,
     };
     Stage::new(operation, owned(filter), ofile)
+}
+
+/// Gives a class to the points whose mean distance to their `k` nearest neighbours is
+/// more than `m` deviations above the mean of all (FX-23). lasR's `k` is 8, its `m` 6,
+/// a whole number, and its class 18; it takes no filter.
+///
+/// # Errors
+///
+/// A `k` below 2, an `m` that is not finite, a filter that cannot be read.
+pub fn classify_with_sor(k: usize, m: f64, classification: u8, filter: &[&str]) -> Result {
+    let class = classification;
+    let operation = Operation::ClassifyWithSor { k, m, class };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Gives a class to the points with at most `n` others nearer than `r` (FX-24). lasR's
+/// `r` is 1, its `n` 0 and its class 18; it takes no filter.
+///
+/// `r` is the distance, in the unit of the coordinates. lasR looks as far as its square
+/// root: what `classify_with_ipf(2)` finds there is found here with 1.414 (D288).
+///
+/// # Errors
+///
+/// An `r` that is not above 0, a filter that cannot be read.
+pub fn classify_with_ipf(r: f64, n: usize, classification: u8, filter: &[&str]) -> Result {
+    let operation = Operation::ClassifyWithIpf {
+        radius: r,
+        n,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
 }
 
 /// Does nothing but ask for points, for tests.

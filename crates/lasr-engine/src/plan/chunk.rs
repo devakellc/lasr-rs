@@ -322,6 +322,26 @@ fn of_query(query: &Query, area: Edges, catalog: Edges, reach: f64) -> (Core, Op
 }
 
 impl Chunks {
+    /// The box that a merged raster of the run covers before it is aligned
+    /// (DM-27): that of the catalog, or with queries that of the core regions of
+    /// those whose box meets it, whether or not they make a chunk.
+    pub(crate) fn raster_bounds(&self) -> BoundingBox {
+        let Cut::Query { queries, .. } = &self.cut else {
+            return self.catalog;
+        };
+        // As many as there are chunks of this kind, so below 2³².
+        let regions = (0..queries.len()).filter_map(|i| self.core_of(i as u32).bounds());
+        let around = regions.map(|b| edges(&b)).reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        });
+        around.and_then(boxed).unwrap_or(self.catalog)
+    }
+
     /// The core region of the chunk of an index, before any split.
     pub(super) fn core_of(&self, index: u32) -> Core {
         let catalog = edges(&self.catalog);

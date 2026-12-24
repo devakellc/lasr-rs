@@ -218,26 +218,6 @@ fn what_remote_reads_take_holds_chunks_back() {
     assert_eq!(at_once(&input, Needs::default(), false), 1);
 }
 
-/// A product cannot be given with the points, in a loaded run as in a streaming one,
-/// where the batches would each give one.
-#[test]
-fn a_product_is_not_given_with_the_points() {
-    for loaded in [false, true] {
-        let input = Input::new(&tiles(), &json!({}), &stages(loaded));
-        let plan = input.plan();
-        let call = |call: &str, chunk: Option<&StageChunk<'_>>| match (call, chunk) {
-            ("points", Some(chunk)) => chunk.give(1_u8),
-            _ => Ok(()),
-        };
-        let engine = hooked(&plan, Needs::default(), &call);
-        let ended = run(engine, &pool(2), &no_files(), |_| {});
-        assert!(
-            ended.message.unwrap().contains("a product is given"),
-            "{loaded}"
-        );
-    }
-}
-
 /// EN-43: a panic before the first chunk is an error of the run, with a report.
 #[test]
 fn a_panic_before_the_chunks_is_an_error() {

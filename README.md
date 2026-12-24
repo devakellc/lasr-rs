@@ -12,9 +12,11 @@ standard error and does not hide the others; the exit status is then 1.
 `lasr run` runs one of the stages that are built so far: the reader with its
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
-`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), and
-`summarise`, `info`, `nothing` and `write_las`. A pipeline with another stage is
-refused before anything is read.
+`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
+find noise (`classify_with_sor`, `classify_with_ipf`), that move them by a
+matrix (`load_matrix` and `transform_with` it), and `summarise`, `info`,
+`nothing` and `write_las`. A pipeline with another stage is refused before
+anything is read.
 
 ```sh
 lasr info tiles/ --json
@@ -53,7 +55,9 @@ lasr run clip.json
 The result goes to standard output, or to the file of `--result`; progress,
 warnings and errors go to standard error. The exit status is 0 when all went
 well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
-143 or 129 after a signal. `lasr help` lists the options.
+143 or 129 after a signal. `lasr help` lists the options. `--memory` is what a
+run plans with, not a limit that holds: the process can take more, up to a third
+more of 1 GiB in what was measured.
 
 ## Documents
 
