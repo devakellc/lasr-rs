@@ -685,6 +685,11 @@ impl<'c> StageChunk<'c> {
         self.running.keeps_places()
     }
 
+    /// See [`RunningChunk::keeps_owners`].
+    pub fn keeps_owners(&self) -> bool {
+        self.running.keeps_owners()
+    }
+
     /// See [`RunningChunk::spare`].
     pub fn spare(&self) -> u64 {
         self.running.spare()

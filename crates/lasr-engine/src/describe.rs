@@ -528,8 +528,8 @@ pub(crate) fn cell(
 
 /// Which triangles a chunk owns, a byte for each of the two triangles of a point; and
 /// their numbers, for the stage that writes them.
-const OWN: f64 = 2.0;
-const NUMBERS: f64 = 2.0 * 4.0;
+pub(crate) const OWN: f64 = 2.0;
+pub(crate) const NUMBERS: f64 = 2.0 * 4.0;
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;

@@ -10,6 +10,9 @@ mod hulls;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
 mod made;
+#[allow(dead_code)]
+#[path = "../../src/plan/random.rs"]
+mod random;
 
 use std::sync::Arc;
 

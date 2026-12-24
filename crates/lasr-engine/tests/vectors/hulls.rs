@@ -1,14 +1,21 @@
 //! `hulls` (ST-33) and `triangulate` with an `output` (ST-34) in runs.
 
-use lasr_engine::engine::{Ended, Engine};
+use std::sync::Mutex;
+
+use lasr_engine::engine::{Ended, Engine, Needs};
 use lasr_engine::result::StageResult;
 use serde_json::{Value, json};
 
-use super::made::{Dir, Input, no_files, pool, run, tiles};
+use super::made::{Dir, Input, hooked, no_files, pool, run, tiles};
+use super::random::Random;
 use super::{features, is_well};
 
 fn ran(catalog: &Value, stages: &Value, threads: usize) -> Ended {
-    let input = Input::new(&tiles(), catalog, stages);
+    ran_over(&tiles(), catalog, stages, threads)
+}
+
+fn ran_over(files: &[String], catalog: &Value, stages: &Value, threads: usize) -> Ended {
+    let input = Input::new(files, catalog, stages);
     let plan = input.plan();
     let files = no_files();
     run(Engine::new(&plan).unwrap(), &pool(threads), &files, |_| {})
@@ -122,6 +129,191 @@ fn the_chunks_write_what_one_chunk_writes() {
     }
 }
 
+/// Writes a LAS 1.2 file of points in centimetres, whose box is theirs.
+fn write_las(dir: &Dir, name: &str, points: &[[i32; 3]]) -> String {
+    let mut file = vec![0; 227];
+    let mut put = |at: usize, bytes: &[u8]| file[at..at + bytes.len()].copy_from_slice(bytes);
+    let count = points.len() as u32;
+    put(0, b"LASF");
+    put(24, &[1, 2]);
+    put(94, &227u16.to_le_bytes());
+    put(96, &227u32.to_le_bytes());
+    put(105, &20u16.to_le_bytes());
+    put(107, &count.to_le_bytes());
+    put(111, &count.to_le_bytes());
+    for axis in 0..3 {
+        put(131 + 8 * axis, &0.01f64.to_le_bytes());
+        let all = || points.iter().map(|p| p[axis]);
+        let ends = [all().max().unwrap(), all().min().unwrap()];
+        for (k, end) in ends.into_iter().enumerate() {
+            put(
+                179 + 16 * axis + 8 * k,
+                &(f64::from(end) * 0.01).to_le_bytes(),
+            );
+        }
+    }
+    for point in points {
+        point.iter().for_each(|v| file.extend(v.to_le_bytes()));
+        // The first of one return, of class 1.
+        file.extend([0, 0, 0b1001, 1, 0, 0, 0, 0]);
+    }
+    std::fs::write(dir.0.join(name), file).unwrap();
+    dir.text(name)
+}
+
+/// D407: strips of 60 m that overlap, 20 m apart, of which one makes no chunk, and which
+/// share points or not, give each triangle of one chunk that has a corner of a file with a
+/// chunk, once. The boxes of three meet in the middle, and a point there does not say by
+/// its place which file has it. A `sort` before mixes the points of the files, and a filter
+/// takes some out.
+#[test]
+fn strips_that_overlap_write_each_triangle_once() {
+    let mut r = Random::new(407);
+    for round in 0..8 {
+        let dir = Dir::new();
+        let left_out = [Some(2), Some(1), None, Some(0)][round % 4];
+        let mut of_files: [Vec<[i32; 3]>; 3] = Default::default();
+        // The points of files with a chunk, by their places.
+        let mut owned = std::collections::HashSet::new();
+        for number in 0..3000 {
+            let file = number % 3;
+            let west = 2000 * file as i32;
+            let mut below = |most: u32| r.below(most) as i32;
+            let point = [west + below(6001), below(10_001), below(3000)];
+            let is_shared = round >= 4 && below(3) == 0;
+            let has = |of: usize| {
+                let west = 2000 * of as i32;
+                of == file || (is_shared && (west..=west + 6000).contains(&point[0]))
+            };
+            for (of, points) in of_files.iter_mut().enumerate().filter(|&(of, _)| has(of)) {
+                points.push(point);
+                if Some(of) != left_out && point[2] >= 300 {
+                    owned.insert([point[0], point[1]].map(|v| i64::from(v) * 1000));
+                }
+            }
+        }
+        let files: Vec<String> = (of_files.iter().enumerate())
+            .map(|(k, points)| write_las(&dir, &format!("{k}.las"), points))
+            .collect();
+        let max_edge = [0.0, 6.0][round / 2 % 2];
+        let mut stages = vec![
+            json!({"algoname": "filter", "filter": "Z < 3"}),
+            json!({"algoname": "sort"}),
+        ];
+        // The heights are those of the points, whatever the values are: here all 0.
+        let attribute = ["Z", "Intensity"][round % 2];
+        let own = both(&dir, max_edge, attribute);
+        stages.extend(own.as_array().unwrap().iter().cloned());
+        let stages = Value::from(stages);
+        is_well(&ran_over(&files, &json!({"chunk": 1000}), &stages, 2));
+        let is_owned = |corner: &[i64; 3]| owned.contains(&[corner[0], corner[1]]);
+        let mut expected = read(&dir).0;
+        let all = expected.len();
+        expected.retain(|triangle| triangle.iter().any(is_owned));
+        assert!(expected.len() > 1000, "{}", expected.len());
+        assert!(left_out.is_none() || max_edge > 0.0 || expected.len() < all);
+        let noprocess: Vec<bool> = (0..3).map(|file| Some(file) == left_out).collect();
+        let catalog = json!({"buffer": 200, "noprocess": noprocess});
+        let ended = ran_over(&files, &catalog, &stages, 4);
+        is_well(&ended);
+        let (triangles, of_mesh, of_hulls) = read(&dir);
+        assert!(triangles == expected, "{round}: {}", triangles.len());
+        assert_eq!(of_mesh, of_hulls);
+        let points: std::collections::HashSet<_> = of_files.iter().flatten().collect();
+        let mut corners = triangles.iter().flatten();
+        assert!(corners.all(|c| points.contains(&c.map(|v| (v / 1000) as i32))));
+        let report = format!("{:?}", ended.report);
+        assert!(!report.contains("makes them fewer"), "{report}");
+    }
+}
+
+/// D388 behind a matrix, where the place of a point no longer says which query holds it:
+/// two queries side by side, whose edge triangles cross, write each triangle that has a
+/// corner in one of them once.
+#[test]
+fn queries_behind_a_matrix_write_each_triangle_once() {
+    let mut r = Random::new(388);
+    let dir = Dir::new();
+    let points: Vec<_> = (0..3000)
+        .map(|_| [r.below(10_001), r.below(10_001), r.below(500)].map(|v| v as i32))
+        .collect();
+    let file = write_las(&dir, "all.las", &points);
+    // A quarter turn, which keeps the steps, and a way of a kilometre.
+    let matrix = [0, -1, 0, 1000, 1, 0, 0, 50, 0, 0, 1, 0, 0, 0, 0, 1];
+    let mut stages = vec![
+        json!({"algoname": "load_matrix", "uid": "m", "matrix": matrix}),
+        json!({"algoname": "transform_with", "connect": "m"}),
+    ];
+    stages.extend(both(&dir, 0.0, "Z").as_array().unwrap().iter().cloned());
+    let files = std::slice::from_ref(&file);
+    let whole = json!({"chunk": 1000});
+    is_well(&ran_over(files, &whole, &Value::from(stages.clone()), 2));
+    let held = |[x, y, _]: &[i32; 3]| (2000..=8000).contains(x) && (3000..=7000).contains(y);
+    let held = points.iter().filter(|point| held(point));
+    let turned = held.map(|[x, y, _]| [100_000 - y, 5000 + x].map(|v| i64::from(v) * 1000));
+    let held: std::collections::HashSet<_> = turned.collect();
+    let mut expected = read(&dir).0;
+    let all = expected.len();
+    expected.retain(|corners| corners.iter().any(|c| held.contains(&[c[0], c[1]])));
+    assert!(expected.len() > 500 && expected.len() < all - 500);
+    let queries = json!({"algoname": "reader",
+        "xmin": [20, 50.005], "ymin": [30, 30], "xmax": [50, 80], "ymax": [70, 70]});
+    let mut document = vec![
+        json!({"algoname": "build_catalog", "files": files, "buffer": 200}),
+        queries,
+    ];
+    document.extend(stages);
+    let input = Input::of(json!({ "pipeline": document }).to_string().as_bytes());
+    let plan = input.plan();
+    let files = no_files();
+    is_well(&run(Engine::new(&plan).unwrap(), &pool(2), &files, |_| {}));
+    let (triangles, of_mesh, of_hulls) = read(&dir);
+    assert!(
+        triangles == expected,
+        "{} of {}",
+        triangles.len(),
+        expected.len()
+    );
+    assert_eq!(of_mesh, of_hulls);
+}
+
+/// A lake at the edge of two files: the triangles across it have corners that a chunk does
+/// not read with a small buffer, and are missing. The warning says so, and with the buffer
+/// that it asks for all are there (ST-11).
+#[test]
+fn a_lake_at_an_edge_is_told() {
+    let mut r = Random::new(11);
+    let dir = Dir::new();
+    let files: Vec<String> = (0..2)
+        .map(|file| {
+            let mut points = Vec::new();
+            while points.len() < 4000 {
+                let point = [0, 1, 2].map(|_| r.below(10_001) as i32);
+                let point = [point[0] + 10_000 * file, point[1], point[2] / 10];
+                let [x, y] = [point[0] - 10_000, point[1] - 5000].map(f64::from);
+                if x.hypot(y) > 4500.0 {
+                    points.push(point);
+                }
+            }
+            write_las(&dir, &format!("{file}.las"), &points)
+        })
+        .collect();
+    let stages = both(&dir, 0.0, "Z");
+    let of = |catalog: Value| {
+        let ended = ran_over(&files, &catalog, &stages, 2);
+        is_well(&ended);
+        (read(&dir), format!("{:?}", ended.report))
+    };
+    let (all, _) = of(json!({"chunk": 1000}));
+    let (few, report) = of(json!({}));
+    assert!(few.1 < all.1 && few.0.len() < all.0.len());
+    assert!(report.contains("triangles can be missing at "), "{report}");
+    assert!(report.contains("a `buffer` larger than 20 "), "{report}");
+    let (wide, report) = of(json!({"buffer": 200}));
+    assert_eq!(wide, all);
+    assert!(!report.contains("can be missing"), "{report}");
+}
+
 /// Each chunk writes one feature of its hull (D365), and what is not sure is told once for
 /// each stage.
 #[test]
@@ -136,6 +328,44 @@ fn chunks_with_a_small_buffer_say_what_is_not_sure() {
         .matches("a `buffer` larger than 20 makes them fewer")
         .count();
     assert_eq!(told, 2, "{report}");
+}
+
+/// The outline is counted once its sides are known, before it is made (EN-24): 220 bytes a
+/// side.
+#[test]
+fn an_outline_is_counted_in_the_memory_of_its_chunk() {
+    let dir = Dir::new();
+    let stages = json!([
+        {"algoname": "triangulate", "uid": "t", "max_edge": 15, "use_attribute": "Z"},
+        {"algoname": "filter", "filter": "Z < 0"},
+        {"algoname": "hulls", "connect": "t", "output": dir.text("hulls.geojson")},
+        {"algoname": "filter", "filter": "Z < 0"},
+    ]);
+    let input = Input::new(&tiles(), &json!({"chunk": 1000}), &stages);
+    let plan = input.plan();
+    let counted = Mutex::new(Vec::new());
+    let call = |name: &'static str, chunk: Option<&lasr_engine::engine::StageChunk<'_>>| {
+        if name == "end" {
+            counted
+                .lock()
+                .unwrap()
+                .push(chunk.unwrap().runner().counted());
+        }
+        Ok(())
+    };
+    let files = no_files();
+    let engine = hooked(&plan, Needs::default(), &call);
+    is_well(&run(engine, &pool(1), &files, |_| {}));
+    let hulls = features(&dir.read("hulls.geojson"));
+    let rings = polygons(&hulls).into_iter().flatten();
+    let sides: usize = rings.map(|ring| ring.as_array().unwrap().len() - 1).sum();
+    let [before, after] = counted.into_inner().unwrap()[..] else {
+        panic!("two stages end")
+    };
+    assert!(
+        sides > 20 && after - before >= 220 * sides as u64,
+        "{sides}: {before} {after}"
+    );
 }
 
 /// Without a triangle there is no feature, and no crash as in lasR (V391).

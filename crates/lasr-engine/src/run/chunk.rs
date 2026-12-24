@@ -20,7 +20,7 @@ use super::supply::{Item, Supply, Work};
 use super::times::TileTimes;
 use super::window::{Indexed, Listed, WindowRun};
 use super::{Run, RunningChunk, Stages, error_of, lock, of_cloud};
-use crate::plan;
+use crate::plan::{self, Owners};
 use crate::reads::{FilePiece, Mode, Plain, ReadUnit, Reader, SchemaOfChunk, StoredBox, UnitId};
 use crate::runner::{self, Error, caught};
 
@@ -77,6 +77,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             plan: &chunk,
             points: None,
             keeps_places: false,
+            keeps_owners: false,
             spare: 0,
             times: AtomicU8::new(0),
             laid: 0,
@@ -98,6 +99,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         let schema = &of_chunk.schema;
         running.points = Some((Arc::clone(schema.schema()), of_chunk.first));
         running.keeps_places = self.plan.keeps_places(&chunk, &of_chunk);
+        running.keeps_owners = self.plan.keeps_owners(&chunk);
         let sources = self.sources(&window, &chunk, &of_chunk, &units)?;
         let mut state = self.stages.begin(&running)?;
         let supply = Supply::new(self, &window, runner, &sources, &units);
@@ -117,7 +119,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
 
     /// The sources that a chunk reads units of, by their places among its sources.
     fn sources<'s>(
-        &self,
+        &'s self,
         window: &WindowRun,
         chunk: &plan::Chunk,
         of_chunk: &'s SchemaOfChunk,
@@ -128,6 +130,8 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         read.dedup();
         let conversions = &of_chunk.schema.sources()[of_chunk.before..];
         let keeps_places = self.plan.keeps_places(chunk, of_chunk);
+        let keeps_owners = self.plan.keeps_owners(chunk);
+        let owners = keeps_owners.then(|| Arc::new(Owners::new(self.plan.chunks(), chunk)));
         let all = chunk.sources().iter().zip(conversions).enumerate();
         all.map(|(ordinal, (of, conversion))| {
             if read.binary_search(&of.index).is_err() {
@@ -158,6 +162,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 selected: selected.map(Arc::new),
                 indexed: indexed.map(Arc::new),
                 keeps_places,
+                owners: owners.clone(),
                 is_stripped: !of.core && conversion.drops(),
                 open,
             }))

@@ -5,6 +5,7 @@
 //! A case with a stage that this version does not have yet is refused with a
 //! message that says so, and is left out here; it joins once the stage is there.
 
+mod cases;
 mod features;
 mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
@@ -353,31 +354,25 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
-    let next = AtomicUsize::new(0);
     let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                while let Some(of) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let file = repository().join(of["file"].as_str().unwrap());
-                    let mut text = fs::read_to_string(file).unwrap();
-                    if text.contains("@DATA@") != large.is_some() {
-                        continue;
-                    }
-                    if let Some(dir) = large {
-                        text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
-                    }
-                    let id = of["id"].as_str().unwrap();
-                    let of_manifest = manifest["cases"][id]["deviations"].as_array();
-                    let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
-                    let case = Case { id, of, deviations };
-                    if let Some(files) = case.runs(&text) {
-                        done.fetch_add(1, Ordering::Relaxed);
-                        compared.fetch_add(files, Ordering::Relaxed);
-                    }
-                }
-            });
+    let name = |of: &Value| of["id"].as_str().unwrap().to_owned();
+    cases::each(cases, threads, name, |of| {
+        let file = repository().join(of["file"].as_str().unwrap());
+        let mut text = fs::read_to_string(file).unwrap();
+        if text.contains("@DATA@") != large.is_some() {
+            return;
+        }
+        if let Some(dir) = large {
+            text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
+        }
+        let id = of["id"].as_str().unwrap();
+        let of_manifest = manifest["cases"][id]["deviations"].as_array();
+        let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
+        let case = Case { id, of, deviations };
+        if let Some(files) = case.runs(&text) {
+            done.fetch_add(1, Ordering::Relaxed);
+            compared.fetch_add(files, Ordering::Relaxed);
         }
     });
     (done.into_inner(), compared.into_inner())
