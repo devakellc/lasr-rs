@@ -374,12 +374,16 @@ fn no_memory(cloth: &Cloth, parameters: &Parameters) -> Error {
 
 /// As many values as the cloth has particles, or an error when the system has no
 /// memory for them.
-fn filled<T: Clone>(value: T, cloth: &Cloth, parameters: &Parameters) -> Result<Vec<T>, Error> {
+fn filled<T>(
+    cloth: &Cloth,
+    parameters: &Parameters,
+    value: impl FnMut() -> T,
+) -> Result<Vec<T>, Error> {
     let mut values = Vec::new();
     values
         .try_reserve_exact(cloth.len())
         .map_err(|_| no_memory(cloth, parameters))?;
-    values.resize(cloth.len(), value);
+    values.resize_with(cloth.len(), value);
     Ok(values)
 }
 

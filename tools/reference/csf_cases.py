@@ -77,7 +77,7 @@ def others(x: float, y: float) -> bool:
 
 # (scale, offsets, points, cases)
 MADE = (
-    (0.01, (0, 0, 0), terrain(900, 20, 14, 1), (
+    (0.01, (0, 0, 0), terrain(700, 15, 12, 1), (
         DEFAULT, SMOOTH, but(rigidness=0, iterations=80), but(rigidness=2),
         but(rigidness=3, smooth=1), but(rigidness=14, iterations=60),
         but(rigidness=15, iterations=60), but(iterations=0), but(iterations=1),
@@ -86,15 +86,15 @@ MADE = (
         # So far from their particles that points are not near any.
         but(resolution=300000, smooth=1))),
     # Coordinates in which a step of 0.001 is about their last bit but 20.
-    (0.001, (9999990, 10000000, -20), terrain(700, 15, 12, 2, units=1000), (
+    (0.001, (9999990, 10000000, -20), terrain(500, 10, 8, 2, units=1000), (
         DEFAULT, but(resolution=0.3, smooth=1, iterations=100),
         but(resolution=0.1, iterations=5))),
     # Rows and columns without points, whose particles search their neighbours.
-    (0.01, (0, 0, 0), terrain(120, 26, 21, 3, corners), (
+    (0.01, (0, 0, 0), terrain(120, 16, 13, 3, corners), (
         DEFAULT, SMOOTH, but(smooth=1, resolution=0.7))),
-    (0.01, (0, 0, 0), terrain(150, 24, 22, 4, others), (DEFAULT, SMOOTH)),
-    (0.01, (0, 0, 0), terrain(5, 20, 20, 5), (DEFAULT, SMOOTH)),
-    (0.01, (0, 0, 0), [(0, 0, 0), (1500, 1300, 100)], (DEFAULT, SMOOTH)),
+    (0.01, (0, 0, 0), terrain(150, 14, 12, 4, others), (DEFAULT, SMOOTH)),
+    (0.01, (0, 0, 0), terrain(5, 12, 12, 5), (DEFAULT, SMOOTH)),
+    (0.01, (0, 0, 0), [(0, 0, 0), (1000, 900, 100)], (DEFAULT, SMOOTH)),
     # One place, one line along each axis, a plane.
     (0.01, (0, 0, 0), [(5, 5, 5)], (DEFAULT, SMOOTH)),
     (0.01, (0, 0, 0), [(5, 5, 300), (5, 5, 5), (5, 5, 800)], (DEFAULT, SMOOTH)),

@@ -16,20 +16,26 @@
 //! And the threads take such bands of rows in turn, each staying behind the
 //! thread of the band before.
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
-use super::{Cloth, Error, NEIGHBOURS, Parameters, filled, neighbours};
+use super::{Cloth, Error, NEIGHBOURS, Parameters, filled};
 
 /// The particles of a block of work, for loops without an order.
 const WORK: usize = 1 << 14;
-/// The rows that are worked on at a time, 4 at least.
-const LANES: usize = 4;
+/// The rows of a band, which are worked on at a time, 4 at least.
+const LANES: usize = 8;
+/// Those and the rows of their neighbours.
+const ROWS: usize = LANES + 4;
 /// How many columns a row stays behind the row before it.
 const LAG: usize = 4;
-/// How many columns a thread goes before it looks at the band before again.
-const STRIDE: usize = 128;
+/// How many slanted columns the neighbours are away, 2 columns and 2 rows.
+const REACH: usize = 2 + 2 * LAG;
+/// How many steps a thread goes before it looks at the band before again,
+/// [`REACH`] at least.
+const STRIDE: usize = 64;
 
 /// What is kept of the movement from step to step, `1 - DAMPING`.
 const KEPT: f64 = 1.0 - 0.01;
@@ -61,20 +67,14 @@ pub(super) fn run(
     let fall = -GRAVITY * time * time;
     let rigidness = parameters.rigidness as usize;
     let mut fabric = Fabric {
-        positions: Vec::new(),
-        movable: filled(true, cloth, parameters)?,
+        positions: filled(cloth, parameters, || AtomicU64::new(cloth.start.to_bits()))?,
+        movable: filled(cloth, parameters, || true)?,
         both: *BOTH.get(rigidness).unwrap_or(&0.5),
         one: *ONE.get(rigidness).unwrap_or(&1.0),
         columns: cloth.columns,
         rows: cloth.rows,
     };
-    let mut last = filled(cloth.start, cloth, parameters)?;
-    // An `AtomicU64` cannot be cloned, but the vector is made in place.
-    let mut positions = filled(cloth.start, cloth, parameters)?
-        .into_iter()
-        .map(|p| AtomicU64::new(p.to_bits()))
-        .collect();
-    std::mem::swap(&mut fabric.positions, &mut positions);
+    let mut last = filled(cloth, parameters, || cloth.start)?;
 
     let mut still = 0;
     for _ in 0..parameters.iterations {
@@ -169,22 +169,23 @@ impl Fabric {
     /// thread that goes row by row.
     fn draw(&self) {
         let bands = self.rows.div_ceil(LANES);
+        // More would only wait for each other.
+        let useful = self.steps().div_ceil(LANES * LAG + REACH + STRIDE);
+        let threads = rayon::current_num_threads().min(bands).min(useful);
         // A band is taken by a thread that works on it at once, and waits for the
         // band before alone, which was taken before: nobody waits for a task that
         // has not started.
-        let threads = rayon::current_num_threads()
-            .min(bands)
-            .min(self.steps().div_ceil(LANES * LAG + STRIDE));
         let taken = AtomicUsize::new(0);
         let done: Vec<AtomicUsize> = (0..bands).map(|_| AtomicUsize::new(0)).collect();
         let work = || {
+            let mut strip = Strip::new();
             loop {
                 let band = taken.fetch_add(1, Ordering::Relaxed);
                 if band >= bands {
                     break;
                 }
                 let before = band.checked_sub(1).map(|b| &done[b]);
-                self.band(band * LANES, before, &done[band]);
+                self.band(&mut strip, band * LANES, before, &done[band]);
             }
         };
         if threads < 2 {
@@ -199,135 +200,184 @@ impl Fabric {
         self.columns + (LANES - 1) * LAG
     }
 
-    /// Works on the rows from `first` on, behind the band before.
-    fn band(&self, first: usize, before: Option<&AtomicUsize>, done: &AtomicUsize) {
+    /// Works on the rows from `first` on, behind the band before. `done` counts
+    /// the slanted columns that this band has finished with.
+    fn band(
+        &self,
+        strip: &mut Strip,
+        first: usize,
+        before: Option<&AtomicUsize>,
+        done: &AtomicUsize,
+    ) {
+        let _all = All(done);
         let steps = self.steps();
         let mut from = 0;
+        // The slanted column s of the cloth is column s + REACH - from of the
+        // strip, which holds those that the steps up to `to` reach.
+        let mut held = 0;
         while from < steps {
             let to = (from + STRIDE).min(steps);
             if let Some(before) = before {
-                // The last row of the band before has passed the column 4 beyond
-                // that of the first row of this one.
-                let needed = (to + LANES * LAG).min(steps);
-                let mut tries = 0u32;
-                // Acquires what the thread of that band wrote.
-                while before.load(Ordering::Acquire) < needed {
-                    tries += 1;
-                    if tries < 100 {
-                        std::hint::spin_loop();
-                    } else {
-                        std::thread::yield_now();
-                    }
-                }
+                // Column s of this band is s + LANES * LAG of the band before.
+                wait(before, to + REACH + LANES * LAG);
             }
-            self.stretch(first, from, to);
-            done.store(to, Ordering::Release);
+            let width = to - from + 2 * REACH;
+            self.exchange(strip, first, from, held..width, true);
+            let whole = first >= 2
+                && first + LANES + 2 <= self.rows
+                && from >= (LANES - 1) * LAG + 2
+                && to + 2 <= self.columns;
+            let columns = REACH..REACH + to - from;
+            match (whole, self.both == self.one) {
+                (true, true) => columns.for_each(|c| self.step::<false, true>(strip, c)),
+                (true, false) => columns.for_each(|c| self.step::<false, false>(strip, c)),
+                (false, _) => columns.for_each(|c| self.step::<true, false>(strip, c)),
+            }
+            // The steps after these reach no farther back than REACH.
+            let finished = if to == steps { width } else { to - from };
+            self.exchange(strip, first, from, 0..finished, false);
+            if to < steps {
+                done.store(to - REACH, Ordering::Release);
+            }
+            strip.heights.copy_within(finished..width, 0);
+            strip.moves.copy_within(finished..width, 0);
+            strip.there.copy_within(finished..width, 0);
+            held = width - finished;
             from = to;
         }
     }
 
-    /// The steps of a band from `from` to before `to`.
-    fn stretch(&self, first: usize, from: usize, to: usize) {
-        // Within these every row is at a particle with all its neighbours.
-        let whole = first >= 2 && first + LANES + 2 <= self.rows;
-        let start = (LANES - 1) * LAG + 2;
-        let end = self.columns - 2;
-        let (start, end) = if whole && start < end {
-            (start.clamp(from, to), end.clamp(from, to))
-        } else {
-            (to, to)
-        };
-        for step in from..start {
-            self.apart(first, step);
+    /// Copies slanted columns from the cloth into the strip, or their heights
+    /// back.
+    fn exchange(
+        &self,
+        strip: &mut Strip,
+        first: usize,
+        from: usize,
+        columns: Range<usize>,
+        load: bool,
+    ) {
+        if load {
+            strip.heights[columns.clone()].fill([0.0; ROWS]);
+            strip.moves[columns.clone()].fill([0; ROWS]);
+            strip.there[columns.clone()].fill([0; ROWS]);
         }
-        for step in start..end {
-            self.together(first * self.columns + step);
-        }
-        for step in end.max(start)..to {
-            self.apart(first, step);
-        }
-    }
-
-    /// One step of a band, row after row, for the rows that the cloth has and
-    /// that are within it.
-    fn apart(&self, first: usize, step: usize) {
-        for lane in 0..LANES {
-            let (row, Some(column)) = (first + lane, step.checked_sub(lane * LAG)) else {
-                break;
+        for lane in 0..ROWS {
+            let Some(row) = (first + lane).checked_sub(2).filter(|&r| r < self.rows) else {
+                continue;
             };
-            if row < self.rows && column < self.columns {
-                self.particle(column, row);
+            // Column c of the strip is column c + ahead - behind of the cloth.
+            let ahead = from + 2 * LAG;
+            let behind = REACH + lane * LAG;
+            let start = columns.start.max(behind.saturating_sub(ahead));
+            let end = columns
+                .end
+                .min((self.columns + behind).saturating_sub(ahead));
+            if start >= end {
+                continue;
             }
-        }
-    }
-
-    fn position(&self, particle: usize) -> f64 {
-        f64::from_bits(self.positions[particle].load(Ordering::Relaxed))
-    }
-
-    fn set(&self, particle: usize, position: f64) {
-        self.positions[particle].store(position.to_bits(), Ordering::Relaxed);
-    }
-
-    /// Draws one particle and its neighbours together
-    /// (`Particle::satisfyConstraintSelf`).
-    fn particle(&self, column: usize, row: usize) {
-        let at = row * self.columns + column;
-        let moves = self.movable[at];
-        let mut position = self.position(at);
-        for neighbour in neighbours(column, row, self.columns, self.rows) {
-            let other = self.position(neighbour);
-            let other_moves = self.movable[neighbour];
-            let share = if moves && other_moves {
-                self.both
+            let cells = row * self.columns + start + ahead - behind;
+            let cells = cells..cells + end - start;
+            let heights = strip.heights[start..end].iter_mut().map(|c| &mut c[lane]);
+            let cloth = &self.positions[cells.clone()];
+            if load {
+                for (height, position) in heights.zip(cloth) {
+                    *height = f64::from_bits(position.load(Ordering::Relaxed));
+                }
+                let moves = strip.moves[start..end].iter_mut().map(|c| &mut c[lane]);
+                for (moves, &movable) in moves.zip(&self.movable[cells]) {
+                    *moves = u64::from(movable).wrapping_neg();
+                }
+                let there = strip.there[start..end].iter_mut().map(|c| &mut c[lane]);
+                there.for_each(|there| *there = u64::MAX);
             } else {
-                self.one
-            };
-            let pull = (other - position) * share;
-            if moves {
-                position += pull;
-            }
-            if other_moves {
-                self.set(neighbour, other - pull);
-            }
-        }
-        self.set(at, position);
-    }
-
-    /// The same for the particles of all rows of a band, that of the first being
-    /// `at`. They have no neighbour in common.
-    fn together(&self, at: usize) {
-        let at: [usize; LANES] = std::array::from_fn(|lane| at + lane * (self.columns - LAG));
-        let moves = at.map(|at| self.movable[at]);
-        let mut positions = at.map(|at| self.position(at));
-        for (dx, dy) in NEIGHBOURS {
-            let away = dy * self.columns as isize + dx;
-            let neighbour = at.map(|at| at.wrapping_add_signed(away));
-            let others = neighbour.map(|n| self.position(n));
-            let others_move = neighbour.map(|n| self.movable[n]);
-            let mut moved = [0.0; LANES];
-            for lane in 0..LANES {
-                let share = if moves[lane] && others_move[lane] {
-                    self.both
-                } else {
-                    self.one
-                };
-                let pull = (others[lane] - positions[lane]) * share;
-                moved[lane] = if others_move[lane] {
-                    others[lane] - pull
-                } else {
-                    others[lane]
-                };
-                if moves[lane] {
-                    positions[lane] += pull;
+                for (height, position) in heights.zip(cloth) {
+                    position.store(height.to_bits(), Ordering::Relaxed);
                 }
             }
+        }
+    }
+
+    /// Draws one particle of each row of a band and its neighbours together
+    /// (`Particle::satisfyConstraintSelf`): those of a slanted column, which have
+    /// no neighbour in common. With `EDGE` some may be missing; `SAME` says that
+    /// the two shares are.
+    #[inline(always)]
+    fn step<const EDGE: bool, const SAME: bool>(&self, strip: &mut Strip, column: usize) {
+        let (both, one) = (self.both.to_bits(), self.one.to_bits());
+        let mut heights = *lanes(&strip.heights[column], 2);
+        let moves = *lanes(&strip.moves[column], 2);
+        let there = *lanes(&strip.there[column], 2);
+        for (dx, dy) in NEIGHBOURS {
+            let column = column.wrapping_add_signed(dx + dy * LAG as isize);
+            let row = 2usize.wrapping_add_signed(dy);
+            let others_move = lanes(&strip.moves[column], row);
+            let others_there = lanes(&strip.there[column], row);
+            let others = &mut strip.heights[column][row..row + LANES];
+            let others: &mut [f64; LANES] = others.try_into().expect("as many");
             for lane in 0..LANES {
-                self.set(neighbour[lane], moved[lane]);
+                let two = moves[lane] & others_move[lane];
+                let share = if SAME { one } else { both & two | one & !two };
+                let pull = ((others[lane] - heights[lane]) * f64::from_bits(share)).to_bits();
+                let (mut mine, mut other) = (moves[lane], others_move[lane]);
+                if EDGE {
+                    mine &= others_there[lane];
+                    other &= there[lane];
+                }
+                heights[lane] += f64::from_bits(pull & mine);
+                others[lane] -= f64::from_bits(pull & other);
             }
         }
-        for lane in 0..LANES {
-            self.set(at[lane], positions[lane]);
+        strip.heights[column][2..2 + LANES].copy_from_slice(&heights);
+    }
+}
+
+/// The values of the rows of a band, `row` rows from the first of the strip.
+#[inline(always)]
+fn lanes<T>(column: &[T; ROWS], row: usize) -> &[T; LANES] {
+    column[row..row + LANES].try_into().expect("as many")
+}
+
+/// Says that a band is through when it is dropped, also by a panic, after which
+/// the threads behind it must not wait for ever.
+struct All<'a>(&'a AtomicUsize);
+
+impl Drop for All<'_> {
+    fn drop(&mut self) {
+        self.0.store(usize::MAX, Ordering::Release);
+    }
+}
+
+/// Waits until another thread has got to `needed`, and sees what it wrote.
+fn wait(done: &AtomicUsize, needed: usize) {
+    let mut tries = 0u32;
+    while done.load(Ordering::Acquire) < needed {
+        tries += 1;
+        if tries < 100 {
+            std::hint::spin_loop();
+        } else {
+            std::thread::yield_now();
+        }
+    }
+}
+
+/// A piece of a band with the 2 rows before and after it, in slanted columns, in
+/// which each row is [`LAG`] columns behind the row before: the particles that a
+/// step works on lie side by side, and so do their neighbours of one kind.
+struct Strip {
+    heights: Vec<[f64; ROWS]>,
+    /// All bits for a particle that moves, for one that is there, or none.
+    moves: Vec<[u64; ROWS]>,
+    there: Vec<[u64; ROWS]>,
+}
+
+impl Strip {
+    fn new() -> Self {
+        let columns = STRIDE + 2 * REACH;
+        Self {
+            heights: vec![[0.0; ROWS]; columns],
+            moves: vec![[0; ROWS]; columns],
+            there: vec![[0; ROWS]; columns],
         }
     }
 }

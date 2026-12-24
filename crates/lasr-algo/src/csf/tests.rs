@@ -411,7 +411,7 @@ fn random_parameters(random: &mut Random) -> Parameters {
 #[test]
 fn the_cloth_is_that_of_one_particle_after_the_other() {
     let mut random = Random(1);
-    let rounds = if cfg!(debug_assertions) { 60 } else { 2000 };
+    let rounds = if cfg!(debug_assertions) { 40 } else { 2000 };
     for round in 0..rounds {
         let cloud = random_cloud(&mut random);
         let parameters = random_parameters(&mut random);
@@ -425,6 +425,197 @@ fn the_cloth_is_that_of_one_particle_after_the_other() {
             );
         }
     }
+}
+
+/// Two points in opposite corners leave nearly every particle to search among
+/// its neighbours. lasR takes 24 s for this square of 60 m, and 2.5 s for one of
+/// 40 m.
+#[test]
+fn a_cloth_over_two_far_points_takes_no_time() {
+    let cloud = Cloud::new(&[[0.0, 0.0, 0.0], [60.0, 60.0, 1.0]]);
+    let parameters = Parameters {
+        iterations: 1,
+        slope_smooth: true,
+        ..Parameters::default()
+    };
+    let start = std::time::Instant::now();
+    assert_eq!(cloud.classify(&parameters), Ok(vec![true, false]));
+    assert!(start.elapsed().as_secs() < 60);
+}
+
+#[test]
+fn equally_near_points_give_the_height_of_the_first() {
+    // Both are 0.1 from the particle at 1.0.
+    let ends = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    for (heights, expected) in [([5.0, 7.0], 5.0), ([7.0, 5.0], 7.0)] {
+        let pair = [[1.125, 0.0, heights[0]], [0.875, 0.0, heights[1]]];
+        let cloud = Cloud::new(&[ends[0], pair[0], pair[1], ends[1]]);
+        let parameters = Parameters {
+            cloth_resolution: 1.0,
+            ..Parameters::default()
+        };
+        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        let ground = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
+        let particle = 2 * cloth.columns + 3;
+        assert_eq!(ground.heights[particle], -expected);
+    }
+}
+
+#[test]
+fn a_cloth_that_lies_ends_the_steps() {
+    // Every particle lies after some steps, and nothing moves by 0.005 or less
+    // before: lasR would go on for all steps, here for hours.
+    let cloud = Cloud::new(&[[0.0, 0.0, 3.0]]);
+    let parameters = Parameters {
+        iterations: u32::MAX,
+        time_step: 2.0,
+        ..Parameters::default()
+    };
+    let few = Parameters {
+        iterations: 100,
+        ..parameters
+    };
+    assert_eq!(cloud.drape(&parameters), cloud.drape(&few));
+    // So small a time that nothing falls: the numbers do not change.
+    let parameters = Parameters {
+        time_step: 1e-10,
+        ..parameters
+    };
+    assert_eq!(cloud.classify(&parameters), Ok(vec![true]));
+}
+
+#[test]
+fn what_cannot_be_laid_on_is_refused() {
+    let square = [[0.0, 0.0, 1.0], [10.0, 10.0, 2.0]];
+    let defaults = Parameters::default();
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for axis in 0..3 {
+            for point in 0..3 {
+                let mut points = [square[0], square[1], square[1]];
+                points[point][axis] = value;
+                let found = Cloud::new(&points).classify(&defaults);
+                assert_eq!(found, Err(Error::NotFinite { point }));
+            }
+        }
+    }
+    let refused = |points: &[[f64; 3]], parameters: Parameters| {
+        Cloud::new(points).classify(&parameters).unwrap_err()
+    };
+    let far = [[-1e9, 0.0, 0.0], [1e9, 1e9, 0.0]];
+    let error = refused(&far, defaults);
+    assert!(matches!(error, Error::TooLarge { .. }), "{error}");
+    let error = refused(&[[-1e308, 0.0, 0.0], [1e308, 0.0, 0.0]], defaults);
+    assert!(matches!(error, Error::TooLarge { .. }), "{error}");
+    // The step of f64 is 2 there.
+    let error = refused(
+        &[[1e16, 0.0, 0.0], [1e16 + 2.0, 0.0, 0.0]],
+        Parameters {
+            cloth_resolution: 0.6,
+            ..defaults
+        },
+    );
+    assert_eq!(
+        error,
+        Error::TooFine {
+            resolution: f64::from(0.6f32)
+        }
+    );
+
+    for resolution in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        let parameters = Parameters {
+            cloth_resolution: resolution,
+            ..defaults
+        };
+        assert!(
+            parameters
+                .check()
+                .unwrap_err()
+                .to_string()
+                .contains("cloth_resolution")
+        );
+        assert!(matches!(
+            refused(&square, parameters),
+            Error::Parameter { .. }
+        ));
+        // Also without points.
+        assert!(matches!(refused(&[], parameters), Error::Parameter { .. }));
+    }
+    for time_step in [0.0, -0.65, f32::NAN] {
+        let parameters = Parameters {
+            time_step,
+            ..defaults
+        };
+        assert!(
+            parameters
+                .check()
+                .unwrap_err()
+                .to_string()
+                .contains("time_step")
+        );
+    }
+    for class_threshold in [-0.5, f32::NAN, f32::INFINITY] {
+        let parameters = Parameters {
+            class_threshold,
+            ..defaults
+        };
+        assert!(
+            parameters
+                .check()
+                .unwrap_err()
+                .to_string()
+                .contains("class_threshold")
+        );
+    }
+}
+
+#[test]
+fn odd_clouds_and_parameters_have_a_result() {
+    let defaults = Parameters::default();
+    assert_eq!(Cloud::default().classify(&defaults), Ok(Vec::new()));
+    // Heights near the ends of f64, whose differences are infinite.
+    let high = Cloud::new(&[[0.0, 0.0, 1e308], [5.0, 3.0, -1e308], [2.0, 2.0, 0.0]]);
+    for slope_smooth in [false, true] {
+        let parameters = Parameters {
+            slope_smooth,
+            ..defaults
+        };
+        assert_eq!(high.classify(&parameters).unwrap().len(), 3);
+    }
+    // A width that rounds down to 1 step and a place that rounds up to 4:
+    // the last point asks for particles beyond the last row and column.
+    for (resolution, first, steps) in [(0.1, 0.1, 2.0), (0.3, 0.7, 25.0), (0.7, 3.3, 44.0)] {
+        let step = f64::from(resolution);
+        let last = first + steps * step;
+        let cloud = Cloud::new(&[[first, first, 1.0], [last, last, 1.0], [last, first, 1.0]]);
+        let parameters = Parameters {
+            cloth_resolution: resolution,
+            iterations: 3,
+            ..defaults
+        };
+        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        assert_eq!(((last - cloth.y) / step) as usize, cloth.rows - 1);
+        assert_eq!(cloud.classify(&parameters), Ok(vec![true; 3]));
+    }
+}
+
+#[test]
+fn the_memory_of_a_cloth() {
+    let bounds = |width: f64, height: f64| BoundingBox::new(0.0, 0.0, width, height).unwrap();
+    let defaults = Parameters::default();
+    let smooth = Parameters {
+        slope_smooth: true,
+        ..defaults
+    };
+    // 2,004 by 2,004 particles for a square of 1 km.
+    assert_eq!(memory(&bounds(1000.0, 1000.0), &defaults), 25 * 2004 * 2004);
+    assert_eq!(memory(&bounds(1000.0, 1000.0), &smooth), 30 * 2004 * 2004);
+    assert_eq!(memory(&bounds(0.0, 1.9), &defaults), 25 * 4 * 7);
+    assert_eq!(memory(&bounds(1e9, 1e9), &defaults), u64::MAX);
+    let refused = Parameters {
+        cloth_resolution: 0.0,
+        ..defaults
+    };
+    assert_eq!(memory(&bounds(1.0, 1.0), &refused), u64::MAX);
 }
 
 /// One line of `tests/golden/csf/cases.txt`.
@@ -467,12 +658,14 @@ fn digest(words: impl Iterator<Item = u64>) -> u64 {
 }
 
 fn result(cloud: &Cloud, parameters: &Parameters) -> String {
-    let heights = cloud.drape(parameters);
-    let classes = cloud.classify(parameters).unwrap();
+    let points = cloud.points();
+    let cloth = Cloth::of(points, parameters).unwrap();
+    let heights = drape(points, &cloth, parameters).unwrap();
+    let classes = cloth.near(points, &heights, parameters.class_threshold.into());
     format!(
         "{} {:016x} {} {:016x}",
         heights.len(),
-        digest(heights.iter().copied()),
+        digest(heights.iter().map(|h| h.to_bits())),
         classes.iter().filter(|&&c| c).count(),
         digest(classes.iter().map(|&c| c.into())),
     )

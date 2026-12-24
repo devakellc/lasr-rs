@@ -43,9 +43,9 @@ pub(super) fn ground(
     parameters: &Parameters,
 ) -> Result<Ground, Error> {
     let own = nearest(points, cloth, parameters)?;
-    let mut heights = filled(NONE, cloth, parameters)?;
+    let mut heights = filled(cloth, parameters, || NONE)?;
     along_lines(&own, &mut heights, cloth.columns);
-    let stuck = filled(0, cloth, parameters)?;
+    let stuck = filled(cloth, parameters, || 0)?;
     let mut search = Search {
         own: &own,
         marks: stuck,
@@ -55,7 +55,7 @@ pub(super) fn ground(
     for particle in 0..heights.len() {
         if heights[particle] <= NONE {
             if search.distance.is_empty() {
-                search.distance = filled(u32::MAX, cloth, parameters)?;
+                search.distance = filled(cloth, parameters, || u32::MAX)?;
                 search.measure();
             }
             heights[particle] = search.from(particle);
@@ -68,8 +68,8 @@ pub(super) fn ground(
 /// The height of the nearest point of each particle, the first of equally near
 /// ones.
 fn nearest(points: Points<'_>, cloth: &Cloth, parameters: &Parameters) -> Result<Vec<f64>, Error> {
-    let mut own = filled(NONE, cloth, parameters)?;
-    let mut distance = filled(FAR, cloth, parameters)?;
+    let mut own = filled(cloth, parameters, || NONE)?;
+    let mut distance = filled(cloth, parameters, || FAR)?;
     for ((&x, &y), &z) in points.x.iter().zip(points.y).zip(points.z) {
         let column = ((x - cloth.x) / cloth.step + 0.5) as usize;
         let row = ((y - cloth.y) / cloth.step + 0.5) as usize;
