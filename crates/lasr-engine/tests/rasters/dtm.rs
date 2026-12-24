@@ -189,6 +189,18 @@ fn counted(made: &Made) -> u64 {
     numbers.sum()
 }
 
+/// What each of some cases gives, all at once.
+fn at_once<T: Sync, R: Send>(cases: &[T], of: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|scope| {
+        let threads: Vec<_> = cases.iter().map(|case| scope.spawn(|| of(case))).collect();
+        let ended = threads.into_iter().map(|thread| match thread.join() {
+            Ok(given) => given,
+            Err(what) => std::panic::resume_unwind(what),
+        });
+        ended.collect()
+    })
+}
+
 /// A pipeline over files, with the arguments of the catalog and in `reader` those of the
 /// reader.
 fn text_of(files: &[String], arguments: &Value, stages: &Value) -> Vec<u8> {
@@ -370,19 +382,18 @@ fn large_fixtures_chunks_say_which_cells_they_do_not_know() {
 fn chunks_say_which_cells_they_do_not_know() {
     let tiles = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
     let one = json!({"chunk": 1e6});
-    let mut all = [0, 0];
-    for catalog in [
+    let catalogs = [
         json!({"buffer": 1}),
         json!({"chunk": 20, "buffer": 2}),
         json!({"chunk": 20, "buffer": 20}),
         json!({"chunk": 30, "buffer": 1000}),
-    ] {
-        let max_edge = 0.0;
-        let (unsure, differ) = chunks_against_one(&tiles, [&catalog, &one], &[], "", max_edge, 1.0);
+    ];
+    let unsure = at_once(&catalogs, |catalog| {
+        let (unsure, differ) = chunks_against_one(&tiles, [catalog, &one], &[], "", 0.0, 1.0);
         println!("{catalog}: {unsure} not sure, {differ} differ");
-        all = [all[0] + unsure, all[1] + differ];
-    }
-    assert!(all[0] > 0, "{all:?}");
+        unsure
+    });
+    assert!(unsure.iter().any(|&unsure| unsure > 0), "{unsure:?}");
 }
 
 /// So many points at random over 100 by 60 m, from 0 up.
@@ -438,41 +449,41 @@ fn queries_say_which_cells_they_do_not_know() {
 fn what_judged_points_say_is_not_sure() {
     let from = Dir::new();
     std::fs::write(from.0.join("a.las"), las(&scattered(4000))).unwrap();
-    let mut all = [0; 2];
+    let gone = json!({"algoname": "filter", "filter": ["Classification == 18"]});
     // The points with few others around them are gone: more where a chunk ends.
-    for radius in [2, 6] {
-        let before = [
-            json!({"algoname": "classify_with_ipf", "radius": radius, "n": radius * radius / 2,
-                "class": 18}),
-            json!({"algoname": "filter", "filter": ["Classification == 18"]}),
-        ];
-        let files = [from.text("a.las")];
-        let (catalog, one) = (json!({"chunk": 25}), json!({}));
-        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], &before, "", 0.0, 0.5);
-        println!("radius {radius}: {unsure} not sure, {differ} differ");
-        all = [all[0] + unsure, all[1] + differ];
-    }
-    assert!(all[0] > 0, "{all:?}");
+    let ipf = |radius: u32| {
+        json!([
+            {"algoname": "classify_with_ipf", "radius": radius, "n": radius * radius / 2,
+                "class": 18},
+            gone,
+        ])
+    };
     // Those that have two others or fewer in the voxels around them are gone.
-    let ivf = [
-        json!({"algoname": "classify_with_ivf", "res": 1, "n": 2, "class": 18}),
-        json!({"algoname": "filter", "filter": ["Classification == 18"]}),
-    ];
+    let ivf = json!([{"algoname": "classify_with_ivf", "res": 1, "n": 2, "class": 18}, gone]);
     // The first or the highest of each cell, which a chunk may have cut.
     let sampling = |method: &str| {
-        [
-            json!({"algoname": "sampling_pixel", "res": 2, "method": method,
-            "use_attribute": "Z", "filter": [""]}),
-        ]
+        json!([{"algoname": "sampling_pixel", "res": 2, "method": method,
+            "use_attribute": "Z", "filter": [""]}])
     };
-    let (first, max) = (sampling("random"), sampling("max"));
-    for (name, before) in [("ivf", &ivf[..]), ("random", &first), ("max", &max)] {
+    let cases = [
+        ("radius 2", ipf(2)),
+        ("radius 6", ipf(6)),
+        ("ivf", ivf),
+        ("random", sampling("random")),
+        ("max", sampling("max")),
+    ];
+    let unsure = at_once(&cases, |(name, before)| {
         let files = [from.text("a.las")];
         let (catalog, one) = (json!({"chunk": 25}), json!({}));
+        let before = before.as_array().unwrap();
         let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], before, "", 0.0, 0.5);
         println!("{name}: {unsure} not sure, {differ} differ");
-        assert!(unsure > 0, "{name}");
-    }
+        unsure
+    });
+    assert!(
+        unsure[0] + unsure[1] > 0 && unsure[2..].iter().all(|&of| of > 0),
+        "{unsure:?}"
+    );
 }
 
 /// D254, D256: behind a stage with a rule for each chunk, cells that are called sure can
@@ -487,7 +498,7 @@ fn stages_that_decide_by_chunk_are_named() {
     let ptd = json!({"algoname": "classify_with_ptd", "res": 10});
     let ipf = json!({"algoname": "classify_with_ipf", "radius": 2, "n": 2});
     let taken = json!({"algoname": "rasterize", "connect": "t", "res": 5, "output": "@"});
-    let of = |catalog: Value, before: &[&Value], after: &[&Value]| {
+    let of = |(catalog, before, after): &(&Value, Vec<&Value>, Vec<&Value>)| {
         let mut stages: Vec<Value> = before.iter().map(|&stage| stage.clone()).collect();
         stages.push(
             json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
@@ -495,7 +506,7 @@ fn stages_that_decide_by_chunk_are_named() {
         );
         stages.extend(after.iter().map(|&stage| stage.clone()));
         let made = in_ways(&FAR, &|dir| {
-            let text = text_of(&files, &catalog, &json!(stages));
+            let text = text_of(&files, catalog, &json!(stages));
             String::from_utf8(text)
                 .unwrap()
                 .replace("\"@\"", &json!(dir.text("a.tif")).to_string())
@@ -505,18 +516,23 @@ fn stages_that_decide_by_chunk_are_named() {
             .collect::<Vec<_>>()
     };
     let (chunks, one) = (json!({"chunk": 25}), json!({}));
-    let told = of(chunks.clone(), &[&sor, &csf, &ipf], &[&taken]);
-    assert_eq!(told.len(), 1, "{told:?}");
-    let names = "'classify_with_sor' and 'classify_with_csf' before it";
-    assert!(told[0].contains(names), "{told:?}");
-    assert!(!of(chunks.clone(), &[&csf], &[&taken])[0].contains("sor"));
-    assert!(of(chunks.clone(), &[&ptd], &[&taken])[0].contains("'classify_with_ptd' before"));
-    let none = Vec::<String>::new();
-    assert_eq!(of(one, &[&sor], &[&taken]), none);
-    assert_eq!(of(chunks.clone(), &[&ipf], &[&taken]), none);
-    assert_eq!(of(chunks, &[&sor], &[]), none);
     let alone = json!({"independent_files": true});
-    assert_eq!(of(alone, &[&sor], &[&taken]), none);
+    let cases = [
+        (&chunks, vec![&sor, &csf, &ipf], vec![&taken]),
+        (&chunks, vec![&csf], vec![&taken]),
+        (&chunks, vec![&ptd], vec![&taken]),
+        (&one, vec![&sor], vec![&taken]),
+        (&chunks, vec![&ipf], vec![&taken]),
+        (&chunks, vec![&sor], vec![]),
+        (&alone, vec![&sor], vec![&taken]),
+    ];
+    let told = at_once(&cases, of);
+    assert_eq!(told[0].len(), 1, "{told:?}");
+    let names = "'classify_with_sor' and 'classify_with_csf' before it";
+    assert!(told[0][0].contains(names), "{told:?}");
+    assert!(!told[1][0].contains("sor"));
+    assert!(told[2][0].contains("'classify_with_ptd' before"));
+    assert!(told[3..].iter().all(Vec::is_empty), "{told:?}");
 }
 
 /// A LAS 1.2 file of points in whole centimetres.
@@ -750,13 +766,14 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
     };
     let gapped = [tile("a.las", 0, 150), tile("b.las", 4600, 150)];
     let whole = [tile("c.las", 0, 150)];
-    let mut seen = [0; 2];
-    for (files, catalog) in [
+    let cases = [
         (&gapped[..], json!({})),
         (&gapped[..], json!({"chunk": 20, "buffer": 1})),
         (&whole[..], json!({"chunk": 20, "buffer": 1})),
         (&whole[..], json!({"chunk": 20})),
-    ] {
+    ];
+    let seen = at_once(&cases, |(files, catalog)| {
+        let mut seen = [0; 2];
         for (filter, writes_both) in [
             (
                 json!({"algoname": "focal", "size": 7, "connect": "r", "uid": "f"}),
@@ -793,9 +810,9 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
                     String::from_utf8(text(files, catalog, &stages(dir))).unwrap()
                 })
             };
-            let made = of(&catalog);
+            let made = of(catalog);
             let filtered = made.image("f.tif");
-            let by_file = catalog == json!({});
+            let by_file = *catalog == json!({});
             if writes_both {
                 let expected = focal_of(&made.image("r.tif"), 7.0, "mean");
                 let (differ, _) = differences(&filtered, &expected);
@@ -857,7 +874,7 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             let dir = Dir::new();
             let mut all = stages(&dir).as_array().unwrap().clone();
             all.push(json!({"algoname": "transform_with", "connect": "f"}));
-            let input = Input::of(&text(files, &catalog, &json!(all)));
+            let input = Input::of(&text(files, catalog, &json!(all)));
             let plan = input.plan();
             let last = all.len() - 1;
             let engine = Engine::with(&plan, |setup| {
@@ -904,8 +921,10 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             );
             seen = [seen[0] + complete, seen[1] + all - complete];
         }
-    }
-    assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
+        seen
+    });
+    let any = |at: usize| seen.iter().any(|of| of[at] > 0);
+    assert!(any(0) && any(1), "{seen:?}");
 }
 
 /// ST-11: each raster that is written, and of which no other that is written is made, has
@@ -952,24 +971,31 @@ fn each_last_raster_of_a_triangulation_warns() {
         all.sort();
         all
     };
-    let alone = |uid, stage: &str| {
-        let [one] = warned(&[uid]).try_into().unwrap();
-        assert_eq!(one.0, stage);
-        one
+    let written: [&[&str]; 10] = [
+        &["r"],
+        &["a"],
+        &["b"],
+        &["c"],
+        &["r", "a"],
+        &["a", "b"],
+        &["r", "a", "b", "c"],
+        &["r", "c"],
+        &["r", "b", "c"],
+        &[],
+    ];
+    let [r, a, b, c, rest @ ..] = &at_once(&written, |of| warned(of))[..] else {
+        panic!("ten of them")
     };
-    let r = alone("r", "stage 4, 'rasterize'");
-    let a = alone("a", "stage 5, 'focal'");
-    let b = alone("b", "stage 6, 'focal'");
-    let c = alone("c", "stage 7, 'focal'");
-    let numbers: BTreeSet<_> = [&r, &a, &b, &c].map(|of| of.1.clone()).into();
+    let stages = [r, a, b, c].map(|of| of.iter().map(|w| w.0.as_str()).collect::<Vec<_>>());
+    let names = ["4, 'rasterize'", "5, 'focal'", "6, 'focal'", "7, 'focal'"];
+    assert_eq!(stages, names.map(|name| vec![format!("stage {name}")]));
+    let numbers: BTreeSet<_> = [r, a, b, c].map(|of| of[0].1.clone()).into();
     assert_eq!(numbers.len(), 4, "{numbers:?}");
-    let of = |all: &[&(String, String)]| all.iter().copied().cloned().collect::<Vec<_>>();
-    assert_eq!(warned(&["r", "a"]), of(&[&a]));
-    assert_eq!(warned(&["a", "b"]), of(&[&a, &b]));
-    assert_eq!(warned(&["r", "a", "b", "c"]), of(&[&a, &c]));
-    assert_eq!(warned(&["r", "c"]), of(&[&c]));
-    assert_eq!(warned(&["r", "b", "c"]), of(&[&c]));
-    assert_eq!(warned(&[]), []);
+    let both = |b: &[(String, String)]| [&a[..], b].concat();
+    assert_eq!(
+        rest,
+        [a.clone(), both(b), both(c), c.clone(), c.clone(), vec![]]
+    );
 }
 
 /// A circle has the cells of its mask, a rectangle its own, each chunk its file, and the
