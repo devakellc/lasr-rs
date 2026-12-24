@@ -16,7 +16,7 @@ use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
 use super::Triangulation;
 use super::filtered::Filtered;
-use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
+use super::interpolate::{Interpolated, Neighbours, Share, Unsure, Writer, Writes};
 use super::spikefree::{self, Spikefree};
 use crate::describe::Description;
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
@@ -282,15 +282,15 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let mut claims = plan.claims();
                 claims.claim_beside(&owner, path, AUX)
             });
-            // Behind a matrix there is one chunk. With `independent_files` a filter leaves
-            // to the ranks which chunk has a cell, and each is sure.
-            let is_shared = match &makes {
-                Makes::Triangles(moved) => moved.is_none(),
-                Makes::Filtered(filtered) => {
-                    filtered.is_of_triangles() && moved.is_none() && !independent
-                }
+            // One chunk has each cell, by the regions. Behind a matrix there is one alone.
+            // With `independent_files` each cell is sure, with a value or without, and the
+            // others may have one where this has none: the ranks decide (DM-32).
+            let is_of_triangles = match &makes {
+                Makes::Triangles(_) => true,
+                Makes::Filtered(filtered) => filtered.is_of_triangles(),
                 _ => false,
             };
+            let is_shared = is_of_triangles && moved.is_none() && !independent;
             To::Run(Box::new(Merged {
                 cells,
                 neighbours: is_shared.then(|| Neighbours::new(chunks)).flatten(),
@@ -483,7 +483,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let writes = Writes::new(&writer, &others, moved);
             let cells = writer.cells();
             let block = cells.block();
-            let of = Interpolated::new(made, cells.grid(), block, |cell| writes.has(cell), check)?;
+            let of =
+                Interpolated::new(made, cells.grid(), block, |cell| writes.share(cell), check)?;
             part.unsure = of.unsure();
             let layout = self.layout(cells)?;
             let patch = Patch::of_values(&layout, block.clone(), of.values);
@@ -497,7 +498,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let is_in = |cell: lasr_core::Cell| {
                 let at = (cell.row - block.rows.start) as usize * across;
                 let at = at + (cell.col - block.cols.start) as usize;
-                is_in.as_ref().is_none_or(|is_in| is_in[at])
+                match is_in.as_ref().is_none_or(|is_in| is_in[at]) {
+                    true => Share::Writes,
+                    false => Share::Nothing,
+                }
             };
             let of = Interpolated::new(made, cells.grid(), block, is_in, check)?;
             let ((values, complete), layout) = (of.into_window(block), self.layout(&cells)?);
@@ -522,14 +526,22 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         if let Some(cells) = cells {
             let layout = self.layout(cells)?;
             if let Some(sure) = &sure {
-                // One chunk has each cell, and says whether it is sure.
+                // One chunk has each cell, and says whether it is sure. The others give
+                // what they are sure of.
                 let others = self.others(chunk.plan(), Some(filtered.beside()))?;
                 let writer = Writer::new(cells.clone(), chunk.plan(), true);
                 let writes = Writes::new(&writer, &others, None);
-                let writes = |cell| writes.has(cell);
-                part.patches = vec![image.patch(raster, &layout, cells, &writes)];
+                let gives = |cell| match writes.share(cell) {
+                    Share::Writes => true,
+                    Share::IfSure => {
+                        let [x, y] = cells.grid().centre(cell);
+                        raster.cell(x, y).is_some_and(|cell| sure.has(cell))
+                    }
+                    Share::Nothing => false,
+                };
+                part.patches = vec![image.patch(raster, &layout, cells, &gives)];
                 if self.says_unsure.is_some() {
-                    part.unsure = image.unsure(raster, sure, cells, &writes);
+                    part.unsure = image.unsure(raster, sure, cells, &|cell| writes.has(cell));
                 }
             } else {
                 part.patches = vec![image.patch(raster, &layout, cells, &|_| true)];
