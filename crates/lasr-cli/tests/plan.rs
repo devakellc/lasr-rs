@@ -736,7 +736,7 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
     let cog = r#", {"algoname": "write_cog", "connect": "r", "output": "never-made/c.tif"}"#;
     let plan = |stages: &str, more: &[&str]| {
         let file = scratch.write("p.json", pipeline(WEST, stages));
-        let budget = ["--memory", "100M", "--threads", "16"];
+        let budget = ["--memory", "100M", "--threads", "1"];
         let (status, out, error) = run(&[&["plan", &file], &budget[..], more].concat());
         assert_eq!((status, error.as_str()), (Some(0), ""));
         out
