@@ -129,6 +129,16 @@ impl Grid {
     /// lasr-rs does not (D28, V63): the raster that holds the cells sets its
     /// own limit ([`Raster::new`](crate::Raster::new)).
     pub fn aligned(bbox: &BoundingBox, res: f64) -> Result<Self, Error> {
+        Self::aligned_with_margin(bbox, res, 0)
+    }
+
+    /// The grid of [`aligned`](Self::aligned) with `margin` cells more on each
+    /// side, in the arithmetic of lasR's `Raster::set_chunk`: the raster window
+    /// of a chunk with its buffer (DM-30). The errors are those of `aligned`.
+    ///
+    /// It is not `aligned` of a box that was aligned before: that one would be
+    /// a cell larger, since edges on whole cells are moved outwards.
+    pub fn aligned_with_margin(bbox: &BoundingBox, res: f64, margin: u32) -> Result<Self, Error> {
         if !(res.is_finite() && res > 0.0) {
             return Err(Error::InvalidResolution { resolution: res });
         }
@@ -136,6 +146,9 @@ impl Grid {
         let xmax = round_any(bbox.xmax - 0.5 * res, res) + res;
         let ymin = round_any(bbox.ymin - 0.5 * res, res);
         let ymax = round_any(bbox.ymax - 0.5 * res, res) + res;
+        let beside = f64::from(margin) * res;
+        let (xmin, ymin) = (xmin - beside, ymin - beside);
+        let (xmax, ymax) = (xmax + beside, ymax + beside);
         let ncols = ((xmax - xmin) / res).round();
         let nrows = ((ymax - ymin) / res).round();
         let invalid = |reason| Error::InvalidGrid {
@@ -193,8 +206,7 @@ impl Grid {
         }
         // Both quotients are at least 0 and at most a little above the
         // number of columns or rows, so the conversions below are exact.
-        let col = floor_snapped((x - self.xmin) / self.res);
-        let row = floor_snapped((self.ymax - y) / self.res);
+        let [row, col] = self.row_and_column(x, y);
         let row = if y == self.ymin || row >= f64::from(self.nrows) {
             self.nrows - 1
         } else {
@@ -206,6 +218,17 @@ impl Grid {
             col as u32
         };
         Some(Cell { row, col })
+    }
+
+    /// The row and the column of a place, whole numbers that count on beyond the
+    /// grid: those of [`cell`](Self::cell) before it moves a point on or beyond
+    /// the last line into the last cell, and leaves out the others.
+    #[inline]
+    pub fn row_and_column(&self, x: f64, y: f64) -> [f64; 2] {
+        [
+            floor_snapped((self.ymax - y) / self.res),
+            floor_snapped((x - self.xmin) / self.res),
+        ]
     }
 
     /// West edge.
@@ -356,6 +379,26 @@ mod tests {
         // One point makes one cell.
         let g = grid(2.3, 7.7, 2.3, 7.7, 1.0);
         assert_eq!((g.xmin(), g.xmax(), g.ncols(), g.nrows()), (2.0, 3.0, 1, 1));
+    }
+
+    #[test]
+    fn a_margin_adds_whole_cells() {
+        let bbox = BoundingBox::new(0.5, 0.0, 10.0, 7.5).unwrap();
+        let g = Grid::aligned_with_margin(&bbox, 2.0, 3).unwrap();
+        let inner = Grid::aligned(&bbox, 2.0).unwrap();
+        assert_eq!(
+            (inner.xmin(), inner.ymin(), inner.xmax(), inner.ymax()),
+            (0.0, -2.0, 12.0, 8.0)
+        );
+        assert_eq!(
+            (g.xmin(), g.ymin(), g.xmax(), g.ymax()),
+            (-6.0, -8.0, 18.0, 14.0)
+        );
+        assert_eq!((g.ncols(), g.nrows()), (12, 11));
+        assert_eq!(g.row_and_column(18.0, -8.0), [11.0, 12.0]);
+        assert_eq!(g.cell(18.0, -8.0), Some(Cell { row: 10, col: 11 }));
+        assert_eq!(g.row_and_column(-6.5, 20.0), [-3.0, -1.0]);
+        assert!(Grid::aligned_with_margin(&bbox, 2.0, u32::MAX).is_err());
     }
 
     #[test]

@@ -462,7 +462,7 @@ leaves to the packages that build it:
   a rectangle or a disc: the planner gives the outer sides of a chunk
   coordinates beyond any point. Points in a square that was left out are
   counted (DM-24).
-- P2a-4 and P2b-1, the cells (DM-29). A raster needs the source's X and Y of a
+- P2a-4 and P2b-1b, the cells (DM-29). A raster needs the source's X and Y of a
   point after it was converted. Proposed: a chunk keeps them as two more `i32`
   columns, 8 bytes a point, only when a stage makes cells and only for sources
   whose numbers differ from the chunk's; the planner counts them (EN-13). A
@@ -899,7 +899,7 @@ What P2a-6a leaves to the parts that build on it:
 
 P2a-7b runs the cases of P2a-5b `write_las_per_chunk_empty` and
 `write_las_buffer_only_chunk`. The X and Y of
-the source that a raster needs after a conversion (DM-29) are for P2b-1.
+the source that a raster needs after a conversion (DM-29) are for P2b-1b.
 
 What P2a-6b leaves to the parts that build on it:
 
@@ -1069,7 +1069,7 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
 What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 `ReadPlan` on a `Runner`; the text of the module gives the order of the steps:
 
-- P2b-1. The X and Y of the points before the conversion to the scale of their
+- P2b-1b. The X and Y of the points before the conversion to the scale of their
   chunk are gone when a stage gets them, and a raster needs them (DM-29).
 - P2a-7b. The points have no header fields. `StageChunk::first` names the source
   that has them, but the kind of GPS time of a tile of an EPT dataset, which can
@@ -1087,10 +1087,10 @@ text of `Execute` is for the author of a stage):
   (`OutputFile::discard`), and does not just drop. A chunk whose later stage
   fails to commit keeps the files that earlier ones committed (OQ-212): the
   result does not list them.
-- P2b-1 and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
+- P2b-1b and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
   and `product`, EN-32). In a streaming run it is there in `end` alone. A merged
-  raster is filled in `join`, in the order of the chunks, or through an ordered
-  sink. An output of more than 1 KiB says what it holds (`Execute::held`).
+  raster is filled from `take` or `end`, in any order (`Store::merge`), so that
+  no chunk waits for another. An output of more than 1 KiB says what it holds (`Execute::held`).
 
 What P2a-1 leaves to the packages that build on it:
 
@@ -1207,7 +1207,8 @@ only when the input heights are already normalised, which needs phase 3.
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
-| P2b-1 | Raster model and store: grid of a run, windows, masks, merging of shared cells | DM-27, DM-30 to DM-33, IO-57 | The grid of a raster window (DM-30) follows lasR's `Raster::set_chunk`: it is not `Grid::aligned` (P1-1) of an aligned box, which aligning again grows by a cell. At a resolution of 7 m, which does not divide the tile edges, the raster of the `bcts` tiles and of the benchmark tiles equals the raster of the same points in one chunk, for `max`, `min`, `count` and `mean`. The circular cases give lasR's cells at buffer 0 and at buffer 10. A chunk writes the cells of DM-30: with a window of 3 cells the rasters of the L-shape by file and by grid are that of one chunk (D142), a rectangle query that is split gives the raster of the same query unsplit and nothing outside its region, a point exactly at the end of the need counts at a resolution of 0.2 (EN-15), a circle is masked for `count` as for `z_mean`, and `independent_files` writes no cell that only a window reaches and keeps the value of an aligned core region over one of a closed box, whatever the order (DM-32). The store works from a scratch file within its memory limit Corpus cases: `rasterize_circles_buffer` and `rasterize_circles_buffer0`, `rasterize_circle_edge` and `rasterize_circle_covering` (DM-27, DM-31, D23: the grid of the whole circle; no mask for a circle that holds its clipped box), `rasterize_l_shape` and `rasterize_l_shape_negative` (V21: the cell of a point on the edge of a box, beside no other tile, DM-30), `rasterize_l_shape_query_edge` (DM-29: a buffer point on the outer line of a query's raster is not in its last row: 36.5, not 48.4), `rasterize_scales_chunks` (V8, V160, D136: the cell of the source's coordinate; the raster in chunks equals the one in one chunk), `rasterize_grid_chunks_streaming` (V1, V8, V21), `rasterize_cell_lines_*`, `rasterize_negative`, `rasterize_bcts_max_1m` (V21: 16 cells) |
+| P2b-1a | Raster model and store, before `rasterize` is a stage: grid of a run, windows, masks, merging of shared cells, the grids of the files of a VRT, and the coordinates of the sources that decide on a cell | DM-27, DM-30 to DM-33, IO-57 | The grid of a raster window (DM-30) follows lasR's `Raster::set_chunk`: it is not `Grid::aligned` (P1-1) of an aligned box, which aligning again grows by a cell. At a resolution of 7 m, which does not divide the tile edges, the raster of the `bcts` tiles and of the benchmark tiles equals the raster of the same points in one chunk, for `max`, `min`, `count` and `mean`. The circular cases give lasR's cells at buffer 0 and at buffer 10. A chunk writes the cells of DM-30: with a window of 3 cells the rasters of the L-shape by file and by grid are that of one chunk (D142), a rectangle query that is split gives the raster of the same query unsplit and nothing outside its region, a point exactly at the end of the need counts at a resolution of 0.2 (EN-15), a circle is masked for `count` as for `z_mean`, and `independent_files` writes no cell that only a window reaches and keeps the value of an aligned core region over one of a closed box, whatever the order (DM-32). The store works from a scratch file within its memory limit. Done 2026-12-24, in `lasr_engine::raster`, with an engine of the tests (`crates/lasr-engine/tests/rasters`). Corpus cases: `rasterize_circles_buffer` and `rasterize_circles_buffer0`, `rasterize_circle_edge` and `rasterize_circle_covering` (DM-27, DM-31, D23: the grid of the whole circle; no mask for a circle that holds its clipped box), `rasterize_l_shape` and `rasterize_l_shape_negative` (V21: the cell of a point on the edge of a box, beside no other tile, DM-30), `rasterize_l_shape_query_edge` (DM-29: a buffer point on the outer line of a query's raster is not in its last row: 36.5, not 48.4), `rasterize_scales_chunks` (V8, V160, D136: the cell of the source's coordinate; the raster in chunks equals the one in one chunk), `rasterize_grid_chunks_streaming` (V1, V8, V21), `rasterize_cell_lines_*`, `rasterize_negative`, `rasterize_bcts_max_1m` (V21: 16 cells) |
+| P2b-1b | Rasters in the engine, with P2b-3 or before it: `Chunks`, `Needs` and the scratch file of a store in `prepare`; the places of the sources (`SourcePlaces`) in the reading of a chunk, and their bytes in the estimates; merging from the thread of a chunk; the tiles of a raster to the writer of P2b-2 | IO-57, EN-13, EN-23, DM-29 | Needs P2a-4f and P2a-5b. The corpus cases of P2b-1a give the same rasters through `lasr run`, for every number of threads and with a budget that makes the store use its scratch file; `rasterize_scales_chunks` does so for sources of two scales; a full disk ends the run with status 1 and leaves no file |
 | P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL, with `GTIFF_REPORT_COMPD_CS=YES` (without it GDAL 3.8 reports keys 3072 and 4096 of revision 1.0 as a projected CRS alone), reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count Corpus cases: `rasterize_vrt`, `rasterize_vrt_empty` and `rasterize_per_chunk_empty` (V34), `rasterize_per_chunk`, `rasterize_tags`, `stop_if_streaming_rasterize` (V18, EN-47), the `crs_*` cases for the CRS of rasters, among them `crs_wkt2_compound_root_code`, whose keys are those of the part codes of D29, 28992 and 5709 (D31, V65). Done 2026-12-24 at the level of the writer: see the note below the table |
 | P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run. The buffer of a window is that of D138 and D142: with cells of 1 m, a window of 3 m and an edge between chunks at 1.25, a `z_mean` whose cell from 1 to 2 is 30 in one chunk is 30 in two, not the 10 that a buffer counted from the core region gives when a point at 2.5 is missed; the same with the edge on each of the four sides, on a cell line, at negative coordinates, and in the files written per chunk Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_window_whole`, `rasterize_window_chunks` (V161: the three chunks agree with `rasterize_window_whole`), `rasterize_l_shape_window`, `rasterize_l_shape_negative_window` and `rasterize_l_shape_window_whole` (V21, V161, V162: by file, `rasterize_l_shape_window` equals `rasterize_l_shape_window_whole` in every cell, the five that only a window reaches and lasR leaves empty included, which a planner without D142 leaves empty too), `rasterize_l_shape_window_chunks` (the same by grid, two such cells), `rasterize_l_shape_negative_window_whole` (what `rasterize_l_shape_negative_window` must equal), `rasterize_l_shape_window_queries` (lasR's cells, none outside the rectangles), `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter` |
 | P2b-4 | Benchmarks, documentation, release | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6) and settles what D80 and D81 left open on the limit of IO-6, by the six runs and the two refinements of the note on P2b-4 below the table of phase 1, before version 0.1.0. The release build for Linux arm64 with the `remote` feature is checked (QR-9). The README covers installation and running a pipeline; a reference describes the JSON format for pipelines written by hand and the supported stages. Binaries are built for the supported platforms, with the license texts of the dependencies and a changelog. Version 0.1.0 is tagged A release binary built with the `remote` feature carries the third-party notices of its dependencies, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13) |
@@ -1230,8 +1231,49 @@ What P2b-2 leaves to the parts that build on it:
   file, only when stages run.
 - P2b-3. A cancelled run ends a write by an error of the source of the cells or
   of the output: the writer asks nobody.
+- P2b-3. A name that holds `<VRTDataset` is refused by `VrtPlan::write` alone,
+  before it writes a byte. The planning of the run must refuse it before any
+  chunk is read (EN-10), and say that the file needs another name.
+- P2b-3. `GeoTiffPlan::write` and `VrtPlan::write` take the output by value, so
+  that an `OutputFile` is dropped after an error and its temporary file goes. A
+  `&mut` would leave that to the caller.
+- Later. Keys of a CRS that contradict each other (3072 twice, or 1024 = 2 beside
+  3072) are settled without a word, and `EPSG:26917+10500` loses its CRS in the
+  `.tif`, 10500 being compound: both deserve a warning.
 - P2b-4. The level of Deflate is 6 (D279), measured on single tiles alone: the
   tile benchmark shows what it takes of a whole run.
+
+What P2b-1a leaves to P2b-1b, P2b-2 and P2b-3 (`lasr_engine::raster`):
+
+- The cell of a point is that of `ChunkCells::cell`, which knows the query, the
+  outer edges and V287. An integer path (`IntegerGrid`, P1-1) may give it for a
+  point inside the raster, and must leave the others to this function.
+- A stage gives its values as a `Patch`, whose `Patch::bytes` is what it holds:
+  4 bytes for each cell and band of its block, and 8 more for each cell of a
+  patch of single cells. `ChunkCells::block` gives the block before a point is
+  read, and `Patch::bytes_of_block` its size, which can be beyond any memory. The
+  block has the cell of every point in the closed box of the core region. A core
+  point outside the box that its source declares (DM-24) can fall in a cell of
+  the raster beside the block: a metric that streams needs a patch of cells for
+  it.
+- `Store::merge` takes patches in any order and from any thread, so nothing has
+  to wait for its turn in the order of the chunks. `Max`, `Min` and `Count` need
+  no order. `First`, for the metrics that do not stream, needs the place of the
+  chunk (`Chunk::place`), which the store keeps for each cell, and not its turn;
+  a chunk gives each of its cells in one patch.
+- `Store::merge` and `Store::read_tile` can wait for the disk: they are for the
+  thread of a chunk (EN-19). An error of theirs concerns the run.
+- `SourcePlaces` takes the X and Y of the points before they are converted, and
+  `retain` goes along with every removal of points. It holds nothing when the
+  sources have the scale and offset of the chunk. Each batch announces all
+  sources of the chunk, not its own alone.
+- P2b-2 writes the grid that `ReadTiles::grid` gives. The files of a VRT are the
+  grids of `FileCells::grid` in the order of the chunks, one for each chunk
+  whose core region is not empty, also without a point (V34).
+- P2b-3: the buffer of a merged raster with a window is `2h + res`, that of
+  files or queries `h + res`; the tests of P2b-1a compute it in
+  `Raster::need`. With `--keep-going` a streaming chunk gathers its patches and
+  merges them at its end (D269).
 
 **Exit.** Every phase 2 stage passes conformance. QR-3 to QR-7 pass, or each
 miss has a recorded decision. Version 0.1.0 exists.
@@ -1421,7 +1463,7 @@ exits.
 | DM-15 | P1-4 |
 | DM-17 to DM-25 | P2a-3 |
 | DM-26, DM-28, DM-29 | P1-1 |
-| DM-27, DM-30 to DM-33 | P2b-1 |
+| DM-27, DM-30 to DM-33 | P2b-1a |
 | DM-34 | Phase 4 |
 | DM-35, DM-36, DM-40 | P1-1 |
 | DM-37 | P2a-6 |
@@ -1442,7 +1484,7 @@ exits.
 | IO-52, IO-53 | P2a-7 |
 | IO-54, IO-60, IO-63 to IO-69 | Phase 5a |
 | IO-55, IO-56, IO-58 | P2b-2 |
-| IO-57 | P2b-1 |
+| IO-57 | P2b-1a, P2b-1b |
 | IO-59 | P3a-3 |
 | IO-61, IO-62 | Phase 4 |
 | EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, P3a-2 |
@@ -1454,9 +1496,11 @@ exits.
 | EN-33 | P3a-4 |
 | FX-1 to FX-12, FX-16 | P2a-2 |
 | FX-13 to FX-15 | P2b-3 |
+| SX-1 to SX-6 | Phase 3a |
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
+| AL-1 to AL-5 | P3b-1 |
 | ST-10, ST-14 | P3a-2 |
 | ST-11, ST-12 | P3b-4 |
 | ST-13 | P3b-5 |
@@ -1465,6 +1509,7 @@ exits.
 | ST-17 | P3c-1b, P3c-2 |
 | ST-18, ST-19 | P3c-3a to P3c-3c |
 | ST-20 | P3c-1b |
+| AL-6 to AL-8 | P3b-2 |
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |
