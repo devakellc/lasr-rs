@@ -22,11 +22,12 @@ const COPC: &str = "synthetic/pdrf6/dataset.copc.laz";
 
 /// `PATH` as the server has it, and its catalog.
 struct Served {
-    server: TestServer,
     sources: ByteSources,
     catalog: Catalog,
     /// The requests seen once the catalog was made.
     before: usize,
+    /// Dropped last, once nothing holds a connection to it.
+    server: TestServer,
 }
 
 impl Served {
