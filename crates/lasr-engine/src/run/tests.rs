@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use lasr_core::{Column, PointCloud, Scaling, Schema};
 
+use super::Beside;
 use super::shared::{Claim, Part, Shared, Turn};
 use crate::runner::Error;
 
@@ -223,4 +224,16 @@ fn an_error_of_the_plan_is_of_the_run() {
         points: 1e12,
     });
     assert!(matches!(of_chunk, Error::Stage(_)), "{of_chunk:?}");
+}
+
+/// EN-24: what the stages take for the points of a chunk grows with them, up to a most.
+#[test]
+fn what_stages_take_beside_a_chunk() {
+    let beside = Beside {
+        chunk: 5,
+        point: 3,
+        at_most: 20,
+    };
+    assert_eq!([0, 2, 7, u64::MAX].map(|n| beside.of(n)), [5, 11, 25, 25]);
+    assert_eq!(beside.most(), 25);
 }

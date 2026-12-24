@@ -886,3 +886,37 @@ impl fmt::Debug for StageRun<'_> {
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Needs;
+
+    /// EN-24: for a chunk of any size two stages take no more than their needs together
+    /// say, and for none where both grow, or neither does, any less.
+    #[test]
+    fn the_needs_of_two_stages() {
+        let [run, chunk] = [7, 11];
+        let one = Needs {
+            run,
+            chunk,
+            point: 2,
+            at_most: 100,
+        };
+        let other = Needs {
+            run,
+            chunk,
+            point: 30,
+            at_most: 60,
+        };
+        let both = one.and(other);
+        assert_eq!(both.run, 2 * run);
+        for points in 0..100 {
+            let apart = one.beside().of(points) + other.beside().of(points);
+            let sum = both.beside().of(points);
+            assert!(sum >= apart, "{points}: {sum} {apart}");
+            if !(2..50).contains(&points) {
+                assert_eq!(sum, apart, "{points}");
+            }
+        }
+    }
+}

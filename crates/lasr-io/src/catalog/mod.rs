@@ -95,6 +95,8 @@ pub struct CatalogSource {
     location: Location,
     bounds: BoundingBox,
     point_count: Option<u64>,
+    /// Whether the header of a file gave the count.
+    is_counted: bool,
     /// What a VPC declares beyond these.
     declared_z: Option<[f64; 2]>,
     declared_crs: Option<Arc<Crs>>,
@@ -652,6 +654,12 @@ impl CatalogSource {
         self.point_count
     }
 
+    /// Whether the header of a file gave the [`point_count`](Self::point_count): a VPC
+    /// can say too few, and so can `ept.json`.
+    pub fn is_counted(&self) -> bool {
+        self.is_counted
+    }
+
     /// The CRS: the one the VPC declares, else the file's (DM-35). `None`
     /// when the file has none, or when it is not known yet
     /// ([`is_crs_known`](Self::is_crs_known)).
@@ -1121,6 +1129,7 @@ impl Builder {
                     bounds: header.horizontal(&location)?,
                     location,
                     point_count: header.point_count,
+                    is_counted: true,
                     declared_z: None,
                     declared_crs: None,
                     declared_index: None,
@@ -1170,6 +1179,7 @@ impl Builder {
                         bounds: header.horizontal(&location)?,
                         location,
                         point_count: header.point_count,
+                        is_counted: false,
                         declared_z: None,
                         declared_crs: None,
                         declared_index: None,
@@ -1285,7 +1295,8 @@ impl Builder {
                 }
             };
             let held = header.as_ref().and_then(|h| h.point_count).unwrap_or(0);
-            let count = Some(item.point_count.filter(|&n| n > 0).unwrap_or(held));
+            let declared = item.point_count.filter(|&n| n > 0);
+            let count = Some(declared.unwrap_or(held));
             if item.point_count == Some(0) && held > 0 {
                 builder.warnings.push(Warning {
                     location: location.clone(),
@@ -1303,6 +1314,7 @@ impl Builder {
                     location,
                     bounds,
                     point_count: count,
+                    is_counted: declared.is_none(),
                     declared_z: item.z,
                     declared_crs: item.crs,
                     declared_index: item.indexed,
