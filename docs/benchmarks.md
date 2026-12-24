@@ -3086,7 +3086,10 @@ by 4 %, the objects of 8 MiB above.
 
 Read by hand, by the owner, with keys made for the test: the plan asks for one
 recorded read of a bucket of AWS that only signed requests can read. The job
-`s3` of `nightly.yml` reads another S3 server, a fork of MinIO.
+`s3` of `nightly.yml` reads another S3 server, a fork of MinIO. Phase 1 ended on
+2026-12-24 without this read, which the owner makes later (D189): until the
+tables below are filled, S3 with real credentials is untested, as far as is
+recorded.
 
 What to have:
 
