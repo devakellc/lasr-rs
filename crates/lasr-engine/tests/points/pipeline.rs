@@ -118,7 +118,8 @@ pub fn plan(
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
         Operation::ClassifyWithIvf { .. }
         | Operation::ClassifyWithSor { .. }
-        | Operation::ClassifyWithIpf { .. } => {
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. } => {
             attributes::plan_edit(schema, "Classification", false, descriptors)
         }
         _ => Ok(Change::default()),

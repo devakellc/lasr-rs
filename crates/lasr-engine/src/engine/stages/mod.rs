@@ -3,6 +3,7 @@
 
 mod attributes;
 mod cells;
+mod cloth;
 mod delete;
 mod info;
 mod matrix;
@@ -137,6 +138,9 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::FilterGrid { .. } => some(cells::keep(setup)),
         Operation::ClassifyWithIvf { res, n, class } => {
             some(cells::isolated(setup, *res, *n, *class))
+        }
+        Operation::ClassifyWithCsf { parameters, class } => {
+            some(cloth::ground(setup, *parameters, *class))
         }
         Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
         Operation::ClassifyWithIpf { radius, n, class } => {

@@ -30,7 +30,7 @@ use lasr_core::{Attribute, BoundingBox};
 
 use super::json::{scaling, storage};
 use super::{
-    Extreme, Matrix, Metrics, Operation, Operator, PipelineError, PixelMethod, Query, Stage,
+    Cloth, Extreme, Matrix, Metrics, Operation, Operator, PipelineError, PixelMethod, Query, Stage,
     StageName, StopCondition,
 };
 
@@ -464,9 +464,44 @@ pub fn classify_with_ivf(res: &[f64], n: u32, classification: u8, filter: &[&str
     Stage::new(operation, owned(filter), "")
 }
 
+/// Gives a class to the ground points that a cloth simulation finds (ST-18). The
+/// default of `Cloth` is that of lasR, whose class is 2.
+///
+/// - Every chunk has a cloth of its own, which starts at its lowest point. So classes
+///   differ from those of one chunk over everything, near the edges and elsewhere: in
+///   chunks of 100 m for 1.6 % of the points of a hilly benchmark tile and 4.5 % of
+///   those of `Topography.las`. They are neither better nor worse. A `buffer` larger
+///   than the one the stage asks for, 5 × `cloth_resolution`, helps little: 40 m leave
+///   0.9 % and 3.6 %, and read 2.9 times the points.
+/// - Large files with an octree are cut into chunks when the user gives no `chunk`; the
+///   run then warns.
+/// - Remove noise far below the ground before, or leave it out with the filter: a single
+///   point holds the cloth up around it, and makes it start lower everywhere in its
+///   chunk.
+/// - The cloth falls 3.6 units a step at most with the default `time_step`. Where the
+///   ground of a chunk lies far above its lowest point, it may not arrive within
+///   `iterations`, and finds no ground there; the run then warns.
+/// - A class above 31 cannot be written to a file of a point format below 6.
+///
+/// # Errors
+///
+/// A `cloth_resolution` or a `time_step` that is not above 0, a `class_threshold`
+/// below 0.
+pub fn classify_with_csf(cloth: Cloth, classification: u8, filter: &[&str]) -> Result {
+    let operation = Operation::ClassifyWithCsf {
+        parameters: cloth,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
 /// Gives a class to the points whose mean distance to their `k` nearest neighbours is
 /// more than `m` deviations above the mean of all (FX-23). lasR's `k` is 8, its `m` 6,
 /// a whole number, and its class 18; it takes no filter.
+///
+/// The mean and the deviations are those of a chunk with its buffer, so that the size of
+/// the chunks takes part in what is far. Large files with an octree are cut into chunks
+/// when the user gives no `chunk`; the run then warns.
 ///
 /// # Errors
 ///

@@ -12,6 +12,8 @@
 //!
 //! - `cells`: the stages on voxels and cells (FX-17 to FX-22), against a plain model and
 //!   lasR, in one chunk and in many;
+//! - `cloth`: `classify_with_csf` (ST-18), against its kernel, in one chunk and in many,
+//!   and against lasR;
 //! - `cases`: every case of point stages: run, refused, or named with the part
 //!   of the engine that it waits for;
 //! - `noise`: `classify_with_sor` and `classify_with_ipf` (FX-23, FX-24), against loops
@@ -30,6 +32,7 @@ mod golden;
 
 mod cases;
 mod cells;
+mod cloth;
 mod deviating;
 mod engine;
 mod noise;
