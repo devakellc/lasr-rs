@@ -44,7 +44,7 @@ pub(super) struct Waiter {
 /// Metadata that a request is to bring.
 #[derive(Default)]
 pub(super) struct Expected {
-    /// [`Job::left`] of that request.
+    /// `Job::left` of that request.
     pub(super) left: Arc<AtomicBool>,
     /// The reads that wait for it. They may all have gone while the request
     /// serves another range too: a read that comes then joins it.
