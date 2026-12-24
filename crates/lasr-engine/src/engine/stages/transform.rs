@@ -395,3 +395,20 @@ impl fmt::Display for Points {
 fn are(points: u64) -> &'static str {
     if points == 1 { "is" } else { "are" }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Numbers are clamped to the finite ones of the type (ST-4).
+    #[test]
+    fn what_is_stored_is_finite() {
+        let scaling = Scaling::new(1e-300, 0.0).unwrap();
+        for (value, stored) in [(1e20, f64::MAX), (-1e20, f64::MIN), (1.0, 1.0 / 1e-300)] {
+            assert_eq!(<f64 as Stored>::of(value, scaling), stored);
+        }
+        for (value, stored) in [(1.0, i32::MAX), (-1.0, i32::MIN)] {
+            assert_eq!(<i32 as Stored>::of(value, scaling), stored);
+        }
+    }
+}

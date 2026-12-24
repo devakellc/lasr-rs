@@ -228,10 +228,9 @@ impl RasterFile {
         self.file.warnings()
     }
 
-    /// The size of a cell, the longer side: how far beyond itself a stage needs points
-    /// or cells that asks for one cell more.
-    pub fn cell(&self) -> f64 {
-        self.grid.placement.width.max(self.grid.placement.height)
+    /// The width and the height of a cell.
+    pub fn cell(&self) -> [f64; 2] {
+        [self.grid.placement.width, self.grid.placement.height]
     }
 
     /// The bytes of the cells of the window of an area.

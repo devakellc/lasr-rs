@@ -28,8 +28,8 @@ struct Window {
     rows: Range<u32>,
     cols: Range<u32>,
     complete: [Range<u32>; 2],
-    /// A cell that is known though the window does not have it.
-    beside: Option<(Cell, f32)>,
+    /// Cells that are known though the window does not have them.
+    beside: Vec<(Cell, f32)>,
 }
 
 impl RasterView for Window {
@@ -49,10 +49,8 @@ impl RasterView for Window {
     }
 
     fn value(&self, _: usize, cell: Cell) -> Option<f32> {
-        if let Some((of, value)) = self.beside
-            && of == cell
-        {
-            return Some(value);
+        if let Some((_, value)) = self.beside.iter().find(|(of, _)| *of == cell) {
+            return Some(*value);
         }
         let is_in = self.rows.contains(&cell.row) && self.cols.contains(&cell.col);
         let value = is_in.then(|| self.cells[(cell.row * self.size[1] + cell.col) as usize])?;
@@ -93,7 +91,7 @@ fn whole(size: [u32; 2], cells: Vec<f32>) -> Window {
         rows: 0..size[0],
         cols: 0..size[1],
         complete: [0..size[0], 0..size[1]],
-        beside: None,
+        beside: Vec::new(),
     }
 }
 
@@ -217,7 +215,7 @@ fn what_is_sure_is_what_the_whole_says() {
         for row in 0..all.size[0] {
             for col in 0..all.size[1] {
                 if !(complete[0].contains(&row) && complete[1].contains(&col)) {
-                    let other = [NODATA, 5000.0][random.below(2) as usize];
+                    let other = [NODATA, 5000.0, f32::INFINITY][random.below(3) as usize];
                     of_chunk.cells[(row * all.size[1] + col) as usize] = other;
                 }
             }
@@ -263,7 +261,7 @@ fn a_known_cell_beside_the_window_counts_and_is_sure() {
     let mut raster = whole([1, 6], vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
     raster.cols = 0..2;
     raster.complete = [0..1, 0..2];
-    raster.beside = Some((Cell { row: 0, col: 3 }, 40.0));
+    raster.beside = vec![(Cell { row: 0, col: 3 }, 40.0)];
     let lookup = Lookup::new(&raster, false);
     let of = |value, is_sure| Found {
         value: Some(value),
@@ -281,6 +279,50 @@ fn a_known_cell_beside_the_window_counts_and_is_sure() {
     let lookup = Lookup::new(&raster, false);
     assert!(lookup.has_no_value());
     assert_eq!(lookup.at(4.4, 0.5), of(40.0, false));
+}
+
+/// Of several known cells beside the window the nearest counts that is finite, of equally
+/// near ones that of the smaller x.
+#[test]
+fn of_known_cells_beside_the_window_the_nearest_finite_one_counts() {
+    let mut raster = whole([2, 6], vec![1.0; 12]);
+    raster.cols = 0..1;
+    raster.complete = [0..2, 0..1];
+    let cell = |row, col| Cell { row, col };
+    // The place is in the cell of row 0 and column 3, which has no data.
+    raster.beside = vec![(cell(0, 4), 40.0), (cell(1, 3), 30.0), (cell(1, 4), 50.0)];
+    let at = |raster: &Window, x, y| Lookup::new(raster, false).at(x, y).value;
+    assert_eq!(at(&raster, 3.8, 1.3), Some(40.0));
+    assert_eq!(at(&raster, 3.75, 1.25), Some(30.0));
+    raster.beside[0].1 = f32::INFINITY;
+    assert_eq!(at(&raster, 3.8, 1.3), Some(30.0));
+}
+
+/// An infinity between centres makes a point take the nearest cell. When it is of a cell
+/// that lacks points, another value could stand there: the point is not sure, however
+/// near the cell is that it takes.
+#[test]
+fn an_infinity_that_may_go_leaves_a_point_unsure() {
+    for side in [[1.0, 1.0], [4.0, 0.25]] {
+        let mut raster = whole([1, 2], vec![1.0, f32::INFINITY]);
+        raster.side = side;
+        let place = [0.75 * side[0], 1.0 - 0.5 * side[1]];
+        for (complete, is_sure) in [(2, true), (1, false)] {
+            raster.complete = [0..1, 0..complete];
+            let value = Some(1.0);
+            let found = Lookup::new(&raster, true).at(place[0], place[1]);
+            assert_eq!(found, Found { value, is_sure }, "{side:?}");
+        }
+        // On the line of the centres of its column the other has no weight.
+        let found = Lookup::new(&raster, true).at(0.5 * side[0], place[1]);
+        assert_eq!(
+            found,
+            Found {
+                value: Some(1.0),
+                is_sure: true
+            }
+        );
+    }
 }
 
 /// Coordinates of 10⁷ and cells whose side is no binary fraction.

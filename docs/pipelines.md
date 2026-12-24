@@ -940,8 +940,12 @@ a matrix moved the points is an error: it lies where they were.
 A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
 what the chunk read: a warning then counts the points whose value is not sure,
-and a larger `buffer` makes them fewer. When there is no value at all, `-` and
-`+` delete the points, with a warning, and `=` leaves them as they are.
+and a larger `buffer` makes them fewer. When none of the
+cells that a chunk read has a value, its points get none, although a cell
+farther away may have one: `-` and `+` delete them, and `=` leaves them as they
+are. With `-` and `+` a warning names the chunk and counts the points that are
+gone, and the one about values that are not sure counts them too where a larger
+`buffer` could have kept them.
 
 With a matrix, the new coordinates are rounded to the step of the file. After one
 that tilts, or that `check` of `load_matrix` let pass, no stage that looks at

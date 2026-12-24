@@ -358,7 +358,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     describe_with(pipeline, |_| None)
 }
 
-/// As [`describe`], for a pipeline of which `cell_of` gives the size of the cells in the
+/// As [`describe`], for a pipeline of which `cell_of` gives the sides of the cells in the
 /// file of the `load_raster` at a place.
 ///
 /// # Panics
@@ -366,7 +366,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 /// When it does not, for one whose raster a stage takes.
 pub fn describe_with(
     pipeline: &Pipeline,
-    cell_of: impl Fn(usize) -> Option<f64>,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
 ) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
     let mut all: Vec<Description> = all
@@ -403,14 +403,16 @@ pub fn describe_with(
                     description.attributes.writes = set(coordinates);
                 }
                 let cell = cell(pipeline, maker, &cell_of);
-                if let (Some(cell), Operation::TransformWith { operator, .. }) =
+                if let (Some([width, height]), Operation::TransformWith { operator, .. }) =
                     (cell, stage.operation())
                 {
                     // The new values beside the old, and where the nearest cell is found.
                     description.memory.per_point += STORED;
-                    description.memory.per_area = PER_CELL / (cell * cell);
+                    description.memory.per_area = PER_CELL / (width * height);
                     description.memory.compacts = *operator != Operator::Set;
                 }
+                // One cell more, of which the longer side counts.
+                let cell = cell.map(|[width, height]| width.max(height));
                 description.buffer = cell.map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
@@ -427,14 +429,20 @@ pub fn describe_with(
     all
 }
 
-/// The size of the cells of the raster that a stage makes, `None` when it makes none.
+/// The sides of the cells of the raster that a stage makes, `None` when it makes none.
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64>) -> Option<f64> {
+fn cell(
+    pipeline: &Pipeline,
+    stage: usize,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
-        Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => Some(*res),
+        Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => {
+            Some([*res; 2])
+        }
         Operation::LoadRaster { .. } => cell_of(stage),
         // None of these makes a raster.
         Operation::Reader(_)

@@ -417,6 +417,9 @@ fn a_raster_without_values_deletes_the_points() {
         );
     }
     let gone = of("-", "Z", json!({"chunk": 10}));
+    // Those that a chunk has for its neighbours are not counted.
+    let of_run = format!("'transform_with': {count} points of chunks ");
+    assert!(gone.warnings[0].contains(&of_run), "{:?}", gone.warnings);
     assert!(
         gone.warnings[0].contains(" more, where there is no cell"),
         "{:?}",
@@ -432,6 +435,51 @@ fn a_raster_without_values_deletes_the_points() {
     );
     let kept = of("=", "height", json!({}));
     assert!(kept.points.len() == count && kept.points.iter().all(|(_, value)| *value == 0.0));
+}
+
+/// A cell with a value that no chunk read: every point is deleted, and each is counted once,
+/// by its own chunk, as deleted and as not sure.
+#[test]
+fn points_whose_chunk_knows_no_value_are_told_once() {
+    let folder = Dir::new();
+    let path = folder.text("one.tif");
+    let mut cells = f32::NAN.to_le_bytes().repeat(256 * 256);
+    cells[..4].copy_from_slice(&5.0_f32.to_le_bytes());
+    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    let of = |catalog: Value, operator| {
+        let stages = stages(load(&path, 1), operator, "height", true);
+        left(&over(&tiles(), &catalog, stages), "height", 4)
+    };
+    let whole = of(json!({"chunk": 1_000_000, "buffer": 1000}), "=");
+    assert!(whole.points.iter().all(|(_, value)| *value == 5.0));
+    assert_eq!(whole.warnings, [""; 0]);
+    let count = whole.points.len();
+    let gone = of(json!({"chunk": 50, "buffer": 20}), "-");
+    assert!(gone.points.is_empty());
+    let [deleted, unsure] = &gone.warnings[..] else {
+        panic!("{:?}", gone.warnings)
+    };
+    let of_run = format!("'transform_with': {count} points of chunks ");
+    assert!(deleted.contains(&of_run), "{deleted}");
+    let of_run = format!("the value of {count} points is not sure");
+    assert!(unsure.contains(&of_run), "{unsure}");
+}
+
+/// The operators, by hand.
+#[test]
+fn what_the_operators_do() {
+    let folder = Dir::new();
+    let path = folder.text("flat.tif");
+    let cells = 2.5_f32.to_le_bytes().repeat(256 * 256);
+    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    for (operator, of) in [("+", [1.0, 2.5]), ("-", [1.0, -2.5]), ("=", [0.0, 2.5])] {
+        let stages = stages(load(&path, 1), operator, "height", true);
+        let left = left(&over(&tiles(), &json!({}), stages), "height", 2);
+        assert!(left.points.len() > 100);
+        for ([_, _, z], value) in left.points {
+            assert_eq!(value, of[0] * z + of[1], "{operator}");
+        }
+    }
 }
 
 /// A value beyond what the attribute can hold is the nearest that it can (ST-4).

@@ -218,6 +218,21 @@ fn times_that_a_stage_sets() {
     let (out, _) = write(&files[..1], &stages);
     assert_eq!(encoding(&out.read("a.las")), GpsTimeType::AdjustedStandard);
     assert!(try_write(&files, &stages).is_err());
+
+    // Nor does a raster give every point one: without a value it keeps its own (ST-13).
+    let stages = json!([
+        {"algoname": "rasterize", "uid": "r", "res": 5, "method": "max"},
+        {"algoname": "transform_with", "connect": "r", "operator": "=",
+            "store_in_attribute": "gpstime"},
+        {"algoname": "write_las", "output": "a.las"}
+    ]);
+    let out = Dir::new();
+    let on = On {
+        any_mode: true,
+        ..On::default()
+    };
+    let error = on_engine(&document(&files, &stages, &out), on).unwrap_err();
+    assert!(error.contains("GPS times of two encodings"), "{error}");
 }
 
 /// A stated encoding of points without times is a mistake that is told, once.

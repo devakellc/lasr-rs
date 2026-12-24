@@ -479,7 +479,7 @@ fn the_stages_of_the_corpus_are_described() {
         };
         let pipeline = document.pipeline;
         // The files of rasters are not there.
-        let described = describe_with(&pipeline, |_| Some(10.0));
+        let described = describe_with(&pipeline, |_| Some([10.0; 2]));
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
         let all = pipeline.stages().iter().zip(&described);
         for (index, (stage, description)) in all.enumerate() {
