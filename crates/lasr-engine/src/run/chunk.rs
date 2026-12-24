@@ -77,6 +77,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             plan: &chunk,
             points: None,
             keeps_places: false,
+            spare: 0,
             times: AtomicU8::new(0),
         };
         if !self.plan.reads(&chunk) {
@@ -102,6 +103,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             self.stream(&running, supply, &sources, admission.most, &mut state)?;
         } else {
             let points = self.load(&running, supply, &sources, (&listed, admission), schema)?;
+            running.spare = admission.for_units;
             if !points.is_empty() {
                 let part = runner.compute(|| self.stages.points(&running, 0, points))??;
                 self.stages.take(&running, &mut state, part)?;

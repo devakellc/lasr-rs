@@ -446,6 +446,11 @@ impl<'c> StageChunk<'c> {
         self.running.keeps_places()
     }
 
+    /// See [`RunningChunk::spare`].
+    pub fn spare(&self) -> u64 {
+        self.running.spare()
+    }
+
     /// The encodings of the GPS times of the points of the chunk that came from
     /// tiles of an EPT dataset, which can differ from that of the dataset
     /// ([`first`](Self::first)): in [`Execute::take`] of the points taken so far,

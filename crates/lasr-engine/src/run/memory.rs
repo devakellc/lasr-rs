@@ -64,6 +64,13 @@ pub(super) fn keeping(mut estimate: ChunkEstimate, kept: f64) -> ChunkEstimate {
     estimate
 }
 
+/// The least memory that a run lets a chunk in with which reads so many units: with one
+/// of them in work at a time, and what its decoder holds. A chunk for which there is less
+/// is told as too large (EN-25), by the plan and by the run.
+pub(crate) fn least(estimate: &ChunkEstimate, mode: Mode, units: usize) -> u64 {
+    Admission::of(estimate, mode, units, 1, 0).estimate
+}
+
 /// What a chunk is let in with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Admission {
@@ -71,6 +78,9 @@ pub(super) struct Admission {
     pub(super) estimate: u64,
     /// The units that are in work at once.
     pub(super) most: usize,
+    /// What of the estimate a chunk that is loaded has for them, and for something else
+    /// once all are decoded.
+    pub(super) for_units: u64,
 }
 
 impl Admission {
@@ -78,6 +88,7 @@ impl Admission {
     pub(super) const NONE: Self = Self {
         estimate: 0,
         most: 1,
+        for_units: 0,
     };
 
     /// Of a chunk that reads `units`, when `batches` can be in work at once and
@@ -96,6 +107,7 @@ impl Admission {
             return Self {
                 estimate: estimate.memory,
                 most: 1,
+                for_units: 0,
             };
         }
         // A decoder makes records before the columns are made of them, and the
@@ -121,9 +133,11 @@ impl Admission {
         };
         let most = usize::try_from(fit).unwrap_or(usize::MAX);
         let most = most.min(units).min(batches).max(1);
+        let for_units = each.saturating_mul(most as u64);
         Self {
-            estimate: rest.saturating_add(each.saturating_mul(most as u64)),
+            estimate: rest.saturating_add(for_units),
             most,
+            for_units,
         }
     }
 }

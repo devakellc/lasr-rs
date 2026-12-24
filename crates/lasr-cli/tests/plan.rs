@@ -662,6 +662,35 @@ fn a_chunk_beyond_the_budget() {
     );
 }
 
+/// EN-25: a plan and a run call the same chunks too large, also one that is so for its
+/// decoder alone.
+#[test]
+fn a_plan_tells_the_chunks_that_a_run_tells() {
+    let scratch = Scratch::new();
+    let file = scratch.write("p.json", pipeline(WEST, SUMMARISE));
+    let mut told = Vec::new();
+    for memory in ["1M", "2M", "3M", "4M", "8M"] {
+        let options = ["--threads", "1", "--memory", memory];
+        let [plan, ran] = [&["plan"][..], &["run", "--no-progress"]].map(|command| {
+            let (status, _, error) = run(&[command, &[&file], &options].concat());
+            assert_eq!(status, Some(0), "{error}");
+            // `chunks need more memory than the A that there are for chunks, up to B`,
+            // and `chunk 0 needs B of memory, and there are A for chunks`.
+            let words: Vec<&str> = error.split([' ', ':', ',']).collect();
+            let is_unit = |i: &usize| words[*i].ends_with("iB");
+            let sizes = (1..words.len())
+                .filter(is_unit)
+                .map(|i| words[i - 1..=i].join(" "));
+            let mut sizes: Vec<_> = sizes.collect();
+            sizes.sort();
+            sizes
+        });
+        assert_eq!(plan, ran, "{memory}");
+        told.push(!plan.is_empty());
+    }
+    assert!(told[0] && !told[4], "{told:?}");
+}
+
 /// Smaller chunks are no advice where the stages take more than there is for each,
 /// whatever its size (EN-24).
 #[test]
