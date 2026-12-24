@@ -1172,8 +1172,8 @@ stage, with `"operator": "="` and the name of an attribute in
 - The run must have one chunk. With several, write the crowns in one run and take
   them in a second with [`load_raster`](#load_raster).
 
-This version cannot run `transform_with` with a raster yet. No other operator and
-no other stage takes these crowns.
+No other operator and no other stage takes these crowns, `write_cog` neither:
+write them with `output`.
 
 Unlike lasR: the numbers are those of the features in a run of several chunks
 too, where lasR's have gaps and doubles; a tree whose cell has no data has no
@@ -1875,10 +1875,14 @@ gives the name of the file:
 [{"write_cog": ["top_cog.tif"]}]
 ```
 
-Unlike lasR: the other stage may be without a file; the tiles are compressed with
-Deflate, not with Zstandard; each band has tiles of its own; a cell that holds
-NaN does not spread through the overviews; and an old `.ovr` beside the file is
-removed.
+The crowns of `region_growing` cannot be its raster yet: their numbers are known
+when the run ends, and most ways to make overviews would mix them. The `output`
+of that stage writes them as a GeoTIFF.
+
+Unlike lasR: the other stage may be without a file, and not a `region_growing`;
+the tiles are compressed with Deflate, not with Zstandard; each band has tiles
+of its own; a cell that holds NaN does not spread through the overviews; and an
+old `.ovr` beside the file is removed.
 
 ## From points to a terrain model
 

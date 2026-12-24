@@ -771,7 +771,12 @@ fn a_plan_tells_what_the_rasters_take_at_the_end() {
         assert_eq!((status, error.as_str()), (Some(0), ""));
         out
     };
+    let crowns = r#", {"algoname": "local_maximum", "uid": "t", "connect": "r", "ws": 3},
+        {"algoname": "region_growing", "connect1": "r", "connect2": "t",
+         "output": "never-made/*_c.tif"}"#;
     for (stages, ends, spills) in [
+        // The cells of each file wait for the numbers of the trees.
+        (raster(1.0, "") + crowns, true, true),
         (raster(1.0, "never-made/*_a.tif"), false, false),
         (raster(1.0, "never-made/a.tif"), true, false),
         (raster(1.0, "") + cog, true, false),

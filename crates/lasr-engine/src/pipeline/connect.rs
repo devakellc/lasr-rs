@@ -339,7 +339,8 @@ impl Resolver<'_> {
                 alternatives(kinds)
             ));
         }
-        // Its cells hold the numbers of trees, which nothing can be computed with (D387).
+        // Its cells hold the numbers of trees, which nothing can be computed with (D387,
+        // D435).
         if matches!(self.stages[from].operation, Operation::RegionGrowing { .. })
             && !matches!(
                 self.stages[place].operation,
@@ -350,6 +351,14 @@ impl Resolver<'_> {
                 }
             )
         {
+            if matches!(self.stages[place].operation, Operation::WriteCog { .. }) {
+                return Err(format!(
+                    "`{key}` names {}, whose cells hold the numbers of trees, which are known \
+                     when the run ends: its own `output` writes them as a GeoTIFF, and no COG \
+                     can be made of them yet",
+                    self.name(from)
+                ));
+            }
             return Err(format!(
                 "`{key}` names {}, whose cells hold the numbers of trees: a `transform_with` with \
                  the operator `=` and without `bilinear` alone can take them",

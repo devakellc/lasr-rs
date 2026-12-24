@@ -1589,6 +1589,12 @@ IO-69) and `write_cog` (IO-60; P5a-2, built).
 Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
 and the EPT forms of OQ-14.
 
+Left for later, when it is asked for:
+
+| Work | Needs | Specification |
+|---|---|---|
+| `write_cog` of the crowns of `region_growing` (D435): the final numbers of the trees in the raster that it takes when the run ends, and overviews by `nearest` or `mode` alone | P4c-2, P5a-2 | IO-60, ST-32 |
+
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
 copy and on a copy sorted by GPS time, each with a tight memory budget.

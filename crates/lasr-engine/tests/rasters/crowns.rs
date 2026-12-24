@@ -286,7 +286,9 @@ fn never() -> bool {
 
 /// The warnings but for those of a budget that is too small.
 fn warned(made: &Made) -> Vec<&str> {
-    let of_budget = |w: &&String| !w.contains(" of memory, and there ");
+    let of_budget = |w: &&String| {
+        !w.contains(" of memory, and there ") && !w.contains(" of memory once the chunks are done")
+    };
     let warnings = made.warnings.iter().filter(of_budget);
     warnings.map(String::as_str).collect()
 }

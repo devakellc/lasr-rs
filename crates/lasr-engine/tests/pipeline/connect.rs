@@ -145,7 +145,6 @@ fn crowns_are_taken_as_labels_alone() {
         transform("c"),
         json!({"algoname": "transform_with", "connect": "c", "operator": "+", "bilinear": false}),
         json!({"algoname": "local_maximum", "ws": 3, "connect": "c"}),
-        json!({"algoname": "write_cog", "connect": "c", "output": "c.tif"}),
         json!({"algoname": "region_growing", "connect1": "c", "connect2": "s"}),
     ] {
         let message = refusal(&with(stage));
@@ -154,7 +153,16 @@ fn crowns_are_taken_as_labels_alone() {
                 .contains("names stage 4, 'region_growing', whose cells hold the numbers of trees"),
             "{message}"
         );
+        assert!(message.ends_with("alone can take them"), "{message}");
     }
+    // D435, V471: the message says what does work.
+    let cog = json!({"algoname": "write_cog", "connect": "c", "output": "c.tif"});
+    assert_eq!(
+        refusal(&with(cog)),
+        "stage 5, 'write_cog': `connect` names stage 4, 'region_growing', whose cells hold the \
+         numbers of trees, which are known when the run ends: its own `output` writes them as a \
+         GeoTIFF, and no COG can be made of them yet"
+    );
 }
 
 /// ST-31, D374: what only points have is refused where the cells of a raster are looked at.

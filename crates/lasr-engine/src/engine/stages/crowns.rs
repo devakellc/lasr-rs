@@ -232,8 +232,7 @@ impl Crowns {
     /// Keeps the cells of a chunk for its file. Gives their place.
     pub(super) fn wait(&self, store: &Store) -> Result<u64, Error> {
         let waiting = self.waiting()?;
-        let grid = store.layout().grid();
-        let all = u64::from(grid.nrows()) * u64::from(grid.ncols()) * SIZE;
+        let all = waiting_bytes(store.layout().grid());
         let first = waiting.end.fetch_add(all, Ordering::Relaxed);
         // Without its space no chunk can go on.
         let written = waiting.write(store, first);
@@ -437,6 +436,11 @@ struct Waiting {
     file: ScratchFile,
     /// The end of what is given away.
     end: AtomicU64,
+}
+
+/// What the cells of a file with this grid take while they wait.
+pub(super) fn waiting_bytes(grid: &Grid) -> u64 {
+    u64::from(grid.nrows()) * u64::from(grid.ncols()) * SIZE
 }
 
 /// The rows and columns of the grid that a tile holds, and the cells before it.

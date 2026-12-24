@@ -15,7 +15,7 @@ use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan};
 
 use super::Triangulation;
-use super::crowns::{Crowns, Found, Numbered, Without};
+use super::crowns::{Crowns, Found, Numbered, Without, waiting_bytes};
 use super::filtered::Filtered;
 use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
 use super::raster_files::{
@@ -1139,7 +1139,17 @@ impl Execute for Rasterize<'_, '_> {
                 }
                 _ => 0,
             },
-            scratch: merged.map_or(0, |merged| merged.scratch(self.limit)),
+            scratch: match (&self.to, &self.makes) {
+                // The cells of all files wait there for the numbers of trees.
+                (To::Chunks { cells, .. }, Makes::Crowns(_)) => {
+                    let grids = self.plan.chunks().iter().filter_map(|chunk| {
+                        self.plan.outputs().of(self.index, chunk.place())?;
+                        cells.grid(&chunk).ok()?
+                    });
+                    grids.map(|grid| waiting_bytes(&grid)).sum()
+                }
+                _ => merged.map_or(0, |merged| merged.scratch(self.limit)),
+            },
         }
     }
 
@@ -1255,22 +1265,30 @@ impl Execute for Rasterize<'_, '_> {
             let part = self.filtered(filtered, chunk, &state)?;
             self.take(chunk, &mut state, part)?;
         }
-        let (mut found, is_taken) = (None, self.windows.is_some());
-        if let (Makes::Crowns(crowns), true) = (&self.makes, state.cells.is_some() || is_taken) {
+        let mut found = None;
+        // Those of its file, which the raster of the run has too when there are both.
+        let written = state.file.as_ref().map(|(cells, _)| cells);
+        let written = written.or(state.cells.as_ref()).cloned();
+        if let (Makes::Crowns(crowns), true) =
+            (&self.makes, written.is_some() || self.windows.is_some())
+        {
             let grown = crowns.grown(chunk)?;
             let made = found.insert(grown.found());
-            if let Some(cells) = &state.cells {
+            let mut part = Part::default();
+            if let Some((cells, _)) = &state.file {
                 let (patch, shown) = grown.patch(chunk, &self.layout(cells)?, cells)?;
                 made.shown = shown;
-                let part = Part {
-                    patches: vec![patch],
-                    ..Part::default()
-                };
-                self.take(chunk, &mut state, part)?;
+                part.of_file.push(patch);
             }
+            if let Some(cells) = &state.cells {
+                let (patch, shown) = grown.patch(chunk, &self.layout(cells)?, cells)?;
+                made.shown.extend(shown);
+                part.patches.push(patch);
+            }
+            self.take(chunk, &mut state, part)?;
             if let Some(windows) = &self.windows {
-                let written = match &state.cells {
-                    Some(cells) => cells.clone(),
+                let written = match written {
+                    Some(cells) => cells,
                     None => windows.of(chunk.plan()).map_err(of_grid)?,
                 };
                 let around = windows.around(chunk.plan()).map_err(of_grid)?;

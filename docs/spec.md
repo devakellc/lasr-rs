@@ -443,6 +443,7 @@ with evidence; the step is named.
 | D424 | A query that is stopped before it reads (D403) | It owns no points: those that it shares go to the first query that is not stopped, wherever that is known before the chunk reads, as for `stop_if` (EN-47). It is asked for each raster, so that a query that is stopped after one still counts there. In a raster of a triangulation, or of a filter of cells over one, a stopped chunk leaves its cells to the others in the same way. A query that fails under `--keep-going`, or whose points a `head n` cuts off, keeps what it owns: that is known only while the run goes, the run says which chunk failed, and nothing may depend on the order of execution | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D425 | A COPC file whose hierarchy has more entries than lasr-rs reads | The writer refuses to finish it, with a message that names a smaller depth or more points in a chunk as the way out: no run writes what the next one refuses (D87). Answers OQ-398 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D426 | The order of the entries in a page of a COPC hierarchy, and the spacing | By depth, X, Y and Z in each page, and `spacing` is the side of the cube over `density`, both asserted of our files and asked of no file that is read: the same points give the same bytes (IO-67). Answers OQ-399 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D435 | `write_cog` of the crowns of `region_growing` | Refused with the plan, with a message that names what does work, the GeoTIFF that `region_growing` writes: the numbers of the trees are final only when the run ends. Later `write_cog` may take them then, with overviews by `nearest` or `mode` alone, since a mean of two numbers is that of a third tree (IO-60, V471, D387) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3823,14 +3824,15 @@ decoded once per run even with buffers, saves little (OQ-9).
 - **IO-60.** `write_cog` (phase 5) writes the raster of an earlier stage as one
   Cloud Optimized GeoTIFF for the run. Its keys are `connect`, `output` and
   `resampling`.
-  - `connect` names a stage that makes a raster, any of them, whether that stage
-    writes a file or not (D377, V415). The file covers the grid of the run, and
-    a cell has the value of the chunk whose core it lies in, whatever files the
-    other stage writes (D382, V419). Several stages may take the same raster.
-    Of a `load_raster` each chunk reads its window; what lies beyond the grid of
-    the run is left out, what lies in the region of no chunk, as between files
-    that do not touch, has no data, and cells that are not on the lines of that
-    grid are an error at plan time, as in D258.
+  - `connect` names a stage that makes a raster, any of them but
+    `region_growing` (D435, V471), whether that stage writes a file or not
+    (D377, V415). The file covers the grid of the run, and a cell has the value
+    of the chunk whose core it lies in, whatever files the other stage writes
+    (D382, V419). Several stages may take the same raster. Of a `load_raster`
+    each chunk reads its window; what lies beyond the grid of the run is left
+    out, what lies in the region of no chunk, as between files that do not
+    touch, has no data, and cells that are not on the lines of that grid are an
+    error at plan time, as in D258.
   - `output` is required and ends in `.tif` or `.tiff`. It takes no `*` and no
     tag, and is not the file of another stage. These, a `connect` to a stage
     without a raster and an unknown method are errors at plan time; a directory
@@ -7237,6 +7239,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V446 | `neighborhood_metrics` measures from a place that is cut twice when the trees are the tops of a raster: `local_maximum` cuts the place to steps of 0.001 (V386), and then it is cut, not rounded, to the scale of the file: a cell of 24.14 is measured from 24.13, and a neighbour just beyond `r` counts, or one just within it does not. Of 147 tops of `MixedConifer.las` in cells of 1 m, within 2 m, 6 have another count; with the place cut in this way every count is lasR's, and with it rounded 6 are not (`PointCloud.cpp`, `nnmetrics.cpp`, read; run in the reference image) | From the centre of the cell and its value (ST-31) | The place of the tree is the one that is written |
 | V447 | Of two cells with a value that are exactly as near to a point in a cell without one, `transform_with` takes one by no rule that it states, mostly that of the larger X or Y: in `crowns_label` 12 of 37,657 points get the number of another tree than here, each from a cell that is as near (`tests/golden/crowns_label`, and the reference image) | The cell of the smaller X, then of the smaller Y (D287) | A rule that does not depend on the raster around the point |
 | V470 | `spikefree` takes the middle of the box of the points, rounded to a whole number, off every coordinate in double precision (`Spikefree.cpp`; read). The coordinates are rounded before that, at Y 4,379,000 to 2⁻³⁰, some 10⁻⁹. Its tests are exact, but on these numbers: a point that the file has on a side comes to lie beside it, in one triangle or the other, and four points on one circle no longer do. The noise of V296 has no part in it, and the same file gives the same raster. On a strip of a benchmark tile, 425,858 points, lasR's code changes 37 of 33,000 cells of 0.5 m when it gets the stored whole numbers instead. Of the 185 cells there that are more than 1 mm from those of lasr-rs, 18 go by this alone. Exact numbers in the test of the circle alone change 2 cells: nearly all of it is points on a side (lasR's code compiled alone, whose raster is that of the reference image in every cell) | Every test is on the whole numbers that are stored (AL-1, AL-6): a point on a side is on it, and one rule says which triangle is asked (AL-7) | EN-40; `docs/benchmarks.md`, P3b-3b |
+| V471 | `write_cog` takes the crowns of `region_growing`, and its default, `bilinear`, makes overviews whose cells hold means of the numbers of trees (`writecog.cpp`, read; the pair runs in the reference image) | An error at plan time (IO-60, D435); `region_growing` writes the crowns as a GeoTIFF | A mean of two numbers is the number of another tree |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
