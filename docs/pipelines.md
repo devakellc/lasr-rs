@@ -864,16 +864,21 @@ Unlike lasR: coordinates are rounded, not cut off.
 
 ### `write_las`
 
-Writes the points to LAS or LAZ files, by the extension of the name.
+Writes the points to LAS, LAZ or COPC files, by the extension of the name.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `output` | required | The name, which ends in `.las` or `.laz` |
+| `output` | required | The name, which ends in `.las`, `.laz` or, for a COPC file, `.copc.laz` |
 | `filter` | none | The points to write |
 | `version` | what the points need | The minor version of LAS, 0 to 4 for LAS 1.0 to 1.4 |
 | `pdrf` | what the points need | The point format: 0 to 3, or 6 to 8, which need LAS 1.4 |
 | `keep_buffer` | `false` | Writes the points of the buffer too |
 | `gps_time_type` | what the headers say | `week` or `adjusted`: the encoding of the GPS times, for sources whose headers give a wrong one. It changes no time |
+| `density` | 128 | COPC: how fine the levels are above the deepest: 64, 128, 256 or 512. A node has a grid of twice as many cells along each side, at most the square root of `max_points_per_chunk`, with one point in a cell |
+| `max_depth` | chosen from the points | COPC: the deepest level of the octree, 0 to 16 |
+| `max_extra_depth` | 1 | COPC: how many levels deeper than `max_depth`, or than was chosen, a part with many points may go, 0 to 16; -1 for as many as it takes |
+| `max_points_per_chunk` | 100000 | COPC: the points above which a node is divided, from 100 |
+| `bbox` | that of the points | COPC: the box of the octree, xmin, ymin, zmin, xmax, ymax and zmax. It must hold every point |
 
 It needs a reader before it.
 
@@ -921,9 +926,28 @@ One file for each square of 50 units, of LAS 1.4 and format 6:
 }
 ```
 
+The keys marked COPC are for such files, and unknown keys for others. lasR's
+`experimental_writer` changes nothing: there is one writer.
+
+A COPC file is LAS 1.4 with format 6, 7 or 8, and a `pdrf` of 0 to 3 becomes the
+one of those that has its fields. The file is made once all its points have
+come: those that a part of the memory budget does not hold wait in a scratch file
+beside the output, which can grow to the size of the points without
+compression. The same points give the same file, in whatever order they come:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "write_las", "output": "all.copc.laz", "density": 256}
+  ]
+}
+```
+
 Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
 points makes no file, and points of the buffer are written only with
-`keep_buffer`. COPC files (`.copc.laz`) are not written yet.
+`keep_buffer`.
 
 ## Running a pipeline
 
@@ -1003,7 +1027,7 @@ that names the stage.
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
 | `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
-| `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
+| `write_cog` and `write_lax` | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 

@@ -3,8 +3,8 @@
 use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
-    CatalogOptions, Cloth, Document, Operation, Operator, Options, Pipeline, Query, Stage,
-    StopCondition, stages,
+    CatalogOptions, Cloth, CopcOptions, Document, Operation, Operator, Options, Pipeline, Query,
+    Stage, StopCondition, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -488,8 +488,12 @@ fn constructors_check_their_arguments() {
         (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
-            stages::write_las("a.copc.laz", &[], false, None, None),
-            "phase 5",
+            stages::write_las("a.copc.laz", &[], false, Some(2), None),
+            "has `version` 4",
+        ),
+        (
+            stages::write_copc("a.laz", &[], false, CopcOptions::default()),
+            "must end with `.copc.laz`",
         ),
         // LASlib would write text, or LAS bytes into `a.txt` (V226).
         (
@@ -517,7 +521,15 @@ fn constructors_check_their_arguments() {
 /// The extension counts in any case, as for LASlib.
 #[test]
 fn write_las_writes_las_and_laz() {
-    for output in ["a.las", "A.LAZ", "o/*.las", "a.copc.las", ".las"] {
+    for output in [
+        "a.las",
+        "A.LAZ",
+        "o/*.las",
+        "a.copc.las",
+        ".las",
+        "a.copc.laz",
+        "*.COPC.LAZ",
+    ] {
         assert!(stages::write_las(output, &[], false, None, None).is_ok());
     }
 }

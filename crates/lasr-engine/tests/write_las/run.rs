@@ -273,7 +273,7 @@ fn run_planned(
         for (stage, writer) in merged.into_iter().enumerate() {
             let Some(writer) = writer else { continue };
             let end = writer
-                .finish(done.points[stage])
+                .finish(done.points[stage], &pool, &|| Ok(()))
                 .map_err(|e| e.to_string())?;
             let warning = match end {
                 MergedEnd::Ready(ready) => ready.commit().map_err(|e| e.to_string())?,

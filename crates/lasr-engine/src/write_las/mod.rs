@@ -13,6 +13,9 @@
 //! 4. [`MergedLas`] writes the file of the run in the order of the chunks, and
 //!    takes out what a chunk gave that failed (D212).
 //!
+//! A COPC file keeps the points that come, packed into records, until it is
+//! finished ([`CopcMemory`]).
+//!
 //! The bytes of a file follow from the points of its chunks alone: neither the
 //! threads nor the batches change them (EN-40).
 //!
@@ -21,6 +24,7 @@
 //!
 //! [`ReadPlan`]: crate::reads::ReadPlan
 
+mod copc;
 mod gather;
 mod plan;
 mod write;
@@ -33,6 +37,7 @@ use lasr_io::{Error, Warning};
 use crate::pipeline::StageName;
 use crate::reads::ReadError;
 
+pub use copc::CopcMemory;
 pub use plan::{LasFile, LasMemory, LasOutputs};
 pub use write::{ChunkEnd, ChunkWriter, LasOutput, LasPiece, MergedEnd, MergedLas, ReadyFile};
 
@@ -64,6 +69,16 @@ pub enum WriteError {
         /// The encoding of its times, that of the first tile of the dataset.
         encoding: GpsTimeType,
     },
+    /// Points outside of the `bbox` of a COPC file (IO-68), which is known once they
+    /// have all come.
+    OutsideBox {
+        /// The file, as a message may show it.
+        file: String,
+        /// The box that was asked for.
+        bbox: [f64; 6],
+        /// That of the points.
+        bounds: [f64; 6],
+    },
 }
 
 impl From<Error> for WriteError {
@@ -93,6 +108,10 @@ impl fmt::Display for WriteError {
                  or state the encoding of all with `gps_time_type` of `write_las`, \"week\" or \
                  \"adjusted\""
             ),
+            Self::OutsideBox { file, bbox, bounds } => write!(
+                f,
+                "{file}: its `bbox` {bbox:?} does not hold every point: they lie in {bounds:?}"
+            ),
         }
     }
 }
@@ -104,7 +123,7 @@ impl std::error::Error for WriteError {
             Self::Source(error) => Some(error),
             Self::Read(error) => Some(error),
             Self::Crs(error) => Some(error),
-            Self::TileTimes { .. } => None,
+            Self::TileTimes { .. } | Self::OutsideBox { .. } => None,
         }
     }
 }

@@ -101,9 +101,15 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" || OF_PHASE_3.contains(&name) {
+            // A COPC file is what phase 5 has.
+            let is_copc = form["output"] == "a.copc.laz";
+            if phase == "2" || OF_PHASE_3.contains(&name) || is_copc {
                 if name != "build_catalog" {
-                    read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
+                    let mut stage = least(name);
+                    if is_copc {
+                        stage["output"] = form["output"].clone();
+                    }
+                    read(&with(stage)).unwrap_or_else(|e| panic!("{e}"));
                 }
                 supported += 1;
                 continue;
@@ -132,8 +138,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 23, "the stages of phase 2 and five of phase 3");
-    assert_eq!(refused.len(), 26, "{refused:?}");
+    assert_eq!(supported, 24, "those of phase 2, five of phase 3, one of 5");
+    assert_eq!(refused.len(), 25, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -179,13 +185,6 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'rasterize' with `connect` is not supported yet: it is planned for phase 3 of \
          lasr-rs"
     );
-    for output in ["a.copc.laz", "*.COPC.LAZ"] {
-        assert_eq!(
-            refused(json!({"algoname": "write_las", "output": output})),
-            "stage 2, 'write_las' to a `.copc.laz` file is not supported yet: it is planned for \
-             phase 5 of lasr-rs"
-        );
-    }
     assert_eq!(
         refused(json!({"algoname": "write_vpc"})),
         "stage 2, 'write_vpc' is not supported: it is deferred to a later version (it needs the \
@@ -269,6 +268,10 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
                     one = json!({"algoname": stage, "condition": "outside_bbox",
                         "xmin": 0, "ymin": 0, "xmax": 1, "ymax": 1});
+                }
+                if stage == "write_las" && key != "output" {
+                    // Those of a COPC file are read for one alone.
+                    one["output"] = "a.copc.laz".into();
                 }
                 one[key] = json!({});
                 let message = refusal(&with(one));

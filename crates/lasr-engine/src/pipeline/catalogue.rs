@@ -51,9 +51,6 @@ pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an o
 /// Of `rasterize` with `connect`.
 pub(super) const TRIANGULATION: Unsupported = Unsupported::Planned(3);
 
-/// Of `write_las` to a `.copc.laz` file.
-pub(super) const COPC: Unsupported = Unsupported::Planned(5);
-
 /// Why the stage of this `algoname`, which is none of those supported, is
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {

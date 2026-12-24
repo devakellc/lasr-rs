@@ -2,6 +2,7 @@
 //! leaves and tells.
 //!
 //! - `contract`: the order of the calls, chunks that are stopped or empty;
+//! - `copc`: `write_las` to COPC files;
 //! - `ending`: the files that a run writes and leaves, its result, report, progress and
 //!   logs, with everything that can fail;
 //! - `late`: what is known once the last point is read: units left out, points beside
@@ -16,10 +17,13 @@
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
 
+#[path = "../../../lasr-io/tests/copc_check/mod.rs"]
+mod copc_check;
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
 
 mod contract;
+mod copc;
 mod ending;
 mod holds;
 mod info;

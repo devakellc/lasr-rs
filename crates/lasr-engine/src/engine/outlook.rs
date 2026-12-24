@@ -2,7 +2,7 @@
 //! budget is divided, as the run divides it (EN-23).
 
 use super::stages::{Making, Refused, made};
-use super::{Needs, Setup, join};
+use super::{Needs, RunKind, Setup, join};
 use crate::reads::ReadPlan;
 use crate::run::RunSettings;
 use crate::runner;
@@ -32,7 +32,11 @@ impl Outlook {
         let mut making = Making::to_look();
         let mut needs = Needs::default();
         for index in 0..plan.pipeline().stages().len() {
-            if let Some(stage) = made(&Setup::new(plan, index), &mut making)? {
+            if let Some(mut stage) = made(&Setup::new(plan, index), &mut making)? {
+                stage.told(RunKind {
+                    budget,
+                    keep_going: false,
+                });
                 needs = needs.and(stage.needs(threads));
             }
         }

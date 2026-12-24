@@ -30,8 +30,8 @@ use lasr_core::{Attribute, BoundingBox};
 
 use super::json::{scaling, storage};
 use super::{
-    Cloth, Matrix, Metrics, Operation, Operator, PipelineError, Query, Stage, StageName,
-    StopCondition,
+    Cloth, CopcOptions, Matrix, Metrics, Operation, Operator, PipelineError, Query, Stage,
+    StageName, StopCondition,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -353,16 +353,17 @@ pub fn summarise(zwbin: f64, iwbin: f64, metrics: &[&str], filter: &[&str]) -> R
     Stage::new(operation, owned(filter), "")
 }
 
-/// Writes LAS or LAZ files (ST-9). lasR writes no buffer point, and chooses
+/// Writes LAS, LAZ or, to a `.copc.laz` name, COPC files (ST-9), those as
+/// [`write_copc`] does by default. lasR writes no buffer point, and chooses
 /// the version and the format when they are not given. The encoding of the GPS
 /// times is what the headers of the sources say: `gps_time_type` (D140), which
 /// lasR does not have, is a key of the JSON alone.
 ///
 /// # Errors
 ///
-/// No `ofile`, one that ends neither with `.las` nor with `.laz`, a `.copc.laz`
-/// file, a version or a format that LAS does not
-/// have, or that do not go together.
+/// No `ofile`, one that ends neither with `.las` nor with `.laz`, a version or a
+/// format that LAS does not have, or that do not go together, or a version other
+/// than 4 for a COPC file.
 pub fn write_las(
     ofile: &str,
     filter: &[&str],
@@ -375,6 +376,25 @@ pub fn write_las(
         version,
         pdrf,
         gps_time_type: None,
+        copc: None,
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// Writes COPC files (ST-9, IO-64). The version is 1.4, and the point format 6, 7
+/// or 8 is chosen from the attributes. The defaults of `options` are those of lasR,
+/// but for the `density`, which its function has at 256 (OQ-21).
+///
+/// # Errors
+///
+/// An `ofile` that does not end with `.copc.laz`, and options that make no octree.
+pub fn write_copc(ofile: &str, filter: &[&str], keep_buffer: bool, options: CopcOptions) -> Result {
+    let operation = Operation::WriteLas {
+        keep_buffer,
+        version: None,
+        pdrf: None,
+        gps_time_type: None,
+        copc: Some(Box::new(options)),
     };
     Stage::new(operation, owned(filter), ofile)
 }

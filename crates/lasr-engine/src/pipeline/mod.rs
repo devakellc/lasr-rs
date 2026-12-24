@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::csf;
+use lasr_algo::{csf, octree};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -156,12 +156,13 @@ impl Stage {
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
     /// (D204), or one that lasr-rs does not support.
     pub fn new(
-        operation: Operation,
+        mut operation: Operation,
         filter: Vec<String>,
         output: &str,
     ) -> Result<Self, PipelineError> {
+        let algoname = operation.algoname();
         let refused = |reason: String| PipelineError::Stage {
-            stage: StageName::new(None, operation.algoname()),
+            stage: StageName::new(None, algoname),
             reason,
         };
         operation.check().map_err(refused)?;
@@ -179,19 +180,25 @@ impl Stage {
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
-        if matches!(operation, Operation::WriteLas { .. }) {
+        if let Operation::WriteLas { version, copc, .. } = &mut operation {
             if output.is_empty() {
                 return Err(refused("`output`, the file to write, is missing".into()));
             }
-            if is_copc(output) {
-                return Err(PipelineError::Unsupported {
-                    stage: StageName::new(None, operation.algoname()),
-                    form: Some("to a `.copc.laz` file"),
-                    support: catalogue::COPC,
-                });
-            }
             if !ends_with(output, ".las") && !ends_with(output, ".laz") {
                 return Err(refused("`output` must end with `.las` or `.laz`".into()));
+            }
+            if !is_copc(output) {
+                if copc.is_some() {
+                    return Err(refused(
+                        "the output of `write_copc` must end with `.copc.laz`".into(),
+                    ));
+                }
+            } else if version.is_some_and(|version| version != 4) {
+                return Err(refused(
+                    "a `.copc.laz` file has `version` 4, and no other".into(),
+                ));
+            } else {
+                copc.get_or_insert_default();
             }
         }
         Ok(Self {
@@ -345,7 +352,7 @@ pub enum Operation {
         /// The attribute that takes the value in the place of Z.
         store_in: Option<String>,
     },
-    /// `write_las` to a LAS or LAZ file (ST-9).
+    /// `write_las` to a LAS, LAZ or COPC file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
         keep_buffer: bool,
@@ -356,6 +363,9 @@ pub enum Operation {
         /// Which encoding the GPS times are of, whatever the headers of the
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
+        /// What a COPC file is: `None` for one of LAS or LAZ, and the defaults for
+        /// a `.copc.laz` output that comes without ([`Stage::new`]).
+        copc: Option<Box<CopcOptions>>,
     },
     /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
     /// simulation finds.
@@ -575,7 +585,15 @@ impl Operation {
                 store_in: None,
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
-            Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::WriteLas {
+                version,
+                pdrf,
+                copc,
+                ..
+            } => {
+                check_format(*version, *pdrf)?;
+                copc.as_ref().map_or(Ok(()), |copc| copc.check())
+            }
             Self::ClassifyWithCsf { parameters, .. } => {
                 parameters.check().map_err(|error| match error {
                     csf::Error::Parameter { name, expected, .. } => {
@@ -603,6 +621,58 @@ impl Operation {
 /// aliases of the other attributes are not read here (DM-5).
 pub(crate) fn is_coordinate(name: &str) -> bool {
     matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
+}
+
+/// What a COPC file is (IO-64).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CopcOptions {
+    /// How the octree is filled: `density`, `max_depth`, `max_extra_depth` and
+    /// `max_points_per_chunk`.
+    pub octree: octree::Options,
+    /// The box that the cube of the octree is made for in the place of that of the
+    /// points, `[xmin, ymin, zmin, xmax, ymax, zmax]`.
+    pub bbox: Option<[f64; 6]>,
+}
+
+impl CopcOptions {
+    fn check(&self) -> Result<(), String> {
+        let octree = &self.octree;
+        if ![64, 128, 256, 512].contains(&octree.density) {
+            return Err("`density` must be 64, 128, 256 or 512".into());
+        }
+        let deepest = octree::DEEPEST;
+        if octree.max_depth.is_some_and(|depth| depth > deepest) {
+            return Err(format!(
+                "`max_depth` must be a depth from 0 to {deepest}, or -1 for one that the points \
+                 decide"
+            ));
+        }
+        if octree.max_extra_depth.is_some_and(|depth| depth > deepest) {
+            return Err(format!(
+                "`max_extra_depth` must be a number of depths from 0 to {deepest}, or -1 for as \
+                 many as there may be"
+            ));
+        }
+        let least = octree::LEAST as u32;
+        if !(least..=i32::MAX as u32).contains(&octree.max_points) {
+            return Err(format!(
+                "`max_points_per_chunk` must be a number of points from {least} to {}, or -1 for \
+                 the default",
+                i32::MAX
+            ));
+        }
+        let Some(bbox) = self.bbox else {
+            return Ok(());
+        };
+        if !bbox.iter().all(|edge| edge.is_finite()) || (0..3).any(|i| bbox[i] > bbox[i + 3]) {
+            return Err(
+                "`bbox` must be xmin, ymin, zmin, xmax, ymax, zmax, each minimum no larger than \
+                 its maximum"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 /// The version and the point format of a file to write, each alone and

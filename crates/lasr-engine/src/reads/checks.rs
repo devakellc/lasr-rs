@@ -268,11 +268,15 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
             keep_buffer,
             pdrf,
             gps_time_type: None,
+            copc,
             ..
         } = stage.operation()
-            && pdrf
-                .and_then(PointFormat::new)
-                .is_none_or(PointFormat::has_gps_time)
+            // The formats of a COPC file all have times, whatever `pdrf` they are
+            // promoted from (IO-69).
+            && (copc.is_some()
+                || pdrf
+                    .and_then(PointFormat::new)
+                    .is_none_or(PointFormat::has_gps_time))
         {
             writers.push(TimedWriter {
                 stage: index,

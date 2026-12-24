@@ -26,8 +26,8 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `-depth` for COPC and EPT.
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
-  `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
-  and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
+  `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS,
+  LAZ and COPC files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
   `classify_with_csf` for the ground; `classify_with_ipf` and `classify_with_sor`
   for noise; and `load_matrix` with `transform_with`, which moves points by a
   matrix. The [reference](docs/pipelines.md) describes each, with examples.

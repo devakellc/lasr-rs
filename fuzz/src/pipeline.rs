@@ -472,6 +472,7 @@ fn check(stage: &Stage, element: &Value) {
             version,
             pdrf,
             gps_time_type,
+            copc,
         } => {
             assert_eq!(*keep_buffer, boolean("keep_buffer"));
             let expected = match element["gps_time_type"].as_str() {
@@ -481,6 +482,24 @@ fn check(stage: &Stage, element: &Value) {
                 Some(other) => panic!("no encoding: {other:?}"),
             };
             assert_eq!(*gps_time_type, expected);
+            let output = element["output"].as_str().unwrap_or_default();
+            let is_copc = output.to_ascii_lowercase().ends_with(".copc.laz");
+            assert_eq!(copc.is_some(), is_copc);
+            if let Some(copc) = copc {
+                // -1 is no value.
+                let whole = |key: &str, default: Option<u32>| match element[key].as_f64() {
+                    None => default,
+                    Some(v) => Some(v).filter(|v| *v != -1.0).map(|v| v as u32),
+                };
+                let octree = copc.octree;
+                assert_eq!(Some(octree.density), whole("density", Some(128)));
+                assert_eq!(octree.max_depth, whole("max_depth", None));
+                assert_eq!(octree.max_extra_depth, whole("max_extra_depth", Some(1)));
+                let most = whole("max_points_per_chunk", None).unwrap_or(100_000);
+                assert_eq!(octree.max_points, most);
+                assert!(octree.max_depth.is_none_or(|depth| depth <= 16));
+                assert!(*version != Some(3) && most >= 100);
+            }
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }

@@ -378,6 +378,11 @@ with evidence; the step is named.
 | D334 | The oldest glibc that the binaries of a release for Linux run with | 2.35, by building on Ubuntu 22.04. Users of older systems, RHEL 8 and 9 among them, build from source, as the README says. A build in a container of an older system follows when somebody asks for it. Answers OQ-330 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D335 | Whether the binaries of a release are signed | They are not, and the README says what to do on macOS and Windows. A certificate costs money each year and is the owner's to buy. Answers OQ-331 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and what the points have that is likely meant: the name under which an attribute of that name is carried, or the full name of a short one; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D369 | The `density` of the COPC writer when the key is absent | 128, which has the meaning of the writer whose rule is kept (IO-63); lasR's default writer has 256. Answers OQ-21 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D370 | How the COPC writer keeps to its memory | The points wait for the end of the input, in memory and beyond a share of the budget in a scratch file, and are then sampled with the rule of lasR's writer. The nodes depend on the points alone, not on their order, the budget or the threads. When the headers foretell the octree, the first depths are sampled as the points come, so that a point goes to the disk once; a wrong forecast costs time and changes nothing. The condition: on the benchmark tile of 45 million points, as it is, shuffled and sorted by GPS time, with a budget of about 600 MB, it takes no more wall time than lasR beside it on the same machine; otherwise closing octants, as lasR does, is looked at again. The measurement waits. Answers OQ-380 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D371 | `version` and `pdrf` of a COPC file | `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields; a `version` other than 4 is refused with the pipeline. Answers OQ-381 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D372 | Values of the keys of COPC that make no octree | −1 is an absent value for `max_depth`, `max_extra_depth` and `max_points_per_chunk` with the meaning it has in lasR; any other value outside 0 to 16, 0 to 16 and 100 to 2,147,483,647, and a `density` other than 64, 128, 256 and 512, is refused with the pipeline. Answers OQ-382 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D373 | The order of the nodes in a COPC file | The subtrees of depth 3 one after the other, by X, Y and Z, and the depths 0 to 2 after them by depth, X, Y and Z. Each subtree is ordered in the same way: the subtrees three depths below its root, then the depths above those; where the octree ends earlier, its deepest nodes stand for them. The budget, which decides how much of a subtree is sampled at once, therefore does not show in the file. Answers OQ-383 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3511,7 +3516,7 @@ decoded once per run even with buffers, saves little (OQ-9).
 - **IO-53.** Points flagged `buffered` are never written unless `keep_buffer`
   is true. This holds for every kind of source and chunk (section 12, V2).
 - **IO-54.** COPC writing (`write_las` with a `.copc.laz` name, lasR's
-  `write_copc`) is delivered in phase 5. Its requirements are in 5.13.
+  `write_copc`) has its requirements in 5.13.
 
 ### 5.11 GeoTIFF
 
@@ -3728,43 +3733,52 @@ needs no native code (section 12, V5).
 
 ### 5.13 COPC, writing (phase 5)
 
-- **IO-63.** The writer is a port of the experimental writer of lasR at the
-  second reference commit of this document (`COPCwriter`, `COPCspill`,
-  `COPChierarchy`), which includes the fixes for order dependence (lasR pull
-  requests 342 and 344).
+- **IO-63.** The octree is filled by the rule of the experimental writer of lasR
+  at the second reference commit of this document, with the fixes for order
+  dependence (lasR pull requests 342 and 344). Kept of it are the cube and the
+  heuristic of the depth, the plane grid of an octant with one point in each
+  cell, that with the largest hash, the merging of small nodes, the limits and
+  the keys. Not kept is how it holds to its memory (D370): points are not
+  sampled as they come, no octant is closed when the budget is spent, and no
+  large node is left unsorted. The hash is another one, so that the points of a
+  node differ from those of lasR's, and their density does not.
 - **IO-64.** Keys of `write_las` for COPC, as on that branch: `density` (64,
   128, 256 or 512, which lasR's builder always writes; 128 when absent, the
   default of the branch's experimental writer, while its default writer and
-  lasR `v0.23` take 256 (proposed, OQ-21); the sampling grid of an octant
-  has a side of twice that, capped by the square root of the points per
-  chunk),
-  `max_depth`, `max_extra_depth` (default 1),
-  `max_points_per_chunk` (default 100,000) and `bbox` (six numbers that
-  replace the box of the octree). The key `experimental_writer` is accepted
-  and ignored: there is one writer.
+  lasR `v0.23` take 256 (D369); the sampling grid of an octant has a side of
+  twice that, capped by the square root of the points per chunk), `max_depth`
+  (0 to 16; chosen from the points when absent), `max_extra_depth` (0 to 16,
+  default 1; −1 for no limit but depth 16), `max_points_per_chunk` (from 100,
+  default 100,000) and `bbox` (six numbers that replace the box of the octree).
+  Other values are refused with the pipeline (D372), as is a `version` other than
+  4; `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields (D371). The
+  key `experimental_writer` is accepted and ignored: there is one writer. Without
+  a `.copc.laz` name these are unknown keys (EN-7).
 - **IO-65.** The output is valid COPC 1.0: PDAL and the `copc-reader` crate
   each read back every point, the assertions listed in the plan hold, and
   `copcverify` passes in the optional interoperability job.
 - **IO-66.** The writer's memory is part of the budget of the run (EN-22,
-  EN-23). It
-  has a floor: the octants of depths 0 to 2 are never spilled. Points beyond
-  the budget spill to a file beside the output; the disk needed is about the
-  uncompressed size of the points.
+  EN-23): an eighth of it for the points that wait and three for those that are
+  sampled together, a quarter of that for a file of a chunk, with a floor of
+  16 MiB each, and beside them what the threads encode. Points beyond it go to
+  a scratch file beside the output, without a name where the system allows
+  that; the disk needed is about the uncompressed size of the points.
 - **IO-67.** The level of detail does not depend on the order of the input.
   For the same points in file order, sorted by GPS time, and shuffled, each
   with a tight budget: the cumulative point count per depth agrees within
   1 %, and the coefficient of variation of the points per 10 m cell, per
-  depth, within 0.01. The same input order gives the same bytes.
-- **IO-68.** The box of the octree and its depth are fixed from exact values
-  whenever the points to write are known before writing starts. Otherwise the
-  writer spools the points to its spill first and fixes them at the end of
-  the input. A `bbox` that does not contain every point fails the run.
+  depth, within 0.01. The writer gives more: the same points give the same
+  bytes, whatever their order, the budget and the threads (D370, D373).
+- **IO-68.** The box of the octree and its depth are fixed from exact values, at
+  the end of the input; what the headers say is used only to begin earlier. The
+  box is that of the points, or `bbox`, from which the depth is then chosen.
+  A `bbox` that does not contain every point fails the run.
 - **IO-69.** Rules kept from the branch: formats 0 to 5 are promoted to 6, 7
-  or 8; an empty output is a root node with zero points; the 32-bit limits of
-  a hierarchy entry are checked; hierarchy pages hold at most 4,096 entries;
-  nodes under 100 points are merged into their parent; points of a node are
-  sorted by GPS time, channel and return; a failed run leaves no output and
-  no spill file.
+  or 8; an output of the run without a point is a root node with zero points,
+  and a chunk without one has no file (V35); the 32-bit limits of a hierarchy
+  entry are checked; hierarchy pages hold at most 4,096 entries; nodes under
+  100 points are merged into their parent; points of a node are sorted by GPS
+  time, channel and return; a failed run leaves no output and no spill file.
 
 ## 6. Engine
 
@@ -3836,8 +3850,7 @@ and optional connections to earlier stages by identifier.
   - a phase of the plan: "is not supported yet: it is planned for phase 3 of
     lasr-rs", or for `write_lax` "is not supported: it is optional in phase
     5 of lasr-rs". What of the stage is meant is said when it is not all of
-    it: "with `connect`" for `rasterize`, "to a `.copc.laz` file" for
-    `write_las`;
+    it: "with `connect`" for `rasterize`;
   - deferred: "is not supported: it is deferred to a later version", with the
     reason;
   - not planned: "is not supported and not planned", with the reason; also for
@@ -6401,7 +6414,7 @@ they stay cheap:
 | OQ-18 | Bit 4 of the global encoding of a LAS 1.2 file. lasR sets it whenever it writes a WKT record (`set_crs_epsg`), though LAS 1.2 reserves the bit. Options: (a) as lasR; (b) only in LAS 1.4 files. Answered on 2026-12-12 (D18): (b), with V51 | Answered |
 | OQ-19 | What a CRS known only by a code (`set_crs` with a code, EPT `srs`, GeoTIFF keys) becomes in written files. lasR writes GDAL's WKT and no GeoTIFF key, and keeps the source's keys (V37); without a CRS database this engine cannot make that WKT (D4). Options for LAS files: (a) GeoTIFF keys holding the code for formats 0 to 5, and the error of DM-38 for formats 6 and more; (b) no CRS record and a warning. Sub-question, for (a) and for the rasters of IO-56: which GeoTIFF keys a code becomes, when nothing tells whether the CRS is projected or geographic (4326 and 6318 are geographic, 3857 and 4087 projected, and a compound code such as 7415 has no separate part codes): (i) key 3072, with a warning that a projected CRS is assumed, and key 2048 for a short list of geographic codes; (ii) no keys and a warning; (iii) bring OQ-3 forward to phase 2a: an embedded table of EPSG codes to WKT (`crs-definitions`, CC0, about 6,000 horizontal definitions, no vertical ones), whose WKT gives the kind of each code and which also lifts DM-38 for its codes. Answered on 2026-12-12 (D19): (iii), built in phase 1 (P1-1), whose packages need it: a code of the table gives its WKT and its kind (DM-40); in formats 6 to 10 it is written as a WKT record, in formats 0 to 5 as GeoTIFF keys of its kind (IO-26); a code outside the table is an error at plan time for `set_crs` (DM-37). Its cost: a dependency outside the earlier list of QR-12 and about 4.5 MB of binary | Answered |
 | OQ-20 | The probe tile of an EPT source. lasR takes the first tile with points in the key order of each hierarchy page, which is lexicographic (`10-0-0-0` before `2-0-0-0`), visiting pages breadth first; IO-38 takes the lowest key by depth, then x, y, z. They differ when tiles disagree in schema, scale or CRS, which EPT forbids, and in what the probe tile supplies to outputs: the records lasR copies into written files (a `liblas` copy of the WKT record, OQ-17) and header fields such as the creation date. Options: (a) as lasR; (b) IO-38, with a deviation row. Recommendation: (b): the shallowest tile is the smallest. No corpus case shows it: the fixtures' tiles agree. Answered on 2026-12-21 (D21): (b), with V60 | Answered |
-| OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `v0.23`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer | Phase 5 |
+| OQ-21 | The `density` of the COPC writer when the key is absent: 128 in IO-64 (the experimental writer of `copc-stack`), 256 for lasR's default writer and `v0.23`. lasR's builder always writes the key, so only hand-written pipelines see the default. Options: (a) 256, as lasR's default writer; (b) 128, as the writer this engine ports (IO-63). Recommendation: (b), whose density has the meaning of that writer. Answered on 2026-12-24 (D369): (b) | Answered; built |
 | OQ-22 | Rasters written one file per chunk. (a) As DM-29 and DM-33 say now: each file has the cells of its own window, as in lasR; a point on a shared chunk edge counts in two files by grid, and by file it falls in the last row or column of its own file; the mosaic of the files differs from the merged raster on those rows and columns. `rasterize_tags` and `rasterize_per_chunk` equal lasR's files (0 cells differ). (b) Each file is a window of the one grid of the merged raster, in one of two variants. (b1) Each chunk places its own points (DM-23, DM-25) on the merged grid and writes the cells of its window: by grid the mosaic equals the merged raster, but by file at a buffer of 0 a point on the south or east edge of its tile falls south or east of its own window and is in no file. 38 cells of `rasterize_tags` differ from lasR's; on the `bcts` tiles by file at 5 m, a `count` would change 51 cells and leave 83 points in no file. (b2) Each file is a crop of the merged raster: no point is lost and the mosaic equals the merged raster, but a file then depends on its neighbouring chunks, which must be read or finished first. 99 cells of `rasterize_tags` differ from lasR's, and 102 cells of the `bcts` count by file. (c) As (a), but a file also has the cells of the closed box of its core region (DM-30), so that with a buffer no point on an edge is lost, where (a) puts such a point in a cell of the buffer (DM-33): a file grows by a row or a column where its south edge, or at negative coordinates its east edge, lies on a cell line (a row in three of the four `bcts` files at 1, 2 and 5 m), overlaps its neighbour there, and has another size than lasR's. At a buffer of 0 (a) loses nothing. Recommendation: (a). Answered on 2026-12-24 (D266): (a) | Answered; built |
 | OQ-23 | Metric names and attributes whose name contains an underscore. lasR splits a metric name at its first underscore, so no such attribute can be used in a metric: every extra-byte attribute of `extrabytes/all_types.las` (`summarise_extrabytes_metrics` pins the error) and any other attribute or alias named that way. lasR also ignores the text that follows the number of a function: it reads `z_above820_5` as `z_above820` and `z_p99_junk` as `z_p99` (both run in the reference image). Options: (a) as lasR, which FX-10 states now; (b) split at the last underscore and refuse text after the number: every attribute can be used, and the names lasR accepts by ignoring their tail become errors. Recommendation: (b), with a deviation row and a corpus case for each side. P2a-2 built (b): V150, `summarise_extrabytes_metrics` and `summarise_metrics_name_tail`. Going back to (a) is a change of one function, `Metric::parse`. What (b) costs: a name such as `z_p99_max`, which lasR reads as `z_p99`, becomes the maximum of an attribute `z_p99`, which is 0 with the warning of DM-6 when there is none. Answered on 2026-12-22 (D123): (b) | Answered |
 | OQ-24 | How server certificates are checked against the bundled roots plus `SSL_CERT_FILE` or `AWS_CA_BUNDLE` (IO-16). `ureq` takes extra roots only as a list that replaces the bundled ones, and the roots its `rustls` feature bundles (`webpki-roots`) are trust anchors that cannot be turned back into certificates. Options: (a) the `webpki-root-certs` crate, the same roots as certificates, passed together with the user's bundle: one more crate, CDLA-Permissive-2.0 like `webpki-roots`, no native code; (b) an own rustls configuration through `ureq`'s `unversioned` connector API: no new crate, but an API outside `ureq`'s semver promise, and the TLS transport must be rewritten; (c) change IO-16 to the trust store of the system (`ureq`'s `platform-verifier` feature): it binds system libraries on macOS and Windows (QR-11, D5), fails on Linux without a certificate store, and reads `AWS_CA_BUNDLE` nowhere. Answered on 2026-12-12 (D20): (a) | Answered |
@@ -6628,10 +6641,10 @@ they stay cheap:
 | OQ-330 | The oldest glibc that the binaries of a release for Linux run with. A program needs the version of the machine that links it, or a later one that its functions ask for. Options: (a) 2.35, by building on Ubuntu 22.04, the oldest image of GitHub's runners: Ubuntu 22.04, Debian 12, Fedora 36 and later, but not RHEL 8 and 9, Debian 11 or Ubuntu 20.04, whose users build from source; (b) 2.28, by building in a container of an older system, which adds an image to pin and to keep; (c) no glibc, by linking musl, whose memory allocator is slower with many threads and would have to be measured or replaced by a new dependency. Recommendation: (a) for 0.1.0, as built, and (b) once somebody asks, since clusters often run RHEL. Answered on 2026-12-24 (D334): (a) | Answered; built |
 | OQ-331 | Whether the binaries of a release are signed. They are not: a browser on macOS marks what it fetched, and the system then refuses to start it until the user allows it, and Windows warns of a program that it does not know. `curl` and `tar` do not mark. Options: (a) no signature, and the README says what to do, as built; (b) an Apple developer account and a certificate for Windows, which cost money each year and need secrets in the workflow. Recommendation: (a). Answered on 2026-12-24 (D335): (a) | Answered; built |
 | OQ-332 | A name in `remove_attribute(s)` or `keep_attributes` that is of no attribute. The names are full ones, so that `i` in the first removes nothing, and in the second drops `Intensity`, which reads as 0 from then on; lasR says nothing (V365). Options: (a) as lasR; (b) the result of lasR, with a warning that names the stage and the names; (c) an error at plan time, which stops pipelines that run in lasR, such as one that removes an attribute that only some datasets have. Recommendation: (b). Answered on 2026-12-24 (D341): (b) | Answered; built |
-| OQ-380 | How the COPC writer keeps to its memory (IO-63, IO-66). lasR's writer samples each point as it comes and, when its budget is spent, closes the heaviest octants: a closed octant keeps the points it has, so that the level of detail depends on the budget and a little on the order of the input, which IO-67 bounds. Options: (a) as lasR; (b) the points wait for the end of the input, in memory and beyond a share of the budget in the scratch file, and are then sampled with the same rule, in parallel, cutting the octree into subtrees when memory does not hold it: the nodes are those of lasR with memory for everything, whatever the order, the budget and the threads, and the exact box and number of points (IO-68) are always known. It writes points beyond the budget to the disk once more than (a), and samples at the end. Recommendation: (b) | Phase 5 (P5a-1) |
-| OQ-381 | `version` and `pdrf` of `write_las` with a `.copc.laz` name. COPC is LAS 1.4 with format 6, 7 or 8; lasR's writer raises what it is given without a word. Options: (a) as lasR; (b) `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields (IO-69), and a `version` other than 4 is refused with the pipeline; (c) both refused. Recommendation: (b) | Phase 5 (P5a-1) |
-| OQ-382 | Values of the keys of IO-64 that make no octree. lasR takes any negative `max_depth` and any `max_points_per_chunk` below 1 for absent, lowers a `max_depth` above 16 with a warning, and lets a negative `max_extra_depth` go down to depth 16. Options: (a) as lasR; (b) −1 means what it means in lasR for each of the three, and any other value outside `max_depth` 0 to 16, `max_extra_depth` 0 to 16 and `max_points_per_chunk` 100 to 2,147,483,647 is refused with the pipeline, as is a `density` other than the four. Recommendation: (b) | Phase 5 (P5a-1) |
-| OQ-383 | The order of the nodes in a written COPC file, which the format leaves free. lasR writes them by depth, X, Y, Z. Options: (a) as lasR, which needs the number of points of every node before the first is written, because small nodes go into their parents, and so another pass over the points; (b) the subtrees of depth 3 one after the other, each by depth, X, Y, Z, and the depths 0 to 2 together at the end: a window reads fewer and longer ranges, an overview down to depth 2 one range, a deeper one more. Recommendation: (b) | Phase 5 (P5a-1) |
+| OQ-380 | How the COPC writer keeps to its memory (IO-63, IO-66). lasR's writer samples each point as it comes and, when its budget is spent, closes the heaviest octants: a closed octant keeps the points it has, so that the level of detail depends on the budget and a little on the order of the input, which IO-67 bounds. Options: (a) as lasR; (b) the points wait for the end of the input, in memory and beyond a share of the budget in the scratch file, and are then sampled with the same rule, in parallel, cutting the octree into subtrees when memory does not hold it: the nodes are those of lasR with memory for everything, whatever the order, the budget and the threads, and the exact box and number of points (IO-68) are always known. It writes points beyond the budget to the disk once more than (a), and samples at the end. Recommendation: (b). Answered on 2026-12-24 (D370): (b), with a condition on its speed | Answered; built |
+| OQ-381 | `version` and `pdrf` of `write_las` with a `.copc.laz` name. COPC is LAS 1.4 with format 6, 7 or 8; lasR's writer raises what it is given without a word. Options: (a) as lasR; (b) `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields (IO-69), and a `version` other than 4 is refused with the pipeline; (c) both refused. Recommendation: (b). Answered on 2026-12-24 (D371): (b) | Answered; built |
+| OQ-382 | Values of the keys of IO-64 that make no octree. lasR takes any negative `max_depth` and any `max_points_per_chunk` below 1 for absent, lowers a `max_depth` above 16 with a warning, and lets a negative `max_extra_depth` go down to depth 16. Options: (a) as lasR; (b) −1 means what it means in lasR for each of the three, and any other value outside `max_depth` 0 to 16, `max_extra_depth` 0 to 16 and `max_points_per_chunk` 100 to 2,147,483,647 is refused with the pipeline, as is a `density` other than the four. Recommendation: (b). Answered on 2026-12-24 (D372): (b) | Answered; built |
+| OQ-383 | The order of the nodes in a written COPC file, which the format leaves free. lasR writes them by depth, X, Y, Z. Options: (a) as lasR, which needs the number of points of every node before the first is written, because small nodes go into their parents, and so another pass over the points; (b) the subtrees of depth 3 one after the other, each by depth, X, Y, Z, and the depths 0 to 2 together at the end: a window reads fewer and longer ranges, an overview down to depth 2 one range, a deeper one more. Recommendation: (b). Answered on 2026-12-24 (D373): (b), ordered so within each subtree too | Answered; built |
 
 ## 15. References
 
@@ -6730,7 +6743,7 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `transform_with` | `connect`, `operator`, `bilinear`, `store_in_attribute` |
 | `triangulate` | `max_edge`, `use_attribute` |
 | `write_cog` | `connect`, `resampling` |
-| `write_las` | `keep_buffer`, [`version`], [`pdrf`], [`gps_time_type`], which lasR does not have (IO-27); for COPC, the keys of IO-64 |
+| `write_las` | `keep_buffer`, [`version`], [`pdrf`], [`gps_time_type`], which lasR does not have (IO-27); for COPC, [`density`], [`max_depth`], [`max_extra_depth`], [`max_points_per_chunk`], [`bbox`], [`experimental_writer`] (IO-64) |
 | `write_lax` | `embedded`, `overwrite` |
 | `write_pcd` | `binary` |
 | `write_vpc` | `absolute_path`, `use_gpstime` |
@@ -6752,15 +6765,15 @@ its stage's parameter needs (phase 3 onwards).
 | `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose` | boolean |
 | `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type` | string |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
-| `epsg`, `index`, `version`, `pdrf` | integer |
+| `epsg`, `index`, `version`, `pdrf`, `density`, `max_depth`, `max_extra_depth`, `max_points_per_chunk` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
 | `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |
-| `matrix` | array of numbers |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `experimental_writer` | boolean |
+| `matrix`, `bbox` | array of numbers |
 
 ## Appendix C. Changes since draft 1
 
@@ -8854,5 +8867,8 @@ P2b-4a, what a release needs besides the measurements (2026-12-24):
 
 P5a-1, the COPC writer (2026-12-24):
 
-- New: OQ-380 to OQ-383. The plan has the parts, their tests and the list of
-  assertions of IO-65 in its section 10a.
+- `write_las` writes COPC files. IO-63 says what is kept of lasR's writer and what
+  is not, IO-64 the ranges of the keys, IO-66 to IO-68 what memory, order and
+  box come to now that the points wait for the end of the input.
+- New: D369 to D373, OQ-380 to OQ-383. The plan has the parts, their tests and
+  the list of assertions of IO-65 in its section 10a.
