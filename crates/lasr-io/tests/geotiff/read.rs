@@ -2,7 +2,7 @@
 //! (`tests/golden/geotiff_read`, `tools/reference/geotiff_read.py`), what the
 //! writer of lasr-rs writes, and files that lie.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use lasr_io::geotiff::{GeoTiff, Placement};
 use lasr_io::{ByteSource, Error, MemorySource};
@@ -304,6 +304,9 @@ fn a_file_made_by_hand() {
         .with(273, 4, longs(&[DATA]))
         .with(279, 4, longs(&[12]));
     assert_eq!(one.cells().unwrap(), counted());
+    // GDAL takes the rows to run south, whatever the sign says.
+    let south = made.clone().with(33550, 12, doubles(&[2.0, -2.0]));
+    assert_eq!(south.open().unwrap().placement(), p);
     // Of a tag that is there twice, the first counts; unknown ones do not.
     let mut twice = made.clone();
     twice.tags.push((256, 3, shorts(&[9])));
@@ -398,6 +401,14 @@ fn files_that_lie_are_refused() {
             "it has no list of the lengths of its strips",
         ),
         (short(322, &[16]), "does not say the height of its tiles"),
+        (
+            // As long as the rows that are in the raster.
+            short(322, &[16])
+                .with(323, 3, shorts(&[16]))
+                .with(324, 4, longs(&[DATA]))
+                .with(325, 4, longs(&[48])),
+            "it is 48 bytes long, and its cells take 256",
+        ),
         (
             Made::new().with(273, 12, doubles(&[1.0, 2.0])),
             "the places of its strips are of the type 12",
@@ -592,4 +603,84 @@ fn long_uncompressed_rows() {
             }
         }
     }
+}
+
+/// A source that knows how long the reads of cells were.
+#[derive(Debug)]
+struct Watched(MemorySource, Mutex<Vec<u64>>);
+
+impl ByteSource for Watched {
+    fn location(&self) -> &Location {
+        self.0.location()
+    }
+    fn length(&self) -> Option<u64> {
+        self.0.length()
+    }
+    fn read(&self, range: std::ops::Range<u64>) -> Result<Vec<u8>, Error> {
+        self.1.lock().unwrap().push(range.end - range.start);
+        self.0.read(range)
+    }
+    fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
+        self.0.read_all(most)
+    }
+    fn read_metadata(&self, range: std::ops::Range<u64>) -> Result<Vec<u8>, Error> {
+        self.0.read_metadata(range)
+    }
+}
+
+/// Of the strips and tiles, those that the window meets are read, and of one
+/// that is not compressed the rows of the window, in pieces.
+#[test]
+fn only_what_a_window_needs_is_read() {
+    let watch = |bytes: Vec<u8>| {
+        let memory = MemorySource::new(Location::Local("a.tif".into()), bytes);
+        let source = Arc::new(Watched(memory, Mutex::new(Vec::new())));
+        (GeoTiff::open(source.clone()).unwrap(), source)
+    };
+    let reads = |tiff: &GeoTiff, source: &Watched, rows: [u32; 2], cols: [u32; 2]| {
+        source.1.lock().unwrap().clear();
+        let mut cells = vec![0.0; ((rows[1] - rows[0]) * (cols[1] - cols[0])) as usize];
+        tiff.read(1, rows[0]..rows[1], cols[0]..cols[1], &mut cells)
+            .unwrap();
+        source.1.lock().unwrap().clone()
+    };
+    let mut made = Made::new()
+        .with(256, 4, longs(&[1_500_000]))
+        .with(273, 4, longs(&[DATA]))
+        .with(278, 3, shorts(&[3]))
+        .with(279, 4, longs(&[4_500_000]));
+    made.data = vec![1; 4_500_000];
+    let (tiff, source) = watch(made.bytes());
+    assert_eq!(
+        reads(&tiff, &source, [1, 2], [0, 1_500_000]),
+        [1 << 20, 1_500_000 - (1 << 20)]
+    );
+    // Two rows fit in a piece, and what lies between their cells is not read.
+    made = made
+        .with(256, 4, longs(&[400_000]))
+        .with(257, 4, longs(&[11]))
+        .with(278, 3, shorts(&[11]));
+    let (tiff, source) = watch(made.bytes());
+    assert_eq!(
+        reads(&tiff, &source, [0, 3], [20_005, 20_025]),
+        [20, 20, 20]
+    );
+    // Short rows go together.
+    made = made
+        .with(256, 4, longs(&[1000]))
+        .with(257, 4, longs(&[4500]))
+        .with(278, 3, shorts(&[4500]));
+    let (tiff, source) = watch(made.bytes());
+    let lens = reads(&tiff, &source, [0, 4500], [0, 10]);
+    assert_eq!(lens.len(), 5, "{lens:?}");
+    assert!(lens.iter().all(|&n| n <= 1 << 20));
+    // One tile of twelve.
+    let mut raster = Raster::new(grid(0.0, 0.0, 2000, 1500, 1.0), ["a"]).unwrap();
+    let mut random = Random(9);
+    raster.bands_mut()[0]
+        .cells_mut()
+        .fill_with(|| random.next() as f32);
+    let (tiff, source) = watch(write(&raster, None));
+    assert_eq!(reads(&tiff, &source, [600, 700], [600, 1000]).len(), 1);
+    assert_eq!(reads(&tiff, &source, [500, 700], [600, 1000]).len(), 2);
 }

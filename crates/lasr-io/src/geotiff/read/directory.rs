@@ -158,7 +158,7 @@ impl File {
         self.read_by(at, len, what, |range| self.source.read_metadata(range))
     }
 
-    /// The bytes of a strip or a tile.
+    /// The bytes of a strip or a tile, or some of them.
     pub(super) fn read_block(&self, at: u64, len: u64) -> Result<Vec<u8>, Error> {
         self.read_by(at, len, "a strip or tile", |range| self.source.read(range))
     }

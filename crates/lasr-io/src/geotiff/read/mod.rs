@@ -398,13 +398,13 @@ impl GeoTiff {
                     for (i, to) in to.chunks_mut(in_piece as usize).enumerate() {
                         let at = at + i as u64 * in_piece * cell;
                         let bytes = (to.len() as u64 - 1) * cell + u64::from(self.sample.bytes());
-                        let read = self.file.read(at, bytes, "a strip or tile")?;
+                        let read = self.file.read_block(at, bytes)?;
                         convert(&read, self.file.big_endian(), to);
                     }
                     row += 1;
                     continue;
                 }
-                let read = self.file.read(at, bytes, "a strip or tile")?;
+                let read = self.file.read_block(at, bytes)?;
                 for (i, to) in (0..n).zip(&mut to) {
                     let bytes = &read[(i * line) as usize..][..taken as usize];
                     convert(bytes, self.file.big_endian(), to);
