@@ -523,20 +523,35 @@ fn a_redirect_starts_no_body() {
 /// than the ceiling watches the clock.
 #[test]
 fn a_stalled_link_takes_the_limit_down_from_the_ceiling() {
+    // On a slow machine the limit may fall before eight requests came: longer
+    // intervals then.
+    let took = (0..8).any(|doubled| falls_from_the_ceiling(Duration::from_millis(50 << doubled)));
+    assert!(took, "never eight requests at the server");
+}
+
+/// `false` when the limit fell before every place was taken.
+fn falls_from_the_ceiling(interval: Duration) -> bool {
     let settings = SchedulerSettings {
         ceiling: 8,
-        interval: Duration::from_millis(50),
+        interval,
         ..SchedulerSettings::default()
     };
     let rig = Rig::with_clock(&capped(settings), Jitter::fixed([1.0]), Clock::System);
     rig.server.limit_rate();
     let paths = rig.objects(20, 1000);
     let reads = rig.read_all(&paths);
-    wait_for("eight requests at the server", || rig.server.waiting() == 8);
-    wait_for("the limit to fall", || rig.scheduler.limit() == 1);
-    assert_eq!(rig.server.seen().len(), 8);
+    let all = || rig.server.waiting() == 8;
+    wait_for("eight requests at the server, or a limit below", || {
+        all() || rig.scheduler.limit() < 8
+    });
+    let took = all();
+    if took {
+        wait_for("the limit to fall", || rig.scheduler.limit() == 1);
+        assert_eq!(rig.server.seen().len(), 8);
+    }
     rig.scheduler.cancel();
     assert!(within(&reads).iter().all(Result::is_err));
+    took
 }
 
 /// At a limit of 1, one request is in flight; a throttling answer leaves
