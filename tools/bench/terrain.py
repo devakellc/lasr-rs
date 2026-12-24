@@ -96,6 +96,15 @@ CASES = {
 # What the DTM may differ by from lasR's (plan, exit of phase 3): the part of its cells
 # that are off by more than 1 mm or in one raster alone, and metres.
 APART, MOST = 1 / 5000, 0.1
+# The rows of the specification for the differences that are declared. Of a trial on cut
+# tiles docs/benchmarks.md says point by point what each explained.
+DECLARED = {
+    "dtm": "points on one circle and centres beside a triangle: V296, V329",
+    "normalize": "as for `dtm`: V296, V329",
+    "spikefree": "V323, V341",
+    "ptd": "points on a side of a triangle, the first seed, lasR's cells: V344, V335, V322",
+    "ipf": "a neighbour exactly at the radius: D290",
+}
 PARTS = ("dtm", "surfaces", "ground", "noise")
 
 
@@ -302,14 +311,19 @@ def of_alike(log: Log) -> None:
     rows = []
     for case, e in log.alike.items():
         fields = e["fields"]
-        if "classes" not in fields:
-            rows.append([case, ", ".join(f"{k} {v}" for k, v in fields.items() if k != "commit"), ""])
-            continue
-        theirs = next((runs[0]["fields"] for key, runs in log.runs.items() if key[1:] == (case, "lasr", 1)), {})
-        told = lambda f: f"{f.get('points')} points; " + str(f.get("classes")).replace(",", ", ")
-        rows.append([case, told(fields), told(theirs)])
+        if "classes" in fields:
+            theirs = next((runs[0]["fields"] for key, runs in log.runs.items() if key[1:] == (case, "lasr", 1)), {})
+            told = [f"{f.get('points')} points; " + str(f.get("classes")).replace(",", ", ")
+                    for f in (fields, theirs)]
+            same = told[0] == told[1]
+        else:
+            told = [", ".join(f"{k} {v}" for k, v in fields.items() if k != "commit"), ""]
+            same = fields["same_place"] == "yes" and all(float(fields[k]) == 0 for k in ("alone", "most"))
+        rows.append([case, *told, "" if same else DECLARED.get(case, "**not known**")])
     if rows:
-        table("Whether both did the same work: cells, or points by class", ["What", "lasr-rs", "lasR"], rows)
+        table("Whether both did the same work: cells, or points by class",
+              ["What", "lasr-rs", "lasR", "Declared differences"], rows)
+        print("Equal numbers of points by class do not say that each point has the same class.\n")
 
 
 TABLES = {**{part: lambda log, part=part: of_part(log, part) for part in PARTS}, "alike": of_alike}

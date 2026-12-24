@@ -4368,8 +4368,17 @@ one chunk, on 1, 4 and 16 threads, lasR with `concurrent_points(n)`.
 - In the first round, on one thread, the cells of the rasters and the points of
   each class are held side by side, to see that both did the same work. In a
   trial on 730,000 points the classes of `classify_with_sor` and
-  `classify_with_csf` were the same in number, and one point differed for
-  `classify_with_ipf` (D290).
+  `classify_with_csf` were the same in number. Point by point:
+  - `classify_with_ipf`: one point differs. It has six neighbours within 1 m, and a
+    seventh at exactly 1 m, which lasR counts and D290 does not.
+  - `classify_with_ptd`, on 425,858 points: 51 differ, 39 of them in whether
+    they are vertices and 12 in whether a vertex is ground or an outlier, though
+    the numbers by class are only 1 to 3 apart. With the places made 20 times
+    finer, at random within half a step, so that almost no point lies on a side
+    of a triangle (V344), 3, 2 and 6 differ in three trials. One of these is the
+    same point each time, ground here and not for lasR, as V335 has it for the
+    first seed; the others are not traced one by one, and V322 is what is known
+    to be left.
 - Not compared: several chunks at once. lasR reads a buffer around each chunk
   again, which QR-3 measures already.
 

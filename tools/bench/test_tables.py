@@ -302,6 +302,14 @@ class Tables(unittest.TestCase):
         entries = [e for e in of_terrain() if e["part"] != "alike"]
         self.assertIn("were not compared", self.dtm(entries, 1))
 
+    def test_a_difference_has_a_reason_or_none(self):
+        entries = copy(of_terrain())
+        self.assertNotIn("V296", self.shown(terrain, entries, ("alike",)))
+        entries[1]["fields"]["most"] = "0.004"
+        self.assertIn("V296", self.shown(terrain, entries, ("alike",)))
+        entries[1]["case"] = "pit_fill"
+        self.assertIn("**not known**", self.shown(terrain, entries, ("alike",)))
+
     def test_a_dtm_beside_lasr_on_one_cpu_more(self):
         entries = of_terrain()
         for e in entries:
