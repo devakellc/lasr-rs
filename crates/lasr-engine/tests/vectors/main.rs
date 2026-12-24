@@ -24,7 +24,7 @@ use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
-use lasr_engine::runner::{Error, Ordered};
+use lasr_engine::runner::{Error, Ordered, WAITING_MEMORY};
 use lasr_engine::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
 use serde_json::{Value, json};
 
@@ -37,12 +37,15 @@ type Fails = fn(usize) -> Result<(), Error>;
 /// of a pipeline.
 struct Tops {
     vectors: VectorOutput,
-    numbers: Numbers,
     /// Whether a chunk, by its place, has features.
     has: fn(usize) -> bool,
     fails: Fails,
     /// Loses what a chunk gave.
     forgets: bool,
+    /// Gives a feature that is none of the layer first, and goes on after the error.
+    spoils: bool,
+    /// The chunk in the place of whose file a directory comes.
+    blocked: Option<usize>,
 }
 
 fn layer(has_z: bool) -> Layer {
@@ -58,10 +61,11 @@ impl Tops {
         let vectors = VectorOutput::new(setup.plan(), setup.index(), layer(true), numbers);
         Self {
             vectors: vectors.unwrap().unwrap(),
-            numbers,
             has: |_| true,
             fails: |_| Ok(()),
             forgets: false,
+            spoils: false,
+            blocked: None,
         }
     }
 }
@@ -118,11 +122,22 @@ impl Execute for Tops {
         state: &mut ChunkVectors,
         features: Vec<Feature>,
     ) -> Result<(), Error> {
+        if self.spoils {
+            let mut spoilt = features.clone();
+            spoilt.iter_mut().for_each(|f| f.values.clear());
+            let _ = self.vectors.add(chunk, state, spoilt);
+            let _ = self.vectors.add(chunk, state, features);
+            return Ok(());
+        }
         self.vectors.add(chunk, state, features)
     }
 
     fn end(&self, chunk: &StageChunk<'_>, state: ChunkVectors) -> Result<VectorsOfChunk, Error> {
-        (self.fails)(chunk.plan().place())?;
+        let place = chunk.plan().place();
+        (self.fails)(place)?;
+        if self.blocked == Some(place) {
+            std::fs::create_dir(chunk.output().unwrap().target()).unwrap();
+        }
         if self.forgets {
             return Ok(VectorsOfChunk::default());
         }
@@ -131,19 +146,6 @@ impl Execute for Tops {
 
     fn commit(&self, _: &StageChunk<'_>, output: &mut VectorsOfChunk) -> Result<(), Error> {
         self.vectors.commit(output)
-    }
-
-    fn held(&self, output: &VectorsOfChunk) -> usize {
-        let held = self.vectors.held(output);
-        // Only features that wait for their numbers wait in memory, and they are counted.
-        let waits = self.numbers == Numbers::OfRun && self.vectors.sink().is_none();
-        let least = if waits {
-            80 * output.features() as usize
-        } else {
-            0
-        };
-        assert!(held >= least && (waits || held == 0), "{held}");
-        held
     }
 
     fn join(
@@ -171,24 +173,23 @@ fn writer(dir: &Dir, output: &str) -> Value {
     json!([{"algoname": "rasterize", "res": 1, "method": ["max"], "output": dir.text(output)}])
 }
 
-/// Runs a stage of the tests that writes `output`, in chunks of 40 m.
-fn write(
-    dir: &Dir,
-    output: &str,
+/// Runs these stages of the tests, each changed by its place among them, in chunks of 40 m.
+fn write_all(
+    stages: &Value,
     threads: usize,
     numbers: Numbers,
     keep_going: bool,
-    change: fn(&mut Tops),
+    change: impl Fn(usize, &mut Tops),
 ) -> Ended {
-    let stages = writer(dir, output);
     let files = [data("synthetic/edges/tiles")];
-    let input = Input::new(&files, &json!({"chunk": 40}), &stages);
+    let input = Input::new(&files, &json!({"chunk": 40}), stages);
     let plan = input.plan();
+    let first = plan.pipeline().stages().len() - stages.as_array().unwrap().len();
     let engine = Engine::with(&plan, |setup| {
         let is_writer = matches!(setup.stage().operation(), Operation::Rasterize { .. });
         is_writer.then(|| {
             let mut stage = Tops::new(setup, numbers);
-            change(&mut stage);
+            change(setup.index() - first, &mut stage);
             Own::new(stage)
         })
     });
@@ -199,6 +200,19 @@ fn write(
         &files,
         |settings: &mut Settings<'_>| settings.keep_going = keep_going,
     )
+}
+
+/// Runs one stage of the tests, which writes `output`.
+fn write(
+    dir: &Dir,
+    output: &str,
+    threads: usize,
+    numbers: Numbers,
+    keep_going: bool,
+    change: fn(&mut Tops),
+) -> Ended {
+    let change = |_: usize, stage: &mut Tops| change(stage);
+    write_all(&writer(dir, output), threads, numbers, keep_going, change)
 }
 
 fn unchanged(_: &mut Tops) {}
@@ -361,6 +375,87 @@ fn a_run_that_keeps_going_writes_the_other_chunks() {
     }
 }
 
+/// What the last chunk wrote before it failed is cut from the end of the file.
+#[test]
+fn nothing_is_left_of_a_last_chunk_that_fails() {
+    fn last(stage: &mut Tops) {
+        stage.has = |place| place < 3;
+        stage.fails = third;
+    }
+    for numbers in [Numbers::None, Numbers::OfRun] {
+        let one = Dir::new();
+        let without = |stage: &mut Tops| stage.has = |place| place < 2;
+        is_well(&write(&one, "all.geojson", 1, numbers, false, without));
+        let dir = Dir::new();
+        let ended = write(&dir, "all.geojson", 2, numbers, true, last);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ended.failed.len(), 1);
+        assert_eq!(dir.read("all.geojson"), one.read("all.geojson"));
+    }
+}
+
+/// No file of a chunk has its name before every stage of the chunk has ended (EN-37).
+#[test]
+fn a_chunk_that_a_later_stage_fails_has_no_file() {
+    for numbers in [Numbers::None, Numbers::OfRun] {
+        for threads in [1, 8] {
+            let dir = Dir::new();
+            let mut stages = writer(&dir, "*_a.geojson");
+            let later = writer(&dir, "*_b.geojson")[0].clone();
+            stages.as_array_mut().unwrap().push(later);
+            let change = |place: usize, stage: &mut Tops| {
+                if place == 1 {
+                    stage.fails = third;
+                }
+            };
+            let ended = write_all(&stages, threads, numbers, true, change);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            assert_eq!(ended.failed.len(), 1);
+            assert_eq!(ended.failed[0].files, [""; 0]);
+            let [
+                StageResult::Vectors { files: a, .. },
+                StageResult::Vectors { files: b, .. },
+            ] = &ended.results[..]
+            else {
+                panic!("{:?}", ended.results)
+            };
+            assert_eq!(a.len(), b.len());
+            assert_eq!(dir.names().len(), 2 * a.len());
+            let of_failed = |file: &String| file.contains("_2_");
+            assert!(a.len() > 1 && !dir.names().iter().any(of_failed));
+        }
+    }
+}
+
+/// The run ends where a file with numbers of the run cannot be written, also when it keeps
+/// going (D393), and says what is there; without such numbers its chunk alone fails.
+#[test]
+fn a_file_of_a_chunk_that_cannot_be_written() {
+    let blocked = |stage: &mut Tops| stage.blocked = Some(2);
+    for threads in [1, 8] {
+        let dir = Dir::new();
+        let ended = write(&dir, "*_t.geojson", threads, Numbers::OfRun, true, blocked);
+        assert!(ended.error.is_some() && ended.results.is_empty());
+        let message = ended.message.unwrap();
+        let names = dir.names();
+        assert_eq!(names.len(), 3, "{names:?}");
+        for part in [
+            "_2_t.geojson'",
+            "the run ends, since its features are numbered: of the chunks before 2 files are \
+             there, the last '",
+            "_1_t.geojson'",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+
+        let dir = Dir::new();
+        let ended = write(&dir, "*_t.geojson", threads, Numbers::None, true, blocked);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ended.failed.len(), 1);
+        assert_eq!(dir.names().len(), listed(&ended).len() + 1);
+    }
+}
+
 /// The features may be missing for the failures alone (OQ-199).
 #[test]
 fn a_file_without_a_feature_after_failures_is_not_written() {
@@ -387,6 +482,61 @@ fn features_that_are_lost_are_an_error() {
     let ended = write(&dir, "all.geojson", 2, Numbers::None, false, forgets);
     assert!(ended.error.is_some());
     assert_eq!(dir.names(), [""; 0]);
+
+    // The files are there by then, whole.
+    let dir = Dir::new();
+    let ended = write(&dir, "*_t.geojson", 2, Numbers::OfRun, false, forgets);
+    assert!(ended.error.is_some());
+
+    let spoils = |stage: &mut Tops| stage.spoils = true;
+    for output in ["all.geojson", "*_t.geojson"] {
+        for numbers in [Numbers::None, Numbers::OfRun] {
+            let dir = Dir::new();
+            let ended = write(&dir, output, 2, numbers, false, spoils);
+            assert!(ended.error.is_some());
+            assert_eq!(dir.names(), [""; 0]);
+        }
+    }
+}
+
+/// What waits at an ordered output is reserved, and what a file gathers.
+#[test]
+fn a_stage_says_what_writing_takes() {
+    let needs = |output: &str, numbers| {
+        let dir = Dir::new();
+        let stages = writer(&dir, output);
+        let input = Input::new(
+            &[data("synthetic/edges/tiles")],
+            &json!({"chunk": 40}),
+            &stages,
+        );
+        let plan = input.plan();
+        let stage = plan.pipeline().stages().len() - 1;
+        let made = VectorOutput::new(&plan, stage, layer(true), numbers);
+        made.unwrap().unwrap().needs(4, 1)
+    };
+    for (output, numbers) in [
+        ("all.geojson", Numbers::None),
+        ("all.geojson", Numbers::OfRun),
+        ("*_t.geojson", Numbers::OfRun),
+    ] {
+        let needs = needs(output, numbers);
+        assert!(needs.run > WAITING_MEMORY && needs.chunk == 0);
+        // Four threads encode pieces of 2,000 features, and one more waits.
+        assert!(needs.point > 100 && needs.at_most > 5 * 2_000 * 100);
+    }
+    let of_chunks = needs("*_t.geojson", Numbers::None);
+    assert!(of_chunks.run == 0 && of_chunks.chunk >= 1 << 20);
+}
+
+/// The plan of a run refuses it too, before any stage is set up.
+#[test]
+fn a_run_with_another_format_has_no_plan() {
+    let dir = Dir::new();
+    let trees = json!([{"algoname": "local_maximum", "ws": 5, "output": dir.text("a.gpkg")}]);
+    let input = Input::new(&[data("synthetic/edges/tiles")], &json!({}), &trees);
+    let error = input.try_plan().err().unwrap().to_string();
+    assert!(error.contains(".gpkg is no format"), "{error}");
 }
 
 #[test]

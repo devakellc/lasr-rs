@@ -1491,7 +1491,7 @@ and writes no file. Both take these options:
 | `--io-concurrency N` | 64 | The most requests in flight to servers, 1 to 1024 |
 | `--temp-dir DIR` | beside the outputs | The directory of scratch files |
 | `--allow-missing` | off | Leaves out, with a warning, parts of COPC files and EPT datasets that are missing or damaged |
-| `--keep-going` | off | Goes on after a chunk that failed |
+| `--keep-going` | off | Goes on after a chunk that failed. An output of the whole run that cannot be written ends it, and so does a vector file of a chunk whose features are numbered over the run |
 | `--keep-partial` | off | Keeps incomplete outputs after a failure |
 | `--report FILE` | none | Writes a report of the run, as JSON |
 | `--result FILE` | standard output | Writes the result to a file |
