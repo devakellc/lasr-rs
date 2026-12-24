@@ -104,6 +104,8 @@ jobs:
         run: python3 tools/data/fetch.py --group lasr
       - run: python3 tools/reference/check_keys.py --strict
       - run: tools/reference/run.sh corpus --check
+      # The first point of each height of Topography.las (ST-16).
+      - run: tools/reference/run.sh heights --check
       - run: tools/reference/run.sh run
       - run: tools/reference/run.sh cells --check
       - run: tools/reference/run.sh golden --check

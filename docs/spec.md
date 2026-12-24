@@ -333,6 +333,7 @@ with evidence; the step is named.
 | D292 | A point of `classify_with_sor` with fewer than `k` neighbours | The mean over those there are; a point that has none is not judged. lasR then classifies nothing, without a word (V350). Answers OQ-312 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D303 | What `load_matrix` adds to the result of a run | The bare matrix, four rows of four numbers, as lasR, so that a program that reads lasR's result reads this one. Answers OQ-289 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3694,7 +3695,7 @@ and optional connections to earlier stages by identifier.
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
-  Shapes for the phase 2 stages:
+  Shapes for the stages of phases 2 and 3:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -3702,6 +3703,9 @@ and optional connections to earlier stages by identifier.
 | `write_las` | `write_las` | Array of the files written, in chunk order |
 | `rasterize` | `rasterize` | Array of the files written, in chunk order; for a `.vrt` output, the VRT path alone. Every chunk's file is listed (EN-46), except those of chunks stopped before the stage (EN-47); lasR lists wrong names when chunks have no point (V34) |
 | others of phase 2 | none | Nothing is returned |
+| `focal`, `pit_fill`, `spikefree` | `focal`, `pit_fill`, `spikefree` | As of `rasterize` |
+| `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (OQ-289) |
+| others of phase 3 | none | Nothing is returned |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
   lasR's (`csf`, `edit`, `voxel_sampling`, `load_matrix`, and so on).
@@ -5808,6 +5812,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V315 | Chunks do not agree near their edges. `sampling_voxel` at 5 m on `Topography.las` leaves 190 voxels with several points and 202 with none in chunks of 47 m, and one point in each of the 7,864 in one chunk; `classify_with_ivf` at 2 m finds 2,340 points isolated instead of 2,297, since its buffer is one voxel | One point in each voxel with one seed for the run (FX-18, OQ-270); a buffer of two voxels, and 2,297 points (FX-21) | A chunked run equals an unchunked one |
 | V316 | The cells of `sort` have 50 times the metres of a unit as their side: 15.24 feet, not 164, for a CRS in feet; 50 degrees for a geographic one (run in the reference image) | 50 m in the unit of the CRS, 164.04 feet (FX-22; OQ-273 for a geographic one) | The factor goes the wrong way |
 | V318 | The random amounts of V296 bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
+| V329 | A raster of a triangulation counts the centre of a cell as inside a triangle when it lies up to 0.14 mm beside it (`TriangleXYZ::contains`: a squared distance of 2 × 10⁻⁸, in the unit of the coordinates), and takes the plane of whichever such triangle comes last. Of a canopy model of 0.5 m from the first returns of `Topography.las` 15 of 326,914 cells differ by more than 1 mm from the value in the triangle that holds the centre, by up to 66 mm, and one of them lies outside the hull; of a DTM of 1 m 1 of 81,653, by 2 mm (run in the reference image against `spikes/src/delaunay.rs`, each cell checked with exact numbers) | The triangle that holds the centre (ST-12) | No cell depends on the order of the triangles |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V349 | `classify_with_sor` reads `m` as a whole number: on the 113 points of `edges/tiles/west.las` with `k` 8, `m` 0.5 and 0.99 classify the 45 points of 0, and 1.5 the 17 of 1 (run in the reference image). Its builder takes a whole number too | `m` as given (FX-23, D291) | A number that is written is used; the pipelines of lasR's builders give the same |
@@ -6034,6 +6039,7 @@ they stay cheap:
 | OQ-274 | Which triangles points on one circle get (AL-1). On a square of a grid it is the choice between the two diagonals, and with other heights it gives another surface. Options: (a) by the coordinates, the first point by X and then Y being joined to the others, as built: all squares of a grid are cut the same way, and a chunk agrees with its neighbour; (b) by the heights, for example the diagonal between the two whose heights differ least: a ridge along the other direction is kept, but the rule must be shown to fit together on circles of five points and more, and the triangulation is no longer that of the places alone; (c) at random, as lasR. Recommendation: (a). Answered on 2026-12-24 (D281): (a) | Answered; built |
 | OQ-275 | Points whose scales of X and Y differ (AL-1). Options: (a) the test of the circle takes the ratio of the scales rounded to 22 binary digits, which is exact for all decimal scales in use, and refuses a ratio of 2²² or more, as built; (b) an error for every pair of scales that differ; (c) the circles of the stored numbers, which are ellipses on the ground. Recommendation: (a). Answered on 2026-12-24 (D282): (a) | Answered; built |
 | OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a). Answered on 2026-12-24 (D283): (a) | Answered; the warning with the stages |
+| OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 | OQ-311 | An `m` of `classify_with_sor` that is no whole number, which lasR cuts (V349). Options: (a) use it as given; (b) cut it, as lasR; (c) refuse it. Recommendation: (a): lasR's builders write whole numbers, for which all are the same. Answered on 2026-12-24 (D291): (a) | Answered; built in the kernel, the stage has to read it so |
 | OQ-312 | A point of `classify_with_sor` with fewer than `k` neighbours (V350). Options: (a) the mean over those there are, and a point that has none is left out; (b) nothing is classified, as in lasR. Recommendation: (a). Answered on 2026-12-24 (D292): (a) | Answered; built |
 
@@ -6159,6 +6165,12 @@ its stage's parameter needs (phase 3 onwards).
 | `epsg`, `index`, `version`, `pdrf` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
+| `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
+| `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
+| `classify_with_ipf`: `radius` | number |
+| `class`, `n`, `k`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
+| `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |
+| `matrix` | array of numbers |
 
 ## Appendix C. Changes since draft 1
 
@@ -8033,6 +8045,13 @@ P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
   of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
   save; 5.9 no longer promises it.
 - `docs/benchmarks.md` has the figures, `spikes/` the programs.
+
+P3-1, the corpus of phase 3 (2026-12-24):
+
+- New: V329, cells whose centre lies just beside a triangle; OQ-289, what
+  `load_matrix` adds to the result.
+- EN-9 has the results of the stages of phase 3, and appendix B the shapes of
+  their keys, as lasR's builders write them.
 
 P2a-8b, `lasr run` (2026-12-24):
 

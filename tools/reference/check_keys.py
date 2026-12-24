@@ -284,6 +284,8 @@ def report_results() -> None:
     crs_keys = set()
     for path in sorted(GOLDEN.glob("*/result.json")):
         for element in json.loads(path.read_text("utf-8")):
+            if not isinstance(element, dict):
+                continue  # the matrix of load_matrix (EN-9)
             result_keys |= set(element)
             if "summary" in element:
                 summary_keys |= set(element["summary"])

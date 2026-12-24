@@ -146,7 +146,28 @@ CASES = {
     "rasterize_circle_covering": (
         "megaplot_circle_covering.tif", [DATA / "lasr" / "Megaplot.las"],
         {"z_mean": []}, ("circle", 684880.0, 5017890.0, 163.5, 10.0)),
+    # focal with max over a disc (ST-10).
+    "focal_small_cells": (
+        "size_03.tif", [DATA / "lasr" / "MixedConifer.las"], {"max": ["V295"]},
+        ("disc", 0.3)),
+    # The raster of another case, in one chunk (ST-10).
+    "pit_fill_chunks": (
+        "filled.tif", [], {"max": ["V311"]}, ("case", "pit_fill_chm")),
 }
+
+
+def disc_max(gt, shape, pts: dict, size: float) -> np.ndarray:
+    """The highest point within the cells of a disc around each cell, those
+    beyond the raster included, which lasR reads as its buffer."""
+    r = gt[1]
+    k = math.ceil(size / 2 / r)
+    h, w = shape
+    wide = (gt[0] - k * r, r, 0.0, gt[3] + k * r, 0.0, -r)
+    (v,) = expected_grid(wide, (h + 2 * k, w + 2 * k), ["max"], pts)
+    discs = [v[k + i:k + i + h, k + j:k + j + w] for i in range(-k, k + 1)
+             for j in range(-k, k + 1)
+             if (i * i + j * j) * r * r <= (size / 2) ** 2 * (1 + 1e-6)]
+    return np.max(discs, 0)  # -9999, no data, is below every height
 
 
 def catalog_box(paths: list) -> tuple:
@@ -407,7 +428,11 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
     out_dir = runs / case_id / "out"
     gt, gold = read_raster(out_dir / name)
     shape = gold[0].shape
-    if rule == "vrt":
+    if rule[0] == "disc":
+        mine = [disc_max(gt, shape, points(inputs, scratch), rule[1])]
+    elif rule[0] == "case":
+        mine = read_raster(runs / rule[1] / "out" / name)[1]
+    elif rule == "vrt":
         mine = expected_vrt(gt, shape, out_dir, out_dir / name)
         if mine is None:
             ((band, ids),) = bands.items()

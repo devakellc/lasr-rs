@@ -36,18 +36,28 @@ const REFUSED: [(&str, &str); 5] = [
 
 #[test]
 fn every_pipeline_is_read_without_a_warning() {
-    let mut refused = Vec::new();
+    let (mut refused, mut waiting) = (Vec::new(), Vec::new());
     for (name, file) in cases() {
         match read(&load(&file)) {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
-                refused.push((name, error.to_string()));
+                let error = error.to_string();
+                if error.ends_with("it is planned for phase 3 of lasr-rs") {
+                    waiting.push(name);
+                } else {
+                    refused.push((name, error));
+                }
             }
         }
     }
     let expected = REFUSED.map(|(name, message)| (name.to_owned(), message.to_owned()));
     assert_eq!(refused, expected);
     assert_eq!(REFUSED.map(|(name, _)| name), fuzz_pipeline::REFUSED);
+    let named = fuzz_pipeline::WAITING.iter().flat_map(|(_, cases)| *cases);
+    let mut named: Vec<&str> = named.copied().collect();
+    named.sort_unstable();
+    waiting.sort_unstable();
+    assert_eq!(waiting, named);
 }
 
 fn texts(value: &Value) -> Vec<&str> {
@@ -172,7 +182,7 @@ fn constructors_make_what_the_reader_reads() {
     let mut seen = std::collections::BTreeSet::new();
     for (name, file) in cases() {
         // Those written by hand leave out keys that lasR always writes.
-        if name.starts_with("hw_") || fuzz_pipeline::REFUSED.contains(&&*name) {
+        if name.starts_with("hw_") || fuzz_pipeline::refused(&name) {
             continue;
         }
         println!("{name}");
