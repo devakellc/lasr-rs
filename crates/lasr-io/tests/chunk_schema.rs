@@ -19,6 +19,7 @@ use std::sync::Arc;
 use lasr_core::attribute::{Attribute, Scaling, StorageType, canonical};
 use lasr_core::cloud::PointCloud;
 use lasr_core::column::{Column, Values};
+use lasr_core::crs::Crs;
 use lasr_core::flags::{BUFFERED, ENGINE, Flag};
 use lasr_core::schema::Schema;
 use lasr_io::chunk_schema::MAX_DROPPED_TOLD;
@@ -818,6 +819,13 @@ fn opaque_bytes() {
         &file("b.las", &[pair(23, 0)], 6),
         "the extra-bytes type 23",
     );
+    let third = pair(23, 0x08).scaled(0, 1.0, 0.0).scaled(1, 1.0, 0.0);
+    let triple = file("t.las", &[pair(23, 0)], 6);
+    refused(
+        &triple,
+        &file("b.las", &[third.scaled(2, 0.5, 0.0)], 6),
+        "the scale 0.5",
+    );
     let floats = file("f.las", &[pair(19, 0)], 8);
     refused(
         &floats,
@@ -1108,7 +1116,7 @@ fn a_neighbour_that_only_fills_the_buffer() {
 
     let chunk = make(&Selection::of(["Z"]), true).unwrap();
     assert_eq!(chunk.first(), 1);
-    assert_eq!(chunk.schema(), &own);
+    assert!(Arc::ptr_eq(chunk.schema(), &own));
     // 150 degrees do not fit where nothing uses them.
     let out = chunk.sources()[0].convert(points(vec![2500, 25000], vec![BUFFERED; 2]));
     let out = out.unwrap();
@@ -1165,8 +1173,160 @@ fn a_neighbour_that_only_fills_the_buffer() {
     convert(&Selection::of(["Z"]), BUFFERED).unwrap();
 }
 
+/// The warning of values that only buffer points lose does not hide that of
+/// points of a chunk, in either order, and two attributes of one name are two.
+#[test]
+fn a_loss_in_the_buffer_does_not_hide_another() {
+    let foo = |storage| schema([Attribute::new("foo", storage, Scaling::IDENTITY, "")]);
+    let (a, b, c) = (foo(StorageType::U8), foo(StorageType::F32), schema([]));
+    let names = ["a.las", "b.las", "c.las"].map(location);
+    let chunk = |first: usize, only_buffer| {
+        let schemas = [&a, &b, &c];
+        let source = |i: usize, only_buffer| ChunkSource {
+            location: &names[i],
+            schema: schemas[i],
+            only_buffer,
+        };
+        let sources = [source(first, false), source(1, only_buffer)];
+        ChunkSchema::new(&sources, &Selection::all(), &Selection::of(["Z"])).unwrap()
+    };
+    // `foo` does not fit in the buffer of a.las; c.las has none.
+    let (misfit, buffer, owned) = (chunk(0, true), chunk(2, true), chunk(2, false));
+    for chunks in [[&misfit, &buffer, &owned], [&owned, &misfit, &buffer]] {
+        let warnings = told(&[chunks[0], chunks[1], chunks[2], chunks[0]]);
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        let lost = warnings.iter().filter(|w| {
+            matches!(
+                w.kind,
+                WarningKind::AttributeDropped {
+                    only_buffer: false,
+                    misfit: None,
+                    ..
+                }
+            )
+        });
+        assert_eq!(lost.count(), 1, "{warnings:?}");
+    }
+    let text = told(&[&buffer])[0].to_string();
+    assert!(
+        text.contains("only fill the buffer of those of c.las"),
+        "{text}"
+    );
+
+    let z = descriptor("z", 1, 0);
+    let none = las("none.las", &[], &[&[]]);
+    let two = las("two.las", &[z.clone(), z], &[&[1, 2]]);
+    let warnings = told(&[&self::chunk(&[&none, &two]).unwrap()]);
+    assert_eq!(warnings.len(), 2, "{warnings:?}");
+}
+
+/// A generated name in a selection is that of the first source: what a later one
+/// carries under the same name is not read, and neither refused nor told of.
+#[test]
+fn a_generated_name_is_that_of_the_first_source() {
+    let z = descriptor("z", 1, 0);
+    let a = las("a.las", std::slice::from_ref(&z), &[&[1]]);
+    let nameless = las("b.las", &[descriptor("", 1, 0), z.clone()], &[&[8, 9]]);
+    let other = las(
+        "b.las",
+        &[descriptor("intensity", 1, 0), z.clone()],
+        &[&[8, 9]],
+    );
+    // A descriptor that has the name itself.
+    let own = las("b.las", &[descriptor("extrabytes_0", 1, 0), z], &[&[8, 9]]);
+    for b in [&nameless, &other, &own] {
+        for only_buffer in [false, true] {
+            let schemas = [a.schema(), b.schema()].map(|s| Arc::new(s.clone()));
+            let sources = [
+                ChunkSource {
+                    location: a.location(),
+                    schema: &schemas[0],
+                    only_buffer: false,
+                },
+                ChunkSource {
+                    location: b.location(),
+                    schema: &schemas[1],
+                    only_buffer,
+                },
+            ];
+            let names = Selection::of(["extrabytes_0"]);
+            let chunk = ChunkSchema::new(&sources, &names, &names).unwrap();
+            assert_eq!(told(&[&chunk]), []);
+            assert_eq!(bytes_of(&read(&chunk, 1, b), "extrabytes_0"), [9]);
+        }
+    }
+    // Nor when the first source has nothing of that name; and in the buffer of a
+    // run that writes every attribute, what the name means there is not the bytes.
+    let (b, empty) = (Arc::new(nameless.schema().clone()), schema([]));
+    let with_z = Arc::new(a.schema().clone());
+    let names = Selection::of(["extrabytes_0"]);
+    for (first, only_buffer, read, count) in [
+        (&empty, false, &names, 0),
+        (&with_z, true, &Selection::all(), 1),
+    ] {
+        let sources = [
+            (a.location(), first, false),
+            (nameless.location(), &b, only_buffer),
+        ];
+        let sources = sources.map(|(location, schema, only_buffer)| ChunkSource {
+            location,
+            schema,
+            only_buffer,
+        });
+        let chunk = ChunkSchema::new(&sources, read, &names).unwrap();
+        assert_eq!(told(&[&chunk]).len(), count);
+    }
+    // Written, the bytes without a name are lost, which is refused; named in the
+    // selection by a name of their own, what the first source lacks is told of.
+    chunk(&[&a, &nameless]).unwrap_err();
+    let sources = [&a, &own].map(|f| (f.location(), Arc::new(f.schema().clone())));
+    let empty = schema([]);
+    let sources = [(sources[0].0, &empty), (sources[1].0, &sources[1].1)];
+    let sources = sources.map(|(location, schema)| ChunkSource {
+        location,
+        schema,
+        only_buffer: false,
+    });
+    let names = Selection::of(["extrabytes_0"]);
+    let chunk = ChunkSchema::new(&sources, &names, &names).unwrap();
+    assert_eq!(told(&[&chunk]).len(), 1);
+}
+
+/// Points that lack what was asked for are refused, and flags that were not
+/// asked for do not get into the chunk.
+#[test]
+fn points_are_those_asked_for() {
+    let path = golden::path("tests/data/synthetic/formats/las1.4_pdrf6.las");
+    let file = LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap();
+    let own = Arc::new(file.schema().clone());
+    let source = ChunkSource {
+        location: file.location(),
+        schema: &own,
+        only_buffer: false,
+    };
+    let names = Selection::of(["Withheld", "UserData"]);
+    let chunk = ChunkSchema::new(&[source], &names, &names).unwrap();
+    let convert = |names: &[&str]| {
+        let selected = file.select(&Selection::of(names.iter().copied()));
+        let mut cloud = file.read(0..5, &selected).unwrap();
+        let bits = cloud.schema().flags().fold(0, |bits, f| bits | f.mask());
+        cloud.flags_mut().fill(bits);
+        chunk.sources()[0].convert(cloud)
+    };
+    let out = convert(&["Withheld", "Synthetic", "Overlap", "UserData"]).unwrap();
+    assert_eq!(out.flags(), [Flag::Withheld.mask(); 5]);
+    for (given, what) in [
+        (["UserData", "Overlap"], "a flag is missing"),
+        // Stored as `u8` too.
+        (["Classification", "Withheld"], "'Classification' as u8"),
+    ] {
+        let text = convert(&given).unwrap_err().to_string();
+        assert!(text.contains(what), "{text}");
+    }
+}
+
 /// Batches give what the whole gives, the marks of the engine stay, and so do
-/// the header fields of the cloud.
+/// the header fields and the CRS of the cloud.
 #[test]
 fn batches_marks_and_header() {
     let path = golden::path("tests/data/synthetic/formats/las1.4_pdrf6.las");
@@ -1176,10 +1336,12 @@ fn batches_marks_and_header() {
     let chunk = chunk(&[&first, &file]).unwrap();
     let source = &chunk.sources()[1];
     let selected = file.select(&source.selection());
+    let crs = Crs::from_codes(Some(26917), None);
     let read = |range| {
         let mut cloud = file.read(range, &selected).unwrap();
         cloud.flags_mut().iter_mut().for_each(|f| *f |= ENGINE);
         *cloud.header_mut() = file.cloud_header().unwrap();
+        cloud.set_crs(Some(crs.clone()));
         source.convert(cloud).unwrap()
     };
     let n = file.point_count();
@@ -1187,6 +1349,7 @@ fn batches_marks_and_header() {
     assert!(whole.flags().iter().all(|f| f & ENGINE == ENGINE));
     assert!(whole.flags().iter().all(|&f| !Flag::Overlap.is_set(f)));
     assert_eq!(whole.header(), &file.cloud_header().unwrap());
+    assert_eq!(whole.crs(), Some(&crs));
     let parts = [read(0..7), read(7..n)];
     for (i, column) in whole.columns().iter().enumerate() {
         let joined = parts.iter().flat_map(|p| p.columns()[i].as_bytes());

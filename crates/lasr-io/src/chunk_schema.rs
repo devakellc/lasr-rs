@@ -35,7 +35,7 @@ use std::sync::Arc;
 use lasr_core::attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, canonical};
 use lasr_core::cloud::{Parts, PointCloud};
 use lasr_core::column::{Column, Element, Values};
-use lasr_core::flags::{BUFFERED, ENGINE};
+use lasr_core::flags::{BUFFERED, ENGINE, Flag};
 use lasr_core::schema::Schema;
 
 use crate::error::Error;
@@ -102,10 +102,18 @@ impl ChunkSchema {
     /// It is that of the first source that does more than fill the buffer, or of
     /// the first when all of them only do that, cut to the attributes that
     /// `selection` names, which a run reads (EN-11). An attribute that is not
-    /// read is not checked either. `used_in_buffer` names those whose values a
-    /// stage uses of buffer points; every one, [`Selection::all`], when buffer
-    /// points are written (`keep_buffer`). The names of both are those of the
-    /// first source.
+    /// read is not checked either. `used_in_buffer` names those whose values of
+    /// buffer points something uses: the filter and the flags of the reader, which
+    /// are tested on buffer points too, after the conversion
+    /// (`ReaderFilter::attributes`), the conditions of the stages, and what the
+    /// stages read; every one, [`Selection::all`], when buffer points are written
+    /// (`keep_buffer`). One that is left out by mistake can read as 0.
+    ///
+    /// The names of both are those of the first source. A generated name
+    /// (`extrabytes_<k>`) means the attribute that has it there, so that an
+    /// attribute under a generated name that the first source lacks is looked at
+    /// only with [`Selection::all`]: a run that writes every attribute gives that,
+    /// not a list.
     ///
     /// # Errors
     ///
@@ -143,18 +151,40 @@ impl ChunkSchema {
                 let _ = schema.add_flag(flag);
             }
         }
+        let flags = |schema: &Schema| schema.flags().fold(0, |bits, flag| bits | flag.mask());
+        // The first source itself, and every other of the same attributes.
+        let whole = Mapping {
+            read: (0..all.len()).filter(|&i| places[i].is_some()).collect(),
+            columns: (0..schema.attributes().len())
+                .map(|i| Filled {
+                    carry: match i {
+                        0..3 => Carry::Coordinate(i),
+                        _ => Carry::Same(i),
+                    },
+                    unused: false,
+                })
+                .collect(),
+            flags: flags(&schema),
+        };
+        let uncut = places.iter().all(Option::is_some) && flags(&schema) == flags(base.schema);
+        let schema = if uncut {
+            Arc::clone(base.schema)
+        } else {
+            Arc::new(schema)
+        };
         let mut by_key = HashMap::with_capacity(all.len());
         for (i, key) in keys(base.schema).into_iter().enumerate().skip(3) {
             by_key.entry(key).or_insert(i);
         }
         let mut chunk = Self {
-            schema: Arc::new(schema),
+            schema,
             first,
             sources: Vec::with_capacity(sources.len()),
         };
         let matching = Matching {
             base,
             places,
+            whole,
             by_key,
             selection,
             used_in_buffer,
@@ -252,6 +282,7 @@ struct Matching<'a> {
     base: ChunkSource<'a>,
     /// The place in the chunk of each of its attributes, of those selected.
     places: Vec<Option<usize>>,
+    whole: Mapping,
     by_key: HashMap<Key<'a>, usize>,
     selection: &'a Selection,
     used_in_buffer: &'a Selection,
@@ -266,93 +297,113 @@ impl Matching<'_> {
         let own = source.schema.attributes();
         let all = self.base.schema.attributes();
         let mut out = SourceConversion {
+            map: self.whole.clone(),
+            only_buffer: source.only_buffer,
             location: source.location.clone(),
             first: self.base.location.clone(),
             chunk: Arc::clone(chunk),
             source: Arc::clone(source.schema),
-            read: vec![0, 1, 2],
-            columns: Vec::with_capacity(chunk.attributes().len()),
             coordinates: [0, 1, 2].map(|axis| {
                 Conversion::new(source.schema.coordinates()[axis], chunk.coordinates()[axis])
             }),
-            flags: 0,
-            unread: Vec::new(),
+            unread: None,
             dropped: Vec::new(),
         };
-        out.columns.extend([0, 1, 2].map(|axis| Filled {
-            carry: Carry::Coordinate(axis),
-            unused: false,
-        }));
-        out.columns.resize(
-            chunk.attributes().len(),
-            Filled {
-                carry: Carry::Zeros,
-                unused: false,
-            },
-        );
-        // Whether a misfit of this attribute, by its name in the first source,
-        // is one that nothing sees.
-        let unused = |name: &str| source.only_buffer && !self.used_in_buffer.contains(name);
+        if Arc::ptr_eq(source.schema, self.base.schema)
+            || (own[3..] == all[3..] && source.schema.flags().eq(self.base.schema.flags()))
+        {
+            return Ok(out);
+        }
+        let mut read = vec![0, 1, 2];
+        let mut columns = self.whole.columns.to_vec();
+        for column in &mut columns[3..] {
+            column.carry = Carry::Zeros;
+        }
         for (i, key) in keys(source.schema).into_iter().enumerate().skip(3) {
             let attribute = &own[i];
             let found = self.by_key.get(&key).copied();
-            let (misfit, name) = if let Some(b) = found {
+            // Whether something uses its values, of buffer points if there are no
+            // others.
+            let (misfit, used) = if let Some(b) = found {
                 let Some(place) = self.places[b] else {
                     continue;
                 };
                 let base = &all[b];
+                let used = !source.only_buffer || self.used_in_buffer.contains(base.name());
                 match carry(attribute, base, matches!(key, Key::BuiltIn(_))) {
                     Ok(way) => {
-                        let carry = way(out.read.len());
-                        out.read.push(i);
-                        out.columns[place] = Filled {
-                            carry,
-                            unused: unused(base.name()),
+                        columns[place] = Filled {
+                            carry: way(read.len()),
+                            unused: !used,
                         };
+                        read.push(i);
                         continue;
                     }
-                    Err(misfit) => (Some(misfit), base.name()),
+                    Err(misfit) => (Some(misfit), used),
                 }
-            } else if !self.selection.contains(attribute.name()) {
+            } else if !self.is_meant(self.selection, attribute) {
                 continue;
-            } else if matches!(key, Key::Place(_)) {
-                let misfit = "is extra bytes without a name, and that has none at their place";
-                (Some(misfit.to_owned()), attribute.name())
-            } else if self.is_bare_there(attribute.name()) {
-                // A descriptor that gives the very name that bytes without one
-                // have in the first source.
-                (Some(NO_DESCRIPTOR_THERE.to_owned()), attribute.name())
             } else {
-                (None, attribute.name())
+                let misfit = if matches!(key, Key::Place(_)) {
+                    Some("is extra bytes without a name, and that has none at their place")
+                } else if self.is_bare_there(attribute.name()) {
+                    // A descriptor that gives the very name that bytes without one
+                    // have in the first source.
+                    Some(NO_DESCRIPTOR_THERE)
+                } else {
+                    None
+                };
+                let used = !source.only_buffer || self.is_meant(self.used_in_buffer, attribute);
+                (misfit.map(str::to_owned), used)
             };
             let told = Dropped {
-                key: match key {
-                    Key::Named(name, before) => (name.to_owned(), before),
-                    _ => (attribute.name().to_owned(), 0),
+                what: What::Attribute {
+                    index: i,
+                    before: match key {
+                        Key::Named(_, before) => before,
+                        _ => 0,
+                    },
                 },
-                attribute: label(attribute),
                 misfit,
             };
             if told.misfit.is_some() {
-                if !unused(name) {
+                if used {
                     return Err(out.misfit(&told));
                 }
-                out.unread.push(out.dropped.len());
+                out.unread.get_or_insert(out.dropped.len());
             }
             out.dropped.push(told);
         }
+        let mut flags = 0;
         for flag in source.schema.flags() {
             if chunk.has_flag(flag) {
-                out.flags |= flag.mask();
+                flags |= flag.mask();
             } else if !self.base.schema.has_flag(flag) && self.selection.contains(flag.name()) {
                 out.dropped.push(Dropped {
-                    key: (flag.name().to_owned(), 0),
-                    attribute: format!("'{}'", flag.name()),
+                    what: What::Flag(flag),
                     misfit: None,
                 });
             }
         }
+        out.map = Mapping {
+            read: read.into(),
+            columns: columns.into(),
+            flags,
+        };
         Ok(out)
+    }
+
+    /// Whether `names`, which are those of the first source, mean an attribute of
+    /// another source that has no counterpart there. A generated name of that
+    /// source is none of them, though it can read the same, and one that the first
+    /// source generated for another attribute is not this one.
+    fn is_meant(&self, names: &Selection, attribute: &Attribute) -> bool {
+        let name = attribute.name();
+        let generated = is_bare(attribute) || name != attribute.name_in_file();
+        *names == Selection::all()
+            || (!generated
+                && names.contains(name)
+                && (self.base.schema.find(name).is_none() || self.is_bare_there(name)))
     }
 
     /// Whether the first source has bytes without a descriptor under a name.
@@ -468,15 +519,35 @@ struct Filled {
     unused: bool,
 }
 
+/// What is read of a source and where it goes: shared by the sources of one
+/// schema, since a header can list thousands of attributes.
+#[derive(Clone, Debug)]
+struct Mapping {
+    /// The attributes read of the source, by their index in its schema.
+    read: Arc<[usize]>,
+    /// For each attribute of the chunk.
+    columns: Arc<[Filled]>,
+    /// The flags that the chunk and the source both have.
+    flags: u8,
+}
+
 /// An attribute of a source that its chunk does not have, or that does not fit
 /// and that nothing uses.
 #[derive(Clone, Debug)]
 struct Dropped {
-    /// What tells it from others in the run: the name in its file and the
-    /// number of those of that name before it.
-    key: (String, u32),
-    attribute: String,
+    what: What,
     misfit: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum What {
+    /// An attribute, by its index in the schema of its source, and the number of
+    /// those of its name before it in the file.
+    Attribute {
+        index: usize,
+        before: u32,
+    },
+    Flag(Flag),
 }
 
 /// How the points of one source become those of a chunk.
@@ -487,15 +558,11 @@ pub struct SourceConversion {
     first: Location,
     chunk: Arc<Schema>,
     source: Arc<Schema>,
-    /// The attributes read of the source, by their index in its schema.
-    read: Vec<usize>,
-    /// For each attribute of the chunk.
-    columns: Vec<Filled>,
+    map: Mapping,
     coordinates: [Conversion; 3],
-    /// The flags that the chunk and the source both have.
-    flags: u8,
-    /// Those of `dropped` that do not fit.
-    unread: Vec<usize>,
+    only_buffer: bool,
+    /// The first of `dropped` that does not fit.
+    unread: Option<usize>,
     dropped: Vec<Dropped>,
 }
 
@@ -510,15 +577,18 @@ impl SourceConversion {
     /// ([`LasFile::select`](crate::las::LasFile::select)).
     pub fn selection(&self) -> Selection {
         let all = self.source.attributes();
-        let flags = self.source.flags().filter(|f| self.flags & f.mask() != 0);
-        let names = self.read.iter().map(|&i| all[i].name());
+        let flags = self
+            .source
+            .flags()
+            .filter(|f| self.map.flags & f.mask() != 0);
+        let names = self.map.read.iter().map(|&i| all[i].name());
         Selection::of(names.chain(flags.map(|f| f.name())))
     }
 
     /// How each attribute of the chunk gets its values, in the order of its
     /// schema.
     pub fn columns(&self) -> impl ExactSizeIterator<Item = Carry> {
-        self.columns.iter().map(|c| c.carry)
+        self.map.columns.iter().map(|c| c.carry)
     }
 
     /// The conversions of `X`, `Y` and `Z` (DM-14).
@@ -553,15 +623,15 @@ impl SourceConversion {
             header,
             ..
         } = cloud.into_parts();
-        if let Some(&first) = self.unread.first()
+        if let Some(first) = self.unread
             && flags.iter().any(|f| f & BUFFERED == 0)
         {
             return Err(self.misfit(&self.dropped[first]));
         }
         let mut columns: Vec<Option<Column>> = columns.into_iter().map(Some).collect();
         let len = flags.len();
-        let mut out = Vec::with_capacity(self.columns.len());
-        for (Filled { carry, unused }, to) in self.columns.iter().zip(self.chunk.attributes()) {
+        let mut out = Vec::with_capacity(self.map.columns.len());
+        for (Filled { carry, unused }, to) in self.map.columns.iter().zip(self.chunk.attributes()) {
             let mut take = |i: usize| columns.get_mut(i).and_then(Option::take);
             let column = match *carry {
                 Carry::Zeros => None,
@@ -572,7 +642,7 @@ impl SourceConversion {
                 Carry::Widened(i) => take(i).and_then(|c| widened(c.values(), to.storage())),
                 Carry::Rounded(i) => {
                     let how = Rounding {
-                        from: self.source.attributes()[self.read[i]].scaling(),
+                        from: self.source.attributes()[self.map.read[i]].scaling(),
                         to: to.scaling(),
                         forgiven: if *unused { &flags } else { &[] },
                     };
@@ -593,7 +663,7 @@ impl SourceConversion {
             out.push(column.unwrap_or_else(|| Column::zeros(to.storage(), len)));
         }
         for f in &mut flags {
-            *f &= self.flags | ENGINE;
+            *f &= self.map.flags | ENGINE;
         }
         let schema = Schema::clone(&self.chunk);
         let mut cloud = PointCloud::from_columns(schema, out, flags)
@@ -624,11 +694,11 @@ impl SourceConversion {
     /// tiles of a dataset.
     fn check(&self, given: &Schema) -> Result<(), Error> {
         let all = self.source.attributes();
-        let (own, count) = (given.attributes(), self.read.len());
+        let (own, count) = (given.attributes(), self.map.read.len());
         if own.len() != count {
             return Err(self.other_points(format!("{} attributes for {count}", own.len())));
         }
-        for (a, b) in own.iter().zip(self.read.iter().map(|&i| &all[i])) {
+        for (a, b) in own.iter().zip(self.map.read.iter().map(|&i| &all[i])) {
             if (a.name(), a.storage(), a.scaling()) != (b.name(), b.storage(), b.scaling()) {
                 let text = |a: &Attribute| {
                     let s = a.scaling();
@@ -643,7 +713,7 @@ impl SourceConversion {
             }
         }
         let held = given.flags().fold(0, |bits, flag| bits | flag.mask());
-        if self.flags & !held != 0 {
+        if self.map.flags & !held != 0 {
             return Err(self.other_points("a flag is missing".to_owned()));
         }
         Ok(())
@@ -656,11 +726,27 @@ impl SourceConversion {
         }
     }
 
+    /// How messages name what is dropped, and what tells it from others in the
+    /// run: the name in its file and the number of those of that name before it.
+    fn named(&self, what: What) -> (String, (String, u32)) {
+        match what {
+            What::Flag(flag) => (format!("'{}'", flag.name()), (flag.name().to_owned(), 0)),
+            What::Attribute { index, before } => {
+                let attribute = &self.source.attributes()[index];
+                let own = match attribute.name_in_file() {
+                    "" => attribute.name(),
+                    own => own,
+                };
+                (label(attribute), (own.to_owned(), before))
+            }
+        }
+    }
+
     fn misfit(&self, dropped: &Dropped) -> Error {
         Error::AttributeMisfit {
             location: self.location.to_string(),
             first: self.first.to_string(),
-            attribute: dropped.attribute.clone(),
+            attribute: self.named(dropped.what).0,
             reason: dropped.misfit.clone().unwrap_or_default(),
         }
     }
@@ -668,10 +754,13 @@ impl SourceConversion {
 
 /// The warnings of the chunks and the merged files of a run: one for each
 /// attribute that is dropped (DM-9), whatever the number of chunks and sources,
+/// or two when both points of the chunks and buffer points alone lose it: the
+/// second loss changes no output, and must not hide the first;
 /// and one for each source whose coordinates are rounded (DM-14).
 #[derive(Debug, Default)]
 pub struct ChunkWarnings {
-    dropped: HashSet<(String, u32)>,
+    /// What was told of, and whether of a source that only fills the buffer.
+    dropped: HashSet<((String, u32), bool)>,
     rounded: HashSet<Location>,
     warnings: Vec<Warning>,
     /// The attributes dropped beyond [`MAX_DROPPED_TOLD`]: the source of the
@@ -701,13 +790,15 @@ impl ChunkWarnings {
                 }));
             }
             for dropped in &source.dropped {
-                if !self.dropped.insert(dropped.key.clone()) {
+                let (attribute, key) = source.named(dropped.what);
+                if !self.dropped.insert((key, source.only_buffer)) {
                     continue;
                 }
                 if self.dropped.len() <= MAX_DROPPED_TOLD {
                     self.warnings.push(warning(WarningKind::AttributeDropped {
-                        attribute: dropped.attribute.clone(),
+                        attribute,
                         first: source.first.to_string(),
+                        only_buffer: source.only_buffer,
                         misfit: dropped.misfit.clone(),
                     }));
                 } else {

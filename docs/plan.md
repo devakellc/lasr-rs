@@ -1073,11 +1073,21 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   order of the chunks. It needs the schema of every source, which a VPC gives
   only once its headers are read (`Catalog::fill_all`). It says which sources
   only fill the buffer, and gives two selections: the attributes that the run
-  reads, and those whose values a stage uses of buffer points, which leaves out
-  what only `write_las` reads and is `Selection::all` with `keep_buffer`. An
-  attribute missing in the second reads as 0 where it does not fit.
+  reads, and those whose values of buffer points something uses: the filter and
+  the flags of the reader (`ReaderFilter::attributes`), the conditions of the
+  stages, and what the stages read, without what only `write_las` reads; it is
+  `Selection::all` with `keep_buffer`. An attribute missing in the second reads
+  as 0 where it does not fit, and a filter would decide on that 0. For a run
+  that writes points the first is `Selection::all` and not a list of names,
+  which could not name what only a later source has under a generated name.
   `ChunkSchema::first` is the source that decides, also for the header fields
   and the scale; P2a-3a and P2a-3b must not take another.
+- P2a-3b, P2a-4b and P2a-4f: a `ChunkSchema` of sources whose headers list 5,461
+  attributes each takes megabytes, so the plan checks each chunk, adds its
+  warnings and drops it, and the chunk makes it again when it runs. Estimates of
+  memory take the width of a point from the schema of the chunk, not from that of
+  its source: a first source with 60,000 bytes without a descriptor makes each
+  point of every other as wide.
 - P2a-4f reads each source with `SourceConversion::selection`, in the scale of
   the source, decides on those coordinates which points it keeps, marks those of
   the buffer, and then calls `convert` (D136), whose errors for a buffer point

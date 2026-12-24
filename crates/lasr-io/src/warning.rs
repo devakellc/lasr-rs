@@ -326,13 +326,16 @@ pub enum WarningKind {
     },
     /// An attribute of a source that the points of a chunk do not have, since
     /// the first source of the chunk, or of a merged file, decides what they
-    /// have (DM-9): one for each attribute and run
-    /// ([`ChunkWarnings`](crate::chunk_schema::ChunkWarnings)).
+    /// have (DM-9): one for each attribute and run, and for whether buffer points
+    /// alone lose it ([`ChunkWarnings`](crate::chunk_schema::ChunkWarnings)).
     AttributeDropped {
         /// The attribute, as the source names it.
         attribute: String,
         /// The first source, as its location prints it (IO-4).
         first: String,
+        /// Whether the source only fills the buffer of that chunk, by the boxes
+        /// known before reading.
+        only_buffer: bool,
         /// Why the attribute does not fit that of the first source, of a source
         /// that only fills the buffer and whose values nothing uses; `None`
         /// when the first source has no such attribute.
@@ -1067,6 +1070,17 @@ impl fmt::Display for Warning {
             WarningKind::AttributeDropped {
                 attribute,
                 first,
+                only_buffer: true,
+                misfit: None,
+            } => write!(
+                f,
+                "its attribute {attribute} is dropped where its points only fill the buffer of \
+                 those of {first}, the first source, which does not have it"
+            ),
+            WarningKind::AttributeDropped {
+                attribute,
+                first,
+                only_buffer: false,
                 misfit: None,
             } => write!(
                 f,
@@ -1077,6 +1091,7 @@ impl fmt::Display for Warning {
                 attribute,
                 first,
                 misfit: Some(misfit),
+                ..
             } => write!(
                 f,
                 "its attribute {attribute} reads as 0 in the buffer of the points of {first}, \
