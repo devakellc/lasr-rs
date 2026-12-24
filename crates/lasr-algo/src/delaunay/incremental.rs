@@ -23,7 +23,22 @@
 //!   so that no two of them tie: by Z, then X, Y and the place in the cloud, which
 //!   makes the result one of the set of points (OQ-281). lasR sorts by Z alone,
 //!   with a sort that leaves the order of equal heights open, and for `spikefree`
-//!   by Z in single precision (V323).
+//!   by Z in single precision (V323). `classify_with_ptd` keeps lasR's order
+//!   (D286).
+//! - A subset of the points that is spread over all of the ground goes in first,
+//!   as both stages have it with the first point of each cell of a coarse grid, and
+//!   that subset itself comes in no order of places, but mixed. The order costs no
+//!   correctness, but time: points that come sorted by place each meet the long
+//!   thin triangles between all points at the front so far and the outer square,
+//!   and turn many of them. A grid of 1,000,000 points by X and then Y did not end
+//!   within 90 s, where a random order took 4.7 s, and the sorted one after the
+//!   first point of each square of 10 m 2.6 s; for two parallel lines, one after
+//!   the other, the time grows with the square of the points. Flat ground sorted
+//!   by Z, X and Y is in just this order.
+//! - With frozen triangles neighbouring chunks can differ, however far a triangle
+//!   is from the edge of what was read: what froze follows from points around it,
+//!   and that from points around these. There is no counterpart of
+//!   [`Delaunay::is_sure`] that could tell.
 //! - A triangle keeps its number until a point is inserted, and then the number
 //!   can mean another triangle. One that is frozen keeps its number and its
 //!   corners.
@@ -227,6 +242,8 @@ pub struct Incremental {
     vertices: Vec<Corner>,
     faces: Vec<Face>,
     cells: Cells,
+    /// The most points: [`MAX_POINTS`], and fewer in the test of the limit.
+    most: u32,
     /// The triangles around the new point whose far side is to be looked at.
     open: Vec<u32>,
 }
@@ -263,6 +280,7 @@ impl Incremental {
             vertices,
             faces,
             cells: Cells::new(&plane, bounds, cell, points),
+            most: MAX_POINTS,
             open: Vec::new(),
         }
     }
@@ -498,7 +516,7 @@ impl Incremental {
             return Insertion::Frozen;
         }
         let vertex = self.vertices.len() as u32;
-        if vertex - OUTER >= MAX_POINTS {
+        if vertex - OUTER >= self.most {
             return Insertion::Full;
         }
         let new = self.faces.len() as u32;

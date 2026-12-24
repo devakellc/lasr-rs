@@ -592,6 +592,33 @@ fn memory_is_bounded_by_the_points_alone() {
 /// As many turns as there can be: the points of a curve from one end, seen from
 /// a point beyond the other. `turn` itself holds the limit in debug builds.
 #[test]
+fn no_point_goes_in_beyond_the_limit() {
+    let mut d = empty(3);
+    assert_eq!(d.most, MAX_POINTS);
+    // The numbers of the triangles of so many points fit.
+    assert!(2 * (u64::from(MAX_POINTS) + u64::from(OUTER)) < u64::from(NONE));
+    d.most = 3;
+    for (vertex, site) in (4..).zip([[0, 0], [0, 90], [90, 0]]) {
+        assert_eq!(d.insert(site), Insertion::New(vertex));
+    }
+    let before = d.all();
+    let inside = d.locate([30, 30]).unwrap();
+    // Inside, on a side, and in a triangle of the outer square.
+    for site in [[30, 30], [45, 45], [500, 500]] {
+        assert_eq!(d.insert(site), Insertion::Full);
+        let triangle = d.locate(site).unwrap();
+        assert_eq!(d.insert_in(triangle, site), Insertion::Full);
+    }
+    assert_eq!((d.vertices(), d.all()), (7, before));
+    assert!(!d.changed([30, 30], 7));
+    // What would not go in anyway says why.
+    assert_eq!(d.insert([0, 90]), Insertion::Duplicate(5));
+    assert_eq!(d.insert([i32::MAX, 0]), Insertion::Outside);
+    d.freeze(inside);
+    assert_eq!(d.insert([30, 30]), Insertion::Frozen);
+}
+
+#[test]
 fn turning_ends() {
     let mut sites: Vec<Site> = (0..700).map(|x| [x, x * x]).collect();
     let d = of(&sites);

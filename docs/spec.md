@@ -4563,6 +4563,10 @@ The stages are parts of phase 3.
   lies in the circle of the other. The result then depends on the order of the
   points, which the caller fixes with no two that tie (OQ-281). An insertion
   ends: it turns fewer sides than there are vertices, frozen triangles or not.
+  With frozen triangles neighbouring chunks can differ, and nothing says which
+  triangles are sure, as AL-3 does without them. The caller puts in a subset
+  spread over the ground first, in mixed order: points sorted by their places
+  alone can take a time that grows with their square.
 - **AL-8.** The triangulation says of a place whether its triangle may have
   changed since a given number of vertices, and never says no when it has. A
   stage that goes over the points in passes leaves out those for which nothing
