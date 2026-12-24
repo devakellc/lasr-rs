@@ -32,7 +32,7 @@ that what is compared ran at nearly the same time:
 - tiles: four tiles, by file, by file with a buffer of 20 m, and by a grid of
   250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads.
   lasR has an index of each file for the buffer, made before anything is timed.
-  In the first round it also runs them, the grid and the squares of `fine` with 8
+  In the first three rounds it also runs them, the grid and the squares of `fine` with 8
   chunks at once (`concurrent_files`): which of its strategies is the faster over
   several files depends on them;
 - most: the grid by the most chunks that run at once and by the memory for points
@@ -344,9 +344,9 @@ def tile(bench: Bench, n: int) -> None:
 
 
 def lasr_by_chunks(bench: Bench, n: int, part: str, cut: str, **what) -> None:
-    """lasR over many chunks: several at once, which suits them, and in the first round
-    alone, since each decodes for itself what others decode too."""
-    if n == 1:
+    """lasR over many chunks: several at once, which suits them, and in the first three
+    rounds alone, since each decodes for itself what others decode too."""
+    if n <= 3:
         for case in ("load", "stream") if cut in ("file", "buffer") else ("stream",):
             bench.lasr(f"{cut}-at-once", bench.tiles, case, cut, 8, "files", part=part, round=n,
                        **what)

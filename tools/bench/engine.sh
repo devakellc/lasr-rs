@@ -4,7 +4,7 @@
 #   sg docker -c 'tools/bench/engine.sh OUT [TILES]'
 #
 # TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It takes
-# about three hours, by an estimate from trials, on the machine of docs/benchmarks.md,
+# three and a quarter hours, by an estimate from trials, on the machine of docs/benchmarks.md,
 # and needs that machine alone; docker with the image of tools/reference; 5 GB in
 # /dev/shm, where the tiles are copied, and 15 GB of memory. Nothing has to be watched.
 #
@@ -12,7 +12,7 @@
 #
 # - OUT/engine.log, the log of tools/bench/engine.py, in which each part is whole
 #   once the script printed its last round: one tile (QR-1, QR-2) and the four tiles
-#   come first, in the first 70 minutes or so;
+#   come first, in the first 80 minutes or so;
 # - OUT/replay.log, the replay of the remote query (QR-4), when $LASR_RS_DATA/replay
 #   is there;
 # - OUT/tables.md, the tables for docs/benchmarks.md.
