@@ -84,6 +84,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pool,
             files,
             tell,
+            raster: None,
         }
     }
 
@@ -95,9 +96,17 @@ impl<'e, 'c> Joined<'e, 'c> {
     ) -> Result<Vec<StageResult>, Error> {
         let pipeline = self.plan.pipeline();
         for stage in 0..self.sums.len() {
-            let run = self.of(stage);
+            let of = self.of(stage);
             check()?;
-            if let Some(sum) = &mut self.sums[stage] {
+            let (before, from_here) = self.sums.split_at_mut(stage);
+            if let Some(Some(sum)) = from_here.first_mut() {
+                let at_end = pipeline.stages()[stage].operation().links().at_end;
+                let from = pipeline.connection(stage).filter(|_| at_end);
+                let from = from.and_then(|from| before.get(from)?.as_ref());
+                let run = StageRun {
+                    raster: from.and_then(|from| from.raster()),
+                    ..of
+                };
                 let finished = sum.finish(&run);
                 finished.map_err(|error| named(error, || name(pipeline, stage)))?;
             }

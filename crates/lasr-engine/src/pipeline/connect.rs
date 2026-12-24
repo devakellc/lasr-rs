@@ -43,6 +43,10 @@ pub struct Links {
     pub takes: &'static [ProductKind],
     /// Whether it can be without `connect`, though it may have one.
     pub alone: bool,
+    /// Whether it takes the product of the run once every chunk has ended, and not that of
+    /// each chunk: where a matrix has moved the points since does not matter to it, and
+    /// the chunks need not be loaded for it.
+    pub at_end: bool,
 }
 
 const NONE: Links = Links {
@@ -51,6 +55,7 @@ const NONE: Links = Links {
     of_file: false,
     takes: &[],
     alone: true,
+    at_end: false,
 };
 
 const fn makes(kind: ProductKind) -> Links {
@@ -94,6 +99,15 @@ pub(super) const LINKS: &[(&str, Links)] = {
                 of_run: true,
                 of_file: true,
                 ..makes(Matrix)
+            },
+        ),
+        (
+            "write_cog",
+            Links {
+                takes: &[Raster],
+                alone: false,
+                at_end: true,
+                ..NONE
             },
         ),
         ("focal", FILTER_OF_CELLS),
@@ -185,7 +199,7 @@ pub(super) fn resolve(stages: &[Stage], first: usize) -> Result<Vec<Option<usize
                         stages[*maker].operation.links().makes == Some(ProductKind::Matrix)
                     })
                 });
-                match between.next().filter(|_| !made.of_file) {
+                match between.next().filter(|_| !made.of_file && !links.at_end) {
                     None => Ok(Some(from)),
                     Some(moves) => refused(format!(
                         "`connect` names {}, whose {kind} has the coordinates that the points had \

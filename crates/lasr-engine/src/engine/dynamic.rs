@@ -4,7 +4,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, ReadTiles};
 
 use super::contract::{Connectable, Execute, Needs, RunKind, StageChunk, StageRun};
 use crate::output::OutputFiles;
@@ -47,6 +47,7 @@ pub(super) trait InRun: Send {
         output: Option<Made>,
     ) -> Result<(), Error>;
     fn finish(&mut self, run: &StageRun<'_>) -> Result<(), Error>;
+    fn raster(&self) -> Option<&dyn ReadTiles>;
     fn result(self: Box<Self>, run: &StageRun<'_>) -> Result<Option<StageResult>, Error>;
 }
 
@@ -152,6 +153,10 @@ impl<S: Execute> InRun for OfRun<'_, S> {
 
     fn finish(&mut self, run: &StageRun<'_>) -> Result<(), Error> {
         self.stage.finish(run, &mut self.sum)
+    }
+
+    fn raster(&self) -> Option<&dyn ReadTiles> {
+        self.stage.raster(&self.sum)
     }
 
     fn result(self: Box<Self>, run: &StageRun<'_>) -> Result<Option<StageResult>, Error> {

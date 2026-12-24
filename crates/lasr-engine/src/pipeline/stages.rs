@@ -316,6 +316,19 @@ pub fn load_raster(file: &str, band: u32) -> Result {
     plain(Operation::LoadRaster { file, band })
 }
 
+/// Writes the raster of the stage whose `uid` is `connect` as one Cloud Optimized GeoTIFF
+/// (IO-60). `resampling`, lasR's `"bilinear"`, makes the overviews.
+///
+/// # Errors
+///
+/// An unknown method, no output, or one that is no `.tif` or that has a tag.
+pub fn write_cog(connect: &str, output: &str, resampling: &str) -> Result {
+    let resampling =
+        super::resampling(resampling).map_err(|reason| refused("write_cog", reason))?;
+    let stage = Stage::new(Operation::WriteCog { resampling }, Vec::new(), output)?;
+    Ok(stage.with_connect(connect))
+}
+
 /// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]
 /// (ST-14). With `check`, lasR's default, it may only turn and move points.
 ///

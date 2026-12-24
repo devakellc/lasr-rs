@@ -519,7 +519,7 @@ mod tests {
     #[test]
     fn a_sine_is_the_same_everywhere() {
         assert_eq!(sine(0.5), 0.479_425_538_604_203);
-        assert_eq!(sine(3.0), 0.141_120_008_059_867_22);
+        assert_eq!(sine(3.0), 0.141_120_008_059_867_2);
         assert_eq!(sine(PI), 1.224_646_799_147_353_2e-16);
         assert_eq!(sine(-3.0 * PI), -3.673_940_397_442_059_4e-16);
         let mut same = 0;

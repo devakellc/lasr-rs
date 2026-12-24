@@ -71,7 +71,7 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix` or the raster of a `load_raster`.
+  the matrix of a `load_matrix` or the raster of a `rasterize`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -568,8 +568,7 @@ It is in the result as four rows, without the name of the stage:
 ### `load_raster`
 
 Gives one band of a raster file, such as a terrain model, to a later stage that
-names it in `connect`. No stage that takes a raster runs yet: until one does,
-this one only checks the file.
+names it in `connect`, such as [`write_cog`](#write_cog).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -986,6 +985,54 @@ Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
 points makes no file, and points of the buffer are written only with
 `keep_buffer`. COPC files (`.copc.laz`) are not written yet.
 
+### `write_cog`
+
+Writes the raster of an earlier stage as one Cloud Optimized GeoTIFF, a file with
+smaller copies of the raster, its overviews, of which a viewer or a web map
+fetches only the parts that it shows.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that has the raster, a `rasterize` or a `load_raster` |
+| `output` | required | The file, `.tif` or `.tiff`, one for the run: no `*` and no tag |
+| `resampling` | `bilinear` | How the overviews are made: `nearest`, `bilinear`, `cubic`, `cubicspline`, `lanczos`, `average` or `mode` |
+
+It needs that stage before it, and neither points nor a buffer. The other stage
+need not write a file: one without `output` is enough. Where it writes one for
+each chunk, the COG shows the whole raster all the same. Of a `load_raster` it
+writes what lies in the area of the run, and the cells of the file must lie on
+multiples of their size, as those of `rasterize` do.
+
+Each overview has half the columns and rows of the one before it, until neither
+side is over 512 cells; a raster that small has none. `average` suits heights and
+densities, and `mode` or `nearest` suit classes, which must not be mixed.
+
+The file gets its name when the run ends. A chunk that failed in a run with
+`--keep-going` leaves cells without data.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "top", "res": 0.1, "method": "max"},
+    {"algoname": "write_cog", "connect": "top", "output": "top_cog.tif",
+     "resampling": "average"}
+  ]
+}
+```
+
+gives the name of the file:
+
+```json
+[{"write_cog": ["top_cog.tif"]}]
+```
+
+Unlike lasR: the other stage may be without a file; the tiles are compressed with
+Deflate, not with Zstandard; each band has tiles of its own; a cell that holds
+NaN does not spread through the overviews; and an old `.ovr` beside the file is
+removed.
+
 ## Running a pipeline
 
 ```text
@@ -1025,8 +1072,8 @@ limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: `load_matrix`, `rasterize`,
-`summarise` and `write_las`. A pipeline without such a stage gives `[]`.
-Progress, warnings, errors and the text of `info` go to standard error.
+`summarise`, `write_cog` and `write_las`. A pipeline without such a stage gives
+`[]`. Progress, warnings, errors and the text of `info` go to standard error.
 
 **The report** says how the run went:
 
@@ -1064,7 +1111,7 @@ that names the stage.
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
 | `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
-| `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
+| `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |
 

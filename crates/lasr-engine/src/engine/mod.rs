@@ -152,7 +152,7 @@ impl<'p, 'c> Engine<'p, 'c> {
     ) -> Result<Self, Refused> {
         let mut making = stages::Making::default();
         let of = |index| {
-            let setup = Setup::new(plan, index);
+            let setup = Setup::of(plan, index);
             match own(&setup) {
                 Some(own) => Ok(own.into_slot()),
                 None => stages::made(&setup, &mut making),

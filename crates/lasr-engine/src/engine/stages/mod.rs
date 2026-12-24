@@ -8,8 +8,10 @@ mod info;
 mod load_raster;
 mod matrix;
 mod noise;
+mod raster_files;
 mod rasterize;
 mod summarise;
+mod write_cog;
 mod write_las;
 
 use std::fmt;
@@ -121,6 +123,13 @@ pub(super) fn made<'p, 'c: 'p>(
                 files, warnings, ..
             } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
+        }
+        Operation::WriteCog { .. } => {
+            let stage = write_cog::WriteCog::new(setup, &mut making.warnings);
+            some(stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?)
         }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))

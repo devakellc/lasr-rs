@@ -31,6 +31,9 @@ use lasr_algo::csf;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
+use lasr_io::geotiff::Resampling;
+
+use crate::output::has_tag;
 
 pub use catalogue::Unsupported;
 pub use connect::{Links, ProductKind};
@@ -154,7 +157,8 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), or one that lasr-rs does not support.
+    /// (D204), a `write_cog` whose output is not one `.tif` for the run, or one that
+    /// lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -192,6 +196,18 @@ impl Stage {
             }
             if !ends_with(output, ".las") && !ends_with(output, ".laz") {
                 return Err(refused("`output` must end with `.las` or `.laz`".into()));
+            }
+        }
+        if matches!(operation, Operation::WriteCog { .. }) {
+            if output.is_empty() {
+                return Err(refused("`output`, the file to write, is missing".into()));
+            }
+            if has_tag(output) {
+                let reason = "`output` can hold no * and no tag: a run writes one file";
+                return Err(refused(reason.into()));
+            }
+            if !ends_with(output, ".tif") && !ends_with(output, ".tiff") {
+                return Err(refused("`output` must end with `.tif` or `.tiff`".into()));
             }
         }
         Ok(Self {
@@ -244,6 +260,19 @@ impl Stage {
     pub fn operation(&self) -> &Operation {
         &self.operation
     }
+}
+
+/// The resampling method of this name.
+fn resampling(name: &str) -> Result<Resampling, String> {
+    Resampling::from_name(name).ok_or_else(|| {
+        let all = Resampling::ALL.map(|method| format!("`{}`", method.name()));
+        let (last, others) = all.split_last().unwrap_or((&all[0], &[]));
+        format!(
+            "`resampling` must be {} or {last}, and is '{}'",
+            others.join(", "),
+            lasr_algo::quote(name)
+        )
+    })
 }
 
 /// Whether an output is a COPC file: its name ends with `.copc.laz`, in any
@@ -364,6 +393,11 @@ pub enum Operation {
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
     },
+    /// `write_cog` (IO-60): a Cloud Optimized GeoTIFF of the raster of an earlier stage.
+    WriteCog {
+        /// How its overviews are made.
+        resampling: Resampling,
+    },
     /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
     /// simulation finds.
     ClassifyWithCsf {
@@ -451,6 +485,7 @@ impl Operation {
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::WriteCog { .. } => "write_cog",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
@@ -472,6 +507,7 @@ impl Operation {
             | Self::SetCrs { .. }
             | Self::StopIf(_)
             | Self::LoadRaster { .. }
+            | Self::WriteCog { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -500,7 +536,10 @@ impl Operation {
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+        matches!(
+            self,
+            Self::Rasterize { .. } | Self::WriteLas { .. } | Self::WriteCog { .. }
+        )
     }
 
     /// Checks the parameters alone.
@@ -787,9 +826,25 @@ impl Pipeline {
         }
     }
 
-    /// Whether a later stage takes the product of the stage at a place.
+    /// The places of the later stages that take the product of the stage at a place.
+    pub fn takers(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
+        let all = self.connections.iter().enumerate();
+        all.filter(move |(_, from)| **from == Some(index))
+            .map(|(taker, _)| taker)
+    }
+
+    /// Whether a later stage takes the product of the stage at a place, in each chunk or
+    /// where it is one for the run.
     pub fn is_taken(&self, index: usize) -> bool {
-        self.connections.contains(&Some(index))
+        let mut takers = self.takers(index);
+        takers.any(|taker| !self.stages[taker].operation().links().at_end)
+    }
+
+    /// The first later stage that takes the raster of the stage at a place once every
+    /// chunk has ended ([`Links::at_end`]).
+    pub fn taken_at_end(&self, index: usize) -> Option<usize> {
+        let mut takers = self.takers(index);
+        takers.find(|&taker| self.stages[taker].operation().links().at_end)
     }
 
     /// The files and how they are cut into chunks.

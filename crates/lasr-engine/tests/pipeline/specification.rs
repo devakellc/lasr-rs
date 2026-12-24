@@ -41,6 +41,9 @@ const OF_PHASE_3: [&str; 6] = [
     "classify_with_ipf",
 ];
 
+/// The stages of phase 5 that are read.
+const OF_PHASE_5: [&str; 1] = ["write_cog"];
+
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
@@ -59,6 +62,7 @@ pub(super) fn least(algoname: &str) -> Value {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
         "transform_with" => json!({"connect": "m"}),
+        "write_cog" => json!({"connect": "m", "output": "a.tif"}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -70,10 +74,14 @@ pub(super) fn with(stage: Value) -> Value {
     match stage["algoname"].as_str().unwrap() {
         "build_catalog" => json!({"pipeline": [stage, {"algoname": "reader"}]}),
         "reader" | "reader_las" => document(json!([stage])),
-        "transform_with" => {
-            let mut matrix = least("load_matrix");
-            matrix["uid"] = "m".into();
-            document(json!([{"algoname": "reader"}, matrix, stage]))
+        name @ ("transform_with" | "write_cog") => {
+            let maker = match name {
+                "write_cog" => "rasterize",
+                _ => "load_matrix",
+            };
+            let mut maker = least(maker);
+            maker["uid"] = "m".into();
+            document(json!([{"algoname": "reader"}, maker, stage]))
         }
         _ => document(json!([{"algoname": "reader"}, stage])),
     }
@@ -103,7 +111,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" || OF_PHASE_3.contains(&name) {
+            if phase == "2" || OF_PHASE_3.contains(&name) || OF_PHASE_5.contains(&name) {
                 if name != "build_catalog" {
                     read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
                 }
@@ -134,8 +142,11 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 24, "the stages of phase 2 and six of phase 3");
-    assert_eq!(refused.len(), 25, "{refused:?}");
+    assert_eq!(
+        supported, 25,
+        "of phase 2, six of phase 3 and one of phase 5"
+    );
+    assert_eq!(refused.len(), 24, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -155,7 +166,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "sort",
         "svd",
         "triangulate",
-        "write_cog",
         "write_vpc",
         "write_pcd",
         "write_lax",
@@ -254,7 +264,8 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !phase2.contains(&stage) && !OF_PHASE_3.contains(&stage) {
+            let of_later = [&OF_PHASE_3[..], &OF_PHASE_5].concat();
+            if !phase2.contains(&stage) && !of_later.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();
@@ -264,7 +275,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
-            keys.extend((stage == "transform_with").then_some("connect"));
+            keys.extend(matches!(stage, "transform_with" | "write_cog").then_some("connect"));
             for key in keys {
                 let mut one = least(stage);
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
@@ -289,6 +300,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
                 let expected = expected.replace("2, 'transform", "3, 'transform");
+                let expected = expected.replace("2, 'write_cog", "3, 'write_cog");
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }

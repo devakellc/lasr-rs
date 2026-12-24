@@ -79,7 +79,8 @@ fn near_no_data() -> Raster {
         if *v != NODATA {
             i += 1;
             *v = NODATA
-                + [1024, -1024, 512, -512, 4, -4, 5, -5][*v as usize % 8 ^ i % 2] as f32 / 1024.0;
+                + [1024, -1024, 512, -512, 4, -4, 5, -5][(*v as usize % 8) ^ (i % 2)] as f32
+                    / 1024.0;
         }
     }
     raster

@@ -337,10 +337,14 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
             | Operation::LoadRaster { .. }
+            | Operation::WriteCog { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
     );
-    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+    if matches!(
+        stage.operation(),
+        Operation::TransformWith { .. } | Operation::WriteCog { .. }
+    ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else {
         assert_eq!(stage.connect(), None);
@@ -485,6 +489,10 @@ fn check(stage: &Stage, element: &Value) {
         Operation::LoadRaster { file, band } => {
             assert_eq!(*file, Location::parse(text("file")).expect("a location"));
             assert_eq!(f64::from(*band), number("band", 1.0));
+        }
+        Operation::WriteCog { resampling } => {
+            let expected = element["resampling"].as_str().unwrap_or("bilinear");
+            assert!(resampling.name().eq_ignore_ascii_case(expected));
         }
         Operation::ClassifyWithCsf { parameters, class } => {
             let expected = [

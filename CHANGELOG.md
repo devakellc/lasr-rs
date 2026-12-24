@@ -28,6 +28,7 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
   `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
   and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
+  `write_cog`, which writes a raster as a Cloud Optimized GeoTIFF;
   `classify_with_csf` for the ground; `classify_with_ipf` and `classify_with_sor`
   for noise; `load_matrix` with `transform_with`, which moves points by a
   matrix; and `load_raster`, which reads GeoTIFF files. The

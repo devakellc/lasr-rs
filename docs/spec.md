@@ -3733,10 +3733,13 @@ decoded once per run even with buffers, saves little (OQ-9).
     writes a file or not (D377, V415). The file covers the grid of the run, and
     a cell has the value of the chunk whose core it lies in, whatever files the
     other stage writes (D382, V419). Several stages may take the same raster.
+    Of a `load_raster` each chunk reads its window; what lies beyond the grid of
+    the run is left out, and cells that are not on the lines of that grid are an
+    error at plan time, as in D258.
   - `output` is required and ends in `.tif` or `.tiff`. It takes no `*` and no
-    tag, is not the file of another stage, and its directory must be there.
-    These, a `connect` to a stage without a raster and an unknown method are
-    errors at plan time (V420).
+    tag, and is not the file of another stage. These, a `connect` to a stage
+    without a raster and an unknown method are errors at plan time; a directory
+    that is missing is made, as for every output (EN-36, V420).
   - `resampling` is `nearest`, `bilinear` (the default), `cubic`, `cubicspline`,
     `lanczos`, `average` or `mode`, in capitals or not.
   - The run ends as with a merged raster: a file under a temporary name, which
@@ -3980,7 +3983,7 @@ and optional connections to earlier stages by identifier.
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
-  Shapes for the stages of phases 2 and 3:
+  Shapes for the stages of phases 2 and 3, and those of phase 5 that are built:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -3991,6 +3994,7 @@ and optional connections to earlier stages by identifier.
 | `focal`, `pit_fill`, `spikefree` | `focal`, `pit_fill`, `spikefree` | As of `rasterize` |
 | `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (D303) |
 | others of phase 3 | none | Nothing is returned |
+| `write_cog` | `write_cog` | Array of the one file |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
   lasR's (`csf`, `edit`, `voxel_sampling`, `load_matrix`, and so on).
@@ -4424,7 +4428,12 @@ pub trait Execute: Sync {
   counts in its memory, beyond its estimate too (EN-24). A product of the run (a
   matrix) is there before the first chunk, and counts in the
   reservations (EN-23). A stage that "modifies" a connected raster (`pit_fill`,
-  `focal`) makes a new product.
+  `focal`) makes a new product. The raster of the run is there when the last
+  chunk has ended, for the stages that take it at the end (`write_cog`): the
+  chunks merge into its store (IO-57) whether its maker writes that raster, files
+  for the chunks or nothing, and each store counts once in the reservations. It
+  asks for no buffer beyond that of a raster of one file, and for no chunk to be
+  loaded, and it lies where the points were at its maker.
 - **EN-33.** A raster loaded from a file is read by window: each chunk reads
   the part it needs (IO-59). It is never held whole for the run. The plan opens
   the file, so that the size of its cells counts in the needs of EN-15, and the
@@ -5124,7 +5133,7 @@ this document says otherwise.
 | `svd` | `geometry_features` | 4 | |
 | `neighborhood_metrics` | internal | 4 | |
 | `write_las` with `.copc.laz` | `write_copc` | 5 | |
-| `write_cog` | `write_cog` | 5 | |
+| `write_cog` | `write_cog` | 5 | Built |
 | `write_lax` | `write_lax` | 5 | Optional |
 | `write_vpc` | `write_vpc` | Deferred | Needs footprints in WGS 84 (OQ-12) |
 | `write_pcd`, PCD reader | `write_pcd` | Deferred | |
@@ -5337,10 +5346,11 @@ section says what the stages around them read, wait for and refuse. None of
 them can stream but `load_matrix` and `transform_with` a matrix, a product of
 the run that is there for every batch, and a `load_raster` that nothing takes. A
 stage that makes a product of a chunk for another, or takes one, needs the chunk
-loaded, also a `rasterize` that would stream alone. All read points but
-`load_raster`, `load_matrix`, `focal` and `pit_fill`. Their buffer needs are
-lasR's (`need_buffer`), but for
-the filters of cells, whose needs are in their own requirements.
+loaded, also a `rasterize` that would stream alone; `write_cog`, which takes the
+raster of the run at its end (EN-32), needs no chunk loaded. All read points but
+`load_raster`, `load_matrix`, `focal`, `pit_fill` and `write_cog`. Their buffer
+needs are lasR's (`need_buffer`), but for the filters of cells, whose
+needs are in their own requirements.
 
 | Stage | Buffer need | `connect` names | Product |
 |---|---|---|---|
@@ -5359,6 +5369,7 @@ the filters of cells, whose needs are in their own requirements.
 | `classify_with_ivf` | the larger of `res_x` and `res_y` | | none |
 | `classify_with_csf` | 5 × `cloth_resolution` | | none |
 | `classify_with_ptd` | 30 m | | none |
+| `write_cog` (phase 5) | 0 | a raster | none |
 
 - **ST-10.** Connections. `connect` holds the `uid` of an earlier stage whose
   product has the kind of the table above; any other is an error at plan time
@@ -6486,7 +6497,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V417 | A NaN in the raster spreads to the cells of the overviews that it has a part in (GDAL 3.8.4, `overview.cpp`; read) | NaN counts as no data (D380) | One cell does not blank its neighbours at each level |
 | V418 | `write_cog` compresses with ZSTD at level 9 | Deflate with the same predictor (IO-55) | As V5 |
 | V419 | With a source of one file per chunk, `write_cog` makes a mosaic of the files, in which the last file wins where two overlap (`writecog.cpp`; read) | The value of the chunk whose core holds the cell (IO-60, D382) | One rule for merged rasters and COGs |
-| V420 | A missing directory for the output of `write_cog` is an error after all chunks are done ("while finalizing"), and so is a missing `connect`, "Unitialized pointer to Stage" (run in the reference image) | Errors at plan time (IO-60) | The work of a run is not lost |
+| V420 | A missing directory for the output of `write_cog` is an error after all chunks are done ("while finalizing"), and so is a missing `connect`, "Unitialized pointer to Stage" (run in the reference image) | The directory is made (EN-36), and a missing `connect` is an error at plan time (IO-60) | The work of a run is not lost |
 | V421 | A `.tif.ovr` beside a COG that is replaced stays (run in the reference image), and GDAL then shows the overviews of the older raster | Removed with the other files that IO-56 names | Defect |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -6885,7 +6896,7 @@ its stage's parameter needs (phase 3 onwards).
 | `epsg`, `index`, `version`, `pdrf` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
-| `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
+| `connect`, `operator`, `fun`, `file`, `resampling`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
@@ -9033,3 +9044,12 @@ P3a-5, a raster as a product of its chunk (2026-12-24):
 
 - DM-30 says what the window of a chunk holds for later stages, and which of its
   cells are complete; ST-14 where a raster lies behind a matrix. New: OQ-342.
+
+P5a-2, Cloud Optimized GeoTIFF files (2026-12-24), `lasr_io::geotiff::CogPlan`
+and the stage `write_cog`:
+
+- IO-60 says what the file holds, in which order, and how the overviews are made:
+  bit for bit as GDAL 3.8.4 makes them, also next to no data, but for NaN.
+- EN-32: the raster of the run can be taken when the last chunk has ended. 8.3 has
+  the row of `write_cog`, EN-9 its result.
+- New: V415 to V421, and OQ-390 to OQ-395, answered by D377 to D382.

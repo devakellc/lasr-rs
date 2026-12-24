@@ -144,6 +144,26 @@ fn what_a_connection_asks_of_the_plan() {
     assert_eq!(of_matrix[2].attributes.writes.len(), 3);
 }
 
+/// IO-60: `write_cog` takes a raster of the run, for which no chunk has to be loaded and
+/// which may have been made before a matrix moved the points.
+#[test]
+fn a_raster_that_is_taken_at_the_end_asks_for_nothing() {
+    let cog = |from: &str| json!({"algoname": "write_cog", "connect": from, "output": "c.tif"});
+    let piped = piped(&[raster("a"), matrix("m"), transform("m"), cog("a")]);
+    assert_eq!(
+        (piped.connection(4), piped.taken_at_end(1)),
+        (Some(1), Some(4))
+    );
+    assert!(!piped.is_taken(1) && piped.is_taken(2) && piped.taken_at_end(2).is_none());
+    let described = describe(&piped);
+    assert!(described.iter().all(|d| d.streams() && d.buffer.is_none()));
+    let refused = refusal(&after_reader(&[matrix("m"), cog("m")]));
+    assert!(
+        refused.contains("which makes a matrix, and it takes a raster"),
+        "{refused}"
+    );
+}
+
 /// ST-14: what `check` says of a matrix, and the numbers of one.
 #[test]
 fn a_matrix_that_cannot_be_is_refused() {

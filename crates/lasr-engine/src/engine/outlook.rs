@@ -32,7 +32,7 @@ impl Outlook {
         let mut making = Making::to_look();
         let mut needs = Needs::default();
         for index in 0..plan.pipeline().stages().len() {
-            if let Some(stage) = made(&Setup::new(plan, index), &mut making)? {
+            if let Some(stage) = made(&Setup::of(plan, index), &mut making)? {
                 needs = needs.and(stage.needs(threads));
             }
         }
