@@ -3745,6 +3745,34 @@
       "deviations": []
     },
     {
+      "id": "rasterize_circle_rim",
+      "file": "tests/corpus/rasterize_circle_rim.json",
+      "handwritten": false,
+      "description": "max, min, count and z_mean at 1 m on a circle of Megaplot.las with a buffer of 10 m, in two rasters.",
+      "covers": "metrics that stream take the points of the buffer in a query (DM-30 to DM-32, D394), beside one that does not",
+      "shows": "the cells with a value are the same in both rasters. With the points of the disc alone the first would miss some at the rim, and others would have another value",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "rasterize_circle_rim_streaming",
+      "file": "tests/corpus/rasterize_circle_rim_streaming.json",
+      "handwritten": false,
+      "description": "max, min and count at 1 m on a circle of Megaplot.las with a buffer of 10 m, with nothing that needs the points loaded.",
+      "covers": "streaming mode (EN-27, FX-13) with a query and a buffer (DM-32, D394)",
+      "shows": "the cells of rasterize_circle_rim",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "rasterize_circles_buffer",
       "file": "tests/corpus/rasterize_circles_buffer.json",
       "handwritten": false,
@@ -4151,6 +4179,34 @@
           ]
         }
       ]
+    },
+    {
+      "id": "rasterize_rectangles_rim",
+      "file": "tests/corpus/rasterize_rectangles_rim.json",
+      "handwritten": false,
+      "description": "max, min, count and z_mean at 1 m on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m, in two rasters.",
+      "covers": "metrics that stream take the points of the buffer in a query (DM-30 to DM-32, D394), beside one that does not; cells that two queries write",
+      "shows": "a cell on the common edge counts each of its points once, although both queries read them all",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "rasterize_rectangles_rim_streaming",
+      "file": "tests/corpus/rasterize_rectangles_rim_streaming.json",
+      "handwritten": false,
+      "description": "max, min and count at 1 m, of first returns alone, on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m.",
+      "covers": "streaming mode (EN-27, FX-13) with queries, a buffer and the filter of the stage (DM-32, D394); cells that two queries write",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "rasterize_scales_chunks",

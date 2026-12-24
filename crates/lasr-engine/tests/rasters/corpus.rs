@@ -296,6 +296,11 @@ pub const CASES: &[Known] = &[
 pub const LARGE_CASES: &[Known] = &[
     ("rasterize_circles_buffer", "megaplot_circles.tif", &[0]),
     ("rasterize_circles_buffer0", "megaplot_circles_b0.tif", &[0]),
+    (
+        "rasterize_circle_rim_streaming",
+        "circle_rim.tif",
+        &[0, 0, 0],
+    ),
     ("rasterize_circle_edge", "megaplot_circle_edge.tif", &[0]),
     (
         "rasterize_circle_covering",

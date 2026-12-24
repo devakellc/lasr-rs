@@ -399,10 +399,13 @@ with evidence; the step is named.
 | D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D376 | Which stages of a loaded run lead (EN-26) | Those up to the last one that can delete points, counted before the first that adds an attribute. Where nothing can be deleted nothing leads, and a run is as it was before there were such stages. Only what is deleted makes a chunk smaller; what is added to the batches makes them larger, and the memory that they took stays with the allocator beside the chunk: `add_rgb` on one tile took 2.7 GiB instead of 2.2 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D383 | A `noprocess` source beside files that `focal` and `pit_fill` filter | Its region counts as one where the cells that lie between files are sought (D356): the filters write nothing in it, and read no wider for it. A `rasterize` with a window keeps to D142 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D394 | The points of `max`, `min` and `count` in a query with a buffer | All that the chunk read, core and buffer, in the cells that the other metrics write there: the aligned region, masked for a circle. In a cell that several queries write, one query gives the value, the earlier one that has a value, as for the other metrics (DM-32). Before, they took the core points alone, so that `max` and `z_mean` of one run were not of the same points: on `Megaplot.las` at 1 m, with a buffer of 10 m, a circle of 10 m had 281 cells of `max` and 295 of `z_mean`, and 17 counts differed from lasR's. lasR takes all points it read. It was run with overlapping circles, rectangles with a common edge and one query inside another, in both orders: a cell is always that of one query, the last, and never a sum. Chunks by file and by square keep to their core points: a neighbour completes their cells. In line with D143 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D403 | A point that several queries own, in a merged raster of metrics that stream, without a buffer | It counts once, for the first of them in the order of the queries, and the cells add up: a point that only a later query owns is not lost. With a buffer it is the cell and not the point that goes to one query, the first with a value (D394). A cell on the common edge of two rectangles thus stays complete, and `count` where queries overlap is the number of the points there. Before, it counted once for each query. The other option was the value of one query, as with a buffer (D394), which would lose a part of the cells on a common edge; lasR gives the part of the last query. `max` and `min` do not change but for failed queries. The pieces of a query that was split are one query, and a file for each query keeps all points of its own. In line with D73, by which a file reached twice is refused rather than counted twice | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D422 | The values of a triangulation when a stage between `triangulate` and the stage that takes it has changed them | A triangulation keeps the values that its points had where `triangulate` stands, so that a terrain model asked for after the normalisation is the terrain and not 0 everywhere, as in lasR (V403). Answers OQ-412 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D424 | A query that is stopped before it reads (D403) | It owns no points: those that it shares go to the first query that is not stopped, wherever that is known before the chunk reads, as for `stop_if` (EN-47). It is asked for each raster, so that a query that is stopped after one still counts there. In a raster of a triangulation, or of a filter of cells over one, a stopped chunk leaves its cells to the others in the same way. A query that fails under `--keep-going`, or whose points a `head n` cuts off, keeps what it owns: that is known only while the run goes, the run says which chunk failed, and nothing may depend on the order of execution | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D427 | A cell of the merged raster of a triangulation where queries overlap, and the chunk that writes it has no value | It takes the value of another chunk only if that chunk is sure of it; otherwise it is no data, and is counted in the warning if the chunk that writes it is not sure either. The count is that of the chunk that writes the cell, which does not know what the others gave: it may count a cell that another filled with a sure value, so too many, never too few. A value that is not sure could be wrong without a word, since the first can be sure that there is none (ST-12). Answers OQ-340 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -934,7 +937,9 @@ ymax' = round((ymax − r/2) / r) × r + r
   are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
-    (DM-31);
+    (DM-31). With queries and a buffer they are written in the cells of the
+    others instead (D394), but behind a matrix (ST-14), where only cells with a
+    point of the core are written (D251) and a batch cannot know them;
   - for the others, the cells of the aligned core region and those that DM-29
     gives to the points of the closed box of the core region. The second adds
     cells where an edge lies on a cell line: at positive coordinates the row
@@ -991,13 +996,32 @@ ymax' = round((ymax − r/2) / r) × r + r
   where the mask of the whole circle would blank one corner cell; D23).
   With a buffer of 0 nothing is masked. The mask holds for every metric, also
   one that streams, as in lasR: a circle of 15 m on `Megaplot.las` with a
-  buffer of 10 m gives 657 cells for `count` and for `z_mean`.
+  buffer of 10 m gives 657 cells for `count` and for `z_mean`, and one of 10 m
+  gives 297 for every metric (`rasterize_circle_rim`).
 - **DM-32.** Cells of a merged raster that several chunks write (DM-30):
-  - for the metrics that stream (FX-13), each chunk contributes its core
-    points only and the cell takes the maximum of the maxima, the minimum of
-    the minima, or the sum of the counts. No buffer is needed. Counts are
-    summed as whole numbers, up to 4,294,967,295, and rounded to `f32` when the
-    raster is written;
+  - for the metrics that stream (FX-13), but for queries with a buffer, each
+    chunk contributes its core points only and the cell takes the maximum of the
+    maxima, the minimum of the minima, or the sum of the counts. No buffer is
+    needed. A point that several queries own counts once, for the first of them
+    in the order of the queries (D403), so that a cell on the common edge of two
+    is complete and the `count` where queries overlap is the number of the points
+    there. Counts are summed as whole numbers, up to 4,294,967,295, and rounded
+    to `f32` when the raster is written;
+  - the same metrics of queries with a buffer, which no neighbour completes, take
+    all points that the chunk read, core and buffer, and only one query gives a
+    cell its value, as for the other metrics (D394): a value wins over no-data,
+    and the earlier query wins. So all metrics of a run are of the same points,
+    and a point that two queries read counts once. lasR takes the points so too,
+    and gives the cell of the last query (V8). The pieces of a query that was
+    split (EN-12) are put together as above, each point in one piece: one of the
+    buffer that lies beyond the query counts in the piece that holds the place of
+    the query nearest to it.
+
+    So a `count` at the rim of a query goes by the buffer of the run, and can
+    differ when a metric that loads, such as `z_mean`, stands beside it, whose
+    cells bring a buffer (FX-15): in 32 cells of one circle that asks for none.
+    Behind a matrix (ST-14) the metrics that stream take the points of the core
+    alone, those that load all, and the two can differ in one run;
   - for the other metrics each chunk computes the cell from all the points it
     read, core and buffer, with the buffer of FX-15, which reaches every point
     of every cell a chunk writes. The chunks then agree on the points of a cell
@@ -1025,10 +1049,14 @@ ymax' = round((ymax − r/2) / r) × r + r
     neighbour (EN-15), and the cells of D142 stay empty.
 
   Points outside the declared box are the matter of DM-24. Chunks of queries
-  are not parts of one: where rectangles touch or overlap, a point that two of
-  them own counts twice in a `count` that streams, and once in the value of a
-  metric that does not, which is one chunk's; circles that overlap can disagree
-  at their rims (D143).
+  are not parts of one: with a buffer the value of a cell is one chunk's, and
+  circles that overlap can disagree at their rims (D143). Without one a point
+  counts for the first query that owns it by its place, whatever became of it
+  there: one that `head n` left out of the first query, or whose chunk failed,
+  is not counted for the second. A query that `stop_if` stops before the raster
+  owns nothing in it (D424), neither points nor the cells of a triangulation
+  (ST-12) or of a filter of cells, so that all go to the first that is not
+  stopped.
 - **DM-33.** A raster written as one file per chunk is the window of DM-30,
   computed from all the points the chunk read, core and buffer (DM-23), with
   the cells of DM-29 on that window. With a buffer of 0, a by-grid chunk
@@ -4297,7 +4325,7 @@ Before reading any point the planner decides what to read and how.
   proportional to the batch size and the thread count, not to the chunk: a
   streaming `rasterize` adds the cells a batch touches to the raster store
   and holds no window of the whole chunk. With `--keep-going` it gathers the
-  cells that the core points of the chunk fall in and adds them at its end, so
+  cells that the points it counts (DM-32) fall in and adds them at its end, so
   that a chunk that fails leaves nothing; the estimate of the chunk counts them
   (D269). A LAZ file without a usable chunk
   table is read through a sequential cursor to be so (D44, IO-29).
@@ -4924,7 +4952,8 @@ added (FX-16).
   of one point, and `null` to a chunk without points.
 - **FX-13.** A `rasterize` streams when all its metrics are among `max`,
   `min`, `count`, `z_max`, `z_min` and its `window` is not larger than `res`.
-  These metrics skip the points the stage filter rejects.
+  These metrics skip the points the stage filter rejects. In a query with a
+  buffer they take the points of the buffer as well (DM-32, D394).
 - **FX-14.** `default_value` applies to the other metrics only, as in lasR: it
   is written in a cell that contains points of which none passes the stage
   filter. A cell without any point holds no-data.
@@ -6515,7 +6544,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V5 | GeoTIFF with ZSTD level 9 | Deflate (IO-55); ZSTD is read | No native code |
 | V6 | Four parallel strategies | One thread count (EN-6) | One scheduler |
 | V7 | A missing attribute reads as 0 silently | Same value, with a warning (DM-6) | Typos become visible |
-| V8 | A chunk overwrites the cells it shares with its neighbours, no-data included; with buffer 0 those cells miss points and depend on the order of writing | Shared cells are reduced or agree (DM-32) | A chunked run equals an unchunked one, but for what DM-32 names |
+| V8 | A chunk overwrites the cells it shares with its neighbours, no-data included; with buffer 0 those cells miss points and depend on the order of writing | Shared cells are reduced or agree (DM-32) | A chunked run equals an unchunked one, but for what DM-32 names. A cell of several queries is lasR's last, here that of the earliest with a value, and without a buffer `max`, `min` and `count` take the points of all of them (D394, D403) |
 | V9 | The LAS reader accepts every LAStools flag; the EPT reader ignores all but `-depth`; other stages ignore flags | A documented subset, for every source; other uses are errors (7.2) | LASlib is not used |
 | V10 | The raster and vector formats of a fixed list of GDAL drivers | GeoTIFF, VRT, GeoJSON, FlatGeobuf | GDAL is not used |
 | V11 | CRS handled by GDAL and PROJ | Metadata only (4.7); no `write_vpc` | Decision D4 |

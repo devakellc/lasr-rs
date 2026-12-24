@@ -1420,3 +1420,53 @@ fn a_query_without_a_value_leaves_the_cell_to_a_sure_one() {
         assert_eq!(found, [0, 0, full, full]);
     }
 }
+
+/// Of three queries the first is stopped, the second has no value and the third is sure of
+/// one: the first writes and counts nothing (D424), so that the raster has the values of the
+/// third, and the warning the cells of the second (D427), as without the first. The filter
+/// over it does the same.
+#[test]
+fn a_stopped_query_leaves_its_cells_to_a_sure_one() {
+    let from = Dir::new();
+    let sides = [0, 200, 400, 600, 800, 6200, 6400, 6600, 6800, 7000];
+    let points = sides.map(|x| (0..=35).map(move |y| [x, 200 * y, x]));
+    let points: Vec<_> = points.into_iter().flatten().collect();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let files = [from.text("a.las")];
+    let (large, empty) = ([2.2, 2.2, 67.8, 67.8], [30.2, 30.2, 39.8, 39.8]);
+    let of = |queries: &[[f64; 4]], stops: bool| {
+        let side = |at: usize| json!(queries.iter().map(|query| query[at]).collect::<Vec<_>>());
+        let reader = json!({"xmin": side(0), "ymin": side(1), "xmax": side(2), "ymax": side(3)});
+        in_ways(&FAR, &|dir| {
+            let mut stages = vec![
+                json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+                    "uid": "t"}),
+                json!({"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                    "output": dir.text("r.tif")}),
+                json!({"algoname": "focal", "connect": "r", "size": 1, "fun": "max",
+                    "output": dir.text("f.tif")}),
+            ];
+            if stops {
+                let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below",
+                    "index": 2});
+                stages.insert(0, stop);
+            }
+            let text = text_of(&files, &json!({"reader": reader}), &json!(stages));
+            String::from_utf8(text).unwrap()
+        })
+    };
+    let without = of(&[empty, large], false);
+    // The first alone would have written every cell; or none, where it has no points.
+    for first in [large, empty] {
+        let made = of(&[first, empty, large], true);
+        for file in ["r.tif", "f.tif"] {
+            assert!(made.image(file) == without.image(file), "{file}");
+            assert!(first_of([&made.image(file)]).len() > 4000);
+        }
+        assert_eq!(counted(&made), counted(&without));
+        assert!(counted(&made) >= 100);
+    }
+    // Stopped too, the only one with values leaves none.
+    let made = of(&[large, empty], true);
+    assert!(first_of([&made.image("r.tif")]).is_empty());
+}

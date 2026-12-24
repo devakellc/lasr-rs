@@ -20418,6 +20418,32 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "rasterize_circle_rim": {
+      "description": "max, min, count and z_mean at 1 m on a circle of Megaplot.las with a buffer of 10 m, in two rasters.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "circle_rim.tif.json",
+        "circle_rim.tif.f32",
+        "circle_rim_mean.tif.json",
+        "circle_rim_mean.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_circle_rim_streaming": {
+      "description": "max, min and count at 1 m on a circle of Megaplot.las with a buffer of 10 m, with nothing that needs the points loaded.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "circle_rim.tif.json",
+        "circle_rim.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "rasterize_circles_buffer": {
       "description": "rasterize z_mean at 1 m on two circles of Megaplot.las with a buffer of 10 m, merged.",
       "handwritten": false,
@@ -24831,6 +24857,32 @@
         "bcts_3_high.tif.f32",
         "bcts_4_high.tif.json",
         "bcts_4_high.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_rectangles_rim": {
+      "description": "max, min, count and z_mean at 1 m on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m, in two rasters.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "rectangles_rim.tif.json",
+        "rectangles_rim.tif.f32",
+        "rectangles_rim_mean.tif.json",
+        "rectangles_rim_mean.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "rasterize_rectangles_rim_streaming": {
+      "description": "max, min and count at 1 m, of first returns alone, on two rectangles of Megaplot.las with a common edge within a column of cells, and a buffer of 10 m.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "rectangles_rim.tif.json",
+        "rectangles_rim.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []

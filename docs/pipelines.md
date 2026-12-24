@@ -945,6 +945,16 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
 
+Where queries meet, a point counts once, for the first query that has it. When the
+chunk of that one fails under `--keep-going`, or its reader leaves the point out
+with `head`, no other query counts it. Without a buffer `max`, `min` and `count`
+are put together over the queries, and the counts add up. With a buffer the cells
+at the rim of a query take the points of the buffer too, for every metric, and a
+cell that several queries reach has the value of the earliest that has one. A
+metric such as `z_mean`, or a larger `window`, brings a buffer of its own: the
+`count` of the cells at a rim can be higher with one beside it than alone. Behind
+a `transform_with` a matrix, `max`, `min` and `count` leave the buffer out.
+
 With `connect` the value of a cell is that of the triangle at its centre, in one
 band, and a cell whose centre is in no triangle is no-data. The points are those
 of the triangulation: `method`, `window`, `default_value` and `filter` are
@@ -1264,7 +1274,9 @@ file, so that a few cells differ from lasR's, and the buffer is not 2 m.
 ### `stop_if`
 
 Skips the stages after it for some chunks. A chunk that no stage before it needs
-is not even read when it stands before the reader.
+is not even read when it stands before the reader. Where queries overlap, a
+raster after it takes the points that a stopped query shares with others from the
+first of these that is not stopped.
 
 | Key | Default | Meaning |
 |---|---|---|

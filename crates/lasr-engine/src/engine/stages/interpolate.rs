@@ -148,12 +148,13 @@ impl Unsure {
 pub(super) struct Neighbours(Boxes);
 
 impl Neighbours {
-    /// `None` when there is no other chunk.
-    pub(super) fn new(chunks: &plan::Chunks) -> Option<Self> {
+    /// Those of the places that `writes` says: a chunk that is stopped leaves its cells to
+    /// the others (D424). `None` when there is no other chunk.
+    pub(super) fn new(chunks: &plan::Chunks, writes: impl Fn(usize) -> bool) -> Option<Self> {
         let core = |chunk: plan::Chunk| match chunk.core().bounds() {
-            Some(b) => [b.xmin(), b.ymin(), b.xmax(), b.ymax()],
+            Some(b) if writes(chunk.place()) => [b.xmin(), b.ymin(), b.xmax(), b.ymax()],
             // It touches nothing.
-            None => [
+            _ => [
                 f64::INFINITY,
                 f64::INFINITY,
                 f64::NEG_INFINITY,
@@ -366,7 +367,7 @@ mod tests {
             };
             let res = [1.0, 2.5][round / 4 % 2];
             let merged = MergedCells::new(&chunks, res, res, round % 8 == 7).unwrap();
-            let neighbours = Neighbours::new(&chunks);
+            let neighbours = Neighbours::new(&chunks, |_| true);
             let mut can = BTreeMap::new();
             let mut writes = Vec::new();
             for chunk in chunks.iter() {
