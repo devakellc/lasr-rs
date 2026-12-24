@@ -58,7 +58,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
             "chm_tin_first",
-            "crowns_tutorial",
             "focal_functions",
             "focal_small_cells",
             "focal_window",
@@ -72,6 +71,10 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "spikefree_height_buffer",
             "spikefree_mixed",
         ],
+    ),
+    (
+        "`region_growing` whose raster gives points their tree (P4c-2); `crowns_tutorial` `pit_fill` (P3b-6)",
+        &["crowns_label", "crowns_tutorial"],
     ),
     (
         "`hulls`, and `triangulate` with `output` (P4c-3)",
