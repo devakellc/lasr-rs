@@ -2,11 +2,11 @@
 //! at every square, source and coordinate, and hostile numbers.
 
 use std::collections::HashSet;
-use std::time::Instant;
 
 use lasr_core::Scaling;
 use lasr_io::las::Region;
 
+use super::boxes::TESTED;
 use super::random::Random;
 use super::*;
 
@@ -171,7 +171,41 @@ fn model(boxes: &[Edges], cutting: &Cutting<'_>) -> Vec<Model> {
     chunks
 }
 
+/// Places of a box where a rule can change its answer: its corners, its middle,
+/// and those on and beside the edges given.
+fn places_of(b: Edges, edges: &[Edges]) -> Vec<[f64; 2]> {
+    let along = |axis: usize| -> Vec<f64> {
+        let ends = [b[axis], b[axis + 2], f64::midpoint(b[axis], b[axis + 2])];
+        let lines = edges.iter().flat_map(|e| [e[axis], e[axis + 2]]);
+        let lines = lines.flat_map(|v| [v, v.next_up(), v.next_down()]);
+        let within = |v: &f64| b[axis] <= *v && *v <= b[axis + 2];
+        ends.into_iter().chain(lines.filter(within)).collect()
+    };
+    let (x, y) = (along(0), along(1));
+    let row = |&y: &f64| x.iter().map(move |&x| [x, y]).collect::<Vec<_>>();
+    y.iter().flat_map(row).collect()
+}
+
+/// Whether the closed core region of a chunk touches a box.
+fn chunk_touches(chunk: &Chunk, b: Edges) -> bool {
+    let core = chunk.core().bounds();
+    core.is_some_and(|core| touch(edges(&core), b))
+}
+
 impl Model {
+    /// Whether some place of a box of a source is a core point.
+    fn owns_in(&self, source: usize, b: Edges) -> bool {
+        let line = match self.rule {
+            Rule::Source(_) => b,
+            Rule::Square(square) => square,
+            // Its middle, where it is nearest to a box beside it.
+            Rule::Query(Query::Circle { x, y, .. }) => [x, y, x, y],
+            Rule::Query(Query::Rectangle(b)) => edges(&b),
+        };
+        let mut places = places_of(b, &[line]).into_iter();
+        places.any(|at| self.place(source, at, 0.0) == Place::Core)
+    }
+
     /// The place of a point by its coordinates.
     fn place(&self, source: usize, [x, y]: [f64; 2], reach: f64) -> Place {
         let near = |[cx, cy, r]: [f64; 3]| (cx - x).powi(2) + (cy - y).powi(2) <= r * r;
@@ -290,6 +324,7 @@ fn some_queries(random: &mut Random) -> Vec<Query> {
 fn random_runs_follow_the_rules_written_out() {
     let mut random = Random::new(3);
     let (mut lost, mut owned_outside, mut empty, mut discs, mut shared) = (0, 0, 0, 0, 0);
+    let mut touching = 0;
     for _ in 0..700 {
         let boxes = some_boxes(&mut random);
         let kind = random.below(3);
@@ -321,6 +356,15 @@ fn random_runs_follow_the_rules_written_out() {
             assert_eq!(chunk.name(), expected.name, "{}", what());
             let reads: Vec<usize> = chunk.sources().iter().map(|s| s.index).collect();
             assert_eq!(reads, expected.sources, "{}", what());
+            // Not for chunks of 0.7 m, of which there are thousands.
+            if chunks.len() < 200 {
+                for s in chunk.sources() {
+                    let b = boxes[s.index];
+                    let owns = expected.owns_in(s.index, b);
+                    assert_eq!(s.core, owns, "{s:?} of {} {}", chunk.name(), what());
+                    touching += usize::from(kind == 1 && !owns && chunk_touches(&chunk, b));
+                }
+            }
             match (chunk.core(), expected.core) {
                 (Core::Rectangle(b), Ok(e)) => assert_eq!(edges(&b), e, "{}", what()),
                 (Core::Disc { x, y, radius }, Err(e)) => {
@@ -400,6 +444,7 @@ fn random_runs_follow_the_rules_written_out() {
         (empty, "empty core regions"),
         (discs, "discs"),
         (shared, "points of several queries"),
+        (touching, "sources on an edge of the next square"),
     ] {
         assert!(count > 30, "{count} {what}");
     }
@@ -482,6 +527,23 @@ fn random_splits_own_what_the_whole_did() {
                     assert!(before.is_none_or(|b| b < corner), "{before:?} {corner:?}");
                     before = Some(corner);
                     area += piece.core().area();
+                    // The sources it owns points of, by the rule of a point: in
+                    // the query, and half-open on the edges inside the whole.
+                    let (own, all) = (edges(&core), edges(&of.whole));
+                    for s in piece.sources() {
+                        let mut places = places_of(boxes[s.index], &[own, all]).into_iter();
+                        let owns = places.any(|[x, y]| {
+                            let held = match piece.query() {
+                                Some(q) => chunk::shape_of(&q).contains(x, y),
+                                None => s.index == source,
+                            };
+                            held && (x >= own[0] || own[0] == all[0])
+                                && (x < own[2] || own[2] == all[2])
+                                && (y > own[1] || own[1] == all[1])
+                                && (y <= own[3] || own[3] == all[3])
+                        });
+                        assert_eq!(s.core, owns, "{s:?} of {}", piece.name());
+                    }
                     // By file, it reads no neighbour that it does not reach.
                     if !by_query {
                         let near = grown(edges(&core), reach);
@@ -963,7 +1025,13 @@ fn errors_say_what_is_wrong() {
 /// source, would pass by far.
 #[test]
 fn hostile_numbers_end_soon() {
-    let begin = Instant::now();
+    // Steps are counted and not time, which would let slow code pass.
+    let steps = || TESTED.with(std::cell::Cell::get);
+    let at_most = |before: u64, most: u64, what: &str| {
+        let took = steps() - before;
+        assert!(took <= most, "{what}: {took} boxes tested");
+    };
+    let mut begin = steps();
     let huge = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
     let grid = |boxes: &[Edges], chunk: f64| {
         let cutting = Cutting {
@@ -982,7 +1050,9 @@ fn hostile_numbers_end_soon() {
     // Lattices of 10¹⁹ squares, which the numbers of rows and columns allow.
     let wide = [0.0, 0.0, 4e9, 4e9];
     assert_eq!(refused(&[wide], 1.0), PlanError::TooMany);
+    at_most(begin, 4 * MAX_CHUNKS as u64, "squares");
     // Two sources far apart, which few of the squares touch.
+    begin = steps();
     let apart = [
         [0.5, 0.5, 0.6, 0.6],
         [4e9 - 0.5, 4e9 - 0.5, 4e9 - 0.4, 4e9 - 0.4],
@@ -990,6 +1060,7 @@ fn hostile_numbers_end_soon() {
     let chunks = grid(&apart, 1.0).unwrap();
     assert_eq!(chunks.len(), 2);
     assert_eq!(chunks.standing(0, 2e9, 2e9), Standing::Lost);
+    at_most(begin, 2000, "few squares");
     // Coordinates so large that lines fall on each other.
     for (low, size) in [(1e17, 10.0), (-1e300, 1e285), (1e15, 0.3)] {
         let high = low + 50.0 * size;
@@ -1022,10 +1093,16 @@ fn hostile_numbers_end_soon() {
         queries: &queries,
         ..Cutting::default()
     };
+    begin = steps();
     let chunks = Chunks::new(sources(&many), &cutting).unwrap();
     assert_eq!((chunks.len(), chunks.missed().len()), (50_000, 50_000));
+    at_most(begin, 20 * 100_000, "queries");
     assert_eq!(chunks.get(49_999).unwrap().sources().len(), 10_000);
-    chunks.standing(0, 5.0, 5.0);
+    begin = steps();
+    for _ in 0..100 {
+        chunks.standing(0, 5.0, 5.0);
+    }
+    at_most(begin, 100 * 200, "standing");
     // Rectangles that each own points of all those sources: whether one may be
     // split is known at the second (EN-12).
     let queries = vec![Query::Rectangle(bounds([0.0, 0.0, 900.0, 900.0])); 5000];
@@ -1034,10 +1111,12 @@ fn hostile_numbers_end_soon() {
         ..Cutting::default()
     };
     let mut chunks = Chunks::new(sources(&many), &cutting).unwrap();
+    begin = steps();
     let asked_for = |_| -> Option<BoundingBox> { panic!("no single source") };
     let split = Split::default();
     let result: Result<(), PlanError> = chunks.split(&split, asked_for, |_, _| Ok(u64::MAX));
     assert_eq!((result, chunks.len()), (Ok(()), 5000));
+    at_most(begin, 5000 * 50, "split");
     // A query and a buffer beyond every number.
     let all = [Query::Circle {
         x: 0.0,
@@ -1069,6 +1148,4 @@ fn hostile_numbers_end_soon() {
         assert_eq!(result == Err(PlanError::TooMany), fails, "{root:?}");
         assert_eq!(chunks.len(), 1);
     }
-    let took = begin.elapsed().as_secs_f64();
-    assert!(took < 60.0, "{took} s");
 }

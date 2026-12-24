@@ -412,7 +412,8 @@ A point cloud holds the points of one chunk as one column per attribute.
   IO-23).
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
   source for a by-file chunk, else the first in catalog order of those that
-  give it more than buffer points, by the boxes known before reading (D193); in
+  give it more than buffer points, by the boxes known before reading and the
+  edges that belong to the chunk (DM-20 to DM-22, D193); in
   a run that writes a merged file, that of chunk 0 for every chunk (D195). It
   is cut to the attributes that the run reads (EN-11), and what is not read is
   not checked (D194). A source that lacks an attribute of that schema yields 0
@@ -605,11 +606,12 @@ The chunks of a run are made in one of three ways, as in lasR
   intersected with the catalog box lie strictly inside the circle, the core
   region is that box, a rectangle, as in lasR (`reader_circles_covering`;
   D23). A query that meets a source only through the buffer
-  makes a chunk that holds buffer points only: its core region is empty
-  when the box of the query lies outside the catalog box, and holds no
-  source when it lies in a gap between sources; its area still counts in
-  `summarise` (ST-3). Names follow the rule of DM-18, and `noprocess` is
-  ignored. Combining `chunk` with queries is an error, as in lasR.
+  makes a chunk that holds buffer points only, but for points outside the box
+  that their source declares, which it owns when they lie in the query (DM-24):
+  its core region is empty when the box of the query lies outside the catalog
+  box, and holds no source when it lies in a gap between sources; its area still
+  counts in `summarise` (ST-3). Names follow the rule of DM-18, and `noprocess`
+  is ignored. Combining `chunk` with queries is an error, as in lasR.
 
 Ownership decides which chunk a point is a core point of.
 
@@ -6572,6 +6574,10 @@ P2a-3a, the chunks and the owner of a point (2026-12-24):
   rule for a query whose core region is empty, in EN-34, EN-46 and EN-47
   (D203).
 - OQ-141 to OQ-145 are answered (D198 to D202).
+- DM-9 goes by DM-21: a source whose box only touches the edge that a square
+  leaves to the next one gives it buffer points alone. DM-19 says that a chunk
+  with an empty core region can own points, those outside the box of their
+  source.
 
 P2a-5a: output files, and the types of the report and the logs (2026-12-24):
 

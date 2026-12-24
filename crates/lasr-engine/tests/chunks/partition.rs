@@ -42,6 +42,8 @@ fn owners(chunks: &Chunks, sources: &[Made]) -> Owners {
         for source in chunk.sources() {
             let made = &sources[source.index];
             let test = chunk.test(source.index, made.scaling());
+            let [x, y] = made.scaling();
+            let b = chunks.sources()[source.index].bounds;
             let mut kept = [0; 2];
             for cloud in &whole[source.index] {
                 test.places(cloud.x(), cloud.y(), &mut found);
@@ -55,6 +57,14 @@ fn owners(chunks: &Chunks, sources: &[Made]) -> Owners {
                 for (point, place) in points(&cloud).into_iter().zip(&found) {
                     let of = owners[source.index].get_mut(&point).unwrap();
                     of[0] += usize::from(*place == Place::Core);
+                    if *place == Place::Core && !source.core {
+                        // A stray of a source read for the buffer (DM-24).
+                        let ([px, py, _], _) = point;
+                        let (px, py) = (x.coordinate(px), y.coordinate(py));
+                        let inside =
+                            b.xmin() <= px && px <= b.xmax() && b.ymin() <= py && py <= b.ymax();
+                        assert!(!inside, "{} owns {px} {py}", chunk.name());
+                    }
                     of[1] += usize::from(*place == Place::Buffer);
                     kept[1] += usize::from(*place != Place::Dropped);
                 }
@@ -239,6 +249,61 @@ fn the_pieces_of_a_rectangle_own_its_points() {
                 assert!(core(&whole).values().sum::<usize>() > 20);
             }
         }
+    }
+}
+
+/// The tiles share the edge x = 1100 in `tiles.vpc`, whose boxes decide (D190),
+/// and the eastern one comes first in the
+/// catalog: the squares west of the edge own none of its points, and are not to
+/// take their schema from it (DM-9). By every square, a tile is `core` when the
+/// square owns points of it.
+#[test]
+fn a_tile_beyond_the_edge_of_a_square_is_read_for_the_buffer() {
+    let files = ["east", "west"].map(|n| format!("tests/data/synthetic/edges/tiles/{n}.las"));
+    let mut boxes = declared(&[&files[0], &files[1]]);
+    boxes[0].bounds = BoundingBox::new(1100.0, 2000.0, 1200.0, 2100.0).unwrap();
+    boxes[1].bounds = BoundingBox::new(1000.0, 2000.0, 1100.0, 2100.0).unwrap();
+    let cube = ([0.0; 3], 1e5);
+    let sources = [0, 1].map(|i| Made::new(&files[i], Kind::Las, cube));
+    for size in [10.0, 50.0, 100.0] {
+        let cutting = Cutting {
+            chunk: size,
+            ..Cutting::default()
+        };
+        let chunks = Chunks::new(boxes.clone(), &cutting).unwrap();
+        let (mut beside, mut on_the_edge) = (0, 0);
+        for chunk in chunks.iter() {
+            let core = chunk.core().bounds().unwrap();
+            for source in chunk.sources() {
+                let made = &sources[source.index];
+                let cloud = &made.read(None)[0];
+                let mut found = Vec::new();
+                let test = chunk.test(source.index, made.scaling());
+                test.places(cloud.x(), cloud.y(), &mut found);
+                // Those of the box of the tile; others are strays (DM-24).
+                let b = boxes[source.index].bounds;
+                let inside = |&(x, y): &(f64, f64)| {
+                    b.xmin() <= x && x <= b.xmax() && b.ymin() <= y && y <= b.ymax()
+                };
+                let points = places(cloud);
+                let count = |place| {
+                    let of_box = points.iter().zip(&found).filter(|(p, _)| inside(p));
+                    of_box.filter(|(_, p)| **p == place).count()
+                };
+                if !source.core {
+                    assert_eq!(count(Place::Core), 0, "{}", chunk.name());
+                }
+                if source.index == 0 && core.xmax() == 1100.0 {
+                    assert!(!source.core, "{size}: {}", chunk.name());
+                    beside += 1;
+                    on_the_edge += count(Place::Buffer);
+                }
+            }
+        }
+        assert!(
+            beside > 0 && on_the_edge > 0,
+            "{size}: {beside} {on_the_edge}"
+        );
     }
 }
 

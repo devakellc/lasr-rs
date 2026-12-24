@@ -1131,15 +1131,17 @@ What P2a-3a leaves to the parts that build on it. Its code is
   test of its stored X and Y, before DM-14 converts them, in 2 ns a point for a
   rectangle and 3 to 5 for a disc; `PointTest::is_all_core` says when none is
   needed. Every source of `Chunk::sources` is to be tested, also one read for the
-  buffer only: the chunk owns its strays. `Chunks::standing` tells for a point
-  outside the declared box of its source whether any chunk owns it (DM-24); it
-  searches, and is not for every point.
+  buffer only (`ChunkSource::core` is false): the chunk owns its strays.
+  `Chunks::standing` tells for a point outside the declared box of its source
+  whether any chunk owns it (DM-24); it searches, and is not for every point.
 - P2a-5a and P2a-5b. `Chunk::core` can be empty, for a query that meets a source
   only through its buffer outside the catalog box (DM-19). `Chunk::frame` is the
   box for the coordinates of output names (EN-34) and for `outside_bbox` (EN-47),
   that of the query in this case, and no raster file is written for such a chunk
-  (EN-46), which P2b-1 needs too.
-  `stop_if` tests `Chunk::index`. `Core::area` is what `summarise` adds up.
+  (EN-46), which P2b-1 needs too. Such a chunk can still own points, those that
+  lie in the query and outside the box of their source (DM-24): the stages run,
+  and an empty core region is not a chunk without core points. `stop_if` tests
+  `Chunk::index`. `Core::area` is what `summarise` adds up.
 - P2b-1. `Chunk::piece` gives the core region of the whole chunk (DM-30), and
   `Buffer::width` is without the tolerance of EN-15.
 
