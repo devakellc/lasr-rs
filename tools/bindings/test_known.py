@@ -1,0 +1,39 @@
+"""What known.py finds, on a list of two tests: python3 tools/bindings/test_known.py"""
+import contextlib
+import io
+import json
+import tempfile
+from pathlib import Path
+
+import known
+
+FAILS, PASSES = "test-a.R: one", "test-a.R: two"
+
+
+def status(fails="1 is not 2", said=("", ""), classes=("fail", "pass"), code=0):
+    """That of `check` after such a run, against the list of a run as the defaults say."""
+    with tempfile.TemporaryDirectory() as runs:
+        runs = Path(runs)
+        calls = [[FAILS, ["info"], code, said[0]], [PASSES, ["info"], 0, said[1]]]
+        (runs / "calls.jsonl").write_text("".join(json.dumps(c) + "\n" for c in calls))
+        lines = zip(("one", "two"), classes, (fails, ""))
+        (runs / "ours.tsv").write_text("".join(f"test-a.R\t{t}\t{c}\t{w}\n" for t, c, w in lines))
+        known.LIST = runs / "known.tsv"
+        known.LIST.write_text("test-a.R\tone\tdiffers\tV1: so\t1 is not 2\ntest-a.R\ttwo\tpass\t\t\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            return known.check(runs)
+
+
+assert status() == 0
+# A test that fails in another way, or whose run warns of something new.
+assert status(fails="1 is not 3") == 1
+assert status(said=("warning: new\n", "")) == 1
+assert status(said=("", "warning: new\n")) == 1
+# What the failure repeats is there once.
+assert status(said=("1 is not 2\n", "")) == 0
+assert status(classes=("fail", "fail")) == 1
+assert status(classes=("pass", "pass"), fails="") == 0
+# Whatever the list says.
+assert status(code=-11) == 1
+assert status(fails="1 is not 2", said=("internal error: a panic\n", "")) == 1
+print("ok")

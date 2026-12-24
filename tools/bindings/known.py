@@ -2,8 +2,8 @@
 that list anew: known.py check|write|update <directory of the runs>
 
 A line of the list has the file, the test, its class, why, and what it gives: the
-expectations that fail with their values, or the error, and else what lasr-rs told
-on standard error. The classes:
+expectations that fail with their values, or the error, and what lasr-rs told on
+standard error beside it. The classes:
   pass          with at least one run of lasr-rs
   builds        passes without a run: the test only makes pipelines
   aside         passes, but lasR alone ran: what it reads with `callback` is no
@@ -93,8 +93,12 @@ def results(runs):
     out = {}
     for key, (status, why) in read(runs / "ours.tsv").items():
         test = f"{key[0]}: {key[1]}".replace('"', "'")
-        gives = why if status != "pass" else " | ".join(told[test])
-        out[key] = (classify(status, why, ran.get(test)), steady(gives))
+        gives, said = (steady(why), told[test]) if status != "pass" else ("", told[test])
+        # Beside what fails, all that it does not repeat: a warning can come there too.
+        beside = [line for line in said if " ".join(line.split()) not in " ".join(why.split())]
+        if beside:
+            gives = " | said: ".join(filter(None, [gives, steady(" | ".join(beside))]))
+        out[key] = (classify(status, why, ran.get(test)), gives)
     return out, broken
 
 

@@ -154,6 +154,7 @@ jobs:
           LASR_RS_RUNS: ${{ github.workspace }}/data/bindings
         run: |
           cargo build --release -p lasr-cli
+          python3 tools/bindings/test_known.py
           tools/bindings/run.sh build
           tools/bindings/run.sh check target/release/lasr
       - name: Keep the runs and the regenerated golden files

@@ -20,11 +20,11 @@ tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
 | [run.sh](run.sh), [inside.sh](inside.sh) | The steps above; what runs in the image, without a network |
 | [tests.R](tests.R), [ours.py](ours.py) | Run lasR's tests, with the one call to its engine replaced |
 | [call.py](call.py) | Runs `lasr run`, and gives the result to R in the shape lasR gives it |
-| [known.py](known.py), [known.tsv](known.tsv) | The list of all tests and of what each gives, and the check |
+| [known.py](known.py), [known.tsv](known.tsv), [test_known.py](test_known.py) | The list of all tests and of what each gives, the check, and its own test |
 
 Beside the class and the reason of a test the list has what the test gives: the
-expectations that fail, with their values, or the text of the error, and of a
-test that passes what lasr-rs told on standard error. Names of temporary files and
+expectations that fail, with their values, or the text of the error, and what
+lasr-rs told on standard error beside it. Names of temporary files and
 ports are left out, numbers have six digits, and of a long text there is the
 beginning with a sum of the whole.
 
