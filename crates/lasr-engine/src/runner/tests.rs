@@ -53,6 +53,10 @@ impl Drop for Directory {
 /// Fails a test that hangs, where it would keep the machine for hours. The
 /// limit is far above what any takes.
 fn ends<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) -> T {
+    ends_named("the test", test)
+}
+
+fn ends_named<T: Send + 'static>(name: &str, test: impl FnOnce() -> T + Send + 'static) -> T {
     let (sender, receiver) = channel();
     let thread = thread::spawn(move || {
         let _ = sender.send(test());
@@ -65,7 +69,7 @@ fn ends<T: Send + 'static>(test: impl FnOnce() -> T + Send + 'static) -> T {
             for path in DIRECTORIES.lock().unwrap().iter() {
                 let _ = fs::remove_dir_all(path);
             }
-            panic!("the test hangs")
+            panic!("{name} hangs")
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             std::panic::resume_unwind(thread.join().unwrap_err())
@@ -229,6 +233,7 @@ fn chunks_start_in_order_and_within_the_memory() {
             Ok(())
         });
         assert_eq!(error(&outcome), None);
+        assert_eq!(outcome.peak_estimate, 250);
         let mut started = started.into_inner().unwrap();
         // Two that start together reach the list in any order.
         for group in groups {
@@ -609,6 +614,8 @@ fn panics_of_one_text_keep_their_places() {
 /// Chunk 0 leaves a panic on every thread that no job of the runner catches, as
 /// a loop does that hands on one of several. Chunk 1 comes after it and panics
 /// with the same text on another thread than the one of its job.
+/// No other test may use that text: a panic of another run at the same time and
+/// with the same text can be taken for it.
 #[test]
 fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
     ends(|| {
@@ -623,7 +630,12 @@ fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
             chunk.compute(|| {
                 if chunk.place() == 0 {
                     rayon::broadcast(|_| {
-                        assert!(std::panic::catch_unwind(|| nothing().unwrap()).is_err());
+                        assert!(
+                            std::panic::catch_unwind(
+                                || nothing().expect("a text of this test alone")
+                            )
+                            .is_err()
+                        );
                     });
                     return;
                 }
@@ -631,7 +643,7 @@ fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
                 rayon::broadcast(|on| {
                     if on.index() != own {
                         line.store(u64::from(line!()) + 1, SeqCst);
-                        nothing().unwrap();
+                        nothing().expect("a text of this test alone");
                     }
                 });
             })
@@ -1544,21 +1556,22 @@ fn a_chunk_starts_when_its_estimate_is_known() {
 /// Random runs against a model that is one loop: chunks and batches that end in
 /// any order, faults of every kind, interrupts, two outputs, any memory.
 fn random_runs(name: &'static str, numbers: std::ops::Range<u64>) {
-    ends(move || {
-        let pools = Arc::new([1, 2, 4].map(pool));
-        let directory = Directory::new(name);
-        // How often each way to end was seen: none may be missing.
-        let mut seen = [0; 4];
-        let count = numbers.end - numbers.start;
-        for number in numbers {
-            let way = random_run(number, &pools[number as usize % 3], &directory);
-            seen[way] += 1;
-        }
-        // How many interrupts come before the end depends on the machine.
-        assert!(seen[0] > 0, "{seen:?}");
-        assert!(seen[1..].iter().all(|&seen| seen > count / 40), "{seen:?}");
-        assert_eq!(directory.names(), [""; 0]);
-    });
+    let pools = Arc::new([1, 2, 4].map(pool));
+    let directory = Arc::new(Directory::new(name));
+    // How often each way to end was seen: none may be missing.
+    let mut seen = [0; 4];
+    let count = numbers.end - numbers.start;
+    for number in numbers {
+        let (pools, directory) = (Arc::clone(&pools), Arc::clone(&directory));
+        // The limit is for each: all of them take a minute on a busy machine, and
+        // two on one that is overloaded.
+        let run = move || random_run(number, &pools[number as usize % 3], &directory);
+        seen[ends_named(&format!("run {number}"), run)] += 1;
+    }
+    // How many interrupts come before the end depends on the machine.
+    assert!(seen[0] > 0, "{seen:?}");
+    assert!(seen[1..].iter().all(|&seen| seen > count / 40), "{seen:?}");
+    assert_eq!(directory.names(), [""; 0]);
 }
 
 #[test]

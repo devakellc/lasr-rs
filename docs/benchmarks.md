@@ -3324,7 +3324,7 @@ sg docker -c 'tools/bench/engine.sh OUT'
 
 - `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
   that does not exist yet. The tree must have no changes.
-- It takes about two hours, by an estimate from trials, on the machine of the
+- It takes about three hours, by an estimate from trials, on the machine of the
   other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
   come first. `PARTS="tile tiles"` runs these alone.
 - It needs that machine alone, docker with the image of `tools/reference`, 5 GB
@@ -3332,8 +3332,9 @@ sg docker -c 'tools/bench/engine.sh OUT'
   it does not begin, nor go on with the next part, and it gives up after ten
   minutes.
 - A round counts for a table when neither of its processes was disturbed, by the
-  limits of `tools/bench/readers.py`. The tables say how many count. Fewer than
-  five give no verdict: then the machine was not quiet enough.
+  limits of `tools/bench/readers.py`. On one thread a run that waited for
+  its CPU counts as disturbed too. The tables say how many of the seven count.
+  Fewer than five give no verdict: then the machine was not quiet enough.
 - `OUT/tables.md` holds the tables for the places below, `OUT/engine.log` every
   process, and `OUT/replay.log` the replay of the remote query. The log goes to
   `tools/bench/results`.
@@ -3357,7 +3358,9 @@ Commit, date, machine: to be measured. Table: to be measured (`tile`).
 ### Four tiles
 
 Table: to be measured (`tiles`). lasR has an index beside each file for the
-buffer, whose making is not in its time; the engine has none.
+buffer, whose making is not in its time; the engine has none. "At once" are single
+runs of lasR with `concurrent_files(8)`, the others with `concurrent_points(8)`:
+its best over several files is the faster of the two.
 
 ### The memory: QR-7
 
@@ -3418,13 +3421,17 @@ is named. The tiles hold 3,919 units. "Before" is the engine of P2a-4f.
 | Four tiles | Units before | CPU s | Units now | X and Y first | CPU s |
 |---|---|---|---|---|---|
 | By file, buffer 20 m, streaming | 4,992 | 180 | 3,919 | 0 | 152 |
-| By file, buffer 20 m, loaded | 7,208 | 260 | 4,094 | 2,857 | 192 |
-| Grid of 250 m, buffer 10 m, streaming | 7,192 | 287 | 4,500 | 2,938 | 177 |
-| Grid of 250 m, buffer 10 m, loaded | 7,179 | 293 | 4,457 | 2,944 | 193 |
-| Squares of 20 m, buffer 5 m, streaming, 1 GiB | 10,274 | 385 | 6,415 | 4,745 | 305 |
+| By file, buffer 20 m, loaded | 7,208 | 260 | 4,094 | 2,855 | 192 to 207 |
+| Grid of 250 m, buffer 10 m, streaming | 7,192 | 287 | 4,278 | 3,215 | 177 to 199 |
+| Grid of 250 m, buffer 10 m, loaded | 7,179 | 293 | 4,245 | 3,189 | 193 to 244 |
+| Squares of 20 m, buffer 5 m, streaming, 1 GiB | 10,281 | 469 | 6,458 | 4,743 | 403 |
 
-- "Before" of the last row is the present engine without a look.
-- The first row was taken before the look was built, which it does not need.
+- "Before" of the last row is the present engine without a look; both ran side by
+  side, on 4 CPUs each.
+- One run each. The CPU time of a run grows with the load of the machine, since
+  two threads share a core. Where two are given, the lower is of a build that
+  differed in when it stops looking (OQ-220), at a lower load; the first row is
+  of a build before the look.
 
 What a look at X and Y costs, as a part of decoding, on one thread, the best of
 five:
@@ -3437,20 +3444,22 @@ five:
 | a node of 20,250 points | 7 | 0.47 | 0.67 |
 | `bcts_1.laz` | 1 | no look: X and Y are not stored apart | |
 
-What it gives, CPU seconds of a query on one thread. In the mixed file every
-piece lies everywhere, so that no look spares anything. "Every piece" is a trial
-without the stop after four looks in vain.
+What it gives, CPU time of a query on one thread as a part of that without a look,
+which was measured beside it. In the mixed file every piece lies everywhere, so
+that no look spares anything. "Every piece" is a trial that never stops looking.
+The tile has 905 pieces and was run once, the mixed file 50, the median of three
+runs, and of seven as built.
 
-| File | Query | Attributes | No look | Every piece | As built |
-|---|---|---|---|---|---|
-| tile, 905 pieces | 2 % | all | 35.7 | 20.1 | 19.8 |
-| tile, 905 pieces | 2 % | few | 21.5 | 17.9 | 17.9 |
-| tile, 905 pieces | 35 % | all | 35.3 | 29.9 | 28.1 |
-| tile, 905 pieces | 35 % | few | 19.5 | 22.0 | 18.2 |
-| mixed, 50 pieces | 2 % | all | 2.72 | 3.84 | 2.90 |
-| mixed, 50 pieces | 2 % | few | 1.53 | 2.58 | 1.69 |
-| mixed, 50 pieces | 35 % | all | 2.74 | 3.74 | 2.92 |
-| mixed, 50 pieces | 35 % | few | 1.52 | 2.56 | 1.66 |
+| File | Query | Attributes | Every piece | As built |
+|---|---|---|---|---|
+| tile | 2 % | all | 0.56 | 0.64 |
+| tile | 2 % | few | 0.83 | 0.85 |
+| tile | 35 % | all | 0.85 | 0.78 |
+| tile | 35 % | few | 1.13 | 0.99 |
+| mixed | 2 % | all | 1.41 | 1.06 |
+| mixed | 2 % | few | 1.69 | 1.12 |
+| mixed | 35 % | all | 1.36 | 1.07 |
+| mixed | 35 % | few | 1.68 | 1.13 |
 
 - A chunk beyond its budget: 10 million points loaded as one chunk on 4 threads
   with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s as

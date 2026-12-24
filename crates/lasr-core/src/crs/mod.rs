@@ -369,6 +369,15 @@ impl Crs {
         &self.info
     }
 
+    /// The name that the [`wkt`](Self::wkt) of the CRS gives it (ST-2): that of the
+    /// source CRS of a `BOUNDCRS`, and those of its two parts for ESRI's form of a
+    /// compound CRS, which has none itself, as GDAL gives them. Bytes that are not
+    /// UTF-8 are replaced. `None` without a WKT, and for one that cannot be parsed or
+    /// is longer than [`MAX_PARSED_WKT`]. The WKT is parsed anew by each call.
+    pub fn name(&self) -> Option<String> {
+        wkt::name(self.wkt()?)
+    }
+
     /// The WKT of the CRS (ST-3): the WKT read; for a CRS known by one code
     /// (GeoTIFF keys, EPSG codes) without a vertical code, the WKT the EPSG
     /// table gives that code; else none: a code the table lacks, a

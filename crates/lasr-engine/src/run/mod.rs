@@ -60,11 +60,12 @@ mod strays;
 mod supply;
 #[cfg(test)]
 mod tests;
+mod times;
 mod window;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_algo::ReaderFilter;
@@ -81,6 +82,7 @@ use strays::Tally;
 use window::WindowRun;
 
 pub use strays::Strays;
+pub use times::TileTimes;
 
 /// What is done with the points of a run. It is shared by all chunks; what
 /// changes while a chunk runs is its [`State`](Self::State).
@@ -155,6 +157,8 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    /// What [`TileTimes`] holds.
+    times: AtomicU8,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -184,6 +188,14 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset. In [`Stages::take`] they are those of the points
+    /// that it was called for so far, and in [`Stages::end`] of all; in a streaming
+    /// run [`Stages::points`] cannot tell.
+    pub fn tile_times(&self) -> TileTimes {
+        TileTimes(self.times.load(Ordering::Relaxed))
     }
 
     /// The seed of what is drawn at random for a batch, by the number that
@@ -226,6 +238,8 @@ pub struct RunSettings {
     /// first, where they are stored apart: 0 for never. The points do not depend
     /// on it.
     pub look_below: f64,
+    /// The bytes that every chunk which reads needs beside its estimate (EN-24).
+    pub beside: u64,
 }
 
 impl Default for RunSettings {
@@ -236,6 +250,7 @@ impl Default for RunSettings {
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
             look_below: 0.4,
+            beside: 0,
         }
     }
 }
@@ -280,6 +295,20 @@ pub struct Decoded {
     pub looked: u64,
 }
 
+/// What the chunks of a run were expected to read, added up as each was about to
+/// start (EN-13).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Expected {
+    /// The points to decode, those of a unit once for each chunk that reads it.
+    pub decoded: u64,
+    /// Those that the chunks keep, core and buffer.
+    pub kept: f64,
+    /// The bytes to read.
+    pub bytes: u64,
+    /// The largest memory of a chunk.
+    pub memory: u64,
+}
+
 /// How a run ended.
 #[derive(Debug)]
 pub struct RunOutcome<T> {
@@ -292,6 +321,9 @@ pub struct RunOutcome<T> {
     /// chunks learn where the points of a file lie (IO-49), it depends on the
     /// threads.
     pub decoded: Decoded,
+    /// What was expected of the chunks that the run came to, by what was known when
+    /// it did. In a run that ended early these depend on the threads.
+    pub expected: Expected,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -301,7 +333,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// An error of the plan as one of the runner: one of a source is that source's, and
 /// of the others some are of the chunk and some of the run (EN-44).
-fn error_of(error: ReadError) -> Error {
+pub(crate) fn error_of(error: ReadError) -> Error {
     match error {
         ReadError::Source(error) => Error::Io(error),
         ReadError::Unopened(error) => Error::Unopened(error),
@@ -342,6 +374,7 @@ struct Run<'r, 'c, S> {
     points: AtomicU64,
     looked: AtomicU64,
     seen: Seen,
+    expected: Mutex<Expected>,
 }
 
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
@@ -396,6 +429,7 @@ pub fn run<S: Stages>(
         points: AtomicU64::new(0),
         looked: AtomicU64::new(0),
         seen: Seen::default(),
+        expected: Mutex::default(),
     };
     let release = || plan.sources().cancel();
     let mut runner = *runner;
@@ -408,7 +442,9 @@ pub fn run<S: Stages>(
         .chunks()
         .iter()
         .next()
-        .is_some_and(|c| c.query().is_none());
+        .is_some_and(|c| c.query().is_none())
+        // What the stages take for each chunk does not shrink with it.
+        && settings.beside < runner.memory;
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),
@@ -424,6 +460,7 @@ pub fn run<S: Stages>(
             points: state.points.load(Ordering::Relaxed),
             looked: state.looked.load(Ordering::Relaxed),
         },
+        expected: *lock(&state.expected),
     }
 }
 
@@ -454,6 +491,14 @@ impl<S: Stages> Run<'_, '_, S> {
         match window.admission(self.plan, place, self.batches, self.memory) {
             Ok(admission) => {
                 lock(&self.started).insert(place, Arc::clone(window));
+                if let Some(estimate) = window.expected(place) {
+                    let sum = &mut *lock(&self.expected);
+                    sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
+                    sum.kept += estimate.reads.kept;
+                    sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
+                    let memory = estimate.memory.saturating_add(self.settings.beside);
+                    sum.memory = sum.memory.max(memory);
+                }
                 Ok(admission.estimate)
             }
             Err(error) => {

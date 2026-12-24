@@ -1,0 +1,124 @@
+//! The stages of lasr-rs, each an [`Execute`]. To build one: a module
+//! or a [`Points`](super::Points) here, and its line in [`made`].
+
+mod attributes;
+mod delete;
+mod info;
+mod summarise;
+mod write_las;
+
+use std::fmt;
+
+use super::chunk::Slot;
+use super::contract::{Execute, Setup};
+use crate::pipeline::{Operation, StageName};
+
+/// Why a stage refuses a run before a point is read (EN-10).
+#[derive(Debug)]
+pub struct Refused {
+    /// The stage.
+    pub stage: StageName,
+    /// Why.
+    pub error: Box<dyn std::error::Error + Send + Sync>,
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.stage, self.error)
+    }
+}
+
+impl std::error::Error for Refused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.error)
+    }
+}
+
+/// A stage of the caller of an [`Engine`](super::Engine).
+pub struct Own<'p>(Slot<'p>);
+
+impl<'p> Own<'p> {
+    /// This stage.
+    pub fn new(stage: impl Execute + 'p) -> Self {
+        Self(some(stage))
+    }
+
+    pub(super) fn into_slot(self) -> Slot<'p> {
+        self.0
+    }
+}
+
+impl fmt::Debug for Own<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Own").finish_non_exhaustive()
+    }
+}
+
+fn some<'p>(stage: impl Execute + 'p) -> Slot<'p> {
+    Some(Box::new(stage))
+}
+
+/// What the stages of a run have in common while they are made.
+#[derive(Default)]
+pub(super) struct Making<'c> {
+    files: write_las::Planned<'c>,
+    /// What the user should know before the run, each thing once.
+    pub(super) warnings: Vec<String>,
+    /// Whether the stages are made to look at the run alone: then one that is not
+    /// built is a warning.
+    looks: bool,
+}
+
+impl Making<'_> {
+    /// For a look at the run without one.
+    pub(super) fn to_look() -> Self {
+        Self {
+            looks: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// Makes the stage of a run. It creates nothing.
+pub(super) fn made<'p, 'c: 'p>(
+    setup: &Setup<'p, 'c>,
+    making: &mut Making<'c>,
+) -> Result<Slot<'p>, Refused> {
+    let operation = setup.stage().operation();
+    Ok(match operation {
+        // Done by the reading, by the plan and by `StageRun::crs`. A `nothing` has the
+        // points read by its description, and costs nothing here (QR-1).
+        Operation::Reader(_)
+        | Operation::StopIf(_)
+        | Operation::SetCrs { .. }
+        | Operation::Nothing { .. } => None,
+        Operation::Info => some(info::Info::new(setup)?),
+        Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
+        Operation::DeletePoints => some(delete::points(setup)),
+        Operation::WriteLas { .. } => {
+            let Making {
+                files, warnings, ..
+            } = making;
+            some(write_las::WriteLas::new(setup, files, warnings)?)
+        }
+        Operation::EditAttribute { attribute, value } => {
+            some(attributes::edit(setup, attribute, *value))
+        }
+        Operation::AddAttribute(_)
+        | Operation::AddRgb
+        | Operation::RemoveAttributes(_)
+        | Operation::RemoveRgb
+        | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::Rasterize { .. } => {
+            let refused = Refused {
+                stage: setup.name(),
+                error: "this version of lasr-rs does not run this stage yet".into(),
+            };
+            if !making.looks {
+                return Err(refused);
+            }
+            making.warnings.push(refused.to_string());
+            None
+        }
+    })
+}

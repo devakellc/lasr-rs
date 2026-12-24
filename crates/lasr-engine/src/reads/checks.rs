@@ -1,6 +1,6 @@
 //! What is found wrong with a run before it reads a point (EN-10): what its
 //! stages do to the attributes of the points, how the sources of a chunk go
-//! together (DM-9), GPS times of two encodings (D137), the most points of a
+//! together (DM-9, DM-14), GPS times of two encodings (D137), the most points of a
 //! chunk (DM-12), and the files that it writes (EN-34, EN-35).
 
 use std::collections::hash_map::Entry;
@@ -14,6 +14,7 @@ use lasr_io::las::PointFormat;
 use lasr_io::{ChunkWarnings, Location};
 
 use super::error::{GpsSources, ReadError, ReadWarning};
+use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
@@ -47,6 +48,25 @@ impl Outputs {
         let at = files.binary_search_by_key(&Some(place), |(place, _)| *place);
         files.get(at.ok()?).map(|(_, file)| file)
     }
+
+    /// The file that a stage writes for this chunk alone.
+    pub(crate) fn of_chunk(&self, stage: usize, place: usize) -> Option<&OutputPath> {
+        self.of(stage, place)
+            .filter(|_| self.of_run(stage).is_none())
+    }
+
+    /// The one file that a stage writes for the run.
+    pub(crate) fn of_run(&self, stage: usize) -> Option<&OutputPath> {
+        match &self.stages.get(stage)?[..] {
+            [(None, file)] => Some(file),
+            _ => None,
+        }
+    }
+
+    /// All of them.
+    pub fn iter(&self) -> impl Iterator<Item = &OutputPath> {
+        self.stages.iter().flatten().map(|(_, file)| file)
+    }
 }
 
 /// Names a stage for a message.
@@ -58,7 +78,7 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
 }
 
 /// What a stage does to the attributes of points of this schema.
-fn change(
+pub(crate) fn change(
     stage: &Stage,
     schema: &Schema,
     descriptors: Descriptors,
@@ -171,8 +191,12 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
         if compares && reader.is_none() {
             reader = Some(index);
         }
+        // One that states the encoding says it of all its sources (D140).
         if let Operation::WriteLas {
-            keep_buffer, pdrf, ..
+            keep_buffer,
+            pdrf,
+            gps_time_type: None,
+            ..
         } = stage.operation()
             && pdrf
                 .and_then(PointFormat::new)
@@ -208,13 +232,16 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
+    let mut fit = Fit::new(plan);
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
+            fit.passes_over();
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
+        fit.chunk(&chunk, schema.first)?;
 
         let unread = chunk
             .sources()
@@ -265,6 +292,7 @@ pub(super) fn chunks(
             most_points(plan, &chunk, &mut densities)?;
         }
     }
+    fit.end()?;
     for writer in &writers {
         if let Some(sources) = writer.of_run.mixed(plan) {
             return Err(ReadError::GpsTimes {

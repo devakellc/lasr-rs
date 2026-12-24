@@ -283,10 +283,27 @@ with evidence; the step is named.
 | D234 | In which form `lasr plan` prints | As `lasr info`: text for a person, whose layout is not specified, and an object with `--json`, whose members EN-17 gives. The text lists 20 chunks and counts the others, the JSON has all. Answers OQ-206 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D235 | The exit status of `lasr plan` for an error that shows while the units of a chunk are listed | 2, for it is an error of planning there, although a run meets it after its start and ends with 1. With `--keep-going` 1, with the chunk named and the plan of the others printed. Answers OQ-207 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D236 | The limits of `--memory` and `--io-concurrency` | `1M` at least, for less holds no unit of a real file and is most often a number without its suffix. A budget beyond the memory of the machine is taken with a warning. 1,024 requests at most, since each has a thread. Answers OQ-208 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D237 | A `write_las` to one file for the run to which no chunk gives a point | A file of 0 points, with the header and the CRS, whatever the reason: a file of an earlier run does not stay under the name as if it were the result. But no file, and a warning, when it has no point and a chunk failed (EN-44): the points that are missing may be all there were, and an empty file would say that there are none. A run in which no chunk comes to the stage, because `stop_if` stops each or the query meets no source, leaves the earlier file too, and warns. Answers OQ-199 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D238 | How the points of small chunks are compressed in one LAZ file | Each chunk of the run ends its own LAZ chunk, so that a chunk that fails can be taken back (D212) and every thread works alone. A run cut into very small chunks gives larger files, a quarter for chunks of 2,800 points, which the reference of the pipeline format is to say (P2b-4). Answers OQ-200 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D239 | Whether `write_las` takes a scale | No key for it: a source of a coarser scale named first, or one file for each source, does it, and lasR has none. To be looked at again when somebody asks, since stages that read coordinates and copies that are exact to the bit depend on the scale (DM-14). Answers OQ-201 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D240 | Chunks that start together before anything is known of a source with a wrong and possible box | Neither of the two options: the chunks that keep the points of a source are held back until its first units are decoded and compared with the declared box, all but the one that decodes them. A benchmark tile whose box is widened by 5 km to each side took 2,578 MiB within a budget of 1,024 MiB, without a warning, and 833 MiB with the right box; a budget that a wrong header can exceed so far is none (EN-13). It costs a run the first units of each source, not a whole chunk as (b). Answers OQ-191 with option (c) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D241 | Pieces of the neighbours that a run by file with a buffer decodes more than once | As it is, until P2a-4h has measured it: sharing them holds the strips of a catalog in memory for a long way, and a first look at every file costs all runs. Answers OQ-192 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D242 | How many chunks run at once | Two for each thread (D214), until P2a-4h has measured it on a quiet machine, together with the memory for shared points: the number of units decoded again depends on both. Answers OQ-193 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D243 | Remote pieces that are read in several batches | Their bytes are fetched again by each chunk that needs them and whose points have been let go: files without a usable chunk table, and pieces of more than 64 MiB. The bytes of all other pieces are kept for every chunk (IO-12). Such files are rare, `refetched` counts what they cost, and to keep their bytes needs a cursor that takes them from outside. To be looked at again when such files turn up. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D244 | When the progress of a run reaches 100 | After the files of `--result` and `--report` are written, and not at all when one of them cannot be, so that who waits for it finds them. A result or report that goes to a pipe or a device is written after it, since its reader decides when that ends. Answers OQ-211 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D245 | A chunk whose first file has its name when the second cannot get one | The chunk has failed, its first file stays, whole, and the entry of the chunk in the report names the files that were given their names. The file that it replaced is gone either way, and only the renaming itself can fail so late. Answers OQ-212 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D246 | The bytes read from local files in the report | `null`: nobody counts them. A counter that every thread writes to with every read waits until something needs the number. Answers OQ-213 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D247 | The exit status when a file of the run cannot be made | 1: the pipeline and the command line are right, and the same command may do another time, on a disk that has room. It is found before the first point is read (EN-48). Answers OQ-229 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D248 | A signal while a result, report or log waits for its reader | It ends the program at once with the status of the signal, and nothing more is written: whoever reads a pipe or standard output may never come. A log or a timings file whose reader is there and stops reading is the exception of EN-45: it holds the run until the second Ctrl-C. Every file of the run has its name by then. With files alone a signal after the last chunk changes nothing (EN-45). Answers OQ-230 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D280 | The unit that `info` prints when the CRS gives none | `units`: the file does not say, and an area in square degrees is none in square metres. Answers OQ-224 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D296 | The order in which the points of a COPC file are written | By the keys of the nodes, as FX-16 reads them, for every run: one order for COPC and EPT, whichever program wrote the file. lasR writes them as they lie in the file (V283); the points are the same. Answers OQ-234 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D297 | The chunk that is refused for an EPT tile whose GPS times have another encoding than the dataset's | Every chunk that gives the file a point and for which a point of such a tile was read, also when a stage dropped the tile's points before `write_las`. The error names the tile, and `gps_time_type` writes the file. Answers OQ-235 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D298 | When a job looks at X and Y before it decodes a piece whose box is not known | When the chunks that the piece is decoded for take less than 0.4 of the area of the file, and at every eighth piece alone once the looks in vain lead by four. Reading few attributes can cost some 20 % more where about half of the looks pay; squares of 20 m took 403 s of CPU time in place of 469. Answers OQ-220 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D299 | How many units of a chunk that is beyond the budget are in work at once | As many as take an eighth of what the rest of the chunk takes. Such a chunk holds its points whatever it does, and one unit after the other took three times as long with the same peak. Answers OQ-221 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D300 | How many sources a window of the plan has | 128, until a catalog of many large files is measured. Small files in long rows are decoded up to three times, for the same CPU time. Answers OQ-222 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D301 | Whether runs by file with a buffer share the units of neighbours | They share, within the bound of IO-50, which is reserved from the budget of such runs. Follows D241, which left it until it was measured. Answers OQ-223 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D304 | When a chunk waits for the first units of a source whose box may be wrong | Only where the points that it might keep do not fit the budget, not always, as D240 had it: with the wait for every chunk one tile by a grid took 21 s in place of 14 to 15, and 10,000 small files 72 s in place of 12. Answers OQ-294 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D305 | A file that is neither sorted nor mixed, whose first units say nothing of a wrong box | It is left: chunks that start before more is known count too little, and the run can go beyond its budget. Looking at units spread over every file costs large and remote ones a round trip, until such a file is met. Answers OQ-295 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
@@ -572,7 +589,16 @@ A point cloud holds the points of one chunk as one column per attribute.
   most 10⁻² of a step (0.00002 for offsets of 9,400,000 and a scale of 0.001).
   Otherwise it produces one warning per source. A value that does not fit in
   `i32` is an error that names the source, the axis, and the coordinate as the
-  source gives it. The converted coordinates are those that stages read and
+  source gives it. It is found before a point is read, in every run, where the
+  headers leave no doubt: a source of which a chunk, or the merged file, reads
+  every point, and whose declared box lies wholly outside what the scale and
+  offset can hold. The whole run is refused then, also with `--keep-going`
+  (EN-10). A box that the scale and offset of its own source cannot hold
+  says nothing, and with `head` or a flag that goes by the record number a point
+  may be dropped before it is converted: then the points decide. That error names
+  the source that gives the scale too, and says to name one of a coarser scale
+  first, or to write one file per source, or to run the sources apart when no
+  file is written. The converted coordinates are those that stages read and
   outputs hold. Which chunk a point belongs to, and which cell of a raster, is
   decided on the coordinate of the source instead (DM-16, D136): the sources of
   two chunks may differ, and with them the numbers a point is rounded to.
@@ -1023,7 +1049,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   source without CRS differs from one that has one. The warning is one for
   the catalog: it names the first source, the first that differs, and counts
   those that differ. A CRS that a VPC does not declare is compared once its
-  file was opened (IO-47).
+  file was opened (IO-47). When it does not declare that of the first source, and
+  a stage uses it, the header of that file is read before the first point,
+  whether or not a chunk reads the file, for `info` also in a run without
+  points; one that cannot be read is an error (D293).
 - **DM-40.** The CRS module embeds a table of EPSG codes and their WKT, the
   `crs-definitions` crate (D19): 6,184 codes from 2000 to 32766. A code with
   a non-empty entry in the table gives its WKT and its kind, the root of
@@ -1219,8 +1248,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   holds a descriptor any more is it an error, of the run (IO-17). The bound
   stays low, and is at least 1, also when descriptors become free: asked for
   again, they would be taken from the outputs and the connections, for which no
-  idle file is closed. It is 96 again once no local file is held any more, open
-  or closed, and so for the next run of a process.
+  idle file is closed. The run warns of a lower bound at its end, with the
+  number. It is 96 again once no local file is held any more, open or closed,
+  and so for the next run of a process.
 
   A local file must have the length and the time of modification that it had when
   it was opened first. The open file is asked for them after the bytes of every
@@ -2123,10 +2153,10 @@ proxy; and URLs with their query string at the trace level of its logs
   (D174): the bytes stay where they are, without descriptor, and a warning
   gives the number of the attributes whose bytes the points hold and the names
   of the first 8. A copy that keeps the records of its source keeps their
-  minimum, maximum and no-data values too, also when a stage has changed the
-  values. When more than 5,461
-  attributes are written the warning of DM-3 is given for the written file. A
-  name or a description that the source gave in bytes that are not UTF-8 is
+  minimum, maximum and no-data values too, but those of an attribute whose
+  values a stage wrote, which are cleared with their option bits. When more than
+  5,461 attributes are written the warning of DM-3 is given for the written file.
+  A name or a description that the source gave in bytes that are not UTF-8 is
   written back as those bytes. A name longer than the 32 bytes of its field is
   cut to 31 at most, at a character, with a warning (D60, V90); a longer
   description is cut. A typed attribute is always the first descriptor of
@@ -2142,7 +2172,7 @@ proxy; and URLs with their query string at the trace level of its logs
   them. When a stage only removes the first, the bytes of the second stay with
   their descriptor (D26), and a reader of the written file finds an attribute of
   the name that was removed, with the values of the second (lasR writes one that
-  holds 0): the plan gives a warning that says so (P2a-7). A name that is empty
+  holds 0): the plan gives a warning that says so. A name that is empty
   or holds a NUL, which ends it, is an error at plan time too. More than the 341
   descriptors that one record holds go into several, one after the other (V91).
   An attribute that PDAL takes for one of its own dimensions, such as `z` or
@@ -2370,7 +2400,9 @@ proxy; and URLs with their query string at the trace level of its logs
   vertical key too: LAS 1.4 R15 gives its minor revision as always 0, and
   LAStools' `lasinfo` warns of another, where IO-56 writes 1.1.1 in a GeoTIFF
   file. Key records that a source holds in extended records are written as
-  ordinary ones when they fit, as a WKT is.
+  ordinary ones when they fit, as a WKT is. Of several key directories (D155)
+  every one is copied, in its order; when one of them does not fit, each stays
+  the kind of record that it was.
 
   The WKT record ends with one NUL, as the LAS standard asks (LAS 1.4 R15,
   "OGC Coordinate System WKT Record": "shall be a null-terminated string"): a
@@ -2420,13 +2452,25 @@ proxy; and URLs with their query string at the trace level of its logs
   week, convert the times too, the first only when the header says adjusted,
   so that a wrong header is corrected before) (D137;
   lasR writes the mix, V97). The encoding of a source is what its header says,
-  also when its times are all 0 (D139). For headers that are wrong, an option
-  of `write_las` states the encoding of the times instead (D140, P2a-7). A
+  also when its times are all 0 (D139). For headers that are wrong, the key
+  `gps_time_type` of `write_las`, `week` or `adjusted`, states the encoding of
+  the times of all its sources instead (D140): bit 0 is the one stated, nothing
+  is refused for two encodings, and no time is changed. lasR has no such key. For
+  a file without `gpstime` a warning says that it has no effect. A time that a
+  stage sets is taken to be of the encoding of the file; when a stage sets that
+  of every point, no time of a source is left, sources of both encodings go into
+  one file, and the bit is that of the first source, or the one stated. A
   source whose point format has no GPS time has none, whatever its bit says:
   its times read as 0 (DM-9), and the bit is that of the sources that have
   times. Times are not converted: the week that would make a week time
   absolute is in no header, and could come as an option; the other way the
   week would be lost.
+
+  An EPT dataset is of the encoding of its probe tile (IO-38). That a tile is of
+  the other is known when the tile is read, and refused then: a chunk fails when
+  it gives a file with `gpstime` a point and the reader kept points of such a
+  tile for it, core points, or with `keep_buffer` any. It fails in both modes
+  alike (EN-40), also when a stage dropped all points of the tile (OQ-235).
 
 ### 5.5 LAZ
 
@@ -3343,22 +3387,23 @@ a neighbour, or the area of a query.
     points after the last candidate and the columns of the others, little: over
     the same regions the `bcts` tiles, if they had no chunk table, would decode
     80 to 87 % of their points. Each query costs such a pass.
-- **IO-49.** Otherwise the file is decoded and filtered by position. While
-  doing so the reader records the bounding box of each LAZ chunk and keeps it
-  for the run, so later reads of the same file decode only the chunks that
-  touch the region. The boxes are in the coordinates of the file (DM-16), so
-  that they serve chunks of any scale. An uncompressed file is read in pieces of
-  1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
-  those of chunks that are read together (IO-29). LAZ stores X and Y of the
-  point formats 6 to 10 apart, and they take 40 to 47 % of the time of all
-  attributes, 67 to 71 % of that of X, Y, Z and the classification. So where
-  the chunks that a piece of an unknown box is decoded for take less than 0.4
-  of the area of the file, a job looks at X and Y first, and leaves the piece
-  when they show no point for its chunk. After four looks at a file in a row
-  that spared nothing it looks at every eighth piece alone, until one is spared
-  again. The points, the strays (DM-24) and the errors (EN-43) are the same with
-  and without a look. Of the formats 0 to 5, whose records are coded in one
-  piece, a piece of an unknown box is decoded whole.
+- **IO-49.** Otherwise the file is decoded and filtered by position. While doing
+  so the reader records the bounding box of each LAZ chunk and keeps it for the
+  run, so later reads of the same file decode only the chunks that touch the
+  region. The boxes are in the coordinates of the file (DM-16), so that they
+  serve chunks of any scale. An uncompressed file is read in pieces of 1,000,000
+  records, whose boxes are kept in the same way (OQ-178), and so are those of
+  chunks that are read together (IO-29). LAZ stores X and Y of the point formats
+  6 to 10 apart, and they take 40 to 47 % of the time of all attributes, 67 to
+  71 % of that of X, Y, Z and the classification. So where the chunks that a
+  piece of an unknown box is decoded for take less than 0.4 of the area of the
+  file, a job looks at X and Y first, and leaves the piece when they show no
+  point for its chunk. A look spared nothing when its chunk needs the piece, or
+  another one for which it is decoded. Once the looks at a file that spared
+  nothing outnumber the others by four, a job looks at every eighth piece alone,
+  until one is spared again. The points, the strays (DM-24) and the errors
+  (EN-43) are the same with and without a look. Of the formats 0 to 5, whose
+  records are coded in one piece, a piece of an unknown box is decoded whole.
 - **IO-50.** When several query chunks read the same plain file, the file is
   decoded once and its points are routed to those chunks. The same holds for
   every unit that chunks of a grid, of queries or of a split share, an octree node
@@ -3656,7 +3701,9 @@ Before reading any point the planner decides what to read and how.
   opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
   so that a damaged page is refused. Whether a file can be written where an
   output goes, on a full disk or in a directory without the permission, is not
-  looked at here: only a write shows it, and `lasr plan` makes none.
+  looked at here: only a write shows it, and `lasr plan` makes none. When a run
+  starts, and before it reads, a file is made in the directory of every output,
+  and is gone at once: this finds the directory, not the disk that fills later.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -3741,12 +3788,14 @@ Before reading any point the planner decides what to read and how.
   (6.4). A pipeline that reads no points (only headers) reads none.
 - **EN-17.** `lasr plan` prints the plan without executing it: chunks, buffer,
   mode, attributes decoded, and the estimates of EN-13 in total. It makes every
-  check of `lasr run` before the first point (EN-10), lists the units of every
-  chunk as a run does (EN-14), reads no point and writes no file. With `--json`
-  it writes one JSON object, with a line for each chunk and each source:
+  check of `lasr run` before the first point (EN-10), those of the stages among
+  them, tells the same warnings, and lists the units of every chunk as a run does
+  (EN-14). It reads no point and writes no file. A stage that this version does
+  not run yet is a warning, where a run is refused. With `--json` it writes one
+  JSON object, with a line for each chunk and each source:
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
     and `memory`, with the `budget` and what is left of it for `chunks`
-    (EN-23), in bytes;
+    (EN-23), in bytes, both as the run has them;
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
     sources whose headers were read, flags included; both empty when no point is
     read;
@@ -3820,7 +3869,9 @@ Before reading any point the planner decides what to read and how.
   chunks. What the first take is the sum of three settings, the limits of IO-11,
   IO-12 and IO-14, 1 GiB with the defaults
   (`SchedulerSettings::reserved_bytes`); with a budget of less than 2 GiB they
-  are smaller, so that they take half of it at most (`with_budget`, D222). The
+  are smaller, so that they take half of it at most (`with_budget`, D222). When
+  every source is a local file, which is read without them, they take nothing, in
+  a run and in what `lasr plan` prints. The
   points that wait for chunks of one window (IO-50) are reserved too, 256 MiB or
   an eighth of the budget. This one is an estimate and not a bound: the lists of
   the units, of which two windows take another eighth of the budget at most, and
@@ -3894,47 +3945,87 @@ A stage provides:
   stream and under which condition, whether its result depends on the order
   of points, whether it prevents the automatic split (EN-12), and an estimate
   of the memory it needs per point and per unit of area;
-- `prepare`, called once before reading: checks parameters and connections,
-  declares sinks;
-- for loaded mode, `process`, called once per chunk with the point cloud and
-  the products of earlier stages;
-- for streaming mode, `begin_chunk`, `process_batch` (called concurrently for
-  the batches of a chunk) and `end_chunk`;
-- `finish`, called once after all chunks, in a single thread, with the partial
-  results in chunk order.
+- its making from the read plan: it checks its parameters and connections, and
+  creates nothing (EN-10);
+- `prepare`, called once before reading: it creates the files of the run that
+  the stage writes, and their spill files. `needs` says what memory it takes
+  beside the chunks and for each of them, and `sink` gives its ordered output
+  (EN-30);
+- the calls of a chunk: `begin`; `points`, on the thread pool, which gets the
+  points and may change them; `take`, with what each call of `points` gave, in
+  reading order; `end`; and `commit`, once every stage of the chunk has ended,
+  where the files of the chunk get their names (EN-37);
+- the calls of the run, in a single thread: `join`, with the output of each
+  chunk in the order of the chunks, while others still run (EN-31); after the
+  last chunk `finish` of every stage, then `result` of every stage, which gives
+  its element of the result (EN-9) and commits its merged file.
+
+A stage commits or discards each file that it creates. One that is forgotten,
+when all else went well, is an error of the chunk or of the run: the result
+would name a file that is not there.
+
+The same calls serve both modes. In loaded mode `points` is called once, with
+the whole chunk, and a stage goes from `begin` to `end` before the next one
+begins; in streaming mode the stages of a chunk begin together, `points` is
+called for each batch, several at a time, and the stages end in their order. All
+calls of a chunk but `points` are made on its own thread, and may wait.
+
+| A chunk that | gives a stage |
+|---|---|
+| has no point, or none left (EN-46) | `begin`, `end` and `commit`, without `points` |
+| a `stop_if` before the stage stopped (EN-47) | nothing, `join` included |
+| failed in a run that keeps going (EN-44) | `join` without an output |
 
 A sketch, to fix ideas. Names and signatures are not normative.
 
 ```rust
-pub trait Stage: Send + Sync {
-    fn describe(&self) -> StageInfo;
-    fn prepare(&self, run: &RunContext) -> Result<()>;
-    fn process(
-        &self,
-        cloud: &mut PointCloud,
-        cx: &ChunkContext,
-    ) -> Result<Partial>;
-    fn finish(
-        &self,
-        partials: Vec<(ChunkId, Partial)>,
-        run: &RunContext,
-    ) -> Result<StageResult>;
-}
+pub trait Execute: Sync {
+    type State;
+    type Part: Send;
+    type Output: Send;
+    type Sum: Default + Send;
 
-pub trait StreamingStage: Stage {
-    type State: Sync;
-    fn begin_chunk(&self, cx: &ChunkContext) -> Result<Self::State>;
-    fn process_batch(
+    fn needs(&self, threads: usize) -> Needs;
+    fn prepare(&mut self, files: &OutputFiles) -> Result<()>;
+    fn sink(&self) -> Option<&dyn Ordered>;
+
+    fn begin(&self, chunk: &StageChunk) -> Result<Self::State>;
+    fn points(
         &self,
-        state: &Self::State,
-        batch: &mut Batch,
-        cx: &ChunkContext,
+        chunk: &StageChunk,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Self::Part>;
+    fn take(
+        &self,
+        chunk: &StageChunk,
+        state: &mut Self::State,
+        part: Self::Part,
     ) -> Result<()>;
-    fn end_chunk(
+    fn end(
         &self,
+        chunk: &StageChunk,
         state: Self::State,
-        cx: &ChunkContext,
-    ) -> Result<Partial>;
+    ) -> Result<Self::Output>;
+    fn commit(
+        &self,
+        chunk: &StageChunk,
+        output: &mut Self::Output,
+    ) -> Result<()>;
+
+    fn held(&self, output: &Self::Output) -> usize;
+    fn join(
+        &self,
+        run: &StageRun,
+        sum: &mut Self::Sum,
+        chunk: &Chunk,
+        output: Option<Self::Output>,
+    ) -> Result<()>;
+    fn finish(&self, run: &StageRun, sum: &mut Self::Sum) -> Result<()>;
+    fn result(
+        &self,
+        run: &StageRun,
+        sum: Self::Sum,
+    ) -> Result<Option<StageResult>>;
 }
 ```
 
@@ -3959,7 +4050,12 @@ pub trait StreamingStage: Stage {
   (EN-24). The sink is told when a chunk has ended. One that failed in a run
   that keeps going (EN-44) is taken back out of the output (D212).
 - **EN-31.** A reducer receives one partial result per chunk and combines
-  them in chunk order in `finish`. Partial results that are merged across
+  them in chunk order, while the run goes on, so that it holds their sum and not
+  all of them. The results of chunks that ended wait for the first that has not.
+  Each counts with 2 KiB and with what the stage says that it holds beyond, and
+  together they have a sixteenth of the budget at most (EN-23). A chunk whose
+  result finds no room waits with it, but the first never does, as in EN-30.
+  Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
 
 ### 6.6 Products and connections
@@ -4118,33 +4214,35 @@ pub trait StreamingStage: Stage {
   cancels the run, and its message is the error of every remote read not yet
   given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
-  standard error and recorded in the run report (EN-49), as an object with its
-  `index`, `name` and `error`, in chunk order; the other chunks run, and the
-  exit status is 1. A panic in the work of a chunk is such a failure (D213);
-  one of an output ends the run. The result keeps the shape of EN-9: the
-  elements of the stages hold what the other chunks produced, a failed chunk
-  listing no file and giving the metric values of a chunk without core points
-  (ST-3, D25). No element is added for failed chunks, because the result is the
-  array of stage results that lasR's front ends read, and an element that is not
-  a stage's would break them. An error that says that the run has ended, by a
-  cancel or by a panic of the scheduler (IO-17, D130), is not that of a chunk:
-  the run stops with it, as EN-43 says, since every later remote read would fail
-  with it too. The same holds for every other error that IO-17 says ends the
-  run: one that leaves open whether the data is there, such as that of a server
-  that is overloaded after all retries or of a machine without a file descriptor
-  left (D145, D149, D162), or an answer that is no tile or page of an EPT
-  dataset (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while
-  a header is read (EN-43), a defect of lasr-rs that says nothing of the file;
-  that of an EPT dataset whose tiles do not hold the points of their nodes
-  (IO-40, D132), and that of a COPC file of which a node holds points outside
-  its cube, once a query left nodes out (IO-34, D161), since chunks done before
-  may be short; that of a `.lax` index that the points show to be wrong (IO-48,
-  D191), for the same reason; and that of an EPT dataset whose hierarchy is too
-  large (IO-39, D159), which cannot be read whole whatever comes next.
-  `Error::concerns_run` is true for all of them. A COPC file that is too large
-  (D87) is an error of that file: its hierarchy is read whole before any of its
-  points, so that no chunk was made from it, and each query finds the same. So
-  is one whose hierarchy is damaged (D84).
+  standard error as it fails and recorded in the run report (EN-49), as an
+  object with its `index`, `name` and `error`, and in `files` the names of the
+  files that it had committed before it failed (OQ-212), in chunk order; the
+  other chunks run, and the exit status is 1. A panic in the work of a chunk is
+  such a failure (D213); one of an output, or of a stage outside of its chunks
+  (6.5), ends the run. The result keeps the shape of EN-9: the elements of the
+  stages hold what the other chunks produced, a failed chunk listing no file and
+  giving the metric values of a chunk without core points (ST-3, D25). No
+  element is added for failed chunks, because the result is the array of stage
+  results that lasR's front ends read, and an element that is not a stage's
+  would break them. An error that says that the run has ended, by a cancel or by
+  a panic of the scheduler (IO-17, D130), is not that of a chunk: the run stops
+  with it, as EN-43 says, since every later remote read would fail with it too.
+  The same holds for every other error that IO-17 says ends the run: one that
+  leaves open whether the data is there, such as that of a server that is
+  overloaded after all retries or of a machine without a file descriptor left
+  (D145, D149, D162), or an answer that is no tile or page of an EPT dataset
+  (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while a header
+  is read (EN-43), a defect of lasr-rs that says nothing of the file; that of an
+  EPT dataset whose tiles do not hold the points of their nodes (IO-40, D132),
+  and that of a COPC file of which a node holds points outside its cube, once a
+  query left nodes out (IO-34, D161), since chunks done before may be short;
+  that of a `.lax` index that the points show to be wrong (IO-48, D191), for the
+  same reason; and that of an EPT dataset whose hierarchy is too large (IO-39,
+  D159), which cannot be read whole whatever comes next. `Error::concerns_run`
+  is true for all of them. A COPC file that is too large (D87) is an error of
+  that file: its hierarchy is read whole before any of its points, so that no
+  chunk was made from it, and each query finds the same. So is one whose
+  hierarchy is damaged (D84).
 - **EN-45.** A signal that asks the program to stop cancels the run at once, the
   chunks before a failed one included: no chunk is started, no piece of an
   output is written and no request is made any more, and running chunks stop at
@@ -4159,8 +4257,19 @@ pub trait StreamingStage: Stage {
   `nohup` or by a shell that starts it in the background, goes on ignoring that
   one. The error of the run is then the signal, the first that came, also when a
   chunk had failed before, and the exit status is 130 for `SIGINT` and on
-  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes
-  after the last chunk ended changes nothing in them.
+  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1). A signal that comes
+  after the last chunk, while the stages finish, ends the run too, as long as no
+  file of the run has its name: from the first on they all get theirs, and a
+  signal changes nothing, unless something is left that goes to standard output,
+  a pipe or a device: the result, or a result or a report whose file is one.
+  Nobody may ever read it (OQ-230): the signal ends the program at once with its
+  status, and what is not written by then is not, whether it came before the
+  first byte or after it. A run that a signal ended
+  writes no report to a pipe or a device. A log, a progress or a timings file
+  that is a pipe waits for its reader before the run starts, when a signal ends
+  the program too; one whose reader stops reading holds the run until the second
+  Ctrl-C. It is closed when the run has ended, before a result or a report goes
+  to a pipe, so that one script can read one after the other.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -4190,24 +4299,31 @@ pub trait StreamingStage: Stage {
 
 - **EN-48.** Progress goes to standard error: chunks done, points read, bytes
   fetched. `progress_file` holds the percentage of the chunks done, a number
-  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the start.
-  A chunk that failed counts as done (`--keep-going`), and 100 comes when the run
-  has gone through its chunks and its files are committed, also when some failed
-  (D207), so that who waits for it does not wait for ever; a run that an error or
-  an interrupt ends never reaches it.
-  `log_file` holds the processing options and one line per chunk, and
-  `profile_file` per-stage timings; their text is not specified
-  (`processing_log_files` keeps lasR's for reference only). The three are written
-  under their own names from the start, and stay after a failure. One that
-  cannot be created fails the run before reading; one that can no longer be
+  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the
+  start. A chunk that failed counts as done (`--keep-going`), and 100 comes when
+  the run has gone through its chunks and its files are committed, also when
+  some failed (D207), so that who waits for it does not wait for ever; a run
+  that an error or an interrupt ends never reaches it. The files of the result
+  and of the report are written before it, and it does not come when one of them
+  cannot be (OQ-211); one that is a pipe or a device comes after it, since its
+  reader may never come. `log_file` holds the processing options and one line per
+  chunk, and `profile_file` per-stage timings; their text is not specified
+  (`processing_log_files` keeps lasR's for reference only). The three are
+  written under their own names from the start, and stay after a failure. One
+  that cannot be created fails the run before reading; one that can no longer be
   written gives one warning, and the run goes on (V230).
-- **EN-49.** A run report in JSON is available on request. It holds, per
-  stage, time and points in and out; the I/O counters of IO-13; the peak
-  memory; the plan estimates beside the measured values; skipped units
-  (IO-17), failed chunks (EN-44), points outside declared bounds (DM-24), the
-  warnings and the partial outputs that were kept (EN-39). Each list names 1,000
-  entries at most, of skipped units 1,000 pages and 1,000 tiles, the first in the
-  order of the chunks or of the catalog, and counts the others.
+- **EN-49.** A run report in JSON is available on request. It holds, per stage,
+  time and points in and out; the I/O counters of IO-13; the peak memory; the
+  plan estimates beside the measured values; skipped units (IO-17), failed
+  chunks (EN-44), points outside declared bounds (DM-24), the warnings and the
+  partial outputs that were kept (EN-39). Each list names 1,000 entries at most,
+  of skipped units 1,000 pages and 1,000 tiles, the first in the order of the
+  chunks or of the catalog, and counts the others. Of warnings and of failed
+  chunks no more than these are printed either. The points of a stage are those
+  of the chunks that did not fail. A value that is not known is `null`: the
+  bytes read when a source is local (OQ-213), and what a chunk took in truth.
+  The report is the same for any number of threads, but for times, memory and
+  what depends on time by its nature, such as the counters of IO-13.
 
 ## 7. Filters and metrics
 
@@ -4495,16 +4611,35 @@ is an execution detail and does not change results.
   Its filter follows EN-29 and 7.2. `reader_las` is an old name of
   `reader`.
 - **ST-2.** `info`. Prints, per chunk, once for the pieces of one that the
-  automatic split cuts (EN-12), a description of the source in the
-  layout of lasR's: the lines `Source`, `Size`, `Extent`, `Points`, `Area`,
-  `Density` and `Coord. ref.`, then the schema, one line per attribute with
-  its name, type and description. The values are this engine's: the CRS line
-  holds the name the WKT gives (read, or from the EPSG table, DM-40), or the
-  EPSG code when no WKT is known (lasR's name comes from GDAL), and the
-  schema lists the attributes of DM-2 (lasR also lists its internal
-  `flags`). Under this command line the text
-  goes to standard error (CL-2, V23). `info_example` keeps lasR's text for
-  reference only.
+  automatic split cuts (EN-12), a description of the source in the layout of
+  lasR's: the lines `Source`, `Size`, `Extent`, `Points`, `Area`, `Density` and
+  `Coord. ref.`, for a COPC file the depths of its octree (VF-3), then the
+  schema, one line per attribute with its name, type and description. The
+  source of a chunk is the first that it owns points of, or else the first that
+  it reads. Extent, count and CRS are those of the catalog, for a file of a VPC
+  what the VPC says, whatever the filter, the queries and the depth limit of
+  the reader; `Points` and what follows from it are `not known` for a dataset
+  of EPT that does not give its count (D95), and `Source` is `EPT` for one. The
+  values are this engine's: the CRS line is of the CRS at the place of the
+  stage (DM-37, DM-39) and holds the name the WKT gives (read, or from the EPSG
+  table, DM-40), or the EPSG codes when no WKT is known (lasR's name comes from
+  GDAL), `not known` without either, and `none` without a CRS. The unit of
+  lengths is `m`, `ft` or, where the CRS gives neither, `units` (OQ-224). The
+  schema is that of the source with what the stages before `info` did to it,
+  whatever the run decodes of it (EN-11), and lists the attributes of DM-2
+  (lasR also lists its internal `flags`, V275). A point counts as the bytes of
+  its attributes and one for its flags. The lines of the depths give the number
+  of levels, and for each level from 0 its points, its nodes that hold points
+  (V278), the spacing (that of the root, halved at each level), its points over
+  the area of the file, and those of it and of all levels above it over that
+  area. They come from the hierarchy, which a run that has the points read for
+  nothing else reads for them. The text of the pieces of a chunk is printed
+  with the first piece that comes to `info`: those that a `stop_if` stopped, or
+  that failed under `--keep-going`, print none. An `info` behind a stage that
+  left no point prints all the same, although EN-46 skips the stages behind it:
+  its text is of the source, whose schema and count do not depend on what a
+  filter left (V277). Under this command line the text goes to standard error
+  (CL-2, V23). `info_example` keeps lasR's text for reference only.
 - **ST-3.** `summarise`. Counts core points only, after the stage filter. Its
   result holds `npoints`, `nsingle`, `nwithheld`, `nsynthetic`;
   `npoints_per_return` and `npoints_per_class` as arrays of `[key, count]`
@@ -4576,7 +4711,16 @@ is an execution detail and does not change results.
 - **ST-8.** `rasterize`. Cells are computed from the points of DM-32 or
   DM-33; a `.vrt` output follows IO-58.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
-  chunk without core points (V35).
+  chunk without core points (V35), nor for one of which the condition of the
+  stage leaves no point (V253). The file of a run is written also when no chunk
+  gave it a point, with 0 points (V254, D237), with two exceptions, in which an
+  earlier file stays under the name and a warning says that none is written: when
+  no chunk comes to the stage, since `stop_if` stopped every one before it
+  (EN-47) or the query meets no source, which the plan says; and when a chunk
+  failed in a run that keeps going (EN-44), since the points may be missing for
+  that alone. Points marked as removed are not written, with `keep_buffer`
+  neither. The points of a chunk are written in the reading order of FX-16, those
+  of a COPC file by the keys of its nodes (V283, OQ-234).
 
 ## 9. Command line
 
@@ -4610,10 +4754,22 @@ named `--json`. An option with a value is given once, and `--progress` not with
 not a URL. `lasr plan` checks the options that name files as `lasr run` does and
 writes none of them.
 
+`lasr run` goes in this order. The command line is read, signals are listened to
+(EN-45), and the soft limit of open files is raised to the hard one, before the
+first file is opened (D230). Then come the checks of plan time (EN-10), which
+leave nothing on the disk, and the directories of the result and the report are
+tried, so that a name that cannot be written costs no run. The run follows, then
+its files are ended, the result and the report get theirs, and the progress says
+100 (EN-48). The user is told how the run ended. What goes to a pipe, a device or
+standard output comes last, the result before the report, whose warnings then
+say when the result could not be written.
+
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
   is invalid, which includes every refusal at plan time (EN-10); 130, 143 or 129
-  when a signal stopped the run (EN-45), which goes before the others. While a
+  when a signal stopped the run (EN-45), which goes before the others. A file or
+  a directory that takes no result, report, log or output, found before the first
+  point is read, gives 1 (OQ-229). While a
   run is planned a signal ends the program at once: nothing was written. For
   `lasr run` and `lasr plan` a source that is missing or cannot be read is found
   when the catalog is built, at plan time, and gives 2. `lasr info` has no plan:
@@ -5209,7 +5365,14 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
+| V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both, but none, with a warning, when no chunk gives a point and one failed (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
 | V269 | With a buffer, lasR v0.23 indexes each file that has no `.lax` beside it before it reads it, says so in a message, and writes the index into the directory of the file; when that cannot be written to, the run ends with an error (`cannot open file … for write`). Reading without a buffer it did neither (run in the reference image on LAZ files without an index, one directory mounted read-only) | Nothing is written beside the inputs, unless the pipeline has `write_lax` (IO-51); a file without an index is read by the boxes of its pieces (IO-49) | Inputs are often read-only or shared |
+| V275 | `info` lists the internal byte `flags` among the attributes and counts it in the bytes of a point: 17 attributes and 31 bytes for a file of format 1. It writes a space after a count below 1,000, and "bytes per points". An attribute that a stage added stands after the flags (run in the reference image) | `flags` is not listed; its byte counts for the flags of the file, which are listed too: 16 and 30 (ST-2). No space follows a count; `Desc:` keeps the one behind it when an attribute has no description. All attributes stand before the flags, added ones too | The list is that of the attributes a pipeline can name |
+| V276 | `info` prints `(null)` for the CRS of a file without one, of one with user-defined GeoTIFF keys and of one with a geographic key alone, with `m` as the unit of all three; for a projected key with a vertical one, the name of the projected CRS alone; `EPTF (v1.4)` for a dataset of EPT, which has no version (run in the reference image on `crs/none.las`, `geotiff_user_defined.las`, `geotiff_geographic.las`, `geotiff_projected_vertical.las` and `pdrf6/ept`) | `none`, `not known`, the name, or both codes; `units` where no unit is known, and for degrees; `EPT` (ST-2) | The text says what is known |
+| V277 | For a query and for a chunk of a grid, `info` prints the box of the chunk with its buffer as the extent, for a chunk by file the box of the file with the buffer around it. As the points it prints those of all files that the chunk reads, whole, and, when no stage needs points or the run streams, those of the whole catalog for every chunk: 225 for each of two tiles of 113 and 112 without a grid, a buffer or a query. A run that loads points prints the count and the box of those that the chunk holds, its buffer included: 121 for each of these tiles, and for a rectangle with 4 points a density of `inf`. The density divides the one by the other: 83.4 for 2.9 with a circle of 3 m, 5.2 to 23.5 with a grid of 20 m and a buffer of 2 m (`pdrf6/dataset.las`), and 2.8e19 per m² for a chunk of a grid that is a point at the corner of the catalog (`edges/tiles`). For a dataset of EPT with a rectangle it prints the extent of the dataset with 748 points, of 3,002. Behind a `filter` that left no point, in a run that loads points, it prints 0 points and an extent of ±1.8e308. An area that prints as 0.0 gives a density all the same: 1066677946.9 points per m² for `scales/coarse.las` (all run in the reference image) | The extent, the count and the density of the source, whatever is left of its points (ST-2, D294); a density of 0 for an area of 0, as in ST-3 | Defect: a density of points that are elsewhere |
+| V278 | `info` counts the nodes of a COPC hierarchy that hold no point: 150 for the 149 of `pages.copc.laz` | Nodes with points are counted (ST-2) | An empty node is no voxel with points |
+| V283 | The points of a COPC file are written in the order in which its nodes lie in the file (`write_las_copc_query`) | By the keys of the nodes: depth, then x, y, z (FX-16). The points are the same | One reading order for COPC and EPT, which does not depend on the program that wrote the file |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5373,7 +5536,7 @@ they stay cheap:
 | OQ-166 | An output of `write_las` that ends neither with `.las` nor with `.laz`. LASlib goes by the extension and writes text, other formats, or a LAS file under another name than the result gives (V226). Options: (a) an error with the pipeline, before anything is read, as built; (b) as lasR, which needs a writer of text that nothing else asks for; (c) a LAS file under the name as given. `a.copc.las`, which no option of COPC makes, is written as `a.las`, as lasR does. Recommendation: (a). Answered on 2026-12-24 (D204): (a) | Answered |
 | OQ-167 | Whether an output is sent to the disk (`fsync`) before it takes its name (EN-37). Without it a power cut can leave an empty or cut file under the final name on some file systems, and some network disks say that they are full only then. Measured on 2026-12-24 on the development machine (ext4 on a cloud disk, other work running): 11 to 44 ms more for each file of 100 kB, and no difference beyond the noise for files of 20 MB and 1 GB. Options: (a) always, as built; (b) never; (c) a setting. Recommendation: (a): the coordinator of a chunk waits, not a thread of the pool. Answered on 2026-12-24 (D205): (a) | Answered |
 | OQ-168 | A `.lax` index that lies beside an existing `a.las` or `a.laz` when the output of that name replaces the file. It describes the points of the old file: lasR and other LASlib programs then use it (V86), and lasr-rs drops it with a warning or ends a later run with an error (IO-48, D191). Options: (a) it is left, as lasR does, and as built; (b) it is left, with a warning that names it; (c) it is removed when the new file is committed, as IO-56 does with a stale `.aux.xml`. The old index is wrong unless the new file holds the same points in the same order, as after a rerun. But `a.las` and `a.laz` share `a.lax`, so that removing it could take the index of an input, and a run does not delete a file that it did not make. Recommendation: (b). P2a-7 would build it. Answered on 2026-12-24 (D206): (b) | Answered; built by P2a-7 |
-| OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. A `write_las` with `keep_buffer` to one file for the run writes the points of the buffer of each chunk: cut, the points along the inner cuts would be written more than once. EN-12 named none of the three. Options: (a) all three prevent the split; (b) `head n` and the merged file with buffers do, and the text of `info` is printed once for the pieces of a chunk, as built: it describes the source and needs no point, and a diagnostic stage must not make a large octree load whole; (c) none does. Recommendation: (b). Answered on 2026-12-24 (D208): (b) | Answered; `info` is built by P2a-6b |
+| OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. A `write_las` with `keep_buffer` to one file for the run writes the points of the buffer of each chunk: cut, the points along the inner cuts would be written more than once. EN-12 named none of the three. Options: (a) all three prevent the split; (b) `head n` and the merged file with buffers do, and the text of `info` is printed once for the pieces of a chunk, as built: it describes the source and needs no point, and a diagnostic stage must not make a large octree load whole; (c) none does. Recommendation: (b). Answered on 2026-12-24 (D208): (b) | Answered; `info` prints one text for the pieces (P2a-6b) |
 | OQ-172 | What `set_crs` does with a WKT that cannot be parsed, or that is longer than is parsed, and what with a code outside the EPSG table that comes with a WKT. DM-37 named neither. They are two questions. The WKT: lasR fails on one that GDAL cannot import. Options: (a) an error at plan time, as built; (b) the text is taken as it is, with a warning, as the WKT of a file is. Recommendation: (a): a text typed into a pipeline can be corrected, one in a file cannot. The code: lasR takes any code of PROJ's database and ignores the WKT (V57): it runs with 9473 and with 5713 beside a WKT, and fails with 999999 (run in the reference image). Options: (a) an error, as for the code alone; (b) the code is accepted and is the one reported, with a warning when the root of the WKT carries another, as built. Recommendation: (b): the WKT is the CRS, and the table, which lacks many valid codes, has nothing to add to it. Answered on 2026-12-24 (D209): (a for the WKT, b for the code) | Answered |
 | OQ-173 | What a stage does with a name that the points lack when the source has extra-bytes descriptors that were not read (D166, more than are read). The plan asks for an error where a condition, a metric or a stage names one. `add_attribute`, `remove_attribute(s)` and `keep_attributes` accept an unknown name otherwise. Options: (a) an error for all of them, as built: an attribute would be there twice, stay, or be lost without a word; (b) an error only where a value is read or written, a warning for the others. Recommendation: (a): such a file is damaged or made to do harm, and the message names the cause. Answered on 2026-12-24 (D210): (a) | Answered |
 | OQ-176 | For how many chunks at a time the units are listed. The cache of read units (IO-12) wants to know every chunk that needs a unit, and a run can have a million chunks over files of a million units (EN-42). Options: (a) for a window of chunks that follow each other, as built: up to 4,096 chunks, 128 open sources and 1,048,576 uses of a unit; a unit that chunks of two windows need can be read twice; (b) for the whole run, with an error above a limit. Recommendation: (a). Answered on 2026-12-24 (D224): (a) | Answered; built |
@@ -5382,21 +5545,34 @@ they stay cheap:
 | OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) of local sources while the run is planned, whenever they have more points together than the limit, which costs no request; of remote ones while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk of every source while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a). Answered on 2026-12-24 (D227): (a) | Answered; built |
 | OQ-183 | How often the first bytes of one remote file are read again because its `ETag` or `Last-Modified` is another (IO-1, D219). Servers behind a balancer have a tag each, and some servers make one for every answer. Options: (a) up to eight times for a new tag and eight for a new date of each open file, after which the one that keeps changing means nothing, and up to eight times for one attempt of an answer whose version no reading shows, as built: a balancer costs a few requests for each server, a server with a tag for every answer eight, and a file that is replaced after that is found by its date or its length alone; (b) without a bound, which can double the requests of a run; (c) once, at the first answer for the points, which misses a file that is replaced later. Recommendation: (a). Answered on 2026-12-24 (D228): (a) | Answered; built |
 | OQ-184 | What is compared of a remote file whose `ETag` or `Last-Modified` changed (IO-1, D219). Options: (a) its first 64 KiB, as built: the header and, but for long records, all of them, with the points that lie there, by the request with which every file is opened; a file whose first 64 KiB are the same and whose later points are others, one that was classified again in place for example, goes on, with a warning when both the tag and the date are others; (b) the header and its records alone, which lets more of such files go on; (c) nothing: another tag of the same kind is the error, which would end runs over sound files behind a balancer; (d) as (a), with one warning for a file whose tag changed, which would say so for each balancer too. Recommendation: (a). Answered on 2026-12-24 (D229): (a) | Answered; built |
-| OQ-188 | How many local files are open at once (IO-5). A process may open 256 files on macOS and 1,024 on most Linux systems, connections and outputs included. Options: (a) 96, and no more than the system gave once it refused one, as built: it leaves 160 of the 256, 64 for the connections of IO-6 and 96 for the outputs, the spill files and the libraries; a chunk over 2,000 files opens files again, which made a read of 4 KiB take 6 µs in place of 2 on one thread; (b) a number from the limit that the process has, such as a quarter of it: more files stay open on Linux, and the limit has to be asked through `libc`, for which `lasr-io` has no place (QR-15), so the engine would give it; (c) the program raises its soft limit to the hard one when it starts, in the `platform` module, as some programs do: it helps the outputs and the connections too, which no number here bounds, but a process that uses the library must not have its limits changed for it, and programs that it starts inherit the limit. Recommended: (a), and (c) for the program alone, in P2a-8b. Answered on 2026-12-24 (D230): (a) | Answered; built; the limit of the program in P2a-8b |
+| OQ-188 | How many local files are open at once (IO-5). A process may open 256 files on macOS and 1,024 on most Linux systems, connections and outputs included. Options: (a) 96, and no more than the system gave once it refused one, as built: it leaves 160 of the 256, 64 for the connections of IO-6 and 96 for the outputs, the spill files and the libraries; a chunk over 2,000 files opens files again, which made a read of 4 KiB take 6 µs in place of 2 on one thread; (b) a number from the limit that the process has, such as a quarter of it: more files stay open on Linux, and the limit has to be asked through `libc`, for which `lasr-io` has no place (QR-15), so the engine would give it; (c) the program raises its soft limit to the hard one when it starts, in the `platform` module, as some programs do: it helps the outputs and the connections too, which no number here bounds, but a process that uses the library must not have its limits changed for it, and programs that it starts inherit the limit. Recommended: (a), and (c) for the program alone, in P2a-8b. Answered on 2026-12-24 (D230): (a) | Answered; built, the limit of the program too |
 | OQ-189 | The number of a file on file systems that do not keep one. A file that is opened again must have the device and the number that it had (IO-5). Linux makes up the numbers of files on FAT and exFAT, and so do some network and user-space file systems, and may give a file another one once it has forgotten it: a sound file on such a disk would then be an error in a run over more than 96 files. This was not seen in a run, nor could it be tried here. Options: (a) an error, as built; (b) another number is accepted where the length, the time of modification and the time of creation, which Linux and macOS give for most file systems, are all the same: a file put in the place of another with all three the same would be read without a word, as on Windows now. Recommended: (a) until such an error is seen, then (b): the error ends the run and names the file, so no result is wrong. Answered on 2026-12-24 (D231): (a) | Answered; built |
 | OQ-190 | A local file that is written to while a run reads it. As first built it was noticed when the file was closed in between and opened again, so in runs over more than 96 files, and otherwise only when it shrank (IO-1, IO-5); the bytes read may then be of two states of the file. Options: (a) as first built; (b) every read asks the open file for its length and its time of modification after its bytes, one call of the system more for each, which made a read of 4 KiB take 1.5 µs in place of 0.8 on one thread and 3.5 in place of 2.2 on 32, one of 512 KiB on 32 threads no longer than it varies, and the headers of a catalog of 10,000 files 216 ms in place of 205; (c) they are asked when a file is closed for another and when its source is dropped: one call for each opening, but the error comes after the points were used, and a dropped source has nobody to tell. Built: (b), so that whether a change is noticed does not depend on how many files are open. Answered on 2026-12-24 (D232): (b) | Answered; built |
 | OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built. Answered on 2026-12-24 (D240): (c) | Answered; built by P2a-4i |
 | OQ-192 | A run by file with a buffer decodes the pieces of each neighbour once more, or several times, before their boxes are known: on the 4 benchmark tiles with 20 m, 402 million points are decoded for the 196 million that the tiles hold. Options: (a) as it is, and P2a-4h measures it; (b) such chunks share units too, which holds the strips in memory from the first chunk that decodes them to the last neighbour, a long way apart in a catalog of many files; (c) a first look at the X and Y of each file, for the boxes. Recommendation: (a), as built and as OQ-9 has it. Answered on 2026-12-24 (D241): (a) | Answered; built |
 | OQ-193 | How many chunks run at once (D214: two for each thread). Measured once each on a busy machine, 8 threads, the 4 benchmark tiles streaming by a grid of 250 m with 10 m of buffer: 33.4 s with 8 chunks, 25.8 s with 16, 21.0 s with 32. More chunks at once take the points that wait for them sooner, so that fewer units are decoded again: 7,200, 6,515 and 5,387. The peak rises from 392 to 438 MiB. Options: (a) two, until P2a-4h measures it on a quiet machine, with the memory for shared points beside it; (b) four now. Recommendation: (a), as built. Answered on 2026-12-24 (D242): (a) | Answered; built |
+| OQ-199 | What a `write_las` to one file for the run does when no chunk gives it a point. lasR writes a file of 0 points when the condition of the stage leaves none, and none when the reader keeps none (V254). Options: (a) a file of 0 points for both, as built: it has the header and the CRS, and a file of an earlier run does not stay under the name as if it were the result; (b) as lasR; (c) no file, as by chunk (V35), with a warning. Recommendation: (a). Answered on 2026-12-24 (D237): (a) | Answered; built |
+| OQ-200 | How the points of small chunks are compressed in one LAZ file. A run of points that is compressed on its own ends with its chunk, so that a run of the engine that fails a chunk can take it back (D212) and every thread works alone. The four `bcts` files, 2,834,350 points, take 12.35 MB from 4 chunks, 12.89 MB from 110 and 15.33 MB from 1,024, of 2,800 points each. Options: (a) as built; (b) the last points of a chunk wait for the first of the next: files as small as from large chunks, for a copy of those points and work under the lock of the output. Recommendation: (a), with a word in the manual that `chunk` costs size. Answered on 2026-12-24 (D238): (a) | Answered; built |
+| OQ-201 | How a user writes one file of sources whose first has a scale too fine for the others (DM-14). The error says to name a source of a coarser scale first, or to write one file per source: no key of `write_las` states a scale, and lasR has none. Options: (a) as built; (b) a key `scale` of `write_las`, and one for the offset, of which bit-exact copies and stages that read the coordinates would have to be thought through, since the points of a chunk are read in the scale (DM-14). Recommendation: (a) until somebody asks: another order does it. Answered on 2026-12-24 (D239): (a) | Answered; built |
 | OQ-205 | What `--threads` says beyond the threads available. EN-6 caps what the pipeline asks for, in silence as lasR does, and lets the command line take precedence without saying whether it is capped. Options: (a) the rules of `ncores`: 0 is every thread available and no more than these are used, with a warning, since a user who typed the number should know, as built; (b) as many threads as asked, which only costs memory for work that is all computation. Recommendation: (a). Answered on 2026-12-24 (D233): (a) | Answered; built |
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
-| OQ-219 | The numbers of D214 and D242 after P2a-4h: the chunks at once, two for each thread, and the memory for points that wait, 256 MiB or an eighth of the budget. More chunks take their points sooner, more memory keeps more of them. Options: (a) as they are; (b) four chunks for each thread; (c) an eighth of the budget without the bound of 256 MiB. Trials on a busy machine say nothing certain: of the four tiles by a grid of 250 m, streaming with 4 threads, 4,500 units were decoded with 8 chunks at once and 5,235 with 16, for 3,919 that the tiles hold, in 177 and 201 s of CPU time. Recommendation: (a) until the measurement of record, whose part `most` compares them (`docs/benchmarks.md`) | Open; to be measured |
-| OQ-220 | When a job looks at X and Y before it decodes a piece whose box is not known (IO-49). A look costs 40 to 47 % of all attributes, and 67 to 71 % of X, Y, Z and the classification. Options: (a) when the chunks that the piece is decoded for take less than 0.4 of the area of the file, and after four looks in a row that spared nothing only at every eighth piece, as built: where no look spares anything a query took 5 to 9 % more CPU time with all attributes and 10 to 12 % with the few, and 34 to 42 % and 68 % without the stop; a query of 2 % of a tile took 20 s in place of 36; (b) a bound that follows from the attributes that are read, 0.6 for all and 0.3 for the few; (c) no look: squares of 20 m with a budget of 1 GiB decoded 10,274 units in place of 6,415 and 4,745 looks, in 385 s of CPU time in place of 305. Recommendation: (a), since the stop bounds the loss whatever the number: a query of 35 % read with the few attributes, where (b) would not look, took 18.2 s in place of 19.5 | Open; (a) built |
-| OQ-221 | How many units of a chunk that is beyond the budget are in work at once (EN-25, EN-26). Options: (a) as many as take an eighth of what the rest of the chunk takes, as built: such a chunk holds its points whatever it does, and with one unit after the other 10 million points took 7.8 s on 4 threads in place of 2.4, with the same peak of 630 MiB; (b) one, which keeps the excess the smallest. A chunk that fits with one unit alone still decodes one at a time, so that it stays in the budget. Recommendation: (a) | Open; (a) built |
-| OQ-222 | How many sources a window of the plan has (IO-50): 128. Chunks of two windows share nothing, so a catalog whose rows are longer than that decodes the files at both sides more than once: 10,000 files of 1,000 points in rows of 100, with a buffer, are decoded 3.1 times each, 1.6 times with 512 sources and 1.1 with 2,048. The CPU time of that run did not change, 10 s with each. The hierarchies of as many COPC files would be held at once. Options: (a) 128, as built; (b) 1,024, now that open files are bounded (IO-5). Recommendation: (a) until a catalog of many large files is measured, whose strips along a row may not fit what waits in any case | Open |
-| OQ-223 | Whether runs by file with a buffer share the units of neighbours, which D241 left until it was measured. Options: (a) they share within the bound of IO-50, as built: the strips that wait take no more than 256 MiB, the last ones go first, and a look at X and Y (OQ-220) spares most pieces of those that went; on the four tiles with 20 m, 4 threads, a streaming run decoded 3,919 units in place of 4,992, in 152 s of CPU time in place of 180, and a loaded one 4,094 and 2,857 looks in place of 7,208, in 192 s in place of 260 (busy machine); the 256 MiB are reserved from the budget of such runs; (b) each chunk decodes its neighbours, as before. Recommendation: (a) | Open; (a) built |
+| OQ-211 | The files of `--result` and `--report` and the 100 of the `progress_file` (EN-48, D207 speaks of the files of the run). Options: (a) both are written before 100, and 100 does not come when one cannot be written, so that who waits for it finds them, or waits for the end of the process as after any error; (b) 100 comes after the outputs of the stages, and the two follow. Recommendation: (a), as built. Answered on 2026-12-24 (D244): (a) | Answered; built |
+| OQ-212 | A chunk of a pipeline with two stages that write a file for each chunk, when the first has given its file its name and the second cannot. The chunk has failed (EN-44), the result lists none of its files, and the first file is there, whole. All stages of the chunk end before the first file gets its name, so that only the renaming itself can fail. Merged files at the end of a run are in the same place. Options: (a) so, as built; (b) the first file is removed again, but the file that it replaced is gone. Recommendation: (a). Answered on 2026-12-24 (D245): (a) | Answered; built |
+| OQ-213 | The bytes read from local files in the report (EN-49), beside those that the plan expected. Nobody counts them: `null` stands there unless every source is remote. Options: (a) `null`, as built; (b) `LocalFile` counts the bytes of its reads, a counter that all threads write to with every read. Recommendation: (a), and (b) if P2a-4h finds a use for the number. Answered on 2026-12-24 (D246): (a) | Answered; built |
+| OQ-219 | The numbers of D214 and D242 after P2a-4h: the chunks at once, two for each thread, and the memory for points that wait, 256 MiB or an eighth of the budget. More chunks take their points sooner, more memory keeps more of them. Options: (a) as they are; (b) four chunks for each thread; (c) an eighth of the budget without the bound of 256 MiB. Trials on a busy machine say nothing certain: of the four tiles by a grid of 250 m, streaming with 4 threads, 4,500 units were decoded with 8 chunks at once and 5,235 with 16, for 3,919 that the tiles hold, in 177 and 201 s of CPU time (once each). Recommendation: (a) until the measurement of record, whose part `most` compares them (`docs/benchmarks.md`) | Open; to be measured |
+| OQ-220 | When a job looks at X and Y before it decodes a piece whose box is not known (IO-49). A look costs 40 to 47 % of all attributes, and 67 to 71 % of X, Y, Z and the classification. Options: (a) when the chunks that the piece is decoded for take less than 0.4 of the area of the file, and once the looks in vain outnumber the others by four only at every eighth piece, as built: a query of 2 % of a tile took 18 s of CPU time in place of 28, and where no look spares anything a query took 6 to 7 % more with all attributes and 12 to 13 % more with the few, in place of 36 to 41 % and 68 to 69 % without the stop; where about half of the looks spare a piece it goes on, which with the few attributes can cost some 20 % more; (b) bounds that follow from the attributes that are read, which avoids that and needs the cost of each; (c) no look: squares of 20 m with a budget of 1 GiB decoded 10,281 units in place of 6,458 and 4,743 looks, in 469 s of CPU time in place of 403, side by side. Recommendation: (a). Answered on 2026-12-24 (D298): (a) | Answered; built |
+| OQ-221 | How many units of a chunk that is beyond the budget are in work at once (EN-25, EN-26). Options: (a) as many as take an eighth of what the rest of the chunk takes, as built: such a chunk holds its points whatever it does, and with one unit after the other 10 million points took 7.8 s on 4 threads in place of 2.4, with the same peak of 630 MiB; (b) one, which keeps the excess the smallest. A chunk that fits with one unit alone still decodes one at a time, so that it stays in the budget. Recommendation: (a). Answered on 2026-12-24 (D299): (a) | Answered; built |
+| OQ-222 | How many sources a window of the plan has (IO-50): 128. Chunks of two windows share nothing, so a catalog whose rows are longer than that decodes the files at both sides more than once: 10,000 files of 1,000 points in rows of 100, with a buffer, are decoded 3.1 times each, 1.6 times with 512 sources and 1.1 with 2,048. The CPU time of that run did not change, 10 s with each. The hierarchies of as many COPC files would be held at once. Options: (a) 128, as built; (b) 1,024, now that open files are bounded (IO-5). Recommendation: (a) until a catalog of many large files is measured, whose strips along a row may not fit what waits in any case. Answered on 2026-12-24 (D300): (a) | Answered; built |
+| OQ-223 | Whether runs by file with a buffer share the units of neighbours, which D241 left until it was measured. Options: (a) they share within the bound of IO-50, as built: the strips that wait take no more than 256 MiB, the last ones go first, and a look at X and Y (OQ-220) spares most pieces of those that went; on the four tiles with 20 m, 4 threads, a streaming run decoded 3,919 units in place of 4,992, in 152 s of CPU time in place of 180, and a loaded one 4,094 and 2,855 looks in place of 7,208, in 192 to 207 s in place of 260 (busy machine); the 256 MiB are reserved from the budget of such runs; (b) each chunk decodes its neighbours, as before. Recommendation: (a). Answered on 2026-12-24 (D301): (a) | Answered; built |
+| OQ-224 | The unit that `info` prints without a CRS, or with one that gives no unit of length, as a geographic one. lasR prints `m` for each (V276). Options: (a) `units`: the file does not say, and an area in square degrees is none in square metres; (b) `m`, as lasR, whose text most tiles without a CRS would then match. Recommendation: (a), as built. Answered on 2026-12-24 (D280): (a) | Answered; built |
+| OQ-225 | The header of the first file of a VPC cannot be read, the VPC declares no CRS for it, and no chunk of the run reads the file (DM-39). EN-44 is about chunks, and `--allow-missing` about read units (IO-17): neither covers it. Options: (a) an error when the run is planned, with either option too, as for the header of any file that is read, unless a `set_crs` before all stages that use the CRS gives another; (b) a warning, and no CRS in the results and the files, which a program that reads them may not notice. Recommendation: (a), as built. Answered on 2026-12-24 (D293): (a) | Answered; built |
+| OQ-226 | What `info` prints for the chunks of a grid or of a query. lasR prints the box of the chunk with a count of the whole files (V277). Options: (a) the source for each chunk, so that the chunks of a file print the same text; (b) the box of the chunk as the extent, with no count or density, since neither is known before the points are read; (c) one text for each source of the run, not for each chunk. Recommendation: (a), as built: ST-2 describes the source, each chunk has its text as in lasR, and every number is right. Answered on 2026-12-24 (D294): (a) | Answered; built |
+| OQ-229 | The exit status when the file of the result, the report, the log, the progress or the profile cannot be made, or the directory of an output takes no file. EN-48 says that it fails the run before reading, and CL-1 gives 2 for every refusal at plan time. Options: (a) 1: the pipeline and the command line are right, and the same command may do another time, on a disk that has room, as built; (b) 2, as for everything found before the first point. Recommendation: (a). Answered on 2026-12-24 (D247): (a) | Answered; built |
+| OQ-230 | What a signal does while the result waits for whoever reads standard output. EN-45 says that a signal after the last chunk changes nothing in the status, but a reader that never reads would then hold the program until a second Ctrl-C, and `SIGTERM` would do nothing. Options: (a) it ends the program at once with the status of the signal: every file is written by then, and the result on standard output is not whole, as built; (b) it is ignored, but for a second Ctrl-C. Recommendation: (a). Answered on 2026-12-24 (D248): (a) | Answered; built |
+| OQ-234 | In what order the points of a COPC file are written. The engine reads its nodes by their keys, as FX-16 (D24) asks for `head n`; lasR reads and writes them as they lie in the file. Options: (a) by the keys, as built, for every run: one reading order, the same for COPC and EPT, whichever program wrote the file; (b) in the order of the file as lasR, with FX-16 changed for COPC, so that `head n` of a COPC file and of its EPT twin keep other points; (c) in the order of the file, but for runs with `head n`, so that a filter changes the order of the output. Recommendation: (a), with V283. Answered on 2026-12-24 (D296): (a) | Answered; built |
+| OQ-235 | Which chunk is refused for a tile of an EPT dataset whose GPS times are of another encoding than those of the dataset (D137). Only the header of the tile says it, so it is found in the middle of the run. Options: (a) every chunk that gives the file a point and for which the reader kept a point of such a tile, as built, also when a stage before `write_las` dropped all points of the tile; (b) only when a point of the tile is written: the source of each point would have to go with it through every stage. Recommendation: (a): it refuses too much only where a stage drops a whole tile, the error says what to do, and `gps_time_type` writes the file. Answered on 2026-12-24 (D297): (a) | Answered; built |
 | OQ-294 | D240 holds the chunks that keep the points of a source back until its first units are decoded, all but the one that decodes them. Whether also where there is room for all points that they decode. Options: (a) no: such a chunk cannot take the run beyond its budget, whatever the box, as built; 10,000 files of 1,000 points with a buffer, each a unit, took the same time as without the wait, 9 s on a busy machine, and one file or four by a grid too; (b) yes, to the letter: the same files took 72 s in place of 10, since each chunk waits for the units of the one before it, and by a grid 6.3 s in place of 3.5. Recommendation: (a). Answered on 2026-12-24 (D304): (a) | Answered; built |
 | OQ-295 | How a file is judged that is in no order, but whose units each lie in less than half of what the first eight cover together, with a box that is too wide: such units are taken for those of a sorted file, whose other units lie elsewhere, and the box shows to be wrong only after more of them, one of N when it is N times too large. Chunks that start until then count too low. Options: (a) as built: what was let in is let in, what comes after counts right, and a chunk that keeps more than it was let in with still keeps others out (EN-24); (b) also decode X and Y of a few units spread over the file before others start, which costs each large file some units more, and a remote one a round trip. Recommendation: (a), until such a file is met. Answered on 2026-12-24 (D305): (a) | Answered; built |
 
@@ -5497,7 +5673,7 @@ and value shapes with this appendix and EN-4 to EN-7.
 | `transform_with` | `connect`, `operator`, `bilinear`, `store_in_attribute` |
 | `triangulate` | `max_edge`, `use_attribute` |
 | `write_cog` | `connect`, `resampling` |
-| `write_las` | `keep_buffer`, [`version`], [`pdrf`]; for COPC, the keys of IO-64 |
+| `write_las` | `keep_buffer`, [`version`], [`pdrf`], [`gps_time_type`], which lasR does not have (IO-27); for COPC, the keys of IO-64 |
 | `write_lax` | `embedded`, `overwrite` |
 | `write_pcd` | `binary` |
 | `write_vpc` | `absolute_path`, `use_gpstime` |
@@ -5517,7 +5693,7 @@ its stage's parameter needs (phase 3 onwards).
 | `buffer`, `chunk`, `res`, `window`, `default_value`, `zwbin`, `iwbin`, `scale`, `offset`, `value` | number |
 | `noprocess` | array of booleans |
 | `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose` | boolean |
-| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file` | string |
+| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type` | string |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
 | `epsg`, `index`, `version`, `pdrf` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
@@ -6791,7 +6967,7 @@ of P1-4b:
 The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
 and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
 dimension of its own gets a warning (D141, IO-23). Which names those are was
-run in the reference image and stands in the plan's notes for P2a-7.
+run in the reference image and stands beside `taken_by_pdal` in `lasr-io`.
 
 P2a-1, the pipeline model, its JSON and the result JSON (2026-12-22), started
 phase 2a (D110). It was built against lasR's parser, its builders and the
@@ -7249,6 +7425,29 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
 
+P2a-7a, what `write_las` writes, before it is a stage of the engine
+(2026-12-24), in `lasr_engine::write_las`:
+
+- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
+  what the encoding of times is that a stage sets.
+- IO-23: the minimum, the maximum and the no-data value of an attribute whose
+  values a stage wrote are cleared in copied descriptors too. The warnings of an
+  attribute that comes back and of names that PDAL takes for its own (D141) are
+  given, once for a run.
+- IO-25: a file that may receive more points than an old version counts is LAS
+  1.4 by the counts of the catalog (D61).
+- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
+  kept the first alone when one was in an extended record.
+- ST-9 says which files are written without a point, and V253 and V254 what lasR
+  does. After the review: a merged file without a point is not written when
+  chunks failed.
+- After the review: DM-14 says when a source too far for the scale of the first
+  is refused before a point is read. The plan of the run lets sources of both
+  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
+- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
+  the last byte, that of the chunks that did not fail.
+- New: OQ-199 to OQ-201, answered by D237 to D239.
+
 P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 
 - EN-24 says when an estimate is made again, and what a chunk counts that keeps
@@ -7277,6 +7476,28 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 - EN-43 says what a chunk fails by when it decodes for others.
 - New: OQ-191 to OQ-193, answered by D240 to D242.
 
+P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
+
+- 6.5: the contract of a stage as built, one set of calls for both modes, in
+  place of `process` and the calls for streaming beside it. What a chunk without
+  points, a stopped one and a failed one give a stage is in a table.
+- EN-31: the parts of the chunks are added up as they come to their turn, and
+  what waits for its turn is bounded by its size.
+- EN-45: a signal while the stages finish leaves all files of the run or none.
+- EN-44: the entry of a failed chunk names the files that it had committed.
+- EN-10: the directory of each output is tried before anything is read.
+- EN-44: a failed chunk is told as it fails. A panic of a stage in the calls of
+  the run ends the run.
+- EN-48 and EN-49: the order of the result, the report and the 100 of the
+  progress, what the report does not know, and what does not depend on the
+  threads.
+- IO-5: a run warns of a bound of open files that the system lowered.
+- IO-17: the pages of a COPC hierarchy that were left out are in the report, and
+  told once for each file.
+- The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
+  (V18).
+- New: OQ-211 to OQ-213.
+
 P2a-4h, the engine tuned, and the means to measure it (2026-12-24):
 
 - IO-49: a job looks at X and Y first where a piece is likely decoded in vain.
@@ -7287,6 +7508,50 @@ P2a-4h, the engine tuned, and the means to measure it (2026-12-24):
   buffers ask for each of the 1,592 tiles once and decode it once.
 - New: V269, OQ-219 to OQ-223. The measurement of record is still to be made, with
   `tools/bench/engine.sh`.
+
+P2a-8b, `lasr run` (2026-12-24):
+
+- Section 9 gives the order of a run, and CL-1 the status when a file cannot be
+  made (OQ-229).
+- EN-45: a signal while the result or the report waits for its reader ends the
+  program (OQ-230), and EN-48: 100 does not wait for a pipe.
+  Measured on a server that does not answer: the program ended some 50 ms after
+  each of the three signals, and left the report alone.
+- The program raises its soft limit of open files (OQ-188).
+- The corpus runs through the program: 63 cases on the fixtures and 50 on the data
+  directory have stages that are built, and give what lasR gave but for the
+  deviations of the manifest.
+- New: OQ-229 and OQ-230.
+
+P2a-7b, `write_las` as a stage of the engine (2026-12-24):
+
+- Every case of the corpus that only writes files runs on the engine, loaded and
+  streaming, with 1, 2 and 8 threads, and gives lasR's files but for the
+  deviations.
+- DM-14: a source too far for the scale of the first is refused by the plan of
+  every run, not only of one that writes, and a box that its own source cannot
+  hold is not believed.
+- IO-27: what becomes of a tile of an EPT dataset with GPS times of the other
+  encoding.
+- ST-9: a file of the run to which no chunk comes is not written, with a warning.
+- EN-24: a run that writes a benchmark tile stayed within its budget by what the
+  system reports, in eight runs with 1 and 32 threads, of LAS and LAZ, loaded and
+  streaming, from 512 MiB to 16 GiB.
+- EN-17: `lasr plan` makes the stages, so that it refuses and warns as a run does,
+  and its memory is that of the run, with what the stages take. A stage that this
+  version does not run yet is a warning there.
+- EN-37: `lasr run` on a file system of 4 MiB that ran full, LAS and LAZ, a file
+  for the run and one for each chunk, gave 1 and an error that names the file, and
+  left only whole files, or with `--keep-partial` those that it named too.
+- New: V283, OQ-234 and OQ-235.
+
+P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
+
+- ST-2 names the lines for the depths of a COPC file, and says which source,
+  schema, CRS and unit the text is of, what stands where something is not known,
+  and which piece of a chunk prints it.
+- DM-39 says when the header of the first file of a VPC is read for its CRS.
+- New: V275 to V278 and OQ-224 to OQ-226.
 
 P2a-4i, chunks wait for the first units (2026-12-24):
 

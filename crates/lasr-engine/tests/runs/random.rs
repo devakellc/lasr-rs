@@ -297,6 +297,7 @@ fn check(seed: u64, cuts: usize) {
                                 units: 1 + r.below(100) as usize,
                                 sources: 1 + r.below(3) as usize,
                             },
+                            beside: 0,
                         };
                         // With little of it chunks wait for others, or run alone.
                         let memory = r.one(&[1, 6 << 20, 1 << 34]);

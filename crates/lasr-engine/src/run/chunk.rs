@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use lasr_algo::Mask;
 use lasr_core::PointCloud;
@@ -17,6 +17,7 @@ use super::memory::Admission;
 use super::seen::Glance;
 use super::shared::{Claim, Part};
 use super::supply::{Item, Supply, Work};
+use super::times::TileTimes;
 use super::window::{Indexed, Listed, WindowRun};
 use super::{Run, RunningChunk, Stages, error_of, lock, of_cloud};
 use crate::plan;
@@ -75,6 +76,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             runner,
             plan: &chunk,
             points: None,
+            times: AtomicU8::new(0),
         };
         if !self.plan.reads(&chunk) {
             let state = self.stages.begin(&running)?;
@@ -252,7 +254,8 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         };
         let id = UnitId::Records(piece.records().start, piece.records().end);
         let region = chunk.region(source.index);
-        let is_beside = |held: &StoredBox| !plain.boxes().may_touch(held, region.as_ref());
+        let boxes = plain.boxes();
+        let is_beside = |held: &StoredBox| !boxes.may_touch(held, region.as_ref());
         // Another may have seen it since the piece was given to this job.
         let mut seen = self.seen.of(source.index, id);
         let look = || {
@@ -262,20 +265,29 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             let raw = Raw::new(vec![piece.records()], points);
             Some(self.see(runner, source, id, &raw))
         };
-        if seen.is_none() && source.plane.is_some() {
+        // What a chunk took is forgotten there, and its box learned: the piece is needed.
+        if seen.is_none() && source.plane.is_some() && !boxes.is_known(&piece.records()) {
             let most = self.settings.look_below;
             let mut share = source.open.share_in(region.as_ref());
+            let mut others = Vec::new();
             for place in claim.map(Claim::keepers).unwrap_or_default() {
                 if share >= most {
                     break;
                 }
-                let other = window.other(self.plan, place);
-                let region = other.map(|other| other.chunk.region(source.index));
-                share += region.map_or(0.0, |region| source.open.share_in(region.as_ref()));
+                if let Some(other) = window.other(self.plan, place) {
+                    let region = other.chunk.region(source.index);
+                    share += source.open.share_in(region.as_ref());
+                    others.push(region);
+                }
             }
             if share < most && self.seen.pays(source.index) {
                 seen = look();
-                let spared = seen.as_ref().is_some_and(|glance| is_beside(&glance.held));
+                // Another that needs it decodes it all the same.
+                let is_spared = |held: &StoredBox| {
+                    let is_needed = |other: &Option<_>| boxes.may_touch(held, other.as_ref());
+                    is_beside(held) && !others.iter().any(is_needed)
+                };
+                let spared = seen.as_ref().is_some_and(|glance| is_spared(&glance.held));
                 self.seen.has_looked(source.index, spared);
             }
         }
@@ -348,6 +360,15 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             Points(u64, Box<PointCloud>),
             Done(T),
         }
+        // Known in reading order, as all that a chunk finds.
+        let then = |number, mut points: PointCloud| {
+            let times = TileTimes::taken(&mut points);
+            Ok::<_, Error>((times, then(number, points)?))
+        };
+        let mut take = |source, (times, made): (TileTimes, T)| {
+            running.times.fetch_or(times.0, Ordering::Relaxed);
+            take(source, made)
+        };
         let is_ordered = self.filter.needs_reading_order();
         let (runner, chunk) = (running.runner, running.plan);
         let window = supply.window();
@@ -388,7 +409,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             if is_over.get() {
                 return Ok(());
             }
-            let taken: Taken<Made<T>> = made?;
+            let taken: Taken<Made<_>> = made?;
             if let Some(of) = &sources[source] {
                 self.tell(of, id, &taken, &mut boxes);
             }
@@ -559,7 +580,10 @@ fn decode(
                 return Ok(None);
             };
             match tile.whole(&tile.select(&source.selection))? {
-                Some(points) => Raw::whole(points),
+                Some(mut points) => {
+                    TileTimes::note(&mut points, tile.file());
+                    Raw::whole(points)
+                }
                 None => return Ok(None),
             }
         }

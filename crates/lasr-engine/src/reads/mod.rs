@@ -22,7 +22,9 @@
 mod attributes;
 mod boxes;
 mod checks;
+mod depths;
 mod error;
+mod far;
 mod pieces;
 mod share;
 mod units;
@@ -34,20 +36,24 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Schema};
+use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
 use crate::describe::{Description, Files, KeepsChunks, Product, describe};
 use crate::output::Claims;
-use crate::pipeline::{Operation, Pipeline, Query, StageName, StopCondition};
+use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
+pub(crate) use checks::change;
+pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
+pub use far::{FarSource, ReadWith};
 pub use pieces::{FilePiece, MAX_PIECES};
 pub(crate) use share::Edges;
 pub(crate) use units::Extent;
@@ -155,6 +161,15 @@ struct Slot<'c> {
     is_plain: bool,
     /// Why it cannot be opened, when that is of the source itself.
     failed: Option<Arc<lasr_io::Error>>,
+    /// Those of a COPC file, once it was closed.
+    missing: Option<(MissingPages, u64)>,
+}
+
+impl Slot<'_> {
+    fn close(&mut self) {
+        let missing = self.open.take().and_then(|open| open.missing());
+        self.missing = missing.or(self.missing.take());
+    }
 }
 
 /// The most sources that stay open from the time the run is planned, so that
@@ -323,8 +338,9 @@ impl<'c> ReadPlan<'c> {
         Ok(plan)
     }
 
-    /// Reads the headers of the sources that chunks read, and refuses a depth
-    /// limit where one has no octree.
+    /// Reads the headers of the sources that chunks read, and that of the first of
+    /// the catalog when its CRS is not known and a stage needs it (DM-39). Refuses a
+    /// depth limit where a source that is read has no octree.
     fn fill(&self) -> Result<(), ReadError> {
         let mut read = vec![false; self.slots.len()];
         for chunk in self.chunks.iter().filter(|chunk| self.reads(chunk)) {
@@ -332,7 +348,10 @@ impl<'c> ReadPlan<'c> {
                 read[source.index] = true;
             }
         }
-        self.catalog.fill_those(self.sources, |index| read[index])?;
+        let first = self.catalog.sources().first();
+        let first = first.is_some_and(|source| !source.is_crs_known()) && self.uses_crs();
+        let wanted = |index| read[index] || (first && index == 0);
+        self.catalog.fill_those(self.sources, wanted)?;
         // The hierarchy of a local dataset is read whole before its first chunk
         // (D133): now, so that a damaged page shows before a file is written.
         for index in (0..read.len()).filter(|&index| read[index]) {
@@ -363,12 +382,36 @@ impl<'c> ReadPlan<'c> {
                     self.source(index)?;
                     opened += 1;
                     if opened > KEPT_OPEN {
-                        lock(&self.slots[index]).open = None;
+                        lock(&self.slots[index]).close();
                     }
                 }
             }
         }
         Ok(())
+    }
+
+    /// Whether a stage puts the CRS of the catalog in what it gives: one before every
+    /// `set_crs`, which replaces it.
+    fn uses_crs(&self) -> bool {
+        let operations = self.pipeline.stages().iter().map(Stage::operation);
+        let mut before = operations.take_while(|o| !matches!(o, Operation::SetCrs { .. }));
+        before.any(|operation| match operation {
+            Operation::Info
+            | Operation::Summarise { .. }
+            | Operation::WriteLas { .. }
+            | Operation::Rasterize { .. } => true,
+            Operation::Reader(_)
+            | Operation::Nothing { .. }
+            | Operation::StopIf(_)
+            | Operation::SetCrs { .. }
+            | Operation::DeletePoints
+            | Operation::EditAttribute { .. }
+            | Operation::AddAttribute(_)
+            | Operation::RemoveAttributes(_)
+            | Operation::KeepAttributes(_)
+            | Operation::AddRgb
+            | Operation::RemoveRgb => false,
+        })
     }
 
     /// Counts the chunks that read each source.
@@ -390,7 +433,7 @@ impl<'c> ReadPlan<'c> {
             if slot.readers > 0 && kept < KEPT_OPEN {
                 kept += usize::from(slot.open.is_some());
             } else {
-                slot.open = None;
+                slot.close();
             }
         }
     }
@@ -465,7 +508,7 @@ impl<'c> ReadPlan<'c> {
                     if opened > KEPT_OPEN
                         && let Some((before, _)) = &listed
                     {
-                        lock(&self.slots[*before]).open = None;
+                        lock(&self.slots[*before]).close();
                     }
                 }
                 if !known || region.is_some() {
@@ -524,6 +567,17 @@ impl<'c> ReadPlan<'c> {
         self.sources
     }
 
+    /// The memory that the I/O layer takes of the budget (EN-23): none when every
+    /// source is a local file, which is read without it.
+    pub(crate) fn io_memory(&self) -> u64 {
+        let mut sources = self.catalog.sources().iter();
+        if sources.any(|source| source.location().is_remote()) {
+            self.sources.settings().scheduler.reserved_bytes()
+        } else {
+            0
+        }
+    }
+
     /// The mode of the run.
     pub fn mode(&self) -> Mode {
         self.mode
@@ -569,6 +623,26 @@ impl<'c> ReadPlan<'c> {
         let mut late = lock(&self.late).clone();
         late.sort_by_key(|(source, _)| *source);
         late.into_iter().map(|(_, warning)| warning).collect()
+    }
+
+    /// The pages of the hierarchies of COPC files that were left out so far
+    /// (`--allow-missing`, IO-17), by the place of the file in the catalog, and the
+    /// points of its header that no page lists. For the end of a run.
+    pub fn missing_pages(&self) -> Vec<(usize, MissingPages, u64)> {
+        let slots = self.slots.iter().enumerate();
+        let missing = slots.filter_map(|(index, slot)| {
+            let slot = lock(slot);
+            let open = slot.open.as_ref().and_then(|open| open.missing());
+            let (pages, points) = open.or_else(|| slot.missing.clone())?;
+            Some((index, pages, points))
+        });
+        missing.collect()
+    }
+
+    /// The place of the reader among the stages.
+    pub fn reader(&self) -> Option<usize> {
+        let mut stages = self.pipeline.stages().iter();
+        stages.position(|stage| matches!(stage.operation(), Operation::Reader(_)))
     }
 
     /// The stage, by its index, from which on a chunk is stopped (EN-47); `None`
@@ -708,7 +782,7 @@ impl<'c> ReadPlan<'c> {
             let mut slot = lock(&self.slots[source.index]);
             slot.readers = slot.readers.saturating_sub(1);
             if slot.readers == 0 {
-                slot.open = None;
+                slot.close();
             }
         }
     }
@@ -720,7 +794,7 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The source that decides the schema of a chunk by itself (DM-9).
-    fn first_of(chunk: &Chunk) -> usize {
+    pub(crate) fn first_of(chunk: &Chunk) -> usize {
         let sources = chunk.sources();
         let first = sources.iter().find(|s| s.core).or(sources.first());
         // A chunk reads a source at least: that of its file, square or query.

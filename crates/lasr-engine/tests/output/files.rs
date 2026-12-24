@@ -108,6 +108,24 @@ fn partial_outputs_are_kept_when_asked() {
     );
 }
 
+/// A file that is not wanted is gone at once, also when incomplete ones are kept, and
+/// what was there before stays.
+#[test]
+fn a_discarded_file_is_gone() {
+    for keep in [false, true] {
+        let dir = Dir::new();
+        dir.write("a.las", "before");
+        let files = OutputFiles::new(keep, None).unwrap();
+        let mut file = files.create(&dir.output("a.las")).unwrap();
+        file.write_all(b"after").unwrap();
+        file.discard();
+        assert_eq!(dir.list(), ["a.las"]);
+        assert_eq!(dir.read("a.las"), "before");
+        let left = files.end();
+        assert!(left.kept.is_empty() && left.not_removed.is_empty());
+    }
+}
+
 #[test]
 fn scratch_files_have_no_name_left() {
     let dir = Dir::new();
@@ -498,5 +516,28 @@ mod unix {
         std::fs::set_permissions(dir.path("d/new"), Permissions::from_mode(0o755)).unwrap();
         assert!(files.end().not_removed.is_empty());
         assert_eq!(dir.list(), ["d/"]);
+    }
+
+    /// A discarded file that could not be removed is tried again at the end, and is
+    /// not one of those that the user asked to keep.
+    #[test]
+    fn a_discarded_file_that_stays_is_not_kept() {
+        let dir = Dir::new();
+        let files = OutputFiles::new(true, None).unwrap();
+        let file = files.create(&dir.output("new/a.las")).unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(dir.path("new"), Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o555);
+        if std::fs::write(dir.path("new/probe"), "").is_ok() {
+            return;
+        }
+        file.discard();
+        let left = files.end();
+        assert_eq!((left.kept.len(), left.not_removed.len()), (0, 1));
+        mode(0o755);
+        let left = files.end();
+        assert_eq!((left.kept.len(), left.not_removed.len()), (0, 0));
+        assert!(dir.list().is_empty());
     }
 }

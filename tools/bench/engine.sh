@@ -4,7 +4,7 @@
 #   sg docker -c 'tools/bench/engine.sh OUT [TILES]'
 #
 # TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It takes
-# about two hours, by an estimate from trials, on the machine of docs/benchmarks.md,
+# about three hours, by an estimate from trials, on the machine of docs/benchmarks.md,
 # and needs that machine alone; docker with the image of tools/reference; 5 GB in
 # /dev/shm, where the tiles are copied, and 15 GB of memory. Nothing has to be watched.
 #
@@ -12,7 +12,7 @@
 #
 # - OUT/engine.log, the log of tools/bench/engine.py, in which each part is whole
 #   once the script printed its last round: one tile (QR-1, QR-2) and the four tiles
-#   come first, in the first 50 minutes or so;
+#   come first, in the first 70 minutes or so;
 # - OUT/replay.log, the replay of the remote query (QR-4), when $LASR_RS_DATA/replay
 #   is there;
 # - OUT/tables.md, the tables for docs/benchmarks.md.
@@ -25,8 +25,9 @@
 #
 #   python3 tools/bench/engine.py tables --cut OUT/engine.log
 #
-# PARTS, "tile tiles" for example, and ROUNDS, 5 by default, make it shorter; CPUS, a
-# list for taskset, is for a trial on a machine that others use.
+# PARTS, "tile tiles" for example, and ROUNDS, 7 by default, make it shorter: of
+# seven, two may be disturbed and there is a verdict all the same. CPUS, a list for
+# taskset, is for a trial on a machine that others use.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -49,7 +50,7 @@ cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "
 
 read -ra parts <<<"${PARTS:-tile tiles memory most fine beyond small look}"
 python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${parts[@]}" \
-    --rounds "${ROUNDS:-5}" ${CPUS:+--cpus "$CPUS"}
+    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
 if [ -d "${LASR_RS_DATA:-}/replay" ]; then
     time taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \

@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use lasr_core::{BoundingBox, Scaling, Schema};
-use lasr_io::copc::{CopcFile, Node, Query, VoxelKey};
+use lasr_io::copc::{CopcFile, MissingPages, Node, Query, VoxelKey};
 use lasr_io::ept::{EptDataset, EptKey, EptNode, EptQuery};
 use lasr_io::las::{
     CandidateRead, Candidates, LasFile, LaxIndex, MAX_READ, Region, Selected, Selection, Unit,
@@ -368,6 +368,15 @@ impl<'c> OpenSource<'c> {
         Ok((open, warnings))
     }
 
+    /// The pages of the hierarchy that were left out, and the points of the header
+    /// that no page lists, of a COPC file (IO-17).
+    pub(super) fn missing(&self) -> Option<(MissingPages, u64)> {
+        let Reader::Copc(file) = &self.reader else {
+            return None;
+        };
+        Some(file.missing()).filter(|(pages, _)| pages.count() > 0)
+    }
+
     /// What reads its points.
     pub fn reader(&self) -> &Reader<'c> {
         &self.reader
@@ -428,11 +437,16 @@ impl<'c> OpenSource<'c> {
             region,
             depth: self.depth,
         };
+        self.nodes_of(file, &query)
+    }
+
+    /// The nodes that a query needs, in the order of their keys.
+    pub(super) fn nodes_of(&self, file: &CopcFile, query: &Query) -> Result<Vec<Node>, Error> {
         let selected = as_stored(file.las());
         let mut nodes = if self.allow_missing {
-            file.nodes_but_missing(&query, &selected)?.0
+            file.nodes_but_missing(query, &selected)?.0
         } else {
-            file.nodes(&query, &selected)?
+            file.nodes(query, &selected)?
         };
         // Which come in the order of the file.
         nodes.sort_unstable_by_key(Node::key);

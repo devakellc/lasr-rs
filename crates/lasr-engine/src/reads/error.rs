@@ -8,6 +8,7 @@ use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Warning};
 
+use super::FarSource;
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
@@ -45,7 +46,8 @@ pub enum ReadError {
         /// Why.
         error: lasr_core::Error,
     },
-    /// A file that would hold GPS times of two encodings (IO-27, D137).
+    /// A file that would hold GPS times of two encodings, and whose stage states
+    /// none (IO-27, D137, D140).
     GpsTimes {
         /// The stage that writes it.
         stage: StageName,
@@ -54,6 +56,9 @@ pub enum ReadError {
         /// The sources with times of each encoding.
         sources: Box<GpsSources>,
     },
+    /// A source whose points lie too far away for the coordinates that they are read
+    /// into (DM-14).
+    Coordinates(Box<FarSource>),
     /// A loaded chunk of more points than a cloud holds (DM-12).
     TooManyPoints {
         /// The name of the chunk.
@@ -158,10 +163,12 @@ impl fmt::Display for ReadError {
                     f,
                     " would hold GPS times of two encodings, which one file cannot tell apart: \
                      {sources}. Leave out those of one kind, write one file per source, remove \
-                     the attribute gpstime, or correct the header of a file that gives the wrong \
-                     encoding"
+                     the attribute gpstime, or, where a header gives the wrong encoding, correct \
+                     it or state that of all with `gps_time_type` of `write_las`, \"week\" or \
+                     \"adjusted\""
                 )
             }
+            Self::Coordinates(far) => far.fmt(f),
             Self::TooManyPoints { chunk, points } => write!(
                 f,
                 "the chunk {chunk} would hold some {points:.0} points at once, and a chunk holds \

@@ -598,7 +598,9 @@ fn a_lowered_bound_ends_with_the_last_file() {
     let (dir, paths) = made(4);
     let files = files_of(3);
     let most = || lock(&files.state).most;
+    let lowered = || lock(&files.state).lowered;
     let mut all = opened(files, &paths[..3]);
+    assert_eq!(lowered(), None);
     let slot = Arc::clone(&all[0].slot);
     // All three are open: the refusals close them, and nothing is left.
     let refused = files.open_into(&slot, || Err(no_descriptor()));
@@ -610,6 +612,10 @@ fn a_lowered_bound_ends_with_the_last_file() {
     assert_eq!((most(), at_rest(files)), (1, 1));
     drop(all);
     assert_eq!((most(), at_rest(files)), (3, 0));
+    // To be told after the last file, until another is held.
+    assert_eq!(lowered(), Some(1));
+    drop(opened(files, &paths[..1]));
+    assert_eq!(lowered(), None);
     // As the first opening of `SharedFile::open`, which holds before it opens.
     let held = Held::new(files);
     let refused = files.open_into(&slot, || Err(no_descriptor()));

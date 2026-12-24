@@ -406,3 +406,45 @@ impl Drop for Claim<'_> {
         self.shared.changed.notify_all();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use lasr_core::{Scaling, Schema};
+
+    use super::*;
+
+    /// Those for which there was no room keep nothing until half of it is free.
+    #[test]
+    fn who_keeps_a_piece_follows_from_the_room() {
+        let scaling = Scaling::new(0.01, 0.0).unwrap();
+        let schema = Schema::new(scaling, scaling, scaling);
+        let part = |points| Part {
+            first: 0,
+            points: PointCloud::new(schema.clone(), points),
+            found: Found::None,
+        };
+        let bytes = part(100).held();
+        let shared = Shared::new(bytes);
+        for unit in 0..3 {
+            shared.add(unit, (0..4).collect(), false, false);
+        }
+        let claimed = |unit| match shared.ask(unit, 0, |_| true, || Ok(())) {
+            Ok(Turn::Claimed(claim)) => claim,
+            _ => panic!("not claimed"),
+        };
+        let first = claimed(0);
+        assert_eq!(first.keepers(), [1, 2, 3]);
+        first.put(1, part(100));
+        first.put(2, part(100));
+        assert_eq!(first.others(), [1, 3]);
+        let second = claimed(1);
+        assert_eq!(second.keepers(), [1]);
+        first.refuse(1);
+        assert_eq!(second.keepers(), [1, 2, 3]);
+        // And what makes room for an earlier one takes it from the last.
+        second.put(3, part(100));
+        second.put(2, part(100));
+        assert_eq!(second.others(), [1, 2]);
+        assert_eq!(claimed(2).keepers(), [1, 2]);
+    }
+}

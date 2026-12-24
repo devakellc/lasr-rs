@@ -1,0 +1,734 @@
+//! What a run leaves and tells, however it ends (EN-9, EN-37, EN-39, EN-43 to EN-49).
+//! A stage of the tests writes a file for each chunk and one for the run, and fails
+//! or panics in each of its calls in turn.
+
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use lasr_core::PointCloud;
+use lasr_engine::engine::{
+    Ended, Engine, Execute, Message, Needs, Own, Settings, StageChunk, StageRun,
+};
+use lasr_engine::output::{OutputFile, OutputFiles, OutputPath};
+use lasr_engine::pipeline::Operation;
+use lasr_engine::plan;
+use lasr_engine::platform::Signal;
+use lasr_engine::result::{StageResult, to_json};
+use lasr_engine::runner::Error;
+use serde_json::{Value, json};
+
+use super::made::{Call, Dir, Hooked, Input, data, pool, run, tiles};
+
+/// How a call goes wrong.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wrong {
+    Fails,
+    Panics,
+}
+
+/// The calls of a stage in a chunk, and those of the run.
+const OF_CHUNK: [&str; 5] = ["begin", "points", "take", "end", "commit"];
+const OF_RUN: [&str; 4] = ["prepare", "join", "finish", "result"];
+
+/// Writes the number of points of each chunk to its file, in the place of `write_las`,
+/// or those of all chunks to one, when the plan has one.
+struct Counting<'t> {
+    /// The merged file.
+    all: Option<OutputPath>,
+    file: Mutex<Option<OutputFile>>,
+    /// The call that goes wrong, and the chunk.
+    wrong: Option<(&'static str, usize, Wrong)>,
+    /// Told of each call.
+    told: &'t (dyn Fn(&str) + Sync),
+    last: Last,
+}
+
+/// What becomes of a file that is complete.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Last {
+    Committed,
+    Discarded,
+    Forgotten,
+    /// Discarded, after another for the same output was forgotten.
+    SecondForgotten,
+}
+
+impl Counting<'_> {
+    fn name(&self, file: OutputFile) -> Result<(), Error> {
+        match self.last {
+            Last::Committed => file.commit().map_err(of_file)?,
+            Last::Discarded | Last::SecondForgotten => file.discard(),
+            Last::Forgotten => drop(file),
+        }
+        Ok(())
+    }
+
+    fn call(&self, call: &'static str, chunk: usize) -> Result<(), Error> {
+        (self.told)(call);
+        match self.wrong {
+            Some((of, place, wrong)) if (of, place) == (call, chunk) => match wrong {
+                Wrong::Fails => Err(Error::Stage("no".into())),
+                Wrong::Panics => panic!("no"),
+            },
+            _ => Ok(()),
+        }
+    }
+}
+
+fn of_file(error: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::Run(Box::new(error))
+}
+
+impl Execute for Counting<'_> {
+    type State = (u64, Option<OutputFile>);
+    type Part = u64;
+    type Output = (u64, Option<OutputFile>);
+    type Sum = Vec<String>;
+
+    fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
+        self.file = Mutex::new(match &self.all {
+            Some(all) => Some(files.create(all).map_err(of_file)?),
+            None => None,
+        });
+        self.call("prepare", 0)
+    }
+
+    fn begin(&self, chunk: &StageChunk<'_>) -> Result<Self::State, Error> {
+        let output = chunk.output().filter(|_| self.all.is_none());
+        let file = output.map(|output| chunk.files().create(output));
+        let file = file.transpose().map_err(of_file)?;
+        self.call("begin", chunk.plan().place())?;
+        Ok((0, file))
+    }
+
+    fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<u64, Error> {
+        self.call("points", chunk.plan().place())?;
+        Ok(points.len() as u64)
+    }
+
+    fn take(&self, chunk: &StageChunk<'_>, state: &mut Self::State, n: u64) -> Result<(), Error> {
+        self.call("take", chunk.plan().place())?;
+        state.0 += n;
+        Ok(())
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, mut state: Self::State) -> Result<Self::Output, Error> {
+        if let Some(file) = &mut state.1 {
+            write!(file, "{}", state.0).map_err(of_file)?;
+        }
+        self.call("end", chunk.plan().place())?;
+        chunk.warn(format!("{} has {} points", chunk.plan().name(), state.0));
+        Ok(state)
+    }
+
+    fn commit(&self, chunk: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
+        self.call("commit", chunk.plan().place())?;
+        if let Some(file) = output.1.take() {
+            if self.last == Last::SecondForgotten {
+                drop(chunk.files().create(file.output()).map_err(of_file)?);
+            }
+            self.name(file)?;
+        }
+        Ok(())
+    }
+
+    fn join(
+        &self,
+        run: &StageRun<'_>,
+        sum: &mut Vec<String>,
+        chunk: &plan::Chunk,
+        output: Option<Self::Output>,
+    ) -> Result<(), Error> {
+        self.call("join", chunk.place())?;
+        let Some((n, _)) = output else { return Ok(()) };
+        run.print(&format!("{}: {n}", chunk.name()));
+        if let Some(file) = &mut *self.file.lock().unwrap() {
+            writeln!(file, "{n}").map_err(of_file)?;
+        }
+        sum.push(chunk.name().to_owned());
+        Ok(())
+    }
+
+    fn finish(&self, _: &StageRun<'_>, _: &mut Vec<String>) -> Result<(), Error> {
+        self.call("finish", 0)
+    }
+
+    fn result(&self, _: &StageRun<'_>, sum: Vec<String>) -> Result<Option<StageResult>, Error> {
+        self.call("result", 0)?;
+        if let Some(file) = self.file.lock().unwrap().take() {
+            self.name(file)?;
+        }
+        Ok(Some(StageResult::WriteLas(sum)))
+    }
+}
+
+/// How the tests run it.
+struct Case {
+    threads: usize,
+    loaded: bool,
+    keep_going: bool,
+    /// One file for all chunks.
+    merged: bool,
+    wrong: Option<(&'static str, usize, Wrong)>,
+    files: Vec<String>,
+    catalog: Value,
+    /// After how many calls of the stage the run is interrupted.
+    interrupt: u64,
+    last: Last,
+}
+
+impl Default for Case {
+    fn default() -> Self {
+        Self {
+            threads: 2,
+            loaded: false,
+            keep_going: false,
+            merged: false,
+            wrong: None,
+            files: tiles(),
+            catalog: json!({}),
+            interrupt: u64::MAX,
+            last: Last::Committed,
+        }
+    }
+}
+
+/// What a run told: texts, warnings and failed chunks.
+type Told = [Vec<String>; 3];
+
+impl Case {
+    fn run(&self, dir: &Dir) -> (Ended, Told) {
+        self.run_told(dir, &|_| {})
+    }
+
+    fn run_told(&self, dir: &Dir, told: &(dyn Fn(&str) + Sync)) -> (Ended, Told) {
+        self.run_after(dir, told, &|| {})
+    }
+
+    /// With something that happens between the plan and the run.
+    fn run_after(
+        &self,
+        dir: &Dir,
+        told: &(dyn Fn(&str) + Sync),
+        before: &dyn Fn(),
+    ) -> (Ended, Told) {
+        let name = if self.merged { "all.las" } else { "new/*.las" };
+        let metrics = if self.loaded {
+            json!(["z_max"])
+        } else {
+            json!([])
+        };
+        let stages = json!([
+            {"algoname": "write_las", "output": dir.text(name)},
+            {"algoname": "summarise", "metrics": metrics},
+        ]);
+        let input = Input::new(&self.files, &self.catalog, &stages);
+        let plan = input.plan();
+        let calls = AtomicU64::new(0);
+        let told = |call: &str| {
+            calls.fetch_add(1, Ordering::Relaxed);
+            told(call);
+        };
+        let of = |setup: &lasr_engine::engine::Setup<'_, '_>| {
+            matches!(setup.stage().operation(), Operation::WriteLas { .. }).then(|| {
+                let all = plan.outputs().of(setup.index(), 0).filter(|_| self.merged);
+                Own::new(Counting {
+                    all: all.cloned(),
+                    file: Mutex::default(),
+                    wrong: self.wrong,
+                    told: &told,
+                    last: self.last,
+                })
+            })
+        };
+        let engine = Engine::with(&plan, of).unwrap();
+        let texts = [
+            "progress",
+            "log.txt",
+            "profile.csv",
+            "result.json",
+            "report.json",
+        ];
+        let texts = texts.map(|name| {
+            let path = PathBuf::from(dir.text(name));
+            plan.claims().claim_text("a test", &path).unwrap()
+        });
+        let messages: Mutex<Told> = Mutex::default();
+        let tell = |message: Message<'_>| {
+            let (list, text) = match message {
+                Message::Text(text) => (0, text),
+                Message::Warning(text) => (1, text),
+                Message::Failed(text) => (2, text),
+                _ => unreachable!(),
+            };
+            messages.lock().unwrap()[list].push(text.to_owned());
+        };
+        let interrupted =
+            || (calls.load(Ordering::Relaxed) >= self.interrupt).then_some(Signal::Interrupt);
+        let (pool, files) = (pool(self.threads), OutputFiles::new(false, None).unwrap());
+        before();
+        let ended = run(engine, &pool, &files, |settings: &mut Settings<'_>| {
+            let [progress, log, profile, result, report] = &texts;
+            settings.progress_file = Some(progress);
+            settings.log_file = Some(log);
+            settings.profile_file = Some(profile);
+            settings.result_file = Some(result);
+            settings.report_file = Some(report);
+            settings.keep_going = self.keep_going;
+            settings.tell = &tell;
+            settings.interrupted = &interrupted;
+            settings.warnings = vec!["said before".into()];
+        });
+        (ended, messages.into_inner().unwrap())
+    }
+}
+
+/// The names beside the texts of the run.
+fn outputs(dir: &Dir) -> Vec<String> {
+    let texts = [
+        "progress",
+        "log.txt",
+        "profile.csv",
+        "result.json",
+        "report.json",
+    ];
+    let mut names = dir.names();
+    names.retain(|name| !texts.contains(&name.as_str()));
+    names
+}
+
+fn report(dir: &Dir) -> Value {
+    serde_json::from_str(&dir.read("report.json")).unwrap()
+}
+
+#[test]
+fn a_run_writes_its_files_its_result_and_its_report() {
+    for loaded in [false, true] {
+        let dir = Dir::new();
+        let case = Case {
+            loaded,
+            ..Case::default()
+        };
+        let (ended, [texts, warnings, failed]) = case.run(&dir);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(outputs(&dir), ["new", "new/east.las", "new/west.las"]);
+        let points = ["west", "east"].map(|t| dir.read(&format!("new/{t}.las")));
+        assert_eq!(
+            texts,
+            [
+                format!("west: {}", points[0]),
+                format!("east: {}", points[1])
+            ]
+        );
+        let told = [
+            format!("west has {} points", points[0]),
+            format!("east has {} points", points[1]),
+        ];
+        assert_eq!(warnings, told);
+        assert!(failed.is_empty());
+        assert_eq!(dir.read("result.json"), to_json(&ended.results));
+        assert_eq!(dir.read("progress"), "100");
+        assert_eq!(dir.read("log.txt").matches(" completed").count(), 2);
+        // The header, and two stages of two chunks.
+        assert_eq!(dir.read("profile.csv").lines().count(), 5);
+
+        let report = report(&dir);
+        assert_eq!(report["outcome"], "completed");
+        assert_eq!(
+            report["warnings"]["listed"],
+            json!(["said before", told[0], told[1]])
+        );
+        let points: u64 = points.iter().map(|n| n.parse::<u64>().unwrap()).sum();
+        let stages = report["stages"].as_array().unwrap();
+        for stage in stages.iter().rev().take(2) {
+            assert_eq!(stage["points_in"], points, "{stage}");
+            assert_eq!(stage["points_out"], points, "{stage}");
+        }
+        let measured = &report["plan"]["measured"];
+        assert_eq!(measured["points_kept"], points);
+        assert_eq!(measured["bytes"], Value::Null);
+        assert!(measured["points_decoded"].as_u64().unwrap() >= points);
+        let estimated = &report["plan"]["estimated"];
+        assert!(estimated["points_decoded"].as_u64().unwrap() >= points);
+        assert!(estimated["chunk_memory"].as_u64().unwrap() > 0);
+    }
+}
+
+/// EN-43 and EN-39: whatever call of a chunk goes wrong, the run ends with its error,
+/// and nothing is there but whole files.
+#[test]
+fn an_error_in_any_call_of_a_chunk_ends_the_run() {
+    for wrong in [Wrong::Fails, Wrong::Panics] {
+        for call in OF_CHUNK {
+            for (loaded, merged) in [(false, false), (true, false), (false, true)] {
+                let dir = Dir::new();
+                let case = Case {
+                    loaded,
+                    merged,
+                    wrong: Some((call, 1, wrong)),
+                    ..Case::default()
+                };
+                let (ended, _) = case.run(&dir);
+                let what = format!("{wrong:?} in {call}, {loaded} {merged}");
+                assert_eq!(ended.error.unwrap().chunk, Some(1), "{what}");
+                let message = ended.message.unwrap();
+                assert!(message.starts_with("chunk 1, east: "), "{what}: {message}");
+                assert!(ended.results.is_empty(), "{what}");
+                // The first chunk runs to its end.
+                let left: &[&str] = if merged {
+                    &[]
+                } else {
+                    &["new", "new/west.las"]
+                };
+                assert_eq!(outputs(&dir), left, "{what}");
+                assert!(!dir.0.join("result.json").exists(), "{what}");
+                assert_ne!(dir.read("progress"), "100", "{what}");
+                assert!(dir.read("log.txt").contains("(east): "), "{what}");
+                let report = report(&dir);
+                assert_eq!(report["outcome"], "failed", "{what}");
+                assert_eq!(report["error"], message, "{what}");
+            }
+        }
+    }
+}
+
+/// The calls of the run as a whole: they end it also with `--keep-going`.
+#[test]
+fn an_error_in_any_call_of_the_run_ends_it() {
+    for wrong in [Wrong::Fails, Wrong::Panics] {
+        for call in OF_RUN {
+            for keep_going in [false, true] {
+                let dir = Dir::new();
+                let case = Case {
+                    merged: true,
+                    keep_going,
+                    wrong: Some((call, 0, wrong)),
+                    ..Case::default()
+                };
+                let (ended, _) = case.run(&dir);
+                let what = format!("{wrong:?} in {call}: {:?}", ended.message);
+                assert!(ended.error.is_some() && ended.results.is_empty(), "{what}");
+                assert!(outputs(&dir).is_empty(), "{what}");
+                assert_ne!(dir.read("progress"), "100", "{what}");
+                assert_eq!(report(&dir)["outcome"], "failed", "{what}");
+            }
+        }
+    }
+}
+
+/// EN-44: the others run, and the failed one is told, listed and counted as done.
+#[test]
+fn with_keep_going_the_other_chunks_run() {
+    for wrong in [Wrong::Fails, Wrong::Panics] {
+        for call in OF_CHUNK {
+            for loaded in [false, true] {
+                let dir = Dir::new();
+                let case = Case {
+                    loaded,
+                    keep_going: true,
+                    wrong: Some((call, 0, wrong)),
+                    ..Case::default()
+                };
+                let (ended, [_, _, failed]) = case.run(&dir);
+                let what = format!("{wrong:?} in {call}, {loaded}: {:?}", ended.message);
+                assert!(ended.error.is_none(), "{what}");
+                assert_eq!(outputs(&dir), ["new", "new/east.las"], "{what}");
+                assert_eq!(failed, [ended.failed[0].to_string()], "{what}");
+                assert!(failed[0].starts_with("chunk 0, west: "), "{what}");
+                let [StageResult::WriteLas(files), StageResult::Summary(summary)] =
+                    &ended.results[..]
+                else {
+                    panic!("{what}")
+                };
+                assert_eq!(files, &["east"], "{what}");
+                // The row and the area of the chunk are there (D192).
+                let npoints: u64 = dir.read("new/east.las").parse().unwrap();
+                assert_eq!(summary.npoints, npoints, "{what}");
+                if loaded {
+                    assert_eq!(summary.metrics["z_max"].len(), 2, "{what}");
+                    assert_eq!(summary.metrics["z_max"][0], None, "{what}");
+                }
+                assert_eq!(dir.read("progress"), "100", "{what}");
+                let report = report(&dir);
+                assert_eq!(report["outcome"], "incomplete", "{what}");
+                let listed = &report["failed_chunks"]["listed"];
+                assert_eq!(listed[0]["name"], "west", "{what}");
+                assert_eq!(listed.as_array().unwrap().len(), 1, "{what}");
+            }
+        }
+    }
+}
+
+/// A chunk that fails when some of its files have their names: they are there, whole,
+/// and the report names them, since no result does (D245).
+#[test]
+fn the_files_of_a_failed_chunk_are_reported() {
+    let fails = |call: &str, chunk: Option<&StageChunk<'_>>| match chunk {
+        Some(chunk) if call == "commit" && chunk.plan().place() == 0 => {
+            Err(Error::Stage("it has no name to give".into()))
+        }
+        _ => Ok(()),
+    };
+    files_of_failed(&fails, &["west"], &["east"]);
+    // The last call for a chunk.
+    let panics = |call: &str, _: Option<&StageChunk<'_>>| {
+        assert_ne!(
+            call, "held",
+            "a panic of the test of what a failed chunk leaves"
+        );
+        Ok(())
+    };
+    files_of_failed(&panics, &["west", "east"], &[]);
+}
+
+/// Runs with a stage of the tests behind one that writes files.
+fn files_of_failed(call: Call<'_>, failed: &[&str], whole: &[&str]) {
+    let dir = Dir::new();
+    let stages = json!([
+        {"algoname": "write_las", "output": dir.text("*.las")}, {"algoname": "filter"},
+        {"algoname": "summarise"},
+    ]);
+    let input = Input::new(&tiles(), &json!({}), &stages);
+    let plan = input.plan();
+    let engine = Engine::with(&plan, |setup| match setup.index() {
+        1 => Some(Own::new(Counting {
+            all: None,
+            file: Mutex::default(),
+            wrong: None,
+            told: &|_| {},
+            last: Last::Committed,
+        })),
+        2 => Some(Own::new(Hooked {
+            needs: Needs::default(),
+            call,
+        })),
+        _ => None,
+    });
+    let files = OutputFiles::new(false, None).unwrap();
+    let ended = run(engine.unwrap(), &pool(2), &files, |s| s.keep_going = true);
+    assert!(ended.error.is_none());
+    let [StageResult::WriteLas(written), _] = &ended.results[..] else {
+        panic!("a file and a summary: {:?}", ended.results)
+    };
+    assert_eq!(written, whole);
+    assert_eq!(outputs(&dir), ["east.las", "west.las"]);
+    assert_eq!(ended.failed.len(), failed.len());
+    let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+    for (k, name) in failed.iter().enumerate() {
+        let file = dir.text(&format!("{name}.las"));
+        let entry = &report["failed_chunks"]["listed"][k];
+        assert_eq!(entry["files"], json!([file]));
+        assert_eq!(ended.failed[k].files, [file]);
+    }
+}
+
+/// EN-45, at every call in turn.
+#[test]
+fn an_interrupted_run_leaves_whole_files_alone() {
+    for merged in [false, true] {
+        for after in 1..14 {
+            let dir = Dir::new();
+            let case = Case {
+                merged,
+                interrupt: after,
+                ..Case::default()
+            };
+            let (ended, _) = case.run(&dir);
+            let left = outputs(&dir);
+            if let Some(error) = ended.error {
+                assert!(
+                    matches!(error.error, Error::Interrupted(_)),
+                    "{after}: {error:?}"
+                );
+                assert_eq!(report(&dir)["outcome"], "interrupted", "{after}");
+                assert_ne!(dir.read("progress"), "100", "{after}");
+                assert!(!merged || left.is_empty(), "{after}: {left:?}");
+            } else {
+                assert!(!left.is_empty(), "{after}");
+            }
+            assert!(!left.iter().any(|name| name.ends_with(".part")), "{left:?}");
+        }
+    }
+}
+
+/// The same bytes for any number of threads (EN-40), but for what is measured.
+#[test]
+fn results_and_reports_do_not_depend_on_the_threads() {
+    let files = [data("synthetic/edges/tiles")];
+    for loaded in [false, true] {
+        for wrong in [None, Some(("end", 3, Wrong::Fails))] {
+            let mut first: Option<(String, Value, Told)> = None;
+            for threads in [1, 2, 8] {
+                let dir = Dir::new();
+                let case = Case {
+                    threads,
+                    loaded,
+                    keep_going: true,
+                    wrong,
+                    files: files.to_vec(),
+                    catalog: json!({"chunk": 25, "buffer": 2}),
+                    ..Case::default()
+                };
+                let (ended, told) = case.run(&dir);
+                assert!(ended.error.is_none(), "{:?}", ended.message);
+                assert_eq!(ended.failed.len(), usize::from(wrong.is_some()));
+                let mut report = report(&dir);
+                // Measured, or of this run.
+                for pointer in ["/seconds", "/threads", "/memory/peak"] {
+                    *report.pointer_mut(pointer).unwrap() = Value::Null;
+                }
+                for stage in report["stages"].as_array_mut().unwrap() {
+                    stage["seconds"] = Value::Null;
+                }
+                let found = (dir.read("result.json"), report, told);
+                match &first {
+                    Some(first) => assert_eq!(&found, first, "{threads} threads"),
+                    None => first = Some(found),
+                }
+            }
+        }
+    }
+}
+
+/// A file that a stage neither commits nor discards is a defect, and not a run that
+/// says it wrote what is not there. One that is discarded is gone.
+#[test]
+fn a_file_that_is_forgotten_is_an_error() {
+    for (merged, last) in [
+        (false, Last::Forgotten),
+        (false, Last::SecondForgotten),
+        (true, Last::Forgotten),
+        (false, Last::Discarded),
+        (true, Last::Discarded),
+    ] {
+        for keep_going in [false, true] {
+            let dir = Dir::new();
+            let case = Case {
+                merged,
+                keep_going,
+                last,
+                ..Case::default()
+            };
+            let (ended, _) = case.run(&dir);
+            let is_whole = ended.error.is_none() && ended.failed.is_empty();
+            assert_eq!(is_whole, last == Last::Discarded, "{merged} {last:?}");
+            let outcome = report(&dir)["outcome"].clone();
+            assert_eq!(outcome == "completed", is_whole, "{outcome}");
+            let left = outputs(&dir);
+            assert!(!left.iter().any(|name| name.contains(".las")), "{left:?}");
+        }
+    }
+}
+
+/// EN-10: a directory in which no file can be made is found before a point is read,
+/// and what was there stays.
+#[test]
+fn a_directory_that_cannot_be_written_to_is_found_first() {
+    for merged in [false, true] {
+        let dir = Dir::new();
+        let case = Case {
+            merged,
+            ..Case::default()
+        };
+        // It comes between the plan and the run.
+        let place = dir.0.join("new");
+        let calls = Mutex::new(Vec::new());
+        let before = || std::fs::write(&place, "a file").unwrap();
+        let (ended, _) = case.run_after(
+            &dir,
+            &|call| calls.lock().unwrap().push(call.to_owned()),
+            &before,
+        );
+        if merged {
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            continue;
+        }
+        assert!(ended.message.unwrap().contains("new"));
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(dir.read("new"), "a file");
+        assert_eq!(report(&dir)["outcome"], "failed");
+    }
+}
+
+/// Removes a directory in which another chunk may just make a file.
+#[cfg(unix)]
+fn remove_dir(place: &std::path::Path) {
+    for _ in 0..1000 {
+        match std::fs::remove_dir_all(place) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            _ => return,
+        }
+    }
+    panic!("{} cannot be removed", place.display());
+}
+
+/// The directory of the outputs goes while the first chunk runs: an error, or a
+/// directory that is made again, and never a run that says it wrote what is not there.
+#[test]
+#[cfg(unix)]
+fn a_directory_that_goes_away() {
+    for (call, keep_going) in [("points", false), ("end", false), ("end", true)] {
+        let dir = Dir::new();
+        let case = Case {
+            threads: 1,
+            keep_going,
+            ..Case::default()
+        };
+        let place = dir.0.join("new");
+        let gone = std::sync::Once::new();
+        let (ended, _) = case.run_told(&dir, &|now| {
+            if now == call {
+                gone.call_once(|| remove_dir(&place));
+            }
+        });
+        let message = ended.message.unwrap_or_default();
+        assert!(!message.is_empty(), "{call}");
+        assert!(message.contains(".las"), "{message}");
+        assert!(!outputs(&dir).iter().any(|name| name.ends_with(".part")));
+    }
+}
+
+/// A disk that is full: the log is given up with a warning, once, and a report that is
+/// not written leaves the progress below 100.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_full_disk() {
+    let input = Input::new(&tiles(), &json!({}), &json!([{"algoname": "summarise"}]));
+    let plan = input.plan();
+    let dir = Dir::new();
+    let (full, progress) = {
+        let mut claims = plan.claims();
+        let full = claims.claim_text("a test", "/dev/full".as_ref()).unwrap();
+        let progress = PathBuf::from(dir.text("progress"));
+        (full, claims.claim_text("a test", &progress).unwrap())
+    };
+    for of_report in [false, true] {
+        let warnings = Mutex::new(Vec::new());
+        let tell = |message: Message<'_>| {
+            warnings.lock().unwrap().push(format!("{message:?}"));
+        };
+        let (pool, files) = (pool(2), OutputFiles::new(false, None).unwrap());
+        let engine = Engine::new(&plan).unwrap();
+        let ended = run(engine, &pool, &files, |settings| {
+            settings.tell = &tell;
+            settings.progress_file = Some(&progress);
+            let file = match of_report {
+                true => &mut settings.report_file,
+                false => &mut settings.progress_file,
+            };
+            *file = Some(&full);
+        });
+        if of_report {
+            assert!(ended.error.is_none());
+            assert_eq!(ended.unwritten.len(), 1);
+            assert_ne!(dir.read("progress"), "100");
+        } else {
+            // It fails at its start: before anything is read (V230).
+            assert!(ended.message.unwrap().contains("/dev/full"));
+        }
+    }
+}

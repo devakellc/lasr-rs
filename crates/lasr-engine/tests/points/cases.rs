@@ -1,6 +1,6 @@
 //! Every case of the corpus whose stages are all point stages, or point stages
 //! and `write_las`: run and compared with its golden file, refused, or named
-//! here with the package that runs it. Each case is with the deviations that
+//! here with the tests that run it. Each case is with the deviations that
 //! touch what is compared, and no other field may differ.
 
 use std::collections::BTreeSet;
@@ -127,12 +127,16 @@ const ENGINE: [(&str, &[&str]); 14] = [
 ];
 
 /// Those that read files of the data directory.
-const ENGINE_LARGE: [(&str, &[&str]); 8] = [
+const ENGINE_LARGE: [(&str, &[&str]); 12] = [
     ("hw_reader_circles_and_rectangles", &["V45"]),
     ("processing_noprocess", &["OQ-15", "V30"]),
     ("query_rectangle_two_tiles", &["V30"]),
     ("reader_circles_covering", &[]),
     ("reader_rectangles", &[]),
+    ("stop_if_chunk_id_below", &["V30"]),
+    ("stop_if_outside", &["OQ-15", "V30"]),
+    ("stop_if_streaming_after_reader", &["V18", "V30"]),
+    ("stop_if_streaming_first_kept", &["V30"]),
     ("summarise_bcts_directory", &["V19", "V30"]),
     ("summarise_bcts_vpc", &[]),
     ("summarise_grid_chunks", &["V1", "V30"]),
@@ -188,55 +192,45 @@ const REFUSED: [(&str, &str); 11] = [
     ("add_attribute_conflict_source", "with another"),
 ];
 
-/// lasR fails on an attribute whose name holds an underscore (V150): the result
-/// has no golden file, and `deviating` tests it.
-const NOT_IN_LASR: [&str; 1] = ["summarise_extrabytes_metrics"];
+/// The cases without a golden file: lasR fails on an attribute whose name holds an
+/// underscore (V150), which `deviating` tests, and crashes where `stop_if` stops the
+/// first chunk of a streaming run (V18).
+const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streaming"];
+
+/// What it gives is a text (V23): `the_text_is_that_of_lasr_but_for_what_is_named`, of
+/// the tests of the engine, compares it.
+const TEXT: [&str; 1] = ["info_example"];
 
 /// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 3] = [
-    (
-        "`stop_if` (P2a-5b)",
-        &[
-            "stop_if_chunk_id_below",
-            "stop_if_outside",
-            "stop_if_streaming",
-            "stop_if_streaming_after_reader",
-            "stop_if_streaming_first_kept",
-        ],
-    ),
-    ("the text of `info` (P2a-6b)", &["info_example"]),
-    (
-        "files alone, of points that no stage changes (P2a-7)",
-        &[
-            "crs_wkt_and_geotiff_pdrf6",
-            "extrabytes_all_types_write",
-            "extrabytes_datatype0_write",
-            "extrabytes_deprecated_write",
-            "formats_write_las",
-            "formats_write_laz",
-            "hw_defaults_write_las",
-            "set_crs_geokeys_source",
-            "write_las_buffer_only_chunk",
-            "write_las_copc_query",
-            "write_las_drop_buffer",
-            "write_las_ept_query",
-            "write_las_ept_whole",
-            "write_las_filter",
-            "write_las_gps_adjusted_first",
-            "write_las_gps_week_first",
-            "write_las_independent_files",
-            "write_las_keep_buffer",
-            "write_las_megaplot_circle",
-            "write_las_merged_buffer",
-            "write_las_merged_chunks",
-            "write_las_merged_laz",
-            "write_las_pdrf6_laz",
-            "write_las_per_chunk",
-            "write_las_per_chunk_empty",
-            "write_las_version_only",
-            "write_las_version_pdrf",
-        ],
-    ),
+/// The cases that only write point clouds: `tests/write_las` compares the files.
+const FILES_ALONE: [&str; 27] = [
+    "crs_wkt_and_geotiff_pdrf6",
+    "extrabytes_all_types_write",
+    "extrabytes_datatype0_write",
+    "extrabytes_deprecated_write",
+    "formats_write_las",
+    "formats_write_laz",
+    "hw_defaults_write_las",
+    "set_crs_geokeys_source",
+    "write_las_buffer_only_chunk",
+    "write_las_copc_query",
+    "write_las_drop_buffer",
+    "write_las_ept_query",
+    "write_las_ept_whole",
+    "write_las_filter",
+    "write_las_gps_adjusted_first",
+    "write_las_gps_week_first",
+    "write_las_independent_files",
+    "write_las_keep_buffer",
+    "write_las_megaplot_circle",
+    "write_las_merged_buffer",
+    "write_las_merged_chunks",
+    "write_las_merged_laz",
+    "write_las_pdrf6_laz",
+    "write_las_per_chunk",
+    "write_las_per_chunk_empty",
+    "write_las_version_only",
+    "write_las_version_pdrf",
 ];
 
 /// Compares two values, but for the fields that a deviation names, and gives
@@ -324,7 +318,8 @@ fn every_case_of_point_stages_is_named() {
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(NOT_IN_LASR);
-    named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));
+    named.extend(TEXT);
+    named.extend(FILES_ALONE);
     named.sort_unstable();
     let index = super::golden::json(&super::golden::path("tests/corpus/index.json"));
     let cases = index["cases"].as_array().unwrap();
@@ -404,6 +399,21 @@ fn the_summaries_are_those_of_lasr() {
 fn large_fixtures_the_summaries_are_those_of_lasr() {
     all_agree(&LARGE, agrees);
     all_agree(&ENGINE_LARGE, agrees_on_the_engine);
+}
+
+/// EN-47: `stop_if` gives in streaming mode, where lasR crashes, what it gives in
+/// loaded mode.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_stop_if_in_a_streaming_run() {
+    let of = |id| engine::try_run(id, 2).unwrap().results;
+    let mut loaded = of("stop_if_outside");
+    // One chunk of the four is left.
+    assert_eq!(loaded[0]["metrics"]["count"].as_array().unwrap().len(), 1);
+    loaded[0].as_object_mut().unwrap().remove("metrics");
+    for id in ["stop_if_streaming", "stop_if_streaming_after_reader"] {
+        assert_eq!(of(id), loaded, "{id}");
+    }
 }
 
 /// The values of an attribute, flags included.
