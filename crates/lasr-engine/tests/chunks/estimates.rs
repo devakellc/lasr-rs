@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use lasr_engine::reads::{
-    BATCH_POINTS, MAX_PIECES, Mode, ReadUnit, Reader, StoredBox, WindowLimits,
+    BATCH_POINTS, MAX_PIECES, Mode, ReadUnit, Reader, SourceUnits, StoredBox, WindowLimits,
 };
 use lasr_io::las::Selection;
 use serde_json::{Value, json};
@@ -238,11 +238,34 @@ fn an_index_chooses_among_joined_pieces() {
         let of = units.sources.remove(0);
         assert!(of.candidates.is_some());
         assert!(units.estimate.reads.kept < 20_000.0);
-        let pieces = of.units.iter().map(|u| match &u.unit {
-            ReadUnit::Piece(piece) => piece.records().start,
-            other => panic!("{other:?}"),
-        });
-        pieces.collect::<Vec<_>>()
+        let pieces = |of: &SourceUnits| {
+            let pieces = of.units.iter().map(|u| match &u.unit {
+                ReadUnit::Piece(piece) => piece.records().start,
+                other => panic!("{other:?}"),
+            });
+            pieces.collect::<Vec<_>>()
+        };
+        // Boxes that another chunk learned, far away: the index is wrong then,
+        // which shows when the pieces are checked, and only then.
+        let open = plan.source(0).unwrap();
+        let Reader::Plain(plain) = open.reader() else {
+            unreachable!()
+        };
+        for piece in plain.pieces() {
+            let mut found = StoredBox::default();
+            let far = vec![i32::MAX; piece.records().count()];
+            found.add(&far, &far);
+            plain.boxes().learn(&piece.records(), found);
+        }
+        assert_eq!(plain.boxes().known(), plain.pieces().len());
+        let again = plan.units(&plan.chunks().get(0).unwrap()).unwrap().sources;
+        assert_eq!(pieces(&again[0]), pieces(&of));
+        assert!(again[0].units.iter().all(|unit| unit.core));
+        let window = plan.window(0, WindowLimits::default()).unwrap();
+        for unit in &window.units {
+            assert!(plan.may_hold(unit, 0).unwrap());
+        }
+        pieces(&of)
     };
     assert_eq!(units(1100.0), [0]);
     assert_eq!(units(1700.0), [50_000]);

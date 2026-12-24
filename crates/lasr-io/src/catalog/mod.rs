@@ -528,10 +528,11 @@ impl Catalog {
     /// it does unless its records are long. A file that was not opened yet
     /// fills its source ([`fill`](Self::fill)).
     ///
-    /// Of a remote file that was replaced since the catalog read its header,
-    /// only another length is noticed (IO-1), by the first read. One of the same
-    /// length is read with the old header, until `ETag` and `Last-Modified` are
-    /// kept too (D219, P2a-4e).
+    /// A remote file that was replaced since the catalog read its header is an
+    /// error of the first read whose answer shows it (IO-1, D219): by another
+    /// length, or by another `ETag` or `Last-Modified` and other first bytes.
+    /// One whose server sends neither is read with the old header when it has
+    /// the same length, without a word.
     ///
     /// What the file
     /// [tolerated](LasFile::warnings) until now is among the
@@ -549,8 +550,11 @@ impl Catalog {
             });
         };
         let bytes = header::open(sources, &source.location)?;
-        if let Some(header) = source.header().and_then(|h| h.file.as_ref()) {
-            return LasFile::from_header(bytes, header);
+        if let Some(header) = source.header() {
+            header.expect(&bytes);
+            if let Some(file) = &header.file {
+                return LasFile::from_header(bytes, file);
+            }
         }
         let file = guarded(&source.location, || LasFile::open(bytes))
             .map_err(|error| beside(self.redirected.as_deref(), error))?;

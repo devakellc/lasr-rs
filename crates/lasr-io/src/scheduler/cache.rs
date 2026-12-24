@@ -7,7 +7,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{Delivery, Object, Told, slice};
+use super::{Delivery, Object, Told, Version, from_start, slice};
 use crate::batch::Asked;
 use crate::error::Error;
 use crate::location::Url;
@@ -26,12 +26,13 @@ pub(super) struct CacheName {
 /// that one, which may be refused what this one takes. Nor does a read of a
 /// source that knows the length of its object wait for one of a source that
 /// does not, or that knows another: an answer that is right for one may tell
-/// the other that the object changed (IO-1).
+/// the other that the object changed (IO-1); and so with its version (D219).
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct CacheKey {
     pub(super) name: CacheName,
     pub(super) asked: Asked,
     pub(super) known: Option<u64>,
+    pub(super) version: Option<Version>,
 }
 
 /// A read that waits for metadata, and the object of its source, which learns
@@ -124,14 +125,18 @@ impl Cache {
     /// The bytes asked for of `object`, which learns what their answer said,
     /// when metadata received holds them all; or the error of a whole object
     /// longer than the read takes. What contradicts the length that `object`
-    /// knows is passed over: its own request tells whether the object changed.
+    /// knows, or came with an `ETag` or a `Last-Modified` that it does not know,
+    /// is passed over: its own request tells whether the object changed.
     pub(super) fn get(&mut self, object: &Object, asked: &Asked) -> Option<Result<Vec<u8>, Error>> {
         let entries = self.ready.get_mut(&object.name)?;
-        let mut holding = entries.iter_mut().filter(|cached| cached.holds(asked));
+        let mut holding = (entries.iter_mut())
+            .filter(|cached| cached.holds(asked) && object.versions.knows(cached.told.stamp));
         let (cached, bytes) = holding.find_map(|cached| {
             let bytes = slice(&cached.bytes, cached.start, asked);
             let learned = object.learn(cached.told, bytes.len() as u64, asked.range());
-            learned.is_ok().then_some((cached, bytes))
+            learned.ok()?;
+            (object.versions).learn(cached.told.stamp, from_start(&bytes, asked));
+            Some((cached, bytes))
         })?;
         self.uses += 1;
         if let Some(name) = self.order.remove(&cached.used) {
@@ -227,7 +232,7 @@ impl Cache {
     /// place of what was kept of it, and nothing is kept beside one that serves
     /// its ranges, nor beside bytes that say another length. One whose answer did
     /// not say its length may have been cut short: it gives way to one that says
-    /// it.
+    /// it. So does one of another version to the same bytes of the one received.
     pub(super) fn resolve(&mut self, key: CacheKey, bytes: Vec<u8>, told: Told) {
         let range = key.asked.range();
         let expected = self.pending.remove(&key).unwrap_or_default();
@@ -242,6 +247,13 @@ impl Cache {
             };
             let given = given.unwrap_or_default();
             let learned = object.learn(told, given.len() as u64, range.clone());
+            let learned = learned.and_then(|()| {
+                (object.versions).learn(told.stamp, from_start(&given, &key.asked));
+                // The attempt compared it for the version of the key. An object
+                // that learned one since by another request is not that far.
+                let is_known = object.version() == key.version || object.versions.knows(told.stamp);
+                (is_known.then_some(())).ok_or_else(|| object.replaced(range.clone()))
+            });
             delivery.send(learned.map(|()| given));
         }
         if told.length.is_some() {
@@ -250,6 +262,9 @@ impl Cache {
                 length => length != told.length,
             });
         }
+        self.drop_entries(&key.name, |c| {
+            c.told.stamp.differs(told.stamp) && c.holds(&key.asked)
+        });
         let entries = self.ready.get(&key.name);
         let is_held = |entries: &Vec<Cached>| entries.iter().any(|c| c.holds(&key.asked));
         let Some(mut bytes) = bytes.filter(|_| is_kept && !entries.is_some_and(is_held)) else {

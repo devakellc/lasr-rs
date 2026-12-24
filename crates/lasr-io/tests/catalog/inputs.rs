@@ -409,6 +409,7 @@ fn a_file_reached_twice_is_refused_whatever_its_names() {
     let dir = Scratch::new();
     let west = dir.copy(WEST, "d/west.las");
     let same = dir.0.join("d");
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut others = vec![
         dir.0.join("d").join("..").join("d").join("west.las"),
         // `.` is no part of a path to Rust, but is in what a user gives.

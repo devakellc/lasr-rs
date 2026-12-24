@@ -101,14 +101,16 @@ mod guard;
 mod limit;
 mod merge;
 mod queue;
+mod replaced;
 mod retry;
 #[cfg(test)]
 mod tests;
 mod units;
 
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -124,17 +126,20 @@ use self::core::{Core, Flight, Gate, Job as Queued, Outcome};
 use self::guard::{Guarded, Held};
 use self::merge::merge;
 use self::queue::Ticket;
+pub(crate) use self::replaced::Version;
+use self::replaced::{Seen, Versions};
 use self::retry::Jitter;
 pub(crate) use self::units::{OpenChunk, Store};
 use crate::batch::{Asked, ReadKind};
 use crate::counters::{HostCounts, IoCounts};
 use crate::cutoff::Cutoff;
 use crate::error::{Error, Failure, literal_message, panic_message};
-use crate::http::{Answer, HttpClient, Observer, RequestOptions, learn};
+use crate::http::{Answer, HttpClient, Observer, RequestOptions, Stamp, learn};
 use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::{ByteSource, LastRequest, Reached};
+use crate::warning::{Gathered, Warning, WarningKind};
 
 /// A remote object: its URL, the host its requests are counted for, and its
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
@@ -146,6 +151,8 @@ pub(crate) struct Object {
     /// `host:port`, as the counters name hosts.
     host: Arc<str>,
     length: OnceLock<u64>,
+    /// What its answers say of its version (D219).
+    versions: Versions,
     redirected: AtomicBool,
     /// What became of the last request, a redirect followed among them.
     last: Mutex<LastRequest>,
@@ -165,6 +172,7 @@ impl Object {
             url,
             s3: None,
             length: OnceLock::new(),
+            versions: Versions::default(),
             redirected: AtomicBool::new(false),
             last: Mutex::new(LastRequest {
                 reached: Reached::Nobody,
@@ -177,6 +185,49 @@ impl Object {
     /// Its length as another open of it learned it, unless it knows one.
     pub(crate) fn expect_length(&self, length: u64) {
         let _ = self.length.set(length);
+    }
+
+    /// Its version once an answer gave its start, and that which another open of
+    /// it learned, unless it knows one (D219).
+    pub(crate) fn version(&self) -> Option<Version> {
+        self.versions.first()
+    }
+
+    pub(crate) fn expect_version(&self, version: Version) {
+        self.versions.expect(version);
+    }
+
+    /// The error of an object that another took the place of (IO-1).
+    fn replaced(&self, range: Option<Range<u64>>) -> Error {
+        let cause = "the object changed while it was read: its ETag or Last-Modified is not that \
+                     which came with its first bytes, and these are others now";
+        self.other_version(range, Failure::Final, cause)
+    }
+
+    /// The error of an answer of a version of the object whose first bytes did
+    /// not come, though they were read again a few times (IO-1). It may pass: the
+    /// next answer may be of a version that is known.
+    fn mixed(&self, range: Option<Range<u64>>) -> Error {
+        let cause = "its servers give different versions of the object, by their ETag or \
+                     Last-Modified, and the first bytes of the one that this answer is of did not \
+                     come: some of the servers, or a cache, may have an older file";
+        self.other_version(range, Failure::Versions, cause)
+    }
+
+    fn other_version(&self, range: Option<Range<u64>>, failure: Failure, cause: &str) -> Error {
+        Error::Request {
+            url: Box::new(self.url.clone()),
+            range,
+            failure,
+            cause: cause.to_owned(),
+        }
+    }
+
+    fn location(&self) -> Location {
+        match &self.s3 {
+            Some(s3) => s3.location(),
+            None => Location::Http(self.url.clone()),
+        }
     }
 
     /// Whether an answer came after a redirect.
@@ -279,6 +330,7 @@ impl Object {
 struct Told {
     length: Option<u64>,
     redirected: bool,
+    stamp: Stamp,
 }
 
 impl Told {
@@ -286,6 +338,7 @@ impl Told {
         Self {
             length: answer.length,
             redirected: answer.redirected,
+            stamp: answer.stamp,
         }
     }
 }
@@ -450,6 +503,13 @@ enum To {
     Cache(CacheKey),
 }
 
+/// The bytes of an answer to `asked` when they are the object's from its first
+/// on.
+fn from_start<'a>(bytes: &'a [u8], asked: &Asked) -> Option<&'a [u8]> {
+    let starts = asked.range().is_none_or(|range| range.start == 0);
+    starts.then_some(bytes)
+}
+
 /// The bytes asked for in those of an answer that start at `start`, as far
 /// as the answer goes.
 fn slice(bytes: &[u8], start: u64, asked: &Asked) -> Vec<u8> {
@@ -477,6 +537,7 @@ struct Shared {
     wake: Condvar,
     /// The point data held and in flight (IO-14).
     arrivals: Arrivals,
+    rewritten: Mutex<Rewritten>,
     /// Makes the attempts of a URL whose path ends so panic: a fault for
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
@@ -496,6 +557,28 @@ struct Shared {
     /// panic does (EN-43).
     #[cfg(test)]
     shutdown_panics: AtomicBool,
+}
+
+/// The warnings of the objects that may have been written again while they were
+/// read (IO-1), one for each, whatever the number of times that it is opened.
+#[derive(Default)]
+struct Rewritten {
+    /// The hashes of the names of those that have one.
+    known: HashSet<u64>,
+    warnings: Gathered,
+}
+
+impl Rewritten {
+    fn add(&mut self, object: &Object) {
+        let mut hasher = DefaultHasher::new();
+        object.name.hash(&mut hasher);
+        if self.known.insert(hasher.finish()) {
+            self.warnings.push(Warning {
+                location: object.location(),
+                kind: WarningKind::MayBeRewritten,
+            });
+        }
+    }
 }
 
 struct State {
@@ -593,6 +676,7 @@ impl Scheduler {
             }),
             wake: Condvar::new(),
             arrivals: Arrivals::new(settings.max_held_bytes),
+            rewritten: Mutex::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
             #[cfg(test)]
@@ -679,6 +763,7 @@ impl Scheduler {
                         name: object.name.clone(),
                         asked: asked.clone(),
                         known: object.length.get().copied(),
+                        version: object.version(),
                     };
                     let waiter = Waiter {
                         delivery,
@@ -746,6 +831,16 @@ impl Scheduler {
         if self.shared.locked(|state| self.shared.stop(state, None)) == Some(true) {
             self.shared.halt();
         }
+    }
+
+    /// The warnings of the objects read so far that may have been written again
+    /// meanwhile (IO-1): the first few, then a count of the others.
+    pub(crate) fn warnings(&self) -> Vec<Warning> {
+        let rewritten = (self.shared.rewritten.lock()).unwrap_or_else(PoisonError::into_inner);
+        let warnings = &rewritten.warnings;
+        (warnings.kept().iter().cloned())
+            .chain(warnings.omitted())
+            .collect()
     }
 
     /// The counters of IO-13, with the connections the client opened.
@@ -1393,31 +1488,7 @@ impl Shared {
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
         // complete would no longer be bounded.
-        let answer = match &data.object.s3 {
-            None => self.client.get_observed(
-                &data.object.url,
-                &data.asked,
-                &RequestOptions::default(),
-                &observer,
-            )?,
-            // Signed here, for each attempt and what the request asks for, a
-            // range merged or not. It may wait for a credential endpoint,
-            // some seconds at most (IO-19).
-            Some(s3) => s3.attempt(&data.asked, |request| {
-                // A refusal that leads to another host, or to another
-                // signature, is no answer to what is asked next.
-                data.object.asked(false);
-                let url = request.url().clone();
-                let asked = request.asked().clone();
-                let options = RequestOptions {
-                    follow_redirects: false,
-                    keep_refusals: true,
-                    headers: request.into_headers(),
-                    ..RequestOptions::default()
-                };
-                self.client.request(&url, &asked, &options, &observer)
-            })?,
-        };
+        let answer = self.send(&data.object, &data.asked, false, &observer)?;
         data.object.check_empty(&answer, &data.asked)?;
         // What comes for nobody teaches nobody: a later read has a request of
         // its own.
@@ -1425,8 +1496,127 @@ impl Shared {
             let given = answer.bytes.len() as u64;
             data.object
                 .learn(Told::by(&answer), given, data.asked.range())?;
+            self.check_version(job, &answer)?;
         }
         Ok(answer)
+    }
+
+    /// One request of `object` as its location needs it, by the client; one that
+    /// is `fresh` is not to be answered with what a cache kept.
+    fn send(
+        &self,
+        object: &Object,
+        asked: &Asked,
+        fresh: bool,
+        observer: &Observing<'_>,
+    ) -> Result<Answer, Error> {
+        let Some(s3) = &object.s3 else {
+            let options = RequestOptions {
+                fresh,
+                ..RequestOptions::default()
+            };
+            return (self.client).get_observed(&object.url, asked, &options, observer);
+        };
+        // Signed here, for each attempt and what the request asks for, a
+        // range merged or not. It may wait for a credential endpoint,
+        // some seconds at most (IO-19).
+        s3.attempt(asked, |request| {
+            // A refusal that leads to another host, or to another
+            // signature, is no answer to what is asked next.
+            object.asked(false);
+            let url = request.url().clone();
+            let asked = request.asked().clone();
+            let options = RequestOptions {
+                follow_redirects: false,
+                keep_refusals: true,
+                fresh,
+                headers: request.into_headers(),
+                ..RequestOptions::default()
+            };
+            self.client.request(&url, &asked, &options, observer)
+        })
+    }
+
+    /// Fails the attempt of `job` when `answer` is of another object than the
+    /// one whose start was read (D219). Where its `ETag` or `Last-Modified` is
+    /// not known, the start is read again, on this thread and in the place that
+    /// the job has under the limit, so that no request waits for one behind it.
+    fn check_version(&self, job: &Queued<Job>, answer: &Answer) -> Result<(), Error> {
+        let (object, asked) = (&job.data.object, &job.data.asked);
+        let seen = (object.versions).look(answer.stamp, from_start(&answer.bytes, asked));
+        let seen = match seen {
+            Seen::Unknown(_, failures) => {
+                let wanted = || job.data.wanted() && !job.ticket().is_given_up();
+                let read = |range| self.read_start(job, range);
+                (object.versions).check(answer.stamp, failures, wanted, read)?
+            }
+            seen => seen,
+        };
+        match seen {
+            Seen::Same => {}
+            Seen::Other => return Err(object.replaced(asked.range())),
+            // Nobody gets the error of an answer that nobody waits for.
+            Seen::Mixed | Seen::Unknown(..) => return Err(object.mixed(asked.range())),
+        }
+        if object.versions.take_rewritten() {
+            let mut rewritten = self
+                .rewritten
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            rewritten.add(object);
+        }
+        Ok(())
+    }
+
+    /// Reads the start of the object of `job` again, as its server has it now and
+    /// not as a cache kept it: a request of metadata (IO-13). One that fails for good fails the job for good, whatever the
+    /// status is: the object was there a moment ago, so that no unit is missing
+    /// for it (IO-17).
+    fn read_start(&self, job: &Queued<Job>, range: Range<u64>) -> Result<(Vec<u8>, Stamp), Error> {
+        let object = &job.data.object;
+        let received = self.locked(|state| {
+            let of = (Arc::clone(&object.host), ReadKind::Metadata);
+            Arc::clone(state.received.entry(of).or_default())
+        });
+        let observer = Observing {
+            shared: self,
+            host: job.host(),
+            kind: ReadKind::Metadata,
+            object,
+            received: &received.unwrap_or_default(),
+            arrival: None,
+            stopped: &AtomicBool::new(false),
+            expects: &AtomicU64::new(0),
+            flight: None,
+        };
+        let asked = Asked::Range(range);
+        let read = self
+            .send(object, &asked, true, &observer)
+            .and_then(|answer| {
+                let given = answer.bytes.len() as u64;
+                object.learn(Told::by(&answer), given, asked.range())?;
+                Ok((answer.bytes, answer.stamp))
+            });
+        read.map_err(|error| match error {
+            Error::Request {
+                url,
+                range,
+                failure,
+                cause,
+            } => Error::Request {
+                url,
+                range,
+                failure: match failure {
+                    Failure::NotFound | Failure::Refused | Failure::TooLong => Failure::Final,
+                    other => other,
+                },
+                cause: format!(
+                    "{cause}, when the start of the object was read again, whose ETag or \
+                     Last-Modified had changed"
+                ),
+            },
+            other => other,
+        })
     }
 
     /// The attempt of `job` ended: `core` decides what follows, and the

@@ -425,6 +425,12 @@ pub enum WarningKind {
         /// The region that the bucket reported, `None` as for the other.
         used: Option<String>,
     },
+    /// Both the `ETag` and the `Last-Modified` of a remote file changed while it
+    /// was read, or one of them did and its server did not say it with the first
+    /// bytes; and its length and its first 64 KiB did not (IO-1): it may have
+    /// been written again, so that points of both versions were read, or its
+    /// servers name one file each in their own way.
+    MayBeRewritten,
     /// Attributes that a written LAS or LAZ file does not hold, because its
     /// point format has no field for them (IO-25).
     AttributesNotWritten {
@@ -620,6 +626,7 @@ impl WarningKind {
             Self::NodesBesideBounds { .. } => "NodesBesideBounds",
             Self::PointsOutsideNodes { .. } => "PointsOutsideNodes",
             Self::S3RegionOfBucket { .. } => "S3RegionOfBucket",
+            Self::MayBeRewritten => "MayBeRewritten",
             Self::AttributesNotWritten { .. } => "AttributesNotWritten",
             Self::AttributeNameCut { .. } => "AttributeNameCut",
             Self::GeoKeysNotWritten => "GeoKeysNotWritten",
@@ -1164,6 +1171,12 @@ impl fmt::Display for Warning {
                     named(given)
                 )
             }
+            WarningKind::MayBeRewritten => write!(
+                f,
+                "its ETag or its Last-Modified changed while it was read, and its length and its \
+                 first 64 KiB did not: if it was written again meanwhile, points of both versions \
+                 may have been read"
+            ),
             WarningKind::AttributesNotWritten { attributes, format } => write!(
                 f,
                 "point format {format} has no field for {}, not written",

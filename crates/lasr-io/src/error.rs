@@ -475,6 +475,10 @@ pub enum Failure {
     /// An answer of status 200 with no byte, in place of an object that is
     /// never empty: a tile or a hierarchy page of an EPT dataset (D176).
     Empty,
+    /// The servers of the object give different versions of it, and the first
+    /// bytes of the one that the answer is of did not come (IO-1): they may agree
+    /// in a moment, or another one may answer.
+    Versions,
     /// The object does not exist: 404 or 410 (IO-17).
     NotFound,
     /// The object is not given to whoever asks: 403 for a link without a query
@@ -551,6 +555,7 @@ impl Failure {
                 | Self::ConnectFailed
                 | Self::TransientStatus
                 | Self::Empty
+                | Self::Versions
         )
     }
 
@@ -566,6 +571,7 @@ impl Failure {
             | Self::ConnectFailed
             | Self::TransientStatus
             | Self::Empty
+            | Self::Versions
             | Self::Access
             | Self::Final => false,
         }
@@ -579,7 +585,7 @@ impl Failure {
 /// no descriptor or memory left, a disk that fails, a network mount that went
 /// away, a file that changed while it was read (IO-17, D162). A kind that the
 /// standard library does not name is among them.
-fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
+pub(crate) fn is_of_the_file(error: &io::Error, opening: bool) -> bool {
     use io::ErrorKind as K;
     /// What Windows says of a share or a drive that is away, some of which the
     /// standard library takes for a file that is not found, and of a file that
@@ -1261,6 +1267,7 @@ mod tests {
             Failure::ConnectFailed,
             Failure::TransientStatus,
             Failure::Empty,
+            Failure::Versions,
         ];
         for failure in transient {
             assert!(failure.is_transient(), "{failure:?}");
@@ -1362,6 +1369,7 @@ mod tests {
             (Failure::ConnectFailed, true),
             (Failure::TransientStatus, true),
             (Failure::Empty, true),
+            (Failure::Versions, true),
             (Failure::Access, true),
             (Failure::Final, true),
         ] {

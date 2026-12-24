@@ -368,7 +368,9 @@ impl<J> Core<J> {
     ) -> Outcome<J> {
         self.tick_limit(now);
         if let Some(flight) = self.land(&mut job) {
-            self.limit.ended(now, &flight.shown(), result.err());
+            // Servers that do not agree on a version answered well.
+            let failure = result.err().filter(|&how| how != Failure::Versions);
+            self.limit.ended(now, &flight.shown(), failure);
         }
         let failure = match result {
             Ok(()) => return Outcome::Done(job.data),
@@ -646,6 +648,7 @@ mod tests {
             (Failure::ConnectFailed, 4),
             (Failure::TransientStatus, 4),
             (Failure::Empty, 4),
+            (Failure::Versions, 8),
             (Failure::NotFound, 8),
             (Failure::Final, 8),
         ];

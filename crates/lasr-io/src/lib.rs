@@ -42,6 +42,7 @@ mod json;
 pub mod las;
 mod location;
 mod memory;
+mod open_files;
 pub mod s3;
 #[cfg(feature = "remote")]
 mod scheduler;
@@ -63,6 +64,7 @@ pub use error::{Error, Failure, ServerFailures, literal_message};
 pub use http::{Answer, EndpointClient, HttpClient, HttpObject};
 pub use location::{Location, Url};
 pub use memory::MemorySource;
+pub use open_files::MAX_OPEN_FILES;
 pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile};
 pub use units::{ChunkUnits, UnitBytes, Units};
