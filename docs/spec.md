@@ -4503,7 +4503,8 @@ The stages of phase 3 and later ask them what is near a point or inside a shape:
   a buffer that its caller keeps. The memory of an index grows with the number of
   points alone, whatever their box and the number of cells, and is known before
   it is built (EN-13): at most 14 bytes a point for a tree in the plane, 18 in
-  space, 18 for a partition, and 42 while a partition is built, 32 while groups are.
+  space, 18 for a partition and 42 while it is built, and 32 for groups while they
+  are built.
 - **SX-6.** No cloud that a file can hold makes an index slow for its size alone:
   any number of points on one spot, on a line, or in groups far apart. A partition
   whose points are in a few of its cells is a tree in their place. What a query
