@@ -16,6 +16,7 @@
 //! - `crowns`: `region_growing`, whose files wait for the numbers of the trees;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
 //! - `windows`: the raster of a chunk that later stages take;
+//! - `woods`: trees and crowns of whole runs in many chunks and in one;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
 
@@ -40,3 +41,4 @@ mod runs;
 mod tiff;
 mod vrt;
 mod windows;
+mod woods;
