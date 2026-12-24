@@ -22,7 +22,8 @@ The parts:
   the most threads and with 4 GiB, and its cells are compared with those of lasR;
 - raster: in each round, for each number of threads, the loop that only computes, the
   raster by `lasr`, by lasR with each strategy that uses so many threads, and `lasr`
-  that writes the raster and the points to one LAZ file for each tile (QR-3, QR-6);
+  that writes the raster and the points to one LAZ file for each tile (QR-3, QR-6).
+  lasR has an index beside each tile, made before anything is timed;
 - memory: the peak of both pipelines of `lasr` with a budget of 4 GiB (QR-7);
 - remote: the benchmark query, or that of --query, in rounds of its own (--passes,
   five): `lasr run --threads 16` at default settings, then lasR's branch
@@ -245,6 +246,10 @@ def run(arguments) -> None:
                  "rounds": arguments.rounds, "passes": arguments.passes,
                  "at": time.strftime("%FT%TZ", time.gmtime())})
     try:
+        if set(arguments.parts) & {"cells", "raster"}:
+            # By file lasR also reads what lies on the edge of a file from those that
+            # touch it: an index spares it the rest of them.
+            bench.index()
         for name in arguments.parts:
             if not arguments.cpus:
                 engine.wait_for_quiet()

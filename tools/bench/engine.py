@@ -208,6 +208,17 @@ class Bench:
                     *CUTS[cut], *files]
         return self.process(command, threads, who="lasr", case=f"{name}-{case.split(':')[0]}", **what)
 
+    def doubled(self, files: list) -> dict:
+        """The points that lasR gives twice in a run by file, since they lie on an edge
+        where two files touch (tools/bench/doubled.py). It takes minutes."""
+        command = ["docker", "run", "--rm", "--network", "none", "--user",
+                   f"{os.getuid()}:{os.getgid()}"]
+        for path in (self.data, ROOT / "tools/bench"):
+            command += ["--mount", f"type=bind,src={path},dst={path},readonly"]
+        command += [IMAGE, "taskset", "-c", self.of_threads(4), "python3", ROOT / "tools/bench/doubled.py",
+                    *files]
+        return self.process(command, 4, who="las2las", case="doubled", part="check")["fields"]
+
     def index(self) -> None:
         """Has lasR make its index of each tile, which it does in the first run with a
         buffer, so that no timed run does."""
@@ -308,10 +319,11 @@ def children() -> float:
 
 def same_points(bench: Bench, parts: list) -> None:
     """Both give the same points, and the engine in the same order whatever the
-    threads."""
+    threads. In a run by file lasR gives a point where two files touch to both."""
     cases = [("tile", bench.tiles[:1], "file")] if "tile" in parts else []
     if set(parts) & {"tiles", "most", "memory"}:
         cases += [(cut, bench.tiles, cut) for cut in COARSE]
+        twice = bench.doubled(bench.tiles)
     for name, files, cut in cases:
         found = {}
         for stages in ("load", "stream"):
@@ -329,10 +341,17 @@ def same_points(bench: Bench, parts: list) -> None:
         run = bench.lasr(name, files, "load", cut, max(bench.threads), "check", part="check")
         fields = run["fields"]
         ours = [int(known["core"]) + int(known["buffer"]), int(known["core"]), int(known["ground"])]
+        stored = [int(a) for a in known["stored"].split(",")]
+        if len(files) > 1:
+            # With a buffer it is one of those points of the buffer that is core.
+            more = int(twice["doubled"])
+            ours = [ours[0] + (more if cut == "file" else 0), ours[1] + more,
+                    ours[2] + int(twice["doubled_ground"])]
+            stored = [a + int(b) for a, b in zip(stored, twice["stored"].split(","))]
         theirs = [int(fields[key]) for key in ("all", "core", "ground")]
-        sums = zip(known["stored"].split(","), (fields[key] for key in "xyz"))
-        if ours != theirs or any(abs(int(a) * SCALE / float(b) - 1) > 1e-9 for a, b in sums):
-            sys.exit(f"{name}: lasR gives other points: {fields}, and not {known}")
+        sums = zip(stored, (fields[key] for key in "xyz"))
+        if ours != theirs or any(abs(a * SCALE / float(b) - 1) > 1e-9 for a, b in sums):
+            sys.exit(f"{name}: lasR gives other points: {fields}, and not {ours} of {known}")
         print(f"{name}: the points of lasR, in one order", file=sys.stderr)
 
 

@@ -53,6 +53,8 @@ struct Burst {
 struct Told {
     done: usize,
     failed: usize,
+    /// The first read that failed, that its burst was told of.
+    error: Option<String>,
     seconds: f64,
     /// Why it was ended before its reads, if it was.
     ended: Option<&'static str>,
@@ -83,6 +85,9 @@ impl Told {
         let (falls, back) = self.falls();
         for (minute, limits) in self.limits.chunks(60).enumerate() {
             println!("LIMITS run={name} rule={rule} minute={minute} {limits:?}");
+        }
+        if let Some(error) = &self.error {
+            println!("ERROR run={name} rule={rule} {error}");
         }
         println!(
             "RESULT run={name} rule={rule} seconds={:.1} done={} failed={} requests={} \
@@ -142,11 +147,17 @@ fn run(bursts: Vec<Burst>, fixed: Option<usize>, proxy: Option<u16>, most: Durat
             });
             let batch = Batch::new(reads);
             readers.push(thread::spawn(move || {
-                let mut results = [0_usize; 2];
+                let (mut done, mut failed, mut first) = (0, 0, None);
                 for (_, read) in batch {
-                    results[usize::from(read.is_err())] += 1;
+                    match read {
+                        Ok(_) => done += 1,
+                        Err(error) => {
+                            failed += 1;
+                            first.get_or_insert_with(|| error.to_string());
+                        }
+                    }
                 }
-                results
+                (done, failed, first)
             }));
         }
         if elapsed.as_secs() as usize > told.limits.len() {
@@ -169,7 +180,8 @@ fn run(bursts: Vec<Burst>, fixed: Option<usize>, proxy: Option<u16>, most: Durat
     }
     told.seconds = start.elapsed().as_secs_f64();
     for reader in readers {
-        let [done, failed] = reader.join().unwrap();
+        let (done, failed, error) = reader.join().unwrap();
+        told.error = told.error.or(error);
         told.done += done;
         told.failed += failed;
     }

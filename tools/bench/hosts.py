@@ -107,7 +107,7 @@ def run(arguments) -> None:
                 for host, process in running:
                     out, _ = process.communicate()
                     # The first may follow what the harness prints on its line.
-                    lines = re.findall(r"(?:LIMITS|RESULT) run=.*", out)
+                    lines = re.findall(r"(?:LIMITS|ERROR|RESULT) run=.*", out)
                     for line in lines:
                         print(line.replace(" ", f" host={host} ", 1), file=log, flush=True)
                     if process.returncode != 0 or not lines:
@@ -131,7 +131,8 @@ def tables(arguments) -> None:
             continue
         rows.append([f["run"], f["host"], f["rule"], f["seconds"], f["done"], f["failed"], f["requests"],
                      f["retries"], f["throttled"], f"{int(f['bytes']) / 1e6:.1f}",
-                     f["falls"] + (f", back after {f['back_after']} s at most" if f["falls"] != "0" else ""),
+                     f["falls"] + ("" if f["falls"] == "0" else ", one of them for good" if f["back_after"] == "never"
+                                   else f", back after {f['back_after']} s at most"),
                      f["ended"].replace("-", " ")])
     table("The scheduler against public hosts",
           ["Run", "Host", "Limit", "Seconds", "Reads", "Failed", "Requests", "Retries", "Throttled",
