@@ -479,7 +479,8 @@ fn every_warning_is_told_once() {
     let missing = r#", {"algoname": "summarise", "metrics": ["Amplitude_mean"]}"#;
     let file = scratch.pipeline(&[&source], &(SUMMARISE.repeat(10) + missing));
     let report = scratch.at("report.json");
-    let options = ["--threads", "1000000", "--no-progress", "--report", &report];
+    let options = ["--threads=1000000", "--memory=1M", "--no-progress"];
+    let options = [&options[..], &["--report", &report]].concat();
     let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
     assert_eq!(status, Some(0), "{error}");
     let report = json(Path::new(&report));
@@ -488,8 +489,14 @@ fn every_warning_is_told_once() {
         let holds = |line: &&str| line.starts_with("warning: ") && line.contains(text);
         error.lines().filter(holds).count()
     };
-    // Of the settings, of the catalog, and of a stage while it runs.
-    for text in ["1000000 threads", "its header counts 60", "'Amplitude'"] {
+    // Of the settings, of the catalog, of the plan, and of the run.
+    let alone = "it runs alone and may exceed the budget";
+    for text in [
+        "1000000 threads",
+        "its header counts 60",
+        "'Amplitude'",
+        alone,
+    ] {
         assert_eq!(count(text), 1, "{text}: {error}");
         let held = listed.iter().filter(|w| w.to_string().contains(text));
         assert_eq!(held.count(), 1, "{text}: {report}");

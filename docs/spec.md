@@ -7327,8 +7327,9 @@ P2a-8b, `lasr run` (2026-12-24):
 - Section 9 gives the order of a run, and CL-1 the status when a file cannot be
   made (OQ-229).
 - EN-45: a signal while the result or the report waits for its reader ends the
-  program (OQ-230), and EN-48: 100 does not wait for a pipe. Measured on a server that does not answer: the program ended some 50
-  ms after each of the three signals, and left the report alone.
+  program (OQ-230), and EN-48: 100 does not wait for a pipe.
+  Measured on a server that does not answer: the program ended some 50 ms after
+  each of the three signals, and left the report alone.
 - The program raises its soft limit of open files (OQ-188).
 - The corpus runs through the program: 63 cases on the fixtures and 50 on the data
   directory have stages that are built, and give what lasR gave but for the

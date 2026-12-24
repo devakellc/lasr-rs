@@ -363,7 +363,7 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
             if !text.in_place()
                 && let Err(error) = files.probe(text)
             {
-                files.end();
+                // Dropped, `files` takes the directories that it made with it.
                 return Err(failed(error));
             }
         }
