@@ -530,9 +530,8 @@ What P1-11 leaves:
   file of `lasr info` (`LASR_RS_BLESS=1 cargo test -p lasr-cli --test info`,
   then `run.sh info`), another file its line in `NOT_SOURCES` of that test.
 - P2a-8. `lasr-cli` has its parser, its exit statuses and the escaping of what
-  it prints (`printable`); `run` and `plan` are refused there today. An
-  interrupt ends `lasr info` by the signal, which a shell shows as 130; the
-  handler of EN-45 comes with the `platform` module.
+  it prints (`printable`). An interrupt ends `lasr info` by the signal, which
+  a shell shows as 130; `run` and `plan` listen to it (EN-45).
 
 What P1-3 leaves to the packages that build on it:
 
@@ -641,15 +640,15 @@ What P1-7 leaves to the packages that build on it:
   scale of a chunk would be a margin (D136).
 - P2a-3, whole files. The planner chooses files by their declared box, closed,
   and needs no margin for the scale of the chunk since D136.
-- P2a-3. `CopcFile::nodes` gives, for the selection that will read them and
-  for the region of a chunk grown by its buffer, the nodes with their points,
-  bytes and cubes (EN-13, EN-14), in the order of the file. The first call
-  loads the whole hierarchy (D83): on a coordinator thread (EN-19), and the
-  plan reports its cost, 32 bytes a node; later calls read nothing, take no
-  lock while they search, and any thread can make them. `CopcFile::batch`
-  fetches the nodes and `CopcFile::decode` decodes one, whose points are not
-  tested against the region (DM-23). A node is decoded whole, so its count
-  bounds what it holds. `nodes_but_missing` and `missing` are for
+- P2a-3. `CopcFile::nodes` gives, for the selection that will read them and for
+  the region of a chunk grown by its buffer, the nodes with their points, bytes
+  and cubes (EN-13, EN-14), in the order of the file. The first call loads the
+  whole hierarchy (D83), 32 bytes a node: on a coordinator thread (EN-19); `lasr
+  plan` reports the requests and bytes that it asked of a server; later calls
+  read nothing, take no lock while they search, and any thread can make them.
+  `CopcFile::batch` fetches the nodes and `CopcFile::decode` decodes one, whose
+  points are not tested against the region (DM-23). A node is decoded whole, so
+  its count bounds what it holds. `nodes_but_missing` and `missing` are for
   `--allow-missing` (IO-36). A depth limit on a file that is not COPC has no
   nodes to limit: the planner refuses it.
 - P2a-3, damaged hierarchies (D84). `Error::CopcHierarchy`, and no other error,
@@ -998,10 +997,10 @@ tests, so the pin stays at `c16f7aa9`.
 | P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus, the cases of P1-4 run as pipelines included, with the refusals of DM-38 before reading and the merged files of IO-27. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads Corpus cases: the `write_las_*` cases; `write_las_merged_laz`, `write_las_merged_buffer` and `write_las_merged_chunks` check the order of the records by their digest in file order |
 | P2a-8 | `lasr run` and `lasr plan` | CL-1, CL-2, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
 
-The packages P2a-3 to P2a-6 are built in parts, so that those that need nothing
-of each other go side by side. Each part has its own review; a row above is done
-when all its parts are, and its "Done when" holds for them together. The first
-seven parts need only what phase 1 left.
+The packages P2a-3 to P2a-6 and P2a-8 are built in parts, so that those that
+need nothing of each other go side by side. Each part has its own review; a row
+above is done when all its parts are, and its "Done when" holds for them
+together. The first seven parts need only what phase 1 left.
 
 | Part | Work | Waits for |
 |---|---|---|
@@ -1018,6 +1017,41 @@ seven parts need only what phase 1 left.
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
+| P2a-8a | `lasr plan`, the options of `lasr run` with their settings and every check before the first point, and the exit status and last messages of a run from plain data (CL-1, CL-2, EN-17). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a |
+| P2a-8b | `lasr run` runs the pipeline: result, report, progress and logs, and what follows an error or a signal (CL-1, CL-2, EN-9, EN-44, EN-45, EN-48, EN-49) | P2a-6b, P2a-7, P2a-8a |
+
+What P2a-8a leaves to P2a-8b:
+
+- `run` in `crates/lasr-cli/src/run.rs` makes every check, tells the first
+  warnings and ends with an error that says that this version does not run
+  pipelines. There the run goes, over the `Planned` that it has: `reads` for the
+  chunks, `texts` for the log, the progress, the profile, the report and the
+  result, which are claimed already and are written with
+  `prepared.files.write_text` after `end`, and `prepared.settings` for the
+  threads, the memory for chunks (`Settings::chunk_memory`), whether to keep
+  going and whether to show progress.
+- `Watch::end` stops the thread that ends the program at a signal, and gives the
+  `Interrupt`, to be kept until the program ends: its `signal` is for
+  `Runner::interrupted`. A signal that came just before is still in it.
+  `Runner::interrupted` is looked at again before merged files are committed.
+- `Runner::warn` prints a warning while the run goes on, on the thread of a
+  chunk. After the run come `Outcome::warnings` and
+  `Planned::last_warnings`, with what `first_warnings` gave.
+- `lasr_engine::ending::Ending` takes how a run ended, the chunks that failed,
+  the outputs that were kept or not removed, and a result or a report that could
+  not be written. It gives the exit status, whether there is a result to print,
+  and the lines for standard error; `tell` in `run.rs` prints them. An
+  `EndedBy` is made from a `runner::Error`.
+- The panic hook of the program is set before the first run, which adds its own
+  in front.
+- `run` lists no units, so that it passes where `plan` gives 2 for a page of a
+  hierarchy that is gone, and it does not tell `last_warnings` yet: the run has
+  to.
+- The files of the result, the report, the log, the progress and the profile are
+  created before the first point is read (EN-48), so that a run does not find
+  out at its end that one cannot be written.
+- The tests `every_option_is_taken_and_nothing_is_written`, `warnings_of_a_plan`
+  and `a_signal_ends_a_plan_that_waits` hold what `run` does today.
 
 What P2a-6a leaves to the parts that build on it:
 
@@ -1057,7 +1091,7 @@ What P2a-6a leaves to the parts that build on it:
   which are gone.
 
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
-`write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
+`write_las_buffer_only_chunk`. P2a-8b waits for P2a-6b and P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
 
 What P2a-4c leaves to the parts that build on it:
@@ -1190,16 +1224,15 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
   not name the file, which `LasWriter` does.
 - P2a-7. A `.lax` file beside an output that takes the place of an existing file
   stays, and a warning names it (D206).
+- P2a-5b. Before the first point is read, a scratch file is made and removed in
+  the directory of each output, so that a run does not find out at its end that
+  nothing can be written there (EN-10 does not look).
 - P2a-5b. `Progress`, `LogFile` and `ProfileFile` give their first error once,
   to be warned of, and then write nothing. `Progress::finish` is called after
   the last commit, also when chunks failed (`--keep-going`), and not when an
   error or an interrupt ends the run. `RunReport` takes the units left out and
   the points outside the box of a source once for each source. The locations in
   it are printed without their query strings, and URLs in texts are cut.
-- P2a-8. `write_text` writes the report and the result, after `end`. The
-  pipeline file counts as an input for `Claims::new`, so that `--report
-  pipeline.json` is refused. `OutputFiles::new` checks `--temp-dir`, and is
-  called before anything is read.
 - P2b-1 and P2b-2. The tiles of a VRT, `*_<stem>.tif` beside it (IO-58), are an
   `OutputName` of their own, claimed beside the VRT.
 
@@ -1303,13 +1336,6 @@ closure for each chunk; its module text says what the closure may do.
 - P2a-7. `Commit` writes the merged file, and `end_chunk` with `complete` false
   takes a chunk back out of it (D212), which `LasWriter` cannot do yet. `Run`
   needs the two methods of `Piece` that take its bytes out and put them back.
-- P2a-8. `Interrupt::listen` once the command line is read, kept until the
-  program ends, since a signal can come twice; its `signal` for
-  `Runner::interrupted`, `Error::exit_status` for CL-1, `threads` and
-  `default_budget` with their warnings, and those of `Outcome::warnings`.
-  `Runner::warn` prints a warning while the run goes on, on the thread of a
-  chunk. It looks at `signal` again before it commits merged files. The panic
-  hook of the program is set before the first run, which adds its own in front.
 
 What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
 
@@ -1377,8 +1403,6 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
   limit on sources of a window does not cut a chunk.
 - GPS times of a tile of an EPT dataset whose encoding differs from that of the
   probe tile show only when the tile is opened.
-- P2a-8. `lasr plan` prints `mode`, `chunks`, `whole` for why a chunk is not
-  split, `decoded`, `warnings`, and the sums of the estimates over the windows.
 
 What P2a-1 leaves to the packages that build on it:
 
@@ -1412,8 +1436,6 @@ What P2a-1 leaves to the packages that build on it:
 - P2a-6 and P2a-7. An output of `write_las` that is neither `.las` nor `.laz`
   is refused with the pipeline (IO-52, D204), and `OutputName::of_las` makes
   `a.las` of `a.copc.las`, as lasR.
-- P2a-8. `pipeline::read` gives the warnings of EN-8 beside the pipeline: the
-  command prints them. Every `PipelineError` is an exit status of 2 (CL-1).
 - Phase 3a. No stage of phase 2 connects to another, so the half of EN-1 on
   connections, an earlier stage whose product has the kind expected, is
   built with the first stage that has one, in `Pipeline::numbered`. Several

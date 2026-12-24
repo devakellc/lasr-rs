@@ -1,0 +1,22 @@
+{
+  "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Keypoint"]},
+  "buffer": 0.0,
+  "chunks": [
+    {"bounds":[885022.37,629157.18,885210.15,629399.99],"buffer_sources":[],"circle":null,"error":null,"estimate":null,"index":0,"name":"bcts_1","piece":null,"sources":[0],"stopped_at":2,"whole":"stage"},
+    {"bounds":[885024.09,629400.0,885217.09,629699.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3663828,"memory":29147080,"points_decoded":823945,"points_kept":823945},"index":1,"name":"bcts_2","piece":null,"sources":[1],"stopped_at":null,"whole":"stage"},
+    {"bounds":[885026.3,629700.0,885223.96,629999.99],"buffer_sources":[],"circle":null,"error":null,"estimate":null,"index":2,"name":"bcts_3","piece":null,"sources":[2],"stopped_at":2,"whole":"stage"},
+    {"bounds":[885028.41,630000.0,885228.88,630219.48],"buffer_sources":[],"circle":null,"error":null,"estimate":null,"index":3,"name":"bcts_4","piece":null,"sources":[3],"stopped_at":2,"whole":"stage"}
+  ],
+  "estimate": {"bytes":3663828,"bytes_once":3663828,"chunks_over_memory":0,"largest_memory":29147080,"points_decoded":823945,"points_kept":823945},
+  "kept_whole_by": "stage 2, 'stop_if': it tests the index or the box of each chunk",
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "loaded",
+  "requested": {"bytes":0,"requests":0},
+  "sources": [
+    {"kind":"laz","location":"lasr/bcts/bcts_1.laz","point_count":531662},
+    {"kind":"laz","location":"lasr/bcts/bcts_2.laz","point_count":823945},
+    {"kind":"laz","location":"lasr/bcts/bcts_3.laz","point_count":887254},
+    {"kind":"laz","location":"lasr/bcts/bcts_4.laz","point_count":591489}
+  ],
+  "threads": 1
+}

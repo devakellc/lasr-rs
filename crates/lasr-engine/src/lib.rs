@@ -11,7 +11,8 @@
 //! makes the result of that stage from the parts of the chunks, and [`result`]
 //! writes what a run returns; [`output`] names, writes and removes its files;
 //! [`progress`] and [`report`] say what it did; [`platform`] asks the operating
-//! system.
+//! system. For the command line, [`prepare`] makes the plan of a run from its
+//! options, [`listing`] prints it, and [`ending`] gives the exit status.
 
 #![deny(unsafe_code)]
 
@@ -21,10 +22,13 @@
 pub mod platform;
 
 pub mod describe;
+pub mod ending;
 pub mod info;
+pub mod listing;
 pub mod output;
 pub mod pipeline;
 pub mod plan;
+pub mod prepare;
 mod printable;
 pub mod progress;
 pub mod reads;
