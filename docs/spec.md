@@ -4746,6 +4746,8 @@ the filters of cells, whose needs are in their own requirements.
   parameter is. Of a raster with several bands `focal` filters each,
   `transform_with` reads the first, and `pit_fill` is an error at plan time, as
   in lasR but for the time.
+  The bands of a raster that is made out of another have the names of the bands
+  of that one, as in lasR.
 - **ST-11.** `triangulate`. Triangulates the points that pass its filter, those
   of the buffer included, in x and y (QR-13). `max_edge` of 0 keeps every
   triangle, a positive one those whose longest edge is shorter, a negative one

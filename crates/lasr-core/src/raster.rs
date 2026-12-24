@@ -10,20 +10,27 @@ use crate::grid::{Cell, Grid};
 /// The no-data value of every raster (DM-26).
 pub const NODATA: f32 = -9999.0;
 
-/// One band of a raster around a chunk, whatever made it: what a stage that takes the
-/// raster of another looks values up in (EN-32), as `transform_with`, `focal` and
-/// `pit_fill` do. The window of a chunk of `rasterize` is one, and so is that of a
+/// A raster around a chunk, whatever made it: what a stage that takes the raster of
+/// another looks values up in (EN-32), as `transform_with`, `focal` and `pit_fill` do.
+/// Its bands are counted from 0, and all have the same cells. The window of a chunk of `rasterize` is one, and so is that of a
 /// file that `load_raster` reads (EN-33).
 ///
 /// Cells are counted on the grid of the whole raster, from its north-west corner, also
 /// where the window has not all of them, so that every chunk names a cell alike.
 pub trait RasterView: Send + Sync {
+    /// The number of its bands, at least 1.
+    fn bands(&self) -> usize;
+
     /// The cell of a place; `None` beyond the raster. The window may not have it.
     fn cell(&self, x: f64, y: f64) -> Option<Cell>;
 
-    /// The value of a cell; `None` for one without data, for a NaN, and beyond the
-    /// window.
-    fn value(&self, cell: Cell) -> Option<f32>;
+    /// The value of a cell in a band; `None` for one without data, for a NaN, and beyond
+    /// the window.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such band.
+    fn value(&self, band: usize, cell: Cell) -> Option<f32>;
 
     /// The X and Y of the centre of a cell of the raster, also of one that the window
     /// does not have. The cells of a file need not lie on the grid of the run nor be
@@ -40,14 +47,21 @@ pub trait RasterView: Send + Sync {
     /// The columns that the window has.
     fn cols(&self) -> Range<u32>;
 
-    /// Fills `cells` with a block of the raster, row by row from the north, for the
+    /// The rows and the columns of the window whose cells hold what those of a run of one
+    /// chunk would. Of a cell at the sides of the window that is not among them another
+    /// chunk may know more points. A place whose value comes from complete cells alone is
+    /// sure (ST-11, ST-13). All cells of the window of a file are complete.
+    fn complete(&self) -> [Range<u32>; 2];
+
+    /// Fills `cells` with a block of a band of the raster, row by row from the north, for the
     /// functions that work on a slice: the [`value`](Self::value) of each cell, and
     /// [`NODATA`] where there is none, also beyond the window.
     ///
     /// # Panics
     ///
-    /// When `cells` is not as long as the block has cells.
-    fn copy_block(&self, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+    /// When there is no such band, or `cells` is not as long as the block has cells.
+    fn copy_block(&self, band: usize, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+        assert!(band < self.bands(), "a raster without this band");
         assert_eq!(
             cells.len() as u64,
             rows.len() as u64 * cols.len() as u64,
@@ -55,7 +69,7 @@ pub trait RasterView: Send + Sync {
         );
         let all = rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col }));
         for (to, cell) in cells.iter_mut().zip(all) {
-            *to = self.value(cell).unwrap_or(NODATA);
+            *to = self.value(band, cell).unwrap_or(NODATA);
         }
     }
 }
@@ -206,18 +220,24 @@ mod tests {
         ));
     }
 
-    /// Rows 1 and 2 and columns 1 to 3 of a raster of 4 rows and 5 columns.
+    /// Rows 1 and 2 and columns 1 to 3 of a raster of 4 rows and 5 columns, of which the
+    /// second band has twice the values of the first.
     struct Window(Grid, Vec<f32>);
 
     impl RasterView for Window {
+        fn bands(&self) -> usize {
+            2
+        }
+
         fn cell(&self, x: f64, y: f64) -> Option<Cell> {
             self.0.cell(x, y)
         }
 
-        fn value(&self, cell: Cell) -> Option<f32> {
+        fn value(&self, band: usize, cell: Cell) -> Option<f32> {
+            let times = [1.0, 2.0][band];
             let has = self.rows().contains(&cell.row) && self.cols().contains(&cell.col);
             let value = has.then(|| self.1[((cell.row - 1) * 3 + cell.col - 1) as usize])?;
-            (value != NODATA && !value.is_nan()).then_some(value)
+            (value != NODATA && !value.is_nan()).then_some(times * value)
         }
 
         fn centre(&self, cell: Cell) -> [f64; 2] {
@@ -234,6 +254,10 @@ mod tests {
 
         fn cols(&self) -> Range<u32> {
             1..4
+        }
+
+        fn complete(&self) -> [Range<u32>; 2] {
+            [1..2, 2..4]
         }
     }
 
@@ -255,9 +279,12 @@ mod tests {
         }
         // Beyond the window on three sides, and beyond the raster on the fourth.
         let mut cells = [0.0; 15];
-        window.copy_block(1..4, 1..6, &mut cells);
+        window.copy_block(0, 1..4, 1..6, &mut cells);
         let n = NODATA;
         assert_eq!(cells, [1.0, n, 3.0, n, n, n, 5.0, 6.0, n, n, n, n, n, n, n]);
+        let mut cells = [0.0; 2];
+        window.copy_block(1, 1..2, 3..5, &mut cells);
+        assert_eq!(cells, [6.0, n]);
     }
 
     #[test]
@@ -265,6 +292,15 @@ mod tests {
     fn a_block_fills_its_slice() {
         let bbox = BoundingBox::new(10.5, -19.5, 19.5, -12.5).unwrap();
         let grid = Grid::aligned(&bbox, 2.0).unwrap();
-        Window(grid, vec![0.0; 6]).copy_block(1..3, 1..3, &mut [0.0; 5]);
+        Window(grid, vec![0.0; 6]).copy_block(0, 1..3, 1..3, &mut [0.0; 5]);
+    }
+
+    /// Also when the block has no cell, of which no value is asked.
+    #[test]
+    #[should_panic(expected = "a raster without this band")]
+    fn a_block_is_of_a_band_that_there_is() {
+        let bbox = BoundingBox::new(10.5, -19.5, 19.5, -12.5).unwrap();
+        let grid = Grid::aligned(&bbox, 2.0).unwrap();
+        Window(grid, vec![0.0; 6]).copy_block(2, 1..1, 1..3, &mut []);
     }
 }
