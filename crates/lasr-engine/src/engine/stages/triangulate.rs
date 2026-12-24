@@ -240,9 +240,9 @@ impl Triangulation {
             Shape::Triangles(all) => Some(&**all),
             _ => None,
         };
-        let triangles = of.map_or_else(Vec::new, |all| {
+        let are_own = of.map_or_else(Vec::new, |all| {
             let delaunay = all.locator.delaunay();
-            let is_own = |&triangle: &u32| {
+            let is_own = |triangle: u32| {
                 let mut corners = delaunay.points(triangle);
                 corners.sort_unstable_by_key(|&corner| delaunay.kept()[corner as usize]);
                 let mut corners = corners.into_iter().map(|corner| corner as usize);
@@ -250,20 +250,24 @@ impl Triangulation {
                 first.is_some_and(|first| all.owned.contains(first))
                     && delaunay.keeps(triangle, self.max_edge)
             };
-            let numbers = 0..delaunay.len() as u32;
-            numbers.into_par_iter().filter(is_own).collect()
+            // Of a known length, so that they are gathered in their place.
+            let mut are_own = vec![false; delaunay.len()];
+            let each = are_own.par_iter_mut().enumerate();
+            each.for_each(|(triangle, own)| *own = is_own(triangle as u32));
+            are_own
         });
-        let is_unsure = |&&triangle: &&u32| {
-            let circle = of.map(|all| all.locator.delaunay().circle(triangle));
+        let is_unsure = |&(triangle, &is_own): &(usize, &bool)| {
+            let circle = |all: &Triangles| all.locator.delaunay().circle(triangle as u32);
+            let circle = of.filter(|_| is_own).map(circle);
             circle.is_some_and(|c| !self.known.covers_disc(c.x, c.y, c.radius))
         };
         let unsure = match self.known.is_everything() {
             true => 0,
-            false => triangles.par_iter().filter(is_unsure).count() as u64,
+            false => are_own.par_iter().enumerate().filter(is_unsure).count() as u64,
         };
         Own::new(
             of.map(|all| (all.locator.delaunay(), &all.values[..])),
-            triangles,
+            are_own,
             unsure,
         )
     }
@@ -653,7 +657,8 @@ impl Execute for Triangulate<'_> {
     type Sum = hulls::Sum;
 
     fn needs(&self, threads: usize) -> Needs {
-        let of = |vectors: &VectorOutput| vectors.needs(threads, mesh::POSITIONS);
+        let of =
+            |vectors: &VectorOutput| vectors.needs(threads, mesh::POSITIONS).and(mesh::FEATURE);
         self.vectors.as_ref().map_or_else(Needs::default, of)
     }
 

@@ -6,6 +6,7 @@ use lasr_algo::plane::Site;
 use lasr_core::vector::{Geometry, Polygon, Position};
 use rayon::prelude::*;
 
+use crate::engine::Needs;
 use crate::plan;
 
 /// So many triangles are in one feature at most: GDAL opens no GeoJSON file with a
@@ -15,25 +16,45 @@ const TRIANGLES: usize = 50_000;
 /// The positions of such a feature.
 pub(super) const POSITIONS: usize = 4 * TRIANGLES;
 
+/// What a feature of triangles takes beside its text: four positions of 32 bytes and a
+/// polygon each. A chunk of few points has them all in one, and its text in a list that
+/// has just grown, which the vector files count once: 1,144 bytes a point were measured,
+/// of which they count 512.
+pub(super) const FEATURE: Needs = Needs {
+    run: 0,
+    chunk: 0,
+    point: 700,
+    at_most: 176 * TRIANGLES as u64,
+};
+
+/// The most bytes that the outline takes for each side as a geometry: three sides make
+/// four positions, of 32 bytes, and a polygon, or fewer.
+const GEOMETRY: u64 = 60;
+/// Those that its text takes beside it: up to 40 a position, in a list that has just
+/// grown and is there twice.
+const TEXT: u64 = 160;
+
 /// The triangles of a [`Triangulation`](super::Triangulation) that count and that the
 /// chunk owns.
 pub(super) struct Own<'t> {
     /// The triangulation, whose points are numbered, and the values of its points.
     of: Option<(&'t Delaunay, &'t [f64])>,
-    /// Their numbers.
-    triangles: Vec<u32>,
+    /// Which triangles of all they are: a byte for each, which the plan counts.
+    are_own: Vec<bool>,
+    count: usize,
     unsure: u64,
 }
 
 impl<'t> Own<'t> {
     pub(super) fn new(
         of: Option<(&'t Delaunay, &'t [f64])>,
-        triangles: Vec<u32>,
+        are_own: Vec<bool>,
         unsure: u64,
     ) -> Self {
         Self {
             of,
-            triangles,
+            count: are_own.par_iter().filter(|&&is_own| is_own).count(),
+            are_own,
             unsure,
         }
     }
@@ -41,7 +62,7 @@ impl<'t> Own<'t> {
     /// How many there are.
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
-        self.triangles.len()
+        self.count
     }
 
     /// How many of them points that the chunk did not read could change.
@@ -49,32 +70,20 @@ impl<'t> Own<'t> {
         self.unsure
     }
 
-    /// Which triangles of all they are.
-    fn are_own(&self, delaunay: &Delaunay) -> Vec<bool> {
-        let mut are_own = vec![false; delaunay.len()];
-        for &triangle in &self.triangles {
-            are_own[triangle as usize] = true;
-        }
-        are_own
-    }
-
-    /// The most bytes that [`outline`](Self::outline) holds at once, beside a byte for each
-    /// triangle, which the plan counts: they go by the sides of the outline.
+    /// The most bytes that [`outline`](Self::outline) and the writing of it hold at once:
+    /// they go by the sides of the outline, which no plan knows.
     pub(super) fn outline_bytes(&self) -> u64 {
         let Some((delaunay, _)) = self.of else {
             return 0;
         };
-        let are_own = self.are_own(delaunay);
-        let sides = delaunay.border(|triangle| are_own[triangle as usize]);
+        let sides = delaunay.border(|triangle| self.are_own[triangle as usize]);
         let sides = sides.count() as u64;
-        // The places are positions at the end.
-        Delaunay::outline_bytes(sides) + 2 * sides * size_of::<Position>() as u64
+        Delaunay::outline_bytes(sides).max(TEXT * sides) + GEOMETRY * sides
     }
 
     /// The polygons that they cover (FX-34), `None` when there are none.
     pub(super) fn outline(&self) -> Option<Geometry> {
-        let (delaunay, _) = self.of.filter(|_| !self.triangles.is_empty())?;
-        let is_own = self.are_own(delaunay);
+        let (delaunay, _) = self.of.filter(|_| self.count > 0)?;
         let ring = |ring: Vec<u32>| -> Vec<Position> {
             let place = |&point: &u32| {
                 let [x, y] = delaunay
@@ -84,7 +93,7 @@ impl<'t> Own<'t> {
             };
             ring.iter().map(place).collect()
         };
-        let outline = delaunay.outline(|triangle| is_own[triangle as usize]);
+        let outline = delaunay.outline(|triangle| self.are_own[triangle as usize]);
         let polygons = outline.into_iter().map(|polygon| Polygon {
             outer: ring(polygon.outer),
             holes: polygon.holes.into_iter().map(ring).collect(),
@@ -95,17 +104,18 @@ impl<'t> Own<'t> {
     /// Themselves, each a polygon with Z, in the order of their corners and as many in
     /// one geometry as a feature may have. `heights` are those of the points, when the
     /// values of the triangulation are not.
-    pub(super) fn meshes(
-        mut self,
-        heights: Option<&'t [f64]>,
-    ) -> impl Iterator<Item = Geometry> + 't {
+    pub(super) fn meshes(self, heights: Option<&'t [f64]>) -> impl Iterator<Item = Geometry> + 't {
+        // Of the very length: the plan counts them.
+        let mut triangles = Vec::with_capacity(self.count);
+        let numbers = 0..self.are_own.len() as u32;
+        triangles.extend(numbers.filter(|&triangle| self.are_own[triangle as usize]));
         if let Some((delaunay, _)) = self.of {
             let key = |&triangle: &u32| -> [Site; 3] {
                 corners(delaunay, triangle).map(|point| delaunay.kept()[point as usize])
             };
-            self.triangles.par_sort_unstable_by_key(key);
+            triangles.par_sort_unstable_by_key(key);
         }
-        let Self { of, triangles, .. } = self;
+        let of = self.of;
         let mut from = 0;
         std::iter::from_fn(move || {
             let (delaunay, values) = of?;

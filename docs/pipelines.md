@@ -635,6 +635,12 @@ convex hull of the points.
 }
 ```
 
+GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
+bytes for each point on it. Of a run in several chunks it is in pieces, one
+feature for each chunk with triangles: for one outline join them in the program
+that opens the file, or give the [reader](#reader) one rectangle around all
+points, which is one chunk, as far as the memory allows.
+
 Each triangle belongs to one chunk, so that the polygons of neighbouring chunks
 do not overlap, but meet along the sides of triangles and not at the edge of the
 chunk. Triangles that points outside the buffer could change are counted in a
@@ -1276,8 +1282,11 @@ as in lasR. A run in one chunk, such as one with a large `chunk`, can fill it
 with triangles that span it.
 
 The `output` has the triangles as polygons with the heights of their corners,
-whatever `use_attribute` is, up to 50,000 in one feature. Each is of the chunk
-that has its first corner from the west, as for [`hulls`](#hulls).
+whatever `use_attribute` is, up to 50,000 in one feature, so that GDAL, and with
+it QGIS, R and Python, opens the file. Each is of the chunk that has its first
+corner from the west, as for [`hulls`](#hulls). A million points make two million
+triangles and a file of about 250 MB: filter the points first, to those of the
+ground for one, or write one file for each chunk.
 
 Unlike lasR: values that points outside the buffer could change are counted in a
 warning, and nothing is made when no later stage takes the triangles and there is

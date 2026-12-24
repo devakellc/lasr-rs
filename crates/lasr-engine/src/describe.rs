@@ -501,9 +501,10 @@ fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64
     cell
 }
 
-/// The numbers of the triangles that a chunk owns, two triangles for each point, and a
-/// byte for each to tell them from the others.
-const OWN: f64 = 2.0 * (4.0 + 1.0);
+/// Which triangles a chunk owns, a byte for each of the two triangles of a point; and
+/// their numbers, for the stage that writes them.
+const OWN: f64 = 2.0;
+const NUMBERS: f64 = 2.0 * 4.0;
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
@@ -718,7 +719,7 @@ impl Description {
                     d.result_key = Some("triangulate");
                     // The heights of its points, unless they are its values.
                     let heights = if attribute == z { 0.0 } else { 8.0 };
-                    d.memory.per_point += OWN + heights;
+                    d.memory.per_point += OWN + NUMBERS + heights;
                 }
                 d.loads = Some(Loads::Connection);
                 d.buffer = Some(BufferNeed::of_metres(20.0));
