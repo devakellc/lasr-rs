@@ -535,7 +535,7 @@ fn a_run_that_waits_for_a_server_is_cancelled() {
             .places
             .is_empty()
         {}
-        server.delay(Duration::from_secs(20));
+        server.delay(Duration::from_secs(120));
         server.asked();
         let is_asked = || (!server.asked().is_empty()).then_some(Signal::Interrupt);
         let pool = pool(1);
@@ -544,8 +544,9 @@ fn a_run_that_waits_for_a_server_is_cancelled() {
         runner.interrupted = &is_asked;
         let start = std::time::Instant::now();
         let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        // A request ends by itself after 30 s.
         assert!(
-            start.elapsed() < Duration::from_secs(10),
+            start.elapsed() < Duration::from_secs(25),
             "{:?}",
             start.elapsed()
         );

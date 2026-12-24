@@ -37,6 +37,10 @@
 #   tools/reference/run.sh geotiff [--check]  tests/golden/geotiff: what GDAL
 #                                             reads from the rasters that
 #                                             lasr-rs wrote
+#   tools/reference/run.sh geotiff_read [--check]
+#                                             tests/golden/geotiff_read: GeoTIFF
+#                                             files of GDAL and what it reads
+#                                             from them
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -47,15 +51,17 @@
 # for golden, tests/golden/csf for csf, tests/golden/grid for grid,
 # tests/golden/delaunay for delaunay,
 # tests/golden/raster_filters for filters, tests/golden/index for index,
-# tests/golden/noise for noise,
-# tests/golden/inputs for inputs, tests/golden/lax for lax, tests/golden/laz for
-# laz, tests/golden/copc for copc, tests/golden/info for info,
+# tests/golden/noise for noise, tests/golden/inputs for inputs, tests/golden/lax
+# for lax, tests/golden/laz for laz, tests/golden/copc for copc,
+# tests/golden/info for info,
 # tests/golden/written for written, tests/golden/voxels for voxels,
-# tests/golden/geotiff for geotiff, tests/data for fixtures, which replaces
-# tests/data/synthetic); the data directory (LASR_RS_DATA, default data/ in the
-# repository) read-only at /data; the directory of runs (LASR_RS_RUNS, default
-# <data directory>/reference/runs) at /runs. The container runs as the calling
-# user, so that the files it writes are theirs, and is removed when it exits.
+# tests/golden/geotiff for geotiff, tests/golden/geotiff_read for geotiff_read,
+# tests/data for fixtures, which replaces tests/data/synthetic); the data
+# directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
+# the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
+# at /runs. The
+# container runs as the calling user, so that the files it writes are theirs,
+# and is removed when it exits.
 # LASR_RS_CPUS, when set, is passed to --cpuset-cpus (for example 0 to pin
 # the run to one CPU).
 set -eu
@@ -66,7 +72,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,43p' "$0" >&2
+    sed -n '2,47p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -92,6 +98,7 @@ case $step in
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
     voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
+    geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     shell) cmd="bash" ;;

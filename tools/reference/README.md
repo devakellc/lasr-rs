@@ -32,6 +32,7 @@ without any tool (spec VF-1, VF-2).
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
 | [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
+| [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
@@ -159,6 +160,8 @@ tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
+tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
+tools/reference/run.sh geotiff_read --check   # fail if they would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -179,8 +182,9 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
-`tests/golden/voxels` for `voxels`, `tests/golden/geotiff` for `geotiff`,
-`tests/data` for `fixtures`),
+`tests/golden/voxels` for `voxels`,
+`tests/golden/geotiff` for `geotiff`, `tests/golden/geotiff_read` for
+`geotiff_read`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -320,6 +324,12 @@ corpus and takes about 20 seconds.
 It records as well which codes of EPSG are vertical CRS for GDAL, and which
 codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
+
+`geotiff_read` has GDAL write small rasters with each layout, compression,
+predictor, byte order and sample type of IO-59, and some that are refused, and
+records the size, the place, the EPSG code and the SHA-256 of the cells of each
+band as `f32`, with -9999 where GDAL's mask says no data. Tests of `lasr-io` read
+the files and compare; the files are seeds of the fuzz target `geotiff_read`.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,
