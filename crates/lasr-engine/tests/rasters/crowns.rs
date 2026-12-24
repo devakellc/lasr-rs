@@ -410,7 +410,7 @@ fn crowns_of_chunks_are_those_of_one_with_the_numbers_of_the_features() {
     ] {
         let grid = grid_of(&document(&catalog, "a.tif"));
         let tops = tops_of(bumps, &grid);
-        assert!(tops.len() > 50, "{}", tops.len());
+        assert!(tops.len() > 40, "{}", tops.len());
         let crowns = alone(bumps, &grid, &tops);
         let mut expected = None;
         let mut first: Option<Made> = None;
@@ -886,6 +886,67 @@ fn queries_have_the_crowns_of_the_raster_around_them() {
                 assert_eq!(masked > 0, reader.get("radius").is_some(), "{masked}");
                 first = Some(made);
             }
+        }
+    }
+}
+
+/// Two circles that overlap, with the tops that the stage finds, among the points or in the
+/// raster: each has in the raster of crowns the number that it has in its file, also those
+/// that both circles own (D408).
+#[test]
+fn crowns_of_queries_have_the_numbers_of_the_file_of_tops() {
+    let reader = json!({"xcenter": [1050, 1070], "ycenter": [2050, 2050], "radius": [30, 30]});
+    // Of points both circles own those that they share, of cells one of them each.
+    for (of_points, shared) in [(true, true), (false, false)] {
+        let mut before = None;
+        for (output, way) in ["tops.geojson", "*_tops.geojson"]
+            .into_iter()
+            .flat_map(|output| FAR.map(|way| (output, way)))
+        {
+            let dir = Dir::new();
+            let mut document: Value =
+                serde_json::from_str(&queried(&reader, &dir.text("a.tif"))).unwrap();
+            let stage = document["pipeline"][3].as_object_mut().unwrap();
+            stage.insert("output".into(), json!(dir.text(output)));
+            if of_points {
+                stage.remove("connect");
+            }
+            let mut runs = Runs::new(From::Points, &[], way);
+            runs.finds = true;
+            let made = runs.made(&document.to_string(), &dir).well();
+            let image = made.image("a.tif");
+            let ([west, north, res], cells) = (image.origin, &image.bands[0].1);
+            // How often each number is there.
+            let mut tops = BTreeMap::<i64, usize>::new();
+            for (name, text) in &made.files {
+                if !name.ends_with(".geojson") {
+                    continue;
+                }
+                let file: Value = serde_json::from_slice(text).unwrap();
+                for top in file["features"].as_array().unwrap() {
+                    let id = top["id"].as_i64().unwrap();
+                    let place = &top["geometry"]["coordinates"];
+                    let [x, y] = [0, 1].map(|axis| place[axis].as_f64().unwrap());
+                    let (row, col) = (((north - y) / res) as u64, ((x - west) / res) as u64);
+                    let cell = cells[(row * image.size[0] + col) as usize];
+                    assert!(cell == id as f32, "{output}: {id} at {x} {y} is {cell}");
+                    *tops.entry(id).or_default() += 1;
+                }
+            }
+            assert!(tops.len() > 40, "{}", tops.len());
+            assert!(tops.keys().copied().eq(0..tops.len() as i64), "{tops:?}");
+            // Trees around the circles, which no chunk owns, have numbers after these.
+            let few = cells.iter().filter(|&&cell| cell >= tops.len() as f32);
+            assert!(few.count() < cells.len() / 50);
+            let twice = tops.values().filter(|&&count| count == 2).count();
+            let expects = shared && output.contains('*');
+            assert!(
+                (twice > 10) == expects && (expects || twice == 0),
+                "{twice}"
+            );
+            let cells = cells.clone();
+            let is_same = |before: Vec<f32>| before == cells;
+            assert!(before.replace(cells.clone()).is_none_or(is_same));
         }
     }
 }

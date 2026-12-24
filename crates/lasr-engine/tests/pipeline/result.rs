@@ -53,6 +53,14 @@ fn typed(element: &Value) -> StageResult {
             key: "local_maximum",
             files: files(),
         },
+        "triangulate" => StageResult::Vectors {
+            key: "triangulate",
+            files: files(),
+        },
+        "hulls" => StageResult::Vectors {
+            key: "hulls",
+            files: files(),
+        },
         "summary" => {
             let pairs = |key: &str| {
                 let pairs = value[key].as_array().unwrap().iter();

@@ -804,7 +804,9 @@ Z, and later stages can take them.
 Of several points of the same height in one window the first is the top, in the
 order of the sources and of the points in them. The `id` of a top in the file is
 its number, from 0: by chunk, and in a chunk in the order of the points, or of
-the cells row by row from the north.
+the cells row by row from the north. The files for each chunk are therefore
+written one after the other, once the chunks before are done: many thousands of
+small files take as long as the disk needs to store them one by one.
 
 It needs a buffer of half the largest window, and with `connect` a cell and the
 buffer of the raster more, which the run adds. So a tree at the edge of a chunk
