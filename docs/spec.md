@@ -3890,7 +3890,11 @@ Before reading any point the planner decides what to read and how.
   more points than it was estimated to, since a source can declare a box that is
   wrong and possible. A running chunk that keeps more than it was let in with
   counts with what it keeps, so that no other starts beside it; chunks that
-  already run are not stopped. As long as the points that a chunk keeps are
+  already run are not stopped. What the stages that lead (EN-26) delete is not
+  known before the run: a chunk is estimated as if they deleted nothing, with the
+  attributes that they leave, by the plan as by the run, and what a chunk says of
+  the estimates of its source goes by the points before these stages. It keeps what
+  they leave (OQ-314). As long as the points that a chunk keeps are
   estimated by the box that a source declares, it counts for what fits, while it
   waits and while it runs, with what it may come to keep: all points that it
   decodes, until the first units of the source are decoded, eight of a plain
@@ -3916,10 +3920,19 @@ Before reading any point the planner decides what to read and how.
   a chunk ended the run, the chunks after that one do not count; when a signal
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
-  assembled into one point cloud in unit order, then the stages run in order. As
-  many units are in work at once as the memory for chunks allows, one at least;
-  of a chunk that is beyond it with one (EN-25), as many as take an eighth of
-  what the rest of the chunk does.
+  assembled into one point cloud in unit order, then the stages run in order.
+  The stages at the start of the pipeline, up to the first that cannot lead, do
+  their work before that, on each batch as it is decoded, and only what they
+  leave comes into the cloud: a point that `delete_points` removes there costs
+  no more memory than one that the filter of the reader drops. A stage leads
+  when it can stream, its result does not depend on the order of the points, and
+  it makes neither a raster nor a file of points, whose bytes would go by the
+  batches: `delete_points`, the stages that edit, add and remove attributes,
+  `summarise` without metrics, `info`, `set_crs`, `stop_if` and a `nothing` that
+  streams. The run gives what it would without this, but for its times. In work
+  at once are as many units as the memory for chunks allows, one at least; of a
+  chunk that is beyond it with one (EN-25), as many as take an eighth of what
+  the rest of the chunk does.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -3967,8 +3980,10 @@ would name a file that is not there.
 The same calls serve both modes. In loaded mode `points` is called once, with
 the whole chunk, and a stage goes from `begin` to `end` before the next one
 begins; in streaming mode the stages of a chunk begin together, `points` is
-called for each batch, several at a time, and the stages end in their order. All
-calls of a chunk but `points` are made on its own thread, and may wait.
+called for each batch, several at a time, and the stages end in their order. The
+stages that lead in a loaded run (EN-26) are called as in streaming mode, and have
+ended before the first of the others begins. All calls of a chunk but `points` are
+made on its own thread, and may wait.
 
 | A chunk that | gives a stage |
 |---|---|
@@ -4319,11 +4334,13 @@ pub trait Execute: Sync {
   partial outputs that were kept (EN-39). Each list names 1,000 entries at most,
   of skipped units 1,000 pages and 1,000 tiles, the first in the order of the
   chunks or of the catalog, and counts the others. Of warnings and of failed
-  chunks no more than these are printed either. The points of a stage are those
-  of the chunks that did not fail. A value that is not known is `null`: the
-  bytes read when a source is local (OQ-213), and what a chunk took in truth.
-  The report is the same for any number of threads, but for times, memory and
-  what depends on time by its nature, such as the counters of IO-13.
+  chunks no more than these are printed either. The time of a stage that gets
+  batches (EN-26, EN-27) is the sum over them, several of which run at once. The
+  points of a stage are those of the chunks that did not fail. A value that is
+  not known is `null`: the bytes read when a source is local (OQ-213), and what
+  a chunk took in truth. The report is the same for any number of threads, but
+  for times, memory and what depends on time by its nature, such as the counters
+  of IO-13.
 
 ## 7. Filters and metrics
 
@@ -5575,6 +5592,7 @@ they stay cheap:
 | OQ-235 | Which chunk is refused for a tile of an EPT dataset whose GPS times are of another encoding than those of the dataset (D137). Only the header of the tile says it, so it is found in the middle of the run. Options: (a) every chunk that gives the file a point and for which the reader kept a point of such a tile, as built, also when a stage before `write_las` dropped all points of the tile; (b) only when a point of the tile is written: the source of each point would have to go with it through every stage. Recommendation: (a): it refuses too much only where a stage drops a whole tile, the error says what to do, and `gps_time_type` writes the file. Answered on 2026-12-24 (D297): (a) | Answered; built |
 | OQ-294 | D240 holds the chunks that keep the points of a source back until its first units are decoded, all but the one that decodes them. Whether also where there is room for all points that they decode. Options: (a) no: such a chunk cannot take the run beyond its budget, whatever the box, as built; 10,000 files of 1,000 points with a buffer, each a unit, took the same time as without the wait, 9 s on a busy machine, and one file or four by a grid too; (b) yes, to the letter: the same files took 72 s in place of 10, since each chunk waits for the units of the one before it, and by a grid 6.3 s in place of 3.5. Recommendation: (a). Answered on 2026-12-24 (D304): (a) | Answered; built |
 | OQ-295 | How a file is judged that is in no order, but whose units each lie in less than half of what the first eight cover together, with a box that is too wide: such units are taken for those of a sorted file, whose other units lie elsewhere, and the box shows to be wrong only after more of them, one of N when it is N times too large. Chunks that start until then count too low. Options: (a) as built: what was let in is let in, what comes after counts right, and a chunk that keeps more than it was let in with still keeps others out (EN-24); (b) also decode X and Y of a few units spread over the file before others start, which costs each large file some units more, and a remote one a round trip. Recommendation: (a), until such a file is met. Answered on 2026-12-24 (D305): (a) | Answered; built |
+| OQ-314 | What a chunk counts with when stages lead (EN-26) and delete points. How many is not known before they ran. Options: (a) as if nothing were deleted, before the chunk and while it runs, as for a filter of the reader today: the run stays within its budget, but where most points go it runs fewer chunks at once than would fit, as built; (b) learn the share that is left from the chunks that ended, as is done for a box that is wrong (EN-24): more chunks at once, and a chunk that deletes less than those before it, as one over other land, takes the run beyond its budget; (c) let a chunk count with less once its points are together, since what it holds is then known: safe, and of use where the later stages take longer than the decoding; `rasterize` or `sort` of a few points do not. Recommendation: (a), and (c) if a run that matters is seen to wait for it | Open; built as (a) |
 
 ## 15. References
 
@@ -7559,3 +7577,10 @@ P2a-4i, chunks wait for the first units (2026-12-24):
   the declared box (D240, OQ-294, OQ-295).
 - IO-12: the bound of the bytes kept is that of the run, not of each window.
 - New: OQ-294, OQ-295. OQ-191 is built.
+
+P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
+
+- EN-26 says which stages lead, and that the result is that without it. EN-24 says
+  what a chunk is estimated to hold then, and 6.5 what calls these stages get.
+- EN-49: the time of a stage that gets batches is a sum over calls at once.
+- New: OQ-314.

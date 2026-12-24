@@ -3464,3 +3464,32 @@ runs, and of seven as built.
 - A chunk beyond its budget: 10 million points loaded as one chunk on 4 threads
   with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s as
   built, with peaks of 631 and 633 MiB.
+
+## Stages on the batches of a loaded run (P3c-4)
+
+What `delete_points` costs at the start of a loaded run, before and after EN-26
+let such stages work on each batch as it is decoded. One benchmark tile of
+45,243,335 points, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, as one chunk;
+`lasr run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
+2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
+CPU time are to be compared, and not the wall time.
+"Before" is commit a99f6cb5. The last stage of each is `summarise` with `z_p95`,
+which needs the whole chunk: `rasterize` and `sort` do not run on this engine
+yet.
+
+| Before `summarise` | Engine | Highest memory, MiB | CPU time, s | Wall time, s |
+|---|---|---|---|---|
+| `delete_points` of all but ground, 34 % stay | before | 1,623, 1,592 | 34.9, 34.8 | 39.2, 26.9 |
+| | after | 775, 776 | 34.0, 33.5 | 33.8, 20.0 |
+| the same as a filter of the reader | after | 771, 782 | 32.3, 33.1 | 8.8, 12.5 |
+| the same, and `write_las` at the end | before | 2,804, 2,803 | 44.6, 40.4 | 35.2, 15.2 |
+| | after | 1,180, 1,179 | 41.6, 37.7 | 21.4, 13.0 |
+| `delete_points` of a class that is not there | before | 2,140, 1,905 | 37.0, 36.3 | 32.4, 19.2 |
+| | after | 2,116, 1,991 | 36.4, 36.4 | 27.6, 23.1 |
+| `edit_attribute` of the ground points | before | 1,993, 2,288 | 34.4, 34.1 | 10.6, 10.6 |
+| | after | 2,069, 2,235 | 33.9, 34.2 | 10.6, 11.7 |
+
+- Points that go cost no more memory than those the reader drops: about half
+  of the memory went with two thirds of the points.
+- Where nothing is deleted, no cost is seen in the CPU time.
+- The results, and the file, are the same bytes before and after.
