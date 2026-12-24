@@ -415,7 +415,7 @@ fn points_in_few_of_many_cells_are_not_slow() {
     let points: Vec<_> = (0..10_000)
         .map(|i| {
             let far = i % 2 * 2_000_000_000 - 1_000_000_000;
-            (i / 2 % 71 + far, i / 142 + far, f64::from(i % 1000))
+            (i / 2 % 71 + far, i / 142 + far, f64::from(i))
         })
         .collect();
     let cloud = Cloud::new(&points);
