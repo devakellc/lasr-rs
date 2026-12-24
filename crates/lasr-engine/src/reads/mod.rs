@@ -49,6 +49,8 @@ pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use pieces::{FilePiece, MAX_PIECES};
+pub(crate) use share::Edges;
+pub(crate) use units::Extent;
 pub use units::{
     BATCH_POINTS, ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource,
     SourceUnits, UnitId,

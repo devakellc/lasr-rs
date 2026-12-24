@@ -54,7 +54,13 @@ type Told = (Vec<Option<Vec<Row>>>, Vec<(usize, String)>, String);
 
 fn told(input: &Input, threads: usize, most: usize, settings: RunSettings) -> (Told, u64) {
     let pool = pool(threads);
-    let mut runner = Runner::new(&pool, 1 << 34);
+    // With the least room for points there is little for chunks too: they wait.
+    let memory = if settings.shared_bytes == 0 {
+        6 << 20
+    } else {
+        1 << 34
+    };
+    let mut runner = Runner::new(&pool, memory);
     runner.keep_going = true;
     runner.most = NonZeroUsize::new(most).unwrap();
     // Boxes are learned anew.

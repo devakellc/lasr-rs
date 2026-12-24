@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::reads::{ChunkEstimate, Mode};
+use crate::reads::{ChunkEstimate, Extent, Mode};
 
 /// What a decompressor holds beside the points and the bytes, at most (IO-48).
 const DECODER: u64 = 5 << 19;
@@ -28,6 +28,10 @@ pub(super) struct Kept {
     /// The place of the source in the catalog.
     pub(super) source: usize,
     pub(super) points: f64,
+    /// The points that it decodes, of which it cannot keep more.
+    pub(super) decoded: f64,
+    /// Where the source says that its points are; `None` for one that cannot be opened.
+    pub(super) extent: Option<Extent>,
     /// Whether the boxes of its pieces say so, which are its points' own: what was
     /// wrong with an estimate by the declared box says nothing of this one.
     pub(super) by_boxes: bool,
@@ -134,6 +138,8 @@ mod tests {
         let of = |source, points| Kept {
             source,
             points,
+            decoded: 1e9,
+            extent: None,
             by_boxes: false,
         };
         let mut found = Shortfalls::default();

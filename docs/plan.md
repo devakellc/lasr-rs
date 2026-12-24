@@ -1307,6 +1307,12 @@ What P2a-4h leaves to the parts that build on it:
   checks that both give the same points, and prints the tables. A pipeline with
   other stages is a case more: `STAGES`, and its counterpart in `engine.R`.
 
+What P2a-4i leaves to the parts that build on it:
+
+- P2a-5b. `runner::Runner::at_most` is set by `run::run`, as `revise` is, and
+  overwrites what a caller sets. `Outcome::peak_estimate` counts the estimates,
+  not what a chunk may come to keep, which makes others wait.
+
 What P2a-1 leaves to the packages that build on it:
 
 - Filters and metrics. `crates/lasr-engine/src/pipeline/texts.rs` is the one

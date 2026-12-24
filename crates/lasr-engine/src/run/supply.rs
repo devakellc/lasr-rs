@@ -92,7 +92,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         window: &'w WindowRun,
         runner: &'w runner::Chunk<'w>,
         sources: &'w [Option<Source<'w, 'c>>],
-        units: Vec<usize>,
+        units: &[usize],
     ) -> Self {
         let is_ahead = |&unit: &usize| window.number(unit).is_some();
         // Asked for even when all are local: it is what gives them up.
@@ -102,7 +102,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             window,
             runner,
             sources,
-            units: units.into(),
+            units: units.iter().copied().collect(),
             before: (usize::MAX, 0),
             arrivals: arrivals.then(|| window.arrivals(runner.place())),
             serial: None,
