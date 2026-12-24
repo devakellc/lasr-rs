@@ -1,0 +1,193 @@
+/data/lasr/MixedConifer.las ws 2: lasR's rule 771 (0 a second time at one place), by the window alone 765, both 765
+/data/lasr/MixedConifer.las ws 3: lasR's rule 297 (0 a second time at one place), by the window alone 294, both 294
+/data/lasr/MixedConifer.las ws 5: lasR's rule 177 (0 a second time at one place), by the window alone 175, both 175
+/data/lasr/MixedConifer.las ws 10: lasR's rule 70 (0 a second time at one place), by the window alone 70, both 70
+/data/lasr/Megaplot.las ws 2: lasR's rule 10171 (0 a second time at one place), by the window alone 10120, both 10120
+/data/lasr/Megaplot.las ws 3: lasR's rule 3743 (0 a second time at one place), by the window alone 3708, both 3708
+/data/lasr/Megaplot.las ws 5: lasR's rule 1007 (0 a second time at one place), by the window alone 1002, both 1002
+/data/lasr/Megaplot.las ws 10: lasR's rule 301 (0 a second time at one place), by the window alone 300, both 300
+/data/lasr/Topography.las ws 3: lasR's rule 7604 (0 a second time at one place), by the window alone 7599, both 7599
+/data/lasr/Topography.las ws 5: lasR's rule 2390 (0 a second time at one place), by the window alone 2388, both 2388
+== a.py
+version 3080400
+MixedConifer 3 tops 297 heights that others have 48 1,8,8,8 threads (missing, more, same ids) [(0, 0, True), (1, 1, False), (1, 1, False), (1, 1, False)] shuffled [(5, 5), (3, 3), (4, 4)] chunks [(50, 1, 0, 0, True, 336), (50, 8, 3, 3, True, 336), (37, 1, 0, 0, True, 342), (37, 8, 3, 3, True, 345)]
+MixedConifer 5 tops 177 heights that others have 22 1,8,8,8 threads (missing, more, same ids) [(0, 0, True), (1, 1, False), (1, 1, False), (1, 1, False)] shuffled [(3, 3), (1, 1), (2, 2)] chunks [(50, 1, 0, 0, True, 197), (50, 8, 1, 1, True, 197), (37, 1, 0, 0, True, 205), (37, 8, 0, 1, True, 206)]
+Megaplot 3 tops 3743 heights that others have 3231 1,8,8,8 threads (missing, more, same ids) [(0, 0, True), (0, 0, False), (1, 1, False), (4, 4, False)] shuffled [(17, 17), (20, 20), (16, 16)] chunks [(50, 1, 0, 4, True, 4071), (50, 8, 5, 8, True, 4074), (37, 1, 0, 7, True, 4153), (37, 8, 5, 12, True, 4154)]
+Megaplot 5 tops 1007 heights that others have 577 1,8,8,8 threads (missing, more, same ids) [(0, 0, True), (0, 0, False), (2, 2, False), (0, 0, False)] shuffled [(3, 3), (5, 5), (3, 3)] chunks [(50, 1, 0, 0, True, 1191), (50, 8, 1, 1, True, 1191), (37, 1, 0, 2, True, 1266), (37, 8, 3, 5, True, 1267)]
+Topography 3 tops 7604 heights that others have 2737 1,8,8,8 threads (missing, more, same ids) [(0, 0, True), (0, 0, False), (0, 0, False), (0, 0, False)] shuffled [(2, 2), (2, 2), (4, 4)] chunks [(50, 1, 0, 0, True, 7911), (50, 8, 1, 1, True, 7911), (37, 1, 0, 0, True, 8114), (37, 8, 1, 1, True, 8115)]
+Topography 5 tops 2390 heights that others have 445 1,8,8,8 threads (missing, more, same ids) [(0, 0, True), (0, 0, False), (0, 0, False), (0, 0, False)] shuffled [(2, 2), (2, 2), (4, 4)] chunks [(50, 1, 0, 0, True, 2599), (50, 8, 0, 0, True, 2599), (37, 1, 0, 0, True, 2719), (37, 8, 1, 1, True, 2720)]
+MixedConifer raster tops 169 [(1, 0, 0, 0), (8, 0, 0, 0), (1, 50, 0, 0), (8, 50, 0, 0), (1, 37, 0, 0)]
+Megaplot raster tops 946 [(1, 0, 0, 0), (8, 0, 0, 0), (1, 50, 0, 0), (8, 50, 1, 1), (1, 37, 0, 0)]
+bcts points 1 2234 (0, 0) max id 2246 
+bcts points 2 2234 (9, 9) max id 2246 
+bcts points 8 2234 (13, 13) max id 2249 
+bcts points 8 2234 (13, 13) max id 2249 
+bcts raster 1 2099 (0, 0) max id 2122 
+bcts raster 2 2099 (0, 0) max id 2122 
+bcts raster 8 2099 (0, 0) max id 2122 
+bcts raster 8 2099 (0, 0) max id 2122 
+[(481294.68, 3813010.7600000002, 16.0, 0, {'Intensity': 115, 'gpstime': 0.0, 'ReturnNumber': 1, 'Classification': 0, 'ScanAngle': 0.0}), (481281.89, 3813003.24, 26.95, 1, {'Intensity': 13, 'gpstime': 0.0, 'ReturnNumber': 1, 'Classification': 0, 'ScanAngle': 0.0}), (481278.38, 3813002.49, 23.58, 2, {'Intensity': 152, 'gpstime': 0.0, 'ReturnNumber': 1, 'Classification': 0, 'ScanAngle': 0.0})]
+{
+"type": "FeatureCollection",
+"name": "layer",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:EPSG::26912" } },
+"features": [
+{ "type": "Feature", "id": 0, "properties": { "Intensity": 115, "gpstime": 0.0, "ReturnNumber": 1, "Classification": 0, "ScanAngle": 0.0 }, "geometry": { "type": "Point", "coordinates": [ 481294.68, 3813010.760000000242144, 16.0 ] } },
+{ "type": "Feature", "id": 1, "properties": { "Intensity": 13, "gpstime": 0.0, "ReturnNumber": 1, "Classification": 0, "ScanAngle": 0.0 }, "geometry": { "type": "Point", "coordinates": [ 481281.89000000001397, 3813003.240000000223517, 26.95 ] } },
+{ "type": "Feature", "id": 2, "properties": { "Intensity": 152, "gpstime": 0.0, "ReturnNumber": 1, "Classification": 0, "ScanAngle": 0.0 }, "geometry": { "type": "Point", "coordinates": [ 481278.38, 3813002.490000000223517, 23.58 ] } },
+{ "type": "Feature", "id": 3, "properties": { "Intensity": 113, "gpstime": 0.0, "ReturnNumber": 1, "Classification": 0, "ScanAngle": 0.0 }, "geometry": { "type": "Point", "coordinates": [ 481265.290000000037253, 3812996.0700000002980
+format 1 classes [ 1  2 11] times [149928.38730628 149928.40301905 149928.40305907]
+none: {
+"type": "FeatureCollection",
+"name": "layer",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:EPSG::26912" } },
+"features": [
+
+]
+}
+
+== b.py
+pts Megaplot 1 0 3743 []
+pts Megaplot 8 0 3743 []
+pts Megaplot 1 50 3747 [(165, 684930.71, 5018000.0, 22.86), (587, 684835.59, 5017950.0, 21.13), (165, 684930.71, 5018000.0, 22.86), (1283, 684968.38, 5017950.0, 20.33)]
+pts Megaplot 8 50 3746 [(188, 684930.71, 5018000.0, 22.86), (581, 684835.59, 5017950.0, 21.13), (188, 684930.71, 5018000.0, 22.86), (1192, 684968.38, 5017950.0, 20.33)]
+ras MixedConifer 1 0 169 []
+ras MixedConifer 8 0 169 []
+ras MixedConifer 1 50 169 [(26, 481302.5, 3813008.5, 17.44), (27, 481323.5, 3813007.5, 25.77), (64, 481296.5, 3812983.5, 27.569), (64, 481336.5, 3812983.5, 16.729)]
+ras MixedConifer 8 50 169 [(22, 481302.5, 3813008.5, 17.44), (33, 481323.5, 3813007.5, 25.77), (91, 481296.5, 3812983.5, 27.569), (115, 481318.5, 3812972.5, 19.28)]
+ras Megaplot 1 0 946 []
+ras Megaplot 8 0 946 []
+ras Megaplot 1 50 946 [(2, 684788.5, 5018003.5, 27.2), (3, 684795.5, 5018003.5, 23.829), (5, 684796.5, 5018000.5, 25.649), (18, 684815.5, 5018005.5, 23.5)]
+ras Megaplot 8 50 946 [(6, 684796.5, 5018000.5, 25.649), (9, 684788.5, 5018003.5, 27.2), (11, 684795.5, 5018003.5, 23.829), (15, 684815.5, 5018005.5, 23.5)]
+bcts 2234 []
+two copies [(0, 0.0, 0.0, 5.0), (0, 0.0, 0.0, 5.0), (1, 3.0, 0.0, 9.0), (2, 10.0, 10.0, 8.0)]
+geojson of 6 tops 6 [0, 1, 2, 3, 4, 5] eds up tile buffering and spatial queries drastically.
+Files will be indexed on-the-fly. This will take some extra time now but will speed up everything later.
+
+gpkg of 6 tops 3 [0, 1, 2] 3 points skipped with duplicated FID. This may be due to overlapping tiles or duplicated points.
+
+bcts 4 raster gpkg 4380 ts.
+55 points skipped with duplicated FID. This may be due to overlapping tiles or duplicated points.
+74 points skipped with duplicated FID. This may be due to overlapping tiles or duplicated points.
+ geojson 4533
+edge 0 geojson [(0.0, 0.0, 1.0, 0), (50.0, 20.0, 9.0, 1), (100.0, 40.0, 1.0, 2)]
+edge 0 gpkg [(0.0, 0.0, 1.0, 0), (50.0, 20.0, 9.0, 1), (100.0, 40.0, 1.0, 2)]
+edge 50 geojson [(0.0, 0.0, 1.0, 0), (0.0, 0.0, 1.0, 1), (50.0, 20.0, 9.0, 2), (50.0, 20.0, 9.0, 3), (100.0, 40.0, 1.0, 4), (100.0, 40.0, 1.0, 5), (0.0, 0.0, 1.0, 6), (0.0, 0.0, 1.0, 7)]
+edge 50 gpkg [(0.0, 0.0, 1.0, 0), (50.0, 20.0, 9.0, 1), (100.0, 40.0, 1.0, 2)]
+triangulate of 0 exit -11 
+triangulate of 1 exit 1 river does not overwrite existing files.
+Execution failed: error 6 while creating GDAL dataset. The GeoJSON driver does not overwrite existing files.
+
+triangulate of 2 exit 1 river does not overwrite existing files.
+Execution failed: error 6 while creating GDAL dataset. The GeoJSON driver does not overwrite existing files.
+
+triangulate of 3 exit 1 river does not overwrite existing files.
+Execution failed: error 6 while creating GDAL dataset. The GeoJSON driver does not overwrite existing files.
+
+
+two parts 0 ['{"type": "Polygon", "coordinates": [[[0.0, 0.0], [1.0, 0.0], [3.0, 0.0], [4.0, 0.0], [4.0, 1.0], [4.0, 2.0], [4.0, 3.0], [4.0, 4.0], [3.0, 4.0], [2.0, 4.0], [0.0, 4.0], [0.0, 3.0], [0.0, 1.0], [0.0, 0.0]], [[32.0, 0.0], [34.0, 0.0], [34.0, 1.0], [34.0, 2.0], [34.0, 4.0], [33.0, 4.0], [32.0, 4.0], [30.0, 4.0], [30.0, 3.0], [30.0, 2.0], [30.0, 1.0], [30.0, 0.0], [32.0, 0.0]]]}'] [False]
+island 0 [(3, False, 190.0)]
+holes that touch 0 [([81, 31], True, 354.0)]
+no triangle kept 0 ['{"type": "Polygon", "coordinates": []}'] 
+Topography hull chunk 0 1 areas 65657.97 valid [True] rings [5]
+Topography hull chunk 100 16 areas 121549.48 valid [True, True, True, True, True, True, True, True, False, True, True, True, True, True, True, True] rings [1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1]
+  union 65511.86091013676
+hull of all 20
+hulls alone {} 1 81628.98982308805 [[[273357.144749999, 5274357.143499999], [273642.856500001, 5274357.143499999], [273642.856500001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274357.143499999]]]
+hulls alone {'buffer': 10} 1 81628.98982308805 [[[273357.144749999, 5274357.143499999], [273642.856500001, 5274357.143499999], [273642.856500001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274357.143499999]]]
+hulls alone {'chunk': 100} 16 81628.98982639238 [[[273357.144749999, 5274599.999999999], [273400.000000001, 5274599.999999999], [273400.000000001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274599.999999999]]]
+hulls alone {'chunk': 100, 'buffer': 10} 16 81628.98982639238 [[[273357.144749999, 5274599.999999999], [273400.000000001, 5274599.999999999], [273400.000000001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274599.999999999]]]
+== c.py
+triangulate of 0 exit -11 
+triangulate of 1 exit -11 
+triangulate of 2 exit -11 
+triangulate of 3 exit 0 
+{
+"type": "FeatureCollection",
+"name": "layer",
+"crs": { "type": "name", "properties": { "name": "urn:ogc:def:crs:EPSG::26912" } },
+"features": [
+{ "type": "Feature", "properties": { }, "geometry": { "type": "MultiPolygon", "coordinates": [ [ [ [ 50.0, 20.0, 9.0 ], [ 0.0, 0.0, 1.0 ], [ 100.0, 40.0, 1.0 ], [ 50.0, 20.0, 9.0 ] ] ] ] } }
+]
+}
+
+two parts 0 ['{"type": "Polygon", "coordinates": [[[34.0, 2.0], [34.0, 3.0], [34.0, 4.0], [33.0, 4.0], [31.0, 4.0], [30.0, 4.0], [30.0, 3.0], [30.0, 2.0], [30.0, 1.0], [30.0, 0.0], [31.0, 0.0], [33.0, 0.0], [34.0, 0.0], [34.0, 2.0]], [[4.0, 0.0], [4.0, 1.0], [4.0, 2.0], [4.0, 3.0], [4.0, 4.0], [3.0, 4.0], [1.0, 4.0], [0.0, 4.0], [0.0, 3.0], [0.0, 1.0], [0.0, 0.0], [1.0, 0.0], [3.0, 0.0], [4.0, 0.0]]]}']
+[False]
+island 0 [(3, False, 190.0)]
+holes that touch 0 [([81, 31], True, 354.0)]
+no triangle kept 0 ['{"type": "Polygon", "coordinates": []}'] 
+Topography hull chunk 0 1 areas 65657.97 valid [True] rings [5]
+Topography hull chunk 100 16 areas 121549.48 valid [True, True, True, True, True, True, True, True, False, True, True, True, True, True, True, True] rings [1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1]
+  union 65511.86091013676
+hull of all 20
+hulls alone {} 1 81628.98982308805 [[[273357.144749999, 5274357.143499999], [273642.856500001, 5274357.143499999], [273642.856500001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274357.143499999]]]
+hulls alone {'buffer': 10} 1 81628.98982308805 [[[273357.144749999, 5274357.143499999], [273642.856500001, 5274357.143499999], [273642.856500001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274357.143499999]]]
+hulls alone {'chunk': 100} 16 81628.98982639238 [[[273357.144749999, 5274599.999999999], [273400.000000001, 5274599.999999999], [273400.000000001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274599.999999999]]]
+hulls alone {'chunk': 100, 'buffer': 10} 16 81628.98982639238 [[[273357.144749999, 5274599.999999999], [273400.000000001, 5274599.999999999], [273400.000000001, 5274642.847500001], [273357.144749999, 5274642.847500001], [273357.144749999, 5274599.999999999]]]
+== d.py
+two parts 0 0 triangles 76 32.78 hull area -0.32 valid False rings [(11, [34.03, 2.0]), (11, [-0.08, -0.05])]
+two parts, lattice 0 0 triangles 71 32.0 hull area 0.0 valid False rings [(14, [34.0, 3.0]), (13, [1.0, 0.0])]
+the same, no filter 0 0 triangles 72 32.0 hull area 0.0 valid False rings [(14, [31.0, 0.0]), (12, [4.0, 1.0])]
+two parts 500000 0 triangles 75 32.84 hull area 0.09 valid False rings [(12, [500034.03, 4000004.02]), (11, [499999.94, 4000003.05])]
+two parts, lattice 500000 0 triangles 72 32.0 hull area 0.0 valid False rings [(14, [500033.0, 4000004.0]), (12, [500000.0, 4000002.0])]
+the same, no filter 500000 0 triangles 70 32.0 hull area 0.0 valid False rings [(14, [500032.0, 4000004.0]), (14, [500004.0, 4000004.0])]
+island 0 triangles 455 222.19 hull area 190.6 valid False rings [(70, [499999.93, 4000019.02]), (53, [500003.96, 4000016.92]), (17, [500011.9, 4000010.07])]
+holes 0 triangles 718 354.39 hull area 354.39 valid True rings [(71, [500019.99, 3999999.91]), (31, [500005.98, 4000003.09])]
+two squares that touch at a point 0 triangles 402 200.3 hull area 200.3 valid True rings [(79, [500017.03, 4000020.01])]
+== f.py
+bcts points one chunk 4793 4793 by file 4793 4793 missing, more (0, 0)
+bcts raster one chunk 4536 4536 by file 4536 4536 missing, more (0, 0)
+MixedConifer pts tops 177 crowns 177 cells 6244 8 threads (33, 6244) (50, 0) (1, 6245) (50, 10) (1, 6245) (50, 20) (0, 6244) (50, 30) (0, 6244) (50, 40) (0, 6244) (50, 60) (0, 6244) (100, 0) (1, 6245) (100, 10) (1, 6245) (100, 20) (0, 6244) (100, 30) (0, 6244) (100, 40) (0, 6244) (100, 60) (0, 6244) 
+MixedConifer ras tops 169 crowns 169 cells 6236 8 threads (0, 6236) (50, 0) (473, 6237) (50, 10) (473, 6237) (50, 20) (472, 6236) (50, 30) (472, 6236) (50, 40) (472, 6236) (50, 60) (472, 6236) (100, 0) (284, 6237) (100, 10) (284, 6237) (100, 20) (283, 6236) (100, 30) (283, 6236) (100, 40) (283, 6236) (100, 60) (283, 6236) 
+Megaplot pts tops 1007 crowns 1007 cells 35951 8 threads (0, 35951) (50, 0) (4, 35951) (50, 10) (4, 35951) (50, 20) (0, 35951) (50, 30) (0, 35951) (50, 40) (0, 35951) (50, 60) (0, 35951) (100, 0) (3, 35951) (100, 10) (3, 35951) (100, 20) (0, 35951) (100, 30) (0, 35951) (100, 40) (0, 35951) (100, 60) (0, 35951) 
+Megaplot ras tops 946 crowns 954 cells 35886 8 threads (142, 35886) (50, 0) (3262, 35886) (50, 10) (3262, 35886) (50, 20) (3262, 35886) (50, 30) (3262, 35886) (50, 40) (3262, 35886) (50, 60) (3262, 35886) (100, 0) (1673, 35886) (100, 10) (1673, 35886) (100, 20) (1673, 35886) (100, 30) (1673, 35886) (100, 40) (1673, 35886) (100, 60) (1673, 35886) 
+== g.py
+{'lambda1': (0.10241343826055527, 18.367095947265625, 0), 'lambda2': (0.015379638411104679, 10.325638771057129, 0), 'lambda3': (0.00011337510659359396, 3.6304256916046143, 0), 'anisotropy': (0.23851068317890167, 0.9999301433563232, 0), 'planarity': (0.001852810033597052, 0.9865543842315674, 0), 'sphericity': (6.983277125982568e-05, 0.7614893317222595, 0), 'linearity': (0.0020436064805835485, 0.98171466588974, 0), 'omnivariance': (0.010574137791991234, 7.699419975280762, 0), 'curvature': (5.557568510994315e-05, 0.2963477075099945, 0), 'eigensum': (0.1823066622018814, 28.51154327392578, 0), 'inclination': (0.02887708507478237, 89.99793243408203, 0), 'normalX': (-0.9999697804450989, 0.9997843503952026, 0), 'normalY': (-0.9999728202819824, 0.9997106194496155, 0), 'normalZ': (-0.9999997615814209, 0.9999998807907104, 0)}
+8 threads {'lambda1': 0, 'lambda2': 0, 'lambda3': 0, 'anisotropy': 0, 'planarity': 0, 'sphericity': 0, 'linearity': 0, 'omnivariance': 0, 'curvature': 0, 'eigensum': 0, 'inclination': 0, 'normalX': 0, 'normalY': 0, 'normalZ': 0, 'coeff00': 0}
+chunks of 50, buffer 0 {'lambda1': 2181, 'lambda2': 2181, 'lambda3': 2180, 'anisotropy': 2180, 'planarity': 2181, 'sphericity': 2181, 'linearity': 2181, 'omnivariance': 2181, 'curvature': 2181, 'eigensum': 2181, 'inclination': 2180, 'normalX': 2181, 'normalY': 2181, 'normalZ': 2181, 'coeff00': 2181}
+chunks of 50, buffer 1 {'lambda1': 323, 'lambda2': 323, 'lambda3': 323, 'anisotropy': 323, 'planarity': 323, 'sphericity': 323, 'linearity': 323, 'omnivariance': 323, 'curvature': 323, 'eigensum': 323, 'inclination': 323, 'normalX': 323, 'normalY': 323, 'normalZ': 321, 'coeff00': 323}
+chunks of 50, buffer 2 {'lambda1': 41, 'lambda2': 41, 'lambda3': 41, 'anisotropy': 41, 'planarity': 41, 'sphericity': 41, 'linearity': 41, 'omnivariance': 41, 'curvature': 41, 'eigensum': 41, 'inclination': 41, 'normalX': 41, 'normalY': 41, 'normalZ': 41, 'coeff00': 41}
+chunks of 50, buffer 5 {'lambda1': 1, 'lambda2': 1, 'lambda3': 1, 'anisotropy': 1, 'planarity': 1, 'sphericity': 1, 'linearity': 1, 'omnivariance': 1, 'curvature': 1, 'eigensum': 1, 'inclination': 1, 'normalX': 1, 'normalY': 1, 'normalZ': 1, 'coeff00': 1}
+chunks of 50, buffer 10 {'lambda1': 1, 'lambda2': 1, 'lambda3': 1, 'anisotropy': 1, 'planarity': 1, 'sphericity': 1, 'linearity': 1, 'omnivariance': 1, 'curvature': 1, 'eigensum': 1, 'inclination': 1, 'normalX': 1, 'normalY': 1, 'normalZ': 1, 'coeff00': 1}
+plane {'lambda1': [0.629, 0.286, 0.901, 0.395], 'lambda2': [0.16, 0.131, 0.153, 0.108], 'lambda3': [0.0, 0.0, 0.0, 0.0], 'anisotropy': [1.0, 1.0, 1.0, 1.0], 'planarity': [0.254, 0.46, 0.17, 0.274], 'sphericity': [0.0, 0.0, 0.0, 0.0], 'linearity': [0.746, 0.54, 0.83, 0.726], 'omnivariance': [0.0, 0.0, 0.0, 0.0], 'curvature': [0.0, 0.0, 0.0, 0.0], 'eigensum': [0.789, 0.417, 1.05, 0.503], 'inclination': [0.0, 0.0, 0.0, 0.0], 'normalX': [0.0, 0.0, 0.0, 0.0], 'normalY': [0.0, 0.0, 0.0, 0.0], 'normalZ': [1.0, 1.0, 1.0, 1.0]}
+line {'lambda1': [0.06, 0.06, 0.06, 0.06], 'lambda2': [0.0, 0.0, 0.0, 0.0], 'lambda3': [0.0, 0.0, 0.0, 0.0], 'anisotropy': [1.0, 1.0, 1.0, 1.0], 'planarity': [0.0, 0.0, 0.0, 0.0], 'sphericity': [0.0, 0.0, 0.0, 0.0], 'linearity': [1.0, 1.0, 1.0, 1.0], 'omnivariance': [0.0, 0.0, 0.0, 0.0], 'curvature': [0.0, 0.0, 0.0, 0.0], 'eigensum': [0.06, 0.06, 0.06, 0.06], 'inclination': [90.0, 90.0, 90.0, 90.0], 'normalX': [0.0, 0.0, 0.0, 0.0], 'normalY': [1.0, 1.0, 1.0, 1.0], 'normalZ': [0.0, 0.0, 0.0, 0.0]}
+one place {'lambda1': [0.0, 0.0, 0.0, 0.0], 'lambda2': [0.0, 0.0, 0.0, 0.0], 'lambda3': [0.0, 0.0, 0.0, 0.0], 'anisotropy': [None, None, None, None], 'planarity': [None, None, None, None], 'sphericity': [None, None, None, None], 'linearity': [None, None, None, None], 'omnivariance': [0.0, 0.0, 0.0, 0.0], 'curvature': [None, None, None, None], 'eigensum': [0.0, 0.0, 0.0, 0.0], 'inclination': [90.0, 90.0, 90.0, 90.0], 'normalX': [1.0, 1.0, 1.0, 1.0], 'normalY': [0.0, 0.0, 0.0, 0.0], 'normalZ': [0.0, 0.0, 0.0, 0.0]}
+one {'lambda1': [0.0], 'lambda2': [0.0], 'lambda3': [0.0], 'anisotropy': [None], 'planarity': [None], 'sphericity': [None], 'linearity': [None], 'omnivariance': [0.0], 'curvature': [None], 'eigensum': [0.0], 'inclination': [90.0], 'normalX': [1.0], 'normalY': [0.0], 'normalZ': [0.0]}
+two {'lambda1': [0.0, 0.0], 'lambda2': [0.0, 0.0], 'lambda3': [0.0, 0.0], 'anisotropy': [None, None], 'planarity': [None, None], 'sphericity': [None, None], 'linearity': [None, None], 'omnivariance': [0.0, 0.0], 'curvature': [None, None], 'eigensum': [0.0, 0.0], 'inclination': [90.0, 90.0], 'normalX': [1.0, 1.0], 'normalY': [0.0, 0.0], 'normalZ': [0.0, 0.0]}
+metrics 177 {"type": "Feature", "properties": {"count": 10.0, "z_mean": 14.722000122070312}, "geometry": {"type": "Point", "coordinates": [481294.68, 3813010.7600000002, 16.0]}}
+chunks 50 0 177 places 177 other values 0
+chunks 50 10 177 places 177 other values 0
+radius 4: counts [28.0, 29.0, 36.0]
+nothing near  { "count": -9999.0, "z_mean": -9999.0 }, "geometry": { "type": "Point", "coordinates": [ 481278.5, 3813010.5, 24.61 ] } },
+{ "type": "Feature", "properties": { "count": -9999.0, "z_mean": -9999.0 }, "geometry": { "type": "Point", "coordinates": [ 481281.5, 3813010.5, 22.459 ] } },
+{ "type": "Feature", "properties": { "count": -9999.0, "z
+== h.py
+MixedConifer raster seeds: against itself (0, 6236) crowns without a feature 0
+Megaplot raster seeds: against itself (142, 35886) crowns without a feature 0
+Megaplot max_cr 40 ws 5 tops 1007 (50, 0) (4, 35977) (50, 20) (0, 35977) (50, 30) (0, 35977) (50, 40) (0, 35977) (50, 60) (0, 35977) 
+Megaplot max_cr 40 ws 10 tops 301 (50, 0) (258, 35198) (50, 20) (4, 35189) (50, 30) (0, 35188) (50, 40) (0, 35188) (50, 60) (0, 35188) 
+Megaplot max_cr 60 ws 10 tops 301 (50, 0) (258, 35199) (50, 20) (4, 35190) (50, 30) (0, 35189) (50, 40) (0, 35189) (50, 60) (0, 35189) 
+MixedConifer max_cr 40 ws 10 tops 70 (50, 0) (44, 6071) (50, 20) (0, 6071) (50, 30) (0, 6071) (50, 40) (0, 6071) (50, 60) (0, 6071) 
+== i.py
+MixedConifer raster ws 3 lasR rule 258 window alone 256 both 256
+MixedConifer raster ws 5 lasR rule 169 window alone 169 both 169
+MixedConifer raster ws 10 lasR rule 75 window alone 75 both 75
+MixedConifer both limits instead of the lower: cells 118 of 6236 in a crown there 6141
+MixedConifer crowns grown here, cells that differ from lasR: its tops 0 tops by the window alone 0
+Megaplot raster ws 3 lasR rule 2804 window alone 2771 both 2771
+Megaplot raster ws 5 lasR rule 954 window alone 947 both 947
+Megaplot raster ws 10 lasR rule 339 window alone 337 both 337
+Megaplot both limits instead of the lower: cells 975 of 35886 in a crown there 35392
+Megaplot crowns grown here, cells that differ from lasR: its tops 0 tops by the window alone 205
+== j.py
+MixedConifer ws 2 cells of 5 trees 771 with a crown 296
+MixedConifer ws 3 cells of 1 trees 297 with a crown 297
+Megaplot ws 3 cells of 1 trees 3743 with a crown 3743
+Megaplot ws 5 cells of 1 trees 1007 with a crown 1007
+triangles: one chunk 16297 chunks 100 buffer 0 written 16288 different 16288 missing 13 others 4
+triangles: one chunk 16297 chunks 100 buffer 20 written 16288 different 16288 missing 13 others 4
+triangles: one chunk 16297 chunks 100 buffer 60 written 16296 different 16296 missing 1 others 0
+== k.py
+buffer 5 point 9456 distances 9 to 12: [2.19462981 2.34582608 2.34582608 2.43162497]
+buffer 10 point 9456 distances 9 to 12: [2.19462981 2.34582608 2.34582608 2.43162497]
+buffer 20 point 9456 distances 9 to 12: [2.19462981 2.34582608 2.34582608 2.43162497]
