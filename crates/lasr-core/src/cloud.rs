@@ -237,6 +237,17 @@ impl PointCloud {
         self.schema.set_coordinates(scalings);
     }
 
+    /// Gives an attribute that is no coordinate another scale and offset, for one who has
+    /// changed what is stored for it ([`Schema::set_scaling`]).
+    ///
+    /// # Panics
+    ///
+    /// When `index` is not that of an attribute of the schema, or that of a coordinate.
+    pub fn set_scaling(&mut self, index: usize, scaling: Scaling) {
+        assert!(index >= 3, "a coordinate");
+        self.schema.set_scaling(index, scaling);
+    }
+
     /// The columns, in the order of [`Schema::attributes`].
     pub fn columns(&self) -> &[Column] {
         &self.columns

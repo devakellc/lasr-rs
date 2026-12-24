@@ -25,6 +25,7 @@ use std::fmt;
 
 use lasr_core::alias::{ALIASES, canonical_of_alias};
 use lasr_core::attribute::canonical;
+use lasr_core::attribute::{Scaling, StorageType};
 use lasr_core::{Attribute, AttributeId, Error as CoreError, PointCloud, Schema, ValuesMut};
 
 use crate::error::quote;
@@ -63,6 +64,17 @@ pub enum AttributeError {
         /// Its name.
         name: String,
     },
+    /// The attribute that is to take the values of `transform_with` is X or Y (ST-13).
+    Coordinate {
+        /// Its name.
+        name: String,
+    },
+    /// The attribute that is to take the values of `transform_with` is of a type that
+    /// does not (ST-13).
+    NoHeight {
+        /// Its name.
+        name: String,
+    },
     /// The name of the attribute to add means another one (DM-5).
     Alias {
         /// The name.
@@ -94,6 +106,15 @@ impl fmt::Display for AttributeError {
             Self::Opaque { name } => write!(
                 f,
                 "the attribute '{}' holds bytes that have no value, and cannot be set",
+                quote(name)
+            ),
+            Self::Coordinate { name } => {
+                write!(f, "it cannot store its values in the coordinate {name}")
+            }
+            Self::NoHeight { name } => write!(
+                f,
+                "it cannot store its values in the attribute '{}': its type must be 'int' or \
+                 'double'",
                 quote(name)
             ),
             Self::Alias { name, canonical } => write!(
@@ -129,12 +150,18 @@ pub struct Change {
     pub added: Vec<Attribute>,
     /// The attributes and the flags it removes, those only that were there.
     pub removed: Vec<String>,
+    /// The attribute that gets another scale and offset, of type `i32`, whose values stay
+    /// what they are.
+    pub scaled: Option<(String, Scaling)>,
 }
 
 impl Change {
     /// Whether nothing is changed.
     pub fn is_empty(&self) -> bool {
-        self.written.is_empty() && self.added.is_empty() && self.removed.is_empty()
+        self.written.is_empty()
+            && self.added.is_empty()
+            && self.removed.is_empty()
+            && self.scaled.is_none()
     }
 
     /// Adds and removes the attributes in the schema it was planned on, which
@@ -150,6 +177,11 @@ impl Change {
         }
         for attribute in &self.added {
             schema.push(attribute.clone())?;
+        }
+        if let Some((name, scaling)) = &self.scaled
+            && let Some(AttributeId::Column(index)) = schema.find(name)
+        {
+            schema.set_scaling(index, *scaling);
         }
         Ok(())
     }
@@ -168,6 +200,19 @@ impl Change {
         }
         for attribute in &self.added {
             cloud.add_attribute(attribute.clone())?;
+        }
+        if let Some((name, scaling)) = &self.scaled
+            && let Some(AttributeId::Column(index)) = cloud.schema().find(name)
+        {
+            let before = cloud.schema().attributes()[index].scaling();
+            if let ValuesMut::I32(values) = cloud.values_mut(index) {
+                for value in values.iter_mut().filter(|value| **value != 0) {
+                    let of_value = before.coordinate(*value) - scaling.offset();
+                    // The conversion clamps.
+                    *value = (of_value / scaling.scale()).round() as i32;
+                }
+            }
+            cloud.set_scaling(index, *scaling);
         }
         Ok(())
     }
@@ -246,6 +291,45 @@ pub fn plan_edit(
             ..Change::default()
         }),
     }
+}
+
+/// The change of a `transform_with` that stores the values of a raster or a triangulation
+/// in the attribute of this exact name (ST-13): one of type `i32` and scale 1 gets the
+/// scale of Z, as in lasR.
+///
+/// # Errors
+///
+/// The attribute is not there, is X or Y, or is of another type than `i32` and `f64`.
+pub fn plan_store(
+    schema: &Schema,
+    name: &str,
+    descriptors: Descriptors,
+) -> Result<Change, AttributeError> {
+    refuse_left(name, schema, descriptors)?;
+    let index = match schema.find(name) {
+        None => return Err(AttributeError::Missing { name: name.into() }),
+        Some(AttributeId::Column(0 | 1)) => {
+            return Err(AttributeError::Coordinate { name: name.into() });
+        }
+        Some(AttributeId::Column(index)) => Some(index),
+        Some(AttributeId::Flag(_)) => None,
+    };
+    let attribute = index.map(|index| &schema.attributes()[index]);
+    let attribute = attribute
+        .filter(|of| matches!(of.storage(), StorageType::I32 | StorageType::F64))
+        .ok_or_else(|| AttributeError::NoHeight { name: name.into() })?;
+    let (scaling, of_z) = (attribute.scaling(), schema.coordinates()[2]);
+    let is_other = index != Some(2)
+        && attribute.storage() == StorageType::I32
+        && scaling.scale() == 1.0
+        && of_z.scale() != 1.0;
+    // Both were a scale and an offset before.
+    let scaled = Scaling::new(of_z.scale(), scaling.offset());
+    Ok(Change {
+        written: vec![name.into()],
+        scaled: scaled.ok().filter(|_| is_other).map(|s| (name.into(), s)),
+        ..Change::default()
+    })
 }
 
 /// The change of an `add_attribute` (ST-5): none when the points have the

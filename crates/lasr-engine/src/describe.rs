@@ -14,11 +14,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::lookup::PER_CELL;
 use lasr_algo::{Function, MetricSet, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
+use crate::pipeline::{Metrics, Operation, Operator, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -365,7 +366,16 @@ pub fn describe_with(
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
                 }
-                description.buffer = cell(pipeline, maker, &cell_of).map(|cell| BufferNeed {
+                let cell = cell(pipeline, maker, &cell_of);
+                if let (Some(cell), Operation::TransformWith { operator, .. }) =
+                    (cell, stage.operation())
+                {
+                    // The new values beside the old, and where the nearest cell is found.
+                    description.memory.per_point += STORED;
+                    description.memory.per_area = PER_CELL / (cell * cell);
+                    description.memory.compacts = *operator != Operator::Set;
+                }
+                description.buffer = cell.map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
                 });
@@ -428,6 +438,10 @@ const SAMPLE: f64 = 16.0;
 
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
+
+/// The new value of a point for `transform_with`, and the place of one without a value,
+/// which goes.
+const STORED: f64 = 16.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
@@ -586,7 +600,8 @@ impl Description {
                 // Those of a raster or a triangulation; `describe` knows of a matrix.
                 let written = store_in.as_deref().unwrap_or(canonical::Z);
                 // A point without a value keeps what it has (ST-13).
-                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = Names::these(coordinates.into_iter().chain([written]));
                 d.attributes.writes = set([written]);
             }
             Operation::WriteLas { keep_buffer, .. } => {

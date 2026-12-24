@@ -125,6 +125,11 @@ impl<'a> Lookup<'a> {
         marks.sum::<usize>() + centres.sum::<usize>()
     }
 
+    /// Whether no cell of the window has a value.
+    pub fn has_no_value(&self) -> bool {
+        self.marks.levels.is_empty()
+    }
+
     /// The value at a place.
     pub fn at(&self, x: f64, y: f64) -> Found {
         // Beside the raster there is no cell, and none that a chunk could not know.

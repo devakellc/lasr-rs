@@ -9,6 +9,7 @@ mod matrix;
 mod noise;
 mod rasterize;
 mod summarise;
+mod transform;
 mod write_las;
 
 use std::fmt;
@@ -114,6 +115,11 @@ pub(super) fn made<'p, 'c: 'p>(
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
         {
             some(matrix::transform())
+        }
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Raster) =>
+        {
+            transform::Transform::with_raster(setup).and_then(some)
         }
         Operation::WriteLas { .. } => {
             let Making {
