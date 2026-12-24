@@ -25,6 +25,7 @@ use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::{Error, Ordered, WAITING_MEMORY};
+use lasr_engine::trees::TreeKey;
 use lasr_engine::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
 use serde_json::{Value, json};
 
@@ -37,6 +38,7 @@ type Fails = fn(usize) -> Result<(), Error>;
 /// of a pipeline.
 struct Tops {
     vectors: VectorOutput,
+    numbers: Numbers,
     /// Whether a chunk, by its place, has features.
     has: fn(usize) -> bool,
     fails: Fails,
@@ -61,6 +63,7 @@ impl Tops {
         let vectors = VectorOutput::new(setup.plan(), setup.index(), layer(true), numbers);
         Self {
             vectors: vectors.unwrap().unwrap(),
+            numbers,
             has: |_| true,
             fails: |_| Ok(()),
             forgets: false,
@@ -72,7 +75,7 @@ impl Tops {
 
 impl Execute for Tops {
     type State = ChunkVectors;
-    type Part = Vec<Feature>;
+    type Part = Vec<(TreeKey, Feature)>;
     type Output = VectorsOfChunk;
     type Sum = VectorSum;
 
@@ -88,6 +91,10 @@ impl Execute for Tops {
         self.vectors.sink()
     }
 
+    fn grown(&self) -> u64 {
+        self.vectors.grown()
+    }
+
     fn begin(&self, _: &StageChunk<'_>) -> Result<ChunkVectors, Error> {
         Ok(ChunkVectors::default())
     }
@@ -96,7 +103,7 @@ impl Execute for Tops {
         &self,
         chunk: &StageChunk<'_>,
         points: &mut Arc<PointCloud>,
-    ) -> Result<Vec<Feature>, Error> {
+    ) -> Result<Vec<(TreeKey, Feature)>, Error> {
         let place = chunk.plan().place();
         if !(self.has)(place) {
             return Ok(Vec::new());
@@ -107,29 +114,40 @@ impl Execute for Tops {
             let x = x.coordinate(points.x()[i]);
             let y = y.coordinate(points.y()[i]);
             let z = z.coordinate(points.z()[i]);
-            Feature {
+            let feature = Feature {
                 id: None,
                 geometry: Geometry::Point(Position::with_z(x, y, z)),
                 values: vec![FieldValue::Integer(place as i64)],
-            }
+            };
+            (TreeKey::of_point(x, y), feature)
         };
-        Ok((0..points.len()).filter(core).map(feature).collect())
+        // A "tree" for each place.
+        let mut seen = std::collections::HashSet::new();
+        let all = (0..points.len()).filter(core).map(feature);
+        Ok(all.filter(|(key, _)| seen.insert(*key)).collect())
     }
 
     fn take(
         &self,
         chunk: &StageChunk<'_>,
         state: &mut ChunkVectors,
-        features: Vec<Feature>,
+        features: Vec<(TreeKey, Feature)>,
     ) -> Result<(), Error> {
+        let mut add = |trees: Vec<(TreeKey, Feature)>| match self.numbers {
+            Numbers::OfRun => self.vectors.add_trees(chunk, state, trees),
+            Numbers::None => {
+                let features = trees.into_iter().map(|(_, feature)| feature);
+                self.vectors.add(chunk, state, features.collect())
+            }
+        };
         if self.spoils {
             let mut spoilt = features.clone();
-            spoilt.iter_mut().for_each(|f| f.values.clear());
-            let _ = self.vectors.add(chunk, state, spoilt);
-            let _ = self.vectors.add(chunk, state, features);
+            spoilt.iter_mut().for_each(|(_, f)| f.values.clear());
+            let _ = add(spoilt);
+            let _ = add(features);
             return Ok(());
         }
-        self.vectors.add(chunk, state, features)
+        add(features)
     }
 
     fn end(&self, chunk: &StageChunk<'_>, state: ChunkVectors) -> Result<VectorsOfChunk, Error> {
@@ -183,6 +201,18 @@ fn write_all(
 ) -> Ended {
     let files = [data("synthetic/edges/tiles")];
     let input = Input::new(&files, &json!({"chunk": 40}), stages);
+    write_input(&input, stages, threads, numbers, keep_going, change)
+}
+
+/// The same over any input with these stages.
+fn write_input(
+    input: &Input,
+    stages: &Value,
+    threads: usize,
+    numbers: Numbers,
+    keep_going: bool,
+    change: impl Fn(usize, &mut Tops),
+) -> Ended {
     let plan = input.plan();
     let first = plan.pipeline().stages().len() - stages.as_array().unwrap().len();
     let engine = Engine::with(&plan, |setup| {
@@ -371,6 +401,62 @@ fn a_run_that_keeps_going_writes_the_other_chunks() {
             let read = |file: &String| features(&std::fs::read_to_string(file).unwrap());
             let all: Vec<Value> = files.iter().flat_map(read).collect();
             assert_eq!(all, features(&wanted));
+        }
+    }
+}
+
+/// D408: a tree that several queries own has one number, that of its first feature, and is
+/// once in the file of the run. When the first chunk fails, it is a tree of the next.
+#[test]
+fn a_tree_of_several_queries_is_there_once() {
+    let queries = [
+        [1050.0, 2050.0, 30.0],
+        [1060.0, 2050.0, 30.0],
+        [1055.0, 2070.0, 25.0],
+    ];
+    let of = |at: usize| queries.map(|circle: [f64; 3]| circle[at]);
+    let write = |dir: &Dir, output: &str, threads: usize, fails: Fails| {
+        let stages = writer(dir, output);
+        let files = [data("synthetic/edges/tiles")];
+        let mut document: Value =
+            serde_json::from_slice(&made::text(&files, &json!({}), &stages)).unwrap();
+        document["pipeline"][1] = json!({"algoname": "reader", "xcenter": of(0),
+            "ycenter": of(1), "radius": of(2)});
+        let input = Input::of(document.to_string().as_bytes());
+        assert_eq!(input.plan().chunks().len(), 3);
+        let change = |_: usize, stage: &mut Tops| stage.fails = fails;
+        write_input(&input, &stages, threads, Numbers::OfRun, true, change)
+    };
+    let fine: Fails = |_| Ok(());
+    let first: Fails = |place| match place {
+        0 => Err(Error::Stage("a stage failed".into())),
+        _ => Ok(()),
+    };
+    let place = |feature: &Value| feature["geometry"]["coordinates"].to_string();
+    for (fails, failed) in [(fine, 0), (first, 1)] {
+        for threads in [1, 4] {
+            let dir = Dir::new();
+            let ended = write(&dir, "*_t.geojson", threads, fails);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            assert_eq!(ended.failed.len(), failed);
+            let read = |file: &String| features(&std::fs::read_to_string(file).unwrap());
+            let each: Vec<Value> = listed(&ended).iter().flat_map(read).collect();
+            let mut numbers = std::collections::HashMap::new();
+            let mut once = Vec::new();
+            for feature in &each {
+                let next = numbers.len();
+                let number = *numbers.entry(place(feature)).or_insert(next);
+                assert_eq!(feature["id"], number);
+                if number == next {
+                    once.push(feature.clone());
+                }
+            }
+            assert!(once.len() > 10 && once.len() < each.len());
+
+            let dir = Dir::new();
+            let ended = write(&dir, "all.geojson", threads, fails);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            assert_eq!(features(&dir.read("all.geojson")), once);
         }
     }
 }

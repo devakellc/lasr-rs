@@ -7,8 +7,8 @@
 //! | In | Call |
 //! |---|---|
 //! | setup | [`VectorOutput::new`], [`VectorOutput::warnings`] |
-//! | `needs`, `prepare`, `sink` | the methods of these names |
-//! | `points`, `take`, `end` | [`VectorOutput::add`], as often as it has features |
+//! | `needs`, `prepare`, `sink`, `grown` | the methods of these names |
+//! | `points`, `take`, `end` | [`VectorOutput::add`], or [`VectorOutput::add_trees`] for features of trees, as often as it has some |
 //! | `end` | [`VectorOutput::end`] |
 //! | `commit`, `join`, `finish`, `result` | the methods of these names |
 //!
@@ -26,6 +26,9 @@
 //! that keeps going (D393), while a file whose features have no such numbers fails its
 //! chunk alone. Features wait encoded, in 64 MiB of memory that are reserved for the output
 //! (EN-23), then in its spill file, and beyond that their chunks wait (EN-30).
+//!
+//! Where queries overlap, several chunks have a feature of one tree. It has the first
+//! number in each of their files, and the file of the run has it once (D408).
 //!
 //! [`Layer`]: lasr_core::vector::Layer
 

@@ -9526,6 +9526,17 @@ P4-0, the plan of phase 4 (2026-12-24):
   others are answered by D360 to D368, D374 and D375. D384, D387 and D388 came
   after them.
 
+P4b-1, the contract of stages for trees (2026-12-24):
+
+- ST-30 has the key of a tree (D385), and the numbers of one that several chunks
+  own; EN-1 the two keys of `region_growing`, EN-15 the larger need of the two,
+  EN-23 the table of the numbers, EN-32 trees among the products.
+- After its review: a tree of several queries has one number and not one for each
+  (ST-30, D408); the points keep the places of their sources in every run that
+  makes trees, and not only beside a `rasterize` of points, without which files
+  with two offsets had trees with a second number; and EN-23 says what the table
+  takes with `independent_files`.
+
 P4a-1, the vector model and the writer of GeoJSON files (2026-12-24), in
 `lasr_core::vector` and `lasr_io::geojson`:
 
@@ -9537,6 +9548,7 @@ P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
 - EN-46 has the vector file of a chunk without a point or a feature, and EN-37
   when a file of a chunk is written whose features carry numbers of the run.
   EN-44 says what ends the run when that fails.
+  A tree of several queries is written as D408 says.
 - Decided: D390, D391, D393.
 
 P4b-1, the contract of stages for trees (2026-12-24):
