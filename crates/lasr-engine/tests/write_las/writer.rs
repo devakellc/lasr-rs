@@ -321,7 +321,9 @@ fn a_chunk_that_is_stopped_at_its_end() {
         writer.add(chunk, to, &cloud, TileTimes::default())?;
         asked.store(true, Ordering::SeqCst);
         // The runner looks now and then.
+        let waits = std::time::Instant::now();
         while chunk.check().is_ok() {
+            assert!(waits.elapsed().as_secs() < 60, "nothing stops the chunk");
             std::thread::sleep(Duration::from_millis(5));
         }
         let end = writer.end(chunk, to, TileTimes::default());

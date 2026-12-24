@@ -3,6 +3,7 @@
 //! VRT may show as one (IO-58).
 
 use std::error::Error as StdError;
+use std::fmt;
 use std::io::{self, BufWriter};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -245,7 +246,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 layout,
                 file,
                 path: path.clone(),
-                aux: aux.transpose()?,
+                aux: aux.transpose().map_err(|error| error.of_owner())?,
                 store: None,
             }))
         } else {
@@ -291,7 +292,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 aux.resize(chunks.len(), None);
                 let mut claims = plan.claims();
                 for (chunk, path) in files() {
-                    aux[chunk.place()] = Some(claims.claim_beside(&owner, path, AUX)?);
+                    let beside = claims.claim_beside(&owner, path, AUX);
+                    aux[chunk.place()] = Some(beside.map_err(|error| error.of_owner())?);
                 }
             }
             let vrt = vrt.map(|path| -> Result<_, Refusal> {
@@ -345,14 +347,14 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     }
 
     /// What points give to these cells. `of_core` leaves those of the buffer out where
-    /// the raster streams.
+    /// the raster streams; `spare` is what a chunk of others may use besides.
     fn patches(
         &self,
         cells: &ChunkCells,
         points: &PointCloud,
         values: &Values<'_>,
         of_core: bool,
-        check: &(dyn Fn() -> Result<(), Error> + Sync),
+        (spare, check): (u64, &(dyn Fn() -> Result<(), Error> + Sync)),
     ) -> Result<Vec<Patch>, Error> {
         let layout = &self.layout(cells)?;
         let (metrics, filter) = match values {
@@ -371,7 +373,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         if metrics.streams() {
             return Ok(cloud.streamed(of_core));
         }
-        Ok(vec![cloud.whole(check)?])
+        Ok(vec![cloud.whole(spare, check)?])
     }
 
     /// The raster of a chunk for the stages that take it.
@@ -477,6 +479,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     "{shown} was not written: it has no raster to show, and {} chunks failed; a \
                      file that had the name before was left as it was",
                     sum.failed
+                ));
+            } else if self.plan.chunks().is_empty() {
+                run.warn(format!(
+                    "{shown} was not written: no query meets a source, and so there is no raster"
                 ));
             } else if sum.chunks > 0 {
                 run.warn(format!(
@@ -595,6 +601,103 @@ fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refusal> {
         heights,
         step * times.count() as f64,
     )))
+}
+
+/// Gives the files that a last one lists their names, in their order, and then the last,
+/// whose name it gives (D328). An older file with the name of the last may list those
+/// that are replaced: it is taken away before the first of them is, so that it never
+/// shows old and new files together, whenever the process is killed. When a name cannot
+/// be given, it is put back if nothing was replaced yet.
+fn commit_together(
+    files: &OutputFiles,
+    listed: Vec<Files>,
+    last: Files,
+    mut commit: impl FnMut(Files) -> Result<String, Error>,
+) -> Result<String, Error> {
+    let of_last = last.raster.output().clone();
+    let all = listed.len();
+    let (mut new, mut older) = (0, None);
+    let give = || {
+        let mut is_first = true;
+        for one in listed {
+            let path = one.raster.output().clone();
+            let replaces = path.target().symlink_metadata().is_ok();
+            if replaces && is_first {
+                older = files.set_aside(&of_last).map_err(of_output)?;
+                is_first = false;
+            }
+            let given = commit(one);
+            // Also when the file beside it could not get its name.
+            if files.is_named(&path) {
+                new += 1;
+                if let Some(older) = older.as_mut().filter(|_| replaces) {
+                    older.is_stale = true;
+                }
+            }
+            given?;
+        }
+        commit(last)
+    };
+    let given = give();
+    given.map_err(|error| {
+        let is_removed = older.as_ref().is_some_and(|older| older.is_stale);
+        let not_back = older.filter(|older| !older.is_stale);
+        let not_back = not_back.and_then(|older| older.put_back().err());
+        if new == 0 && not_back.is_none() {
+            return error;
+        }
+        Error::Run(Box::new(NotTogether {
+            error,
+            new,
+            all,
+            last: printable(of_last.name()).into_owned(),
+            is_removed,
+            not_back,
+        }))
+    })
+}
+
+/// A VRT and its files of which not all got their names.
+#[derive(Debug)]
+struct NotTogether {
+    error: Error,
+    /// How many of all files that it lists have their names.
+    new: usize,
+    all: usize,
+    last: String,
+    /// An older VRT was removed.
+    is_removed: bool,
+    /// The older VRT could not be put back.
+    not_back: Option<OutputError>,
+}
+
+impl fmt::Display for NotTogether {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            error,
+            new,
+            all,
+            last,
+            ..
+        } = self;
+        write!(
+            f,
+            "{error}; {new} of the {all} rasters of '{last}' are new, and the VRT is not written"
+        )?;
+        if self.is_removed {
+            f.write_str("; the older VRT, which may list them, was removed")?;
+        }
+        match &self.not_back {
+            Some(error) => write!(f, "; the older VRT: {error}"),
+            None => Ok(()),
+        }
+    }
+}
+
+impl StdError for NotTogether {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        Some(&self.error)
+    }
 }
 
 fn file_of(
@@ -883,6 +986,7 @@ impl Execute for Rasterize<'_, '_> {
         }
         let check = || chunk.runner().check();
         let of_core = matches!(self.to, To::Run(_));
+        let spare = chunk.spare();
         let cells = self.cells(chunk.plan())?;
         if cells.is_none() && self.windows.is_none() {
             return Ok(Part::default());
@@ -895,10 +999,11 @@ impl Execute for Rasterize<'_, '_> {
             // At the end, also of a chunk without points.
             Makes::Filtered(_) => return Ok(Part::default()),
         };
-        let patches = cells.map(|cells| self.patches(&cells, points, &values, of_core, &check));
+        let patches =
+            cells.map(|cells| self.patches(&cells, points, &values, of_core, (spare, &check)));
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
-            let patches = self.patches(&cells, points, &values, false, &check)?;
+            let patches = self.patches(&cells, points, &values, false, (spare, &check))?;
             self.window(windows, chunk.plan(), patches)
         });
         Ok(Part {
@@ -1023,8 +1128,9 @@ impl Execute for Rasterize<'_, '_> {
                     .map_or(Ok(()), |vrt| self.write_vrt(vrt, cells, run, sum));
             }
         };
-        if sum.chunks == 0 {
-            // `stop_if` stopped them all (EN-47, OQ-315).
+        if sum.chunks == 0 && !self.plan.chunks().is_empty() {
+            // `stop_if` stopped them all (EN-47, D317). When no query meets a source
+            // there is no chunk, and the raster has no data (EN-46).
             return Ok(());
         }
         let store = merged.store()?;
@@ -1048,15 +1154,15 @@ impl Execute for Rasterize<'_, '_> {
         if matches!(self.to, To::Nothing) {
             return Ok(None);
         }
-        // The VRT last: a new one never names a file that is not there.
-        for (_, files) in sum.listed.drain(..) {
-            let (_, warnings) = self.commit_files(files)?;
-            warnings.iter().for_each(|warning| run.warn(warning));
-        }
+        let listed = std::mem::take(&mut sum.listed);
+        let listed = listed.into_iter().map(|(_, files)| files).collect();
         if let Some(files) = sum.files.take() {
-            let (name, warnings) = self.commit_files(files)?;
-            sum.names.push(name);
-            warnings.iter().for_each(|warning| run.warn(warning));
+            commit_together(run.files(), listed, files, |files| {
+                let (name, warnings) = self.commit_files(files)?;
+                warnings.iter().for_each(|warning| run.warn(warning));
+                Ok(name)
+            })
+            .map(|name| sum.names.push(name))?;
         }
         Ok(Some(match &self.makes {
             Makes::Metrics(..) => StageResult::Rasterize(sum.names),
@@ -1113,5 +1219,345 @@ mod tests {
         assert_eq!(asked.load(Ordering::Relaxed), 3);
         let stopped = cells.stopped.into_inner().unwrap();
         assert!(matches!(stopped, Some(Error::Interrupted(_))));
+    }
+
+    /// Calls `check` with the plan of a pipeline over the two tiles that share an edge,
+    /// with these stages behind its reader.
+    fn planned(stages: &serde_json::Value, check: impl FnOnce(&ReadPlan<'_>)) {
+        use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+        use serde_json::json;
+
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let files = ["west", "east"].map(|name| format!("{root}/edges/tiles/{name}.las"));
+        let mut all = vec![
+            json!({"algoname": "build_catalog", "files": files}),
+            json!({"algoname": "reader"}),
+        ];
+        all.extend(stages.as_array().unwrap().iter().cloned());
+        let text = json!({ "pipeline": all }).to_string();
+        let read = crate::pipeline::read(text.as_bytes()).unwrap();
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&read.pipeline.catalog().files, &sources).unwrap();
+        let settings = crate::reads::ReadSettings::default();
+        check(&ReadPlan::new(&read.pipeline, &catalog, &sources, settings, &[]).unwrap());
+    }
+
+    fn raster(method: &str, output: &Path) -> serde_json::Value {
+        serde_json::json!([{"algoname": "rasterize", "res": 5, "window": 5,
+            "method": [method], "output": output}])
+    }
+
+    /// An empty directory, removed with its value.
+    struct Directory(PathBuf);
+
+    impl Directory {
+        fn new(name: &str) -> Self {
+            let name = format!("lasr-rasterize-{name}-{}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+
+        /// The files with their texts, but for temporary ones.
+        fn files(&self) -> Vec<(String, String)> {
+            let entries = std::fs::read_dir(&self.0).unwrap().map(Result::unwrap);
+            let mut files: Vec<_> = entries
+                .map(|entry| {
+                    let text = std::fs::read_to_string(entry.path()).unwrap();
+                    (entry.file_name().into_string().unwrap(), text)
+                })
+                .filter(|(name, _)| !name.ends_with(".part"))
+                .collect();
+            files.sort();
+            files
+        }
+    }
+
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// D328: what lies there before and after each name is given is what a process that
+    /// is killed then leaves: never an older VRT beside a new file that it may list, nor
+    /// a new one before all of its files.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_run_that_is_killed_leaves_no_vrt_of_old_and_new_files() {
+        let names = ["1.tif", "2.tif", "3.tif", "a.vrt"];
+        // Which of them an older run left.
+        for older in 0..1 << names.len() {
+            let directory = Directory::new("killed");
+            for (i, name) in names.iter().enumerate() {
+                if older >> i & 1 == 1 {
+                    std::fs::write(directory.0.join(name), "old").unwrap();
+                }
+            }
+            let files = OutputFiles::new(false, None).unwrap();
+            let mut claims = crate::output::Claims::new([]).unwrap();
+            let mut made = names.map(|name| {
+                let name = directory.0.join(name);
+                let name = crate::output::OutputName::new("test", name.to_str().unwrap());
+                let path = claims.claim(&name.unwrap(), None).unwrap();
+                let mut raster = files.create(&path).unwrap();
+                io::Write::write_all(&mut raster, b"new").unwrap();
+                Some(Files { raster, aux: None })
+            });
+            let last = made[3].take().unwrap();
+            let listed = made.into_iter().flatten().collect();
+            let check = |given: usize| {
+                let there = directory.files();
+                let of = |name: &str| {
+                    let found = there.iter().find(|(there, _)| there == name);
+                    found.map(|(_, text)| &text[..])
+                };
+                let is_replaced = |i: usize| i < given && older >> i & 1 == 1;
+                match of("a.vrt") {
+                    Some("old") => assert!(!(0..3).any(is_replaced), "{older}, {given}"),
+                    Some("new") => assert_eq!(given, 4, "{older}"),
+                    // Only where the older could show new files, or there was none.
+                    _ => assert!(
+                        older >> 3 == 0 || (0..3).any(|i| i <= given && older >> i & 1 == 1)
+                    ),
+                }
+                for (i, name) in names[..3].iter().enumerate() {
+                    let expected = match (i < given, older >> i & 1) {
+                        (true, _) => Some("new"),
+                        (false, 1) => Some("old"),
+                        _ => None,
+                    };
+                    assert_eq!(of(name), expected, "{older}, {given}");
+                }
+            };
+            let mut given = 0;
+            let name = commit_together(&files, listed, last, |one| {
+                check(given);
+                one.raster.commit().map_err(of_output)?;
+                given += 1;
+                check(given);
+                Ok("it".to_owned())
+            });
+            assert_eq!(name.unwrap(), "it");
+            check(4);
+            assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 4);
+        }
+    }
+
+    /// D328: an error, or a panic, before any file was replaced brings the older VRT
+    /// back.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn an_older_vrt_comes_back_when_nothing_was_replaced() {
+        for panics in [false, true] {
+            let directory = Directory::new("back");
+            let files = OutputFiles::new(false, None).unwrap();
+            let mut claims = crate::output::Claims::new([]).unwrap();
+            let mut create = |name: &str| {
+                std::fs::write(directory.0.join(name), "old").unwrap();
+                let name = directory.0.join(name);
+                let name = crate::output::OutputName::new("test", name.to_str().unwrap());
+                let path = claims.claim(&name.unwrap(), None).unwrap();
+                let raster = files.create(&path).unwrap();
+                Files { raster, aux: None }
+            };
+            let (one, last) = (create("1.tif"), create("a.vrt"));
+            let given = crate::runner::caught(|| {
+                commit_together(&files, vec![one], last, |_| {
+                    assert_eq!(directory.files().len(), 1);
+                    assert!(!panics, "a panic of the test");
+                    Err(Error::Stage("no".into()))
+                })
+            });
+            assert!(given.flatten().is_err());
+            assert_eq!(files.end().not_removed.len(), 0);
+            let old = |name: &str| (name.to_owned(), "old".to_owned());
+            assert_eq!(directory.files(), [old("1.tif"), old("a.vrt")]);
+            assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 2);
+        }
+    }
+
+    /// EN-12 and EN-22: the store of a raster of the run, the writer of the rasters of
+    /// chunks, and the names that wait for a VRT take memory.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn what_a_raster_needs_is_told() {
+        for (name, of_run, of_chunk) in [
+            ("a.tif", true, false),
+            ("*_a.tif", false, true),
+            ("a.vrt", true, true),
+        ] {
+            let output = std::env::temp_dir().join(name);
+            planned(&raster("max", &output), |plan| {
+                let setup = Setup::new(plan, 1);
+                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                stage.told(RunKind {
+                    budget: 1 << 30,
+                    keep_going: false,
+                });
+                let needs = stage.needs(4);
+                assert_eq!(
+                    [needs.run > 0, needs.chunk > 0],
+                    [of_run, of_chunk],
+                    "{name}"
+                );
+                match &stage.to {
+                    To::Nothing => panic!("a raster without a file"),
+                    To::Run(merged) => assert_eq!(needs.run, merged.layout.bytes()),
+                    To::Chunks { largest, .. } => {
+                        let file = largest.as_ref().unwrap();
+                        assert_eq!(needs.chunk, file.memory(8));
+                    }
+                }
+            });
+        }
+    }
+
+    /// Whether a chunk had cells in hand after some of its points.
+    struct Watched<'p, 'c>(Rasterize<'p, 'c>, &'p std::sync::atomic::AtomicBool);
+
+    impl Execute for Watched<'_, '_> {
+        type State = State;
+        type Part = Part;
+        type Output = Made;
+        type Sum = Sum;
+
+        fn told(&mut self, run: RunKind) {
+            self.0.told(run);
+        }
+
+        fn needs(&self, threads: usize) -> Needs {
+            self.0.needs(threads)
+        }
+
+        fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
+            self.0.prepare(files)
+        }
+
+        fn begin(&self, chunk: &StageChunk<'_>) -> Result<State, Error> {
+            self.0.begin(chunk)
+        }
+
+        fn points(
+            &self,
+            chunk: &StageChunk<'_>,
+            points: &mut Arc<PointCloud>,
+        ) -> Result<Part, Error> {
+            self.0.points(chunk, points)
+        }
+
+        fn take(&self, chunk: &StageChunk<'_>, state: &mut State, part: Part) -> Result<(), Error> {
+            self.0.take(chunk, state, part)?;
+            let gathered = &state.gathered;
+            if gathered.block.is_some() || !gathered.patches.is_empty() {
+                self.1.store(true, Ordering::Relaxed);
+            }
+            Ok(())
+        }
+
+        fn end(&self, chunk: &StageChunk<'_>, state: State) -> Result<Made, Error> {
+            self.0.end(chunk, state)
+        }
+
+        fn commit(&self, chunk: &StageChunk<'_>, made: &mut Made) -> Result<(), Error> {
+            self.0.commit(chunk, made)
+        }
+
+        fn merge(&self, chunk: &StageChunk<'_>, made: &mut Made) -> Result<(), Error> {
+            self.0.merge(chunk, made)
+        }
+
+        fn join(
+            &self,
+            run: &StageRun<'_>,
+            sum: &mut Sum,
+            chunk: &plan::Chunk,
+            made: Option<Made>,
+        ) -> Result<(), Error> {
+            self.0.join(run, sum, chunk, made)
+        }
+
+        fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
+            self.0.finish(run, sum)
+        }
+
+        fn result(&self, run: &StageRun<'_>, sum: Sum) -> Result<Option<StageResult>, Error> {
+            self.0.result(run, sum)
+        }
+    }
+
+    /// EN-27: the cells of a batch go into the raster of the run at once, and wait for
+    /// the end of the chunk only where that can still fail alone, or in a loaded run,
+    /// whose chunk is one batch.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_streaming_chunk_holds_no_cells() {
+        use crate::engine::{Engine, Own, Settings};
+
+        for (method, keep_going, gathers) in [
+            ("count", false, false),
+            ("count", true, true),
+            ("z_mean", false, true),
+        ] {
+            let directory = Directory::new("early");
+            planned(&raster(method, &directory.0.join("a.tif")), |plan| {
+                let gathered = std::sync::atomic::AtomicBool::new(false);
+                let engine = Engine::with(plan, |setup| {
+                    let stage = Rasterize::new(setup, &mut Vec::new()).ok()??;
+                    Some(Own::new(Watched(stage, &gathered)))
+                });
+                let pool = Pool::separate(std::num::NonZeroUsize::new(2).unwrap()).unwrap();
+                let files = OutputFiles::new(false, None).unwrap();
+                let mut settings = Settings::new(&pool, 1 << 30, &files);
+                settings.keep_going = keep_going;
+                let ended = engine.unwrap().run(settings);
+                assert_eq!(ended.message, None);
+                assert_eq!(gathered.into_inner(), gathers, "{method}, {keep_going}");
+            });
+        }
+    }
+
+    /// DM-24: points beside the declared box of their file count in cells beside the
+    /// block of the chunk, which stay when its patches become one of the block.
+    #[test]
+    fn cells_beside_the_block_stay_with_the_chunk() {
+        let of = |[xmin, ymin, xmax, ymax]: [f64; 4]| plan::Source {
+            stem: "f".into(),
+            bounds: BoundingBox::new(xmin, ymin, xmax, ymax).unwrap(),
+        };
+        let boxes = [[0.5, 0.5, 3.5, 3.5], [0.5, 0.5, 19.5, 19.5]];
+        let chunks = plan::Chunks::new(boxes.map(of).into(), &plan::Cutting::default()).unwrap();
+        let merged = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+        let cells = merged.of(&chunks.get(0).unwrap()).unwrap();
+        let max = [("max".to_owned(), crate::raster::Merge::Max)];
+        let layout = Layout::new(*merged.grid(), max).unwrap();
+        let inside = cells.block().cells().next().unwrap();
+        let beside = lasr_core::Cell { row: 1, col: 15 };
+        assert!(!cells.block().contains(beside));
+        let mut gathered = Gathered::default();
+        for value in 0..200u16 {
+            let mut patch = Patch::of_cells(&layout, vec![inside, beside]);
+            for cell in [inside, beside] {
+                let slot = patch.slot(cell).unwrap();
+                patch.add(0, slot, value.into());
+            }
+            gathered.add(&layout, &cells, patch);
+        }
+        assert!(gathered.block.is_some());
+        let store = Store::in_memory(layout);
+        for patch in gathered.block.iter().chain(&gathered.patches) {
+            store.merge(&cells, patch).unwrap();
+        }
+        let mut tile = vec![0.0; lasr_core::TILE_CELLS];
+        assert!(
+            store
+                .read_tile(0, Tile { row: 0, col: 0 }, &mut tile)
+                .unwrap()
+        );
+        for cell in [inside, beside] {
+            let at = cell.row * lasr_core::TILE_SIZE + cell.col;
+            assert_eq!(tile[at as usize], 199.0, "{cell:?}");
+        }
     }
 }

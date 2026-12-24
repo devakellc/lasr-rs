@@ -523,11 +523,34 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "classify_with_sor" => Operation::ClassifyWithSor {
+            k: count(object, "k", 10, "neighbours from 2")?,
+            m: object.number("m")?.unwrap_or(3.0),
+            class: class(object)?,
+        },
+        "classify_with_ipf" => Operation::ClassifyWithIpf {
+            radius: object.number("radius")?.unwrap_or(1.0),
+            n: count(object, "n", 0, "points from 0")?,
+            class: class(object)?,
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
         other => return Err(Fault::Unsupported(None, catalogue::unsupported(other))),
     })
+}
+
+/// A number of points; `what` says of which, and from where on.
+fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Result<usize, Fault> {
+    let count = object.integer(key)?.map(usize::try_from);
+    let count = count.unwrap_or(Ok(absent));
+    Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
+}
+
+/// The `class` that a stage gives.
+fn class(object: &mut Object<'_>) -> Result<u8, Fault> {
+    let class = object.integer("class")?.unwrap_or(18);
+    Ok(u8::try_from(class).map_err(|_| "`class` must be a class from 0 to 255")?)
 }
 
 /// The queries of a reader, circles first (DM-19).

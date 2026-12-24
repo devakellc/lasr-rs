@@ -23,6 +23,7 @@ without any tool (spec VF-1, VF-2).
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
 | [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
+| [noise.py](noise.py) | Records the points that lasR's `classify_with_sor` and `classify_with_ipf` classify, into `tests/golden/noise` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
@@ -30,6 +31,7 @@ without any tool (spec VF-1, VF-2).
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
 | [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
+| [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
@@ -135,6 +137,8 @@ tools/reference/run.sh filters           # tests/golden/raster_filters from lasR
 tools/reference/run.sh filters --check   # fail if it would change
 tools/reference/run.sh index             # tests/golden/index from lasR's indexes
 tools/reference/run.sh index --check     # fail if it would change
+tools/reference/run.sh noise             # tests/golden/noise from lasR's stages
+tools/reference/run.sh noise --check     # fail if a file would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh lax               # tests/golden/lax from LASlib
@@ -155,6 +159,8 @@ tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
 tools/reference/run.sh heights           # tests/data/heights from Topography.las
 tools/reference/run.sh heights --check   # fail if it would change
+tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
+tools/reference/run.sh geotiff_read --check   # fail if they would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -170,12 +176,14 @@ directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/delaunay` for `delaunay`,
 `tests/golden/raster_filters` for `filters`,
-`tests/golden/index` for `index`, `tests/golden/inputs` for `inputs`,
+`tests/golden/index` for `index`, `tests/golden/noise` for `noise`,
+`tests/golden/inputs` for `inputs`,
 `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
-`tests/golden/voxels` for `voxels`, `tests/golden/geotiff` for `geotiff`,
-`tests/data` for `fixtures`),
+`tests/golden/voxels` for `voxels`,
+`tests/golden/geotiff` for `geotiff`, `tests/golden/geotiff_read` for
+`geotiff_read`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -218,6 +226,11 @@ It needs no run of the corpus and takes some 20 seconds.
 fixtures: the nearest, those within a radius, those of circles, rectangles and
 triangles (spec SX-1 to SX-5). It needs no run of the corpus and takes some
 seconds.
+
+`noise` runs lasR's `classify_with_sor` and `classify_with_ipf` on one thread on
+five clouds and writes which points they classify (spec FX-23, FX-24). Two of
+the clouds are lasR's large fixtures, of the data directory. It needs no run of
+the corpus.
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
 synthetic and lasR's, and writes for each its point count, its bounds and
@@ -302,6 +315,12 @@ corpus and takes about 20 seconds.
 It records as well which codes of EPSG are vertical CRS for GDAL, and which
 codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
+
+`geotiff_read` has GDAL write small rasters with each layout, compression,
+predictor, byte order and sample type of IO-59, and some that are refused, and
+records the size, the place, the EPSG code and the SHA-256 of the cells of each
+band as `f32`, with -9999 where GDAL's mask says no data. Tests of `lasr-io` read
+the files and compare; the files are seeds of the fuzz target `geotiff_read`.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

@@ -1273,7 +1273,7 @@ first stage starts (2.2).
 | P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for. 63 cases exist; two keep ranges, `chm_tin_first` over ten runs and `dtm_lattice` over 20, each of whose cells has two answers and takes no other (`Runs`, `tests/corpus/README.md`). Three are written by hand, since lasR's builders have no argument for them: `hw_classify_ipf_filter`, `hw_classify_sor_filter`, `hw_sort_not_spatial`. V329, V330 and OQ-289 came of it. Done 2026-12-24 |
 | P3a-1 | Spatial indexes: a 2D partition and a k-d tree in 2D and 3D | EN-18 to EN-21, EN-40 | The answers are those of a search through all points, ties by the number of the point, for every thread count |
 | P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check`, `transform_matrix_unchecked` (the matrix that `load_matrix_check` refuses, with `check` false) |
-| P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `tiff` and `ruzstd` |
+| P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `ruzstd` and `weezl` |
 | P3a-4 | The stage `load_raster`, by window | EN-33, ST-15 | A raster beside the grid gives each point its own cell (V298). A raster much larger than the memory limit is read by windows within it. Corpus cases: `load_raster_dtm`, `load_raster_band`, `load_raster_outside` |
 | P3b-1 | Batch triangulation, with location, interpolation, hull and `max_edge` | QR-13 | One triangulation for every order of the points, and the same inside a cut set; every circle empty by an exact test; what lasR gives where the triangulation is unique; a test with a time limit over the sets that OQ-8 was measured on (V303). Ties, four points on one circle and several at one place, are tested by values worked out by hand: lasR's noise decides them anew in each run, so no case of the corpus catches a wrong rule |
 | P3b-2 | Incremental triangulation, for P3b-3b and P3c-3b | QR-13 | Without frozen triangles, that of P3b-1 for every order; frozen triangles stay; the cells that changed are told |
@@ -1489,6 +1489,7 @@ exits.
 | EN-33 | P3a-4 |
 | FX-1 to FX-12, FX-16 | P2a-2 |
 | FX-13 to FX-15 | P2b-3 |
+| FX-23, FX-24 | P3c-2 |
 | SX-1 to SX-6 | Phase 3a |
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |

@@ -292,7 +292,7 @@ pub trait Execute: Sync {
     /// bytes, beyond the first KiB or so, which is counted for every chunk. When the
     /// outputs that wait have no room left, a chunk waits with its own, which its
     /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
-    /// Called once, after [`merge`](Self::merge).
+    /// Called once, after [`merge`](Self::merge): a panic ends the run, as there.
     ///
     /// The room is a sixteenth of the budget: outputs that are large beside it and
     /// should not hold the chunks back go through a [sink](Self::sink), which has a
@@ -611,6 +611,11 @@ impl<'c> StageChunk<'c> {
     /// their cells ([`PointCloud::source_places`]).
     pub fn keeps_places(&self) -> bool {
         self.running.keeps_places()
+    }
+
+    /// See [`RunningChunk::spare`].
+    pub fn spare(&self) -> u64 {
+        self.running.spare()
     }
 
     /// The encodings of the GPS times of the points of the chunk that came from

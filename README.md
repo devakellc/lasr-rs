@@ -13,11 +13,14 @@ standard error and does not hide the others; the exit status is then 1.
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
 `remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
-move them by a matrix (`load_matrix` and `transform_with` it), and `summarise`,
-`rasterize`, `spikefree`, `focal`, `pit_fill`, `info`, `nothing` and
-`write_las`. A raster is a GeoTIFF, one for the run or one for each chunk, and
-an output that ends in `.vrt` is a VRT that shows those of the chunks as one. A
-pipeline with another stage is refused before anything is read.
+find noise (`classify_with_sor`, `classify_with_ipf`), that move them by a
+matrix (`load_matrix` and `transform_with` it), and `summarise`, `rasterize`,
+`spikefree`, `focal`, `pit_fill`, `info`, `nothing` and `write_las`. A raster is
+a GeoTIFF, one for the run or one for each chunk, and an output that ends in
+`.vrt` is a VRT that shows those of the chunks as one. The VRT and its files get
+their names when the run ends; a run that is killed at that moment can leave new
+files and no VRT. A pipeline with another stage is refused before anything is
+read.
 
 ```sh
 lasr info tiles/ --json

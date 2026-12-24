@@ -1,10 +1,11 @@
 //! `rasterize` on the engine: the files that it writes.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
-use lasr_engine::engine::{Ended, Engine, Message, Needs, StageChunk};
+use lasr_core::{BoundingBox, Grid, PointCloud};
+use lasr_engine::engine::{Ended, Engine, Execute, Message, Needs, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
@@ -491,9 +492,14 @@ fn an_interrupted_run_leaves_no_raster() {
     };
     let (all, asked) = of(u32::MAX);
     assert_ne!(all.well().files["a.tif"], b"before");
-    // The last of the calls are those of the writer, one for each tile.
+    // The last of the calls are those of the writer, one for each tile. How many come
+    // before goes by the time too, so that a late one may not come at all.
     for most in [0, asked / 2, asked.saturating_sub(3)] {
         let (made, _) = of(most);
+        if made.ended.message.is_none() && most > asked / 2 {
+            assert_ne!(made.files["a.tif"], b"before");
+            continue;
+        }
         assert!(made.ended.message.is_some(), "{most} of {asked}");
         assert_eq!(made.files["a.tif"], b"before");
     }
@@ -692,5 +698,312 @@ fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
             "{refused}"
         );
         assert!(dir.names().is_empty());
+    }
+}
+
+/// A WKT that no GeoTIFF key holds (form 3 of IO-56).
+fn odd_crs() -> Value {
+    let wkt = golden::path("tests/data/wkt/gdal_esri102003_wkt1.wkt");
+    json!({"algoname": "set_crs", "wkt": std::fs::read_to_string(wkt).unwrap()})
+}
+
+/// IO-56: what lies beside a raster goes with the one that it was of, but no file that
+/// the run reads, whatever its name.
+#[test]
+fn an_input_beside_a_raster_stays() {
+    for name in ["a.tif", "*_a.tif"] {
+        let dir = Dir::new();
+        let raster = if name == "a.tif" {
+            "a.tif"
+        } else {
+            "west_a.tif"
+        };
+        let west = std::fs::read(&super::made::tiles()[0]).unwrap();
+        // One is an input by its name, one by where it leads.
+        std::fs::write(dir.0.join("west.las"), &west).unwrap();
+        let mut stays = vec!["west.las".to_owned()];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("west.las", dir.0.join(format!("{raster}.msk"))).unwrap();
+            stays.push(format!("{raster}.msk"));
+        }
+        std::fs::hard_link(dir.0.join("west.las"), dir.0.join(format!("{raster}.ovr"))).unwrap();
+        stays.push(format!("{raster}.ovr"));
+        std::fs::write(dir.0.join(format!("{raster}.aux.xml")), "old").unwrap();
+        let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+            "method": ["max"], "output": dir.text(name)});
+        let text = super::made::text(&[dir.text("west.las")], &json!({}), &json!([stage]));
+        let made = made(&String::from_utf8(text).unwrap(), &dir, WAYS[0], &|| false).well();
+        assert_eq!(made.warnings, [""; 0]);
+        stays.push(raster.to_owned());
+        stays.sort();
+        assert!(made.files.keys().eq(&stays), "{:?}", made.files.keys());
+        for file in stays.iter().filter(|file| *file != raster) {
+            assert!(made.files[file] == west, "{file}");
+        }
+    }
+}
+
+/// IO-56: GDAL looks beside the name that it is given, and beside where a link leads.
+#[cfg(unix)]
+#[test]
+fn what_lies_beside_a_link_and_its_target_goes() {
+    let dir = Dir::new();
+    std::fs::create_dir(dir.0.join("real")).unwrap();
+    std::fs::write(dir.0.join("real/b.tif"), "old").unwrap();
+    std::os::unix::fs::symlink("real/b.tif", dir.0.join("a.tif")).unwrap();
+    for beside in ["a.tif.aux.xml", "real/b.tif.aux.xml", "real/b.tif.ovr"] {
+        std::fs::write(dir.0.join(beside), "old").unwrap();
+    }
+    let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+        "method": ["max"], "output": dir.text("a.tif")});
+    let text = super::made::text(&super::made::tiles(), &json!({}), &json!([stage]));
+    let made = made(&String::from_utf8(text).unwrap(), &dir, WAYS[0], &|| false).well();
+    assert_eq!(made.warnings, [""; 0]);
+    assert!(made.files.keys().eq(["a.tif", "real/b.tif"]));
+    assert!(dir.0.join("a.tif").is_symlink());
+    assert_ne!(made.files["real/b.tif"], b"old");
+}
+
+/// IO-56: the CRS that a raster does not hold is in the file beside it, which gets its
+/// name with the raster, for one of the run, of each chunk, and of a VRT.
+#[test]
+fn the_crs_beside_a_raster_is_written_with_it() {
+    for (name, rasters) in [
+        ("a.tif", &["a.tif"][..]),
+        ("*_a.tif", &["east_a.tif", "west_a.tif"]),
+        ("a.vrt", &["east_a.tif", "west_a.tif"]),
+    ] {
+        let made = |odd: bool| {
+            let dir = Dir::new();
+            std::fs::write(dir.0.join(format!("{}.aux.xml", rasters[0])), "old").unwrap();
+            let raster = json!({"algoname": "rasterize", "res": 5, "window": 5,
+                "method": ["max"], "output": dir.text(name)});
+            let stages = if odd {
+                json!([odd_crs(), raster])
+            } else {
+                json!([raster])
+            };
+            let text = super::made::text(&super::made::tiles(), &json!({}), &stages);
+            made(&String::from_utf8(text).unwrap(), &dir, WAYS[1], &|| false).well()
+        };
+        let odd = made(true);
+        let mut expected: Vec<String> = rasters.iter().map(ToString::to_string).collect();
+        expected.extend(rasters.iter().map(|name| format!("{name}.aux.xml")));
+        if name == "a.vrt" {
+            expected.push(name.to_owned());
+        }
+        expected.sort();
+        assert!(odd.files.keys().eq(&expected), "{:?}", odd.files.keys());
+        for raster in rasters {
+            let beside = &odd.files[&format!("{raster}.aux.xml")];
+            let text = std::str::from_utf8(beside).unwrap();
+            assert!(text.contains("<SRS"), "{text}");
+        }
+        let none = made(false).files;
+        assert!(!none.keys().any(|name| name.ends_with(".aux.xml")));
+    }
+}
+
+/// EN-46 and DM-27: when no query meets a source there is no chunk, and the raster of
+/// the run has no data on the grid that the queries give: that of the catalog when their
+/// boxes do not meet it either. A VRT and the rasters of chunks are not written, and a
+/// warning says so of the VRT, whose older file stays.
+#[test]
+fn queries_that_meet_no_source_give_a_raster_without_data() {
+    // Two tiles of 100 m whose corners are 200 m apart.
+    let source = Dir::new();
+    let mut east = std::fs::read(&super::made::tiles()[0]).unwrap();
+    for at in [155, 163, 179, 187, 195, 203] {
+        // The offsets of X and Y, and their bounds.
+        let old = f64::from_le_bytes(east[at..at + 8].try_into().unwrap());
+        east[at..at + 8].copy_from_slice(&(old + 300.0).to_le_bytes());
+    }
+    std::fs::write(source.0.join("east.las"), east).unwrap();
+    let files = [super::made::tiles()[0].clone(), source.text("east.las")];
+    let input = Input::new(&files, &json!({}), &json!([]));
+    let all = input.plan().chunks().bounds();
+    let gap = [1200.0, 2200.0];
+    let circle =
+        |[x, y]: [f64; 2]| BoundingBox::new(x - 10.0, y - 10.0, x + 10.0, y + 10.0).unwrap();
+    let far = [all.xmax() + 5000.0, all.ymax()];
+    for (at, expected) in [(far, all), (gap, circle(gap))] {
+        let grid = Grid::aligned(&expected, 5.0).unwrap();
+        for (name, written) in [("a.tif", true), ("a.vrt", false), ("*_a.tif", false)] {
+            let dir = Dir::new();
+            if name != "*_a.tif" {
+                std::fs::write(dir.0.join(name), "old").unwrap();
+            }
+            let query = json!({"algoname": "reader",
+                "xcenter": [at[0]], "ycenter": [at[1]], "radius": [10.0]});
+            let document = json!({"pipeline": [
+                {"algoname": "build_catalog", "files": files}, query,
+                {"algoname": "rasterize", "res": 5, "window": 5, "method": ["count"],
+                 "output": dir.text(name)}]});
+            assert!(
+                Input::of(document.to_string().as_bytes())
+                    .plan()
+                    .chunks()
+                    .is_empty()
+            );
+            let made = made(&document.to_string(), &dir, WAYS[0], &|| false).well();
+            let told = made
+                .warnings
+                .iter()
+                .filter(|w| w.contains("was not written"));
+            assert_eq!(told.count(), usize::from(name == "a.vrt"));
+            let results = made.results(&dir);
+            if !written {
+                assert_eq!(results, [[""; 0]]);
+                assert!(made.files.values().all(|file| file == b"old"));
+                continue;
+            }
+            assert_eq!(results, [[name]]);
+            let image = made.image(name);
+            assert_eq!(image.size, [grid.ncols(), grid.nrows()].map(u64::from));
+            assert_eq!(image.origin[..2], [grid.xmin(), grid.ymax()]);
+            assert!(image.bands[0].1.iter().all(|&value| value == -9999.0));
+        }
+    }
+}
+
+/// A stage that changes the points before the raster.
+struct Changing(fn(&mut PointCloud));
+
+impl Execute for Changing {
+    type State = ();
+    type Part = ();
+    type Output = ();
+    type Sum = ();
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, _: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<(), Error> {
+        (self.0)(Arc::make_mut(points));
+        Ok(())
+    }
+
+    fn take(&self, _: &StageChunk<'_>, (): &mut (), (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn end(&self, _: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &lasr_engine::plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+/// DM-29: the cells go by the places of the sources, so a stage that loses them ends
+/// the run instead of moving points between cells.
+#[test]
+fn a_stage_that_loses_the_places_ends_the_run() {
+    type Change = fn(&mut PointCloud);
+    let changes: [(Change, bool); 3] = [
+        (|_| {}, true),
+        (|points| points.set_source_places(None), false),
+        (|points| _ = points.parts_mut(), false),
+    ];
+    for method in ["count", "z_mean"] {
+        for (change, is_well) in changes {
+            let dir = Dir::new();
+            let stages = json!([{"algoname": "filter", "filter": ["Z < 0"]},
+                {"algoname": "rasterize", "res": 5, "window": 5, "method": [method],
+                 "output": dir.text("a.tif")}]);
+            let input = Input::of(over_scales(json!({"chunk": 50}), stages).as_bytes());
+            let plan = input.plan();
+            let engine = Engine::with(&plan, |setup| {
+                (setup.index() == 1).then(|| Own::new(Changing(change)))
+            });
+            let files = OutputFiles::new(false, None).unwrap();
+            let ended = run(engine.unwrap(), &pool(2), &files, |_| {});
+            assert_eq!(ended.message.is_none(), is_well, "{:?}", ended.message);
+            if let Some(message) = ended.message {
+                assert!(message.contains("places of their sources"), "{message}");
+            }
+            assert_eq!(dir.names().len(), usize::from(is_well));
+        }
+    }
+}
+
+/// EN-12: a chunk gathers its cells only in a run that keeps going, and only there its
+/// estimate counts them.
+#[test]
+fn the_estimate_counts_the_cells_that_a_chunk_gathers() {
+    let told = |keep_going: bool| {
+        let dir = Dir::new();
+        let stage = json!({"algoname": "rasterize", "res": 0.5, "window": 0.5,
+            "method": ["max", "min", "count"], "output": dir.text("a.tif")});
+        let text = super::made::text(
+            &[data("lasr/ept-test-multi/ept.json")],
+            &json!({}),
+            &json!([stage]),
+        );
+        let way = Way {
+            threads: 1,
+            budget: 1,
+            keep_going,
+        };
+        let made = made(&String::from_utf8(text).unwrap(), &dir, way, &|| false).well();
+        let of = made
+            .warnings
+            .iter()
+            .find(|w| w.contains(" of memory, and there "));
+        let of = of.unwrap_or_else(|| panic!("{:?}", made.warnings)).clone();
+        let (before, _) = of.split_once(" of memory").unwrap();
+        let words: Vec<_> = before.split(' ').collect();
+        let [.., number, unit] = words[..] else {
+            panic!("{of}")
+        };
+        let unit = match unit {
+            "KiB" => 1.0 / 1024.0,
+            "MiB" => 1.0,
+            "GiB" => 1024.0,
+            _ => panic!("{of}"),
+        };
+        number.parse::<f64>().unwrap() * unit
+    };
+    let [without, with] = [false, true].map(told);
+    assert!(with > without + 0.5, "{with} {without}");
+}
+
+/// IO-56: a file beside a raster that another output has is refused, and the message
+/// names the stage once.
+#[test]
+fn a_clash_beside_a_raster_is_told_once() {
+    for name in ["a.tif", "*_a.tif"] {
+        let dir = Dir::new();
+        let file = if name == "a.tif" {
+            "a.tif"
+        } else {
+            "west_a.tif"
+        };
+        let raster = |name: &str| {
+            json!({"algoname": "rasterize", "res": 5, "window": 5, "method": ["max"],
+                "output": dir.text(name)})
+        };
+        // An input of the run by another name.
+        let input = dir.0.join("west.las");
+        std::fs::copy(&super::made::tiles()[0], &input).unwrap();
+        std::fs::hard_link(&input, dir.0.join(format!("{file}.aux.xml"))).unwrap();
+        let files = [dir.text("west.las")];
+        let input = Input::new(&files, &json!({}), &json!([odd_crs(), raster(name)]));
+        let refused = Engine::new(&input.plan()).err().unwrap().to_string();
+        assert_eq!(refused.matches("rasterize").count(), 1, "{refused}");
+        assert!(refused.contains(".aux.xml"), "{refused}");
     }
 }

@@ -438,6 +438,37 @@ pub fn write_las(
     Stage::new(operation, owned(filter), ofile)
 }
 
+/// Gives a class to the points whose mean distance to their `k` nearest neighbours is
+/// more than `m` deviations above the mean of all (FX-23). lasR's `k` is 8, its `m` 6,
+/// a whole number, and its class 18; it takes no filter.
+///
+/// # Errors
+///
+/// A `k` below 2, an `m` that is not finite, a filter that cannot be read.
+pub fn classify_with_sor(k: usize, m: f64, classification: u8, filter: &[&str]) -> Result {
+    let class = classification;
+    let operation = Operation::ClassifyWithSor { k, m, class };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Gives a class to the points with at most `n` others nearer than `r` (FX-24). lasR's
+/// `r` is 1, its `n` 0 and its class 18; it takes no filter.
+///
+/// `r` is the distance, in the unit of the coordinates. lasR looks as far as its square
+/// root: what `classify_with_ipf(2)` finds there is found here with 1.414 (D288).
+///
+/// # Errors
+///
+/// An `r` that is not above 0, a filter that cannot be read.
+pub fn classify_with_ipf(r: f64, n: usize, classification: u8, filter: &[&str]) -> Result {
+    let operation = Operation::ClassifyWithIpf {
+        radius: r,
+        n,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
 /// Does nothing but ask for points, for tests.
 ///
 /// # Errors

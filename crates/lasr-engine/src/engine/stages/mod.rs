@@ -6,6 +6,7 @@ mod delete;
 mod filtered;
 mod info;
 mod matrix;
+mod noise;
 mod rasterize;
 mod spikefree;
 mod summarise;
@@ -70,6 +71,7 @@ pub(super) struct Making<'c> {
     pub(super) warnings: Vec<String>,
     /// Whether the stages are made to look at the run alone: then one that is not
     /// built is a warning.
+    #[allow(dead_code, reason = "every stage of this version is built")]
     looks: bool,
 }
 
@@ -130,6 +132,10 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            some(noise::ipf(setup, *radius, *n, *class))
+        }
         Operation::TransformWith { .. } => {
             let refused = Refused {
                 stage: setup.name(),
