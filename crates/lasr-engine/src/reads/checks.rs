@@ -5,22 +5,23 @@
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
-use lasr_core::{Crs, Schema};
+use lasr_core::{Attribute, Crs, Schema};
 use lasr_io::las::PointFormat;
-use lasr_io::{ChunkWarnings, Location};
+use lasr_io::{CatalogSource, ChunkWarnings, Location};
 
-use super::error::{GpsSources, ReadError, ReadWarning};
+use super::error::{GpsSources, NAMES_TOLD, ReadError, ReadWarning};
 use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::Names;
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, Stage, StageName};
+use crate::pipeline::{Operation, Pipeline, Stage, StageName, is_coordinate};
 use crate::plan::{Chunk, box_to_read};
 use crate::summarise::Summarise;
 
@@ -310,6 +311,75 @@ pub(super) fn chunks(
     }
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())
+}
+
+/// Warns of what `remove_attribute(s)` and `keep_attributes` name and no source has nor
+/// a stage before them adds: once for each stage (ST-6).
+///
+/// It goes by the headers that were read, which are those of every source that the
+/// chunks read. When they read none, and there is one whose header is not known, nothing
+/// is said. A name that a source without points for this run has is no mistake.
+pub(super) fn names(plan: &ReadPlan<'_>, warnings: &mut Vec<ReadWarning>) {
+    // The names that nothing was found for, in the order given, and their stages.
+    let mut missing: Vec<(usize, Vec<&str>)> = Vec::new();
+    let mut added = HashSet::new();
+    for (index, stage) in plan.pipeline.stages().iter().enumerate() {
+        let (Operation::RemoveAttributes(names) | Operation::KeepAttributes(names)) =
+            stage.operation()
+        else {
+            let adds = &plan.descriptions[index].attributes.adds;
+            added.extend(adds.iter().map(Attribute::name));
+            continue;
+        };
+        let mut seen = HashSet::new();
+        // Those of the coordinates are kept, whatever is named.
+        let of_stage = names
+            .iter()
+            .map(String::as_str)
+            .filter(|&name| !added.contains(name) && !is_coordinate(name) && seen.insert(name));
+        missing.push((index, of_stage.collect()));
+    }
+    if missing.iter().all(|(_, names)| names.is_empty()) {
+        return;
+    }
+    let sources = plan.catalog.sources();
+    let reads = plan.chunks.iter().any(|chunk| plan.reads(&chunk));
+    if !reads && !sources.iter().all(CatalogSource::is_filled) {
+        return;
+    }
+    let mut looked_at = HashSet::new();
+    for source in sources {
+        let Some(schema) = source.schema() else {
+            continue;
+        };
+        let descriptors = if source.has_unread_descriptors() {
+            Descriptors::SomeLeft
+        } else {
+            Descriptors::AllRead
+        };
+        // Sources may share a schema.
+        if !looked_at.insert((Arc::as_ptr(schema), descriptors == Descriptors::SomeLeft)) {
+            continue;
+        }
+        for (_, names) in &mut missing {
+            names.retain(|name| {
+                schema.find(name).is_none() && !attributes::may_be_left(name, descriptors)
+            });
+        }
+    }
+    for (index, names) in missing {
+        if !names.is_empty() {
+            warnings.push(ReadWarning::NoAttributes {
+                stage: name(plan.pipeline, index),
+                others: names.len().saturating_sub(NAMES_TOLD),
+                names: names
+                    .into_iter()
+                    .take(NAMES_TOLD)
+                    .map(str::to_owned)
+                    .collect(),
+            });
+        }
+    }
 }
 
 /// Checks what the stages before `stopped` do to points that have every

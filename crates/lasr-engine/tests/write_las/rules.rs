@@ -316,6 +316,36 @@ fn a_changed_attribute_loses_its_range() {
     }
 }
 
+/// A name that may be one of the descriptors that were not read is refused (D210), and
+/// one that can be none of them told (ST-6).
+#[test]
+fn a_name_that_may_not_have_been_read() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("in.las"), with_many_descriptors()).unwrap();
+    let of = |name: &str| {
+        let stages = json!([{"algoname": "remove_attributes", "names": [name]},
+            {"algoname": "write_las", "output": "a.las"}]);
+        let document = document(&[dir.text("in.las")], &stages, &dir);
+        planned(&document, |_, reads, _| {
+            Ok(reads
+                .warnings()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>())
+        })
+    };
+    let error = of("foo").unwrap_err();
+    assert!(
+        error.contains("'foo'") && error.contains("left out"),
+        "{error}"
+    );
+    let told = of("NIR").unwrap();
+    assert!(
+        told.len() == 1 && told[0].contains("'NIR'; it is ignored"),
+        "{told:?}"
+    );
+}
+
 /// The CRS is that of the first source (DM-39), also when a VPC does not say it
 /// and no chunk reads that source.
 #[test]

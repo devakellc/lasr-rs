@@ -326,6 +326,8 @@ impl<'c> ReadPlan<'c> {
                 let first = plan.chunks.iter().find(|chunk| plan.reads(chunk));
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
+            // Before what reads as 0 because of such a name.
+            checks::names(&plan, &mut warnings);
             checks::chunks(&plan, &mut warnings)?;
             plan.close();
         }

@@ -300,6 +300,106 @@ fn gps_times_of_two_encodings() {
     assert_eq!(planned(json!({}), json!([count()])), 0);
 }
 
+/// What the stages that remove and keep attributes name, and what neither a source nor a
+/// stage before them gives, is told once for each stage (ST-6).
+#[test]
+fn names_of_no_attribute_are_told() {
+    let format = |n: u8| fixture(&format!("synthetic/formats/las1.2_pdrf{n}.las"));
+    let told = |run: &Run| {
+        let plan = run.plan();
+        let is = |w: &&ReadWarning| matches!(w, ReadWarning::NoAttributes { .. });
+        let told = plan.warnings().iter().filter(is);
+        told.map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let of = |files: &[PathBuf], stages: Value| told(&run(files, json!({}), json!({}), stages));
+    let remove = |names: Value| json!({"algoname": "remove_attributes", "names": names});
+    let keep = |names: Value| json!({"algoname": "keep_attributes", "keep": names});
+    let none: [&str; 0] = [];
+
+    // One warning for a stage, however many sources and chunks there are.
+    let both = [format(0), format(1)];
+    let stages = json!([
+        remove(json!(["foo", "i", "Intensity", "foo"])),
+        keep(json!(["x", "Z", "c"])),
+        count()
+    ]);
+    let expected = [
+        "stage 3, 'remove_attributes': the points that are read have no attribute 'foo', 'i' \
+         (write 'Intensity' if that is meant); they are ignored",
+        "stage 4, 'remove_attributes': the points that are read have no attribute 'c' (write \
+         'Classification' if that is meant); it is ignored",
+    ];
+    assert_eq!(of(&both, stages.clone()), expected);
+    let cut = run(&both, json!({"chunk": 5.0}), json!({}), stages);
+    assert!(cut.plan().chunks().len() > 2);
+    assert_eq!(told(&cut), expected);
+
+    // One that some of the sources have, a flag, and one that is removed twice.
+    let gps = json!([
+        remove(json!(["gpstime", "Withheld"])),
+        remove(json!(["gpstime"])),
+        count()
+    ]);
+    assert_eq!(of(&both, gps.clone()), none);
+    assert_eq!(of(&both[..1], gps).len(), 2);
+
+    // One that a stage adds, before and not after.
+    let add = json!({"algoname": "add_attribute", "data_type": "int", "name": "foo",
+        "description": "none"});
+    let rgb = json!({"algoname": "add_rgb"});
+    let removes = remove(json!(["foo", "R"]));
+    assert_eq!(of(&both, json!([add, rgb, removes, count()])), none);
+    let after = of(&both, json!([removes, add, rgb, count()]));
+    assert!(
+        after.len() == 1 && after[0].contains("'foo', 'R'; they"),
+        "{after:?}"
+    );
+
+    // A long list is cut, and what acts on a terminal is shown as its escape.
+    let many: Vec<String> = (0..12).map(|i| format!("\u{1b}{i}")).collect();
+    let many = of(&both, json!([remove(json!(many)), count()]));
+    assert!(
+        many[0].ends_with("'\\u{1b}9' and 2 others that it names; they are ignored"),
+        "{many:?}"
+    );
+}
+
+/// The headers of the files of a VPC are not read to tell of a name: it goes by those
+/// that the chunks need, and says nothing when they need none.
+#[test]
+fn names_are_told_by_the_headers_that_are_read() {
+    let file = [fixture("synthetic/edges/tiles.vpc")];
+    let stages = json!([{"algoname": "remove_attributes", "names": ["foo"]}, count()]);
+    let circle = |x: f64, y: f64| {
+        let reader = json!({"xcenter": [x], "ycenter": [y], "radius": [0.1]});
+        run(&file, json!({}), reader, stages.clone())
+    };
+    let filled = |run: &Run| {
+        run.catalog
+            .sources()
+            .iter()
+            .filter(|s| s.is_filled())
+            .count()
+    };
+
+    let whole = run(&file, json!({}), json!({}), stages.clone());
+    assert_eq!(whole.plan().warnings().len(), 1);
+    let missed = circle(-1e6, 0.0);
+    let plan = missed.plan();
+    assert!(
+        matches!(plan.warnings(), [ReadWarning::Missed(_)]),
+        "{:?}",
+        plan.warnings()
+    );
+    // That of the first source, for its CRS (DM-39).
+    assert!(filled(&missed) == 1 && missed.catalog.sources().len() > 1);
+
+    let bounds = whole.catalog.sources()[0].bounds();
+    let one = circle(bounds.xmin() + 0.5, bounds.ymin() + 0.5);
+    assert_eq!(one.plan().warnings().len(), 1);
+    assert!((1..one.catalog.sources().len()).contains(&filled(&one)));
+}
+
 /// A COPC file with a damaged hierarchy is read as the LAZ file it is, with a
 /// warning, and not when the depth of its octree is limited (D84, D87).
 #[test]

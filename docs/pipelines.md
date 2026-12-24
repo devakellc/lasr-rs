@@ -404,9 +404,10 @@ written `remove_attributes` by lasR, with the same key.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `keep` | required | An array of full names. A short one, such as `i`, keeps nothing, without a word |
+| `keep` | required | An array of full names. A short one, such as `i`, keeps nothing |
 
-It needs a reader before it.
+It needs a reader before it. A name that no source has nor a stage before it adds
+is told in a warning.
 
 ```json
 {
@@ -445,8 +446,9 @@ With any of them it needs a reader before it; with none, no point is read.
 
 ### `remove_attribute`
 
-Removes attributes; one that is not there is no error. `remove_attributes` is
-the same stage. Of these keys it takes one:
+Removes attributes. A name that no source has nor a stage before it adds is no
+error, and is told in a warning. `remove_attributes` is the same stage. Of these
+keys it takes one:
 
 | Key | Default | Meaning |
 |---|---|---|

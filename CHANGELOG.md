@@ -56,6 +56,8 @@ notices first:
 - One number of threads takes the place of the four parallel strategies. The
   strategies of a pipeline are read and give that number.
 - No `.lax` file is written beside the sources.
+- A name of no attribute in `remove_attribute` or `keep_attributes` is told in a
+  warning.
 - `edit_attribute` keeps the fraction of a value; removing one flag leaves the
   others; `add_rgb` keeps the colours that are set after it.
 - LAS 1.5 is refused.

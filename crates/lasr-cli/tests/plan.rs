@@ -563,6 +563,38 @@ fn warnings_of_a_stage() {
     assert_eq!(report.matches("no field for").count(), 1, "{report}");
 }
 
+/// A name of no attribute is told by both commands, once, though the plan of the run
+/// has several chunks (ST-6).
+#[test]
+fn a_name_of_no_attribute() {
+    let scratch = Scratch::new();
+    let source = r#""synthetic/pdrf6/dataset.laz""#;
+    let stages = format!(r#", {{"algoname": "keep_attributes", "keep": ["i"]}}{SUMMARISE}"#);
+    let text = pipeline(source, &stages).replacen("\"files\"", "\"chunk\": 20, \"files\"", 1);
+    assert!(text.contains("chunk"));
+    let file = scratch.write("p.json", text);
+    let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+    for (command, options) in [("plan", &[][..]), ("run", &["--no-progress"])] {
+        let arguments = [&[command, &file, "--report", &report], options].concat();
+        let (status, _, error) = run(&arguments);
+        assert_eq!(status, Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(
+            lines[0],
+            "warning: stage 3, 'remove_attributes': the points that are read have no attribute \
+             'i' (write 'Intensity' if that is meant); it is ignored"
+        );
+        // Then what comes of it.
+        assert!(
+            lines[1].contains("no attribute 'Intensity'; it reads as 0"),
+            "{error}"
+        );
+        assert_eq!(error.matches("if that is meant").count(), 1, "{error}");
+    }
+    let report = fs::read_to_string(report).unwrap();
+    assert_eq!(report.matches("if that is meant").count(), 1, "{report}");
+}
+
 /// The plan and the run say the same of the memory of the chunks (EN-13, EN-23): what
 /// the stages take is in both.
 #[test]
