@@ -220,9 +220,11 @@ impl Execute for Shapes<'_> {
     type Sum = u64;
 
     fn needs(&self, threads: usize) -> Needs {
-        let buffer = bytes_of_thread(self.points, self.near);
+        // A search holds no more points than there are.
+        let buffers = |points| bytes_of_thread(points, self.near).saturating_mul(threads as u64);
         Needs {
-            chunk: buffer.saturating_mul(threads as u64),
+            point: buffers(1),
+            at_most: buffers(self.points),
             ..Needs::default()
         }
     }
@@ -303,6 +305,19 @@ mod tests {
         let disc = known(disc, None);
         assert!(disc.holds([50.0, 50.0, 0.0], 14.0));
         assert!(!disc.holds([60.0, 50.0, 0.0], 10.1));
+        // Each side by itself: 10 from one, more from the others.
+        let sides = |of: &Known, matrix: Option<&Matrix>, times: f64| {
+            for [x, y] in [[50.0, 45.0], [30.0, 30.0], [30.0, 60.0]] {
+                let place = [x, y, 9.0];
+                let place = matrix.map_or(place, |matrix| matrix.point(place));
+                assert!(of.holds(place, 9.9 * times), "{x} {y}");
+                assert!(!of.holds(place, 10.1 * times), "{x} {y}");
+            }
+        };
+        sides(&of, None, 1.0);
+        let east = Region::Rectangle(bounds(20.0, -10.0, 110.0, 110.0));
+        let east = known(east, None);
+        assert!(east.holds([30.0, 50.0, 0.0], 9.9) && !east.holds([30.0, 50.0, 0.0], 10.1));
         // The points were turned by 90 degrees and moved, or made ten times as far apart.
         let turned = [
             0., -1., 0., 1000., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
@@ -317,6 +332,34 @@ mod tests {
             assert!(of.holds(place, 24.9 * times));
             assert!(!of.holds(place, 25.1 * times));
             assert!(!of.holds(place, f64::INFINITY));
+            sides(&of, Some(&matrix), times);
+        }
+    }
+
+    /// Each thread has a buffer, for no more points than a chunk has.
+    #[test]
+    fn what_the_threads_hold() {
+        let stage = crate::pipeline::stages::geometry_features(9, 0.0, "s", false, &[]).unwrap();
+        let of = |k, points| Shapes {
+            stage: &stage,
+            near: Near::of(k, 0.0).unwrap().unwrap(),
+            features: Features::parse("s").unwrap(),
+            always_up: false,
+            points,
+            all: None,
+            moved: None,
+            buffer: 0.0,
+        };
+        for (k, points) in [(9, 1000), (1_000_000_000, 5000), (300, 20)] {
+            let one = of(k, points).needs(1);
+            assert_eq!((one.run, one.chunk, one.point), (0, 0, 16));
+            let near = Near::of(k, 0.0).unwrap().unwrap();
+            for of_chunk in [1, 100, points] {
+                let found = (one.point * of_chunk as u64).min(one.at_most);
+                assert_eq!(found, bytes_of_thread(of_chunk.min(points), near));
+            }
+            let eight = of(k, points).needs(8);
+            assert_eq!((eight.point, eight.at_most), (128, 8 * one.at_most));
         }
     }
 }

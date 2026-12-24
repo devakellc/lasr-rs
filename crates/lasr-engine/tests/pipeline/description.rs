@@ -649,6 +649,18 @@ fn the_memory_grows_with_what_a_stage_holds() {
         let filtered = memory(name, filter.clone()).per_point;
         assert_eq!(filtered, found + 0.125, "{name}");
     }
+    // FX-35: the values of a point while all are found, in 1, 2, 4 .. 32 places, in the
+    // pieces of the threads and together, and those that it gets.
+    let shapes = |features| memory("svd", json!({"k": 8, "features": features})).per_point;
+    let one = shapes("s");
+    assert!((29.9..30.1).contains(&one), "{one}");
+    for (features, places, given) in [("sl", 2.0, 2.0), ("Es", 4.0, 4.0), ("*", 32.0, 23.0)] {
+        let (more, expected) = (
+            shapes(features) - one,
+            8.0 * (places - 1.0) + 4.0 * (given - 1.0),
+        );
+        assert!((more - expected).abs() < 0.001, "{features}: {more}");
+    }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
     let deleted = memory("filter", filter);

@@ -2,8 +2,12 @@
 //! it says of neighbours that a chunk does not see, and against what lasR wrote. The
 //! shapes themselves are tested in `lasr-algo`.
 
+use std::sync::Mutex;
+use std::time::Instant;
+
 use lasr_core::PointCloud;
 use lasr_core::flags::BUFFERED;
+use lasr_engine::platform::Signal;
 use serde_json::{Value, json};
 
 use super::cases::SHAPES;
@@ -105,6 +109,89 @@ fn neighbours_beyond_the_buffer_are_told() {
     alone["independent_files"] = json!(true);
     let alone = run(&alone, &stage, 2);
     assert_eq!((open(&within), open(&alone)), (vec![], vec![]));
+}
+
+/// The same when a matrix turned the points: the chunks are cut in the coordinates of the
+/// files, and the neighbours are looked for in the others.
+#[test]
+fn neighbours_beyond_the_buffer_of_turned_points_are_told() {
+    let (sin, cos) = 0.4f64.sin_cos();
+    let turn = json!({"algoname": "load_matrix", "uid": "turn", "matrix": [
+        cos, -sin, 0, 0, sin, cos, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]});
+    let turned = json!({"algoname": "transform_with", "connect": "turn"});
+    let stages = [turn, turned, svd(30, 0.0, "E")];
+    let one = run(&files(&TILES, ONE), &stages, 2);
+    assert_eq!(open(&one), [0; 0]);
+    let points = sorted(core(&one.points));
+    for (chunk, buffer) in [(0.0, 0.0), (45.0, 0.0), (45.0, 20.0)] {
+        let mut catalog = files(&TILES, chunk);
+        catalog["buffer"] = json!(buffer);
+        let many = run(&catalog, &stages, 2);
+        let others = sorted(core(&many.points));
+        let differ = others
+            .iter()
+            .filter(|row| points.binary_search(row).is_err());
+        let (differ, open) = (differ.count() as u64, open(&many));
+        assert!(
+            differ > 0 && differ <= open[0],
+            "{chunk} {buffer}: {differ} {open:?}"
+        );
+    }
+}
+
+/// One point is told of too.
+#[test]
+fn one_point_near_an_edge_is_told() {
+    let mut catalog = files(&TILES, 0.0);
+    catalog["buffer"] = json!(14);
+    let done = run(&catalog, &[svd(4, 0.0, "E")], 2);
+    assert_eq!(open(&done), [1]);
+    let text = ": 1 point may have nearer neighbours than those that were found, beyond the 14 ";
+    assert!(done.told[0].contains(text), "{:?}", done.told);
+}
+
+/// `normalZ` is never below 0 with `always_up`. Without it, which is the default, it is for
+/// some points.
+#[test]
+fn normals_look_up_when_asked_to() {
+    let of = |up: Option<bool>| {
+        let mut stage = svd(6, 0.0, "n");
+        if let Some(up) = up {
+            stage["always_up"] = json!(up);
+        }
+        let points = run(&files(&FILE, ONE), &[stage], 2).points;
+        ["normalX", "normalY", "normalZ"].map(|name| values(&points, name))
+    };
+    let (up, down) = (of(Some(true)), of(Some(false)));
+    assert_eq!(of(None), down);
+    assert!(up[2].iter().all(|z| *z >= 0.0));
+    let turned = down[2].iter().filter(|z| **z < 0.0).count();
+    assert!(turned > 10, "{turned}");
+    for axis in 0..3 {
+        for (point, (a, b)) in up[axis].iter().zip(&down[axis]).enumerate() {
+            let sign = if down[2][point] < 0.0 { -1.0 } else { 1.0 };
+            assert_eq!(*a, sign * b, "{axis} {point}");
+        }
+    }
+}
+
+/// EN-45: neighbours are not looked for to the end when the run is told to stop. It has
+/// looked at a few of the points by then.
+#[test]
+fn a_run_is_stopped_among_the_points() {
+    let nothing = json!({"algoname": "nothing", "loop": true});
+    let all = around(&files(&FILE, ONE), &[nothing, svd(100, 0.0, "s")]);
+    let began = Mutex::new(None);
+    let begin = || *began.lock().unwrap() = Some(Instant::now());
+    let taken = || began.lock().unwrap().unwrap().elapsed();
+    assert!(try_run(&all, 1, &begin, &|| None).is_ok());
+    let whole = taken();
+    *began.lock().unwrap() = None;
+    let interrupted = || began.lock().unwrap().map(|_| Signal::Interrupt);
+    assert!(try_run(&all, 1, &begin, &interrupted).is_err());
+    let stopped = taken();
+    assert!(stopped * 2 < whole, "{stopped:?} of {whole:?}");
+    println!("{stopped:?} of {whole:?}");
 }
 
 /// The points that the filter leaves out have 0, or what they had before; they are no
