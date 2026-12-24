@@ -318,6 +318,22 @@ fn the_places_of_the_sources_stay_with_the_points() {
         ];
         let changed = of(["coarse.las", "fine.las"], &changes);
         assert!(all.files == changed.files, "{method}");
+        // In another order, and with points that a stage on cells took out or classified.
+        let sort = json!({"algoname": "sort"});
+        assert!(all.files == of(["coarse.las", "fine.las"], std::slice::from_ref(&sort)).files);
+        let thinned = [
+            json!({"algoname": "sampling_voxel", "res": 1, "shuffle_size": 0}),
+            json!({"algoname": "classify_with_ivf"}),
+        ];
+        let thin = of(["coarse.las", "fine.las"], &thinned);
+        let sorted = of(
+            ["coarse.las", "fine.las"],
+            &[&thinned[..], &[sort]].concat(),
+        );
+        assert!(
+            thin.files == sorted.files && thin.files != all.files,
+            "{method}"
+        );
         let chunks = filtered(10.0, false);
         assert!(chunks == filtered(0.0, false), "{method}");
         assert!(chunks == filtered(10.0, true), "{method}");

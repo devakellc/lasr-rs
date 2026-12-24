@@ -173,9 +173,18 @@ fn what_a_stage_needs_holds_chunks_back() {
     let files = [data("synthetic/edges/tiles")];
     let input = Input::new(&files, &json!({"chunk": 25}), &stages(false));
     assert!(at_once(&input, Needs::default(), true) > 1);
-    let (run, chunk) = (64 << 20, 64 << 20);
-    assert_eq!(at_once(&input, Needs { run, chunk: 0 }, false), 1);
-    assert_eq!(at_once(&input, Needs { run: 0, chunk }, false), 1);
+    let (run, chunk, none) = (64 << 20, 64 << 20, Needs::default());
+    assert_eq!(at_once(&input, Needs { run, ..none }, false), 1);
+    assert_eq!(at_once(&input, Needs { chunk, ..none }, false), 1);
+    // For the points: with many bytes for each it is the most that counts, and of few
+    // points it is not.
+    let of = |point| Needs {
+        point,
+        at_most: chunk,
+        ..none
+    };
+    assert_eq!(at_once(&input, of(chunk), false), 1);
+    assert!(at_once(&input, of(1), true) > 1);
 }
 
 /// What a stage needs for a chunk is taken off before it is said how many units of the
@@ -192,7 +201,11 @@ fn what_a_stage_needs_leaves_less_work_at_once() {
         }
     };
     let warnings = |chunk| {
-        let engine = hooked(&plan, Needs { run: 0, chunk }, &|_, _| Ok(()));
+        let needs = Needs {
+            chunk,
+            ..Needs::default()
+        };
+        let engine = hooked(&plan, needs, &|_, _| Ok(()));
         let ended = run(engine, &pool(4), &no_files(), |s| {
             s.budget = 64 << 20;
             s.tell = &tell;

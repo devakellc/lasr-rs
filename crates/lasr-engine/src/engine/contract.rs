@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lasr_algo::Matrix;
+use lasr_algo::sampling::Order;
 use lasr_core::{Crs, PointCloud, RasterView, Schema};
 
 use crate::describe::Description;
@@ -14,7 +15,7 @@ use crate::plan;
 use crate::platform::Signal;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
-use crate::run::{RunningChunk, TileTimes};
+use crate::run::{Beside, RunningChunk, TileTimes};
 use crate::runner::{self, Error, Ordered, Pool};
 
 /// How a stage does its work in a run.
@@ -381,16 +382,36 @@ pub struct Needs {
     /// what the product [holds](Connectable::held) counts, not their sum.
     pub run: u64,
     /// For each chunk that runs, whatever its size, added to its estimate (EN-24).
-    /// What goes by the points or the area is in [`Description::memory`].
+    /// What goes by the points that a chunk keeps or the area is in
+    /// [`Description::memory`].
     pub chunk: u64,
+    /// For each point that the units of a chunk hold, whether the chunk keeps it or
+    /// not: what a stage takes for a chunk of few points, up to
+    /// [`at_most`](Self::at_most).
+    pub point: u64,
+    /// The most that a chunk takes for its points, however many they are: those
+    /// that a stage holds at once.
+    pub at_most: u64,
 }
 
 impl Needs {
-    /// Those of two stages.
+    /// Those of two stages. For some numbers of points it is more than the two take,
+    /// and for none less.
     pub(super) fn and(self, other: Self) -> Self {
         Self {
             run: self.run.saturating_add(other.run),
             chunk: self.chunk.saturating_add(other.chunk),
+            point: self.point.saturating_add(other.point),
+            at_most: self.at_most.saturating_add(other.at_most),
+        }
+    }
+
+    /// What the chunks count of it.
+    pub(super) fn beside(self) -> Beside {
+        Beside {
+            chunk: self.chunk,
+            point: self.point,
+            at_most: self.at_most,
         }
     }
 }
@@ -577,6 +598,9 @@ pub struct StageChunk<'c> {
     pub(super) of_run: &'c OfRun<'c>,
     /// The bytes that the estimate of the chunk has for the product of the stage.
     pub(super) allowed: u64,
+    /// The raster file that the stage takes with the cells that its points need beside the
+    /// window of the chunk, once they are known.
+    pub(super) wider: Option<&'c dyn RasterView>,
     /// Whether the stage may give its product: not with the points.
     pub(super) is_giving: bool,
     pub(super) warnings: &'c Mutex<Vec<String>>,
@@ -587,6 +611,12 @@ impl<'c> StageChunk<'c> {
     /// that takes long asks [`check`](runner::Chunk::check) now and then.
     pub fn runner(&self) -> &'c runner::Chunk<'c> {
         self.running.runner()
+    }
+
+    /// The bytes that the estimate of the chunk has for what one stage lays over its
+    /// points: the largest cloth or triangulation of its stages.
+    pub(super) fn laid(&self) -> u64 {
+        self.running.laid()
     }
 
     /// The chunk of the plan: its name, its place, its core region.
@@ -629,6 +659,14 @@ impl<'c> StageChunk<'c> {
     /// [`Execute::points`] (EN-41).
     pub fn seed(&self) -> u64 {
         self.running.seed(self.batch)
+    }
+
+    /// The random order in which the stage looks at points, the same for every chunk
+    /// of the run (D271), so that two agree on a voxel that they share.
+    pub fn random_order(&self) -> Order {
+        // Pipelines are shorter than that.
+        let stage = u32::try_from(self.stage).unwrap_or(u32::MAX);
+        Order::of_stage(self.running.runner().seed_of_run(), stage)
     }
 
     /// The file that the stage writes for this chunk, or for the run; `None` when it
@@ -702,11 +740,24 @@ impl<'c> StageChunk<'c> {
 
     /// The raster that the stage takes, whichever stage made it.
     ///
+    /// Points can lie in the raster and beside the window, which goes by the boxes that
+    /// the headers declare: when one is too small (DM-24), and when a stage changed Z
+    /// before a matrix that tilts. For a stage that makes no raster itself, the engine
+    /// then reads more of a raster file (EN-33): in [`Execute::points`] and after it
+    /// [`RasterView::value`] knows of each point that the stage gets the cell that holds
+    /// it, and the four whose centres are around it, also beyond [`RasterView::rows`] and
+    /// [`RasterView::cols`]. So `None` for a cell of a file that a point is in, or is
+    /// next to, says that it has no data. Of a raster that a stage made in the chunk, a
+    /// cell beside the window is known to nobody.
+    ///
     /// # Errors
     ///
     /// The stage has no `connect`, asks before the product is there, or takes one of
     /// another kind: a defect of lasr-rs.
     pub fn connected_raster(&self) -> Result<&'c dyn RasterView, Error> {
+        if let Some(wider) = self.wider {
+            return Ok(wider);
+        }
         let raster = self.taken()?.raster();
         raster.ok_or(Error::Misused(
             "a stage takes a product that is no raster as one",
