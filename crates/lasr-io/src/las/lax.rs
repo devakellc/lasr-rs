@@ -780,7 +780,8 @@ mod tests {
         let file = LocalFile::open(data.join("Example.las")).unwrap();
         let file = LasFile::open(Arc::new(file)).unwrap();
         let most = file.point_count() as usize * 32 + 64;
-        let path = std::env::temp_dir().join(format!("lasr-grows-{}.lax", std::process::id()));
+        let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "grows");
+        let path = dir.join("a.lax");
         for length in [100, most, most + 1] {
             std::fs::write(&path, vec![7; length]).unwrap();
             let source = LocalFile::open(&path).unwrap();
@@ -796,6 +797,6 @@ mod tests {
                 assert!(reason.starts_with("it holds 1025 bytes, and"), "{reason}");
             }
         }
-        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

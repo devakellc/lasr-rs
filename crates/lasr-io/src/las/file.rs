@@ -259,10 +259,6 @@ impl FileHeader {
     }
 }
 
-/// The most bytes that are held of a read unit when nobody says otherwise: a
-/// chunk table gives a chunk no more.
-pub const MAX_UNIT_BYTES: u64 = 4 << 30;
-
 impl LasFile {
     /// Opens a file: reads its header and variable-length records, in one
     /// request when they fit in the first [`HEADER_READ`] bytes and in one
@@ -493,6 +489,7 @@ impl LasFile {
             }
         }
         Ok(Self {
+            max_unit_bytes: source.max_unit_bytes(),
             source,
             parsed: Arc::new(Parsed {
                 header,
@@ -509,7 +506,6 @@ impl LasFile {
             }),
             extended,
             units,
-            max_unit_bytes: MAX_UNIT_BYTES,
         })
     }
 
@@ -531,6 +527,7 @@ impl LasFile {
         }
         let (now, then) = (source.length(), parsed.length);
         let file = Self {
+            max_unit_bytes: source.max_unit_bytes(),
             source,
             parsed,
             extended: (header.extended.clone()).map_or_else(OnceLock::new, OnceLock::from),
@@ -538,7 +535,6 @@ impl LasFile {
                 .units
                 .clone()
                 .map_or_else(OnceLock::new, OnceLock::from),
-            max_unit_bytes: MAX_UNIT_BYTES,
         };
         if *file.location() != file.parsed.location {
             let reason = format!(
@@ -573,9 +569,10 @@ impl LasFile {
     /// The same file, of which at most `bytes` are held at once of the
     /// compressed bytes of a unit, and of the list of its units (EN-42): what a
     /// chunk table or a server claims is asked for up to there. The default is
-    /// [`MAX_UNIT_BYTES`]; a run gives its whole budget of memory (EN-22), not
-    /// what other chunks leave of it: a unit up to that is read, alone and with
-    /// a warning when it has to be (EN-25), and only one beyond it is an error.
+    /// that of the source ([`ByteSource::max_unit_bytes`]), which is the whole
+    /// budget of memory of a run (EN-22), not what other chunks leave of it: a
+    /// unit up to that is read, alone and with a warning when it has to be
+    /// (EN-25), and only one beyond it is an error.
     ///
     /// A chunk of point formats 0 to 5 that is longer is still read, in pieces.
     /// One of formats 6 to 10 must be held whole and is an error, and so is a

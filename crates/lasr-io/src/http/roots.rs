@@ -146,8 +146,7 @@ mod tests {
     }
 
     fn bundle(name: &str, content: &[u8]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lasr-io-roots-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "io-roots");
         let path = dir.join(name);
         std::fs::write(&path, content).unwrap();
         path

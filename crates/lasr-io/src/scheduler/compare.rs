@@ -289,7 +289,7 @@ fn simulate(work: &Workload, name: &str, horizon: f64) -> Outturn {
         while queue.last().is_some_and(|(when, _)| *when <= step) {
             if let Some((_, read)) = queue.pop() {
                 let host = Arc::clone(&names[work.reads[read].host]);
-                core.submit(now, host, ReadKind::Points, read);
+                core.submit(now, host, ReadKind::Points, None, read);
             }
         }
         for flight in &flights {

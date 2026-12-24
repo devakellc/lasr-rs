@@ -848,8 +848,7 @@ fn an_index_that_does_not_fit_a_laz_file() {
 /// for one not to be used, each with a warning that names it.
 #[test]
 fn the_index_beside_a_file() {
-    let dir = std::env::temp_dir().join(format!("lasr-rs-lax-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "rs-lax");
     // The index has the name of its file, the last extension replaced.
     let las = dir.join("a.tile.las");
     let lax = dir.join("a.tile.lax");

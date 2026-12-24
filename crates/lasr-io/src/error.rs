@@ -172,16 +172,17 @@ pub enum Error {
         /// Its size, and what is read at most.
         reason: String,
     },
-    /// A LAZ chunk whose layers must be held together and are longer, on the
-    /// word of the file, than may be held of a unit
-    /// ([`LasFile::with_max_unit_bytes`](crate::las::LasFile::with_max_unit_bytes),
-    /// EN-42): nothing of it was decoded. The file may be sound, and what a run
+    /// A unit that must be held whole and is longer, on the word of its file,
+    /// than a run may hold
+    /// ([`SchedulerSettings::max_unit_bytes`](crate::SchedulerSettings::max_unit_bytes),
+    /// EN-42): a node of a COPC file, of which nothing was read, or a LAZ chunk
+    /// in layers, of which nothing was decoded. The file may be sound, and what a run
     /// reads must not depend on the memory that it has, so that the unit is not
     /// left out and the run ends ([`concerns_run`](Self::concerns_run)).
     UnitTooLarge {
         /// The file, as its location prints it (IO-4).
         location: String,
-        /// The unit, as `the chunk of 50000 points`.
+        /// The unit, as `the node 3-1-0-2` or `the chunk of 50000 points`.
         unit: String,
         /// Its bytes in the file, as the file says.
         bytes: Range<u64>,

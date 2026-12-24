@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use lasr_io::ept::{EptDataset, EptQuery, EptUnit, MAX_INFO, MAX_PAGE, MissingUnits};
-use lasr_io::{ByteSources, Environment, Error, Failure, HttpSettings, Location};
+use lasr_io::las::Selection;
+use lasr_io::{ByteSources, Environment, Error, Failure, HttpSettings, Location, Units};
 
 use super::missing::{BELOW, one_unit_missing, others};
 use super::test_server::{Fault, TestServer};
@@ -104,9 +105,10 @@ fn a_dataset_costs_one_request_a_file() {
     assert_eq!(read_rows(), others(&[]));
     let counts = sources.counts().total;
     assert_eq!((counts.metadata.requests, counts.points.requests), (3, 19));
-    // A second dataset of the same URL reads its metadata from memory.
+    // The first gave its text back once it was parsed (D135): a second dataset
+    // of the same URL asks for what it needs to open.
     EptDataset::open(&sources, &signed(&server), MissingUnits::Fail).unwrap();
-    assert_eq!(sources.counts().total.metadata.requests, 3);
+    assert_eq!(sources.counts().total.metadata.requests, 5);
 }
 
 /// A query reads the pages it reaches and the tiles it selects, and no other.
@@ -460,4 +462,46 @@ fn a_cancelled_run_leaves_nothing_out() {
     let tile = ept.tiles(&sources, &[node]).unwrap().next().unwrap();
     assert!(matches!(tile, Err(Error::Cancelled { .. })), "{tile:?}");
     assert!(ept.skipped().is_empty());
+}
+
+/// Tiles that three chunks need are fetched once for all of them, the probe
+/// tile from memory; one that is not there is left out for each (IO-12, IO-17).
+#[test]
+fn the_tiles_of_several_chunks_are_fetched_once() {
+    let server = TestServer::start();
+    server.serve_dir(golden::path(SYNTHETIC));
+    server.faults("/ept-data/1-0-0-0.laz", vec![Fault::Status(404); 9]);
+    let sources = quick();
+    let ept = EptDataset::open(&sources, &signed(&server), MissingUnits::Skip).unwrap();
+    let nodes = ept.nodes(&sources, &EptQuery::default()).unwrap();
+    // The node of each unit: every one but the probe tile.
+    let (mut reads, mut node_of) = (Vec::new(), Vec::new());
+    for node in &nodes {
+        if let Some(read) = ept.read_of(&sources, node).unwrap() {
+            reads.push(read);
+            node_of.push(*node);
+        }
+    }
+    assert_eq!((reads.len(), nodes.len()), (9, 10));
+    let all: Vec<usize> = (0..reads.len()).collect();
+    let units = Units::new(reads, vec![all; 3]);
+    for chunk in 0..3 {
+        let probe = ept.fetched(&sources, &ept.probe().0, None).unwrap();
+        let tiles = units
+            .chunk(chunk)
+            .filter_map(|(unit, read)| ept.fetched(&sources, &node_of[unit], Some(read)).unwrap());
+        let mut clouds = BTreeMap::new();
+        for tile in tiles.chain(probe) {
+            let key = tile.node().key();
+            let tile = tile.open().unwrap().unwrap();
+            if let Some(cloud) = tile.read_whole(&Selection::all()).unwrap() {
+                clouds.insert(key, cloud);
+            }
+        }
+        assert_eq!(rows(clouds.values()), others(&["1-0-0-0"]));
+    }
+    let paths = requests(&server);
+    assert!(paths.values().all(|&n| n == 1), "{paths:?}");
+    assert_eq!(ept.skipped().count(), 1);
+    assert_eq!(sources.counts().total.points.refetched, 0);
 }

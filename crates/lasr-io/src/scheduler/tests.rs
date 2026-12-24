@@ -14,6 +14,7 @@
 
 mod empty;
 mod joined;
+mod kept;
 mod panics;
 mod unwanted;
 
@@ -959,7 +960,7 @@ fn a_panic_in_a_body_gives_its_bytes_back() {
     let reads = rig.read_all(&paths);
     wait_for("the request at the server", || rig.server.waiting() == 1);
     rig.server.grant(200_000, None);
-    let beyond = || shared.beyond.load(Ordering::Relaxed);
+    let beyond = || shared.arrivals.beyond();
     wait_for("the bytes to be counted", || beyond() == 200_000);
     rig.server.grant(200_000, None);
     let error = within(&reads).remove(0).unwrap_err();
@@ -969,9 +970,27 @@ fn a_panic_in_a_body_gives_its_bytes_back() {
     assert_eq!(beyond(), 0);
     let state = shared.lock();
     assert_eq!(
-        (state.reserved, state.held, state.core.in_flight()),
+        (
+            state.reserved,
+            shared.arrivals.held(),
+            state.core.in_flight()
+        ),
         (0, 0, 0)
     );
+}
+
+/// What `read` gives while every body that waits at the server, of requests
+/// made again too, is let go.
+fn fed<T>(rig: &Rig, read: &mpsc::Receiver<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        rig.server.grant(1 << 30, None);
+        match read.recv_timeout(Duration::from_millis(1)) {
+            Ok(read) => return read,
+            Err(mpsc::RecvTimeoutError::Timeout) => assert!(Instant::now() < end, "no read"),
+            Err(error) => panic!("{error}"),
+        }
+    }
 }
 
 /// Workers without a request sleep while nothing happens, also while a
@@ -1414,20 +1433,26 @@ fn whole_objects_reserve_their_length_once_known() {
                 .map(|source| BatchRead::whole(Arc::clone(source), ReadKind::Points, MOST)),
         )
     };
-    for (started, held) in [(12, 12 << 20), (2, 2 << 20)] {
-        let seen = rig.server.seen().len();
-        let batch = batch();
-        wait_for("the requests at the server", || {
-            rig.scheduler.in_flight() == started && rig.server.waiting() == started
-        });
-        rig.server.grant(1 << 30, None);
-        wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
-        assert_eq!(rig.server.seen().len(), seen + started);
-        assert_eq!(rig.scheduler.held(), held);
-        assert_eq!(rig.scheduler.shared.lock().reserved, 0);
-        drop(batch);
-        wait_for("nothing waiting", || rig.scheduler.waiting() == 0);
-    }
+    let first = batch();
+    wait_for("12 requests at the server", || {
+        rig.scheduler.in_flight() == 12 && rig.server.waiting() == 12
+    });
+    let read: Vec<_> = fed(
+        &rig,
+        &background(move || first.map(|(_, read)| read).collect()),
+    );
+    assert!(read.iter().all(Result::is_ok));
+    wait_for("nothing held", || rig.scheduler.held() == 0);
+    let seen = rig.server.seen().len();
+    let second = batch();
+    wait_for("their bodies", || rig.server.waiting() == 2);
+    rig.server.grant(1 << 30, None);
+    wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
+    assert_eq!(rig.server.seen().len(), seen + 2);
+    assert_eq!(rig.scheduler.held(), 2 << 20);
+    assert_eq!(rig.scheduler.shared.lock().reserved, 0);
+    drop(second);
+    assert_eq!(rig.scheduler.waiting(), 0);
 }
 
 /// A request gives back the bytes it reserved (IO-14), not those its answer
@@ -1543,6 +1568,8 @@ fn reserved(sizes: &Sizes, rig: &Rig, length: Option<u64>, asked: Asked) -> u64 
         batch: Some(Arc::default()),
         left: Arc::default(),
         reserved: 0,
+        stopped: AtomicBool::new(false),
+        expects: AtomicU64::new(0),
     })
 }
 
@@ -1604,8 +1631,8 @@ fn a_false_length_holds_no_other_read_back() {
 
 /// What requests in flight receive beyond what they reserved is held as it
 /// arrives: a whole object whose length nobody knew, of which 3 MiB arrived
-/// under a bound of 2 MiB, holds the reads of another batch back but for the
-/// one it may always have. When it ends, nothing of it stays counted.
+/// under a bound of 2 MiB, holds the reads of another batch back, until a
+/// reader waits for them. When it ends, nothing of it stays counted.
 #[test]
 fn bytes_that_arrive_beyond_the_reservation_are_held() {
     let settings = SchedulerSettings {
@@ -1620,22 +1647,17 @@ fn bytes_that_arrive_beyond_the_reservation_are_held() {
     let first = Batch::new([whole(&paths[0])]);
     wait_for("the first request", || rig.server.waiting() == 1);
     rig.server.grant(3 << 20, None);
-    let beyond = || rig.scheduler.shared.beyond.load(Ordering::Relaxed);
+    let beyond = || rig.scheduler.shared.arrivals.beyond();
     wait_for("3 MiB to arrive", || beyond() == 3 << 20);
     let others = Batch::new(paths[1..].iter().map(whole));
-    assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (2, 2));
+    assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (1, 3));
     rig.server.grant(1 << 30, None);
     for (_, read) in first {
         assert_eq!(read.unwrap().len(), 4 << 20);
     }
-    let mut others = others;
-    for _ in 0..3 {
-        wait_for("a body to wait or to be read", || {
-            rig.server.waiting() > 0 || rig.scheduler.held() > 0
-        });
-        rig.server.grant(1 << 30, None);
-        others.next().unwrap().1.unwrap();
-    }
+    let others = background(move || others.map(|(_, read)| read.unwrap().len()).sum());
+    let read: usize = fed(&rig, &others);
+    assert_eq!(read, 3 * (4 << 20));
     assert_eq!(beyond(), 0);
 }
 
@@ -1690,7 +1712,7 @@ fn objects_received_say_what_the_next_reserve() {
 /// kept takes no more room than its bytes.
 #[test]
 fn nothing_is_kept_beside_a_whole_object() {
-    let mut cache = Cache::default();
+    let mut cache = Cache::new(1 << 20);
     let name = CacheName {
         url: Url::parse("http://host/a").unwrap(),
         of_s3: false,
@@ -1742,7 +1764,7 @@ fn metadata_counts_for_no_tile() {
     wait_for("3 MiB to arrive", || {
         rig.scheduler.counts().total.metadata.bytes == 3 << 20
     });
-    let beyond = || rig.scheduler.shared.beyond.load(Ordering::Relaxed);
+    let beyond = || rig.scheduler.shared.arrivals.beyond();
     assert_eq!(beyond(), 0);
     let tiles = |paths: &[String]| {
         let whole = |path: &String| BatchRead::whole(rig.source(path), ReadKind::Points, MOST);
@@ -1751,8 +1773,8 @@ fn metadata_counts_for_no_tile() {
     let first = tiles(&paths[1..3]);
     assert_eq!((rig.scheduler.in_flight(), rig.scheduler.waiting()), (3, 0));
     wait_for("their bodies", || rig.server.waiting() == 3);
-    drop(first);
-    rig.server.grant(1 << 30, None);
+    let first = background(move || first.filter(|(_, read)| read.is_ok()).count());
+    assert_eq!(fed(&rig, &first), 2);
     assert_eq!(within(&metadata).unwrap().len(), 4 << 20);
     wait_for("no request in flight", || rig.scheduler.in_flight() == 0);
     // The two tiles, and not the metadata.

@@ -42,7 +42,7 @@ mod writer;
 pub use coordinates::{Conversion, OutOfRange};
 pub use cursor::{Decoded, UnitBatch, UnitCursor};
 pub use extra_bytes::{MAX_DESCRIPTORS, MAX_ZERO_ATTRIBUTES};
-pub use file::{FileHeader, HEADER_READ, LasFile, MAX_UNIT_BYTES, Selected, Selection};
+pub use file::{FileHeader, HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
 pub use header::{Las14Fields, LasHeader, PointCounts, ResolvedCount};
 pub use lax::{CandidateRead, Candidates, LaxFault, LaxIndex, MAX_READ, THRESHOLD};

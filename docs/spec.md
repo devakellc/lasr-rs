@@ -266,6 +266,10 @@ with evidence; the step is named.
 | D217 | A chunk of a LAZ file, or the list of its chunks, that takes more than the whole memory budget | An error that ends the run and names the length and the limit, also with `--keep-going`, so that what a run gives does not depend on the memory of the machine. A unit up to the whole budget is read, alone and with the warning of EN-25. Answers OQ-161 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D218 | How much of a remote header the catalog keeps for the reader of the points | Up to 16 KiB a file: ordinary headers take 1 to 6 KB and cost no second request, and 10,000 files hold 164 MB at the very most (IO-33). A longer one is asked for again. Answers OQ-162 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D219 | A remote file replaced by another of the same length after the catalog read its header | The catalog keeps `ETag` and `Last-Modified` too. Where one differs at the first answer for the points, the header is read again: the same one goes on, since servers behind a balancer give different tags for one file, and another is the error that the file changed (IO-1). Until P2a-4e builds it such a file is read with the old header, without a word. Answers OQ-163 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D220 | The longest unit that is asked for whole when no engine gives a memory budget | 4 GiB (`max_unit_bytes`, EN-42): neither a LAZ chunk nor a node of COPC can be longer, so that `lasr-io` used as a library refuses no sound file, and what arrives is still only what a server or a file really has. Answers OQ-156 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D221 | A node of a COPC file that is longer than the memory budget of the run | It ends the run, whatever `--allow-missing` and `--keep-going` say, as a LAZ chunk does (D217): the file may be sound, and a unit left out would make the result depend on the memory of the machine. Answers OQ-157 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D222 | What the I/O layer takes of a small memory budget | Half of it at most: a quarter for the bytes not decoded yet and an eighth for each of its two caches (`SchedulerSettings::with_budget`, EN-23). It costs a few requests more, 220 for 200 tiles at worst in what was measured, and never fails. Answers OQ-158 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D223 | Memory that the allocator of the system keeps after it was freed | Nothing yet. P2a-4f measures a whole run and holds it to its budget by what the system reports for the process (EN-22, EN-28), not by what lasr-rs counts. If that fails, glibc is told when to give blocks back, or to use two arenas. Answers OQ-159 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -1120,7 +1124,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   of a redirect on the way nor of an error page, and how many bytes of the body
   came since then; of each interval, whether requests waited in it, at any
   moment, for a place under the limit. A request held back by the bytes that
-  readers have not taken (IO-14) does not wait for a place. A retry is a
+  are not decoded yet (IO-14) does not wait for a place. A retry is a
   request of its own.
 
   A **share** is the rate that each request is to keep: twice the minimum rate
@@ -1295,11 +1299,16 @@ of tiles, 487 of the 1,592 tiles having more than one request
   for 64). What is kept is at most 256 MiB, a setting (D135): beyond it, what
   was used longest ago is dropped, and fetched again if it is asked for again,
   so that no run fails for it. An object of more than a quarter of the limit is
-  used and not kept. A reader gives its raw bytes back once it has parsed them,
+  used and not kept. What an entry counts for is its bytes, its URL and 512
+  bytes for what holds it, so that small ones are bounded as large ones are. A
+  reader gives its raw bytes back once it has parsed them,
   and asks for nothing twice that it gave back: the catalog does already, read
-  by read, since the first 64 KiB of 10,000 files would hold 655 MB (D74). P2a-4
-  builds the rest and counts it in what EN-23 reserves; until then what is kept
-  has no limit, and is as many pages as a server lists. The limit is one of what
+  by read, since the first 64 KiB of 10,000 files would hold 655 MB (D74); the
+  reader of EPT gives back the `ept.json` and each page, and that of COPC each
+  page. A page that arrived beside one that could not be read is not parsed:
+  that of a COPC file stays in the cache, and that of an EPT dataset is dropped,
+  since the server may have sent something else for it too (D171). What is kept
+  is part of what EN-23 reserves. The limit is one of what
   is kept, not of what arrives (IO-14).
 
   A source that joins the request of another, or is served from what is kept,
@@ -1336,17 +1345,28 @@ of tiles, 487 of the 1,592 tiles having more than one request
   anything else waits until one of them ends, at the latest when its time runs
   out. A request that has a reader left is joined as any other. No reader gets
   an error because others went. Dropping is no failure, and the limit does not
-  follow from it (IO-6). Point data whose batch was dropped is not sent either:
-  its requests are dropped as their turn comes.
+  follow from it (IO-6). Point data belongs to one reader, and its requests are
+  withdrawn in the same way when that reader goes or no longer needs them.
 
   Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes
   are kept until the last chunk that needs it, as the plan knows, has decoded
   it. The bytes so kept are limited (default 256 MiB); beyond the limit the
-  units needed latest are dropped and fetched again when their turn comes.
+  units needed latest are dropped and fetched again when their turn comes. What
+  is dropped so is what no chunk decodes at that moment, the unit whose next
+  chunk comes last first. A unit that no chunk has decoded yet counts for IO-14,
+  and for this limit from then on. A unit is asked for in the place of the first
+  chunk that needs it, with one request for those of a chunk that lie close
+  (IO-10) and none for two chunks together; one that was dropped is asked for
+  again when the chunk that needs it starts, or the one before it. A unit that
+  cannot be read is not asked for again: each chunk that needs it is told the
+  same (IO-17). What only chunks need that are not read, or not to their end, is
+  not fetched. Units of local files are read by each chunk that needs them, and
+  not kept: the system does that.
 - **IO-13.** The scheduler counts, per host and in total: requests, bytes
   received, connections opened, retries, read units fetched again after IO-12
-  dropped them, throttling answers, and time waiting; metadata and point data
+  dropped them, throttling answers, attempts stopped by IO-14, and time waiting;
+  metadata and point data
   are counted apart. The counts are part of the run report (EN-49). A request
   is an HTTP request sent: every attempt, first or retried, counted when it is
   made, and every redirect followed; one request may carry merged ranges
@@ -1364,11 +1384,13 @@ of tiles, 487 of the 1,592 tiles having more than one request
   the run is cancelled before a thread takes it. A throttling answer is a 429
   or a 503, but not a 503 with which S3 gives `OperationAborted` or
   `RequestTimeout`: it says nothing of the load; nor is an empty answer (D176)
-  one. A read unit fetched again is
+  one. An attempt stopped because too much had arrived is neither a failure nor
+  a retry, and the request made again for it counts as a request, as its bytes
+  do. A read unit fetched again is
   counted when the cache of read units of IO-12, which alone knows that it
   dropped it, asks for it again and says so. Time waiting is the time requests
   spend in the scheduler without being in flight: queued for a place under the
-  limit of IO-6, held back by the bytes readers have not taken (IO-14), or
+  limit of IO-6, held back by the bytes not decoded yet (IO-14), or
   waiting out a back-off, summed over requests; a wait ends when the attempt it
   precedes starts or when the request is dropped or cancelled, and the counts
   also hold the waits going on when they are read. It is not the time of an
@@ -1382,14 +1404,18 @@ of tiles, 487 of the 1,592 tiles having more than one request
   counted through the `unversioned` transport API of `ureq`, which its semver
   promise does not cover; QR-12 therefore pins `ureq` to one minor version.
 - **IO-14.** The scheduler fetches the read units of the next chunks ahead of
-  time. The bytes waiting to be decoded are limited (default 512 MiB); when the
-  limit is reached no request is issued until decoding catches up. P1-5 builds
-  the mechanism: the point data received that readers have not taken from their
-  batch counts, with what the requests in flight reserve, against a setting of
-  512 MiB by default; a request of point data that would pass it is not issued,
-  the workers, which hold connections, never being blocked, except one at a time
-  for a batch that holds nothing and has nothing in flight, so that no reader
-  waits for ever on the bytes of another; metadata is never held back, by the
+  time, in the order of the chunks: a request has the place that its reader
+  gives it, the index of the first chunk that needs it, and requests of one
+  place start in the order they were handed over; what has no place, metadata
+  among it, goes first. The bytes waiting to be decoded are limited (default 512
+  MiB); when the limit is reached no request is issued until decoding catches
+  up. What counts is the point data received and not yet decoded, whether or not
+  its reader has taken it, with what the requests in flight reserve. A request
+  of point data that would pass the limit is not issued, and none that is needed
+  later is let past it; the workers, which hold connections, are never blocked.
+  There is one exception, so that no reader waits for ever on the bytes of
+  another: when a reader blocks, the first request that it waits for is issued,
+  whatever is held. Metadata is never held back, by the
   limit of IO-11 either: with a hostile server up to about 2 GiB of it can
   arrive at the same moment (D135). A request reserves the length of its range,
   or that of a whole object once an answer gave it, never more than is read of
@@ -1398,21 +1424,41 @@ of tiles, 487 of the 1,592 tiles having more than one request
   (IO-40), reserves twice the mean length of the whole objects received from its
   host, which leaves small tiles read as many at once as the limit allows, and
   nothing before the first was received; what a request receives beyond its
-  reservation counts as it arrives, so that no other starts once bodies without
-  end fill the setting. To reserve the maximum from the start would let 8 tiles
+  reservation counts as it arrives. To reserve the maximum from the start would
+  let 8 tiles
   of 64 MiB in flight, whatever their real size; to hold requests back before
   anything arrived would hide from the rule of IO-6 that requests wait. Twice
   the mean uses about half of the setting, so that fewer than 64 requests are in
   flight once the tiles of a host average more than 4 MiB, with the defaults
   (measured in the review: 200 tiles of 8 MiB in 4.4 s, where 2.8 s without it).
-  The requests that started before their bytes showed what they are can still
-  pass the setting: at most by the limit of IO-6 times the maximum of an object,
-  64 tiles of 64 MiB, or 4 GiB, with the defaults, beside the bytes already held
-  for readers. A hostile server reaches that from the start, when it lets its
-  bodies drip until the limit has grown to its ceiling and then sends them
-  without end (run in the review at smaller settings: 283 MiB under 32). P2a-4
-  takes this into the budget (EN-22); it also counts the bytes until they are
-  decoded, and orders the requests by chunk.
+
+  What arrives beyond the reservations is limited too. Once the bytes held and
+  those that requests in flight have received pass the setting, a request that
+  has received more than it reserved, and not yet all that its answer announced,
+  is stopped at the next bytes it receives when those needed before it fill the
+  setting without it, or when a quarter more than the setting is there. What it
+  brought is dropped, and it is asked for again in its old place when there is
+  room, with the length that its answer gave reserved, or twice what had
+  arrived, so that none is asked for without end. Two are not stopped, so that
+  no reader waits for ever: one that a reader waits for, and, while nothing is
+  held, the one needed first of those in flight. Were that one exempt while
+  bytes are held too, a server that sends its bodies one after the other in the
+  order of need would get all of them in, each the first in its turn. Ranges,
+  whose length is known, are never stopped, so that the nodes of COPC and the
+  chunks of LAZ files cost no request more. The rule of IO-6 is not told, and
+  nothing of it is a failure or a retry (IO-9). What can be there at most is a
+  quarter more than the setting, what the requests in flight reserved then, the
+  setting at most, one object at its maximum, and for each reader that waits
+  what it waits for: 1.25 GiB with the defaults, tiles of 64 MiB and one reader.
+  When a reader waits for a range, that is the length of the range, up to
+  `max_unit_bytes` (EN-42) and not 64 MiB. The buffer of a body that arrives can
+  take twice what has arrived (EN-42), and what a reader keeps in hand while it
+  waits for more is its own. Measured with bodies sent in turn while nobody
+  reads: 703 MiB held and arrived with the defaults and 100 bodies of 64 MiB,
+  and 8 MiB with a setting of 8 MiB and 64 bodies of 4 MiB. With 64 bodies
+  without end that arrive together, of which 4 MiB are read at most, a run that
+  reads them takes 38 MiB resident under a setting of 8 MiB, when freed memory
+  goes back to the system; what the allocator keeps of it comes on top (D223).
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
   `Content-Encoding` header other than `identity`, or with a transfer coding
@@ -1559,6 +1605,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | A remote tile that does not begin as a LAS file (`LASF`), such as a sign-in page sent with 200 (D163) | the run |
   | A remote EPT hierarchy page that does not begin as a JSON object, such as the same sign-in page (D165) | the run |
   | A remote EPT hierarchy page that is a whole JSON object none of whose members is named like a node, such as `{"error": "session expired"}` (D171) | the run |
+  | A node of a COPC file or a LAZ chunk that is longer than the memory budget (EN-42, D217, D221) | the run |
   | A remote LAS or LAZ file, COPC among them, that does not begin with `LASF` (D172); one that begins so and is damaged, and any local file that is no LAS file, are errors of that file | the run |
   | A local file that is not there, may not be opened, is no regular file, or has a name that the system does not take (D162) | the unit |
   | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, a loop of symbolic links, any error met once it is open (D162) | the run |
@@ -2522,8 +2569,8 @@ proxy; and URLs with their query string at the trace level of its logs
   the 256 MiB may be sound: it is an error that says it is too large, of
   another kind, and the file is treated in the same way (D87). At that size
   loading it took 7.9 s and about 1.2 GB beside the file at its peak (one run
-  in the review, an optimised build with debug checks), and of a remote file
-  the raw pages are also kept for the run (IO-11). A point decoded outside the
+  in the review, an optimised build with debug checks). The raw pages are given
+  back once they are parsed (IO-11). A point decoded outside the
   cube of its node, as taken above, shows that the hierarchy does not say where
   the points are: it is an error when the query left out nodes by their cubes,
   since it may have missed points, and a warning when it left none out, with a
@@ -2669,24 +2716,24 @@ proxy; and URLs with their query string at the trace level of its logs
   reads the hierarchy, so that none answers while another finds it too large;
   the nodes given by queries that ended before can still be read. A page that
   cannot be read does not count, in whatever order the pages arrive. What a
-  hierarchy takes depends on the size of its pages. In nine pages, eight of
+  hierarchy takes depends on the size of its pages. Measured before the text of
+  a page was given back once it was parsed (IO-11), as the figures that follow:
+  in nine pages, eight of
   them of a million nodes each, one of that size took 5.4 s and 1.3 GB at the
   peak when local, of which 0.3 GB stay, and read over HTTP from the same
-  machine 7.4 s and 1.3 GB, of which 0.4 GB stay with its text. In pages of one
+  machine 7.4 s and 1.3 GB, of which 0.4 GB stay with its text, which no longer
+  stays. In pages of one
   node each, which count twice, 4.2 million fill it: the hierarchy alone then
   took 1.2 GB at the peak, of which 0.7 GB stay. Over HTTP a million such pages
   took 1.0 GB, of which 0.8 GB stay, and with 1,000 characters in the query
-  string of the location 2.0 GB, of which 1.8 GB stay: most of it is what the
-  scheduler keeps for each page by its URL (IO-11), which D135 will bound at
-  256 MiB (P2a-4). All these were measured (release builds, one or two runs
-  each). The maximum in such pages was not read over HTTP: in proportion it is
-  some 4 GB, and 8 GB with the long query string. That is not the worst case:
-  neither the maximum of nodes nor the 1,000 pages of D157 bounds the text of
-  remote pages, each of which may have 32 MiB (IO-40), white space included.
-  The opening of a dataset of 60 such pages, each with one node, kept 1,971 MB
-  (run twice); the 1,000 pages that the search may read would be some 32 GB in
-  proportion, and a query has no such number. Only D135 will bound what is
-  kept. Pages are asked for 4,096 at a time.
+  string of the location 2.0 GB, of which 1.8 GB stay: most of it was what the
+  scheduler kept for each page by its URL, and is no longer kept. All these were
+  measured (release builds, one or two runs each). Neither the maximum of nodes
+  nor the 1,000 pages of D157 bounds the text of remote pages, each of which may
+  have 32 MiB (IO-40), white space included: the opening of a dataset of 60 such
+  pages, each with one node, kept 1,971 MB (run twice), where it now keeps none
+  of it. What arrives at once is not bounded (IO-14). Pages are asked for 4,096
+  at a time.
 - **IO-40.** The read units are the tiles `ept-data/D-X-Y-Z.laz`. A tile is a
   complete LAZ file, fetched whole in one request. Its header gives its own
   scale and offset; points are converted to those of the dataset when the two
@@ -2735,12 +2782,9 @@ proxy; and URLs with their query string at the trace level of its logs
   holds, for each tile a caller works on, its bytes, those of the chunks being
   decoded once more, and the points asked for. The tiles of a remote dataset
   that are asked for together are all handed to the scheduler; those that
-  arrived and were not taken wait within the bound of IO-14, which the first
-  reads of whole objects can pass by the requests in flight: at most 512 MiB and
-  the limit of IO-6 times the size of a tile, with the defaults. The hierarchy
-  takes 32 bytes a node, and for a remote dataset its text too, which IO-11
-  keeps, some 20 bytes a node, when its pages hold many nodes (pages of one node
-  take many times that, IO-39); and up to four times what it keeps while it is
+  arrived wait within the bounds of IO-14, and so do those that a caller works
+  on, until it drops them. The hierarchy takes 32 bytes a node, the text of its
+  pages being given back (IO-11), and up to four times what it keeps while it is
   read and listed: 122 MB at the peak for a local dataset of 1,049,089 nodes, of
   which 32 MB stay (measured in the review). So that a server that sends without
   end does not fill the memory (EN-42), a file longer than 16 MiB for an
@@ -3516,7 +3560,10 @@ Before reading any point the planner decides what to read and how.
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
-  chunks.
+  chunks. What the first take is the sum of three settings, the limits of IO-11,
+  IO-12 and IO-14, 1 GiB with the defaults
+  (`SchedulerSettings::reserved_bytes`); with a budget of less than 2 GiB they
+  are smaller, so that they take half of it at most (`with_budget`, D222).
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. At most two chunks for each thread of the
@@ -3726,21 +3773,22 @@ pub trait StreamingStage: Stage {
   that input, and no object is read whole without a maximum
   (IO-15). A range is as long as its reader asks for. What is read of the
   records of a file is bounded whatever its header or its server says (IO-33,
-  D134). A LAZ file is not asked for in larger pieces than a unit may take,
-  `LasFile::with_max_unit_bytes`, 4 GiB unless a run gives its budget (EN-22):
-  the whole of it, not what other chunks leave. A unit up to that is read, alone
-  and with the warning of EN-25 when it has to be; only one beyond it is too
-  long.
-  Chunks that are longer together are fetched one after the other, and a longer
-  chunk of formats 0 to 5, like a file without a usable chunk table, in the
-  pieces of IO-29. A longer chunk of formats 6 to 10, and a chunk table whose
-  list takes more (IO-33), are errors that name the file, the chunk and its
-  length, which its first bytes tell. They end the run (`concerns_run`),
-  since the file may be sound, and what a run gives must not depend on the
-  memory of the machine (D217). One gap is left, for P2a-4c: a node of
-  a COPC file is asked for whole, as long as its hierarchy says, which is checked
-  only against the length of the file, where that is known, and the bytes of the
-  other nodes and pages.
+  D134). A unit that is asked for whole because a table of its file lists it, a
+  node of a COPC file or a LAZ chunk, is read when it is as long as the memory
+  budget at most (EN-22), the whole of it and not what other chunks leave: a
+  setting (`max_unit_bytes`, 4 GiB when no engine sets it, D220), whatever the
+  table, the file or the server says. A chunk of the run with a longer unit than
+  the others leave runs alone, with the warning of EN-25. LAZ chunks that are
+  longer together are fetched one after the other, and a longer chunk of point
+  formats 0 to 5, like a file without a usable chunk table, in the pieces of
+  IO-29. A longer node, a longer LAZ chunk of formats 6 to 10, and a chunk table
+  whose list takes more (IO-33), are errors that name the file, the unit, its
+  bytes and the setting: a node before anything of it is asked for, a LAZ chunk
+  by the lengths that its first bytes give. They end the run (`concerns_run`),
+  also with `--allow-missing` and `--keep-going`, since the file may be sound, and
+  what a run gives must not depend on the memory of the machine (D217, D221). The
+  memory for the body of an answer is reserved as the body arrives, twice what
+  has come at most, and not on the word of its headers.
 - **EN-43.** The first error cancels the run. The first is the one that a single
   thread would meet, chunk after chunk and in a chunk batch after batch, not the
   first in time, so that a run gives the same error for the same input whatever
@@ -4998,6 +5046,10 @@ they stay cheap:
 | OQ-153 | Numbers that EN-22, EN-24 and EN-30 leave open. As built, none measured: at most two chunks at once for each thread of the pool, so that some wait for data while others compute; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at each ordered output; a budget of 1 GiB when the system does not tell its memory. Options: (a) these, checked on the benchmark tiles and on the replay of the remote query by P2a-4f, which has readers and stages; (b) more chunks at once with few threads, for remote sources whose requests wait longer than the points take to decode, which read-ahead (IO-14) is to cover; (c) no limit of the spill file but the disk. Recommendation: (a). Answered on 2026-12-24 (D214): (a) | Answered; checked by P2a-4f |
 | OQ-154 | The limit of the control group when others share the group. The limit itself says nothing of what other processes of the group hold: a job of 8 GiB whose other program holds 6 would have a budget of 4.8 GiB. Options: (a) the limit alone; (b) at each level the limit less what the group holds and cannot give back, so that "available" means the same as for the system, as built and as EN-22 says. What it can give back is its file cache, the inactive and the active part: both are taken back when memory is short, and the active one alone can be most of what a group holds (51 of 83 GB in one that was looked at), so that `memory.current` less `inactive_file`, which container tools show, would leave much too little. `memory.high`, above which the kernel slows a group down and does not end a process, counts as a limit too. Recommendation: (b). Answered on 2026-12-24 (D215): (b) | Answered |
 | OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, and `SIGHUP`, which comes when a terminal is closed, end a program that does not listen to them at once, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to; (b) both cancel the run in the same way, with the exit statuses 143 and 129 that a shell gives for them, and only a `SIGINT` that comes half a second or more after the first of any of the three ends the program at once, since one signal often comes twice, as EN-45 says. On Windows only Ctrl-C and Ctrl-Break are listened to in both. Recommendation: (b). Answered on 2026-12-24 (D216): (b) | Answered |
+| OQ-156 | The longest read unit that is asked for whole on the word of a table, when no engine gives a memory budget (`max_unit_bytes`, EN-42): `lasr-io` used as a library. Options: (a) 4 GiB, as built: neither a LAZ chunk nor a node of COPC can be longer, so that no sound file is refused; what arrives is still only what a server or a file really has; (b) 1 GiB, which protects a small machine and refuses a LAZ file of one large chunk; (c) no limit. Recommendation: (a). Answered on 2026-12-24 (D220): (a) | Answered |
+| OQ-157 | What a unit longer than the memory budget means for the run (EN-42). Options: (a) it ends the run, whatever `--allow-missing` and `--keep-going` say, as built: the file may be sound, and leaving the unit out would make the result depend on the memory of the machine; the user raises the budget; (b) it is a unit that cannot be read (IO-17), so that `--allow-missing` leaves it out with a warning, which lets a run over many files go past a damaged table. Recommendation: (a). Answered on 2026-12-24 (D221): (a) | Answered |
+| OQ-158 | What the I/O layer takes of a small memory budget (EN-23). Its three limits are 1 GiB together with the defaults, more than all of a budget of 1 GiB. Options: (a) at most half of the budget, a quarter for the bytes not decoded yet and an eighth for each cache, as built (`SchedulerSettings::with_budget`): a small budget reads less ahead, fetches more units again, and never fails, but costs requests when tiles of uneven length are stopped (IO-14): 200 tiles of 1 MiB, some of 8 MiB, took 200 requests with 512 MiB for the bytes not decoded and 209 with 64 MiB, and 200 of 200 KiB, some of 4 MiB, 220 to 222 with 32 MiB; (b) the defaults whatever the budget, chunks then running alone (EN-24); (c) shares that the engine chooses from the plan, which knows how much its chunks share. Recommendation: (a), and (c) if QR-4 shows a need. Answered on 2026-12-24 (D222): (a) | Answered |
+| OQ-159 | Memory that the allocator of the system keeps after it was freed. The threads of glibc each keep what they freed: with 64 bodies without end, of up to 16 MiB each, under a setting of 32 MiB, a run took 749 and 809 MiB resident with glibc as it comes, 68 MiB when blocks of 128 KiB go back to the system, 80 MiB when those of 4 MiB do, and 133 MiB with two arenas (debug builds). The budget of a run is meant for the memory of the process (EN-22, EN-28), and what lasr-rs counts is only a part of it. Options: (a) nothing now: P2a-4f measures a whole run, holds it to its budget by what the system reports and not by what is counted, and takes one of the others if that fails; (b) `lasr` sets the size from which glibc gives blocks back when it starts (`MALLOC_MMAP_THRESHOLD_`, or `mallopt`, which needs `unsafe`), on Linux alone; (c) `lasr` sets the number of arenas in the same way (`MALLOC_ARENA_MAX=2`, or its `mallopt`); (d) another allocator, a dependency of native code. Recommendation: (a), then (b) if the measure shows it. Answered on 2026-12-24 (D223): (a) | Answered |
 | OQ-161 | A chunk of point formats 6 to 10, or the list of the chunks of a table, that takes more than a run may hold of a unit (EN-42), in a file that may be sound. Options: (a) an error that ends the run, `--keep-going` or not, and says the length and the limit, as built: nothing is lost in silence, and the same run gives the same points on a machine with more memory; (b) the chunk fails, and `--keep-going` leaves it out: what a run gives then depends on the memory of the machine; (c) each layer is streamed from its own range, so that no chunk is too long: up to 9 requests and more side by side for each chunk, and work inside the decoder of `laz`, for a chunk of more than 4 GiB by default, where ordinary writers put 50,000 points in one; (d) such a unit is read alone, with a warning, up to a fixed limit. Recommended: (a), with the whole memory budget of the run as the limit (EN-22). It covers (d): a unit up to the whole budget is read alone, with the warning of EN-25, and one beyond it could not be held. Answered on 2026-12-24 (D217): (a) | Answered |
 | OQ-162 | How much of a remote header the catalog keeps for the reader of the points (D74, IO-33). Options: (a) up to 16 KiB a file, as built: ordinary headers take 1 to 6 KB and cost no second request, one of 99 fixtures, with 45 KB, costs one, and 10,000 files hold 164 MB at the very most; (b) every header, up to 6 MB for a hostile one, so that no file costs a second request and a catalog has no useful bound; (c) up to a sum for the whole catalog, which spares more requests, and makes them depend on the order in which the files are read. Recommended: (a). Answered on 2026-12-24 (D218): (a) | Answered |
 | OQ-163 | A remote file that is replaced by another of the same length between the catalog and the read of its points. Before D74 its header was read again with the points; now the points are read with the header that the catalog kept, without a word. IO-1 promises only that another length is an error. Options: (a) the length only, as built; (b) the catalog also keeps `ETag` and `Last-Modified`, and where one differs at the first answer for the points, the header is read again: one that is the same goes on, since servers behind a balancer give different tags for one file, and another one is the error that the file changed. It costs a request only where a tag differs. Recommended: (b), in P2a-4e. Answered on 2026-12-24 (D219): (b) | Answered; built by P2a-4e |
@@ -6686,6 +6738,22 @@ that its packages need were answered: OQ-53
 (D190, the box of a VPC stands, IO-47), OQ-44 (D191, an index found wrong ends
 the run, IO-48, EN-44) and OQ-15 (D192, the chunks that count in the area, ST-3,
 EN-46).
+
+P2a-4c, what the I/O layer keeps and how far it reads ahead (2026-12-24):
+
+- IO-11: what is kept of metadata has its limit, and the readers of EPT and COPC
+  give the text of a page back once it is parsed. A COPC file whose hierarchy
+  could not be read to its end goes on with the pages that are missing, where it
+  read them all again. A second opening of an EPT dataset in one run asks for its
+  `ept.json` and pages again, and one of a COPC file for its pages.
+- IO-12: the cache of read units, `Units`, with what is dropped first, when it is
+  asked for again, and what becomes of units that fail or that nobody needs.
+- IO-14 orders requests by chunk, counts bytes until they are decoded, and stops
+  requests when too much arrives. The one request that passes the limit is that
+  of a reader that waits, and no longer one of each batch that holds nothing.
+  Point data that nobody waits for is withdrawn at once and not as its turn
+  comes. IO-13 counts the attempts stopped.
+- EN-23 names what is reserved, and EN-42 the longest unit, which COPC keeps to.
 
 P2a-4a, the schema of a chunk of several sources (2026-12-24):
 

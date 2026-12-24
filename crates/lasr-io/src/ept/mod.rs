@@ -22,15 +22,11 @@
 //! the dataset is remote: they are for a coordinator thread (EN-19). Opening
 //! and reading a tile that was fetched computes only.
 //!
-//! What a dataset holds: the pages read, 32 bytes a node, and for a remote
-//! dataset their text too, which the I/O scheduler keeps for the run (IO-11),
-//! some 20 bytes a node, both when the pages hold many nodes: a remote page of
-//! one node takes some 800 bytes, and more with a long query string (IO-39);
-//! the bytes of the probe tile; the list of the units left out, bounded, and
+//! What a dataset holds: the pages read, 32 bytes a node, whose text is given
+//! back once it was parsed (D135); the bytes of the probe tile; the list of the units left out, bounded, and
 //! the key of each. While the hierarchy is read and listed, up to four times
 //! that: 122 MB at the peak for a local dataset of 1,049,089 nodes, of which
-//! 32 MB stay. Nothing bounds the text of remote pages yet, of 32 MiB at most
-//! each (D135). What a read holds is said by [`EptTiles`] and [`EptTile`]. A
+//! 32 MB stay. What a read holds is said by [`EptTiles`] and [`EptTile`]. A
 //! file of a dataset longer than [`MAX_INFO`], [`MAX_PAGE`] or, for a tile, the setting
 //! [`HttpSettings::max_tile_bytes`](crate::HttpSettings) is not read, local or
 //! remote (D109).
@@ -66,6 +62,7 @@ use crate::las::LasFile;
 use crate::location::Location;
 use crate::memory::MemorySource;
 use crate::source::ByteSources;
+use crate::units::UnitBytes;
 use crate::warning::{Warning, WarningKind};
 
 /// The longest `ept.json` that is read, in bytes. Real ones hold a few
@@ -138,10 +135,11 @@ impl EptInfo {
     pub fn read(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
         let source = sources.open(location)?;
         let bytes = source.read_all_metadata(MAX_INFO)?;
+        // Parsed below, or refused: it is not kept in either case (D135).
+        sources.forget_metadata(&source);
         if location.is_remote()
             && let Some(reason) = answer::foreign(Asked::EptInfo, &bytes, Some(bytes.len() as u64))
         {
-            sources.forget_metadata(&source);
             return Err(Error::InvalidEpt {
                 location: location.to_string(),
                 reason,
@@ -433,6 +431,7 @@ impl EptDataset {
                             walk.page(key, &bytes)
                                 .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
                         });
+                    policy.forget_page(sources, key)?;
                     let Err(error) = taken else {
                         continue;
                     };
@@ -442,7 +441,7 @@ impl EptDataset {
                             lock(&self.ledger).skip(skipped);
                         }
                         Err(error) => {
-                            forget_pages(sources, &policy, wanted, reads, &error)?;
+                            forget_pages(sources, &policy, wanted, reads)?;
                             return Err(error);
                         }
                     }
@@ -584,8 +583,8 @@ impl Policy<'_> {
         sources: &ByteSources,
         unit: EptUnit,
         key: EptKey,
-        bytes: Vec<u8>,
-    ) -> Result<Vec<u8>, Error> {
+        bytes: UnitBytes,
+    ) -> Result<UnitBytes, Error> {
         if !self.location.is_remote() {
             return Ok(bytes);
         }
@@ -633,6 +632,16 @@ impl Policy<'_> {
             location: location.to_string(),
             reason,
         })
+    }
+
+    /// Gives back the text of a page once it was parsed or refused (D135): the
+    /// nodes that it lists are kept, and it is not asked for again.
+    fn forget_page(&self, sources: &ByteSources, key: EptKey) -> Result<(), Error> {
+        if self.location.is_remote() {
+            let page = self.locate(EptUnit::Page, key)?;
+            sources.forget_metadata(&sources.open(&page)?);
+        }
+        Ok(())
     }
 
     fn page_fault(&self, key: EptKey, fault: PageFault) -> Error {
@@ -687,7 +696,7 @@ impl Policy<'_> {
     }
 }
 
-/// Lets go of the pages `wanted` that were asked for together, when `error` of
+/// Lets go of the pages `wanted` that were asked for together, when the error of
 /// one ends the query: a server that sent something else for one may have sent
 /// it for the others, and what the I/O scheduler keeps would be given to a
 /// later query as if it came then. Nothing is waited for: once `reads` is
@@ -698,18 +707,12 @@ fn forget_pages(
     policy: &Policy<'_>,
     wanted: &[EptKey],
     reads: Reads<'_>,
-    error: &Error,
 ) -> Result<(), Error> {
-    // Of a hierarchy that is too large no page is read again (D159).
-    if !policy.location.is_remote() || matches!(error, Error::EptTooLarge { .. }) {
-        return Ok(());
-    }
     // Before what is kept is forgotten: a page that arrived in between would
     // be kept after all. No test holds this order.
     drop(reads);
     for &key in wanted {
-        let page = policy.locate(EptUnit::Page, key)?;
-        sources.forget_metadata(&sources.open(&page)?);
+        policy.forget_page(sources, key)?;
     }
     Ok(())
 }
@@ -766,12 +769,13 @@ fn find_probe(
                 let read = sources
                     .open_unit(&policy.locate(EptUnit::Page, key)?)
                     .and_then(|source| source.read_all_metadata(MAX_PAGE))
-                    .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes))
+                    .and_then(|bytes| policy.received(sources, EptUnit::Page, key, bytes.into()))
                     .and_then(|bytes| {
                         search
                             .page(key, &bytes)
                             .map_err(|fault| policy.refused_page(sources, key, &bytes, fault))
                     });
+                policy.forget_page(sources, key)?;
                 match read {
                     Ok(()) => pages += 1,
                     Err(error) if is_lasting(&error) => {
@@ -1009,7 +1013,9 @@ mod tests {
                 assert!(ept.skipped().is_empty() && ept.warnings().is_empty());
             }
             let asked = server.seen().iter().filter(|s| s.path() == PAGE).count();
-            assert_eq!(asked, 1 + usize::from(missing == MissingUnits::Skip));
+            // Once an opening, of which each turn makes four that read it: its
+            // text was given back (D135).
+            assert_eq!(asked, 1 + 4 * usize::from(missing == MissingUnits::Skip));
             // Found by the first query: the west is not answered either.
             let ept = open();
             lock(&ept.hierarchy).most = all - 1;

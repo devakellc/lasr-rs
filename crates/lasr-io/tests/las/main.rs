@@ -48,6 +48,8 @@ mod fuzz_las;
 mod fuzz_laz;
 // The name `laz.rs` knows it by.
 use fuzz_las as las;
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]
