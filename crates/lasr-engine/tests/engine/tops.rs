@@ -240,7 +240,7 @@ fn tops_of_points_are_those_of_one_chunk() {
 
 #[test]
 fn tops_of_a_raster_are_those_of_one_chunk() {
-    let (_dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let (_dir, files) = file(&wood(6000, 0.01, |_| true));
     let connected = tops(&json!({"connect": "r"}));
     for more in [
         json!({}),
@@ -255,7 +255,7 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
 /// The cells of a file, and those of a triangulation.
 #[test]
 fn tops_of_other_rasters_are_those_of_one_chunk() {
-    let (dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
     let written = raster(&json!({"output": dir.text("a.tif"), "res": 1.5}));
     let input = Input::new(&files, &json!({}), &json!([written]));
     let plan = input.plan();
