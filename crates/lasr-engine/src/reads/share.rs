@@ -8,7 +8,7 @@ use lasr_core::BoundingBox;
 use lasr_io::las::Region;
 
 /// The edges west, south, east and north of a rectangle.
-pub(super) type Edges = [f64; 4];
+pub(crate) type Edges = [f64; 4];
 
 pub(super) fn edges(b: &BoundingBox) -> Edges {
     [b.xmin(), b.ymin(), b.xmax(), b.ymax()]

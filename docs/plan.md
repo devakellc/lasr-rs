@@ -843,6 +843,7 @@ seven parts need only what phase 1 left.
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24, pull request 59 | P2a-4c |
 | P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
+| P2a-4h | The measurements of the whole engine against lasR, by one command (`tools/bench/engine.py`), QR-1, QR-2, QR-4 and QR-7 through the engine, and its numbers tuned: units shared by file (IO-50), a look at X and Y before a piece is decoded in vain (IO-49), several units at once of a chunk beyond the budget (EN-26). Built 2026-12-24; the measurement of record is to be made on a quiet machine (`tools/bench/engine.sh`) | P2a-4f |
 | P2a-4i | Chunks that keep points wait until the first units of their source are decoded and compared with its declared box, so that a wrong box does not take a run beyond its budget (D240, EN-13) | P2a-4h |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3). Done 2026-12-24 | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names (VF-3). Done 2026-12-24 | P2a-5b |
@@ -1032,9 +1033,26 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 
 - P2b-1b. The X and Y of the points before the conversion to the scale of their
   chunk are gone when a stage gets them, and a raster needs them (DM-29).
-- P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
-  each neighbour whole once more until its boxes are known (OQ-9); units are
-  decoded in reading order, not as they arrive; and the numbers of D214 (OQ-193).
+- P2a-4h measured what was left: see below. Units are decoded in reading order,
+  not as they arrive, which was not measured (OQ-193 asks for the numbers).
+
+What P2a-4h leaves to the parts that build on it:
+
+- P2a-5b. `runner::Outcome::peak_estimate` gives the most that the chunks which
+  run at once were estimated to take, beside the peak of the process, and
+  `run::Decoded::looked` the pieces of which X and Y were decoded first (IO-49).
+- P2b-4. `tools/bench/engine.py` runs cases beside lasR in paired rounds,
+  checks that both give the same points, and prints the tables. A pipeline with
+  other stages is a case more: `STAGES`, and its counterpart in `engine.R`.
+- Who works on the memory of loaded chunks. The peak of a loaded chunk of 45
+  million points was 2,800 MiB, a third more than its estimate of 2,100, within
+  its budget and beyond it. glibc keeps the pieces of columns that were freed as
+  the chunk was joined: with `MALLOC_MMAP_THRESHOLD_=65536` the peak was
+  2,066 MiB (OQ-159, D223).
+- Who starts the measurement of record. `engine.py` gives lasR a heap of 12 GB
+  for its check of the points of the four tiles, since a smaller one ended with
+  an error of R. It was tried on tiles of a million points alone: try the check
+  on the full ones before the night of the measurement.
 
 What P2a-5b leaves to the parts that build on it (`lasr_engine::engine`; the
 text of `Execute` is for the author of a stage):
@@ -1043,6 +1061,12 @@ text of `Execute` is for the author of a stage):
   and `product`, EN-32). In a streaming run it is there in `end` alone. A merged
   raster is filled from `take` or `end`, in any order (`Store::merge`), so that
   no chunk waits for another. An output of more than 1 KiB says what it holds (`Execute::held`).
+
+What P2a-4i leaves to the parts that build on it:
+
+- P2a-5b. `runner::Runner::at_most` is set by `run::run`, as `revise` is, and
+  overwrites what a caller sets. `Outcome::peak_estimate` counts the estimates,
+  not what a chunk may come to keep, which makes others wait.
 
 What P2a-1 leaves to the packages that build on it:
 

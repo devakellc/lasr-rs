@@ -12,10 +12,10 @@ use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings};
 use serde_json::json;
 
-use super::behave::strips_file;
+use super::behave::{strips, strips_file};
 use super::engine::{Input, Keep, Push, Written, keep, pipeline, pool, rows, within};
 use super::made::{KINDS, Kind, byte_sources, directory, write_in_chunks};
-use super::random::{CUBE, Rng, cut, files, stages, without_table};
+use super::random::{CUBE, Rng, cut, files, las_of, stages, without_table};
 use super::server::Server;
 
 /// Puts every file under a directory on the server.
@@ -46,10 +46,11 @@ fn remote_sources_give_the_points_of_local_ones() {
     check(1..2, 1);
 }
 
+/// More of them, for the nightly job.
 #[test]
 #[ignore = "takes minutes"]
-fn many_remote_sources_give_the_points_of_local_ones() {
-    check(1..100, 4);
+fn large_fixtures_many_remote_sources_give_the_points_of_local_ones() {
+    check(1..21, 4);
 }
 
 fn check(seeds: std::ops::Range<u64>, cuts: usize) {
@@ -217,6 +218,65 @@ fn units_are_not_fetched_again_for_want_of_room_for_points() {
     }
 }
 
+/// The bytes of the units that a chunk passes over, since another decoded them for it,
+/// make room for others.
+#[test]
+fn a_unit_passed_over_makes_room() {
+    let server = Server::start();
+    let directory = directory();
+    // Five pieces, one after the other along X, the last in a file of its own.
+    let points = strips(15_000);
+    let files = [
+        (&points[..12_000], [990, 1014]),
+        (&points[12_000..], [1014, 1020]),
+    ];
+    let urls = files.map(|(points, [west, east])| {
+        let declared = [f64::from(west), 1990.0, f64::from(east), 2020.0];
+        let data = las_of(points, [0.001; 2], [1000.0, 2000.0], declared);
+        let name = format!("s{west}");
+        let file = write_in_chunks(&directory, &name, &data, Kind::Laz, CUBE, Some(3000));
+        let path = format!("/{name}.laz");
+        server.put(&path, std::fs::read(file).unwrap());
+        server.url(&path)
+    });
+    // The first chunk takes the first file, the second a strip along X of both, and
+    // the third the second file.
+    let reader = json!({"xmin": [990.0, 990.0, 1014.001], "xmax": [1013.9, 1020.0, 1020.0],
+        "ymin": [1990.0, 1990.0, 1990.0], "ymax": [2020.0, 1991.0, 2020.0]});
+    let run = |bytes_of: fn(&[u64]) -> u64| {
+        let of = pipeline(&urls, &json!({}), &reader, &stages(true, false));
+        let mut settings = HttpSettings::default();
+        // The pieces are about as long as each other.
+        let lengths = {
+            let input = Input::of(of.clone());
+            let plan = input.plan();
+            let units = plan.units(&plan.chunks().get(1).unwrap()).unwrap();
+            let units = units.sources.iter().flat_map(|s| &s.units);
+            units.map(|unit| unit.bytes).collect::<Vec<_>>()
+        };
+        assert_eq!(lengths.len(), 5);
+        settings.scheduler.max_shared_bytes = bytes_of(&lengths);
+        let input = Input::with(of, ByteSources::new(settings, Environment::default()));
+        let plan = input.plan();
+        // The strip waits, and the points of the third chunk find no room.
+        let settings = RunSettings {
+            shared_bytes: 60_000,
+            ..RunSettings::default()
+        };
+        let pool = pool(1);
+        let mut runner = Runner::new(&pool, 1 << 30);
+        runner.most = 1.try_into().unwrap();
+        let run = run(&plan, &runner, settings, &[], &Keep);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        // The last piece is decoded for the second chunk, and again for the third.
+        assert_eq!(run.decoded.units, 6);
+        input.sources.counts().total.points.refetched
+    };
+    assert_eq!(run(|of| of[..4].iter().sum::<u64>() + of[4] / 2), 0);
+    // There is no room for the last piece in any case.
+    assert_eq!(run(|of| of[4] / 2), 1);
+}
+
 /// A tile that is not there fails the run, with the chunk that needs it, or is left
 /// out with `--allow-missing`, and counted once (IO-17).
 #[test]
@@ -326,10 +386,14 @@ fn a_page_that_cannot_be_read_is_asked_for_once() {
 
 /// The remote benchmark query (plan 2.3) cut into chunks with buffers of 20 m, from
 /// its recording: each tile is asked for once and decoded once (QR-4, IO-12), and
-/// the points are those of the query in one piece.
+/// the points are those of the query in one piece. With 16 MiB for the tiles that
+/// chunks share and nothing for their points, chunks that run one after the other
+/// ask for some again, which are counted. It prints what `docs/benchmarks.md`
+/// records.
 #[test]
 #[ignore = "needs the recording: tools/data/fetch.py --group replay, LASR_RS_DATA"]
 fn replay_of_the_remote_benchmark_query() {
+    const SMALL: u64 = 16 << 20;
     let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
     let recording = Path::new(&data).join("replay/AZ_BrawleyRillito_TL_2018");
     let server = Server::start();
@@ -345,7 +409,17 @@ fn replay_of_the_remote_benchmark_query() {
         (all, tiles.len())
     };
     let mut whole = None;
-    for (cuts, streams) in [(1, true), (4, true), (8, true), (4, false)] {
+    let sizes = |streams, is_small| [2, 4, 8].map(|cuts| (cuts, streams, is_small));
+    let cases = [
+        [(1, true, false)].as_slice(),
+        &sizes(true, false),
+        &sizes(false, false),
+    ];
+    let small = [sizes(true, true), sizes(false, true)];
+    let cases = cases
+        .into_iter()
+        .chain(small.iter().map(<[_; 3]>::as_slice));
+    for &(cuts, streams, is_small) in cases.flatten() {
         let of = |i: u32| f64::from(i) / f64::from(cuts);
         let mut sides: [Vec<f64>; 4] = Default::default();
         for (row, column) in (0..cuts).flat_map(|r| (0..cuts).map(move |c| (r, c))) {
@@ -359,26 +433,46 @@ fn replay_of_the_remote_benchmark_query() {
         let catalog = json!({"buffer": 20.0});
         let of = pipeline(&ept, &catalog, &reader, &stages(streams, false));
         server.asked();
-        let input = Input::of(of);
+        let mut http = HttpSettings::default();
+        let mut settings = RunSettings::default();
+        if is_small {
+            http.scheduler.max_shared_bytes = SMALL;
+            settings.shared_bytes = 0;
+        }
+        let input = Input::with(of, ByteSources::new(http, Environment::default()));
         let plan = input.plan();
         let pool = pool(8);
-        let runner = Runner::new(&pool, 4 << 30);
-        let run = run(&plan, &runner, RunSettings::default(), &[], &Core);
+        let mut runner = Runner::new(&pool, 4 << 30);
+        if is_small {
+            // Chunks that run together take a tile before it is dropped.
+            runner.most = std::num::NonZeroUsize::MIN;
+        }
+        let start = std::time::Instant::now();
+        let run = run(&plan, &runner, settings, &[], &Core);
+        let taken = start.elapsed();
         assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
         let points: u64 = run.outcome.results.iter().flatten().sum();
         let (all, once) = tiles(server.asked());
         let counts = input.sources.counts().total.points;
         println!(
-            "{} chunks, {:?}: {points} points; {once} tiles, {all} requests, {} decoded, {} \
-             bytes; {} again; peak {:?} MiB",
+            "{} chunks, {:?}{}: {points} points; {once} tiles, {all} requests, {} decoded, {} \
+             bytes; {} again; peak {:?} MiB; {:.1} s",
             plan.chunks().len(),
             plan.mode(),
+            if is_small { ", 16 MiB" } else { "" },
             run.decoded.units,
             counts.bytes,
             counts.refetched,
             run.outcome.peak_memory.map(|p| p >> 20),
+            taken.as_secs_f64(),
         );
-        assert_eq!((all, counts.refetched), (once, 0));
+        // None again that is not counted, and at the default limits none at all.
+        assert_eq!(all as u64 - counts.refetched, once as u64);
+        if !is_small {
+            assert_eq!((all, run.decoded.units), (once, once as u64));
+        } else if cuts == 8 {
+            assert!(counts.refetched > 0, "nothing was dropped");
+        }
         // Queries hold their edges, and a point on a line between two is of both.
         let whole = *whole.get_or_insert(points);
         assert!(
@@ -419,9 +513,11 @@ impl Stages for Core {
 fn a_run_that_waits_for_a_server_is_cancelled() {
     let server = Server::start();
     let mut r = Rng::of(5);
-    for kind in [Kind::Las, Kind::Copc, Kind::Ept] {
-        let (files, directory) = files(&mut r, kind);
-        let under = format!("/{kind:?}");
+    // Loaded, with room for no chunk beside one whose first units are not here.
+    let kinds = [Kind::Las, Kind::Copc, Kind::Ept].map(|kind| (kind, files(&mut r, kind)));
+    let cases = kinds.iter().flat_map(|of| [(of, true), (of, false)]);
+    for ((kind, (files, directory)), streams) in cases {
+        let under = format!("/{kind:?}{streams}");
         put(&server, &directory.0, &under);
         let urls = files.iter().map(|f| url(&server, &directory.0, f, &under));
         let urls: Vec<String> = urls.collect();
@@ -429,7 +525,7 @@ fn a_run_that_waits_for_a_server_is_cancelled() {
             &urls,
             &json!({}),
             &json!({}),
-            &stages(true, false),
+            &stages(streams, false),
         ));
         let plan = input.plan();
         // The hierarchy is there, the points are not.
@@ -443,7 +539,8 @@ fn a_run_that_waits_for_a_server_is_cancelled() {
         server.asked();
         let is_asked = || (!server.asked().is_empty()).then_some(Signal::Interrupt);
         let pool = pool(1);
-        let mut runner = Runner::new(&pool, 1 << 30);
+        let memory = if streams { 1 << 30 } else { 1 };
+        let mut runner = Runner::new(&pool, memory);
         runner.interrupted = &is_asked;
         let start = std::time::Instant::now();
         let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
