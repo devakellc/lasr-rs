@@ -681,6 +681,15 @@ impl Pipeline {
         self.connections.get(index).copied().flatten()
     }
 
+    /// The matrix by which the stage at a place moves the points (ST-14); `None` for
+    /// one that does not.
+    pub fn moves_by(&self, index: usize) -> Option<&Matrix> {
+        match self.stages[self.connection(index)?].operation() {
+            Operation::LoadMatrix { matrix, .. } => Some(matrix),
+            _ => None,
+        }
+    }
+
     /// Whether a later stage takes the product of the stage at a place.
     pub fn is_taken(&self, index: usize) -> bool {
         self.connections.contains(&Some(index))

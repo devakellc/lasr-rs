@@ -127,6 +127,7 @@ pub fn try_run(id: &str, threads: usize) -> Result<Run, String> {
     }
     let of = |result: StageResult| match result {
         StageResult::WriteLas(_) => Value::Null,
+        StageResult::Matrix(rows) => json!(rows),
         result => {
             let result: Value = serde_json::from_str(&to_json(&[result])).unwrap();
             result[0]["summary"].clone()

@@ -41,6 +41,7 @@ const PRINT: Budget = Budget::new(4).with_fixed(16 << 10);
 /// tests that go through it.
 pub const REFUSED: &[&str] = &[
     "filter_text_after_number",
+    "load_matrix_check",
     "processing_independent_files_query",
     "reader_flag_on_stage",
     "reader_head_on_stage",
@@ -51,14 +52,6 @@ pub const REFUSED: &[&str] = &[
 /// packages of `docs/plan.md` that bring them. Reading one says that a stage is
 /// planned for phase 3; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`load_matrix` and `transform_with` a matrix (P3a-2)",
-        &[
-            "load_matrix_check",
-            "transform_matrix_rotate",
-            "transform_matrix_translate",
-        ],
-    ),
     (
         "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
         &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
@@ -86,7 +79,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "normalize_no_ground",
             "normalize_one_point",
             "normalize_raster",
-            "normalize_raster_nearest",
             "normalize_topography",
             "normalize_two_points",
         ],

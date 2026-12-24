@@ -342,6 +342,7 @@ impl<'c> ReadPlan<'c> {
                 let first = plan.chunks.iter().find(|chunk| plan.reads(chunk));
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
+            checks::after_matrix(&plan)?;
             checks::chunks(&plan, &mut warnings)?;
             plan.close();
         }
@@ -886,10 +887,42 @@ impl<'c> ReadPlan<'c> {
 
 #[cfg(test)]
 mod tests {
-    use super::{needs, whole_number};
+    use super::{ReadPlan, ReadSettings, needs, whole_number};
     use crate::describe::{BufferNeed, describe};
     use crate::pipeline;
     use lasr_core::Crs;
+    use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+
+    /// EN-24: the products of all stages stay until the chunk ends, whichever stage
+    /// needs most beside the points.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads a file")]
+    fn the_products_of_a_chunk_count_in_its_estimate() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/lasr/Example.las"
+        );
+        let text = serde_json::json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [file]}, {"algoname": "reader"},
+            {"algoname": "summarise", "metrics": ["z_max"]}, {"algoname": "filter"},
+        ]});
+        let pipeline = pipeline::read(text.to_string().as_bytes())
+            .unwrap()
+            .pipeline;
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+        let settings = ReadSettings::default();
+        let mut plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+        let of = |plan: &ReadPlan<'_>| {
+            let estimate = plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate;
+            (estimate.memory, estimate.reads.kept as u64)
+        };
+        let (before, points) = of(&plan);
+        plan.descriptions[1].memory.product_per_point = 100.0;
+        plan.descriptions[2].memory.product_per_point = 10.0;
+        assert!(points > 0);
+        assert_eq!(of(&plan).0, before + 110 * points);
+    }
 
     /// D253: a fixed need is a length in metres, in the unit of the CRS where the stage
     /// is.

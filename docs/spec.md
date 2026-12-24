@@ -3659,7 +3659,7 @@ and optional connections to earlier stages by identifier.
 | `rasterize` | `rasterize` | Array of the files written, in chunk order; for a `.vrt` output, the VRT path alone. Every chunk's file is listed (EN-46), except those of chunks stopped before the stage (EN-47); lasR lists wrong names when chunks have no point (V34) |
 | others of phase 2 | none | Nothing is returned |
 | `focal`, `pit_fill`, `spikefree` | `focal`, `pit_fill`, `spikefree` | As of `rasterize` |
-| `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (OQ-289) |
+| `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (D303) |
 | others of phase 3 | none | Nothing is returned |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
@@ -3717,6 +3717,7 @@ Before reading any point the planner decides what to read and how.
   - when a `write_las` with `keep_buffer` writes one file for the run: the
     points of the buffers of the pieces, along the cuts, would be written more
     than once;
+  - when a stage that runs over one chunk alone follows a matrix (ST-14);
   - for circle queries and for plain LAS or LAZ files, where EN-25 applies.
 
   An `info` does not prevent it: its text describes the source and needs no
@@ -4763,7 +4764,11 @@ the filters of cells, whose needs are in their own requirements.
   still holds when the matrix keeps the distances in x and y. One that tilts
   does not, nor one that scales or shears, which `check` false lets pass: after
   it a stage with a buffer need is an error at plan time unless the run has one
-  chunk.
+  chunk. In a run that has such a stage, or one of a raster behind the matrix,
+  no chunk is split (EN-12), so that a run that begins with one chunk keeps it.
+  A raster or a triangulation that a chunk made before the points were moved
+  cannot be taken after it, for its coordinates are the old ones: an error at
+  plan time (OQ-321).
 - **ST-15.** `load_raster` gives the cells as the file has them, on the grid of
   the file (V298, D258), and points are looked up in that grid. DM-26 to DM-28
   know one grid for the rasters that a run makes: when the cells of the file are
@@ -5453,6 +5458,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V329 | A raster of a triangulation counts the centre of a cell as inside a triangle when it lies up to 0.14 mm beside it (`TriangleXYZ::contains`: a squared distance of 2 × 10⁻⁸, in the unit of the coordinates), and takes the plane of whichever such triangle comes last. Of a canopy model of 0.5 m from the first returns of `Topography.las` 15 of 326,914 cells differ by more than 1 mm from the value in the triangle that holds the centre, by up to 66 mm, and one of them lies outside the hull; of a DTM of 1 m 1 of 81,653, by 2 mm (run in the reference image against `spikes/src/delaunay.rs`, each cell checked with exact numbers) | The triangle that holds the centre (ST-12) | No cell depends on the order of the triangles |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
+| V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5652,6 +5658,8 @@ they stay cheap:
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
 | OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; to be built by P3a-4 |
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
+| OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a) | Open |
+| OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered | Open |
 
 ## 15. References
 
@@ -5769,9 +5777,8 @@ its stage's parameter needs (phase 3 onwards).
 | `sampling_voxel`, `sampling_pixel`: `method` | string |
 | `buffer`, `chunk`, `res`, `window`, `default_value`, `zwbin`, `iwbin`, `scale`, `offset`, `value` | number |
 | `noprocess` | array of booleans |
-| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose`, `check`, `bilinear` | boolean |
-| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type`, `connect`, `operator`, `store_in_attribute` | string |
-| `matrix` | array of 16 numbers |
+| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose` | boolean |
+| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type` | string |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
 | `epsg`, `index`, `version`, `pdrf` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
@@ -7601,3 +7608,13 @@ P3-1, the corpus of phase 3 (2026-12-24):
   `load_matrix` adds to the result.
 - EN-9 has the results of the stages of phase 3, and appendix B the shapes of
   their keys, as lasR's builders write them.
+
+P3a-2, products and connections, and points moved by a matrix (2026-12-24):
+
+- EN-1 and EN-32 say what is checked of a connection and what a product counts
+  in. The table of 8.3 is that of the code: a test compares them. 8.3 says that
+  `transform_with` a matrix can stream, and that a connected `rasterize` cannot.
+- EN-12 and ST-14: no chunk is split in a run where a stage after a matrix asks
+  for one chunk.
+- New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
+  product of the old coordinates.

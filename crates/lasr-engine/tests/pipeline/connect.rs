@@ -74,6 +74,13 @@ fn a_connection_that_cannot_be_is_refused() {
                 .into(),
         ),
         (
+            vec![raster("a"), matrix("m"), transform("m"), transform("a")],
+            "stage 5, 'transform_with': `connect` names stage 2, 'rasterize', whose raster has \
+             the coordinates that the points had before stage 4, 'transform_with' moved them by a \
+             matrix"
+                .into(),
+        ),
+        (
             vec![json!({"algoname": "transform_with"})],
             format!(
                 "stage 2, 'transform_with': `connect`, the `uid` of an earlier stage that makes \

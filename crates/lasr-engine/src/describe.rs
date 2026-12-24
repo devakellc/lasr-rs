@@ -18,7 +18,7 @@ use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
+use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -234,6 +234,40 @@ pub enum KeepsChunks {
     StopIf,
     /// It keeps the first points of each chunk (FX-16, D208).
     Head,
+    /// It comes after a matrix that moves the points, and runs over one chunk alone
+    /// (D251).
+    Moved,
+}
+
+/// Why a stage after a matrix runs over one chunk alone (D251, ST-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneChunk {
+    /// It makes or reads a raster: the grid of the run is not known before all points
+    /// are moved.
+    Raster,
+    /// It needs a buffer, and the matrix does not keep distances in x and y: the
+    /// neighbours of a point may be beyond it.
+    Buffer,
+}
+
+/// Whether a stage asks for a run of one chunk because of a matrix before it, and the
+/// stage that moves the points by it.
+pub(crate) fn needs_one_chunk(
+    pipeline: &Pipeline,
+    all: &[Description],
+    stage: usize,
+) -> Option<(usize, OneChunk)> {
+    let is_raster = |of: usize| {
+        let makes = pipeline.stages()[of].operation().links().makes;
+        makes == Some(ProductKind::Raster)
+    };
+    let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
+    if is_raster(stage) || pipeline.connection(stage).is_some_and(is_raster) {
+        return before.next().map(|(at, _)| (at, OneChunk::Raster));
+    }
+    all[stage].buffer?;
+    let (at, _) = before.find(|(_, matrix)| !matrix.keeps_distances())?;
+    Some((at, OneChunk::Buffer))
 }
 
 /// An estimate of the memory that a stage needs for a chunk beside its cloud
@@ -272,34 +306,41 @@ impl Memory {
 /// The descriptions of the stages of a pipeline, in order.
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
-    all.map(|(index, stage)| {
-        let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
-        let taken = pipeline.connection(index);
-        let mut description = Description::of(stage);
-        let is_connected =
-            taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
-        if is_connected && description.loads.is_none() {
-            description.loads = Some(Loads::Connection);
-            // Alone, it streams, and leaves the cells at the edge to its neighbours.
-            if let Operation::Rasterize { res, window, .. } = stage.operation() {
-                let files = Files::of(stage.output(), true);
-                description.buffer = Some(buffer(*res, *window, files));
+    let mut all: Vec<Description> = all
+        .map(|(index, stage)| {
+            let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
+            let taken = pipeline.connection(index);
+            let mut description = Description::of(stage);
+            let is_connected =
+                taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
+            if is_connected && description.loads.is_none() {
+                description.loads = Some(Loads::Connection);
+                // Alone, it streams, and leaves the cells at the edge to its neighbours.
+                if let Operation::Rasterize { res, window, .. } = stage.operation() {
+                    let files = Files::of(stage.output(), true);
+                    description.buffer = Some(buffer(*res, *window, files));
+                }
             }
-        }
-        if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
-            if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
-                let coordinates = [canonical::X, canonical::Y, canonical::Z];
-                description.attributes.reads = Names::these(coordinates);
-                description.attributes.writes = set(coordinates);
+            if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
+                if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
+                    let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                    description.attributes.reads = Names::these(coordinates);
+                    description.attributes.writes = set(coordinates);
+                }
+                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                    cell,
+                    ..BufferNeed::of(cell)
+                });
             }
-            description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
-                cell,
-                ..BufferNeed::of(cell)
-            });
+            description
+        })
+        .collect();
+    for index in 0..all.len() {
+        if needs_one_chunk(pipeline, &all, index).is_some() {
+            all[index].keeps_chunks.get_or_insert(KeepsChunks::Moved);
         }
-        description
-    })
-    .collect()
+    }
+    all
 }
 
 /// The size of the cells of the raster that a stage makes, when the pipeline tells it.

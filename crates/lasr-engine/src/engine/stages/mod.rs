@@ -2,13 +2,14 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod delete;
+mod matrix;
 mod summarise;
 
 use std::fmt;
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
-use crate::pipeline::{Operation, StageName};
+use crate::pipeline::{Operation, ProductKind, StageName};
 
 /// Why a stage refuses a run before a point is read (EN-10).
 #[derive(Debug)]
@@ -63,6 +64,12 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         Operation::Reader(_) | Operation::StopIf(_) | Operation::SetCrs { .. } => None,
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
+        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+        {
+            some(matrix::transform())
+        }
         _ => {
             return Err(Refused {
                 stage: setup.name(),

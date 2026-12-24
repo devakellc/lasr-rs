@@ -170,8 +170,26 @@ pub(super) fn resolve(stages: &[Stage], first: usize) -> Result<Vec<Option<usize
                 false => format!("`connect` names {}, which comes after it", name(from)),
             });
         }
-        match stages[from].operation.links().makes {
-            Some(kind) if links.takes.contains(&kind) => Ok(Some(from)),
+        let made = stages[from].operation.links();
+        match made.makes {
+            Some(kind) if links.takes.contains(&kind) => {
+                // A stage in between that takes a matrix moves the points (OQ-321).
+                let mut between = (from + 1..place).filter(|at| {
+                    let maker = stages[*at].connect().and_then(|uid| all.get(uid));
+                    maker.is_some_and(|(maker, _)| {
+                        stages[*maker].operation.links().makes == Some(ProductKind::Matrix)
+                    })
+                });
+                match between.next().filter(|_| !made.of_run) {
+                    None => Ok(Some(from)),
+                    Some(moves) => refused(format!(
+                        "`connect` names {}, whose {kind} has the coordinates that the points had \
+                         before {} moved them by a matrix",
+                        name(from),
+                        name(moves)
+                    )),
+                }
+            }
             Some(kind) => refused(format!(
                 "`connect` names {}, which makes a {kind}, and it takes {}",
                 name(from),

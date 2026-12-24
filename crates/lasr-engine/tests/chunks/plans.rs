@@ -109,6 +109,7 @@ fn every_case_of_the_small_fixtures_is_planned() {
         "defect_truncated_last_record",
         "edit_attribute_missing",
         "filter_text_after_number",
+        "load_matrix_check",
         "summarise_las15",
         "summarise_metrics_name_tail",
         "write_las_gps_adjusted_first",

@@ -433,9 +433,8 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             }
         }
         "load_matrix" => {
-            let numbers = object.required("matrix", |object, key| {
-                object.list(key, "an array of 16 numbers", number)
-            })?;
+            let numbers =
+                object.required("matrix", |object, key| object.list(key, NUMBERS, number))?;
             let numbers: Result<[f64; 16], _> = numbers.try_into();
             let numbers = numbers.map_err(|numbers: Vec<f64>| {
                 format!("`matrix` must hold 16 numbers, and holds {}", numbers.len())
