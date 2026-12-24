@@ -29,11 +29,14 @@ mod smoothing;
 mod tests;
 
 use std::fmt;
+use std::num::NonZeroUsize;
 
 use lasr_core::BoundingBox;
 use rayon::prelude::*;
 
-/// The points of a block of work.
+/// The points or particles of a block of work, and the fewest for a thread, about half
+/// a millisecond of a step. With less the threads would wait for each other more than
+/// they work, all the more on a machine that is busy with something else.
 const WORK: usize = 1 << 16;
 
 /// The particles that the cloth has beyond the points on each side.
@@ -211,7 +214,9 @@ fn particles(min: f64, max: f64, resolution: f64) -> f64 {
 ///
 /// Of points equally close to a particle, the first is the ground under it: the
 /// result depends on the order of the points there, as in lasR, and on nothing
-/// else (EN-40). It runs on the current pool of rayon.
+/// else (EN-40). It runs on the current pool of rayon, on `threads` of its threads at
+/// most: the threads of one cloth wait for each other, so that several cloths side by
+/// side are faster with fewer each (D322).
 ///
 /// # Errors
 ///
@@ -225,7 +230,9 @@ pub fn classify(
     y: &[f64],
     z: &[f64],
     parameters: &Parameters,
+    threads: NonZeroUsize,
 ) -> Result<Vec<bool>, Error> {
+    let threads = threads.get();
     assert!(
         x.len() == y.len() && y.len() == z.len(),
         "columns of different lengths"
@@ -235,9 +242,10 @@ pub fn classify(
         return Ok(Vec::new());
     }
     let points = Points { x, y, z };
-    let cloth = Cloth::of(points, parameters)?;
-    let heights = drape(points, &cloth, parameters)?;
-    Ok(cloth.near(points, &heights, parameters.class_threshold.into()))
+    let cloth = Cloth::of(points, parameters, threads)?;
+    let heights = drape(points, &cloth, parameters, threads)?;
+    let threshold = parameters.class_threshold.into();
+    Ok(cloth.near(points, &heights, threshold, threads))
 }
 
 /// The columns of the points.
@@ -266,10 +274,10 @@ struct Cloth {
 
 impl Cloth {
     /// The cloth over the points, of which there is one at least.
-    fn of(points: Points<'_>, parameters: &Parameters) -> Result<Self, Error> {
-        let (xmin, xmax) = range(points.x);
-        let (ymin, ymax) = range(points.y);
-        let (zmin, zmax) = range(points.z);
+    fn of(points: Points<'_>, parameters: &Parameters, threads: usize) -> Result<Self, Error> {
+        let (xmin, xmax) = range(points.x, threads);
+        let (ymin, ymax) = range(points.y, threads);
+        let (zmin, zmax) = range(points.z, threads);
         if [xmin, xmax, ymin, ymax, zmin, zmax]
             .iter()
             .any(|v| !v.is_finite())
@@ -314,7 +322,13 @@ impl Cloth {
 
     /// Whether each point lies within `threshold` of the cloth, whose height
     /// between four particles is bilinear.
-    fn near(&self, points: Points<'_>, heights: &[f64], threshold: f64) -> Vec<bool> {
+    fn near(
+        &self,
+        points: Points<'_>,
+        heights: &[f64],
+        threshold: f64,
+        threads: usize,
+    ) -> Vec<bool> {
         let last = heights.len() - 1;
         let near = |i: usize| {
             let (dx, dy) = (points.x[i] - self.x, points.y[i] - self.y);
@@ -334,14 +348,20 @@ impl Cloth {
         };
         (0..points.x.len())
             .into_par_iter()
-            .with_min_len(WORK)
+            .with_min_len(block(points.x.len(), threads))
             .map(near)
             .collect()
     }
 }
 
+/// The size of the blocks in which this many values are worked on: no more of them than
+/// `threads`.
+fn block(values: usize, threads: usize) -> usize {
+    WORK.max(values.div_ceil(threads))
+}
+
 /// The least and the largest value; NaN when there is one.
-fn range(values: &[f64]) -> (f64, f64) {
+fn range(values: &[f64], threads: usize) -> (f64, f64) {
     let widen = |(min, max): (f64, f64), (low, high): (f64, f64)| {
         if min.is_nan() || low.is_nan() {
             (f64::NAN, f64::NAN)
@@ -351,16 +371,21 @@ fn range(values: &[f64]) -> (f64, f64) {
     };
     let none = (f64::INFINITY, f64::NEG_INFINITY);
     values
-        .par_chunks(WORK)
+        .par_chunks(block(values.len(), threads))
         .map(|block| block.iter().fold(none, |range, &v| widen(range, (v, v))))
         .reduce(|| none, widen)
 }
 
 /// The heights of the cloth once it has fallen, upside down.
-fn drape(points: Points<'_>, cloth: &Cloth, parameters: &Parameters) -> Result<Vec<f64>, Error> {
+fn drape(
+    points: Points<'_>,
+    cloth: &Cloth,
+    parameters: &Parameters,
+    threads: usize,
+) -> Result<Vec<f64>, Error> {
     let heights::Ground { heights, stuck } = heights::ground(points, cloth, parameters)?;
     let stuck = parameters.slope_smooth.then_some(stuck);
-    let (mut positions, mut movable) = simulation::run(&heights, cloth, parameters)?;
+    let (mut positions, mut movable) = simulation::run(&heights, cloth, parameters, threads)?;
     if let Some(stuck) = stuck {
         smoothing::run(&mut positions, &mut movable, &heights, stuck, cloth)
             .map_err(|_| no_memory(cloth, parameters))?;

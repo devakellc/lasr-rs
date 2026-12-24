@@ -296,6 +296,7 @@ with evidence; the step is named.
 | D311 | Parameters of `classify_with_csf` that make no sense | A `time_step` of 0 or less and a `class_threshold` below 0 are errors before the run; a `class_threshold` of 0 is taken. lasR takes them all. Answers OQ-284 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D312 | A coordinate that is NaN or infinite, for `classify_with_csf` | An error that names the point: the scale or offset of the file is damaged, and nothing else would say so. Answers OQ-285 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D313 | The marks that lasR's search for heights leaves on the cloth | They stay as in lasR, bit for bit being the measure of this stage (D255), though they look like a flag that was not put back. Answers OQ-286 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D322 | How many threads one cloth of `classify_with_csf` may use | The threads of the pool divided by the chunks that run side by side, at least one, so that a run of one chunk uses them all. Threads that work on one cloth wait for each other: four cloths side by side on 8 threads took up to three times as long as with one thread each. The classes do not depend on it, only the time | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4663,6 +4664,7 @@ points of its filter, and sets the classes is a part of phase 3.
   - Threads work on bands of 8 rows, each band 4 columns per row behind the one
     before. Two particles have a neighbour in common only within 4 rows and 4
     columns, so that the order of any two such particles is that of one thread.
+    A cloth takes as many threads as the stage allows it (D322).
   - The memory is known before any is taken: 29 bytes for a particle, 30 with
     `slope_smooth`, and one for each point; 120 MB for a square of 1 km at 0.5 m.
     More than 2³¹ − 1 particles, as many as lasR can count, are an error, and so

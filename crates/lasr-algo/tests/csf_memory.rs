@@ -5,6 +5,8 @@
 
 #![cfg(all(target_os = "linux", not(miri)))]
 
+use std::num::NonZeroUsize;
+
 use lasr_algo::csf::{Parameters, classify, memory};
 use lasr_core::BoundingBox;
 
@@ -66,7 +68,7 @@ fn measure(points: usize, slope_smooth: bool) {
     let bounds = BoundingBox::new(0.0, 0.0, side, side).unwrap();
     let said = memory(&bounds, &parameters) + x.len() as u64;
     let before = peak();
-    let ground = classify(x, y, z, &parameters).unwrap();
+    let ground = classify(x, y, z, &parameters, NonZeroUsize::MAX).unwrap();
     let grown = peak() - before;
     assert_eq!(ground.len(), x.len());
     println!(

@@ -8,6 +8,7 @@
 //!
 //! A word `smooth` among the arguments switches `slope_smooth` on.
 
+use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use lasr_algo::csf::{Parameters, classify};
@@ -45,7 +46,7 @@ fn main() -> std::io::Result<()> {
         let pool = pool.build().expect("a pool of threads");
         let start = Instant::now();
         let ground = pool
-            .install(|| classify(&x, &y, &z, &parameters))
+            .install(|| classify(&x, &y, &z, &parameters, NonZeroUsize::MAX))
             .expect("the ground");
         println!(
             "{threads} threads: {:.3} s, {} of {} points are ground",

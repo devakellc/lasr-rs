@@ -4,6 +4,7 @@
 //! by `tools/reference/run.sh csf`).
 
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -60,13 +61,17 @@ impl Cloud {
     }
 
     fn classify(&self, parameters: &Parameters) -> Result<Vec<bool>, Error> {
-        classify(&self.x, &self.y, &self.z, parameters)
+        classify(&self.x, &self.y, &self.z, parameters, NonZeroUsize::MAX)
     }
 
-    /// The bits of the heights of the cloth.
+    /// The bits of the heights of the cloth, made by this many threads at most.
+    fn drape_by(&self, parameters: &Parameters, threads: usize) -> Vec<u64> {
+        let cloth = Cloth::of(self.points(), parameters, threads).unwrap();
+        bits(&drape(self.points(), &cloth, parameters, threads).unwrap())
+    }
+
     fn drape(&self, parameters: &Parameters) -> Vec<u64> {
-        let cloth = Cloth::of(self.points(), parameters).unwrap();
-        bits(&drape(self.points(), &cloth, parameters).unwrap())
+        self.drape_by(parameters, usize::MAX)
     }
 }
 
@@ -426,10 +431,11 @@ fn the_cloth_is_that_of_one_particle_after_the_other() {
         let parameters = random_parameters(&mut random);
         let expected = plain::Plain::new(cloud.points(), &parameters).run(&parameters);
         for threads in [1, random.of(&[2, 3, 8])] {
-            let found = on_threads(threads, || cloud.drape(&parameters));
+            let most = random.of(&[1, 2, usize::MAX]);
+            let found = on_threads(threads, || cloud.drape_by(&parameters, most));
             assert!(
                 found == expected,
-                "round {round}, {threads} threads, {} points, {parameters:?}",
+                "round {round}, {threads} threads, {most} at most, {} points, {parameters:?}",
                 cloud.x.len()
             );
         }
@@ -494,7 +500,7 @@ fn compare_search(points: &[[f64; 3]]) {
         ..Parameters::default()
     };
     let cloud = Cloud::new(points);
-    let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+    let cloth = Cloth::of(cloud.points(), &parameters, 1).unwrap();
     let found = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
     let expected = plain::Plain::new(cloud.points(), &parameters).ground();
     let stuck = found.stuck.iter().map(|&mark| mark != 0).collect();
@@ -595,7 +601,7 @@ fn equally_near_points_give_the_height_of_the_first() {
             cloth_resolution: 1.0,
             ..Parameters::default()
         };
-        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        let cloth = Cloth::of(cloud.points(), &parameters, 1).unwrap();
         let ground = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
         let particle = 2 * cloth.columns + 3;
         assert_eq!(ground.heights[particle], -expected);
@@ -733,7 +739,7 @@ fn odd_clouds_and_parameters_have_a_result() {
             iterations: 3,
             ..defaults
         };
-        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        let cloth = Cloth::of(cloud.points(), &parameters, 1).unwrap();
         assert_eq!(((last - cloth.y) / step) as usize, cloth.rows - 1);
         assert_eq!(cloud.classify(&parameters), Ok(vec![true; 3]));
     }
@@ -800,9 +806,14 @@ fn digest(words: impl Iterator<Item = u64>) -> u64 {
 
 fn result(cloud: &Cloud, parameters: &Parameters) -> String {
     let points = cloud.points();
-    let cloth = Cloth::of(points, parameters).unwrap();
-    let heights = drape(points, &cloth, parameters).unwrap();
-    let classes = cloth.near(points, &heights, parameters.class_threshold.into());
+    let cloth = Cloth::of(points, parameters, 1).unwrap();
+    let heights = drape(points, &cloth, parameters, usize::MAX).unwrap();
+    let classes = cloth.near(
+        points,
+        &heights,
+        parameters.class_threshold.into(),
+        usize::MAX,
+    );
     format!(
         "{} {:016x} {} {:016x}",
         heights.len(),
