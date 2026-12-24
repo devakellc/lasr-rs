@@ -1,0 +1,124 @@
+//! The interface of lasr-rs for programs that have it inside (BN-3): the one module of
+//! this crate whose items stay as they are from version to version (BN-9). `lasr` itself
+//! is written on it.
+//!
+//! A [`Pipeline`] is read from the JSON that lasR's front ends write. It says what its
+//! stages make and need without being run. [`Run::start`] runs it, and [`Run::plan`] says
+//! what a run would read. Both have a thread of their own: the caller asks for their
+//! [`Event`]s, may [stop](Run::stop) them at any time, and takes the [`Outcome`].
+//!
+//! ```no_run
+//! use lasr_engine::api::{Options, Pipeline, Run};
+//!
+//! let text = r#"{"pipeline": [
+//!     {"algoname": "build_catalog", "files": ["forest.laz"]},
+//!     {"algoname": "reader"},
+//!     {"algoname": "rasterize", "res": 1, "window": 1, "method": ["max"], "output": "chm.tif"}
+//! ]}"#;
+//! let run = Run::start(Pipeline::from_text(text)?, Options::default());
+//! // Warnings, errors, what stages say, and progress, each as `lasr` prints it.
+//! let outcome = run.wait_with(|event| eprintln!("{event}"));
+//! if let Some(result) = outcome.result() {
+//!     println!("{result}"); // [{"rasterize": ["chm.tif"]}]
+//! }
+//! # Ok::<(), lasr_engine::api::InputError>(())
+//! ```
+//!
+//! The result and the report are JSON texts, which `docs/results.md` describes.
+//!
+//! # A front end that can be interrupted
+//!
+//! R and Python allow their own functions on one thread alone, and look there whether the
+//! user pressed Ctrl-C. So a run calls nothing of the caller from another thread: the
+//! caller comes for the events, and waits as long as it likes for the next one.
+//!
+//! ```no_run
+//! use std::time::Duration;
+//! use lasr_engine::api::{Event, Kind, Next, Options, Pipeline, Run};
+//! # fn interrupted_by_user() -> bool { false }
+//!
+//! let options = Options::from_json(r#"{"threads": 8, "memory": "16G", "keep-going": true}"#)?;
+//! let run = Run::start(Pipeline::from_file("pipeline.json")?, options);
+//! loop {
+//!     // In each turn, also while events pour in. It may be asked to stop again.
+//!     if interrupted_by_user() {
+//!         run.stop();
+//!     }
+//!     match run.next(Duration::from_millis(100)) {
+//!         Next::Event(Event::Progress(p)) => eprintln!("chunk {} of {}", p.chunks, p.of),
+//!         Next::Event(event) => eprintln!("{event}"),
+//!         Next::Quiet => {}
+//!         Next::Ended => break,
+//!     }
+//! }
+//! let outcome = run.wait();
+//! match outcome.kind() {
+//!     Kind::Completed => println!("done"),
+//!     // Such as: 3 of 40 chunks failed.
+//!     Kind::Incomplete => println!("not whole: {}", outcome.error().unwrap_or_default()),
+//!     _ => std::process::exit(outcome.exit_status().into()),
+//! }
+//! # Ok::<(), lasr_engine::api::InputError>(())
+//! ```
+//!
+//! # Without a run
+//!
+//! ```no_run
+//! use lasr_engine::api::{Makes, Options, Pipeline, Run};
+//!
+//! let pipeline = Pipeline::from_file("pipeline.json")?;
+//! for stage in pipeline.stages() {
+//!     if stage.makes == Makes::Raster && !stage.output {
+//!         println!("stage {}, {}, makes a raster for later stages", stage.number, stage.name);
+//!     }
+//! }
+//! let needs = pipeline.needs();
+//! println!("a buffer of {}, points batch by batch: {}", needs.buffer, needs.streams);
+//!
+//! // Opens the sources, which can take minutes and can be stopped as a run; reads no
+//! // point and writes nothing.
+//! let outcome = Run::plan(pipeline, Options::default()).wait_with(|event| eprintln!("{event}"));
+//! if let Some(plan) = outcome.plan() {
+//!     println!("{plan}\n{}", plan.to_json());
+//! }
+//! # Ok::<(), lasr_engine::api::InputError>(())
+//! ```
+//!
+//! # What a run does to the process
+//!
+//! It listens to no signal, prints nothing, and never ends the process. Its threads end
+//! with it. A panic in a run is an error of that run; a hook notes its place, and then
+//! calls the one that was there. While a run goes on, the process stays in its current
+//! directory, of which relative names are, and leaves its environment as it is, from which
+//! come the access to S3 and the proxies.
+//!
+//! It raises no limit of open files. A run holds up to 96 local sources open, and beside
+//! them its outputs: one for each chunk that runs, for each stage that writes, and one
+//! for each file of the whole run. With less than that it closes sources and opens them
+//! again, which takes time, and warns; an output that cannot be opened is an error. macOS
+//! gives a process 256, often too few: a program raises that limit to some thousands
+//! (`setrlimit`, `ulimit -n`) before it runs a pipeline over many tiles.
+//!
+//! # Errors
+//!
+//! What stands in the way of a run is no `Err` but its outcome, so that a front end has
+//! one path for all of it: [`Kind::Refused`] before a point was read, [`Kind::Failed`]
+//! after that. Only a text that is no pipeline, or no options, is an [`InputError`],
+//! which knows the line or the stage.
+//!
+//! Enums and structs that are `non_exhaustive` can get more kinds and fields.
+
+mod info;
+pub(crate) mod options;
+mod pipeline;
+mod run;
+mod work;
+
+pub use info::{Info, Location};
+pub use options::Options;
+pub use pipeline::{InputError, Makes, Needs, Pipeline, Stage};
+pub use run::{Event, Kind, Next, Outcome, Plan, Progress, Run};
+
+pub(crate) use run::Shared;
+
+pub use crate::{LASR_COMMIT, LASR_VERSION, REMOTE, VERSION};

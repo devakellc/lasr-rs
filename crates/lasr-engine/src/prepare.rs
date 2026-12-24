@@ -252,9 +252,23 @@ impl Prepared {
     /// The file cannot be read, holds no pipeline that can be run, or
     /// `--temp-dir` names no directory of this machine.
     pub fn read(path: &Path, options: RunOptions) -> Result<Self, Refused> {
+        let document = pipeline::read(&text_of(path)?)?;
+        Self::of(document, Some(path), options)
+    }
+
+    /// As [`read`](Self::read), of a document that was read, from the file `path` when it
+    /// came from one.
+    ///
+    /// # Errors
+    ///
+    /// `--temp-dir` names no directory of this machine.
+    pub fn of(
+        document: Document,
+        path: Option<&Path>,
+        options: RunOptions,
+    ) -> Result<Self, Refused> {
         let files = OutputFiles::new(options.keep_partial, options.temp_dir.clone())?;
-        let text = text_of(path)?;
-        let Document { pipeline, warnings } = pipeline::read(&text)?;
+        let Document { pipeline, warnings } = document;
         let mut warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
         let machine = Machine {
             threads: thread::available_parallelism(),
@@ -263,10 +277,10 @@ impl Prepared {
         };
         let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
         // A pipe holds nothing that an output could replace.
-        let is_file = path.metadata().is_ok_and(|m| m.is_file());
+        let path = path.filter(|path| path.metadata().is_ok_and(|m| m.is_file()));
         Ok(Self {
             sources: ByteSources::new(settings.http.clone(), Environment::from_process()),
-            inputs: Vec::from_iter(is_file.then(|| Location::Local(path.to_owned()))),
+            inputs: Vec::from_iter(path.map(|path| Location::Local(path.to_owned()))),
             pipeline,
             options,
             settings,
@@ -340,7 +354,7 @@ impl Prepared {
 }
 
 /// The text in the file of a pipeline, of a bounded length.
-fn text_of(path: &Path) -> Result<Vec<u8>, Refused> {
+pub(crate) fn text_of(path: &Path) -> Result<Vec<u8>, Refused> {
     let failed = |error| {
         Refused::Source(lasr_io::Error::File {
             path: path.to_owned(),

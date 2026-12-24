@@ -3,6 +3,7 @@
 //!
 //! - AR-1: a workspace crate depends only on the workspace crates AR-1 allows,
 //!   in every dependency table (normal, dev, build, per target);
+//! - D406: `lasr-cli` uses `lasr-engine` by its library interface, as any program does;
 //! - QR-15: the keyword `unsafe` appears only in the two allowed module files.
 //!
 //! The compiler already rejects `unsafe` code outside the modules marked
@@ -105,6 +106,68 @@ fn unsafe_appears_only_in_the_allowed_modules() {
         }
     }
     assert!(violations.is_empty(), "\n{}\n", violations.join("\n"));
+}
+
+/// The modules of `lasr-engine` that the command line may name (BN-3, D406).
+const OF_THE_ENGINE: [&str; 2] = ["api", "process"];
+
+#[test]
+fn the_command_line_uses_the_library_interface_alone() {
+    let sources = files(
+        &workspace_root().join("crates/lasr-cli/src"),
+        |name| name.ends_with(".rs"),
+        &[],
+    );
+    let mut violations = Vec::new();
+    let mut found = 0;
+    for source in sources {
+        let text = read(&source);
+        for (number, name) in engine_names(&text) {
+            found += 1;
+            if !OF_THE_ENGINE.contains(&name.as_str()) {
+                violations.push(format!("{}:{number}: `{name}`", source.display()));
+            }
+        }
+    }
+    assert!(found > 0, "the crate names nothing of lasr-engine");
+    assert!(violations.is_empty(), "\n{}\n", violations.join("\n"));
+}
+
+/// What a source names right after `lasr_engine`, and the lines; empty for what is no
+/// module: a list in braces, another name for the crate, everything of it.
+fn engine_names(source: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    for (number, line) in (1..).zip(source.lines()) {
+        let code = line.split("//").next().unwrap_or_default();
+        for (at, name) in code.match_indices("lasr_engine") {
+            // The end of a longer name.
+            if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let after = code[at + name.len()..]
+                .strip_prefix("::")
+                .unwrap_or_default();
+            let end = after.find(|c: char| !c.is_alphanumeric() && c != '_');
+            found.push((number, after[..end.unwrap_or(after.len())].to_owned()));
+        }
+    }
+    found
+}
+
+#[test]
+fn names_of_the_engine_are_found_in_every_form() {
+    let source = "\
+// lasr_engine::pipeline in a comment
+use lasr_engine::api::Run;
+use lasr_engine::{api, prepare};
+use lasr_engine as other;
+fn not_lasr_engine() { lasr_engine::platform::raise_open_files(); }
+";
+    let names = [(2, "api"), (3, ""), (4, ""), (5, "platform")];
+    assert_eq!(
+        engine_names(source),
+        names.map(|(line, name)| (line, name.to_owned()))
+    );
 }
 
 #[test]

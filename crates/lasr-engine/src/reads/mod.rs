@@ -319,6 +319,19 @@ fn needs(
     (needs, before.iter().map(Need::reach).collect())
 }
 
+/// The buffer of a run of this pipeline before its sources are known, in the unit of the
+/// coordinates: these are taken for metres where a stage needs a length in metres, and
+/// the cells of a raster file for points. The buffer that the pipeline asks for is in it.
+pub(crate) fn buffer_before(pipeline: &Pipeline, descriptions: &[Description]) -> f64 {
+    let options = pipeline.catalog();
+    if options.independent_files {
+        return 0.0;
+    }
+    let (needs, _) = needs(pipeline, None, 0.0, descriptions);
+    // One that is no number is refused with the plan.
+    Buffer::new(options.buffer, needs).map_or(options.buffer, |buffer| buffer.width())
+}
+
 /// How many cells around the region of each chunk a filter of cells writes into the raster
 /// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
 /// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
