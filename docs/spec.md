@@ -1038,9 +1038,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   ended early, which IO-9 retries (IO-15). So once the length of an object is
   known, no read comes back short in silence. An answer whose end only the end
   of the connection marks gives no length (IO-15). The length of a local file is
-  the one it has when it is opened; one that shrinks after that and ends before
-  a range does is a final error too. Local files, HTTP objects and S3 objects
-  are byte sources. Readers never assume a file system.
+  the one it has when it is opened first; one that shrinks after that and ends
+  before a range does is a final error too, and so is one that is another file,
+  or was written to, when it is opened again (IO-5). Local files, HTTP objects
+  and S3 objects are byte sources. Readers never assume a file system.
 - **IO-2.** Accepted locations: a local path; `http://` and `https://` URLs;
   `s3://bucket/key`. For compatibility with lasR pipelines, the prefixes
   `/vsicurl/` and `/vsis3/` are accepted and mapped to the two forms above.
@@ -1106,6 +1107,33 @@ Version 1 carries the CRS and never transforms coordinates (D4).
 - **IO-5.** Local files are read with positional reads from the calling
   thread. They do not go through the I/O scheduler. What is no regular file is
   refused before it is opened: a named pipe would never answer.
+
+  Any number of local files is in use at once, and at most 96 of them are open in
+  the process (`MAX_OPEN_FILES`; OQ-188): a process may open 256 files on macOS
+  and 1,024 on Linux, unless it is told otherwise. When another file is needed,
+  the one read longest ago is closed, and opened again when it is read; reads
+  between two openings are not told apart. So 96 files are read at the same
+  moment, each by any number of threads. A read of one more waits until any of the
+  reads in progress ends, and reads that come after it wait behind it. A read
+  holds one descriptor and waits for no other, so that the wait ends unless every
+  one of the 96 hangs, as on a network mount that went away. When the system
+  refuses a descriptor before the 96 are held, idle files are closed one after
+  the other, the reads in progress waited for, and the file tried after each:
+  only when none of these files is open any more is it an error, of the run
+  (IO-17).
+
+  A file that is opened again must have the length and the time of modification
+  that it had when it was opened first, and on Unix the same device and number,
+  elsewhere the same time of creation. Otherwise the read fails with an error of
+  the run that says that the file changed: that it is no longer there, that
+  another is in its place, or that it was written to. A file that stays open is
+  not looked at, which would cost each read a call of the system. There a file
+  that was deleted, or whose name another one took, is read to its end, bytes that
+  were written over others are read as they are now, bytes added are not read,
+  and one that is cut is the error of IO-1. So what a run says of a file that
+  changes under it depends on the number of its files (OQ-190). What is not
+  noticed: a file written to with its length and its time as before, and on
+  Windows another file with the same length and times.
 
 ### 5.2 I/O scheduler
 
@@ -1608,7 +1636,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | A node of a COPC file or a LAZ chunk that is longer than the memory budget (EN-42, D217, D221) | the run |
   | A remote LAS or LAZ file, COPC among them, that does not begin with `LASF` (D172); one that begins so and is damaged, and any local file that is no LAS file, are errors of that file | the run |
   | A local file that is not there, may not be opened, is no regular file, or has a name that the system does not take (D162) | the unit |
-  | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, a loop of symbolic links, any error met once it is open (D162) | the run |
+  | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, one that is gone, is another one or was written to when it is opened again (IO-5), a loop of symbolic links, any error met once it is open (D162) | the run |
   | After the retries of IO-9: a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504, an answer with 200 and no byte in place of a tile or page of an EPT dataset (D176) | the run |
   | TLS and certificates, a proxy that refuses, 407 | the run |
   | A body that is cut or does not match its length, as `Content-Length`, chunks, `Content-Range` or the length known show it, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
@@ -5059,6 +5087,9 @@ they stay cheap:
 | OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. A `write_las` with `keep_buffer` to one file for the run writes the points of the buffer of each chunk: cut, the points along the inner cuts would be written more than once. EN-12 named none of the three. Options: (a) all three prevent the split; (b) `head n` and the merged file with buffers do, and the text of `info` is printed once for the pieces of a chunk, as built: it describes the source and needs no point, and a diagnostic stage must not make a large octree load whole; (c) none does. Recommendation: (b). Answered on 2026-12-24 (D208): (b) | Answered; `info` is built by P2a-6b |
 | OQ-172 | What `set_crs` does with a WKT that cannot be parsed, or that is longer than is parsed, and what with a code outside the EPSG table that comes with a WKT. DM-37 named neither. They are two questions. The WKT: lasR fails on one that GDAL cannot import. Options: (a) an error at plan time, as built; (b) the text is taken as it is, with a warning, as the WKT of a file is. Recommendation: (a): a text typed into a pipeline can be corrected, one in a file cannot. The code: lasR takes any code of PROJ's database and ignores the WKT (V57): it runs with 9473 and with 5713 beside a WKT, and fails with 999999 (run in the reference image). Options: (a) an error, as for the code alone; (b) the code is accepted and is the one reported, with a warning when the root of the WKT carries another, as built. Recommendation: (b): the WKT is the CRS, and the table, which lacks many valid codes, has nothing to add to it. Answered on 2026-12-24 (D209): (a for the WKT, b for the code) | Answered |
 | OQ-173 | What a stage does with a name that the points lack when the source has extra-bytes descriptors that were not read (D166, more than are read). The plan asks for an error where a condition, a metric or a stage names one. `add_attribute`, `remove_attribute(s)` and `keep_attributes` accept an unknown name otherwise. Options: (a) an error for all of them, as built: an attribute would be there twice, stay, or be lost without a word; (b) an error only where a value is read or written, a warning for the others. Recommendation: (a): such a file is damaged or made to do harm, and the message names the cause. Answered on 2026-12-24 (D210): (a) | Answered |
+| OQ-188 | How many local files are open at once (IO-5). A process may open 256 files on macOS and 1,024 on most Linux systems, connections and outputs included. Options: (a) 96 always, as built: it leaves 160 of the 256, 64 for the connections of IO-6 and 96 for the outputs, the spill files and the libraries; a chunk over 2,000 files opens files again, which made a read of 4 KiB take 6 µs in place of 2 on one thread; (b) a number from the limit that the process has, such as a quarter of it: more files stay open on Linux, and the limit has to be asked through `libc`, for which `lasr-io` has no place (QR-15), so the engine would give it; (c) the program raises its soft limit to the hard one when it starts, in the `platform` module, as some programs do: it helps the outputs and the connections too, which no number here bounds, but a process that uses the library must not have its limits changed for it, and programs that it starts inherit the limit. Recommended: (a), and (c) for the program alone, in P2a-8, if outputs are found to need it | Open |
+| OQ-189 | The number of a file on file systems that do not keep one. A file that is opened again must have the device and the number that it had (IO-5). Linux makes up the numbers of files on FAT and exFAT, and so do some network and user-space file systems, and may give a file another one once it has forgotten it: a sound file on such a disk would then be an error in a run over more than 96 files. This was not seen in a run, nor could it be tried here. Options: (a) an error, as built; (b) another number is accepted where the length, the time of modification and the time of creation, which Linux and macOS give for most file systems, are all the same: a file put in the place of another with all three the same would be read without a word, as on Windows now. Recommended: (a) until such an error is seen, then (b): the error ends the run and names the file, so no result is wrong | Open |
+| OQ-190 | A local file that is written to while a run reads it. It is noticed when the file was closed in between and is opened again, so in runs over more than 96 files, and otherwise only when it shrank (IO-1, IO-5); the bytes read may then be of two states of the file. Options: (a) as built; (b) every read asks the system for the time of modification, one call more for each; (c) the time is asked once more when a file is closed for another and when its source is dropped: one call for each opening, but the error comes after the points were used, and a dropped source has nobody to tell. Recommended: (a) | Open |
 
 ## 15. References
 
@@ -6851,3 +6882,11 @@ P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
 - `rayon`, `libc` and `windows-sys`, which QR-12 lists, are dependencies of
   `lasr-engine` now; `windows-sys` in version 0.52, the one that the TLS of
   `lasr-io` brings.
+
+P2a-4g, more local files than the process may open (2026-12-24), in
+`lasr_io::LocalFile`:
+
+- IO-5 bounds the local files that are open, says which is closed, who waits, and
+  what becomes of a file that changes while it is closed. IO-1 and IO-17 name the
+  errors.
+- New: OQ-188 to OQ-190.

@@ -1016,6 +1016,7 @@ seven parts need only what phase 1 left.
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage). Done 2026-12-24, pull request 58 | |
 | P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | P2a-3a, P2a-6a |
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219) | P2a-4c |
+| P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
@@ -1226,6 +1227,19 @@ What P2a-4d leaves:
 - IO-49 is P2a-3b's: a cursor gives the records of each batch, from which the
   box of a chunk of such a file can be taken, but a later read of the file still
   decodes from its first point, since only a table says where a chunk starts.
+
+What P2a-4g leaves:
+
+- P2a-3b and P2a-4f. Any number of `LocalFile`s may be held, and a source stays
+  open for as long as it is of use: nothing has to be closed or counted. A
+  thread that reads may wait for reads of others that are in progress, once more
+  than 96 files are read at the same moment. The probe `cost_of_many_files` of
+  the review of P2a-3b is to be run again with both.
+- P2a-5b, P2a-7 and P2a-8. The outputs are not bounded: one file for each running
+  chunk, of which there are two for each thread at most (EN-24), and each writer,
+  and one spill file for each merged output. With `MAX_OPEN_FILES` and the 64
+  connections they pass 256 at 96 files, and 1,024 at 864. OQ-188 has the limit
+  that the program could raise.
 
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.
@@ -1509,7 +1523,7 @@ exits.
 | DM-37 | P2a-6 |
 | DM-38 | P2a-7 |
 | DM-39 | P1-9 |
-| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5; the maximum of IO-15: P1-5e; the bound of what IO-11 keeps (D135): P2a-4 |
+| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5; the bound of the open files of IO-5: P2a-4g; the maximum of IO-15: P1-5e; the bound of what IO-11 keeps (D135): P2a-4 |
 | IO-12, IO-14 | P2a-4 |
 | QR-4 | P2a-4 |
 | IO-18 to IO-21 | P1-6 |

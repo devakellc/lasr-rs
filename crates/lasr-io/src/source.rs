@@ -20,6 +20,7 @@ use crate::cutoff::Cutoff;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
+use crate::open_files::{OPEN_FILES, OpenFiles, SharedFile};
 use crate::settings::{HttpSettings, SchedulerSettings};
 
 /// An object that answers "read this range" (IO-1). Readers work on byte
@@ -80,13 +81,24 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
 }
 
 /// A local file, read with positional reads from the calling thread (IO-5):
-/// any number of threads read it at once, without a lock and without moving
+/// any number of threads read it at once, and none waits for another nor moves
 /// a shared file position.
+///
+/// Any number of these live at once, more than the process may open files: at
+/// most [`MAX_OPEN_FILES`](crate::MAX_OPEN_FILES) of them are open, and one that
+/// was closed is opened again when it is read. That many files are read at the
+/// same moment. A thread that comes to read one more waits until one of those
+/// reads ends, in the order in which the threads came.
+///
+/// A file that was closed and is then no longer there, is another one, or has
+/// another length or time of modification gives an error of the run at its next
+/// read ([`Error::concerns_run`]). One that stayed open is read as it is: to its
+/// end when it was deleted or another took its name, and with the bytes that
+/// were written into it.
 pub struct LocalFile {
     location: Location,
     path: PathBuf,
-    file: File,
-    length: u64,
+    file: SharedFile,
     max_unit_bytes: u64,
 }
 
@@ -102,6 +114,14 @@ impl LocalFile {
     /// made a named pipe between that check and the opening still waits for
     /// ever.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::open_among(&OPEN_FILES, path)
+    }
+
+    /// [`LocalFile::open`], with the descriptors of `files`.
+    pub(crate) fn open_among(
+        files: &'static OpenFiles,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, Error> {
         let path = path.as_ref().to_path_buf();
         let error = |error| Error::File {
             path: path.clone(),
@@ -121,13 +141,11 @@ impl LocalFile {
                 "it is not a regular file",
             )));
         }
-        let file = File::open(&path).map_err(error)?;
-        let metadata = file.metadata().map_err(error)?;
+        let file = SharedFile::open(files, &path).map_err(error)?;
         Ok(Self {
             location: Location::Local(path.clone()),
             path,
             file,
-            length: metadata.len(),
             max_unit_bytes: SchedulerSettings::default().max_unit_bytes,
         })
     }
@@ -142,9 +160,13 @@ impl LocalFile {
     /// Fills `buf` from `offset` on, and returns how many bytes it read: fewer
     /// than asked only at the end of the file.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let file = self.file.reading()?;
         let mut filled = 0;
         while filled < buf.len() {
-            match positional_read(&self.file, &mut buf[filled..], offset + filled as u64) {
+            match positional_read(&file, &mut buf[filled..], offset + filled as u64) {
                 Ok(0) => break,
                 Ok(n) => filled += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
@@ -191,12 +213,13 @@ impl ByteSource for LocalFile {
     }
 
     fn length(&self) -> Option<u64> {
-        Some(self.length)
+        Some(self.file.length())
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        let start = range.start.min(self.length);
-        let end = range.end.clamp(start, self.length);
+        let length = self.file.length();
+        let start = range.start.min(length);
+        let end = range.end.clamp(start, length);
         let error = |error| Error::File {
             path: self.path.clone(),
             range: Some(range.clone()),
@@ -215,9 +238,8 @@ impl ByteSource for LocalFile {
             return Err(error(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 format!(
-                    "the file changed while it was read: it was {} bytes long and now ends at \
-                     or before byte {}",
-                    self.length,
+                    "the file changed while it was read: it was {length} bytes long and now ends \
+                     at or before byte {}",
                     start + filled as u64
                 ),
             )));
@@ -226,8 +248,9 @@ impl ByteSource for LocalFile {
     }
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
-        check_length(&self.path, self.length, most)?;
-        self.read(0..self.length)
+        let length = self.file.length();
+        check_length(&self.path, length, most)?;
+        self.read(0..length)
     }
 
     fn max_unit_bytes(&self) -> u64 {
@@ -239,7 +262,7 @@ impl fmt::Debug for LocalFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LocalFile")
             .field("path", &self.path)
-            .field("length", &self.length)
+            .field("length", &self.file.length())
             .finish()
     }
 }

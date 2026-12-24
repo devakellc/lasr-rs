@@ -1,0 +1,79 @@
+//! More local files than the process may open (IO-5), in a process of its own:
+//! the other tests hold files too.
+
+#[path = "scratch/mod.rs"]
+mod scratch;
+
+use std::thread;
+
+use lasr_io::{ByteSource, LocalFile, MAX_OPEN_FILES};
+
+/// The descriptors of this process that lead into `dir`. `None` where the system
+/// does not list them, or has none left to do it.
+fn held(dir: &std::path::Path) -> Option<usize> {
+    let links = std::fs::read_dir("/proc/self/fd").ok()?.flatten();
+    let to = links.filter_map(|link| std::fs::read_link(link.path()).ok());
+    Some(to.filter(|to| to.starts_with(dir)).count())
+}
+
+/// The limit of the system for this process, which is 256 on macOS, stays as it
+/// is. Windows, which has no such limit and is slow to make files, opens fewer
+/// of them, several times each.
+#[test]
+fn five_thousand_files_are_open_at_once() {
+    const SOURCES: usize = 5000;
+    let made = if cfg!(windows) { 1000 } else { SOURCES };
+    let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-open-files");
+    let path = |i: usize| dir.join(format!("{}.bin", i % made));
+    let bytes = |i: usize| ((i % made) as u64 * 0x9E37_79B9).to_le_bytes();
+    for i in 0..made {
+        std::fs::write(path(i), bytes(i)).unwrap();
+    }
+    let sources: Vec<_> = (0..SOURCES)
+        .map(|i| LocalFile::open(path(i)).unwrap())
+        .collect();
+    let is_bound = |held: Option<usize>| held.is_none_or(|held| held <= MAX_OPEN_FILES);
+    assert!(is_bound(held(&dir)));
+    thread::scope(|scope| {
+        for t in 0..8 {
+            let (sources, bytes, dir) = (&sources, &bytes, &dir);
+            scope.spawn(move || {
+                // Every thread a part of the files, in an order that jumps:
+                // 2,477 is a prime. Between them a few that all threads read.
+                for i in (t..SOURCES).step_by(8) {
+                    let i = i * 2_477 % SOURCES;
+                    assert_eq!(sources[i].read(0..8).unwrap(), bytes(i));
+                    let again = i * 7 % 50;
+                    assert_eq!(sources[again].read(2..6).unwrap(), bytes(again)[2..6]);
+                    if i.is_multiple_of(100) {
+                        assert!(is_bound(held(dir)));
+                    }
+                }
+            });
+        }
+    });
+    // All that may be are in use, and the count sees them.
+    if let Some(held) = held(&dir) {
+        assert_eq!(held, MAX_OPEN_FILES);
+    }
+    drop(sources);
+    assert_eq!(held(&dir).unwrap_or(0), 0);
+    std::fs::remove_dir_all(&dir).unwrap();
+    println!("read them all");
+}
+
+/// The same with fewer descriptors than lasr-io counts on, which the system
+/// refuses in the middle: idle files are closed for others.
+#[cfg(unix)]
+#[test]
+fn a_process_with_few_descriptors_reads_them_too() {
+    let mut child = std::process::Command::new("sh");
+    child.args(["-c", "ulimit -n 40 && exec \"$0\" \"$@\""]);
+    child.arg(std::env::current_exe().unwrap());
+    child.args(["--exact", "--nocapture", "--test-threads=1"]);
+    child.arg("five_thousand_files_are_open_at_once");
+    let output = child.output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{output:?}");
+    assert!(text.contains("read them all"), "{text}");
+}
