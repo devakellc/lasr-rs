@@ -8,6 +8,7 @@
 //! (V295); this port does not.
 
 use std::fmt;
+use std::ops::Range;
 
 use rayon::prelude::*;
 
@@ -147,9 +148,15 @@ impl Function {
 /// and −0, `min` and `max` give the one that comes first in that order, and
 /// `median` takes −0 as the smaller.
 ///
-/// The time grows with the cells times those of the window. The memory is
-/// that of the result, and for each thread a few KiB, or for `median` the
-/// values of a window.
+/// The time grows with the cells times those of the window, and for `median`
+/// with the cells times the rows of the window. The memory is that of the
+/// result, and for each thread a few KiB, or for `median` some 16 bytes for
+/// each cell of the rows of a window over at least 256 columns.
+///
+/// # Panics
+///
+/// When the rows of a window of `median` hold more than 2³² cells, for which
+/// each thread needs more than 50 GB.
 pub fn focal(cells: &Cells<'_>, window: &Window, function: Function) -> Vec<f32> {
     let (ncols, nrows) = (cells.ncols(), cells.nrows());
     let mut out = vec![cells.nodata(); cells.values().len()];
@@ -161,7 +168,11 @@ pub fn focal(cells: &Cells<'_>, window: &Window, function: Function) -> Vec<f32>
         .enumerate()
         .for_each_init(Scratch::default, |scratch, (row, out)| {
             if function == Function::Median {
-                medians(cells, &widths, row, &mut scratch.values, out);
+                let size = Sliding::block(&widths);
+                for (block, out) in out.chunks_mut(size).enumerate() {
+                    let start = block * size;
+                    scratch.sliding.medians(cells, &widths, row, start, out);
+                }
                 return;
             }
             for (block, out) in out.chunks_mut(BLOCK).enumerate() {
@@ -176,6 +187,7 @@ pub fn focal(cells: &Cells<'_>, window: &Window, function: Function) -> Vec<f32>
 struct Scratch {
     values: Vec<f32>,
     counts: Vec<u32>,
+    sliding: Sliding,
 }
 
 /// The rows of the window around `row`, each with how far it goes in columns.
@@ -206,7 +218,7 @@ fn reduce(
         Function::Max => f32::NEG_INFINITY,
         _ => 0.0,
     };
-    let Scratch { values, counts } = scratch;
+    let Scratch { values, counts, .. } = scratch;
     values.clear();
     values.resize(out.len(), initial);
     counts.clear();
@@ -261,35 +273,181 @@ fn reduce(
     }
 }
 
-/// The medians of a row.
-fn medians(
-    cells: &Cells<'_>,
-    widths: &[usize],
-    row: usize,
-    values: &mut Vec<f32>,
-    out: &mut [f32],
-) {
-    for (col, out) in out.iter_mut().enumerate() {
-        values.clear();
-        for (r, width) in window_rows(widths, row, cells.nrows()) {
-            let last = (col + width).min(cells.ncols() - 1);
-            let source = &cells.row(r)[col.saturating_sub(width)..=last];
-            values.extend(source.iter().filter(|&&v| cells.is_data(v)));
+/// The medians of a part of a row, from a window that slides along it.
+///
+/// The cells that the windows of the part cover are sorted once, and a cell is
+/// then its rank: a window is a set of bits, and the median the bit in the
+/// middle, which is near that of the window before.
+#[derive(Default)]
+struct Sliding {
+    /// The values with their place among the cells covered, in order.
+    sorted: Vec<u64>,
+    /// The rank of each cell covered, or [`Sliding::NONE`] without data.
+    ranks: Vec<u32>,
+    /// The ranks in the window, a bit each.
+    present: Vec<u64>,
+    /// How many ranks are in the window.
+    count: usize,
+    /// A word of `present`, and how many ranks are in those before it.
+    word: usize,
+    below: usize,
+}
+
+impl Sliding {
+    const NONE: u32 = u32::MAX;
+
+    /// How many columns to do at a time: the cells sorted for them are few more
+    /// than theirs, and the sets of bits short.
+    fn block(widths: &[usize]) -> usize {
+        256.max(8 * widths[0])
+    }
+
+    /// The medians of the cells of `row` from the column `start`.
+    fn medians(
+        &mut self,
+        cells: &Cells<'_>,
+        widths: &[usize],
+        row: usize,
+        start: usize,
+        out: &mut [f32],
+    ) {
+        let end = start + out.len();
+        let left = start.saturating_sub(widths[0]);
+        let right = (end + widths[0]).min(cells.ncols());
+        let covered = right - left;
+        self.rank(cells, window_rows(widths, row, cells.nrows()), left..right);
+
+        for (line, (_, width)) in window_rows(widths, row, cells.nrows()).enumerate() {
+            let line = line * covered;
+            for col in start.saturating_sub(width)..=(start + width).min(right - 1) {
+                self.insert(line + col - left);
+            }
         }
-        if values.is_empty() {
-            continue;
-        }
-        let middle = values.len() / 2;
-        let odd = values.len() % 2 == 1;
-        let (below, &mut upper, _) = values.select_nth_unstable_by(middle, f32::total_cmp);
-        let median = if odd {
-            upper
-        } else {
-            let lower = below.iter().copied().max_by(f32::total_cmp);
-            (lower.unwrap_or(upper) + upper) / 2.0
-        };
-        if !median.is_nan() {
-            *out = median;
+        for (col, out) in (start..end).zip(out) {
+            if col > start {
+                for (line, (_, width)) in window_rows(widths, row, cells.nrows()).enumerate() {
+                    let line = line * covered;
+                    if col + width < right {
+                        self.insert(line + col + width - left);
+                    }
+                    if col > width + left {
+                        self.remove(line + col - width - 1 - left);
+                    }
+                }
+            }
+            if let Some(median) = self.median() {
+                *out = median;
+            }
         }
     }
+
+    /// Sorts the cells of some rows and columns, and empties the window.
+    fn rank(
+        &mut self,
+        cells: &Cells<'_>,
+        rows: impl Iterator<Item = (usize, usize)>,
+        cols: Range<usize>,
+    ) {
+        self.sorted.clear();
+        let mut place = 0u32;
+        for (row, _) in rows {
+            assert!(
+                (place as usize).saturating_add(cols.len()) <= Self::NONE as usize,
+                "a median over a window of more than {} cells",
+                Self::NONE
+            );
+            for &v in &cells.row(row)[cols.clone()] {
+                if cells.is_data(v) {
+                    self.sorted.push(u64::from(key(v)) << 32 | u64::from(place));
+                }
+                place += 1;
+            }
+        }
+        self.sorted.sort_unstable();
+        self.ranks.clear();
+        self.ranks.resize(place as usize, Self::NONE);
+        for (rank, &entry) in (0u32..).zip(&self.sorted) {
+            self.ranks[entry as u32 as usize] = rank;
+        }
+        self.present.clear();
+        self.present.resize(self.sorted.len().div_ceil(64), 0);
+        (self.count, self.word, self.below) = (0, 0, 0);
+    }
+
+    fn insert(&mut self, place: usize) {
+        let rank = self.ranks[place];
+        if rank != Self::NONE {
+            let word = rank as usize / 64;
+            self.present[word] |= 1 << (rank % 64);
+            self.count += 1;
+            self.below += usize::from(word < self.word);
+        }
+    }
+
+    fn remove(&mut self, place: usize) {
+        let rank = self.ranks[place];
+        if rank != Self::NONE {
+            let word = rank as usize / 64;
+            self.present[word] &= !(1 << (rank % 64));
+            self.count -= 1;
+            self.below -= usize::from(word < self.word);
+        }
+    }
+
+    /// The median of the window; `None` when it is empty, or when the mean of
+    /// the two in the middle is not a number.
+    fn median(&mut self) -> Option<f32> {
+        let lower = self.count.checked_sub(1)? / 2;
+        while self.below > lower {
+            self.word -= 1;
+            self.below -= self.present[self.word].count_ones() as usize;
+        }
+        loop {
+            let ones = self.present[self.word].count_ones() as usize;
+            if self.below + ones > lower {
+                break;
+            }
+            self.below += ones;
+            self.word += 1;
+        }
+        let mut bits = self.present[self.word];
+        for _ in self.below..lower {
+            bits &= bits - 1;
+        }
+        let value = |word: usize, bits: u64| {
+            let rank = 64 * word + bits.trailing_zeros() as usize;
+            from_key((self.sorted[rank] >> 32) as u32)
+        };
+        let median = value(self.word, bits);
+        if self.count % 2 == 1 {
+            return Some(median);
+        }
+        // The next one, which is there: the count is even.
+        let mut word = self.word;
+        bits &= bits - 1;
+        while bits == 0 {
+            word += 1;
+            bits = self.present[word];
+        }
+        let mean = (median + value(word, bits)) / 2.0;
+        (!mean.is_nan()).then_some(mean)
+    }
+}
+
+/// A number in the order of `f32::total_cmp`, and back.
+fn key(v: f32) -> u32 {
+    let bits = v.to_bits();
+    if bits >> 31 == 1 {
+        !bits
+    } else {
+        bits | 1 << 31
+    }
+}
+
+fn from_key(key: u32) -> f32 {
+    f32::from_bits(if key >> 31 == 1 {
+        key & !(1 << 31)
+    } else {
+        !key
+    })
 }
