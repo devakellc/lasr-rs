@@ -3407,6 +3407,47 @@ a `shuffle_size` of 0. The points kept are equal in number but for
 cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
 ```
 
+## P3c-1b: the stages on voxels and cells
+
+The whole benchmark tile `502378`, 45,243,335 points in one chunk, on
+2026-12-24, on the development machine (36 logical CPUs) while other builds
+loaded it: the load average was between 41 and 126 from row to row, so the times
+are rough, and only large differences mean something. For each row lasr-rs on one
+thread, lasR on one thread and lasr-rs on eight ran in turn, twice, and the
+smaller time counts. Both are the time of the stage alone, without the reader:
+that of lasr-rs from the report of the run, that of lasR from its profile. "First"
+is the order of the cloud, a `shuffle_size` of 0. The program is that of 67d842d.
+
+| Stage | lasr-rs, 1 thread | 8 threads | lasR, 1 thread | Points after it, lasr-rs |
+|---|---|---|---|---|
+| `sampling_voxel` 0.5 m, random | 19.81 s | 3.99 s | 24.96 s | 16,130,438 |
+| the same, first | 9.00 s | 2.99 s | 19.65 s | 16,130,438 |
+| `sampling_voxel` 2 m, random | 10.79 s | 1.70 s | 6.01 s | 1,418,622 |
+| `sampling_pixel` 0.5 m, random | 8.42 s | 1.86 s | 6.30 s | 3,997,869 |
+| `sampling_pixel` 0.5 m, `max` | 5.99 s | 1.13 s | 4.47 s | 3,997,869 |
+| `filter_grid` 0.5 m, `max` | 2.46 s | 0.93 s | 3.92 s | 3,997,869 |
+| `sampling_poisson` 2 m, random | 24.85 s | 4.21 s | 12.35 s | 649,470 |
+| the same, first | 18.51 s | 8.84 s | 7.52 s | 725,442 |
+| `classify_with_ivf` 1 m | 8.25 s | 1.41 s | 10.55 s | 45,243,335 |
+| `sort` | 5.17 s | 1.23 s | 10.66 s | 45,243,335 |
+
+- On one thread lasR is faster in `sampling_poisson`, about twice in either order,
+  in `sampling_voxel` at 2 m and in `sampling_pixel`; lasr-rs in the others. For
+  the first 10,000,000 points the kernel of `sampling_poisson` was the faster one
+  in a random order (P3c-1a), which was not looked into.
+- On eight threads lasr-rs is faster than lasR on one in every row but
+  `sampling_poisson` in the order of the cloud. lasR was not run on eight.
+- The run counted at most 1.9 GB of memory for the stages on cells, 2.2 for
+  `sampling_pixel` with `max`, 1.2 for `filter_grid`, 2.0 for `classify_with_ivf`
+  and 2.6 for `sampling_poisson`. The plan expects 2.7, 3.0, 2.7, 5.2 and 5.4.
+
+A run is a pipeline of the reader, the stage and `{"algoname": "nothing",
+"loop": true}`, which adds no time of its own:
+
+```sh
+lasr run pipeline.json --threads 1 --memory 20G --report report.json
+```
+
 ## The triangulation (P3b-1)
 
 `lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
