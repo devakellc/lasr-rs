@@ -19,6 +19,8 @@ pub struct Complete {
     within: Block,
     /// Which of these are, where not all.
     test: Option<Test>,
+    /// The same, said of each of them, row by row.
+    each: Option<Vec<bool>>,
     /// The largest block of them.
     block: Block,
 }
@@ -48,12 +50,33 @@ impl From<&Block> for Complete {
         Self {
             within: block.clone(),
             test: None,
+            each: None,
             block: block.clone(),
         }
     }
 }
 
 impl Complete {
+    /// Of these cells those for which `each` holds, row by row.
+    ///
+    /// # Panics
+    ///
+    /// When `each` is not as long as the block has cells.
+    pub fn each(within: Block, each: Vec<bool>) -> Self {
+        assert_eq!(each.len() as u64, within.len(), "one for each cell");
+        Self {
+            block: within.largest(|cell| each[place(&within, cell)]),
+            within,
+            test: None,
+            each: Some(each),
+        }
+    }
+
+    /// The bytes that it keeps for its cells.
+    pub(super) fn held(&self) -> usize {
+        self.each.as_ref().map_or(0, Vec::capacity)
+    }
+
     /// Of some cells those that a disc reaches around, whose centre and radius are given:
     /// all points of the run in it were read. Those lie in the box `of`, and those that a
     /// cell goes by up to `around` beside it.
@@ -68,6 +91,9 @@ impl Complete {
     }
 
     /// Of some cells those that are beside files which were not read.
+    ///
+    /// Each cell is held against each of these files: 100 million cells and 100 files take
+    /// about a minute. Only `independent_files` leaves files unread that overlap a chunk.
     pub(super) fn beside(
         within: Block,
         grid: &Grid,
@@ -92,13 +118,21 @@ impl Complete {
             block: within.largest(|cell| test.holds(cell)),
             within,
             test: Some(test),
+            each: None,
         }
     }
 
     /// Whether a cell is one of them.
     pub fn contains(&self, cell: Cell) -> bool {
-        self.block.contains(cell)
-            || (self.within.contains(cell) && self.test.as_ref().is_some_and(|t| t.holds(cell)))
+        if self.block.contains(cell) {
+            return true;
+        }
+        let holds = || match (&self.each, &self.test) {
+            (Some(each), _) => each[place(&self.within, cell)],
+            (None, Some(test)) => test.holds(cell),
+            (None, None) => false,
+        };
+        self.within.contains(cell) && holds()
     }
 
     /// The largest block of them, of several the first by its last row and then by its
@@ -106,6 +140,12 @@ impl Complete {
     pub fn block(&self) -> &Block {
         &self.block
     }
+}
+
+/// The place of a cell of a block, row by row.
+fn place(block: &Block, cell: Cell) -> usize {
+    let (row, col) = (cell.row - block.rows.start, cell.col - block.cols.start);
+    row as usize * block.cols.len() + col as usize
 }
 
 impl Test {
@@ -227,6 +267,9 @@ mod tests {
             0.0,
             -1e-7,
             1e-7,
+            // In the cell after the line all the same (DM-29): to the east or the south.
+            -9e-7,
+            9e-7,
             -1e-5,
             1e-5,
             0.5 - 1e-5,
@@ -284,6 +327,8 @@ mod tests {
             Buffer::new(0.0, [need]).unwrap(),
             // Its end is on a line.
             Buffer::new(2.0, []).unwrap(),
+            // Its end is so near before a line that points beyond it are in the cell after.
+            Buffer::new(2.0 + 7e-7, []).unwrap(),
         ];
         let scaling = [Scaling::new(1e-7, 0.0).unwrap(); 2];
         let (mut complete, mut partial) = (0, 0);

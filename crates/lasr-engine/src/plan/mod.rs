@@ -19,9 +19,10 @@ mod boxes;
 mod buffer;
 mod chunk;
 mod error;
+mod known;
 mod owner;
 #[cfg(test)]
-mod random;
+pub(crate) mod random;
 mod split;
 mod squares;
 
@@ -36,9 +37,11 @@ use boxes::{Edges, edges, grown, touch};
 use owner::Cell;
 use squares::{Lattice, Square};
 
+pub(crate) use buffer::is_raised;
 pub use buffer::{Buffer, Need, add_up};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
+pub use known::Known;
 pub use owner::{Place, PointTest};
 pub use split::Split;
 

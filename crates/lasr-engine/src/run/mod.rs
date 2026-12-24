@@ -38,7 +38,9 @@
 //!    the thread of the chunk, which takes the units one after the other. A unit
 //!    after the one that fills it says nothing, not even that it cannot be read,
 //!    since one thread alone would not have come to it.
-//! 8. The stages: on the batch, or on all units together, one after the other.
+//! 8. The stages: on the batch, or on all units together, one after the other. In a
+//!    loaded run those that lead ([`ReadPlan::in_batches`]) get the batch, and the
+//!    others the units with what these left.
 //!
 //! # Memory
 //!
@@ -129,9 +131,26 @@ pub trait Stages: Sync {
         points: PointCloud,
     ) -> Result<Self::Part, Error>;
 
-    /// Takes what [`points`](Self::points) gave, batch after batch in reading
-    /// order. On the thread of the chunk, which may wait: this is where a piece
-    /// goes to an ordered output ([`runner::Chunk::push`]).
+    /// The stages that lead ([`ReadPlan::in_batches`]) in a loaded run: what they leave
+    /// of a batch, which comes into the cloud of the chunk, and what they give of it.
+    /// Called for each batch as [`points`](Self::points) is in a streaming run, and
+    /// before it.
+    ///
+    /// # Errors
+    ///
+    /// Those of the stages.
+    fn lead(
+        &self,
+        _chunk: &RunningChunk<'_>,
+        _batch: u64,
+        points: PointCloud,
+    ) -> Result<(PointCloud, Option<Self::Part>), Error> {
+        Ok((points, None))
+    }
+
+    /// Takes what [`points`](Self::points) gave, or [`lead`](Self::lead), batch after
+    /// batch in reading order. On the thread of the chunk, which may wait: this is
+    /// where a piece goes to an ordered output ([`runner::Chunk::push`]).
     ///
     /// # Errors
     ///
@@ -209,7 +228,8 @@ impl<'r> RunningChunk<'r> {
     }
 
     /// The memory, in bytes, that the chunk was let in with to decode its units and that
-    /// a stage may use while it has all points: 0 in a run that streams. It is free
+    /// a stage may use while it has all points: 0 in a run that streams, and for a stage
+    /// that gets batches ([`Stages::lead`]), as others are decoded beside it. It is free
     /// again when the stage returns.
     pub fn spare(&self) -> u64 {
         self.spare

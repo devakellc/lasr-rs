@@ -1,13 +1,14 @@
 //! `focal` and `pit_fill` (ST-21, ST-22): the raster of an earlier stage of the chunk with
 //! its cells filtered, of which `rasterize` writes the cells.
 
-use std::ops::Range;
+use std::ops::{Add, Range};
 
 use lasr_algo::cells::Cells;
 use lasr_algo::focal::{Function, Window, focal};
 use lasr_algo::pit_fill::{self, pit_fill};
 use lasr_core::{Cell, NODATA, RasterView};
 
+use super::interpolate::Unsure;
 use crate::describe::{PIT_FILL_CELL, SURFACE_BUFFER, cells_around};
 use crate::engine::Setup;
 use crate::pipeline::Operation;
@@ -28,6 +29,9 @@ pub(super) struct Filtered {
     names: Vec<String>,
     res: f64,
     reach: f64,
+    is_of_triangles: bool,
+    /// How many cells beside the region of a chunk it writes (D356).
+    beside: u32,
 }
 
 enum Filter {
@@ -36,21 +40,24 @@ enum Filter {
 }
 
 /// How far from a cell of the raster of a stage the points can lie by which it goes: 0
-/// for that of a file.
-fn reach(plan: &ReadPlan<'_>, stage: usize) -> f64 {
+/// for that of a file. And whether it comes from a triangulation, whose cells say
+/// themselves whether they are sure: it counts for 0.
+fn reach(plan: &ReadPlan<'_>, stage: usize) -> (f64, bool) {
     let pipeline = plan.pipeline();
     let res = plan.cell(stage).unwrap_or_default();
-    let (mut at, mut all) = (Some(stage), 0.0);
+    let (mut at, mut all, mut is_of_triangles) = (Some(stage), 0.0, false);
     while let Some(stage) = at {
         let operation = pipeline.stages()[stage].operation();
+        is_of_triangles |= matches!(operation, Operation::RasterizeTriangulation { .. });
         all += match operation {
             Operation::Rasterize { res, window, .. } => ((window - res) / 2.0).max(0.0),
+            Operation::RasterizeTriangulation { .. } => 0.0,
             Operation::Spikefree { .. } => SURFACE_BUFFER / plan.metres_of_unit(stage),
             _ => f64::from(cells_around(operation, res).unwrap_or_default()) * res,
         };
         at = pipeline.connection(stage);
     }
-    all
+    (all, is_of_triangles)
 }
 
 impl Filtered {
@@ -70,11 +77,14 @@ impl Filtered {
             Operation::PitFill { parameters } => Filter::PitFill(*parameters),
             _ => return Ok(None),
         };
+        let (reach, is_of_triangles) = reach(plan, index);
         Ok(Some(Self {
             filter,
             names: pipeline.bands(index),
             res,
-            reach: reach(plan, index),
+            reach,
+            is_of_triangles,
+            beside: plan.cells_beyond(index),
         }))
     }
 
@@ -90,6 +100,24 @@ impl Filtered {
     /// How far around a cell the points count for it, all the stages before included.
     pub(super) fn reach(&self) -> f64 {
         self.reach
+    }
+
+    /// Whether its cells come from a triangulation.
+    pub(super) fn is_of_triangles(&self) -> bool {
+        self.is_of_triangles
+    }
+
+    pub(super) fn beside(&self) -> u32 {
+        self.beside
+    }
+
+    /// Which cells it makes of complete cells of this raster alone.
+    pub(super) fn sure(&self, raster: &dyn RasterView) -> Sure {
+        let around = match &self.filter {
+            Filter::Focal(window, _) => window.reach(),
+            Filter::PitFill(parameters) => parameters.reach(),
+        };
+        Sure::new(raster, around)
     }
 
     /// What the stage returns for these files.
@@ -109,7 +137,11 @@ impl Filtered {
     ) -> Result<u64, lasr_core::Error> {
         const CELL: u64 = size_of::<f32>() as u64;
         // The results, the patch of the chunk and what later stages take.
-        let of_window = 3 * CELL * self.names.len() as u64;
+        let mut of_window = 3 * CELL * self.names.len() as u64;
+        if self.is_of_triangles {
+            // What says which cells are sure, and the sums for it.
+            of_window += CELL + 2;
+        }
         let (of_window, of_margin, more) = match &self.filter {
             Filter::Focal(..) => (of_window, 0, 0),
             Filter::PitFill(parameters) => {
@@ -243,6 +275,60 @@ fn of_stage(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::Stage(Box::new(error))
 }
 
+/// Which cells of a raster have only complete ones as far around them as a filter goes.
+pub(super) struct Sure {
+    block: Block,
+    /// The rows and the columns of the raster: beyond them no run has a value.
+    size: [u32; 2],
+    around: u32,
+    /// How many cells that are not complete lie above and to the left of each corner of
+    /// the cells of the window, row by row. The sums wrap, and their differences do not.
+    lacking: Vec<u32>,
+}
+
+impl Sure {
+    fn new(raster: &dyn RasterView, around: u32) -> Self {
+        let block = Block {
+            rows: raster.rows(),
+            cols: raster.cols(),
+        };
+        let across = block.cols.len() + 1;
+        let mut lacking = vec![0; across * (block.rows.len() + 1)];
+        for (at, row) in block.rows.clone().enumerate() {
+            let mut of_row = 0;
+            for (left, col) in block.cols.clone().enumerate() {
+                of_row += u32::from(!raster.is_complete(Cell { row, col }));
+                let above: u32 = lacking[at * across + left + 1];
+                lacking[(at + 1) * across + left + 1] = above.wrapping_add(of_row);
+            }
+        }
+        Self {
+            block,
+            size: raster.raster_size(),
+            around,
+            lacking,
+        }
+    }
+
+    pub(super) fn has(&self, cell: Cell) -> bool {
+        let side = |at: u32, size: u32, of: &Range<u32>| {
+            let first = at.saturating_sub(self.around);
+            let end = at.saturating_add(self.around).saturating_add(1).min(size);
+            let is_in = of.start <= first && first < end && end <= of.end;
+            is_in.then(|| [(first - of.start) as usize, (end - of.start) as usize])
+        };
+        let rows = side(cell.row, self.size[0], &self.block.rows);
+        let cols = side(cell.col, self.size[1], &self.block.cols);
+        let Some(([top, bottom], [left, right])) = rows.zip(cols) else {
+            return false;
+        };
+        let across = self.block.cols.len() + 1;
+        let to = |row: usize, col: usize| self.lacking[row * across + col];
+        let within = to(bottom, right).wrapping_add(to(top, left));
+        within == to(top, right).wrapping_add(to(bottom, left))
+    }
+}
+
 /// The results for a window, a band after the other.
 pub(super) struct Image {
     block: Block,
@@ -250,13 +336,43 @@ pub(super) struct Image {
 }
 
 impl Image {
-    /// Those of the cells that a chunk writes. Its raster may be another than that of
-    /// the window, over cells of the same lines, which are found by their centres.
+    /// How many of the cells that the chunk writes were made of cells that are not
+    /// complete.
+    pub(super) fn unsure(
+        &self,
+        raster: &dyn RasterView,
+        sure: &Sure,
+        cells: &ChunkCells,
+        writes: &dyn Fn(Cell) -> bool,
+    ) -> Unsure {
+        let written =
+            (cells.block().cells()).filter(|&cell| cells.rank(cell).is_some() && writes(cell));
+        let unsure = written.filter_map(|cell| {
+            let [x, y] = cells.grid().centre(cell);
+            let there = raster.cell(x, y);
+            if there.is_some_and(|there| sure.has(there)) {
+                return None;
+            }
+            let own = there.filter(|there| self.block.contains(*there));
+            let value = own.map_or(NODATA, |there| {
+                let row = (there.row - self.block.rows.start) as usize;
+                let col = (there.col - self.block.cols.start) as usize;
+                self.bands[0][row * self.block.cols.len() + col]
+            });
+            Some(Unsure::of(value))
+        });
+        unsure.fold(Unsure::default(), Unsure::add)
+    }
+
+    /// Those of the cells that a chunk writes, by its place and by `writes`. Its raster
+    /// may be another than that of the window, over cells of the same lines, which are
+    /// found by their centres.
     pub(super) fn patch(
         &self,
         raster: &dyn RasterView,
         layout: &Layout,
         cells: &ChunkCells,
+        writes: &dyn Fn(Cell) -> bool,
     ) -> Patch {
         let block = cells.block();
         let mut patch = Patch::of_block(layout, block.clone());
@@ -294,6 +410,9 @@ impl Image {
                 let (Some(_), Some(slot)) = (cells.rank(cell), patch.slot(cell)) else {
                     continue;
                 };
+                if !writes(cell) {
+                    continue;
+                }
                 let at = before + (there - own.cols.start) as usize;
                 for (band, values) in self.bands.iter().enumerate() {
                     patch.add(band, slot, values[at]);
@@ -379,6 +498,8 @@ mod tests {
             names: vec![String::new()],
             res: 1.0,
             reach: 0.0,
+            is_of_triangles: false,
+            beside: 0,
         }
     }
 
@@ -445,7 +566,7 @@ mod tests {
             (none, 0..=0),
         ] {
             let image = focal_of(1.0).of(&file, &|| Ok(())).unwrap();
-            let patch = image.patch(&file, &layout, &cells);
+            let patch = image.patch(&file, &layout, &cells, &|_| true);
             let mut found = 0;
             let mut expected = Vec::new();
             for cell in cells.block().cells() {

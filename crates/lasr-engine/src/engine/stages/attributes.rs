@@ -33,10 +33,10 @@ pub(super) fn edit<'p>(
 /// of each call: an attribute that nothing uses was not decoded, and is not there to
 /// be removed (EN-11).
 pub(super) fn change<'p>(setup: &Setup<'p, '_>) -> impl Execute + use<'p> {
-    let stage: &'p Stage = setup.stage();
+    let (pipeline, index) = (setup.plan().pipeline(), setup.index());
     Points(move |_: &StageChunk<'_>, cloud: &mut PointCloud| {
         // That descriptors were left unread was told by the plan (D166).
-        let change = reads::change(stage, cloud.schema(), Descriptors::AllRead);
+        let change = reads::change(pipeline, index, cloud.schema(), Descriptors::AllRead);
         let change = change.map_err(refused)?;
         change
             .apply(cloud)
