@@ -282,13 +282,18 @@ fn needs(
             };
             // The buffer lies along the axes of what is read. A cell of the points that
             // a matrix turned lies across them, and its corners are farther away
-            // (D323). Around a point there is no axis.
+            // (D323). Around a point there is no axis; whole cells reach as far as their
+            // diagonal, which is what they need around a query already.
             let is_turned = need.cell > 0.0
                 && description.loads != Some(Loads::Neighbours)
                 && pipeline.moved_before(index).is_some_and(is_turned);
             let grown = if is_turned { SQRT_2 } else { 1.0 };
+            let distance = match description.loads {
+                Some(Loads::Cells) if is_turned => need.by_query,
+                _ => grown * distance,
+            };
             Need {
-                distance: grown * distance + need.metres / factor,
+                distance: distance + need.metres / factor,
                 cell: grown * need.cell,
             }
         }));
@@ -698,7 +703,9 @@ impl<'c> ReadPlan<'c> {
             | Operation::WriteLas { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
-            | Operation::ClassifyWithCsf { .. } => true,
+            | Operation::ClassifyWithCsf { .. }
+            // Its cells are 50 m in the unit of the CRS.
+            | Operation::Sort { spatial: true } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
             | Operation::StopIf(_)
@@ -710,6 +717,12 @@ impl<'c> ReadPlan<'c> {
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
             | Operation::RemoveRgb
+            | Operation::SamplingVoxel { .. }
+            | Operation::SamplingPixel { .. }
+            | Operation::SamplingPoisson { .. }
+            | Operation::FilterGrid { .. }
+            | Operation::ClassifyWithIvf { .. }
+            | Operation::Sort { spatial: false }
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
             | Operation::LoadMatrix { .. }
@@ -999,11 +1012,16 @@ impl<'c> ReadPlan<'c> {
         &self.decoded
     }
 
-    /// Whether a stage goes by the points around a point (ST-19), of equal ones by the
-    /// first.
+    /// Whether a stage goes by the points around a point (FX-17 to FX-24, ST-19), most of
+    /// them of equal ones by the first.
     pub(crate) fn goes_by_neighbours(&self) -> bool {
         let mut loads = self.descriptions.iter().map(|d| d.loads);
-        loads.any(|loads| loads == Some(Loads::Densification))
+        loads.any(|loads| {
+            matches!(
+                loads,
+                Some(Loads::Cells | Loads::Neighbours | Loads::Densification)
+            )
+        })
     }
 
     /// What the stages say of themselves, in order.

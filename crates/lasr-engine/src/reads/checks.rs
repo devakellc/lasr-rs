@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
@@ -23,7 +23,9 @@ use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::{Description, Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName, is_coordinate};
+use crate::pipeline::{
+    Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
+};
 use crate::plan::{Chunk, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
@@ -107,6 +109,72 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
+/// Whether a stage is a `sampling_poisson` in the order of the points: what it leaves
+/// depends on how the run is cut, whatever the buffer (D272).
+fn depends_on_chunks(operation: &Operation) -> bool {
+    matches!(operation, Operation::SamplingPoisson { shuffle_size, .. } if *shuffle_size <= 0)
+}
+
+/// The sizes of the voxels or cells of a stage along X, Y and Z, where it has some whose
+/// number goes by the coordinates (FX-17); a cell has none along Z.
+fn cells(operation: &Operation) -> Option<[Option<f64>; 3]> {
+    match operation {
+        Operation::SamplingVoxel { res, .. } => Some([Some(*res); 3]),
+        Operation::SamplingPixel { res, .. } | Operation::FilterGrid { res, .. } => {
+            Some([Some(*res), Some(*res), None])
+        }
+        Operation::ClassifyWithIvf { res, .. } => Some(res.map(Some)),
+        _ => None,
+    }
+}
+
+/// That the voxels and cells of the stages before `stopped` can be told apart in the box
+/// that a source declares, at one place of it at least (EN-10): what its points say more
+/// is known in the run.
+fn too_fine(
+    plan: &ReadPlan<'_>,
+    source: &CatalogSource,
+    stopped: Option<usize>,
+) -> Result<(), ReadError> {
+    if source.point_count() == Some(0) {
+        return Ok(());
+    }
+    let bounds = source.bounds();
+    let ends = [
+        Some([bounds.xmin(), bounds.xmax()]),
+        Some([bounds.ymin(), bounds.ymax()]),
+        source.z(),
+    ];
+    // Behind a `transform_with` the points are not in that box any more.
+    let before = plan.pipeline.stages().iter().enumerate();
+    let before = before
+        .take(stopped.unwrap_or(usize::MAX))
+        .take_while(|(_, stage)| !matches!(stage.operation(), Operation::TransformWith { .. }));
+    for (index, stage) in before {
+        let sizes = cells(stage.operation()).into_iter().flatten().zip(ends);
+        for (size, ends) in sizes.filter_map(|(size, ends)| size.zip(ends)) {
+            lasr_algo::check_between(size, ends).map_err(|error| ReadError::Cells {
+                stage: name(plan.pipeline, index),
+                source: source.location().to_string(),
+                error,
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// The value by which a `sampling_pixel` chooses.
+fn compared(operation: &Operation) -> Option<Operand> {
+    match operation {
+        Operation::SamplingPixel {
+            method: PixelMethod::Min | PixelMethod::Max,
+            use_attribute,
+            ..
+        } => Operand::parse(use_attribute),
+        _ => None,
+    }
+}
+
 /// What a stage does to the attributes of points of this schema.
 pub(crate) fn change(
     stage: &Stage,
@@ -124,7 +192,8 @@ pub(crate) fn change(
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
         // Of some of the points.
-        Operation::ClassifyWithSor { .. }
+        Operation::ClassifyWithIvf { .. }
+        | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
         | Operation::ClassifyWithCsf { .. }
         | Operation::ClassifyWithPtd { .. } => {
@@ -440,6 +509,14 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
+    // How many chunks come to each stage that depends on them.
+    let depending = (0..).zip(plan.pipeline.stages());
+    let mut depending: Vec<(usize, usize)> = depending
+        .filter(|(_, stage)| depends_on_chunks(stage.operation()))
+        .map(|(index, _)| (index, 0))
+        .collect();
+    // The sources whose boxes the voxels and cells were checked for.
+    let mut boxes = HashSet::new();
     let mut fit = Fit::new(plan);
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
@@ -447,6 +524,9 @@ pub(super) fn chunks(
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
+        for (stage, chunks) in &mut depending {
+            *chunks += usize::from(stopped.is_none_or(|stopped| stopped > *stage));
+        }
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
         fit.chunk(&chunk, schema.first)?;
@@ -465,6 +545,9 @@ pub(super) fn chunks(
         }
 
         for source in chunk.sources() {
+            if source.core && boxes.insert((source.index, stopped)) {
+                too_fine(plan, &sources[source.index], stopped)?;
+            }
             read.add(source.index, sources[source.index].gps_encoding());
         }
         for writer in &mut writers {
@@ -516,6 +599,10 @@ pub(super) fn chunks(
             sources,
         });
     }
+    let several = depending.into_iter().filter(|&(_, chunks)| chunks > 1);
+    warnings.extend(several.map(|(stage, _)| ReadWarning::DependsOnChunks {
+        stage: name(plan.pipeline, stage),
+    }));
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())
 }
@@ -672,6 +759,9 @@ fn stages(
         };
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
+        }
+        if let Some(value) = compared(stage.operation()) {
+            unread.extend(value.unread(&schema));
         }
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));

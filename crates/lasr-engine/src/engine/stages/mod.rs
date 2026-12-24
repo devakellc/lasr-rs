@@ -2,6 +2,7 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cells;
 mod cloth;
 mod delete;
 mod densify;
@@ -136,6 +137,16 @@ pub(super) fn made<'p, 'c: 'p>(
             ring,
             class,
         } => some(densify::ground(setup, *parameters, *ring, *class)),
+        // Without `spatial` it does nothing (ST-20).
+        Operation::Sort { spatial: false } => None,
+        Operation::Sort { spatial: true } => some(cells::sort(setup)?),
+        Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. } => some(cells::keep(setup)),
+        Operation::ClassifyWithIvf { res, n, class } => {
+            some(cells::isolated(setup, *res, *n, *class))
+        }
         Operation::ClassifyWithCsf { parameters, class } => {
             some(cloth::ground(setup, *parameters, *class))
         }

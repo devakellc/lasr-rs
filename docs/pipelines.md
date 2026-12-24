@@ -138,7 +138,8 @@ without `chunk` or queries that is too large for a COPC file or an EPT dataset
 is cut further along its octree, unless a stage gives something for each chunk.
 The result is the same, but for the few stages that judge a chunk as a whole,
 `classify_with_csf`, `classify_with_ptd` and `classify_with_sor`: a warning names
-them then, and with `chunk` nothing is cut.
+them then, and with `chunk` nothing is cut. `sampling_poisson` can keep a few
+other points at the new edges.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
@@ -415,6 +416,40 @@ Unlike lasR: `radius` is the distance. lasR looks only as far as its square
 root, so that a pipeline written for lasR with 4 finds the same points here with
 2; for any other radius than 1 a warning says so.
 
+### `classify_with_ivf`
+
+Gives a class to isolated points: those of a voxel, a box in space, when the 26
+voxels around it hold fewer than `n` points together. It is the isolated voxel
+filter of lasR, for noise.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | 5 | The side of the voxels |
+| `res_x`, `res_y`, `res_z` | the value of `res` | The side along one axis |
+| `n` | 6 | The least number of points around that keeps a voxel |
+| `class` | 18 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that are counted and that can get the class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. The points of the voxel itself do not count, so
+that a dense group far from everything else is isolated too. It reads a buffer
+of twice the larger of `res_x` and `res_y` by itself, a little more for the
+queries of a reader. A later stage can leave the points out by their class.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_ivf", "res": 4, "n": 10},
+    {"algoname": "summarise", "filter": "Classification != 18"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks. `force_map` is read and
+changes nothing.
+
 ### `classify_with_ptd`
 
 Gives a class to the ground points. It is the progressive densification of a
@@ -535,6 +570,35 @@ reader before it.
 ```
 
 What is not to be read at all is better left out by the filter of the reader.
+
+### `filter_grid`
+
+Keeps the highest or the lowest point of each cell and deletes the others.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the cells, in the units of the coordinates |
+| `operator` | `max` | `max` keeps the highest point, `min` the lowest |
+| `filter` | none | The points among which it chooses; those that do not match are deleted too |
+
+It needs a reader before it. The cells lie on whole multiples of `res`. Of
+several points at the same height the first stays, in the order of the files. It
+reads a buffer of `res` by itself, a little more for the queries of a reader.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "filter_grid", "res": 10, "operator": "min"},
+    {"algoname": "write_las", "output": "lowest.laz"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks, and an `operator` that is
+neither of the two is an error. The default is that of lasR's pipelines; its R
+function writes `min` unless told otherwise.
 
 ### `info`
 
@@ -804,6 +868,104 @@ it.
 }
 ```
 
+### `sampling_pixel`
+
+Thins the points to one for each cell of a grid.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the cells, in the units of the coordinates |
+| `method` | `random` | Which point stays: `random` any, `max` and `min` that with the highest or lowest value |
+| `use_attribute` | `Z` | The attribute whose value `max` and `min` compare |
+| `shuffle_size` | 10000 | For `random`: above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
+| `filter` | none | The points that it thins; the others stay |
+
+It needs a reader before it. The cells lie on whole multiples of `res`. Of
+several points with the same value the first stays, in the order of the files.
+It reads a buffer of `res` by itself, a little more for the queries of a reader.
+
+The random order is made from the points themselves, so that the same points stay
+in every run and however the run is cut into chunks.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sampling_pixel", "res": 5, "method": "max",
+     "use_attribute": "Intensity"},
+    {"algoname": "write_las", "output": "brightest.laz"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks. `random` keeps as many
+points as lasR, but not the same ones, unless `shuffle_size` is 0.
+
+### `sampling_poisson`
+
+Thins the points so that no two are nearer to each other than a distance, and
+fills the space as far as that allows.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `distance` | required | The least distance in space, in the units of the coordinates |
+| `shuffle_size` | 10000 | Above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
+| `filter` | none | The points that it thins; the others stay |
+
+It needs a reader before it. It reads a buffer of 5 times `distance` by itself,
+and of `distance` in the order of the files. Whether a point stays depends on
+the points around it, for these on those around them, and so on. So other chunks
+can keep a few other points, and two points on either side of an edge can be
+nearer than `distance`. In the order of the files this is frequent, and a
+warning says so when there are several chunks. That order also keeps more
+points than a random one.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sampling_poisson", "distance": 2},
+    {"algoname": "write_las", "output": "thinned.laz"}
+  ]
+}
+```
+
+Unlike lasR: a random order keeps about as many points as lasR, but not the same
+ones, and the same ones in every run.
+
+### `sampling_voxel`
+
+Thins the points to one for each voxel, a cube in space.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the voxels, in the units of the coordinates |
+| `method` | `random` | Which point stays; there is no other |
+| `shuffle_size` | 10000 | Above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
+| `filter` | none | The points that it thins; the others stay |
+
+It needs a reader before it. The voxels lie on whole multiples of `res`. It
+reads a buffer of `res` by itself, a little more for the queries of a reader.
+
+The random order is made from the points themselves, so that the same points stay
+in every run and however the run is cut into chunks.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sampling_voxel", "res": 2},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks. It keeps as many points
+as lasR, but not the same ones, unless `shuffle_size` is 0.
+
 ### `set_crs`
 
 Replaces the CRS that the stages after it see. The coordinates stay as they are.
@@ -828,6 +990,33 @@ It takes one of the two, or both, and then the WKT counts. It needs no points.
 
 Unlike lasR: with both keys the WKT counts, not the code; and with neither the
 stage is an error and does not remove the CRS.
+
+### `sort`
+
+Puts the points of each chunk in the order of squares of 50 m, row by row from
+the north and in a row from the west. Those of a square keep their order.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `spatial` | `true` | `false` leaves the points as they are |
+
+It needs a reader before it and takes no `filter`. It is of use for points that
+lie in no order: a file that follows the flight lines or tiles already gets no
+smaller by it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sort"},
+    {"algoname": "write_las", "output": "sorted.laz"}
+  ]
+}
+```
+
+Unlike lasR: the squares have 50 m also where the CRS is in feet; those of lasR
+have 15 feet there.
 
 ### `stop_if`
 
@@ -1109,7 +1298,7 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
-| `classify_with_ivf`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
+| `focal`, `pit_fill`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

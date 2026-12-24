@@ -15,11 +15,11 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet, csf, ipf, ptd, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
+use crate::pipeline::{Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -190,8 +190,17 @@ pub enum Loads {
     Asked,
     /// A cloth is laid on all points at once (ST-18).
     Cloth,
-    /// What becomes of a point goes by the others around it (FX-23, FX-24).
+    /// What becomes of a point goes by the others of its voxel or cell, or of those
+    /// around it: these lie along the axes of the points that the stage gets (FX-17 to
+    /// FX-21). For a stage that needs cells or voxels whole: its `buffer` has their
+    /// diagonal in `by_query`, which is the need also behind a matrix that turns.
+    Cells,
+    /// What becomes of a point goes by the others up to a distance around it (FX-20,
+    /// FX-23, FX-24). For a stage whose need is that distance, which no matrix changes,
+    /// also when it finds its neighbours by voxels.
     Neighbours,
+    /// The points are put in another order (FX-22).
+    Order,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
     /// The points that are ground are found by a triangulation of all (ST-19).
@@ -316,8 +325,8 @@ pub struct Memory {
     /// For each point, the columns that it adds included.
     /// [`for_schema`](Self::for_schema) adds what goes by the schema.
     pub per_point: f64,
-    /// Whether it removes points: the columns are then written anew, one after
-    /// the other (DM-10).
+    /// Whether it removes points, or puts them in another order: the columns are then
+    /// written anew, one after the other (DM-10).
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates: the
     /// raster of a chunk that has a file of its own.
@@ -447,6 +456,12 @@ fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64
         | Operation::ClassifyWithPtd { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
+        | Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. }
+        | Operation::ClassifyWithIvf { .. }
+        | Operation::Sort { .. }
         | Operation::ClassifyWithCsf { .. }
         | Operation::WriteLas { .. } => None,
     };
@@ -477,6 +492,16 @@ const SAMPLE: f64 = 16.0;
 
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
+
+/// A value of a point.
+const VALUE: f64 = 8.0;
+
+/// The points put together by their voxels or cells (FX-17), or an array of the cells
+/// that takes no more, and the point that each keeps.
+const GROUPED: f64 = 40.0;
+
+/// The neighbours of the voxels, when each point has one to itself (FX-17).
+const AROUND: f64 = 60.0;
 
 /// The coordinates of a point as numbers, and whether it is ground.
 const CLOTHED: f64 = 25.0;
@@ -667,6 +692,63 @@ impl Description {
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
             }
+            Operation::SamplingVoxel { res, .. } => {
+                // A random order is made of all three.
+                d.attributes.reads = filtered(&XYZ);
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::SamplingPixel {
+                res,
+                method,
+                use_attribute,
+                ..
+            } => {
+                d.attributes.reads = match (method, Operand::parse(use_attribute)) {
+                    (PixelMethod::Min | PixelMethod::Max, Some(value)) => {
+                        d.memory.per_point += VALUE;
+                        filtered(&[canonical::X, canonical::Y, value.name()])
+                    }
+                    _ => filtered(&XYZ),
+                };
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::SamplingPoisson {
+                distance,
+                shuffle_size,
+            } => {
+                d.attributes.reads = filtered(&XYZ);
+                // Whether a point stays depends on others at any distance, and in a
+                // random order hardly on those beyond this (D272).
+                let reach = if *shuffle_size > 0 { 5.0 } else { 1.0 };
+                goes_by_neighbours(d, reach * distance, *distance);
+                d.memory.per_point += AROUND;
+                d.memory.compacts = true;
+            }
+            Operation::FilterGrid { res, .. } => {
+                d.attributes.reads = filtered(&XYZ);
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::ClassifyWithIvf { res, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not isolated keep theirs.
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
+                // The voxels around that of a point, whole.
+                goes_by_cells(d, [2.0 * res[0], 2.0 * res[1]], res[0].max(res[1]));
+                d.memory.per_point += AROUND;
+            }
+            Operation::Sort { spatial } => {
+                if *spatial {
+                    d.attributes.reads = filtered(&[canonical::X, canonical::Y]);
+                    d.loads = Some(Loads::Order);
+                    d.needs_order = true;
+                    d.memory.per_point += GROUPED;
+                    d.memory.compacts = true;
+                }
+            }
             Operation::ClassifyWithCsf { parameters, .. } => {
                 let class = canonical::CLASSIFICATION;
                 d.attributes.writes = set([class.name()]);
@@ -728,6 +810,30 @@ impl Description {
 const RGB: [&str; 3] = ["R", "G", "B"];
 
 const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// Says of a stage that what it does to a point goes by those up to `reach` around it,
+/// in voxels, cells or distances of the size `cell` (FX-17 to FX-21). Of equal points
+/// the first counts.
+fn goes_by_neighbours(d: &mut Description, reach: f64, cell: f64) {
+    d.loads = Some(Loads::Neighbours);
+    d.buffer = Some(BufferNeed {
+        cell,
+        ..BufferNeed::of(reach)
+    });
+    d.needs_order = true;
+    d.memory.per_point += GROUPED;
+}
+
+/// The same of a stage that goes by whole cells, which reach up to `x` and `y` from a
+/// point. A disc is grown by a distance, and beyond its edge a corner of a cell can be as
+/// far as the diagonal.
+fn goes_by_cells(d: &mut Description, [x, y]: [f64; 2], cell: f64) {
+    goes_by_neighbours(d, x.max(y), cell);
+    d.loads = Some(Loads::Cells);
+    if let Some(need) = &mut d.buffer {
+        need.by_query = x.hypot(y);
+    }
+}
 
 /// The bytes for each point of what `bytes` says of many points.
 fn for_each(bytes: impl Fn(usize) -> u64) -> f64 {

@@ -297,6 +297,24 @@ pub const DENSIFIED: [&str; 3] = [
     "classify_ptd_parameters",
 ];
 
+/// The cases of the stages on voxels and cells, which `cells` compares.
+pub const CELLS: [&str; 14] = [
+    "classify_ivf",
+    "classify_ivf_filter",
+    "filter_grid_filter",
+    "filter_grid_max",
+    "filter_grid_min",
+    "hw_sort_not_spatial",
+    "sampling_pixel_max",
+    "sampling_pixel_min",
+    "sampling_poisson",
+    "sampling_poisson_random",
+    "sampling_voxel",
+    "sampling_voxel_filter",
+    "sampling_voxel_random",
+    "sort_spatial",
+];
+
 /// The cases of `classify_with_csf`, which `cloth` compares.
 pub const CLOTH: [&str; 3] = ["classify_csf", "classify_csf_chunks", "classify_csf_smooth"];
 
@@ -311,17 +329,19 @@ pub const NOISE: [&str; 4] = [
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 21] = [
+    const STAGES: [&str; 27] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
         "classify_with_csf",
         "classify_with_ipf",
+        "classify_with_ivf",
         "classify_with_ptd",
         "classify_with_sor",
         "delete_points",
         "edit_attribute",
         "filter",
+        "filter_grid",
         "info",
         "keep_attributes",
         "nothing",
@@ -330,7 +350,11 @@ fn every_case_of_point_stages_is_named() {
         "remove_attribute",
         "remove_attributes",
         "remove_rgb",
+        "sampling_pixel",
+        "sampling_poisson",
+        "sampling_voxel",
         "set_crs",
+        "sort",
         "stop_if",
         "summarise",
     ];
@@ -340,6 +364,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(DENSIFIED);
+    named.extend(CELLS);
     named.extend(CLOTH);
     named.extend(NOISE);
     named.extend(NOT_IN_LASR);

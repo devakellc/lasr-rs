@@ -5,6 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lasr_algo::Matrix;
+use lasr_algo::sampling::Order;
 use lasr_core::{Crs, PointCloud, RasterView, Schema};
 
 use crate::describe::Description;
@@ -638,6 +639,14 @@ impl<'c> StageChunk<'c> {
     /// [`Execute::points`] (EN-41).
     pub fn seed(&self) -> u64 {
         self.running.seed(self.batch)
+    }
+
+    /// The random order in which the stage looks at points, the same for every chunk
+    /// of the run (D271), so that two agree on a voxel that they share.
+    pub fn random_order(&self) -> Order {
+        // Pipelines are shorter than that.
+        let stage = u32::try_from(self.stage).unwrap_or(u32::MAX);
+        Order::of_stage(self.running.runner().seed_of_run(), stage)
     }
 
     /// The file that the stage writes for this chunk, or for the run; `None` when it

@@ -176,7 +176,7 @@ const COMMON: [&str; 10] = [
     "ScanDirectionFlag",
 ];
 
-fn stage(r: &mut Rng) -> Value {
+pub fn stage(r: &mut Rng) -> Value {
     let of_all = r.below(8) == 0;
     let edited = r.of(if of_all { &NAMES } else { &COMMON });
     match r.below(12) {

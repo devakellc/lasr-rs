@@ -290,6 +290,7 @@ fn every_key_and_default_is_that_of_the_code() {
         "rasterize" => key == "connect",
         "processing" => key == "chunk",
         "classify_with_ptd" => key == "rotation",
+        "classify_with_ivf" => key == "force_map",
         _ => false,
     };
 

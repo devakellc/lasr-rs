@@ -23,7 +23,7 @@ use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+    self, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage, StopCondition,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -95,25 +95,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "spikefree_filter",
             "spikefree_height_buffer",
             "spikefree_mixed",
-        ],
-    ),
-    (
-        "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
-        &[
-            "classify_ivf",
-            "classify_ivf_filter",
-            "filter_grid_filter",
-            "filter_grid_max",
-            "filter_grid_min",
-            "hw_sort_not_spatial",
-            "sampling_pixel_max",
-            "sampling_pixel_min",
-            "sampling_poisson",
-            "sampling_poisson_random",
-            "sampling_voxel",
-            "sampling_voxel_filter",
-            "sampling_voxel_random",
-            "sort_spatial",
         ],
     ),
 ];
@@ -328,6 +309,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::Sort { .. }
             | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
@@ -473,6 +455,51 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::SamplingVoxel { res, shuffle_size } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPixel {
+            res,
+            method,
+            use_attribute,
+            shuffle_size,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            let expected = match element["method"].as_str() {
+                None | Some("random") => PixelMethod::Random,
+                Some("min") => PixelMethod::Min,
+                Some("max") => PixelMethod::Max,
+                Some(other) => panic!("a method {other:?}"),
+            };
+            assert_eq!(*method, expected);
+            assert_eq!(
+                use_attribute,
+                element["use_attribute"].as_str().unwrap_or("Z")
+            );
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPoisson {
+            distance,
+            shuffle_size,
+        } => {
+            assert_eq!(*distance, number("distance", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::FilterGrid { res, operator } => {
+            assert_eq!(*res, number("res", 0.0));
+            let lowest = text("operator") == "min";
+            assert_eq!(*operator == Extreme::Lowest, lowest);
+        }
+        Operation::ClassifyWithIvf { res, n, class } => {
+            let all = number("res", 5.0);
+            assert_eq!(*res, ["res_x", "res_y", "res_z"].map(|k| number(k, all)));
+            assert_eq!(f64::from(*n), number("n", 6.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Sort { spatial } => {
+            assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));
         }
         Operation::LoadRaster { file, band } => {
             assert_eq!(*file, Location::parse(text("file")).expect("a location"));
