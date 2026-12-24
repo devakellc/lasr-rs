@@ -23,6 +23,15 @@ pub(super) struct Keys {
     pub(super) ascii: Vec<u8>,
 }
 
+/// Whether GDAL shows the vertical CRS of this key 4096 by itself when the
+/// revision of the keys is 1.1. Not the codes of GeoTIFF 1.0, among them 5103
+/// for NAVD88, which are no EPSG codes of a vertical CRS: with revision 1.0
+/// GDAL replaces them (5703) when it is asked for the vertical part, with 1.1
+/// it finds nothing. They are 5101 to 5106, 5109 to 5112 and 5171.
+fn is_vertical_code(code: u16) -> bool {
+    (1..USER_DEFINED).contains(&code) && !matches!(code, 5101..=5112 | 5171)
+}
+
 /// How a file holds its CRS.
 #[derive(Debug, Default)]
 pub(super) struct Projection {
@@ -122,7 +131,8 @@ pub(super) fn wkt(crs: &Crs) -> Result<Option<&[u8]>, String> {
 
 /// The key records of a LAS file as the tags of a raster, but for
 /// `GTRasterTypeGeoKey`: whatever a point cloud says there, the tie point of
-/// this raster is the corner of a cell. `None` when they are not whole, for
+/// this raster is the corner of a cell; and but for the revision, 1.1 at least
+/// when there is a vertical code (see [`is_vertical_code`]). `None` when they are not whole, for
 /// then GDAL reads no CRS, or part of one: a directory with fewer keys than it
 /// declares or with none, values that lie beyond their record or in another,
 /// or a record that was not read.
@@ -171,6 +181,14 @@ fn copied(records: &[Record]) -> Option<Keys> {
                 .expect("four words");
         }
     }
+    let vertical = parsed
+        .code(VERTICAL_CS_TYPE)
+        .and_then(|c| u16::try_from(c).ok())
+        .is_some_and(is_vertical_code);
+    if vertical && [2, 4].map(|at| u16::from_le_bytes([directory[at], directory[at + 1]])) < [1, 1]
+    {
+        directory[2..6].copy_from_slice(&words(&[1, 1]));
+    }
     Some(Keys {
         directory,
         doubles,
@@ -211,7 +229,7 @@ fn coded(info: &CrsInfo) -> Option<(Keys, Option<String>)> {
     keys.extend(vertical.map(|v| [VERTICAL_CS_TYPE, 0, 1, v]));
     // Revision 1.1.1 is that of GeoTIFF 1.1, which defines key 4096 for the
     // codes of today; GDAL takes it as the word that a vertical CRS is meant.
-    let minor = u16::from(vertical.is_some());
+    let minor = u16::from(vertical.is_some_and(is_vertical_code));
     let header = [1, 1, minor, keys.len() as u16];
     let directory = words(&[&header[..], keys.as_flattened()].concat());
     let keys = Keys {

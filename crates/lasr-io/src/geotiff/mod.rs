@@ -18,7 +18,7 @@
 //!
 //! The CRS that a GeoTIFF file cannot hold goes into another beside it
 //! ([`GeoTiffPlan::aux_xml`], [`aux_xml_path`]). Who replaces a raster removes
-//! the one that the old raster left ([`remove_aux_xml`]).
+//! what the old one left beside it ([`remove_beside`]).
 
 mod crs;
 mod directory;
@@ -391,19 +391,51 @@ pub fn aux_xml_path(raster: &Path) -> PathBuf {
     name.into()
 }
 
-/// Removes the [`aux_xml_path`] of a raster that was replaced, and says
-/// whether there was one. It holds the CRS or the statistics of the old one,
-/// which GDAL would take for those of the new.
+/// The files that GDAL takes for a part of a raster, a GeoTIFF or a VRT, by
+/// their names: `<name>.aux.xml` ([`aux_xml_path`]), its overviews `<name>.ovr`
+/// and its mask `<name>.msk`.
+pub fn beside(raster: &Path) -> [PathBuf; 3] {
+    let with = |end| {
+        let mut name = raster.as_os_str().to_owned();
+        name.push(end);
+        name.into()
+    };
+    [aux_xml_path(raster), with(".ovr"), with(".msk")]
+}
+
+/// Removes what an old raster left [`beside`] the one that replaced it, which
+/// GDAL would take for parts of the new one (IO-56), and gives what it removed.
+/// To be called once the new raster has its name. It leaves the `.aux.xml`
+/// alone when `has_aux_xml` says that the new raster has one of its own
+/// ([`GeoTiffPlan::aux_xml`]), and every file that `is_input` says the run
+/// reads.
 ///
 /// # Errors
 ///
-/// The file is there and cannot be removed.
-pub fn remove_aux_xml(raster: &Path) -> io::Result<bool> {
-    match std::fs::remove_file(aux_xml_path(raster)) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
+/// A file is there and cannot be removed. The others are removed all the same.
+pub fn remove_beside(
+    raster: &Path,
+    has_aux_xml: bool,
+    is_input: impl Fn(&Path) -> bool,
+) -> Result<Vec<PathBuf>, Error> {
+    let mut removed = Vec::new();
+    let mut failed = None;
+    for path in beside(raster).into_iter().skip(usize::from(has_aux_xml)) {
+        if path.symlink_metadata().is_ok() && is_input(&path) {
+            continue;
+        }
+        match std::fs::remove_file(&path) {
+            Ok(()) => removed.push(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => {
+                failed.get_or_insert(Error::Output {
+                    location: path.display().to_string(),
+                    error,
+                });
+            }
+        }
     }
+    failed.map_or(Ok(removed), Err)
 }
 
 #[cfg(test)]

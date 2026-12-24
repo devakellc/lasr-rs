@@ -2,13 +2,13 @@
 //! a file beside it, or nothing.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lasr_core::crs::{
     CrsKind, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOKEY_DIRECTORY, LASF_PROJECTION, epsg,
 };
 use lasr_core::record::{Payload, Record};
-use lasr_io::geotiff::{aux_xml_path, remove_aux_xml};
+use lasr_io::geotiff::{aux_xml_path, beside, remove_beside};
 
 use super::reader::Tag;
 use super::*;
@@ -245,20 +245,129 @@ fn damaged_keys_give_way_to_their_code() {
 }
 
 #[test]
-fn a_file_that_an_old_raster_left_is_removed() {
-    let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "aux");
+fn the_revision_of_copied_keys_says_that_they_have_a_vertical_code() {
+    let with = |revision: [u16; 2], vertical: &[[u16; 4]]| {
+        let count = 2 + vertical.len() as u16;
+        let mut words = vec![1, revision[0], revision[1], count];
+        words.extend([1024, 0, 1, 1, 3072, 0, 1, 26917]);
+        words.extend(vertical.as_flattened());
+        words
+    };
+    let code = |code| [4096, 0, 1, code];
+    for (revision, vertical, expected) in [
+        ([1, 0], vec![code(5703)], [1, 1]),
+        ([1, 0], vec![code(5703), [4099, 0, 1, 9001]], [1, 1]),
+        ([0, 9], vec![code(5703)], [1, 1]),
+        ([1, 0], vec![code(1)], [1, 1]),
+        ([1, 0], vec![code(32766)], [1, 1]),
+        ([1, 0], vec![code(5100)], [1, 1]),
+        ([1, 0], vec![code(5113)], [1, 1]),
+        // As late or later.
+        ([1, 1], vec![code(5703)], [1, 1]),
+        ([1, 2], vec![code(5703)], [1, 2]),
+        ([2, 0], vec![code(5703)], [2, 0]),
+        // No code, a user-defined CRS, a code of a user, and values elsewhere.
+        ([1, 0], vec![], [1, 0]),
+        ([1, 0], vec![[4099, 0, 1, 9001]], [1, 0]),
+        ([1, 0], vec![code(0)], [1, 0]),
+        ([1, 0], vec![code(32767)], [1, 0]),
+        ([1, 0], vec![code(40000)], [1, 0]),
+        ([1, 0], vec![[4096, 34737, 2, 1]], [1, 0]),
+        // The codes of GeoTIFF 1.0, which GDAL reads with revision 1.0 alone.
+        ([1, 0], vec![code(5101)], [1, 0]),
+        ([1, 0], vec![code(5103)], [1, 0]),
+        ([1, 0], vec![code(5112)], [1, 0]),
+        ([1, 0], vec![code(5171)], [1, 0]),
+    ] {
+        let (tags, ..) = written(&Crs::from_geokeys(keys(&with(revision, &vertical))));
+        let words = with(expected, &vertical);
+        let expected = words.into_iter().map(u64::from).collect();
+        assert_eq!(
+            tags[0],
+            Some(Tag::Integers(expected)),
+            "{revision:?} {vertical:?}"
+        );
+    }
+    // Damaged keys with such a code, which are written anew by it.
+    let mut damaged = with([1, 0], &[code(5103)]);
+    damaged[3] = 4;
+    let (tags, ..) = written(&Crs::from_geokeys(keys(&damaged)));
+    let anew = [
+        [1024, 0, 1, 1],
+        [1025, 0, 1, 1],
+        [3072, 0, 1, 26917],
+        [4096, 0, 1, 5103],
+    ];
+    assert_eq!(tags[0], directory(0, &anew));
+}
+
+/// A directory with a raster and what lies beside it and beside others.
+fn beside_a_raster(name: &str) -> (PathBuf, PathBuf) {
+    let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), name);
+    for file in [
+        "a.b.tif",
+        "a.b.tif.aux.xml",
+        "a.b.tif.ovr",
+        "a.b.tif.msk",
+        // Of no raster, or of another.
+        "a.b.aux.xml",
+        "a.b.ovr",
+        "a.b.msk",
+        "a.b.tif.tfw",
+        "b.tif.ovr",
+    ] {
+        fs::write(dir.join(file), "old").unwrap();
+    }
     let raster = dir.join("a.b.tif");
-    assert_eq!(
-        aux_xml_path(&raster).strip_prefix(&dir).unwrap(),
-        Path::new("a.b.tif.aux.xml")
+    (dir, raster)
+}
+
+fn listed(dir: &Path) -> Vec<String> {
+    let names = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name());
+    let mut names: Vec<String> = names.map(|n| n.into_string().unwrap()).collect();
+    names.sort();
+    names
+}
+
+const OTHERS: [&str; 6] = [
+    "a.b.aux.xml",
+    "a.b.msk",
+    "a.b.ovr",
+    "a.b.tif",
+    "a.b.tif.tfw",
+    "b.tif.ovr",
+];
+
+#[test]
+fn what_an_old_raster_left_is_removed() {
+    let (dir, raster) = beside_a_raster("beside");
+    assert_eq!(aux_xml_path(&raster), dir.join("a.b.tif.aux.xml"));
+    let all = beside(&raster);
+    assert_eq!(remove_beside(&raster, false, |_| false).unwrap(), all);
+    assert_eq!(listed(&dir), OTHERS);
+    assert!(
+        remove_beside(&raster, false, |_| panic!("nothing is there"))
+            .unwrap()
+            .is_empty()
     );
-    assert!(!remove_aux_xml(&raster).unwrap());
-    fs::write(dir.join("a.b.tif.aux.xml"), "old").unwrap();
-    fs::write(dir.join("a.b.aux.xml"), "not GDAL's").unwrap();
-    assert!(remove_aux_xml(&raster).unwrap());
-    assert!(!aux_xml_path(&raster).exists());
-    assert!(dir.join("a.b.aux.xml").exists());
-    fs::create_dir(aux_xml_path(&raster)).unwrap();
-    assert!(remove_aux_xml(&raster).is_err());
+    // One that cannot be removed keeps no other.
+    fs::create_dir(&all[1]).unwrap();
+    fs::write(&all[2], "old").unwrap();
+    let error = remove_beside(&raster, false, |_| false).unwrap_err();
+    assert!(error.to_string().contains("a.b.tif.ovr"), "{error}");
+    assert!(all[1].exists() && !all[2].exists());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_file_of_the_new_raster_or_of_the_input_is_not_removed() {
+    let (dir, raster) = beside_a_raster("beside_kept");
+    let [aux, ovr, msk] = beside(&raster);
+    let removed = remove_beside(&raster, true, |path| path == ovr).unwrap();
+    assert_eq!(removed, std::slice::from_ref(&msk));
+    assert!(aux.exists() && ovr.exists() && !msk.exists());
+    let removed = remove_beside(&raster, false, |path| path == aux).unwrap();
+    assert_eq!(removed, [ovr]);
+    assert!(aux.exists());
     fs::remove_dir_all(dir).unwrap();
 }

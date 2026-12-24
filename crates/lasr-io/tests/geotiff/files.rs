@@ -13,6 +13,9 @@
 //!
 //! `past_4_gib` is made by a test in `src/geotiff/tests.rs`.
 
+use lasr_core::crs::{CrsSource, GEOKEY_DIRECTORY, VERTICAL_CS_TYPE};
+use lasr_core::record::Payload;
+use lasr_io::geotiff::beside;
 use serde_json::Value;
 
 use super::corpus::las_crs;
@@ -92,6 +95,28 @@ fn made() -> Vec<Made> {
     crs(
         "crs_keys_vertical",
         fixture("geotiff_projected_vertical"),
+        [None, Some(26917), Some(5703)],
+        "",
+    );
+    // The code of GeoTIFF 1.0 for NAVD88, which GDAL replaces.
+    let mut records = Vec::new();
+    if let CrsSource::GeoKeys(held) = fixture("geotiff_projected_vertical").source() {
+        records.clone_from(held);
+    }
+    for record in &mut records {
+        if record.record_id == GEOKEY_DIRECTORY
+            && let Payload::Bytes(bytes) = &mut record.payload
+        {
+            for key in bytes.as_chunks_mut::<8>().0 {
+                if key[..2] == VERTICAL_CS_TYPE.to_le_bytes() {
+                    key[6..].copy_from_slice(&5103u16.to_le_bytes());
+                }
+            }
+        }
+    }
+    crs(
+        "crs_keys_old_vertical",
+        Crs::from_geokeys(records),
         [None, Some(26917), Some(5703)],
         "",
     );
@@ -286,6 +311,29 @@ fn gdal_read_what_was_written() {
         });
         assert_eq!(found["tiles"], tiles, "{name}");
     }
+}
+
+#[test]
+fn gdal_shows_a_vertical_crs_without_being_asked() {
+    let all = golden::json(&path("gdal.json"));
+    for made in made() {
+        let name = format!("{}.tif", made.name);
+        let crs = &all["files"][&name]["crs"];
+        // It shows the codes of GeoTIFF 1.0 only when it is asked.
+        let same = made.name != "crs_keys_old_vertical";
+        assert_eq!(crs["wkt_unasked"] == crs["wkt"], same, "{name}");
+    }
+}
+
+#[test]
+fn gdal_finds_beside_a_raster_what_goes_with_it() {
+    let found = &golden::json(&path("gdal.json"))["beside"];
+    let names = beside(std::path::Path::new("a.tif")).map(|p| p.display().to_string());
+    assert_eq!(found["listed"], serde_json::json!(names));
+    // The cells are 2; the files are those of a raster of 1.
+    let stale = serde_json::json!({"cell": 2, "overview": 1, "mask": 0, "maximum": 1});
+    assert_eq!(found["read_with_those_of_an_old_raster"], stale);
+    assert_eq!(found["left_by_create"], serde_json::json!([]));
 }
 
 #[test]
