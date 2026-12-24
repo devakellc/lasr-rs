@@ -1580,8 +1580,10 @@ impl<'c> ReadPlan<'c> {
         let leading = leading.start..leading.end.min(stopped);
         if self.mode == Mode::Loaded && !leading.is_empty() {
             // The stages that lead hold a unit beside what they left of the others: the
-            // points come together, a column at a time, as they leave them. How many
-            // they delete is not known before.
+            // points come together, a batch after the other, as they leave them. How many
+            // they delete is not known before. A column more is there where the points of
+            // the sources are put in another order (D345), and is counted for all, as it is
+            // for the reader where no stage leads.
             let of_units = stages.clone().take(leading.end).skip(leading.start);
             in_unit = of_units.map(with_stage).fold(in_unit, f64::max) + places;
             let left = schemas.get(leading.end).unwrap_or(schema.schema());
