@@ -5078,8 +5078,9 @@ stages are in 8.6.
   the same bits on every thread. With them, as in lasR: anisotropy (λ1 − λ3)/λ1,
   planarity (λ2 − λ3)/λ1, sphericity λ3/λ1, linearity (λ1 − λ2)/λ1, omnivariance
   (λ1 λ2 λ3)^⅓, curvature λ3/(λ1 + λ2 + λ3), eigensum λ1 + λ2 + λ3, the normal,
-  which is the direction of λ3, and its inclination in degrees from the
-  vertical.
+  which is the direction of λ3, and its inclination from the vertical, 0 to 90
+  degrees. `coeff` *rc* is the component along axis *r* (X, Y, Z) of the
+  direction of λ1, λ2 or λ3 for *c* 0, 1 or 2; `always_up` does not change it.
   - The sign of a direction has no meaning: here its component of the largest
     amount is positive, and with `always_up` the Z of the normal is not
     negative. lasR leaves the sign to Eigen.
@@ -5785,9 +5786,9 @@ vectors (DM-34, IO-61).
   - `store_in_attribute` names an attribute that the points have, which gets 1
     at a top and 0 at all other points. The stage then changes points by their
     neighbours, and its need is added to those of later stages.
-  - With `connect`, `use_attribute` other than `Z`, `record_attributes` and
-    `store_in_attribute` are errors, and so are a window, a table or a
-    `min_height` that FX-31 or `f64` does not allow.
+  - With `connect`, a `filter` (OQ-359), `use_attribute` other than `Z`,
+    `record_attributes` and `store_in_attribute` are errors, and so are a
+    window, a table or a `min_height` that FX-31 or `f64` does not allow.
 - **ST-32.** `region_growing`. The cells are those of the raster of `connect1`,
   its first band; the seeds are the trees of `connect2` (FX-33). Warnings as in
   lasR: seeds of points, or of another raster than that of `connect1`. Cells
@@ -6865,6 +6866,7 @@ they stay cheap:
 | OQ-356 | Two seeds in one cell (V389). Options: (a) the higher has the crown, and a warning counts the trees without one; (b) the last, as lasR. Recommendation: (a). Answered on 2026-12-24 (D366): (a) | Answered; to be built by P4a-3 |
 | OQ-357 | The need of `svd` and `neighborhood_metrics` when `k` alone is given (V394). Options: (a) 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond; (b) 0 as lasR, and the warning. Recommendation: (a). Answered on 2026-12-24 (D367): (a) | Answered; to be built by P4c-4 |
 | OQ-358 | `svd` where there is no direction (V396). Options: (a) not a number for normal, inclination and `coeff`, and for the ratios as in lasR; (b) as lasR. Recommendation: (a). Answered on 2026-12-24 (D368): (a) | Answered; to be built by P4a-5 |
+| OQ-359 | The `filter` of `local_maximum` with `connect`. lasR makes a cloud of the cells and applies the filter to it, so that one on `Z`, `X` or `Y` works, and one on any other attribute compares 0. Options: (a) an error at plan time: `min_height` does what a filter on `Z` is for; (b) `X`, `Y` and `Z` of the cells are allowed, any other name an error; (c) as lasR. Recommendation: (a), as the most careful, and (b) when somebody asks. How to undo: allow it in the parser of the stage and pass a mask to the kernel | Open; before P4c-1 |
 
 ## 15. References
 
@@ -9094,4 +9096,5 @@ P4-0, the plan of phase 4 (2026-12-24):
   (`docs/benchmarks.md`, P4-0) or, where they say so, read.
 - DM-34: what a layer says before its first feature, the rings, missing values.
   IO-62: the form of the file, and how numbers are written.
-- New: V380 to V396, OQ-350 to OQ-358.
+- New: V380 to V396, and OQ-350 to OQ-359, of which D360 to D368 answer the
+  first nine.
