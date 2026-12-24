@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `cog/` 20 KB.
 
 ## Layout
 
@@ -55,6 +55,7 @@ tests/golden/
   copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
+  cog/gdal.json            what GDAL finds in the COGs of lasr-rs (cog.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
@@ -108,6 +109,11 @@ that the writer still writes the same bytes and that GDAL read what it was given
 system has, which the script gives them. `past_4_gib.head` and
 `past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
 4.3 GB.
+
+`cog/` has the digests of files that are not kept: a test of `lasr-io`
+([cog.rs](../../crates/lasr-io/tests/geotiff/cog.rs)) makes them again and
+compares the digests, what GDAL read with what was written, and that no cell of
+an overview is `unequal` to that of GDAL.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

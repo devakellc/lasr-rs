@@ -5,11 +5,20 @@ use lasr_core::raster::{TILE_CELLS, TILE_SIZE};
 use miniz_oxide::deflate::core::{
     CompressorOxide, TDEFLFlush, TDEFLStatus, compress, create_comp_flags_from_zip_params,
 };
+use miniz_oxide::inflate::TINFLStatus;
+use miniz_oxide::inflate::core::inflate_flags::{
+    TINFL_FLAG_COMPUTE_ADLER32, TINFL_FLAG_PARSE_ZLIB_HEADER,
+    TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+};
+use miniz_oxide::inflate::core::{DecompressorOxide, decompress};
 
 /// The bytes of a tile that is not compressed.
 const RAW: usize = TILE_CELLS * size_of::<f32>();
 /// The most bytes of a compressed tile: `mz_deflateBound` of miniz.
 pub(super) const MOST_BYTES: usize = 128 + RAW * 110 / 100;
+/// The bytes around a tile of a file that is made to be read from afar: its length
+/// before it, and its last four bytes again behind it.
+pub(super) const FRAME: usize = 8;
 /// The level of Deflate, 1 to 10, of which GDAL's default is 6.
 const LEVEL: i32 = 6;
 
@@ -87,6 +96,34 @@ fn predict<const N: usize, const BYTES: usize>(cells: &[f32; N], to: &mut [u8; B
     }
 }
 
+/// The cells of a tile that [`Slot::compress`] gave; `None` when they are not.
+pub(super) fn unpacked(tile: &[u8]) -> Option<Vec<f32>> {
+    const ROW: usize = 4 * TILE_SIZE as usize;
+    let mut bytes = vec![0; RAW];
+    let flags = TINFL_FLAG_PARSE_ZLIB_HEADER
+        | TINFL_FLAG_COMPUTE_ADLER32
+        | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    let mut state = Box::<DecompressorOxide>::default();
+    let (status, _, n) = decompress(&mut state, tile, &mut bytes, 0, flags);
+    if status != TINFLStatus::Done || n != RAW {
+        return None;
+    }
+    let mut cells = Vec::with_capacity(TILE_CELLS);
+    for row in bytes.as_chunks_mut::<ROW>().0 {
+        let mut sum = 0u8;
+        for byte in row.iter_mut() {
+            sum = sum.wrapping_add(*byte);
+            *byte = sum;
+        }
+        let (high, rest) = row.split_at(ROW / 4);
+        let (second, rest) = rest.split_at(ROW / 4);
+        let (third, low) = rest.split_at(ROW / 4);
+        let bytes = high.iter().zip(second).zip(third).zip(low);
+        cells.extend(bytes.map(|(((&a, &b), &c), &d)| f32::from_be_bytes([a, b, c, d])));
+    }
+    Some(cells)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +151,13 @@ mod tests {
         }
         slot.compress();
         assert!((RAW..MOST_BYTES).contains(&slot.compressed().len()));
+        let bits = |cells: &[f32]| cells.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        let again = unpacked(slot.compressed()).unwrap();
+        assert!(bits(&again) == bits(slot.cells()));
+        let mut damaged = slot.compressed().to_vec();
+        damaged[RAW / 2] ^= 1;
+        assert_eq!(unpacked(&damaged), None);
+        assert_eq!(unpacked(&damaged[..RAW / 2]), None);
         slot.cells().fill(1.5);
         slot.compress();
         let mut fresh = Slot::default();

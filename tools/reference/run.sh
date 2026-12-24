@@ -34,6 +34,10 @@
 #                                             files that lasr-rs wrote
 #   tools/reference/run.sh voxels [--check]   tests/golden/voxels: what lasR's
 #                                             stages on voxels and cells keep
+#   tools/reference/run.sh cog [--check]      tests/golden/cog: what GDAL finds
+#                                             in the Cloud Optimized GeoTIFF
+#                                             files that a test wrote into
+#                                             target/cog
 #   tools/reference/run.sh geotiff [--check]  tests/golden/geotiff: what GDAL
 #                                             reads from the rasters that
 #                                             lasr-rs wrote
@@ -55,7 +59,8 @@
 # for lax, tests/golden/laz for laz, tests/golden/copc for copc,
 # tests/golden/info for info,
 # tests/golden/written for written, tests/golden/voxels for voxels,
-# tests/golden/geotiff for geotiff, tests/golden/geotiff_read for geotiff_read,
+# tests/golden/cog for cog, tests/golden/geotiff for geotiff,
+# tests/golden/geotiff_read for geotiff_read,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data
 # directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
 # the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
@@ -72,7 +77,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,47p' "$0" >&2
+    sed -n '2,/^# Mounts/{/^# Mounts/!p}' "$0" >&2
     exit 2
 fi
 step=$1
@@ -97,6 +102,7 @@ case $step in
     info) cmd="python3 tools/reference/info.py"; writable=tests/golden/info ;;
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
     voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
+    cog) cmd="python3 tools/reference/cog.py"; writable=tests/golden/cog ;;
     geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
     geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;

@@ -1,0 +1,1321 @@
+{
+ "gdal": "3.8.4",
+ "files": {
+  "bands.bilinear.tif": {
+   "messages": [],
+   "sha256": "e65066be83538b8838cfd1bc3cf72c39cac7a1e683252d5da4ad9c62dbcd81b0",
+   "size": [
+    700,
+    600
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z_max",
+     "sha256": "766af357b6ebc26fb1aa3a980948bc2afe406b3c248ff16590ca088b32f43224"
+    },
+    {
+     "name": "a<b & \"c\">",
+     "sha256": "c905ffab5d5d3fbfce42197003469c1e64840895d2edb97cc883c60d8ff0f24d"
+    },
+    {
+     "name": "",
+     "sha256": "a120162bc7276d8c5427faf8a273778a5aa348a02f298399146a19aacc3c87b9"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      350,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 102357,
+       "unequal": 0
+      },
+      {
+       "valid": 0,
+       "unequal": 0
+      },
+      {
+       "valid": 102349,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "big.nearest.tif": {
+   "messages": [],
+   "sha256": "be153bfe1b1fa47dc67a3d8bb6d654de7b57983f22782a18606e41e47f650395",
+   "size": [
+    25600,
+    38400
+   ],
+   "big": true,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "overviews": [
+    {
+     "size": [
+      12800,
+      19200
+     ],
+     "bands": [
+      {
+       "valid": 65536,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      6400,
+      9600
+     ],
+     "bands": [
+      {
+       "valid": 16384,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      3200,
+      4800
+     ],
+     "bands": [
+      {
+       "valid": 4096,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1600,
+      2400
+     ],
+     "bands": [
+      {
+       "valid": 1024,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      800,
+      1200
+     ],
+     "bands": [
+      {
+       "valid": 256,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      400,
+      600
+     ],
+     "bands": [
+      {
+       "valid": 64,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 16,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "cell.bilinear.tif": {
+   "messages": [],
+   "sha256": "e50945246b0c661fceec39e5a72502b297f69df665861cde05c08b25e6b2b83d",
+   "size": [
+    1,
+    1
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "211c43d86001e6751bab2b0ed1a881863086cd271da5a063d50da5657bf64ec9"
+    }
+   ],
+   "overviews": []
+  },
+  "deep.average.tif": {
+   "messages": [],
+   "sha256": "f188f019198e7360bf8812b2ea847ca37e6acf98952af53c59f17a80676d69e0",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 168115,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 41999,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "deep.bilinear.tif": {
+   "messages": [],
+   "sha256": "5cca6fb0d21c7e6f9ad7e388513a1f54882bf9af2a39e4c19bdf7731ae636fc4",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 168164,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 42045,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "deep.cubic.tif": {
+   "messages": [],
+   "sha256": "ba6f81490e21a0126c2c71e99ee94774aaf219e69f6d48a4e2890be7a7c8d3f1",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 154727,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 40787,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "deep.cubicspline.tif": {
+   "messages": [],
+   "sha256": "e6fb5cdf8df5c521ce56a0580796cef288ffbc4fd180dda00d49651c60ba071a",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 168392,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 42204,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "deep.lanczos.tif": {
+   "messages": [],
+   "sha256": "7edaeb7fb528b6d2078cf6eb141a8f39b1ff68f3059c1467ab6b37ceb9c4f441",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 108284,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 13821,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "deep.mode.tif": {
+   "messages": [],
+   "sha256": "72942a067f1828bc6557eccda2fc5224c69dfde3ee646ec5866735f3abcaa213",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 168115,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 41999,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "deep.nearest.tif": {
+   "messages": [],
+   "sha256": "bfe1af0d06ac7479fd34ce0b7def543fa449ae92b29fb2173c39213b12ba695d",
+   "size": [
+    621,
+    1103
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "b5fd4e7688273480834bb89b835fbc1c6547ca9683e54d67970b091a68370ae6"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      310,
+      551
+     ],
+     "bands": [
+      {
+       "valid": 149063,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      155,
+      275
+     ],
+     "bands": [
+      {
+       "valid": 37151,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "empty.bilinear.tif": {
+   "messages": [],
+   "sha256": "18234942e4f80d86e7609f643d93a7752d787eabedd19bf55ec4b41965e4728c",
+   "size": [
+    2,
+    600
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "a",
+     "sha256": "1772be4e587ebfba2e3f7e43d7a4ffa4a12841701cc8052d3435b46a27291e57"
+    },
+    {
+     "name": "b",
+     "sha256": "1772be4e587ebfba2e3f7e43d7a4ffa4a12841701cc8052d3435b46a27291e57"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 0,
+       "unequal": 0
+      },
+      {
+       "valid": 0,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.average.tif": {
+   "messages": [],
+   "sha256": "c89c87ba00fbbe508fd5a4d0f2af96fdceb7c6f7e1b8123f8c8760c8144473ce",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 60000,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.bilinear.tif": {
+   "messages": [],
+   "sha256": "cb6bb9a9854de87e61a6f90513cf3e6ebb44403d256d981f0db67e849830806a",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 60000,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.cubic.tif": {
+   "messages": [],
+   "sha256": "b93319d84062896cb9f94bd3a618f574ddc41131aa64a8ff81d6df5e04e091bd",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 55324,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.cubicspline.tif": {
+   "messages": [],
+   "sha256": "9788057648b0c9da1f00c2cfcd74b45f71956ac78caf1d7ba63f9fb0c8e22674",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 60000,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.lanczos.tif": {
+   "messages": [],
+   "sha256": "f9578383057bbf19cb0095b3e28f2b402b9c5be4231958c4aff3b7c801d2af32",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 38983,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.mode.tif": {
+   "messages": [],
+   "sha256": "ef4a55d643f3fefd8554d94d805eb3b0dec50a7f424b666ace2f654c023f25bb",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 60000,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "odd.nearest.tif": {
+   "messages": [],
+   "sha256": "79a24b3e90d0d6900e16cb7145215ed0a8188c22879da594041e048f790a710e",
+   "size": [
+    401,
+    601
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "79e18117331ef83a3482a8af88f0c06452c2a11d1b99c67c080c6fddd3c63eb2"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      200,
+      300
+     ],
+     "bands": [
+      {
+       "valid": 53272,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "tile.bilinear.tif": {
+   "messages": [],
+   "sha256": "930cd52eaf3d941b4bfcb4989cb6bcc6c1d6bd7e1ea9a76faae3a0569cd99307",
+   "size": [
+    512,
+    512
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "69b2c7bceb921e541a2083c7ea567ee3481aff195a85aac57ac0b0fb584a95e8"
+    }
+   ],
+   "overviews": []
+  },
+  "wide.average.tif": {
+   "messages": [],
+   "sha256": "98b53d939b6d096f97375c7f73195a790d6743a68bfc403af5a7f1e76928e4c2",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4500,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 2250,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1125,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 562,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 281,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "wide.bilinear.tif": {
+   "messages": [],
+   "sha256": "60e371462ce1ace9252dd2f613c1378e3332232e1bbf16924c7d8b6a803cd3c7",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4500,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 2250,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1125,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 562,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 281,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "wide.cubic.tif": {
+   "messages": [],
+   "sha256": "8af99e7700f4aab35d4f713e76161efe232cdaf82dfc03339dfe6b6dbc81bb1f",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4494,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 2250,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1125,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 562,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 281,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "wide.cubicspline.tif": {
+   "messages": [],
+   "sha256": "a50ba45399835952f36ce989b23bd886ec271a68cecb804f24427f361314e5d9",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4500,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 2250,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1125,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 562,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 281,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "wide.lanczos.tif": {
+   "messages": [],
+   "sha256": "59caf72de376a5a3d562b1e325bff92588e9a2e27731f9dc71435dac844c69f9",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4470,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 2245,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1125,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 562,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 281,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "wide.mode.tif": {
+   "messages": [],
+   "sha256": "88cb10b3491e1f2ba847eab1d9844c25af3aa4dd238fb1a8b7c9192987056cca",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4500,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 2250,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1125,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 562,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 281,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  },
+  "wide.nearest.tif": {
+   "messages": [],
+   "sha256": "e0508802189272e7c9e541549a7a54ee4a1a60c712798e41a6389441833bb3ca",
+   "size": [
+    3,
+    9001
+   ],
+   "big": false,
+   "layout": "COG",
+   "compression": "DEFLATE",
+   "interleave": "BAND",
+   "bands": [
+    {
+     "name": "z",
+     "sha256": "8bbb4acf90dd69a3dc59a1b6f6bd67fb77dd074065dfacac13a0e020bc993d92"
+    }
+   ],
+   "overviews": [
+    {
+     "size": [
+      1,
+      4500
+     ],
+     "bands": [
+      {
+       "valid": 4011,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      2250
+     ],
+     "bands": [
+      {
+       "valid": 1994,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      1125
+     ],
+     "bands": [
+      {
+       "valid": 1001,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      562
+     ],
+     "bands": [
+      {
+       "valid": 507,
+       "unequal": 0
+      }
+     ]
+    },
+    {
+     "size": [
+      1,
+      281
+     ],
+     "bands": [
+      {
+       "valid": 250,
+       "unequal": 0
+      }
+     ]
+    }
+   ]
+  }
+ }
+}
