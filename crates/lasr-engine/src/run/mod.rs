@@ -287,6 +287,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 fn error_of(error: ReadError) -> Error {
     match error {
         ReadError::Source(error) => Error::Io(error),
+        ReadError::Unopened(error) => Error::Unopened(error),
         error if error.concerns_run() => Error::Run(Box::new(error)),
         error => Error::Stage(Box::new(error)),
     }

@@ -11,9 +11,10 @@ use lasr_io::ept::MissingUnits;
 use lasr_io::{Catalog, CatalogOptions};
 use serde_json::json;
 
+use super::behave::strips_file;
 use super::engine::{Input, Keep, keep, pipeline, pool, rows};
-use super::made::{KINDS, Kind, byte_sources};
-use super::random::{Rng, cut, files, stages};
+use super::made::{KINDS, Kind, byte_sources, directory, write_in_chunks};
+use super::random::{CUBE, Rng, cut, files, stages};
 use super::server::Server;
 
 /// Puts every file under a directory on the server.
@@ -233,6 +234,64 @@ fn a_missing_tile() {
                 assert_eq!(skipped.count(), 1);
             }
         }
+    }
+}
+
+/// A page of the hierarchy that is damaged, or not there, is the error of every
+/// chunk that needs it, and asked for once.
+#[test]
+fn a_page_that_cannot_be_read_is_asked_for_once() {
+    let server = Server::start();
+    let directory = directory();
+    let data = strips_file(2000);
+    let file = write_in_chunks(&directory, "s", &data, Kind::Ept, CUBE, None);
+    let file = file.to_str().unwrap();
+    let hierarchy = Path::new(file).with_file_name("ept-hierarchy");
+    let root = std::fs::read(hierarchy.join("0-0-0-0.json")).unwrap();
+    let mut root: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&root).unwrap();
+    // A page of its own for each node but the root and one with points, which is
+    // looked for when the dataset is opened.
+    let nodes: Vec<String> = root
+        .keys()
+        .filter(|k| k.starts_with("1-"))
+        .cloned()
+        .collect();
+    let nodes = &nodes[1..];
+    assert!(nodes.len() > 1);
+    for node in nodes {
+        root.insert(node.clone(), json!(-1));
+    }
+    let root = serde_json::Value::Object(root).to_string();
+    for (under, is_there) in [("/damaged", true), ("/gone", false)] {
+        put(&server, &directory.0, under);
+        let remote = url(&server, &directory.0, file, under);
+        let pages = remote.replace("ept.json", "ept-hierarchy/");
+        let pages = &pages[server.url("").len()..];
+        server.put(&format!("{pages}0-0-0-0.json"), root.clone());
+        for node in nodes.iter().filter(|_| is_there) {
+            // It names a node, and says nothing of its own.
+            server.put(&format!("{pages}{node}.json"), "{\"3-0-0-0\": 1}");
+        }
+        let catalog = json!({"chunk": 1.0});
+        let of = pipeline(&[remote], &catalog, &json!({}), &stages(true, false));
+        let input = Input::of(of);
+        let plan = input.plan();
+        server.asked();
+        let pool = pool(4);
+        let mut runner = Runner::new(&pool, 1 << 30);
+        runner.keep_going = true;
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        let failed = run.outcome.failed.len();
+        assert!(failed > 50, "{failed}");
+        let asked = server.asked();
+        let asked = asked
+            .iter()
+            .filter(|p| p.contains("ept-hierarchy/"))
+            .count();
+        // The others that were asked for with one that fails may be again.
+        assert!((1..=16).contains(&asked), "{asked} for {failed} chunks");
     }
 }
 

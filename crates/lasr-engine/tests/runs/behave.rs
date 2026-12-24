@@ -15,7 +15,7 @@ use lasr_engine::runner::{Error, Runner};
 use serde_json::{Value, json};
 
 use super::engine::{Input, Keep, keep, pipeline, pool, rows};
-use super::made::{Kind, directory, laz_in_chunks, write_in_chunks};
+use super::made::{Kind, directory, index, las, laz_in_chunks, write_in_chunks};
 use super::random::{CUBE, Rng, las_of, stages, without_table};
 use super::whole;
 
@@ -30,7 +30,7 @@ fn strips(points: u32) -> Vec<[f64; 2]> {
     (0..points).map(of).collect()
 }
 
-fn strips_file(points: u32) -> Vec<u8> {
+pub fn strips_file(points: u32) -> Vec<u8> {
     let bounds = [990.0, 1990.0, 1020.0, 2020.0];
     las_of(&strips(points), [0.001; 2], [1000.0, 2000.0], bounds)
 }
@@ -271,6 +271,81 @@ fn the_boxes_of_pieces_are_learned() {
             "{catalog}"
         );
     }
+}
+
+/// The runs over a LAZ file with this index beside it: of a query, whose chunk
+/// decodes by itself, of a grid, whose chunks share the pieces, and of a file read
+/// in one pass.
+fn indexed(data: &[u8], chunk: u32, index_of: &[u8], are_right: bool) {
+    let directory = directory();
+    let index = index(&las(index_of.to_vec()), ([1000.0, 2000.0, 0.0], 32.0));
+    let query = json!({"xmin": [1001.0], "ymin": [1995.0], "xmax": [1004.0], "ymax": [2005.0]});
+    let laz = laz_in_chunks(data, chunk);
+    for (name, bytes) in [("table", laz.clone()), ("none", without_table(laz))] {
+        let path = directory.0.join(format!("{name}.laz"));
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(path.with_extension("lax"), &index).unwrap();
+        let files = [path.to_str().unwrap().to_owned()];
+        for (catalog, reader) in [
+            (json!({}), query.clone()),
+            (json!({"chunk": 10.0, "buffer": 1.0}), json!({})),
+        ] {
+            let input = Input::of(pipeline(&files, &catalog, &reader, &stages(true, false)));
+            let plan = input.plan();
+            let what = format!("{name} {catalog}");
+            for threads in [1, 8] {
+                let run = keep(&plan, &pool(threads), RunSettings::default());
+                if are_right {
+                    assert!(
+                        run.outcome.error.is_none(),
+                        "{what}: {:?}",
+                        run.outcome.error
+                    );
+                    let results = run.outcome.results.into_iter().map(Option::unwrap);
+                    for (chunk, expected) in results.zip(whole::points(&input, &plan)) {
+                        let found: Vec<_> = chunk.iter().flat_map(|(_, c)| rows(c)).collect();
+                        assert!(found == expected && !found.is_empty(), "{what}");
+                    }
+                } else {
+                    let failure = run
+                        .outcome
+                        .error
+                        .unwrap_or_else(|| panic!("{what}: no error"));
+                    let is_told = matches!(
+                        failure.error,
+                        Error::Io(lasr_io::Error::IndexMismatch { .. })
+                    );
+                    assert!(is_told, "{what}: {failure:?}");
+                }
+            }
+        }
+    }
+}
+
+/// The points of a file, and the same in the opposite order.
+fn and_reversed(points: u32) -> [Vec<u8>; 2] {
+    let mut reversed = strips(points);
+    reversed.reverse();
+    let bounds = [990.0, 1990.0, 1020.0, 2020.0];
+    let reversed = las_of(&reversed, [0.001; 2], [1000.0, 2000.0], bounds);
+    [strips_file(points), reversed]
+}
+
+/// An index of other points would lose some without a word (IO-48).
+#[test]
+fn an_index_of_other_points_is_found_out() {
+    let [data, reversed] = and_reversed(2000);
+    indexed(&data, 300, &data, true);
+    indexed(&data, 300, &reversed, false);
+}
+
+/// The same where pieces of many LAZ chunks are decoded whole.
+#[test]
+#[ignore = "takes a minute without optimizations"]
+fn an_index_beside_joined_pieces() {
+    let [data, reversed] = and_reversed(17_000);
+    indexed(&data, 1, &data, true);
+    indexed(&data, 1, &reversed, false);
 }
 
 /// Each step of the stages may fail or panic, and the chunk before is complete.

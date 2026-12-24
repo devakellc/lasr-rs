@@ -351,7 +351,11 @@ fn decode(
                 return Err(Error::Misused("a unit of another kind of source"));
             };
             let (file, records) = (plain.file(), piece.records());
-            let indexed = source.indexed.as_ref().filter(|_| !whole);
+            let units = piece.units(file)?;
+            // The reads of an index are of one LAZ chunk each. A piece of several is
+            // decoded whole, and what the index says of it checked then.
+            let of_index = !whole && units.len() <= 1;
+            let indexed = source.indexed.as_ref().filter(|_| of_index);
             let candidates = indexed.map(|i| i.read(file, records.start)).transpose()?;
             match (indexed, candidates.flatten()) {
                 (Some(indexed), Some(read)) => {
@@ -360,7 +364,6 @@ fn decode(
                     Raw::new(read.records().to_vec(), points)
                 }
                 _ => {
-                    let units = piece.units(file)?;
                     let points = if units.is_empty() {
                         let unit = Unit::chunk(records.clone(), piece.bytes());
                         file.decode(&unit, &bytes, selected()?)?
