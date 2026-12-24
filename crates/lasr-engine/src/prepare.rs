@@ -147,6 +147,7 @@ impl Settings {
             http,
             reads: ReadSettings {
                 allow_missing: options.allow_missing,
+                threads: Some(threads),
                 ..ReadSettings::default()
             },
             keep_going: options.keep_going,
@@ -560,6 +561,7 @@ mod tests {
             };
             let (settings, warnings) = settings(options, available);
             assert_eq!(settings.threads.get(), threads, "{asked} of {available}");
+            assert_eq!(settings.reads.threads, Some(settings.threads));
             assert_eq!(warnings.len(), usize::from(warning.is_some()));
             if let Some(part) = warning {
                 assert!(warnings[0].contains(part), "{warnings:?}");

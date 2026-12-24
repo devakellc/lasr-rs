@@ -15,6 +15,8 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::focal::Window;
+use lasr_algo::spikefree::Surface;
 use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
@@ -203,6 +205,9 @@ pub enum Loads {
     Order,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
+    /// Every point of a chunk, from the highest to the lowest, is in one surface
+    /// (ST-16).
+    Surface,
     /// The points that are ground are found by a triangulation of all (ST-19).
     Densification,
 }
@@ -314,7 +319,8 @@ pub enum OnePerChunk {
     Cloth,
     /// A threshold, by the distances of all its points (FX-23).
     Threshold,
-    /// A triangulation, whose cells begin at the box of its points (ST-19).
+    /// A triangulation, whose cells begin at the box of its points (ST-19), or in which
+    /// the points beyond the buffer do not take part (ST-16).
     Triangulation,
 }
 
@@ -340,7 +346,8 @@ pub struct Memory {
     /// written anew, one after the other (DM-10).
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates: the
-    /// raster of a chunk that has a file of its own.
+    /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
+    /// cells in.
     pub per_area: f64,
     /// The cloth that it lays over the core region and the buffer (ST-18).
     pub cloth: Option<csf::Parameters>,
@@ -426,19 +433,42 @@ pub fn describe_with(
                 // Its cells of the chunk, beside the window of the file.
                 description.memory.per_area = CELL / (cell * cell);
             }
-            if pipeline.taken_at_end(index).is_some()
-                && let Operation::Rasterize {
+            if let (true, Operation::Spikefree { res, .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                description.memory.product_per_area = CELL / (res * res);
+            }
+            if let Some(res) = cell(pipeline, index, &cell_of)
+                && let Some(around) = cells_around(stage.operation(), res)
+            {
+                let bands = pipeline.band_count(index);
+                of_cells(&mut description, res, around, bands);
+                if pipeline.is_taken(index) {
+                    let values = CELL * bands as f64;
+                    description.memory.product_per_area = values / (res * res);
+                }
+            }
+            if pipeline.taken_at_end(index).is_some() {
+                // The cells of the run are gathered whether it has a file or not.
+                let files = Files::of(stage.output(), true);
+                if let Operation::Rasterize {
                     res,
                     window,
                     method,
                     ..
                 } = stage.operation()
-            {
-                // The cells of the run are gathered whether it has a file or not.
-                if description.loads.is_some() {
-                    description.buffer = Some(buffer(*res, *window, Files::Merged));
+                {
+                    if description.loads.is_some() {
+                        description.buffer = Some(buffer(*res, *window, Files::Merged));
+                    }
+                    gathers(&mut description.memory, *res, *window, method);
+                } else if let (Files::PerChunk, Some(res)) =
+                    (files, cell(pipeline, index, &cell_of))
+                {
+                    // One patch for the run, and one for the file of the chunk.
+                    let values = CELL * pipeline.band_count(index) as f64;
+                    description.memory.per_area += values / (res * res);
                 }
-                gathers(&mut description.memory, *res, *window, method);
             }
             if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
@@ -462,15 +492,74 @@ pub fn describe_with(
     all
 }
 
+/// The bytes that `pit_fill` needs for each cell beside its result: the cells it is
+/// given and those with infinities taken out, those filled, and two marks.
+pub(crate) const PIT_FILL_CELL: u64 = 14;
+
+/// How many cells around a cell a filter of the cells of a raster takes, at most; `None`
+/// for another stage.
+pub(crate) fn cells_around(operation: &Operation, res: f64) -> Option<u32> {
+    match operation {
+        Operation::Focal { size, .. } => Window::new(*size, res).ok().map(|w| w.reach()),
+        Operation::PitFill { parameters } => Some(parameters.reach()),
+        _ => None,
+    }
+}
+
+/// By what the raster of a filter of cells can have values beyond the region of a chunk
+/// for the points in it (DM-30): the window of the `rasterize` that its cells come from,
+/// and the cells that this filter and those before it reach. A `spikefree` has no values
+/// there (D357), and counts as one without a window. A file has values everywhere: what is
+/// made of them is written in the regions alone, and nothing beyond them.
+pub(crate) fn beyond(pipeline: &Pipeline, stage: usize, res: f64) -> (f64, u32) {
+    let (mut at, mut of_points, mut all) = (Some(stage), res, 0_u32);
+    while let Some(stage) = at {
+        let operation = pipeline.stages()[stage].operation();
+        if let Operation::Rasterize { window, .. } = operation {
+            of_points = *window;
+        }
+        if let Operation::LoadRaster { .. } = operation {
+            return (res, 0);
+        }
+        all = all.saturating_add(cells_around(operation, res).unwrap_or_default());
+        at = pipeline.connection(stage);
+    }
+    (of_points, all)
+}
+
+/// What a filter of the cells of a raster of resolution `res` needs, which takes the
+/// cells `around` each and makes these bands (ST-21, ST-22).
+fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
+    d.buffer = (around > 0).then(|| BufferNeed {
+        cell: res,
+        ..BufferNeed::of(f64::from(around) * res)
+    });
+    // The results, the patch of the chunk, and the raster that has a file; and what the
+    // filter works in, for a band after the other.
+    let copies = match d.product {
+        Product::Raster(Files::PerChunk) => 3.0,
+        _ => 2.0,
+    };
+    let per_cell = copies * CELL * bands as f64 + PIT_FILL_CELL as f64;
+    d.memory.per_area = per_cell / (res * res);
+}
+
 /// The size of the cells of the raster that a stage makes, `None` when it makes none.
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64>) -> Option<f64> {
+pub(crate) fn cell(
+    pipeline: &Pipeline,
+    stage: usize,
+    cell_of: impl Fn(usize) -> Option<f64>,
+) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
-    let cell = match operation {
-        Operation::Rasterize { res, .. } => Some(*res),
-        Operation::LoadRaster { .. } => cell_of(stage),
+    let maker = pipeline.maker(stage);
+    let cell = match pipeline.stages()[maker].operation() {
+        Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. } => Some(*res),
+        Operation::LoadRaster { .. } => cell_of(maker),
+        // Of the raster that they take, whose stage is the one looked at.
+        Operation::Focal { .. } | Operation::PitFill { .. } => None,
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -561,6 +650,18 @@ const CELL_OF_PATCH: f64 = 8.0;
 /// The cell of a point with the value that it gives to a metric that streams.
 const PLACED: f64 = 12.0;
 
+/// A stored coordinate.
+const COORDINATE: f64 = 4.0;
+
+/// How far around a chunk a `spikefree` reads points, in metres (D307).
+pub(crate) const SURFACE_BUFFER: f64 = 20.0;
+
+/// What a `spikefree` holds for each point (AL-9).
+fn of_surface() -> f64 {
+    const MANY: u64 = 1 << 20;
+    (Surface::memory(MANY) as f64 / MANY as f64).ceil()
+}
+
 /// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
 const SOR_BUFFER: f64 = 10.0;
 
@@ -568,8 +669,7 @@ impl Description {
     /// That of a stage.
     pub fn of(stage: &Stage) -> Self {
         let operation = stage.operation();
-        let is_raster = matches!(operation, Operation::Rasterize { .. });
-        let files = Files::of(stage.output(), is_raster);
+        let files = Files::of(stage.output(), operation.makes_raster());
         let filter = stage.filter();
         let mut description = Self {
             name: operation.algoname(),
@@ -707,6 +807,27 @@ impl Description {
                 // A point without a value keeps what it has (ST-13).
                 d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
                 d.attributes.writes = set([written]);
+            }
+            Operation::Spikefree { res, .. } => {
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("spikefree");
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
+                d.loads = Some(Loads::Surface);
+                d.one_per_chunk = Some(OnePerChunk::Triangulation);
+                d.buffer = Some(BufferNeed::of_metres(SURFACE_BUFFER));
+                // With the coordinates in the scale of the run.
+                d.memory.per_point += of_surface() + 3.0 * COORDINATE;
+                // The heights, the patch of the chunk and the raster that has a file.
+                let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
+                // And whether a cell is in the region of a chunk.
+                d.memory.per_area = (copies * CELL + 1.0) / (res * res);
+            }
+            Operation::Focal { .. } | Operation::PitFill { .. } => {
+                // `describe` knows the raster that it takes.
+                d.product = Product::Raster(files);
+                let key = operation.algoname();
+                d.result_key = (files != Files::None).then_some(key);
+                d.loads = Some(Loads::Connection);
             }
             Operation::ClassifyWithPtd { parameters, .. } => {
                 let class = canonical::CLASSIFICATION;

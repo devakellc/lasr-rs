@@ -296,12 +296,17 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |
 | `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
-| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
+| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
 | `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
 | `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
 | `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
+
+`spikefree_adaptive` is compared twice, since lasr-rs reads the points of 20 m
+around a query and lasR those of 2 m (D307, D330): the raster of the stage, of
+whose cells at the edge of the query at most 150 may differ, and that of the
+kernel over lasR's points, by the tolerance of the table everywhere.
 
 The deviations of a case come on top. The classes that have a tolerance are kept
 point by point: `<cloud>.classes.u8` has a byte for each point, in the order of

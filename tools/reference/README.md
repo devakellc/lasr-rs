@@ -163,6 +163,8 @@ tools/reference/run.sh cog               # GDAL's validation of our COGs
 tools/reference/run.sh cog --check       # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
+tools/reference/run.sh heights           # tests/data/heights from Topography.las
+tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
 tools/reference/run.sh geotiff_read --check   # fail if they would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools

@@ -20,6 +20,12 @@ pub enum StageResult {
     WriteLas(Vec<String>),
     /// Of `rasterize`: the files written, in chunk order, or the VRT alone.
     Rasterize(Vec<String>),
+    /// Of `spikefree`, likewise.
+    Spikefree(Vec<String>),
+    /// Of `focal`, likewise.
+    Focal(Vec<String>),
+    /// Of `pit_fill`, likewise.
+    PitFill(Vec<String>),
     /// Of `write_cog`: the file, or none when it was not written.
     WriteCog(Vec<String>),
     /// Of `load_matrix`: its four rows.
@@ -143,6 +149,9 @@ pub fn to_json(results: &[StageResult]) -> String {
             StageResult::Summary(summary) => ("summary", summary.json()),
             StageResult::WriteLas(files) => ("write_las", files.as_slice().into()),
             StageResult::Rasterize(files) => ("rasterize", files.as_slice().into()),
+            StageResult::Spikefree(files) => ("spikefree", files.as_slice().into()),
+            StageResult::Focal(files) => ("focal", files.as_slice().into()),
+            StageResult::PitFill(files) => ("pit_fill", files.as_slice().into()),
             StageResult::WriteCog(files) => ("write_cog", files.as_slice().into()),
             StageResult::Matrix(rows) => {
                 // Bare, as in lasR (D303).
