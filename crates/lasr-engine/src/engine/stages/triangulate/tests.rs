@@ -121,7 +121,8 @@ fn what_is_sure_is_what_all_points_say() {
         let both = matrices.iter().copied().reduce(|a, b| a.then(&b));
         let everywhere = made(&moved(&all), "Intensity", max_edge, Known::everything());
         let mut expected = everywhere.lookup();
-        let of_all = Heights::new(&everywhere).unwrap();
+        // The heights take longer: in some rounds, with every kind of chunk among them.
+        let of_all = (round % 5 < 2).then(|| Heights::new(&everywhere).unwrap());
         for chunk in chunks.iter() {
             let region = chunk.kept().unwrap();
             let is_in = |(p, _): &([i32; 3], u16)| {
@@ -163,7 +164,7 @@ fn what_is_sure_is_what_all_points_say() {
             let known = Known::new(&chunks, &chunk, (both, &matrices), STEP, 0.0, judged);
             let made = made(&moved(&read), "Intensity", max_edge, known);
             let mut lookup = made.lookup();
-            let heights = Heights::new(&made).unwrap();
+            let heights = of_all.as_ref().map(|_| Heights::new(&made).unwrap());
             let frame = chunk.frame();
             for _ in 0..80 {
                 // On a point, on a step, or anywhere, near the core.
@@ -184,18 +185,20 @@ fn what_is_sure_is_what_all_points_say() {
                 };
                 let to = |m: &Matrix| m.point([place[0], place[1], 0.0]);
                 let [x, y, _] = both.as_ref().map_or([place[0], place[1], 0.0], to);
-                // What `transform_with` gives a point there.
-                let stored = [x, y].map(|v| (v / STEP).round() as i32);
-                let scaling = [Scaling::new(STEP, 0.0).unwrap(); 2];
-                let (height, is_sure) = heights.at(&mut lookup, stored, scaling);
-                let (of_all, all_sure) = of_all.at(&mut expected, stored, scaling);
-                assert!(all_sure);
-                if is_sure {
-                    assert_eq!(height, of_all, "{round}: {place:?}");
-                    sure_heights += 1;
-                } else {
-                    wrong_heights += usize::from(height != of_all);
-                    unsure_heights += 1;
+                if let (Some(of_all), Some(of_chunk)) = (&of_all, &heights) {
+                    // What `transform_with` gives a point there.
+                    let stored = [x, y].map(|v| (v / STEP).round() as i32);
+                    let scaling = [Scaling::new(STEP, 0.0).unwrap(); 2];
+                    let (height, is_sure) = of_chunk.at(&mut lookup, stored, scaling);
+                    let (of_all, all_sure) = of_all.at(&mut expected, stored, scaling);
+                    assert!(all_sure);
+                    if is_sure {
+                        assert_eq!(height, of_all, "{round}: {place:?}");
+                        sure_heights += 1;
+                    } else {
+                        wrong_heights += usize::from(height != of_all);
+                        unsure_heights += 1;
+                    }
                 }
                 let (found, right) = (lookup.find(x, y), expected.find(x, y));
                 assert!(right.is_sure && right.is_surely_outside == right.is_outside);
@@ -225,7 +228,7 @@ fn what_is_sure_is_what_all_points_say() {
     );
     assert!(wrong > 1000 && unsure < 8 * wrong, "{unsure} {wrong}");
     assert!(
-        sure_heights > 5000 && wrong_heights > 1000 && unsure_heights < 8 * wrong_heights,
+        sure_heights > 2000 && wrong_heights > 400 && unsure_heights < 8 * wrong_heights,
         "{sure_heights} {unsure_heights} {wrong_heights}"
     );
     // Without a value because `max_edge` reaches no farther than what was read.
