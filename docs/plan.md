@@ -467,27 +467,9 @@ What P1-9 leaves:
   there: their schemas are equal, and `check_schema` of `ept/tile.rs` compares
   schemas. When another source than the first has such descriptors, its own
   warning, `ExtraBytesNotRead`, says that a merged file keeps the bytes alone.
-- P2a-4, extra bytes of several sources (DM-9, D179, D184). Nothing of this is
-  built: P2a-4 builds it, where a source is read into the schema of a chunk.
-  What does not fit is refused before anything is written, from the headers of
-  the catalog, with the source and the attribute. For opaque bytes that is a
-  descriptor of another type, whatever its width, or of another scale or
-  offset, or none there (D185), an attribute that is typed in one source and
-  opaque in the other, more bytes than the first source has, and bytes without
-  descriptor where it has none; only bytes without descriptor and undocumented
-  ones (type 0) are followed by zeros where a source has fewer. A typed
-  extra-bytes attribute of another type, scale or offset is converted only when
-  it passes the test of DM-9, that no value can change, which needs the two
-  descriptors and no point; tests go through every pair of the ten types.
-  Built-in attributes are converted with the rounding of IO-25. `check_schema`
-  of `ept/tile.rs` compares the type of opaque bytes and the names in the
-  files; it does not compare the scale and the offset that a descriptor of
-  opaque bytes gives, nor whether both have one, and so lets tiles of an EPT
-  dataset through that differ in this: P2a-4 lets it compare these too when it
-  builds the rule (IO-40). DM-9 speaks of all the sources of a chunk, so that a
-  neighbour which is read only for the buffer could stop a run by this rule,
-  although each file is written by itself: P2a-4 decides whether a point of the
-  buffer needs only the attributes that the stages use.
+- P2a-4, extra bytes of several sources (DM-9, D179, D184, D185): done
+  (P2a-4a), with the comparison of what descriptors say of the opaque bytes of
+  EPT tiles (IO-40). What it leaves is after the parts of section 6.
 - P2a-7, values that a stage changed. A copy that keeps the extra-bytes records
   of its source (D166), or an opaque descriptor (D26), keeps the minimum, the
   maximum and the no-data value of the source, which IO-23 clears for every
@@ -1068,7 +1050,7 @@ seven parts need only what phase 1 left.
 | Part | Work | Waits for |
 |---|---|---|
 | P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing | |
-| P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public | |
+| P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public. Done 2026-12-24 | |
 | P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink | |
 | P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42) | |
 | P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74) | |
@@ -1083,6 +1065,46 @@ seven parts need only what phase 1 left.
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
 `write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
+
+What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
+
+- P2a-3b makes the `ChunkSchema` of every chunk before anything is written: its
+  errors are those of the plan, and `ChunkWarnings` takes all of them in the
+  order of the chunks. It needs the schema of every source, which a VPC gives
+  only once its headers are read (`Catalog::fill_all`). It says which sources
+  only fill the buffer, and gives two selections: the attributes that the run
+  reads, and those whose values of buffer points something uses: the filter and
+  the flags of the reader (`ReaderFilter::attributes`), the conditions of the
+  stages, and what the stages read, without what only `write_las` reads; it is
+  `Selection::all` with `keep_buffer`. An attribute missing in the second reads
+  as 0 where it does not fit, and a filter would decide on that 0. For a run
+  that writes points the first is `Selection::all` and not a list of names,
+  which could not name what only a later source has under a generated name. When
+  a stage removes attributes before they are used, neither says it: `all` would
+  stop the run for one that is removed, a list would lose another without a word.
+  P2a-3b adds a selection of all but the named ones (EN-11, D194).
+  `ChunkSchema::first` is the source that decides, also for the header fields
+  and the scale; P2a-3a and P2a-3b must not take another.
+- P2a-3b, P2a-4b and P2a-4f: a `ChunkSchema` of sources whose headers list
+  5,461 attributes each takes megabytes, so the plan checks each chunk, adds
+  its warnings and drops it, and the chunk makes it again when it runs.
+  Estimates of memory take the width of a point from the schema of the chunk,
+  not from that of its source: a first source with 60,000 bytes without a
+  descriptor makes each point of every other as wide.
+- P2a-4f reads each source with `SourceConversion::selection`, in the scale of
+  the source, decides on those coordinates which points it keeps, marks those
+  of the buffer, and then calls `convert` (D136), whose errors for a buffer
+  point depend on the mark. Filters are tested after it (P2a-2). A raster takes
+  the X and Y of the source before it (DM-29, P2b-1).
+- P2a-3b, P2a-4f and P2a-7: a run that writes a merged file reads every chunk
+  in the schema of chunk 0 (D195). `ChunkSchema::new` takes the source that
+  decides first, so that the plan puts the first source of chunk 0 before the
+  sources of each chunk, or an equal way; IO-27 follows.
+- P2a-4f: an attribute that the first source lacks is dropped from a source
+  that only fills the buffer with a warning that speaks of the buffer alone.
+  Where such a source gives a point of the chunk after all (DM-24), the count
+  of those points says so too. It cannot ask a `SourceConversion` yet what that
+  dropped: add the accessor.
 
 What P2a-1 leaves to the packages that build on it:
 
