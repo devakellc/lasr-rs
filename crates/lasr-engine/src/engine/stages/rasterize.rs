@@ -591,7 +591,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
 }
 
 /// How a matrix has moved the points that come to the stage.
-fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refusal> {
+pub(super) fn moved_before(setup: &Setup<'_, '_>) -> Result<Option<Moved>, Refusal> {
     let Some(matrix) = setup.moved() else {
         return Ok(None);
     };

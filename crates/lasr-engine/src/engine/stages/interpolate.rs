@@ -190,6 +190,26 @@ impl Neighbours {
         (chunks.len() > 1).then(|| Self(Boxes::new(chunks.iter().map(core))))
     }
 
+    /// The others whose core regions are no farther than this from that of a chunk.
+    pub(super) fn around(
+        &self,
+        chunk: &plan::Chunk,
+        chunks: &plan::Chunks,
+        by: f64,
+    ) -> Result<Vec<plan::Chunk>, Error> {
+        let Some(b) = chunk.core().bounds() else {
+            return Ok(Vec::new());
+        };
+        let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
+        let places = self.0.all(area).into_iter().map(|place| place as usize);
+        let others = places.filter(|place| *place != chunk.place());
+        let of_plan = |place| {
+            let chunk = chunks.get(place);
+            chunk.ok_or(Error::Misused("a chunk that the plan does not have"))
+        };
+        others.map(of_plan).collect()
+    }
+
     /// The others that may have cells of a chunk, which writes `cells`.
     pub(super) fn of(
         &self,
@@ -197,22 +217,16 @@ impl Neighbours {
         chunks: &plan::Chunks,
         merged: &MergedCells,
     ) -> Result<Vec<Writer>, Error> {
-        let Some(b) = chunk.core().bounds() else {
-            return Ok(Vec::new());
-        };
-        // An aligned region is no more than two cells larger on each side.
-        let by = 4.0 * merged.grid().resolution();
-        let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
-        let places = self.0.all(area).into_iter().map(|place| place as usize);
-        let others = places.filter(|place| *place != chunk.place());
-        let writer = |place| {
-            let chunk = chunks.get(place);
-            let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
+        // An aligned region is no more than two cells larger on each side, and with a
+        // window a chunk writes the cells that it reaches too.
+        let by = 4.0 * merged.grid().resolution() + 2.0 * merged.half();
+        let others = self.around(chunk, chunks, by)?;
+        let writer = |chunk: plan::Chunk| {
             let cells = merged.of(&chunk);
             let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
             Ok(Writer::new(cells, &chunk))
         };
-        others.map(writer).collect()
+        others.into_iter().map(writer).collect()
     }
 }
 
@@ -286,15 +300,24 @@ impl<'a> Writes<'a> {
         }
     }
 
+    /// Behind a matrix, whether the region touches a cell; else every one counts.
+    pub(super) fn touches(&self, cell: Cell) -> bool {
+        let Some((back, half)) = &self.back else {
+            return true;
+        };
+        let [x, y] = self.of.cells.grid().centre(cell);
+        let [x, y, _] = back.point([x, y, 0.0]);
+        self.of.away([x, y]) <= *half
+    }
+
     pub(super) fn has(&self, cell: Cell) -> bool {
         if !self.of.can(cell) {
             return false;
         }
-        let centre = self.of.cells.grid().centre(cell);
-        if let Some((back, half)) = &self.back {
-            let [x, y, _] = back.point([centre[0], centre[1], 0.0]);
-            return self.of.away([x, y]) <= *half;
+        if self.back.is_some() {
+            return self.touches(cell);
         }
+        let centre = self.of.cells.grid().centre(cell);
         let rank = self.of.rank(centre);
         let is_before = |other: &Writer| other.rank(centre) < rank && other.can(cell);
         !self.others.iter().any(is_before)

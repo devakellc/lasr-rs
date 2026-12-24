@@ -47,6 +47,8 @@ pub use lasr_algo::ptd::Parameters as Densification;
 pub use lasr_algo::sampling::Extreme;
 // The parameters of the cloth of `classify_with_csf`.
 pub use lasr_algo::csf::Parameters as Cloth;
+/// The windows of a `local_maximum` (FX-31), as `lasr-algo` has them.
+pub use lasr_algo::tops::{Tops, Windows, WindowsError};
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -496,12 +498,17 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
-    /// `local_maximum` (ST-31). Not run yet, and what else it has is not read.
+    /// `local_maximum` (ST-31): the tops of trees among the points, or among the cells of
+    /// the raster of `connect`, which has none of the attributes below.
     LocalMaximum {
-        /// The diameter of the window.
-        ws: f64,
-        /// The least height of a tree.
-        min_height: f64,
+        /// The windows, and the least height of a tree.
+        tops: Tops,
+        /// The attribute whose highest values are tops: `Z`, but for points.
+        attribute: String,
+        /// Whether a tree has other attributes of its point too.
+        record: bool,
+        /// The attribute that gets 1 at a top and 0 at every other point.
+        store_in: Option<String>,
     },
     /// `region_growing` (ST-32), whose raster is that of `connect1` and whose seeds are the
     /// trees of `connect2`. Not run yet.
@@ -819,11 +826,24 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
-            Self::LocalMaximum { ws, min_height } => {
-                positive("ws", *ws)?;
-                match min_height.is_finite() {
-                    true => Ok(()),
-                    false => Err("`min_height` must be a number".into()),
+            Self::LocalMaximum {
+                tops,
+                attribute,
+                store_in,
+                ..
+            } => {
+                if !tops.min_height.is_finite() {
+                    Err("`min_height` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute that is the highest at \
+                         a top, is empty"
+                            .into(),
+                    )
+                } else if store_in.as_deref().is_some_and(is_coordinate) {
+                    Err("editing the coordinates of points is not allowed".into())
+                } else {
+                    Ok(())
                 }
             }
             Self::RegionGrowing {

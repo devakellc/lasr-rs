@@ -53,7 +53,7 @@ use share::{Density, edges};
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
-pub(crate) use checks::change;
+pub(crate) use checks::{change, schemas};
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use far::{FarSource, ReadWith};
@@ -302,7 +302,11 @@ fn needs(
             }
         }));
     }
-    let changes = |stage: usize| descriptions[stage].product == Product::None;
+    let changes = |stage: usize| {
+        let of = &descriptions[stage];
+        // A `local_maximum` can do both (ST-31).
+        of.product == Product::None || !of.attributes.writes.is_empty()
+    };
     let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
     let (needs, before) = add_up(&own, sources, changes);
     (needs, before.iter().map(Need::reach).collect())
@@ -1133,7 +1137,13 @@ impl<'c> ReadPlan<'c> {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        before.any(|stage| matches!(stage.operation(), Operation::Rasterize { .. }))
+        // Tops of points are known by them (ST-30).
+        let keeps = |stage: &Stage| match stage.operation() {
+            Operation::Rasterize { .. } => true,
+            Operation::LocalMaximum { .. } => stage.connect().is_none(),
+            _ => false,
+        };
+        before.any(keeps)
             && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 

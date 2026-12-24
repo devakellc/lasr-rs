@@ -14,6 +14,7 @@ mod matrix;
 mod noise;
 mod rasterize;
 mod summarise;
+mod tops;
 mod triangulate;
 mod write_las;
 
@@ -165,6 +166,14 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
+        }
+        // One with an output needs the files of vectors (P4b-2).
+        Operation::LocalMaximum { .. } if setup.stage().output().is_none() => {
+            let stage = tops::LocalMaximum::new(setup).map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
         }
         Operation::TransformWith { .. } | Operation::LocalMaximum { .. } => {
             let refused = Refused {

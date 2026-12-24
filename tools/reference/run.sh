@@ -19,6 +19,8 @@
 #                                             indexes
 #   tools/reference/run.sh noise [--check]    tests/golden/noise: the points that
 #                                             lasR classifies as noise
+#   tools/reference/run.sh tops [--check]     tests/golden/tops: the tops that
+#                                             lasR finds
 #   tools/reference/run.sh inputs [--check]   tests/golden/inputs: the fixtures
 #                                             as PDAL reads them
 #   tools/reference/run.sh lax [--check]      tests/golden/lax: what LASlib
@@ -43,6 +45,9 @@
 #                                             tests/golden/geotiff_read: GeoTIFF
 #                                             files of GDAL and what it reads
 #                                             from them
+#   tools/reference/run.sh geojson [--check]  tests/golden/geojson: what GDAL
+#                                             reads from the vectors that
+#                                             lasr-rs wrote
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -53,11 +58,12 @@
 # for golden, tests/golden/crowns for crowns, tests/golden/csf for csf,
 # tests/golden/grid for grid, tests/golden/delaunay for delaunay,
 # tests/golden/raster_filters for filters, tests/golden/index for index,
-# tests/golden/noise for noise, tests/golden/inputs for inputs, tests/golden/lax
-# for lax, tests/golden/laz for laz, tests/golden/copc for copc,
-# tests/golden/info for info,
+# tests/golden/noise for noise, tests/golden/tops for tops,
+# tests/golden/inputs for inputs, tests/golden/lax for lax,
+# tests/golden/laz for laz, tests/golden/copc for copc, tests/golden/info for info,
 # tests/golden/written for written, tests/golden/voxels for voxels,
 # tests/golden/geotiff for geotiff, tests/golden/geotiff_read for geotiff_read,
+# tests/golden/geojson for geojson,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data
 # directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
 # the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
@@ -74,7 +80,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,49p' "$0" >&2
+    sed -n '2,54p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -93,6 +99,7 @@ case $step in
     filters) cmd="python3 tools/reference/raster_filter_cases.py"; writable=tests/golden/raster_filters ;;
     index) cmd="python3 tools/reference/index_cases.py"; writable=tests/golden/index ;;
     noise) cmd="python3 tools/reference/noise.py"; writable=tests/golden/noise ;;
+    tops) cmd="python3 tools/reference/tops.py"; writable=tests/golden/tops ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
     lax) cmd="python3 tools/reference/lax.py"; writable=tests/golden/lax ;;
     laz) cmd="python3 tools/reference/laz.py"; writable=tests/golden/laz ;;
@@ -102,6 +109,7 @@ case $step in
     voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
     geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
+    geojson) cmd="python3 tools/reference/geojson.py"; writable=tests/golden/geojson ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     shell) cmd="bash" ;;

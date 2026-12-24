@@ -4502,7 +4502,9 @@ pub trait Execute: Sync {
   They lose their name as they are created or, on Windows, when they are closed,
   so that nothing is left of them however the program ends. A per-chunk file is
   committed when its chunk completes; a merged file, and a VRT with its files
-  (IO-58), at the end of the run.
+  (IO-58), at the end of the run. A per-chunk vector file whose features carry
+  numbers of the run is written and committed once the chunks before have ended,
+  which give the first of them.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
@@ -4664,7 +4666,8 @@ pub trait Execute: Sync {
   per-chunk raster file is
   still written, all no-data, and listed in chunk order (lasR lists wrong
   names, V34), but none for a chunk whose core region is empty (DM-19), since it
-  has no window: lasR ends the run there with an error of GDAL (D203); no
+  has no window: lasR ends the run there with an error of GDAL (D203); a
+  per-chunk vector file is written likewise, without a feature, as in lasR; no
   point cloud file is written for a chunk without core points (lasR writes one
   of 0 points for a chunk of buffer points, V35); a merged
   raster covers the grid of DM-27 even when no chunk held a point, and also when
@@ -6371,7 +6374,8 @@ v0.23 did not change how lasR reads EPT tiles.
   `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
   keys (DM-36) `crs`, the `.lax` index `lax`, filters and metrics `filter_parse`
   and `metric_parse`, pipeline JSON `pipeline_read`, and the reader of rasters
-  `geotiff_read`. The nightly job runs
+  `geotiff_read`. One target is of a writer: `geojson_write` gives it any
+  features, and a JSON parser reads the file (IO-62). The nightly job runs
   them with libFuzzer; the body of a target is a function that uses only the
   public interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures. The targets check the memory of each
@@ -6832,6 +6836,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V397 | `triangulate` with an `output` writes one feature a chunk, however many triangles it has (`triangulate.cpp`, read). GDAL 3.8.4 opens no GeoJSON file with a feature that takes more than 200 MiB of its memory, about 198,600 triangles with Z (measured on files of lasr-rs, P4a-1) | Features of at most 50,000 triangles (ST-34, OQ-360) | A file that is written can be read |
 | V398 | `svd` warns of a letter of `features` that it does not know and goes on without it, and takes no notice of its `filter` (`svd.cpp`, read) | An error at plan time, and the filter counts (ST-35) | A result without what was asked for is not one |
 | V399 | `transform_with` takes the raster of `region_growing` with any operator, `bilinear` and any number of chunks, and the points then get whatever numbers the crowns of the chunk hold at that time, with the gaps and the doubles of V381 and V382 (`transformwith.cpp`, read; one chunk run, `crowns_label`) | With `=`, without `bilinear` and in one chunk alone (ST-32, D387) | The number of a point is that of its tree |
+| V430 | GDAL, through which lasR writes its vectors, takes the coordinates of a GeoJSON file for longitude and latitude of WGS 84, without a word, when the file has no member `crs`, a `null` in it, or a code that GDAL does not know, be it the vertical one of a compound CRS alone; and it writes no member for a CRS without a code. So lasR's file of points in metres without a code is one in degrees for whoever reads it. RFC 7946 knows WGS 84 alone, has removed the member of the format of 2008, and leaves other CRS to those who agree on them (section 4) (`tests/golden/geojson/gdal.json`, GDAL 3.8.4) | The forms of GDAL, with a warning for a file without the member that names what will be read; a vertical code that is known to be none is left out, and one of GeoTIFF 1.0 is written as that of EPSG (IO-62) | As GDAL, but not in silence |
+| V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
+| V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
+| V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for 3,813,010.76, which is the same `f64`, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
 | V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
 | V441 | `region_growing` takes infinite heights for heights. A cell of −∞ under a seed makes a crown of all that is above `th_tree`, and a seed of ∞ lets no cell join whose height is not above a share of the mean alone; a seed that is not a number has its one cell (lasR's code run in the reference image) | An infinite height is no data, as in `pit_fill`, and a seed whose height is not finite has no crown (FX-33) | No height of a tree; arithmetic with it says nothing |
 | V442 | `region_growing` compares the squares of two distances as `f64`, from centres that it rounds to 1/10,000 of the unit of the CRS. Whether a cell at half of `max_cr` belongs to a crown then depends on the last bits of its centre, and in degrees the centres lie up to 5 m away. On the two fixtures and 600 made rasters, with seeds in steps of 0.01 of a cell, 2 of 612,041 cells of crowns are at the limit and inside by 10⁻⁹, both in made rasters (318 and 574 of `crown_cases.py --made 600`), none on the fixtures (lasR's code run in the reference image) | The centres as they are, and the squares compared as `f32`, that of the limit less a millionth of itself, since one between two `f32` would leave the cell to the origin of the raster: a cell at the limit is outside (FX-33) | The chunks of a run agree on a cell; no other of these cells differs, and none of 8,000,000 more that were made |
@@ -7248,7 +7256,9 @@ its stage's parameter needs (phase 3 onwards).
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `connect1`, `connect2` | string |
-| `ws`, `min_height`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `ws`, `ws_lut_min`, `ws_lut_step`, `min_height`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `ws_lut` | array of numbers |
+| `record_attributes` | boolean |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
 | `bilinear`, `check`, `spatial`, `slope_smooth`, `force_map` | boolean |
@@ -9480,3 +9490,14 @@ P4a-3, the kernel of crowns (2026-12-24), in `lasr_algo::crowns`:
   crowns in every cell from lasR's seeds.
 - New: V440 to V443, what lasR does with seeds and heights without data, at the
   limit of the distance and with a `max_cr` below 0. FX-33 has them, and D386.
+
+P4a-1, the vector model and the writer of GeoJSON files (2026-12-24), in
+`lasr_core::vector` and `lasr_io::geojson`:
+
+- QR-8: the target `geojson_write`, which reads back what was written.
+- New: V430 to V433.
+
+P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
+
+- EN-46 has the vector file of a chunk without a point or a feature, and EN-37
+  when a file of a chunk is written whose features carry numbers of the run.

@@ -169,7 +169,9 @@ fn compared(operation: &Operation) -> Option<Operand> {
             use_attribute,
             ..
         } => Operand::parse(use_attribute),
-        Operation::Triangulate { attribute, .. } => Some(Operand::canonical(attribute)),
+        Operation::Triangulate { attribute, .. } | Operation::LocalMaximum { attribute, .. } => {
+            Some(Operand::canonical(attribute))
+        }
         _ => None,
     }
 }
@@ -199,13 +201,17 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        Operation::LocalMaximum {
+            store_in: Some(name),
+            ..
+        } => attributes::plan_edit(schema, name, true, descriptors),
         _ => Ok(Change::default()),
     }
 }
 
 /// The schemas of the points before each stage, given that of the points read,
 /// which every stage can work on.
-pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
     for (index, stage) in pipeline.stages().iter().enumerate() {
@@ -882,7 +888,7 @@ fn points_at_most(
 }
 
 /// Claims every file that the run writes, but for those of the chunks that are
-/// stopped before (EN-47), and of a raster without core region (EN-46).
+/// stopped before (EN-47), and of a raster or of features without core region (EN-46).
 pub(super) fn outputs(
     plan: &ReadPlan<'_>,
     inputs: &[Location],
@@ -899,6 +905,7 @@ pub(super) fn outputs(
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
             let is_raster = stage.operation().makes_raster();
+            let is_points = matches!(stage.operation(), Operation::WriteLas { .. });
             let is_vrt = Path::new(output)
                 .extension()
                 .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));
@@ -908,13 +915,15 @@ pub(super) fn outputs(
                 files
             } else if is_raster {
                 OutputName::new(owner, output)?
-            } else {
+            } else if is_points {
                 OutputName::of_las(owner, output)?
+            } else {
+                OutputName::of_vectors(owner, output)?
             };
             if output.is_per_chunk() {
                 for chunk in plan.chunks.iter() {
                     let stopped = plan.stopped_at(&chunk).is_some_and(|stage| stage <= index);
-                    if stopped || (is_raster && chunk.core().bounds().is_none()) {
+                    if stopped || (!is_points && chunk.core().bounds().is_none()) {
                         continue;
                     }
                     let tags = ChunkTags {

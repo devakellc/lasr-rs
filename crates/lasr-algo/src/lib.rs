@@ -27,6 +27,8 @@
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
 //! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18).
 //! The crowns of trees grow in [`crowns`] (FX-33).
+//! The tops of trees, on points and on cells, are those of [`tops`] (FX-30 to
+//! FX-32).
 
 #![forbid(unsafe_code)]
 
@@ -55,6 +57,7 @@ pub mod sampling;
 pub mod sor;
 pub mod sorting;
 pub mod spikefree;
+pub mod tops;
 mod voxels;
 
 pub use attributes::{AttributeError, Change, Descriptors};

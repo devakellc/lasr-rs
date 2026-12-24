@@ -4,6 +4,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use lasr_core::attribute::canonical;
+
 use super::{Operation, Operator, PipelineError, Stage, StageName};
 
 /// What a stage makes for later ones that [connect](Stage::with_connect) to it.
@@ -241,6 +243,11 @@ impl Resolver<'_> {
                 "with `connect` it takes the values of a triangulation, and no metrics".into(),
             ));
         }
+        if !stage.connections.is_empty()
+            && let Some(reason) = refused_of_cells(stage)
+        {
+            return Err(refused(reason.into()));
+        }
         let is_taken = |key: ConnectKey| links.takes.iter().any(|takes| takes.key == key);
         if let Some((key, _)) = stage.connections.iter().find(|(key, _)| !is_taken(*key)) {
             return Err(refused(format!("it takes no `{key}`")));
@@ -346,6 +353,43 @@ impl Resolver<'_> {
                 self.stages[maker].operation.links().makes == Some(ProductKind::Matrix)
             })
         })
+    }
+}
+
+/// What a `local_maximum` has that only points can, where it looks at the cells of a raster
+/// (ST-31).
+fn refused_of_cells(stage: &Stage) -> Option<&'static str> {
+    let Operation::LocalMaximum {
+        attribute,
+        record,
+        store_in,
+        ..
+    } = &stage.operation
+    else {
+        return None;
+    };
+    if !stage.filter().is_empty() {
+        Some(
+            "with `connect` it looks at the cells of a raster, which a `filter` cannot choose: \
+             `min_height` leaves out the low ones",
+        )
+    } else if attribute != canonical::Z {
+        Some(
+            "with `connect` it looks at the values of the cells of a raster, and `use_attribute` \
+             has no meaning",
+        )
+    } else if *record {
+        Some(
+            "with `connect` it looks at the cells of a raster, which have no attributes for \
+             `record_attributes`",
+        )
+    } else if store_in.is_some() {
+        Some(
+            "with `connect` it looks at the cells of a raster, and there are no points for \
+             `store_in_attribute`",
+        )
+    } else {
+        None
     }
 }
 

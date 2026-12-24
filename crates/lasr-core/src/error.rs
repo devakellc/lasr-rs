@@ -22,6 +22,14 @@ pub enum Error {
         /// The name.
         name: String,
     },
+    /// An attribute of a vector layer without a name (DM-34).
+    UnnamedAttribute,
+    /// A feature that departs from what its layer declares, or whose geometry
+    /// is none (DM-34).
+    InvalidFeature {
+        /// What it has, and what it should have.
+        reason: String,
+    },
     /// Columns that do not match the schema in number (DM-7).
     ColumnCount {
         /// The number of attributes of the schema.
@@ -153,6 +161,10 @@ impl fmt::Display for Error {
             ),
             Self::DuplicateAttribute { name } => {
                 write!(f, "the attribute '{name}' is defined twice")
+            }
+            Self::UnnamedAttribute => write!(f, "an attribute has no name"),
+            Self::InvalidFeature { reason } => {
+                write!(f, "a feature is not one of its layer: {reason}")
             }
             Self::ColumnCount { expected, found } => write!(
                 f,

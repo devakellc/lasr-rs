@@ -1,0 +1,610 @@
+//! `local_maximum` (ST-31): the tops of trees among the points of a chunk, or among the
+//! cells of a raster, as the product that later stages take (ST-30).
+//!
+//! The tops of the buffer are found like those of the core, so that a stage after this
+//! one sees the trees of its neighbours. Which of them the chunk owns is said by the point
+//! or by the cell alone, so that each tree of a run is one chunk's.
+
+use std::collections::BTreeSet;
+use std::error::Error as StdError;
+use std::sync::Arc;
+
+use lasr_algo::attributes::edit_attribute;
+use lasr_algo::cells::Cells;
+use lasr_algo::tops::{self, Tops};
+use lasr_algo::{Mask, Matrix};
+use lasr_core::attribute::canonical;
+use lasr_core::flags::BUFFERED;
+use lasr_core::{Cell, NODATA, PointCloud};
+
+use super::interpolate::{Neighbours, Writer, Writes};
+use super::rasterize::moved_before;
+use super::triangulate::Values;
+use crate::describe::RECORDED;
+use crate::engine::{Execute, Setup, StageChunk, StageRun};
+use crate::pipeline::{ConnectKey, Operation, Stage};
+use crate::plan::{self, Core};
+use crate::raster::{ChunkCells, MergedCells};
+use crate::reads::{self, ReadPlan};
+use crate::result::StageResult;
+use crate::runner::Error;
+use crate::trees::{Tree, TreeKey, Trees};
+
+type Refusal = Box<dyn StdError + Send + Sync>;
+
+fn failed(error: impl StdError + Send + Sync + 'static) -> Error {
+    Error::Stage(Box::new(error))
+}
+
+/// Why the search ended without tops.
+fn of_tops(found: Result<Option<Mask>, tops::Error>) -> Result<Mask, Error> {
+    found.map_err(failed)?.ok_or(Error::Stopped)
+}
+
+/// The stage.
+pub(super) struct LocalMaximum<'p> {
+    stage: &'p Stage,
+    tops: &'p Tops,
+    of: Among<'p>,
+    /// Whether anybody takes the trees.
+    is_taken: bool,
+}
+
+/// What the tops are looked for among.
+enum Among<'p> {
+    Points {
+        /// The attribute that is the highest at a top.
+        attribute: &'p str,
+        /// Those that a tree has of its point, which some points of the run have.
+        recorded: Vec<String>,
+        /// That which says of a point whether it is a top.
+        store_in: Option<&'p str>,
+        /// Whether the points lie where their sources have them, and no matrix moved them.
+        goes_by_sources: bool,
+    },
+    Cells(Box<Raster<'p>>),
+}
+
+impl<'p> LocalMaximum<'p> {
+    /// `None` when the operation is another one.
+    pub(super) fn new(setup: &Setup<'p, '_>) -> Result<Option<Self>, Refusal> {
+        let stage = setup.stage();
+        let Operation::LocalMaximum {
+            tops,
+            attribute,
+            record,
+            store_in,
+        } = stage.operation()
+        else {
+            return Ok(None);
+        };
+        let of = match setup.connection(ConnectKey::Connect) {
+            Some(raster) => Among::Cells(Box::new(Raster::new(setup, raster.stage)?)),
+            None => Among::Points {
+                attribute,
+                recorded: match record {
+                    true => recorded(setup.plan(), setup.index(), attribute)?,
+                    false => Vec::new(),
+                },
+                store_in: store_in.as_deref(),
+                goes_by_sources: setup.moved().is_none(),
+            },
+        };
+        Ok(Some(Self {
+            stage,
+            tops,
+            of,
+            is_taken: setup.is_taken(),
+        }))
+    }
+
+    /// The trees among the points of a chunk, and the points that are their tops.
+    fn among_points(
+        &self,
+        chunk: &StageChunk<'_>,
+        cloud: &PointCloud,
+        attribute: &str,
+        recorded: &[String],
+    ) -> Result<(Trees, Mask), Error> {
+        let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
+        let matched = filter.map(|filter| filter.evaluate(cloud));
+        let values = Values::new(cloud, attribute);
+        let z = cloud.schema().coordinates()[2];
+        let top = match attribute {
+            canonical::Z => self.search(chunk, cloud, matched.as_ref(), |point| {
+                z.coordinate(cloud.z()[point])
+            }),
+            _ => self.search(chunk, cloud, matched.as_ref(), |point| {
+                values.of(point as u32)
+            }),
+        }?;
+        let mut trees = Vec::with_capacity(top.count());
+        for point in top.iter() {
+            // The same whatever source the chunk begins with.
+            let mut place = [0.0, 0.0, z.coordinate(cloud.z()[point])];
+            cloud.for_each_place(point..point + 1, |_, x, y| [place[0], place[1]] = [x, y]);
+            trees.push(Tree {
+                key: TreeKey::of_point(place[0], place[1]),
+                place,
+                height: values.of(point as u32),
+                is_owned: cloud.flags()[point] & BUFFERED == 0,
+            });
+        }
+        let columns: Vec<_> = recorded
+            .iter()
+            .map(|name| cloud.schema().find(name))
+            .collect();
+        let mut recorded = Vec::with_capacity(trees.len() * columns.len());
+        for point in top.iter() {
+            recorded.extend(columns.iter().map(|column| {
+                // No value where the points of this chunk do not have what others have.
+                let mut value = [f64::NAN];
+                let read = column.map(|column| cloud.read_f64(column, point, &mut value));
+                match read {
+                    Some(Ok(())) => value[0],
+                    _ => f64::NAN,
+                }
+            }));
+        }
+        Ok((Trees::with_recorded(trees, recorded, columns.len()), top))
+    }
+
+    fn search(
+        &self,
+        chunk: &StageChunk<'_>,
+        cloud: &PointCloud,
+        matched: Option<&Mask>,
+        value: impl Fn(usize) -> f64 + Sync,
+    ) -> Result<Mask, Error> {
+        let [x, y, _] = cloud.schema().coordinates();
+        let columns = [cloud.x(), cloud.y()];
+        let go_on = || !chunk.runner().is_stopped();
+        of_tops((self.tops).of_points_while(columns, [x, y], matched, value, go_on))
+    }
+}
+
+/// The attributes that `record_attributes` gives a tree: of the usual ones those that the
+/// points of a chunk have where the stage is, and the one that is the highest at a top.
+fn recorded(plan: &ReadPlan<'_>, stage: usize, attribute: &str) -> Result<Vec<String>, Refusal> {
+    let mut names: Vec<&str> = RECORDED.iter().map(|of| of.name()).collect();
+    if attribute != canonical::Z && !names.contains(&attribute) {
+        names.push(attribute);
+    }
+    let mut there: BTreeSet<&str> = BTreeSet::new();
+    let mut looked_at = BTreeSet::new();
+    for chunk in plan.chunks().iter().filter(|chunk| plan.reads(chunk)) {
+        // The schema is that of the first source.
+        let first = chunk.sources().first().map(|source| source.index);
+        if !looked_at.insert(first) {
+            continue;
+        }
+        let read = plan.chunk_schema(&chunk)?;
+        let schemas = reads::schemas(plan.pipeline(), read.schema.schema());
+        if let Some(schema) = schemas.get(stage) {
+            there.extend(names.iter().filter(|name| schema.find(name).is_some()));
+        }
+    }
+    names.retain(|name| there.contains(name));
+    Ok(names.into_iter().map(str::to_owned).collect())
+}
+
+/// The raster among whose cells the tops are.
+struct Raster<'p> {
+    cells: Of,
+    /// The width and the height of a cell.
+    size: [f64; 2],
+    /// The chunks around a chunk, when there are several.
+    neighbours: Option<Neighbours>,
+    chunks: &'p plan::Chunks,
+    moved: Option<Matrix>,
+}
+
+/// Whose cells they are.
+enum Of {
+    /// Those that the chunks of the run write.
+    Run {
+        cells: Box<MergedCells>,
+        /// Whether they have the values of a triangulation, of which one chunk writes each
+        /// (ST-12), and not those of points (DM-32).
+        is_interpolated: bool,
+    },
+    /// Those of a file, which no chunk writes.
+    File,
+}
+
+impl<'p> Raster<'p> {
+    /// That of the stage at a place.
+    fn new(setup: &Setup<'p, '_>, maker: usize) -> Result<Self, Refusal> {
+        let plan = setup.plan();
+        let pipeline = plan.pipeline();
+        let of_run = |res: f64, window: f64, is_interpolated| -> Result<_, Refusal> {
+            let independent = pipeline.catalog().independent_files;
+            // Nothing moves the points between the two (OQ-321).
+            let moved = moved_before(setup)?;
+            let cells = MergedCells::behind(plan.chunks(), moved, res, window, independent)?;
+            let cells = Box::new(cells);
+            let of = Of::Run {
+                cells,
+                is_interpolated,
+            };
+            Ok((of, [res; 2]))
+        };
+        let (cells, size) = match pipeline.stages()[maker].operation() {
+            Operation::Rasterize { res, window, .. } => of_run(*res, *window, false)?,
+            Operation::RasterizeTriangulation { res } => of_run(*res, *res, true)?,
+            Operation::LoadRaster { .. } => {
+                let file = plan.raster(maker).ok_or("its raster was not opened")?;
+                let placement = file.grid().placement();
+                (Of::File, [placement.width, placement.height])
+            }
+            // A raster made of another has the cells of that one.
+            _ => match pipeline.connection(maker, ConnectKey::Connect) {
+                Some(from) => return Self::new(setup, from),
+                None => return Err("the cells of its raster are not known".into()),
+            },
+        };
+        Ok(Self {
+            cells,
+            size,
+            neighbours: Neighbours::new(plan.chunks()),
+            chunks: plan.chunks(),
+            moved: setup.moved(),
+        })
+    }
+
+    /// The trees among the cells that a chunk has, its buffer included.
+    fn trees(&self, chunk: &StageChunk<'_>, tops: &Tops) -> Result<Trees, Error> {
+        let raster = chunk.connected_raster(ConnectKey::Connect)?;
+        let (rows, cols) = (raster.rows(), raster.cols());
+        let (nrows, ncols) = (rows.len(), cols.len());
+        let owner = self.owner(chunk.plan())?;
+        let go_on = || !chunk.runner().is_stopped();
+        chunk.runner().compute(|| {
+            let mut values = vec![NODATA; nrows * ncols];
+            raster.copy_block(0, rows.clone(), cols.clone(), &mut values);
+            let cells = Cells::new(&values, ncols, nrows, NODATA).map_err(failed)?;
+            let top = of_tops(tops.of_cells_while(&cells, self.size, go_on))?;
+            let tree = |at: usize| {
+                // Within the window, whose numbers are `u32`.
+                let cell = Cell {
+                    row: rows.start + (at / ncols) as u32,
+                    col: cols.start + (at % ncols) as u32,
+                };
+                let [x, y] = raster.centre(cell);
+                let height = f64::from(values[at]);
+                Tree {
+                    key: TreeKey::of_cell(cell),
+                    place: [x, y, height],
+                    height,
+                    is_owned: owner.has([x, y]),
+                }
+            };
+            Ok(Trees::new(top.iter().map(tree).collect()))
+        })?
+    }
+
+    fn owner(&self, chunk: &plan::Chunk) -> Result<Owner, Error> {
+        let others = self.neighbours.as_ref();
+        Ok(match &self.cells {
+            Of::Run {
+                cells,
+                is_interpolated,
+            } => {
+                let others = others.map(|all| all.of(chunk, self.chunks, cells));
+                Owner::Writer {
+                    writer: Writer::new(cells.of(chunk).map_err(failed)?, chunk),
+                    others: others.transpose()?.unwrap_or_default(),
+                    is_interpolated: *is_interpolated,
+                    moved: self.moved,
+                }
+            }
+            Of::File => {
+                let by = 2.0 * self.size[0].max(self.size[1]);
+                let others = others.map(|all| all.around(chunk, self.chunks, by));
+                let others = others.transpose()?.unwrap_or_default();
+                Owner::Nearest {
+                    core: (chunk.place(), chunk.core()),
+                    others: others.iter().map(|c| (c.place(), c.core())).collect(),
+                    half: self.size.map(|side| side / 2.0),
+                    back: self.moved.as_ref().and_then(Matrix::inverse),
+                }
+            }
+        })
+    }
+}
+
+/// Which cells are those of a chunk: each is one chunk's.
+enum Owner {
+    /// The first that writes a cell has it.
+    Writer {
+        writer: Writer,
+        others: Vec<Writer>,
+        is_interpolated: bool,
+        moved: Option<Matrix>,
+    },
+    /// Nobody writes the cells. One is that of the first chunk whose core region holds its
+    /// centre, or else of the first whose region touches it.
+    Nearest {
+        core: (usize, Core),
+        others: Vec<(usize, Core)>,
+        half: [f64; 2],
+        back: Option<Matrix>,
+    },
+}
+
+impl Owner {
+    /// Whether the cell with this centre is one of the chunk. One that no chunk writes or
+    /// touches is nobody's.
+    fn has(&self, [x, y]: [f64; 2]) -> bool {
+        match self {
+            Self::Writer {
+                writer,
+                others,
+                is_interpolated,
+                moved,
+            } => {
+                let cells = writer.cells();
+                let Some(cell) = cells.cell(x, y) else {
+                    return false;
+                };
+                let writes = Writes::new(writer, others, moved.as_ref());
+                if *is_interpolated {
+                    return writes.has(cell);
+                }
+                let rank = |cells: &ChunkCells| Some((cells.rank(cell)?, cells.place()));
+                let Some(own) = rank(cells) else {
+                    return false;
+                };
+                let mut others = others.iter().filter_map(|other| rank(other.cells()));
+                others.all(|other| own < other) && writes.touches(cell)
+            }
+            Self::Nearest {
+                core,
+                others,
+                half,
+                back,
+            } => {
+                let (centre, half) = match back {
+                    // The run has one chunk. A cell that was turned back lies in the square
+                    // around its corners.
+                    Some(back) => {
+                        let [x, y, _] = back.point([x, y, 0.0]);
+                        let rows = back.rows();
+                        let half = [0, 1].map(|axis: usize| {
+                            rows[axis][0].abs() * half[0] + rows[axis][1].abs() * half[1]
+                        });
+                        ([x, y], half)
+                    }
+                    None => ([x, y], *half),
+                };
+                let rank = |(place, core): &(usize, Core)| {
+                    let away = beside(core, centre, half)?;
+                    Some((away, *place))
+                };
+                let Some(own) = rank(core) else {
+                    return false;
+                };
+                others.iter().filter_map(rank).all(|other| own < other)
+            }
+        }
+    }
+}
+
+/// Whether the centre of a cell with these halves of its sides lies beside a core region;
+/// `None` when the region does not touch the cell.
+fn beside(core: &Core, [x, y]: [f64; 2], [width, height]: [f64; 2]) -> Option<bool> {
+    let away = |v: f64, low: f64, high: f64| (low - v).max(v - high).max(0.0);
+    match *core {
+        Core::Rectangle(b) => {
+            let by = [away(x, b.xmin(), b.xmax()), away(y, b.ymin(), b.ymax())];
+            (by[0] <= width && by[1] <= height).then_some(by != [0.0; 2])
+        }
+        Core::Disc {
+            x: centre_x,
+            y: centre_y,
+            radius,
+        } => {
+            // From the centre of the disc to the nearest place of the cell.
+            let by = [
+                away(centre_x, x - width, x + width),
+                away(centre_y, y - height, y + height),
+            ];
+            let is_beside = (x - centre_x).hypot(y - centre_y) > radius;
+            (by[0].hypot(by[1]) <= radius).then_some(is_beside)
+        }
+        Core::Empty => None,
+    }
+}
+
+impl Execute for LocalMaximum<'_> {
+    type State = Trees;
+    type Part = Trees;
+    type Output = ();
+    type Sum = ();
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<Trees, Error> {
+        Ok(Trees::default())
+    }
+
+    fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Trees, Error> {
+        let Among::Points {
+            attribute,
+            recorded,
+            store_in,
+            goes_by_sources,
+        } = &self.of
+        else {
+            return Ok(Trees::default());
+        };
+        if !self.is_taken && store_in.is_none() {
+            return Ok(Trees::default());
+        }
+        if *goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
+            return Err(Error::Misused("points without the places of their sources"));
+        }
+        let (trees, top) = self.among_points(chunk, points, attribute, recorded)?;
+        if let Some(name) = store_in {
+            let cloud = Arc::make_mut(points);
+            edit_attribute(cloud, name, 0.0, None).map_err(failed)?;
+            edit_attribute(cloud, name, 1.0, Some(&top)).map_err(failed)?;
+        }
+        Ok(trees)
+    }
+
+    fn take(&self, _: &StageChunk<'_>, state: &mut Trees, part: Trees) -> Result<(), Error> {
+        // Its points came in one call: the run is loaded.
+        *state = part;
+        Ok(())
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, state: Trees) -> Result<(), Error> {
+        if !self.is_taken {
+            return Ok(());
+        }
+        chunk.give(match &self.of {
+            Among::Points { .. } => state,
+            Among::Cells(raster) => raster.trees(chunk, self.tops)?,
+        })
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lasr_core::BoundingBox;
+
+    use super::*;
+    use crate::pipeline::Query;
+    use crate::plan::random::Random;
+    use crate::plan::{Buffer, Chunks, Cutting, Source};
+
+    /// However a run is cut, each cell that a chunk can write, and each cell of a file that
+    /// a core region touches, is one chunk's, and no other cell is anybody's.
+    #[test]
+    fn each_cell_has_one_owner() {
+        let mut r = Random::new(5);
+        let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
+        // The cells that several could have.
+        let mut shared = [0_i32; 3];
+        for round in 0..if cfg!(miri) { 4 } else { 240 } {
+            let area = |r: &mut Random| {
+                let [x, y, w, h] = [40.0, 40.0, 25.0, 25.0].map(|most| most * r.unit());
+                [x, y, x + w, y + h]
+            };
+            let sources = (0..1 + r.below(4)).map(|_| Source {
+                stem: "s".into(),
+                bounds: bounds(area(&mut r)),
+            });
+            let sources = sources.collect();
+            let queries: Vec<Query> = match round % 4 {
+                0 => (0..3)
+                    .map(|_| Query::Circle {
+                        x: 60.0 * r.unit(),
+                        y: 60.0 * r.unit(),
+                        radius: 15.0 * r.unit(),
+                    })
+                    .collect(),
+                1 => (0..3)
+                    .map(|_| Query::Rectangle(bounds(area(&mut r))))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let cutting = Cutting {
+                chunk: if round % 4 == 2 { 7.3 } else { 0.0 },
+                queries: &queries,
+                noprocess: None,
+                buffer: Buffer::new(2.0, []).unwrap(),
+            };
+            let Ok(chunks) = Chunks::new(sources, &cutting) else {
+                continue;
+            };
+            let kind = round / 4 % 3;
+            let (cells, size) = match kind {
+                // The windows of points reach other chunks.
+                0 | 1 => {
+                    let (res, window) = [(1.0, 1.0), (1.5, 9.0)][kind];
+                    let cells = MergedCells::new(&chunks, res, window, round % 8 == 7);
+                    let of = Of::Run {
+                        cells: Box::new(cells.unwrap()),
+                        is_interpolated: false,
+                    };
+                    (of, [res; 2])
+                }
+                _ => (Of::File, [1.3, 0.7]),
+            };
+            let raster = Raster {
+                cells,
+                size,
+                neighbours: Neighbours::new(&chunks),
+                chunks: &chunks,
+                moved: None,
+            };
+            let owners = chunks.iter().map(|chunk| raster.owner(&chunk).unwrap());
+            let owners: Vec<Owner> = owners.collect();
+            // Every cell far around all chunks.
+            let origin = match &raster.cells {
+                Of::Run { cells, .. } => [cells.grid().xmin(), cells.grid().ymax()],
+                Of::File => [0.4, 64.3],
+            };
+            let around = |at: f64, size: f64| ((at / size) as i32 - 80)..((at / size) as i32 + 80);
+            for col in around(30.0 - origin[0], size[0]) {
+                for row in around(origin[1] - 30.0, size[1]) {
+                    let centre = [
+                        origin[0] + (f64::from(col) + 0.5) * size[0],
+                        origin[1] - (f64::from(row) + 0.5) * size[1],
+                    ];
+                    let can = owners.iter().filter(|owner| match owner {
+                        Owner::Writer { writer, .. } => {
+                            let cells = writer.cells();
+                            let cell = cells.cell(centre[0], centre[1]);
+                            cell.is_some_and(|cell| cells.rank(cell).is_some())
+                        }
+                        Owner::Nearest { core, half, .. } => {
+                            beside(&core.1, centre, *half).is_some()
+                        }
+                    });
+                    let can = can.count();
+                    let have = owners.iter().filter(|owner| owner.has(centre)).count();
+                    assert_eq!(have, can.min(1), "{round}: {centre:?}, {can} can");
+                    shared[kind] += i32::from(can > 1);
+                }
+            }
+        }
+        assert!(cfg!(miri) || shared.iter().all(|&n| n > 200), "{shared:?}");
+    }
+
+    /// The centre decides, and where none holds it the first that touches the cell.
+    #[test]
+    fn a_cell_of_a_file_is_that_of_the_region_that_holds_its_centre() {
+        let of = |b: [f64; 4]| Core::Rectangle(BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap());
+        let half = [1.0, 0.5];
+        let region = of([0.0, 0.0, 10.0, 10.0]);
+        assert_eq!(beside(&region, [10.0, 5.0], half), Some(false));
+        assert_eq!(beside(&region, [10.9, 5.0], half), Some(true));
+        assert_eq!(beside(&region, [11.1, 5.0], half), None);
+        assert_eq!(beside(&region, [5.0, 10.4], half), Some(true));
+        assert_eq!(beside(&region, [5.0, 10.6], half), None);
+        let disc = Core::Disc {
+            x: 0.0,
+            y: 0.0,
+            radius: 5.0,
+        };
+        assert_eq!(beside(&disc, [3.0, 4.0], half), Some(false));
+        assert_eq!(beside(&disc, [3.5, 4.0], half), Some(true));
+        assert_eq!(beside(&disc, [5.0, 4.0], half), None);
+        assert_eq!(beside(&Core::Empty, [0.0; 2], half), None);
+    }
+}

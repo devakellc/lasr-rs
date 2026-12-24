@@ -269,18 +269,18 @@ impl Lookup<'_> {
 
 /// The values of an attribute in a cloud. One that is not there, or has no value, reads
 /// as 0 (DM-6).
-struct Values<'c> {
+pub(super) struct Values<'c> {
     cloud: &'c PointCloud,
     column: Option<AttributeId>,
 }
 
 impl<'c> Values<'c> {
-    fn new(cloud: &'c PointCloud, attribute: &str) -> Self {
+    pub(super) fn new(cloud: &'c PointCloud, attribute: &str) -> Self {
         let column = cloud.schema().find(attribute);
         Self { cloud, column }
     }
 
-    fn of(&self, point: u32) -> f64 {
+    pub(super) fn of(&self, point: u32) -> f64 {
         let mut value = [0.0];
         match self.column {
             Some(column) if (self.cloud.read_f64(column, point as usize, &mut value)).is_ok() => {

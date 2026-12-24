@@ -1,0 +1,1170 @@
+{
+ "comment": "Written by tools/reference/geojson.py. Do not edit.",
+ "tools": {
+  "gdal": "3.8.4"
+ },
+ "files": {
+  "attributes.geojson": {
+   "messages": [],
+   "name": "a \"b\" \u00e9",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [
+    [
+     "Intensity",
+     "Integer64"
+    ],
+    [
+     "z max",
+     "Real"
+    ],
+    [
+     "text \"\u00e9\\\" \ud83c\udf32",
+     "String"
+    ]
+   ],
+   "features": [
+    {
+     "id": 0,
+     "values": [
+      115,
+      16.0,
+      "a \"b\" \\ / \n\t\u0001\u007f \u00e9 \u2028 \ud83c\udf32 </script>"
+     ],
+     "type": "POINT",
+     "coordinates": [
+      0.0,
+      0.0,
+      27.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 1,
+     "values": [
+      -9007199254740993,
+      27.569,
+      ""
+     ],
+     "type": "POINT",
+     "coordinates": [
+      1.0,
+      0.1,
+      27.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 2,
+     "values": [
+      null,
+      null,
+      null
+     ],
+     "type": "POINT",
+     "coordinates": [
+      2.0,
+      0.2,
+      27.5
+     ],
+     "valid": true
+    },
+    {
+     "id": 3,
+     "values": [
+      0,
+      null,
+      "null"
+     ],
+     "type": "POINT",
+     "coordinates": [
+      3.0,
+      0.30000000000000004,
+      27.5
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "crs_compound.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N + NAVD88 height",
+    "epsg": null,
+    "projected_epsg": 32617,
+    "vertical_epsg": 5703,
+    "axes": [
+     1,
+     2,
+     3
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      -80.25,
+      40.5,
+      3.0
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "crs_geographic.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4326,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      -80.25,
+      40.5,
+      3.0
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "crs_nad83.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "NAD83",
+    "epsg": 4269,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      -80.25,
+      40.5,
+      3.0
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "crs_none.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4979,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1,
+     3
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      -80.25,
+      40.5,
+      3.0
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "line_string.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Line String",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "LINESTRING",
+     "coordinates": [
+      [
+       481260.12,
+       3812921.34
+      ],
+      [
+       481260.22,
+       3812921.1399999997
+      ],
+      [
+       481260.12,
+       3812921.34
+      ]
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "line_string_z.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Line String",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "LINESTRING",
+     "coordinates": [
+      [
+       481260.12,
+       3812921.34,
+       -1.5
+      ],
+      [
+       481260.22,
+       3812921.1399999997,
+       -1.5
+      ],
+      [
+       481260.12,
+       3812921.34,
+       -1.5
+      ]
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "multi_polygon.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Multi Polygon",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "MULTIPOLYGON",
+     "coordinates": [
+      [
+       [
+        [
+         481260.12,
+         3812921.34
+        ],
+        [
+         481270.12,
+         3812921.34
+        ],
+        [
+         481270.12,
+         3812931.34
+        ],
+        [
+         481260.12,
+         3812931.34
+        ],
+        [
+         481260.12,
+         3812921.34
+        ]
+       ],
+       [
+        [
+         481261.12,
+         3812922.34
+        ],
+        [
+         481261.12,
+         3812924.84
+        ],
+        [
+         481263.62,
+         3812924.84
+        ],
+        [
+         481263.62,
+         3812922.34
+        ],
+        [
+         481261.12,
+         3812922.34
+        ]
+       ],
+       [
+        [
+         481265.12,
+         3812926.34
+        ],
+        [
+         481265.12,
+         3812929.44
+        ],
+        [
+         481268.22,
+         3812929.44
+        ],
+        [
+         481268.22,
+         3812926.34
+        ],
+        [
+         481265.12,
+         3812926.34
+        ]
+       ]
+      ],
+      [
+       [
+        [
+         481266.12,
+         3812927.34
+        ],
+        [
+         481267.12,
+         3812927.34
+        ],
+        [
+         481267.12,
+         3812928.34
+        ],
+        [
+         481266.12,
+         3812928.34
+        ],
+        [
+         481266.12,
+         3812927.34
+        ]
+       ]
+      ],
+      [
+       [
+        [
+         481270.12,
+         3812931.34
+        ],
+        [
+         481271.12,
+         3812931.34
+        ],
+        [
+         481271.12,
+         3812932.34
+        ],
+        [
+         481270.12,
+         3812932.34
+        ],
+        [
+         481270.12,
+         3812931.34
+        ]
+       ]
+      ]
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "multi_polygon_z.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Multi Polygon",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "MULTIPOLYGON",
+     "coordinates": [
+      [
+       [
+        [
+         481260.12,
+         3812921.34,
+         -1.5
+        ],
+        [
+         481270.12,
+         3812921.34,
+         -1.5
+        ],
+        [
+         481270.12,
+         3812931.34,
+         -1.5
+        ],
+        [
+         481260.12,
+         3812931.34,
+         -1.5
+        ],
+        [
+         481260.12,
+         3812921.34,
+         -1.5
+        ]
+       ],
+       [
+        [
+         481261.12,
+         3812922.34,
+         -1.5
+        ],
+        [
+         481261.12,
+         3812924.84,
+         -1.5
+        ],
+        [
+         481263.62,
+         3812924.84,
+         -1.5
+        ],
+        [
+         481263.62,
+         3812922.34,
+         -1.5
+        ],
+        [
+         481261.12,
+         3812922.34,
+         -1.5
+        ]
+       ],
+       [
+        [
+         481265.12,
+         3812926.34,
+         -1.5
+        ],
+        [
+         481265.12,
+         3812929.44,
+         -1.5
+        ],
+        [
+         481268.22,
+         3812929.44,
+         -1.5
+        ],
+        [
+         481268.22,
+         3812926.34,
+         -1.5
+        ],
+        [
+         481265.12,
+         3812926.34,
+         -1.5
+        ]
+       ]
+      ],
+      [
+       [
+        [
+         481266.12,
+         3812927.34,
+         -1.5
+        ],
+        [
+         481267.12,
+         3812927.34,
+         -1.5
+        ],
+        [
+         481267.12,
+         3812928.34,
+         -1.5
+        ],
+        [
+         481266.12,
+         3812928.34,
+         -1.5
+        ],
+        [
+         481266.12,
+         3812927.34,
+         -1.5
+        ]
+       ]
+      ],
+      [
+       [
+        [
+         481270.12,
+         3812931.34,
+         -1.5
+        ],
+        [
+         481271.12,
+         3812931.34,
+         -1.5
+        ],
+        [
+         481271.12,
+         3812932.34,
+         -1.5
+        ],
+        [
+         481270.12,
+         3812932.34,
+         -1.5
+        ],
+        [
+         481270.12,
+         3812931.34,
+         -1.5
+        ]
+       ]
+      ]
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "no_feature.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Unknown (any)",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": []
+  },
+  "numbers.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      0.30000000000000004,
+      -0.30000000000000004,
+      0.30000000000000004
+     ],
+     "valid": true
+    },
+    {
+     "id": 1,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      -0.0,
+      0.0,
+      -0.0
+     ],
+     "valid": true
+    },
+    {
+     "id": 2,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      5e-324,
+      -5e-324,
+      5e-324
+     ],
+     "valid": true
+    },
+    {
+     "id": 3,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      2.2250738585072014e-308,
+      -2.2250738585072014e-308,
+      2.2250738585072014e-308
+     ],
+     "valid": true
+    },
+    {
+     "id": 4,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      1.7976931348623157e+308,
+      -1.7976931348623157e+308,
+      1.7976931348623157e+308
+     ],
+     "valid": true
+    },
+    {
+     "id": 5,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      -1e+300,
+      1e+300,
+      -1e+300
+     ],
+     "valid": true
+    },
+    {
+     "id": 6,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      1e+21,
+      -1e+21,
+      1e+21
+     ],
+     "valid": true
+    },
+    {
+     "id": 7,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      9007199254740992.0,
+      -9007199254740992.0,
+      9007199254740992.0
+     ],
+     "valid": true
+    },
+    {
+     "id": 8,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      0.3333333333333333,
+      -0.3333333333333333,
+      0.3333333333333333
+     ],
+     "valid": true
+    },
+    {
+     "id": 9,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      3812921.3400000003,
+      -3812921.3400000003,
+      3812921.3400000003
+     ],
+     "valid": true
+    },
+    {
+     "id": 10,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      123456789.12345679,
+      -123456789.12345679,
+      123456789.12345679
+     ],
+     "valid": true
+    },
+    {
+     "id": 11,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      1e-07,
+      -1e-07,
+      1e-07
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "point.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Point",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      481260.12,
+      3812921.34
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "point_z.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Point",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POINT",
+     "coordinates": [
+      481260.12,
+      3812921.34,
+      -1.5
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "polygon.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "Polygon",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POLYGON",
+     "coordinates": [
+      [
+       [
+        481260.12,
+        3812921.34
+       ],
+       [
+        481270.12,
+        3812921.34
+       ],
+       [
+        481270.12,
+        3812931.34
+       ],
+       [
+        481260.12,
+        3812931.34
+       ],
+       [
+        481260.12,
+        3812921.34
+       ]
+      ],
+      [
+       [
+        481261.12,
+        3812922.34
+       ],
+       [
+        481261.12,
+        3812924.84
+       ],
+       [
+        481263.62,
+        3812924.84
+       ],
+       [
+        481263.62,
+        3812922.34
+       ],
+       [
+        481261.12,
+        3812922.34
+       ]
+      ],
+      [
+       [
+        481265.12,
+        3812926.34
+       ],
+       [
+        481265.12,
+        3812929.44
+       ],
+       [
+        481268.22,
+        3812929.44
+       ],
+       [
+        481268.22,
+        3812926.34
+       ],
+       [
+        481265.12,
+        3812926.34
+       ]
+      ]
+     ],
+     "valid": true
+    }
+   ]
+  },
+  "polygon_z.geojson": {
+   "messages": [],
+   "name": "layer",
+   "geometry": "3D Polygon",
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   },
+   "fields": [],
+   "features": [
+    {
+     "id": 0,
+     "values": [],
+     "type": "POLYGON",
+     "coordinates": [
+      [
+       [
+        481260.12,
+        3812921.34,
+        -1.5
+       ],
+       [
+        481270.12,
+        3812921.34,
+        -1.5
+       ],
+       [
+        481270.12,
+        3812931.34,
+        -1.5
+       ],
+       [
+        481260.12,
+        3812931.34,
+        -1.5
+       ],
+       [
+        481260.12,
+        3812921.34,
+        -1.5
+       ]
+      ],
+      [
+       [
+        481261.12,
+        3812922.34,
+        -1.5
+       ],
+       [
+        481261.12,
+        3812924.84,
+        -1.5
+       ],
+       [
+        481263.62,
+        3812924.84,
+        -1.5
+       ],
+       [
+        481263.62,
+        3812922.34,
+        -1.5
+       ],
+       [
+        481261.12,
+        3812922.34,
+        -1.5
+       ]
+      ],
+      [
+       [
+        481265.12,
+        3812926.34,
+        -1.5
+       ],
+       [
+        481265.12,
+        3812929.44,
+        -1.5
+       ],
+       [
+        481268.22,
+        3812929.44,
+        -1.5
+       ],
+       [
+        481268.22,
+        3812926.34,
+        -1.5
+       ],
+       [
+        481265.12,
+        3812926.34,
+        -1.5
+       ]
+      ]
+     ],
+     "valid": true
+    }
+   ]
+  }
+ },
+ "crs": {
+  "none": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4979,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1,
+     3
+    ]
+   }
+  },
+  "null": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4979,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1,
+     3
+    ]
+   }
+  },
+  "projected": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N",
+    "epsg": 32617,
+    "projected_epsg": 32617,
+    "vertical_epsg": null,
+    "axes": [
+     1,
+     2
+    ]
+   }
+  },
+  "compound": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84 / UTM zone 17N + NAVD88 height",
+    "epsg": null,
+    "projected_epsg": 32617,
+    "vertical_epsg": 5703,
+    "axes": [
+     1,
+     2,
+     3
+    ]
+   }
+  },
+  "crs84": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4326,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   }
+  },
+  "geographic": {
+   "messages": [],
+   "crs": {
+    "name": "NAD83",
+    "epsg": 4269,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1
+    ]
+   }
+  },
+  "geographic_compound": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84 + EGM96 height",
+    "epsg": null,
+    "projected_epsg": null,
+    "vertical_epsg": 5773,
+    "axes": [
+     2,
+     1,
+     3
+    ]
+   }
+  },
+  "vertical": {
+   "messages": [],
+   "crs": {
+    "name": "NAVD88 height",
+    "epsg": 5703,
+    "projected_epsg": null,
+    "vertical_epsg": 5703,
+    "axes": [
+     1
+    ]
+   }
+  },
+  "unknown": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4979,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1,
+     3
+    ]
+   }
+  },
+  "unknown_vertical": {
+   "messages": [],
+   "crs": {
+    "name": "WGS 84",
+    "epsg": 4979,
+    "projected_epsg": null,
+    "vertical_epsg": null,
+    "axes": [
+     2,
+     1,
+     3
+    ]
+   }
+  }
+ },
+ "limits": {
+  "positions": 1191553,
+  "positions_with_z": 936220,
+  "triangles_with_z": 198592
+ }
+}
