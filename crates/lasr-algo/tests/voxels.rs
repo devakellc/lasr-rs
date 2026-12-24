@@ -346,6 +346,20 @@ fn the_random_order_never_changes() {
     );
 }
 
+/// Where the steps that a rank counts are finer than `f64`, the order is still a
+/// random one, and not that of the cloud.
+#[test]
+fn a_random_order_far_beyond_the_steps_of_a_rank() {
+    let points: Vec<[i32; 3]> = (0..4000).map(|i| [i * 100, 0, 0]).collect();
+    let cloud = Cloud::new(&points, 0.01, [1e12; 3]);
+    let all = Mask::all(points.len());
+    let gone = sampling::voxels(&cloud.coordinates(), &all, 10.0, RANDOM).unwrap();
+    let kept = left(&all, &gone);
+    assert_eq!(kept.len(), 400);
+    let first = kept.iter().filter(|&&point| point % 10 == 0).count();
+    assert!((15..80).contains(&first), "{first}");
+}
+
 /// The points that a first stage kept have no better or worse chance in the
 /// next: beside 50 points of which the first stage leaves one, a lone point is
 /// kept every other time.
