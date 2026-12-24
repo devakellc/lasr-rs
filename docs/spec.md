@@ -5789,6 +5789,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V316 | The cells of `sort` have 50 times the metres of a unit as their side: 15.24 feet, not 164, for a CRS in feet; 50 degrees for a geographic one (run in the reference image) | 50 m in the unit of the CRS, 164.04 feet (FX-22; OQ-273 for a geographic one) | The factor goes the wrong way |
 | V318 | The random amounts of V296 bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
 | V329 | A raster of a triangulation counts the centre of a cell as inside a triangle when it lies up to 0.14 mm beside it (`TriangleXYZ::contains`: a squared distance of 2 × 10⁻⁸, in the unit of the coordinates), and takes the plane of whichever such triangle comes last. Of a canopy model of 0.5 m from the first returns of `Topography.las` 15 of 326,914 cells differ by more than 1 mm from the value in the triangle that holds the centre, by up to 66 mm, and one of them lies outside the hull; of a DTM of 1 m 1 of 81,653, by 2 mm (run in the reference image against `spikes/src/delaunay.rs`, each cell checked with exact numbers) | The triangle that holds the centre (ST-12) | No cell depends on the order of the triangles |
+| V330 | `transform_with` a raster asks for no buffer, nor does `rasterize` with metrics that it computes point by point, such as `min` and `max`: near the edge of a chunk a value between centres is then made without the cells of the next. Of the points of the four `bcts` tiles by file from X 885100 to 885101.05, their heights above the lowest points of cells of 5 m, 255 of the 265 within half a cell of an edge between files differ from those with a buffer of 5, by up to 0.42 m; with that buffer they are those of one raster of all tiles (`normalize_raster_chunks`; run in the reference image) | The buffer covers the cells that are read (EN-15, ST-10) | A chunked run equals an unchunked one |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 
@@ -8029,7 +8030,8 @@ P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
 
 P3-1, the corpus of phase 3 (2026-12-24):
 
-- New: V329, cells whose centre lies just beside a triangle; OQ-289, what
-  `load_matrix` adds to the result.
+- New: V329, cells whose centre lies just beside a triangle; V330, heights above
+  a raster at the edge of a chunk; OQ-289, what `load_matrix` adds to the
+  result.
 - EN-9 has the results of the stages of phase 3, and appendix B the shapes of
   their keys, as lasR's builders write them.

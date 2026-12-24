@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 7.4 MB: 261 cases, of which 2.7 MB of raster cells, most of
+They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.5 MB.
 
@@ -26,6 +26,8 @@ tests/golden/
   <case>/<name>.vrt        a VRT output, as written
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
+  <case>/<name>.las.classes.u8  the class of each point, a byte each, where a
+                           test compares classes with a tolerance
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   delaunay/triangles.txt   triangulations, from lasR's delaunator
@@ -235,33 +237,55 @@ lasr-rs gives lasR's cells bit for bit.
 
 ### Cells that lasR does not repeat
 
-`triangulate` adds noise from the clock of the machine (V296). A case with a
-`Runs` line (`runs` and `runs_why` in the manifest) was run that many times, and
+`triangulate` adds random numbers to the coordinates, from `std::random_device`
+and so without a seed that could be set (V296). A case with a `Runs` line (`runs`,
+`two_values` and `runs_why` in the manifest) was run that many times, and
 `<name>.tif.ranges.json` lists per band the cells that were not the same in every
 run: `[row, column, lowest, highest, runs without data]`, the two values null when
 no run gave one. `<name>.f32` holds the first run. A raster agrees when at least
 999 of 1,000 of its cells lie within the range, widened by 1 mm to either side,
 or are empty where a run left them empty; for a cell that is not listed the range
-is its one value. `golden.py --check` compares a new run by that rule, and
-[mod.rs](../../crates/lasr-io/tests/golden/mod.rs) has it for tests
-(`Ranges`).
+is its one value. With `two_values` a cell must lie within 1 mm of the lowest or
+of the highest value: in `dtm_lattice` each diagonal of a square gives one, and
+none gives what lies between.
+
+Another run gives other files, so the manifest keeps the SHA-256 of each file of
+such a case. `golden.py --check` compares the files with it and the cells with
+their header, and every run that it finds with the ranges; it names the case, the
+run and the number of cells that lie outside.
+[mod.rs](../../crates/lasr-io/tests/golden/mod.rs) has the digests and the rule
+for tests (`Case::ranges`).
 
 ### Tolerances of phase 3
 
 They are those of the exit of phase 3 ([plan](../../docs/plan.md), section 8),
 since triangulations depend on lasR's noise and some stages on the order of equal
-heights. For the cases here:
+heights. "Or one" is for cases too small for the share. For the cases here:
 
-- rasters of a triangulation of ground (`dtm_*` but `dtm_lattice`,
-  `normalize_raster`): at most 1 cell in 5,000, or one, by more than 1 mm;
-- heights above a triangulation or a raster of it (`normalize_*`): at most 1
-  point in 10,000, or one, by more than a step;
-- `spikefree_distinct`: 1 cell in 10,000, or one, beyond 10⁻⁵ relative;
-  `spikefree_mixed` and `spikefree_adaptive`, whose clouds have equal heights: 1
-  in 200;
-- `classify_ptd` and `classify_ptd_filter`: 1 point in 1,000, the first seed not
-  counted (V335);
-- `focal_*` and `pit_fill_*`: exact.
+| Cases | May differ | None by more than |
+|---|---|---|
+| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
+| `dtm_lattice`, `chm_tin_first` | 1 cell in 1,000 outside the ranges above | |
+| `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
+| `load_raster_*` | no value, by more than 10⁻⁵ relative | |
+| `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
+| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
+| `focal_*`, `pit_fill_*` | none | |
+| `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
+| `classify_ptd*` | the class of 1 point in 1,000, the first seed not counted (V335); and of the points that either puts in class 7, 1 in 100, or two where that is fewer, may be in it in one only | |
+| `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
+| `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
+
+The deviations of a case come on top. The classes that have a tolerance are kept
+point by point: `<cloud>.classes.u8` has a byte for each point, in the order of the
+file, for each cloud of a case with `classify_with_sor`, `_ipf` or `_ptd`
+(`Case::classes`).
+
+No case catches a wrong rule for ties, four points on one circle or several at one
+place, since lasR decides them by its noise: with the lowest return of each place
+instead of the highest (D249) no cell of `chm_tin_first` lies outside its range, and
+in `dtm_lattice` either diagonal passes. P3b-1 and P3b-4 test ties by values worked
+out by hand.
 
 A VRT output is also kept as lasR wrote it, and each GeoTIFF it lists has its
 own header and cells.
