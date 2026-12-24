@@ -40,6 +40,8 @@ struct Tops<'t> {
     tops: &'t [[f64; 3]],
     chunks: &'t Chunks,
     fails: Fails<'t>,
+    /// A chunk that finds none of them.
+    blind: Option<usize>,
 }
 
 /// How far a place lies beyond the core region of a chunk.
@@ -51,12 +53,14 @@ fn beyond(chunk: &Chunk, [x, y, _]: [f64; 3]) -> f64 {
     of(x, core.xmin(), core.xmax()).max(of(y, core.ymin(), core.ymax()))
 }
 
-/// The chunk that owns a place: the first of the nearest.
+/// The chunk that owns a place: the first of the nearest, or none, `usize::MAX`, for one far
+/// beside all of them, as around a query.
 fn owner(chunks: &Chunks, place: [f64; 3]) -> usize {
     let of = |chunk: Chunk| (beyond(&chunk, place), chunk.place());
     let nearest = chunks.iter().map(of);
     let nearest = nearest.min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    nearest.unwrap().1
+    let (by, place) = nearest.unwrap();
+    if by > RES { usize::MAX } else { place }
 }
 
 macro_rules! no_points {
@@ -125,7 +129,8 @@ impl Execute for Tops<'_> {
         let seen = self
             .tops
             .iter()
-            .filter(|&&place| beyond(chunk.plan(), place) <= width);
+            .filter(|&&place| beyond(chunk.plan(), place) <= width)
+            .filter(|_| self.blind != Some(chunk.plan().place()));
         let trees = seen.map(|&place| Tree {
             key: TreeKey::of_point(place[0], place[1]),
             place,
@@ -180,6 +185,8 @@ struct Runs<'t> {
     taken: Option<&'t Mutex<Vec<Taken>>>,
     /// Whether the tops are those that the stage itself finds, and not `tops`.
     finds: bool,
+    /// The chunk whose stage finds none.
+    blind: Option<usize>,
 }
 
 impl Runs<'_> {
@@ -192,6 +199,7 @@ impl Runs<'_> {
             interrupted: &|| false,
             taken: None,
             finds: false,
+            blind: None,
         }
     }
 
@@ -217,6 +225,7 @@ impl Runs<'_> {
                     tops: self.tops,
                     chunks: plan.chunks(),
                     fails: self.fails,
+                    blind: self.blind,
                 })),
                 (Operation::TransformWith { .. }, _) => self.taken.map(|to| Own::new(Takes { to })),
                 _ => None,
@@ -515,6 +524,43 @@ fn files_of_several_tiles_have_the_cells_of_the_merged_one() {
             );
         }
     }
+}
+
+/// Where two chunks write a cell and do not agree, the one that has it says that it is in no
+/// crown too.
+#[test]
+fn the_chunk_of_a_cell_decides_that_it_has_no_crown() {
+    let catalog = json!({"chunk": 33.3});
+    let dir = Dir::new();
+    let text = document(&catalog, &dir.text("a.tif"));
+    let tops = tops_of(bumps, &grid_of(&text));
+    let mut runs = Runs::new(From::Function(bumps), &tops, WAYS[3]);
+    let input = Input::of(text.as_bytes());
+    let plan = input.plan();
+    let area = |chunk: &Chunk| {
+        let core = chunk.core().bounds().unwrap();
+        (core.xmax() - core.xmin()) * (core.ymax() - core.ymin())
+    };
+    let whole = plan.chunks().iter().filter(|chunk| area(chunk) > 1000.0);
+    // Neighbours before it and after it write its cells at the edges too.
+    let whole: Vec<Chunk> = whole.collect();
+    let blind = &whole[whole.len() / 2];
+    runs.blind = Some(blind.place());
+    let core = blind.core().bounds();
+    let made = runs.made(&text, &dir);
+    let (image, core) = (made.well().image("a.tif"), core.unwrap());
+    let [west, north, res] = image.origin;
+    let (mut inside, mut crowns) = (0, 0);
+    for (at, &value) in (0..).zip(&image.bands[0].1) {
+        let x = west + ((at % image.size[0]) as f64 + 0.5) * res;
+        let y = north - ((at / image.size[0]) as f64 + 0.5) * res;
+        if x > core.xmin() && x < core.xmax() && y > core.ymin() && y < core.ymax() {
+            assert_eq!(value, NODATA, "{x} {y}");
+            inside += 1;
+        }
+        crowns += u32::from(value != NODATA);
+    }
+    assert!(inside > 900 && crowns > 9000, "{inside} {crowns}");
 }
 
 /// Of two equal trees in a cell the first has the crown in every chunk that sees them,
