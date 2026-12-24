@@ -931,11 +931,12 @@ The keys marked COPC are for such files, and unknown keys for others. lasR's
 
 A COPC file is LAS 1.4 with format 6, 7 or 8, and a `pdrf` of 0 to 3 becomes the
 one of those that has its fields. The file is made once all its points have
-come: those that a part of the memory budget does not hold wait in a scratch file
-beside the output, or in the directory of `--temp-dir`. It can grow to the size of
-the points without compression, 30 bytes for each and more with colours or extra
-attributes: some 1.4 GB for 45 million points, five times the COPC file. It is
-gone at the end of the run, whatever that is. The same points give the same file, in whatever order they come:
+come: those that a part of the memory budget does not hold wait in a scratch
+file beside the output, or in the directory of `--temp-dir`. It can grow to the
+size of the points without compression, 30 bytes for each and more with colours
+or extra attributes: some 1.4 GB for 45 million points, five times the COPC
+file. It is gone at the end of the run, whatever that is. The same points give
+the same file, in whatever order they come:
 
 ```json
 {
