@@ -1,0 +1,19 @@
+{
+  "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","EdgeOfFlightline","ScanDirectionFlag","Keypoint","Overlap"]},
+  "buffer": 2.0,
+  "chunks": [
+    {"bounds":[500016.0,4400016.0,500032.0,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":29024,"memory":112080,"points_decoded":3002,"points_kept":948},"index":0,"name":"dataset_0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[500032.0,4400016.0,500047.99,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":29024,"memory":112292,"points_decoded":3002,"points_kept":954},"index":1,"name":"dataset_1","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[500016.0,4400000.02,500032.0,4400016.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":29024,"memory":112124,"points_decoded":3002,"points_kept":949},"index":2,"name":"dataset_2","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[500032.0,4400000.02,500047.99,4400016.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":29024,"memory":112076,"points_decoded":3002,"points_kept":948},"index":3,"name":"dataset_3","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"}
+  ],
+  "estimate": {"bytes":116096,"bytes_once":29024,"chunks_over_memory":0,"largest_memory":112292,"points_decoded":12008,"points_kept":3800},
+  "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "loaded",
+  "requested": {"bytes":0,"requests":0},
+  "sources": [
+    {"kind":"copc","location":"synthetic/pdrf6/dataset.copc.laz","point_count":3002}
+  ],
+  "threads": 1
+}

@@ -1,0 +1,36 @@
+{
+  "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","EdgeOfFlightline","ScanDirectionFlag","Keypoint","gpstime","R","G","B","ScannerChannel","Overlap","NIR"]},
+  "buffer": 0.0,
+  "chunks": [
+    {"bounds":[400000.03,3000000.2,400019.57,3000019.86],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2000,"memory":7200,"points_decoded":100,"points_kept":100},"index":0,"name":"las1.4_pdrf0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.45,3000000.12,400019.65,3000019.89],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2800,"memory":8000,"points_decoded":100,"points_kept":100},"index":1,"name":"las1.4_pdrf1","piece":null,"sources":[1],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.62,3000000.07,400019.51,3000019.92],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":2600,"memory":7800,"points_decoded":100,"points_kept":100},"index":2,"name":"las1.4_pdrf2","piece":null,"sources":[2],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.1,3000000.76,400019.57,3000019.98],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3400,"memory":8600,"points_decoded":100,"points_kept":100},"index":3,"name":"las1.4_pdrf3","piece":null,"sources":[3],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.27,3000000.12,400019.91,3000019.94],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":5700,"memory":10900,"points_decoded":100,"points_kept":100},"index":4,"name":"las1.4_pdrf4","piece":null,"sources":[4],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.34,3000000.05,400019.89,3000019.77],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6300,"memory":11500,"points_decoded":100,"points_kept":100},"index":5,"name":"las1.4_pdrf5","piece":null,"sources":[5],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.24,3000000.07,400019.68,3000019.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3000,"memory":8200,"points_decoded":100,"points_kept":100},"index":6,"name":"las1.4_pdrf6","piece":null,"sources":[6],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.03,3000000.15,400020.0,3000019.12],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3600,"memory":8800,"points_decoded":100,"points_kept":100},"index":7,"name":"las1.4_pdrf7","piece":null,"sources":[7],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.17,3000000.0,400019.93,3000019.84],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":3800,"memory":9000,"points_decoded":100,"points_kept":100},"index":8,"name":"las1.4_pdrf8","piece":null,"sources":[8],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.16,3000000.04,400019.66,3000019.93],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":5900,"memory":11100,"points_decoded":100,"points_kept":100},"index":9,"name":"las1.4_pdrf9","piece":null,"sources":[9],"stopped_at":null,"whole":"stage"},
+    {"bounds":[400000.09,3000000.03,400019.93,3000019.97],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6700,"memory":11900,"points_decoded":100,"points_kept":100},"index":10,"name":"las1.4_pdrf10","piece":null,"sources":[10],"stopped_at":null,"whole":"stage"}
+  ],
+  "estimate": {"bytes":45800,"bytes_once":45800,"chunks_over_memory":0,"largest_memory":11900,"points_decoded":1100,"points_kept":1100},
+  "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "loaded",
+  "requested": {"bytes":0,"requests":0},
+  "sources": [
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf0.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf1.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf2.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf3.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf4.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf5.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf6.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf7.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf8.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf9.las","point_count":100},
+    {"kind":"las","location":"synthetic/formats/las1.4_pdrf10.las","point_count":100}
+  ],
+  "threads": 1
+}

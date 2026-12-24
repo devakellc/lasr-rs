@@ -1,0 +1,583 @@
+//! What `lasr run` and `lasr plan` share before the first point is read: the
+//! options of the command line with their defaults, the files that are read for
+//! the plan, and every check of plan time (section 9, EN-10).
+//!
+//! ```no_run
+//! use lasr_engine::prepare::{Prepared, RunOptions};
+//!
+//! let prepared = Prepared::read("a.json".as_ref(), RunOptions::default())?;
+//! let catalog = prepared.catalog()?;
+//! let planned = prepared.plan(&catalog)?;
+//! println!("{} chunks", planned.reads.chunks().len());
+//! # Ok::<(), lasr_engine::prepare::Refused>(())
+//! ```
+//!
+//! Each step may wait for the network, and none may be made on a thread of the
+//! computation pool (EN-19). Nothing is written, nor created: a program that is
+//! told to stop meanwhile may end at once.
+
+use std::fmt;
+use std::fs::File;
+use std::io::{self, Read};
+use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use lasr_io::ept::MissingUnits;
+use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings, Location};
+
+use crate::describe::{Files, Product};
+use crate::listing::size;
+use crate::output::{OutputError, OutputFiles, OutputPath};
+use crate::pipeline::{self, Document, Pipeline, PipelineError};
+use crate::platform;
+use crate::reads::{ReadError, ReadPlan, ReadSettings};
+use crate::runner::{self, WAITING_MEMORY};
+
+/// The longest document of a pipeline that is read, in bytes (EN-42): some
+/// 500,000 files by name.
+pub const MAX_PIPELINE_BYTES: u64 = 64 << 20;
+
+/// The least memory budget that can be asked for. Less holds no unit of a real
+/// file, and is a number that lacks its suffix.
+pub const MIN_MEMORY: u64 = 1 << 20;
+
+/// The highest ceiling of requests in flight that can be asked for: each has a
+/// thread of its own.
+pub const MAX_IO_CONCURRENCY: usize = 1024;
+
+/// What the command line says of a run (section 9), `None` for what it leaves
+/// to the pipeline or to the defaults.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RunOptions {
+    /// `--threads`: the size of the computation pool, instead of what the
+    /// pipeline asks for. As there, 0 is every thread available, and no more
+    /// than these are used (EN-6).
+    pub threads: Option<usize>,
+    /// `--memory`: the budget in bytes (EN-22), [`MIN_MEMORY`] or more.
+    pub memory: Option<u64>,
+    /// `--io-concurrency`: the ceiling of the requests in flight (IO-6), at most
+    /// [`MAX_IO_CONCURRENCY`].
+    pub io_concurrency: Option<NonZeroUsize>,
+    /// `--temp-dir` (EN-37).
+    pub temp_dir: Option<PathBuf>,
+    /// `--allow-missing` (IO-17).
+    pub allow_missing: bool,
+    /// `--keep-going` (EN-44).
+    pub keep_going: bool,
+    /// `--keep-partial` (EN-39).
+    pub keep_partial: bool,
+    /// `--report` (EN-49).
+    pub report: Option<PathBuf>,
+    /// `--result`: the file of the result (EN-9), instead of standard output.
+    pub result: Option<PathBuf>,
+    /// `--progress` and `--no-progress`, instead of what the pipeline says.
+    pub progress: Option<bool>,
+}
+
+/// The settings of a run, from its options, its pipeline and the machine.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct Settings {
+    /// The threads of the pool (EN-18).
+    pub threads: NonZeroUsize,
+    /// The memory budget in bytes (EN-22).
+    pub memory: u64,
+    /// Those of remote access, within the budget (EN-23).
+    pub http: HttpSettings,
+    /// Those of the read plan.
+    pub reads: ReadSettings,
+    /// Whether the run goes on after a chunk that failed.
+    pub keep_going: bool,
+    /// Whether progress is shown.
+    pub progress: bool,
+}
+
+/// What the system says of the machine.
+struct Machine {
+    /// The threads that can run at once.
+    threads: io::Result<NonZeroUsize>,
+    /// The memory that the process may use now.
+    available: Option<u64>,
+    /// The memory that there is.
+    memory: Option<u64>,
+}
+
+impl Settings {
+    fn new(
+        options: &RunOptions,
+        pipeline: &Pipeline,
+        machine: Machine,
+        warnings: &mut Vec<String>,
+    ) -> Self {
+        let mut of_run = pipeline.options().clone();
+        if let Some(threads) = options.threads {
+            of_run.ncores = NonZeroUsize::new(threads);
+        }
+        let (threads, warning) = runner::threads(&of_run, machine.threads);
+        warnings.extend(warning.map(|w| w.to_string()));
+        if let Some(asked) = options.threads.filter(|&asked| asked > threads.get()) {
+            warnings.push(format!(
+                "`--threads` asks for {asked} threads, and {threads} can run at once: the run has \
+                 {threads}"
+            ));
+        }
+        let memory = options.memory.unwrap_or_else(|| {
+            let (memory, warning) = runner::default_budget(machine.available);
+            warnings.extend(warning.map(|w| w.to_string()));
+            memory
+        });
+        if let (Some(asked), Some(total)) = (options.memory, machine.memory)
+            && asked > total
+        {
+            warnings.push(format!(
+                "`--memory` gives {}, more than the {} of this machine: the run may use more than \
+                 there is",
+                size(asked),
+                size(total)
+            ));
+        }
+        let mut http = HttpSettings::default();
+        if let Some(ceiling) = options.io_concurrency {
+            http.scheduler.ceiling = ceiling.get();
+        }
+        http.scheduler = http.scheduler.with_budget(memory);
+        Self {
+            threads,
+            memory,
+            http,
+            reads: ReadSettings {
+                allow_missing: options.allow_missing,
+                ..ReadSettings::default()
+            },
+            keep_going: options.keep_going,
+            progress: options.progress.unwrap_or(pipeline.options().progress),
+        }
+    }
+
+    /// The memory for the chunks of a run: the budget less what the I/O layer
+    /// takes and what waits at each merged file of points (EN-23).
+    pub fn chunk_memory(&self, plan: &ReadPlan<'_>) -> u64 {
+        let merged = |p: &&Product| matches!(p, Product::Points(Files::Merged));
+        let products = plan.descriptions().iter().map(|d| &d.product);
+        let sinks = products.filter(merged).count() as u64;
+        let reserved = [
+            self.http.scheduler.reserved_bytes(),
+            sinks.saturating_mul(WAITING_MEMORY),
+        ];
+        runner::chunk_memory(self.memory, &reserved)
+    }
+}
+
+/// Why a run is refused before it reads a point: an exit status of 2 (CL-1).
+/// The text is one message, without anything secret (IO-4).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum Refused {
+    /// The file of the pipeline cannot be read, or the catalog not be built.
+    Source(lasr_io::Error),
+    /// The file of the pipeline is longer than [`MAX_PIPELINE_BYTES`].
+    PipelineTooLong,
+    /// The pipeline is wrong.
+    Pipeline(PipelineError),
+    /// The run cannot be planned.
+    Plan(ReadError),
+    /// A file that an option names cannot be written.
+    Output(OutputError),
+}
+
+impl fmt::Display for Refused {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(error) => error.fmt(f),
+            Self::PipelineTooLong => write!(
+                f,
+                "cannot read the pipeline: it is longer than {MAX_PIPELINE_BYTES} bytes; name a \
+                 directory or a VPC instead of its files"
+            ),
+            Self::Pipeline(error) => error.fmt(f),
+            Self::Plan(error) => error.fmt(f),
+            Self::Output(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Refused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Source(error) => Some(error),
+            Self::PipelineTooLong => None,
+            Self::Pipeline(error) => Some(error),
+            Self::Plan(error) => Some(error),
+            Self::Output(error) => Some(error),
+        }
+    }
+}
+
+impl From<lasr_io::Error> for Refused {
+    fn from(error: lasr_io::Error) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<PipelineError> for Refused {
+    fn from(error: PipelineError) -> Self {
+        Self::Pipeline(error)
+    }
+}
+
+impl From<ReadError> for Refused {
+    fn from(error: ReadError) -> Self {
+        Self::Plan(error)
+    }
+}
+
+impl From<OutputError> for Refused {
+    fn from(error: OutputError) -> Self {
+        Self::Output(error)
+    }
+}
+
+/// A run whose pipeline and options have been read, and none of its sources.
+pub struct Prepared {
+    /// The pipeline.
+    pub pipeline: Pipeline,
+    /// What the command line says.
+    pub options: RunOptions,
+    /// What follows from both.
+    pub settings: Settings,
+    /// Opens the sources, with these settings. To cancel the run is to
+    /// [`cancel`](ByteSources::cancel) them.
+    pub sources: ByteSources,
+    /// Writes the outputs, by `--temp-dir` and `--keep-partial`.
+    pub files: OutputFiles,
+    /// The file of the pipeline, which no output may replace.
+    inputs: Vec<Location>,
+    warnings: Vec<String>,
+}
+
+impl Prepared {
+    /// Reads the pipeline in the file `path`, whose relative names are those of
+    /// the current directory, as in lasR.
+    ///
+    /// # Errors
+    ///
+    /// The file cannot be read, holds no pipeline that can be run, or
+    /// `--temp-dir` names no directory of this machine.
+    pub fn read(path: &Path, options: RunOptions) -> Result<Self, Refused> {
+        let files = OutputFiles::new(options.keep_partial, options.temp_dir.clone())?;
+        let text = text_of(path)?;
+        let Document { pipeline, warnings } = pipeline::read(&text)?;
+        let mut warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+        let machine = Machine {
+            threads: thread::available_parallelism(),
+            available: platform::available_memory(),
+            memory: platform::total_memory(),
+        };
+        let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
+        // A pipe holds nothing that an output could replace.
+        let is_file = path.metadata().is_ok_and(|m| m.is_file());
+        Ok(Self {
+            sources: ByteSources::new(settings.http.clone(), Environment::from_process()),
+            inputs: Vec::from_iter(is_file.then(|| Location::Local(path.to_owned()))),
+            pipeline,
+            options,
+            settings,
+            files,
+            warnings,
+        })
+    }
+
+    /// What was passed over in the pipeline (EN-8), and what the user should
+    /// know of the settings.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    /// Builds the catalog of the sources (IO-43 to IO-47).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Catalog::build`]: here one source that cannot be read is
+    /// enough (D101).
+    pub fn catalog(&self) -> Result<Catalog, Refused> {
+        let options = CatalogOptions {
+            missing: if self.options.allow_missing {
+                MissingUnits::Skip
+            } else {
+                MissingUnits::Fail
+            },
+            ..CatalogOptions::default()
+        };
+        let files = &self.pipeline.catalog().files;
+        Ok(Catalog::build_with(files, &self.sources, options)?)
+    }
+
+    /// Plans the run, and takes the names of all files that it will write.
+    ///
+    /// # Errors
+    ///
+    /// Everything else that is wrong with the run and shows without its points
+    /// (EN-10).
+    pub fn plan<'c>(&'c self, catalog: &'c Catalog) -> Result<Planned<'c>, Refused> {
+        let settings = self.settings.reads;
+        let reads = ReadPlan::new(
+            &self.pipeline,
+            catalog,
+            &self.sources,
+            settings,
+            &self.inputs,
+        )?;
+        let of_run = self.pipeline.options();
+        let texts = {
+            let mut claims = reads.claims();
+            let mut claim = |owner: &str, path: &Option<PathBuf>| {
+                let path = path.as_ref();
+                path.map(|p| claims.claim_text(owner, p)).transpose()
+            };
+            Texts {
+                progress: claim("progress_file", &of_run.progress_file)?,
+                log: claim("log_file", &of_run.log_file)?,
+                profile: claim("profile_file", &of_run.profile_file)?,
+                report: claim("--report", &self.options.report)?,
+                result: claim("--result", &self.options.result)?,
+            }
+        };
+        Ok(Planned {
+            prepared: self,
+            catalog,
+            reads,
+            texts,
+        })
+    }
+}
+
+/// The text in the file of a pipeline, of a bounded length.
+fn text_of(path: &Path) -> Result<Vec<u8>, Refused> {
+    let failed = |error| {
+        Refused::Source(lasr_io::Error::File {
+            path: path.to_owned(),
+            range: None,
+            error,
+        })
+    };
+    let mut text = Vec::new();
+    let file = File::open(path).map_err(failed)?;
+    let mut file = file.take(MAX_PIPELINE_BYTES + 1);
+    file.read_to_end(&mut text).map_err(failed)?;
+    if text.len() as u64 > MAX_PIPELINE_BYTES {
+        return Err(Refused::PipelineTooLong);
+    }
+    Ok(text)
+}
+
+/// The files of a run that no stage writes, those that were asked for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Texts {
+    /// `progress_file` (EN-48).
+    pub progress: Option<OutputPath>,
+    /// `log_file`.
+    pub log: Option<OutputPath>,
+    /// `profile_file`.
+    pub profile: Option<OutputPath>,
+    /// `--report` (EN-49).
+    pub report: Option<OutputPath>,
+    /// `--result` (EN-9).
+    pub result: Option<OutputPath>,
+}
+
+/// A run that has passed every check of plan time.
+pub struct Planned<'c> {
+    /// What it was made from.
+    pub prepared: &'c Prepared,
+    /// Its sources.
+    pub catalog: &'c Catalog,
+    /// What it reads and writes.
+    pub reads: ReadPlan<'c>,
+    /// The other files that it writes.
+    pub texts: Texts,
+}
+
+/// How many of the warnings of the catalog were told.
+#[derive(Clone, Copy, Debug)]
+pub struct Told(usize);
+
+impl Planned<'_> {
+    /// What to warn of before the run starts.
+    pub fn first_warnings(&self) -> (Vec<String>, Told) {
+        let of_catalog = self.catalog.warnings();
+        let mut all: Vec<String> = of_catalog.iter().map(ToString::to_string).collect();
+        all.extend(self.reads.warnings().iter().map(ToString::to_string));
+        (all, Told(of_catalog.len()))
+    }
+
+    /// What to warn of at its end: what was found since in the sources, what is
+    /// counted over them, and what concerns S3 access.
+    pub fn last_warnings(&self, told: Told) -> Vec<String> {
+        let mut all = self.catalog.warnings().split_off(told.0);
+        all.extend(self.catalog.totals());
+        all.extend(self.prepared.sources.warnings());
+        let of_sources = self.reads.warnings_of_sources();
+        let of_sources = of_sources.iter().map(ToString::to_string);
+        of_sources
+            .chain(all.iter().map(ToString::to_string))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &[u8] = br#"{"processing": {"ncores": [4]}, "pipeline": [
+        {"algoname": "build_catalog", "files": ["a.las"]}, {"algoname": "reader"}]}"#;
+
+    /// The text of a pipeline that has no progress.
+    const QUIET: &[u8] = br#"{"processing": {"progress": false}, "pipeline": [
+        {"algoname": "build_catalog", "files": ["a.las"]}, {"algoname": "reader"}]}"#;
+
+    fn settings(options: RunOptions, threads: usize) -> (Settings, Vec<String>) {
+        settings_of(TEXT, options, threads)
+    }
+
+    fn settings_of(text: &[u8], options: RunOptions, threads: usize) -> (Settings, Vec<String>) {
+        let pipeline = pipeline::read(text).unwrap().pipeline;
+        let mut warnings = Vec::new();
+        let threads = NonZeroUsize::new(threads);
+        let threads = threads.ok_or_else(|| io::Error::other("unknown"));
+        let machine = Machine {
+            threads,
+            available: Some(10 << 30),
+            memory: Some(16 << 30),
+        };
+        let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
+        (settings, warnings)
+    }
+
+    #[test]
+    fn the_defaults_are_those_of_the_pipeline_and_the_machine() {
+        let (settings, warnings) = settings(RunOptions::default(), 8);
+        assert_eq!(settings.threads.get(), 4);
+        // 60 % of what is available (EN-22).
+        assert_eq!(settings.memory, 6 << 30);
+        assert_eq!(settings.http.scheduler.max_unit_bytes, 6 << 30);
+        assert_eq!(settings.http.scheduler.ceiling, 64);
+        assert!(settings.progress && !settings.keep_going && !settings.reads.allow_missing);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn each_option_sets_what_it_names() {
+        let options = RunOptions {
+            memory: Some(1 << 30),
+            io_concurrency: NonZeroUsize::new(3),
+            allow_missing: true,
+            keep_going: true,
+            progress: Some(false),
+            ..RunOptions::default()
+        };
+        let (settings, _) = settings(options, 8);
+        assert_eq!(settings.memory, 1 << 30);
+        let scheduler = &settings.http.scheduler;
+        assert_eq!(scheduler.max_unit_bytes, 1 << 30);
+        assert_eq!(scheduler.reserved_bytes(), 1 << 29);
+        assert_eq!(scheduler.ceiling, 3);
+        assert!(settings.reads.allow_missing && settings.keep_going && !settings.progress);
+    }
+
+    #[test]
+    fn progress_is_that_of_the_pipeline_unless_an_option_says() {
+        for (asked, shown) in [(None, false), (Some(true), true), (Some(false), false)] {
+            let options = RunOptions {
+                progress: asked,
+                ..RunOptions::default()
+            };
+            assert_eq!(settings_of(QUIET, options, 1).0.progress, shown);
+        }
+    }
+
+    /// The machine of these tests has 16 GiB.
+    #[test]
+    fn a_budget_beyond_the_machine_is_told() {
+        for (memory, count) in [(16 << 30, 0), ((16 << 30) + 1, 1)] {
+            let options = RunOptions {
+                memory: Some(memory),
+                ..RunOptions::default()
+            };
+            let (settings, warnings) = settings(options, 8);
+            assert_eq!(settings.memory, memory);
+            assert_eq!(warnings.len(), count, "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_pipeline_that_is_too_long() {
+        let path = std::env::temp_dir().join(format!("lasr-long-{}.json", std::process::id()));
+        let file = File::create(&path).unwrap();
+        file.set_len(MAX_PIPELINE_BYTES + 1).unwrap();
+        let too_long = text_of(&path);
+        file.set_len(5).unwrap();
+        let text = text_of(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(too_long, Err(Refused::PipelineTooLong)));
+        assert_eq!(text.unwrap(), [0; 5]);
+    }
+
+    /// `--keep-partial` reaches the files that a run creates.
+    #[test]
+    fn incomplete_files_are_kept_when_asked() {
+        let dir = std::env::temp_dir().join(format!("lasr-prepare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipeline = dir.join("p.json");
+        let las = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/edges/tiles/west.las"
+        );
+        let text = String::from_utf8(TEXT.to_vec()).unwrap();
+        let text = text.replace("a.las", &las.replace('\\', "/"));
+        std::fs::write(&pipeline, text).unwrap();
+        for keep_partial in [false, true] {
+            let options = RunOptions {
+                keep_partial,
+                report: Some(dir.join("r.json")),
+                ..RunOptions::default()
+            };
+            let prepared = Prepared::read(&pipeline, options).unwrap();
+            let catalog = prepared.catalog().unwrap();
+            let planned = prepared.plan(&catalog).unwrap();
+            drop(
+                prepared
+                    .files
+                    .create(planned.texts.report.as_ref().unwrap()),
+            );
+            assert_eq!(prepared.files.end().kept.len(), usize::from(keep_partial));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The number of the command line goes before that of the pipeline, by the
+    /// same rule: 0 is all there are, and there are no more than these.
+    #[test]
+    fn threads_of_the_command_line() {
+        for (asked, available, threads, warning) in [
+            (2, 8, 2, None),
+            (8, 8, 8, None),
+            (0, 8, 8, None),
+            (100, 8, 8, Some("asks for 100 threads, and 8 can")),
+            // Their number cannot be told.
+            (100, 0, 100, None),
+            (0, 0, 1, Some("cannot be told")),
+        ] {
+            let options = RunOptions {
+                threads: Some(asked),
+                ..RunOptions::default()
+            };
+            let (settings, warnings) = settings(options, available);
+            assert_eq!(settings.threads.get(), threads, "{asked} of {available}");
+            assert_eq!(warnings.len(), usize::from(warning.is_some()));
+            if let Some(part) = warning {
+                assert!(warnings[0].contains(part), "{warnings:?}");
+            }
+        }
+    }
+}

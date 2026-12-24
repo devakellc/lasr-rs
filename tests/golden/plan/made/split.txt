@@ -1,0 +1,50 @@
+mode         loaded, each chunk in memory at once
+threads      1
+memory       4.0 GiB, of which 3.0 GiB for chunks
+buffer       12
+sources      1
+chunks       7
+  pieces     7, of chunks that were split
+attributes   X, Y, Z
+left out     Intensity, ReturnNumber, NumberOfReturns, Classification, UserData, PointSourceID, ScanAngle, ScannerChannel, gpstime, EdgeOfFlightline, ScanDirectionFlag, Synthetic, Keypoint, Withheld, Overlap
+estimate
+  decoded    207970217 points
+  kept       about 138231740 points
+  read       14.7 GiB
+  once       2.1 GiB, with what chunks share counted once
+  memory     1.5 GiB at most for a chunk, ept_4
+chunk 0, ept_0
+  x          500016 to 500024
+  y          4400024 to 4400031.99
+  sources    1
+  points     about 12986252, in 1.1 GiB of memory
+chunk 0, ept_1
+  x          500024 to 500032
+  y          4400024 to 4400031.99
+  sources    1
+  points     about 16836791, in 1.3 GiB of memory
+chunk 0, ept_2
+  x          500032 to 500047.99
+  y          4400016 to 4400031.99
+  sources    1
+  points     about 22453131, in 1.5 GiB of memory
+chunk 0, ept_3
+  x          500016 to 500024
+  y          4400016 to 4400024
+  sources    1
+  points     about 17374162, in 1.3 GiB of memory
+chunk 0, ept_4
+  x          500024 to 500032
+  y          4400016 to 4400024
+  sources    1
+  points     about 23177092, in 1.5 GiB of memory
+chunk 0, ept_5
+  x          500016 to 500032
+  y          4400000.02 to 4400016
+  sources    1
+  points     about 22921143, in 1.5 GiB of memory
+chunk 0, ept_6
+  x          500032 to 500047.99
+  y          4400000.02 to 4400016
+  sources    1
+  points     about 22483169, in 1.5 GiB of memory
