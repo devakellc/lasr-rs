@@ -739,6 +739,33 @@ fn chunks_that_a_stage_makes_too_large() {
     assert!(error.contains("may exceed the budget\n"), "{error}");
 }
 
+/// Where there is memory for chunks and one is too large, the advice goes by the most
+/// that the stages take for the points of a chunk, which goes by the threads.
+#[test]
+fn what_to_do_about_a_chunk_that_is_too_large() {
+    let scratch = Scratch::new();
+    let output = scratch.0.join("*.las").to_str().unwrap().replace('\\', "/");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let source = r#""lasr/ept-test-multi/ept.json""#;
+    let file = scratch.write("p.json", pipeline(source, &writer));
+    let smaller = "; the `chunk` option makes smaller chunks";
+    for (threads, memory, planned, ran) in [
+        ("1", "14M", smaller, smaller),
+        ("2", "18M", "; fewer threads need less", ""),
+    ] {
+        for (command, advice) in [("plan", planned), ("run", ran)] {
+            let of = [command, &file, "--threads", threads, "--memory", memory];
+            let quiet = (command == "run").then_some("--no-progress");
+            let of: Vec<&str> = of.into_iter().chain(quiet).collect();
+            let (status, _, error) = run(&of);
+            assert_eq!(status, Some(0), "{error}");
+            assert!(!error.contains(" 0 bytes "), "{error}");
+            let end = format!("may exceed the budget{advice}\n");
+            assert!(error.contains(&end), "{command} {threads}: {error}");
+        }
+    }
+}
+
 /// The name of a chunk is that of a file, and acts on no terminal.
 #[cfg(unix)]
 #[test]

@@ -3914,7 +3914,9 @@ Before reading any point the planner decides what to read and how.
   starts in any case. What a stage holds beside the points of the chunk counts
   too: what it takes for each point, for all points that the chunk decodes, up
   to the most that it holds at once, as the points that `write_las` has waiting
-  to be encoded. No warning follows from it (EN-25). At most two
+  to be encoded and the buffer of its file. The most goes by the points of the
+  sources only where a header counts them, since a VPC and `ept.json` can say too
+  few. No warning follows from it (EN-25). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -7603,7 +7605,8 @@ P2a-4i, chunks wait for the first units (2026-12-24):
 P2a-4j, what a stage takes for the points of a chunk (2026-12-24):
 
 - EN-24: it goes by the points that the chunk decodes, up to a most, and no longer
-  counts with the most for every chunk.
+  counts with the most for every chunk. The most does not trust what a VPC or
+  `ept.json` counts, and the buffers of the files count too.
 
 P2b-4a, what a release needs besides the measurements (2026-12-24):
 

@@ -57,6 +57,7 @@ fn each_fixture_gives_what_its_manifest_says() {
         };
         assert_eq!(source.kind(), Some(kind), "{name}");
         assert_eq!(source.point_count(), entry["point_count"].as_u64());
+        assert!(source.is_counted());
         assert_eq!(catalog.point_count(), source.point_count());
         let b = source.bounds();
         let [zmin, zmax] = source.z().unwrap();
