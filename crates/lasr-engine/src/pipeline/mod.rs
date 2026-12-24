@@ -732,6 +732,26 @@ impl Pipeline {
         all.reduce(|before, next| before.then(&next))
     }
 
+    /// The names of the bands of the raster that the stage at a place makes, in their
+    /// order, an empty one for a band without a name; none for a stage that makes no
+    /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
+    /// out of another those of that one, as in lasR; else one band without a name.
+    pub fn bands(&self, index: usize) -> Vec<String> {
+        let makes_raster = |stage: &usize| {
+            self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
+        };
+        if !makes_raster(&index) {
+            return Vec::new();
+        }
+        if let Some(from) = self.connection(index).filter(makes_raster) {
+            return self.bands(from);
+        }
+        match self.stages[index].operation() {
+            Operation::Rasterize { method, .. } => method.names().to_vec(),
+            _ => vec![String::new()],
+        }
+    }
+
     /// Whether a later stage takes the product of the stage at a place.
     pub fn is_taken(&self, index: usize) -> bool {
         self.connections.contains(&Some(index))
