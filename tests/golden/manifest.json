@@ -2755,9 +2755,60 @@
       "deviations": [
         {
           "ids": [
+            "V21",
+            "V368"
+          ],
+          "touches": "a point on the south edge that lasR loses, and points of the buffer in cells that reach beyond the query",
+          "fields": [
+            "max.tif#band:max"
+          ],
+          "cells": {
+            "max.tif#band:max": [
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                6
+              ],
+              [
+                0,
+                15
+              ],
+              [
+                0,
+                28
+              ],
+              [
+                0,
+                30
+              ],
+              [
+                0,
+                56
+              ],
+              [
+                57,
+                70
+              ],
+              [
+                63,
+                70
+              ],
+              [
+                70,
+                28
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21",
             "V295"
           ],
-          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "touches": "the disc of 9 cells, where lasR gives the raster back, and the cells around that point",
           "fields": [
             "size_03.tif#band:max"
           ],
@@ -9293,6 +9344,18 @@
               ],
               [
                 69,
+                27
+              ],
+              [
+                69,
+                28
+              ],
+              [
+                69,
+                29
+              ],
+              [
+                69,
                 31
               ],
               [
@@ -9530,6 +9593,35 @@
               [
                 70,
                 66
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the cells around that point",
+          "fields": [
+            "size_05.tif#band:max"
+          ],
+          "cells": {
+            "size_05.tif#band:max": [
+              [
+                68,
+                27
+              ],
+              [
+                68,
+                28
+              ],
+              [
+                68,
+                29
+              ],
+              [
+                69,
+                30
               ]
             ]
           }
@@ -25468,7 +25560,17 @@
     "spikefree_adaptive": {
       "description": "spikefree() at 2 m with a freeze distance of 0, adapted to the density.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V367"
+          ],
+          "touches": "145 cells within 7 cells of the edge of the query, where lasr-rs also takes the points between 2 m and 20 m around it",
+          "fields": [
+            "adaptive.tif"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "adaptive.tif.json",

@@ -353,6 +353,25 @@ impl Chunks {
         &self.catalog
     }
 
+    /// Whether each chunk has one file, all of it, and nothing of others: without a
+    /// buffer (DM-25).
+    pub(crate) fn by_file_alone(&self) -> bool {
+        matches!(self.cut, Cut::File { .. }) && self.buffer.reach() <= 0.0
+    }
+
+    /// The boxes of the files that a chunk does not read although they may have points in
+    /// its core region or less than `by` beside it: those beside its own when each has
+    /// [one alone](Self::by_file_alone).
+    pub(crate) fn unread(&self, chunk: &Chunk, by: f64) -> Vec<BoundingBox> {
+        let own = chunk.own.filter(|_| self.by_file_alone());
+        let (Some(own), Some(core)) = (own, chunk.core.bounds()) else {
+            return Vec::new();
+        };
+        let near = self.boxes.all(grown(edges(&core), by)).into_iter();
+        let others = near.map(|i| i as usize).filter(|&i| i != own);
+        others.map(|i| self.sources[i].bounds).collect()
+    }
+
     /// Whether the chunks are those of queries.
     pub(crate) fn by_query(&self) -> bool {
         matches!(self.cut, Cut::Query { .. })

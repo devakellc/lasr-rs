@@ -92,8 +92,8 @@ impl<E: Execute> Execute for Searching<E> {
 
     fn needs(&self, threads: usize) -> Needs {
         Needs {
-            run: 0,
             chunk: self.buffer.saturating_mul(threads as u64),
+            ..Needs::default()
         }
     }
 
@@ -148,6 +148,10 @@ mod tests {
             buffer: 160,
             points: Points(nothing),
         };
-        assert_eq!(stage.needs(3), Needs { run: 0, chunk: 480 });
+        let needs = Needs {
+            chunk: 480,
+            ..Needs::default()
+        };
+        assert_eq!(stage.needs(3), needs);
     }
 }

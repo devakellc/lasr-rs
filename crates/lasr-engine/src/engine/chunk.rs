@@ -4,13 +4,14 @@
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, RasterView};
 
 use super::contract::{OfRun, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
 use crate::output::OutputFiles;
 use crate::pipeline::StageName;
+use crate::raster_file::{PART, RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
 use crate::runner::{Error, OrderedSink, caught};
@@ -99,6 +100,28 @@ pub(super) fn named(error: Error, stage: impl FnOnce() -> StageName) -> Error {
     }
 }
 
+/// The window of a raster file that a stage takes, with the cells that these points need
+/// beside it (EN-33); `None` when there are none. A stage that makes a raster out of it
+/// needs none for its points.
+fn wider<'c>(chunk: &StageChunk<'c>, points: &PointCloud) -> Result<Option<Wider<'c>>, Error> {
+    let operation = chunk.pipeline.stages()[chunk.stage].operation();
+    let is_looked_up = operation.links().makes.is_none();
+    let window = is_looked_up.then(|| chunk.connected::<RasterWindow>().ok());
+    let Some(window) = window.flatten() else {
+        return Ok(None);
+    };
+    let runner = chunk.runner();
+    let cells = runner.compute(|| window.beside(points))?;
+    let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
+    match cells.is_empty() {
+        true => Ok(None),
+        false => {
+            let needs = |bytes| runner.needs_more(bytes);
+            window.with(cells, PART, needs, || runner.check()).map(Some)
+        }
+    }
+}
+
 /// The stages of a run, for its chunks.
 pub(super) struct Work<'e, 'c, 's> {
     pub(super) plan: &'e ReadPlan<'c>,
@@ -173,6 +196,7 @@ impl<'e> Work<'e, '_, '_> {
             running,
             stage,
             batch: 0,
+            wider: None,
             is_giving: true,
             outputs: self.plan.outputs(),
             files: self.files,
@@ -250,6 +274,14 @@ impl<'e> Work<'e, '_, '_> {
             let mut state = match &self.stages[stage] {
                 Some(stage) => Some(self.timed(of.stage, counted, || stage.begin(&of))?),
                 None => None,
+            };
+            let wider = match points.as_ref().filter(|_| stage >= first) {
+                Some(points) => self.timed(stage, counted, || wider(&of, points))?,
+                None => None,
+            };
+            let of = StageChunk {
+                wider: wider.as_ref().map(|wider| wider as &dyn RasterView),
+                ..of
             };
             if let Some(points) = points.as_mut().filter(|_| stage >= first) {
                 let runner = chunk.runner();

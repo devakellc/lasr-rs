@@ -749,7 +749,7 @@ fn a_cloth_that_still_falls_says_so() {
         let ground = cloud.ground(parameters).unwrap();
         let points = ground.points.iter().zip(&cloud.x);
         let count = points.filter(|&(&is, &x)| is && (x >= 50.0) == high);
-        (ground.falling, count.count())
+        (ground.hanging, count.count())
     };
     let steep = points(&|x| 0.3 * x);
     let (falling, high) = ground(&steep, &with(500, 0.65), true);
@@ -758,15 +758,19 @@ fn a_cloth_that_still_falls_says_so() {
     // The speed of a free fall.
     let time = f64::from(0.65f32);
     let free = (0..20).fold(0.0, |v, _| v * 0.99 + 0.2 * (time * time) * (time * time));
-    assert!(
-        (falling.unwrap() / free - 1.0).abs() < 1e-4,
-        "{falling:?} {free}"
-    );
+    let Some(Hanging::Falling(movement)) = falling else {
+        panic!("{falling:?}")
+    };
+    assert!((movement / free - 1.0).abs() < 1e-4, "{movement} {free}");
     assert_eq!(high, 0);
-    // The first step already counts as standing still.
-    let (falling, high) = ground(&steep, &with(500, 0.3), true);
-    assert!(falling.is_some_and(|v| v < 0.005), "{falling:?}");
-    assert_eq!(high, 0);
+    // The first step already counts as standing still, or is lost in rounding.
+    for (time_step, iterations) in [(0.397, 500), (0.3, 500), (0.3, 1), (5e-4, 500), (5e-4, 1)] {
+        let (hanging, high) = ground(&steep, &with(iterations, time_step), true);
+        assert_eq!(hanging, Some(Hanging::StepTooShort), "{time_step}");
+        assert_eq!(high, 0);
+    }
+    let (hanging, _) = ground(&steep, &with(500, 0.398), true);
+    assert_ne!(hanging, Some(Hanging::StepTooShort));
     // A roof, to which the cloth sags after it met the ground.
     let roof = points(&|x| if (20.0..30.0).contains(&x) { 8.0 } else { 0.0 });
     for iterations in [12, 15, 500] {
@@ -775,6 +779,67 @@ fn a_cloth_that_still_falls_says_so() {
     }
     // Nobody asked it to fall.
     assert_eq!(ground(&steep, &with(0, 0.65), true), (None, 0));
+}
+
+/// Where the ground lies 20 above that around it, the cloth hangs between what it lies on:
+/// just above half the speed of a free fall it falls, and a step later no more. Nor does
+/// one that has met the ground everywhere, though it did so at full speed.
+#[test]
+fn a_cloth_falls_above_half_the_speed_of_a_free_fall() {
+    let after = |width: f64, iterations: u32| {
+        let height = |x: f64| {
+            if (x - 30.0).abs() < width / 2.0 {
+                20.0
+            } else {
+                0.0
+            }
+        };
+        let places = (0..60).flat_map(|x| (0..20).map(move |y| [x, y].map(f64::from)));
+        let points: Vec<_> = places.map(|[x, y]| [x, y, height(x)]).collect();
+        let parameters = Parameters {
+            iterations,
+            ..Parameters::default()
+        };
+        let time = f64::from(parameters.time_step).powi(4);
+        let free = (0..iterations).fold(0.0, |v, _| v * 0.99 + 0.2 * time);
+        match Cloud::new(&points).ground(&parameters).unwrap().hanging {
+            None => None,
+            Some(Hanging::Falling(movement)) => Some(movement / free),
+            other => panic!("{other:?}"),
+        }
+    };
+    // 0.557 and 0.455 of it.
+    let share = after(30.0, 13).unwrap();
+    assert!((0.5..0.6).contains(&share), "{share}");
+    assert_eq!(after(30.0, 14), None);
+    // It starts 0.05 away.
+    assert!(after(0.0, 1).is_some());
+    assert_eq!(after(0.0, 2), None);
+}
+
+/// Damping holds a long fall at a speed that no sum of its steps has.
+#[test]
+fn a_cloth_falls_after_many_steps() {
+    let parameters = Parameters {
+        iterations: 400,
+        ..Parameters::default()
+    };
+    let job = Job::new(&parameters, NonZeroUsize::MIN, &|| false);
+    let cloth = Cloth {
+        columns: 8,
+        rows: 8,
+        x: 0.0,
+        y: 0.0,
+        start: 0.0,
+        step: 0.5,
+    };
+    let far = vec![-1e6; cloth.len()];
+    let fallen = simulation::run(&far, &cloth, &job).unwrap();
+    let Some(Hanging::Falling(movement)) = fallen.hanging else {
+        panic!("{:?}", fallen.hanging)
+    };
+    // 98 % of the 3.57 that a step has at most.
+    assert!((3.4..3.57).contains(&movement), "{movement}");
 }
 
 #[test]

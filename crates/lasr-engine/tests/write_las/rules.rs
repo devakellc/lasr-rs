@@ -486,7 +486,7 @@ fn more_points_than_an_old_version_counts() {
 /// The memory of the files (EN-23, EN-24): that of encoding for each thread, once
 /// for all stages, that of the pieces that wait for each merged file, and that of
 /// the points of a chunk that wait: of a run for each thread and one more, or of
-/// all that a chunk can have.
+/// all that a chunk can have; and the buffer of each file.
 #[test]
 fn memory() {
     let dir = Dir::new();
@@ -504,39 +504,59 @@ fn memory() {
         found.unwrap()
     };
     let [first, second, own] = [0, 1, 2].map(of);
-    let encoding = first[0].run - WAITING_MEMORY;
+    let buffer = 1 << 20;
+    let merged = WAITING_MEMORY + buffer;
+    let encoding = first[0].run - merged;
     // A run of points, of 20 bytes at least, and their records.
     assert!(
         encoding > 2 * 20 * 50_000 && encoding < 50 << 20,
         "{encoding}"
     );
-    assert_eq!(first[1].run, 8 * encoding + WAITING_MEMORY);
-    assert_eq!([second[0].run, second[1].run], [WAITING_MEMORY; 2]);
+    assert_eq!(first[1].run, 8 * encoding + merged);
+    assert_eq!([second[0].run, second[1].run], [merged; 2]);
     assert_eq!([own[0].run, own[1].run], [0; 2]);
     // As columns and as a record: 1,000 points are all that there are.
-    let point = first[0].chunk / 1_000;
+    let point = first[0].point;
     assert!((2 * 20..2 * 60).contains(&point), "{point}");
-    assert_eq!(first[1].chunk, first[0].chunk);
+    assert_eq!(
+        first.map(|of| (of.point, of.at_most)),
+        [(point, 1_000 * point); 2]
+    );
+    // The file of a chunk has a buffer beside them, for its records at most, and
+    // whatever the points and the threads.
+    assert_eq!(
+        own.map(|of| (of.point, of.at_most)),
+        [(point, 1_000 * point); 2]
+    );
+    let record = own[0].chunk / 1_000;
+    assert!((20..60).contains(&record), "{record}");
+    assert_eq!(own.map(|of| of.chunk), [1_000 * record; 2]);
+    assert_eq!([first, second].map(|of| of.map(|of| of.chunk)), [[0; 2]; 2]);
 
-    // One of which the catalog says that it has many.
-    let many = 10_000_000;
-    let vpc = json!({"type": "FeatureCollection", "features": [{"type": "Feature",
+    // Of which a VPC says that it has fewer, or many: only the file itself knows.
+    for many in [10, 10_000_000] {
+        let vpc = json!({"type": "FeatureCollection", "features": [{"type": "Feature",
         "stac_version": "1.0.0", "id": "a", "assets": {"data": {"href": "./in.las"}},
         "properties": {"pc:count": many, "proj:bbox": [0, 0, 100, 100],
             "proj:epsg": 26917}}]});
-    std::fs::write(dir.0.join("a.vpc"), vpc.to_string()).unwrap();
-    let document = json!({"pipeline": [
+        std::fs::write(dir.0.join("a.vpc"), vpc.to_string()).unwrap();
+        let document = json!({"pipeline": [
         {"algoname": "build_catalog", "files": [dir.text("a.vpc")]},
         {"algoname": "reader"},
-        {"algoname": "write_las", "output": dir.text("a.las")}]});
-    planned(&document, |_, _, outputs| {
-        let stage = outputs.stages().next().unwrap();
-        let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).chunk);
-        assert_eq!((one, eight), (100_000 * point, 450_000 * point));
-        assert_eq!(outputs.memory(stage + 1, 8), LasMemory::default());
-        Ok(())
-    })
-    .unwrap();
+        {"algoname": "write_las", "output": dir.text("a.las")},
+        {"algoname": "write_las", "output": dir.text("*_a.las")}]});
+        planned(&document, |_, _, outputs| {
+            for (stage, buffer) in outputs.stages().zip([0, buffer]) {
+                let found = [1, 8].map(|threads| outputs.memory(stage, threads));
+                let most = [100_000, 450_000].map(|points| points * point);
+                assert_eq!(found.map(|of| of.at_most), most, "{many}");
+                assert_eq!(found.map(|of| (of.point, of.chunk)), [(point, buffer); 2]);
+            }
+            assert_eq!(outputs.memory(9, 8), LasMemory::default());
+            Ok(())
+        })
+        .unwrap();
+    }
 }
 
 /// A LAS file with other scales and offsets of its coordinates, whose header
