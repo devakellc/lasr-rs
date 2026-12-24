@@ -221,6 +221,10 @@ mod tests {
         assert!((half - 0.5).abs() < 0.01, "{half}");
         let huge = [-1.7e308, -1.0, 1.7e308, 1.0];
         assert_eq!(share(huge, Some(&rectangle([0.0, -1.0, 9.0, 1.0]))), 1.0);
+        // Quarters whose areas are infinite, and differ by no number.
+        let (x, y, radius) = (0.0, 0.0, 1e160);
+        let huge = [-1e200, -1e200, 1e200, 1e200];
+        assert_eq!(share(huge, Some(&Region::Circle { x, y, radius })), 1.0);
     }
 
     /// Against a count of the points of a fine grid.

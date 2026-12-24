@@ -2374,7 +2374,8 @@ to 12.3); only depths 10 and 11 are tight (5.3 to 6.9 between the 10th and
 the hierarchy and the tile sizes, not measured: the query as run would
 fetch 7.0, 15.1 and 46.4 % more bytes with 4, 16 and 64 chunks; its
 populated part alone 17.6, 50.5 and 123.6 %; the filled model 7.0, 14.9
-and 40.6 %. All exceed the 5 % of QR-4.
+and 40.6 %. All exceed the 5 % of QR-4. With the shared cache it holds: see
+"QR-4 on the reads alone" at the end.
 
 **The fetcher against PDAL and lasR on this host.** At 16 connections the
 fetcher fetched and decoded the query in 33.3 s (1.76 million points per
@@ -3277,4 +3278,32 @@ the last file. "Before" is commit dceb067.
 ```sh
 cargo test -p lasr-io --test catalog_remote -- --ignored \
     --nocapture what_follows_an_error
+```
+
+## QR-4 on the reads alone (P2a-4e)
+
+The recording of the remote benchmark query, served by the local test server
+over HTTP, its rectangle cut into chunks with buffers of 20 m whose tiles
+`Units` of `lasr-io` gives (IO-12), without the engine and without decoding.
+Counted on 2026-12-24. The query grown by the buffer touches the same 1,592
+tiles, 390,893,192 bytes, as without. "Needed" adds up the tiles of each chunk:
+what would be fetched without a shared cache.
+
+| Chunks | Tiles needed | Their bytes | Requests at the default limit | Bytes | Again with 16 MiB, chunks one after the other | Bytes | Again with 16 MiB, four at a time | Bytes |
+|---|---|---|---|---|---|---|---|---|
+| 4 | 1,753 | 418,140,536 (+7.0 %) | 1,592 | 390,893,192 | 22 | 397,095,092 (+1.6 %) | 0 | 390,893,192 |
+| 16 | 1,986 | 449,876,470 (+15.1 %) | 1,592 | 390,893,192 | 22 | 397,095,092 (+1.6 %) | 0 | 390,893,192 |
+| 64 | 3,032 | 631,911,949 (+61.7 %) | 1,592 | 390,893,192 | 282 | 457,426,099 (+17.0 %) | 40 | 400,250,228 (+2.4 %) |
+
+- At the default limit each tile is asked for once and nothing else is fetched
+  as point data: 1.00 times the bytes, where QR-4 allows 1.05. No request was
+  retried or stopped.
+- With 16 MiB the counter of tiles fetched again (IO-13) equals the requests that
+  the server saw beyond the first of each tile. Which tiles are dropped depends
+  on the order in which they arrive: with 64 chunks two runs differed by one.
+- Of 64 chunks the buffers cost more than of 16: without them 2,817 tiles are
+  needed, with them 3,032.
+
+```sh
+cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```

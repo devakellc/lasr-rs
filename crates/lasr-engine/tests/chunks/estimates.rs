@@ -6,11 +6,13 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use lasr_engine::reads::{BATCH_POINTS, MAX_PIECES, Mode, Reader, StoredBox, WindowLimits};
+use lasr_engine::reads::{
+    BATCH_POINTS, MAX_PIECES, Mode, ReadUnit, Reader, SourceUnits, StoredBox, WindowLimits,
+};
 use lasr_io::las::Selection;
 use serde_json::{Value, json};
 
-use super::made::{Kind, directory, las, laz, laz_in_chunks, laz_start, write};
+use super::made::{Kind, directory, index, las, laz, laz_in_chunks, laz_start, write};
 use super::planned::{Run, Units, counts, pipeline, strips};
 use super::random::las_of;
 
@@ -202,6 +204,73 @@ fn small_chunks_are_listed_together() {
         units.collect::<Vec<_>>(),
         [(50_000, chunks), (10_000, chunks)]
     );
+}
+
+/// An index beside a file of so many chunks says which pieces a chunk decodes;
+/// one of other points is found out when they are.
+#[test]
+fn an_index_chooses_among_joined_pieces() {
+    let made = directory();
+    let points = 120_000;
+    // The start of a LAZ file with a table of 120,000 chunks: no point of it is
+    // decoded here.
+    let path = made.0.join("many.laz");
+    many_chunks(&path, u64::from(points));
+    let data = strips(points, 1000);
+    let mut header = fs::read(&path).unwrap();
+    header[179..211].copy_from_slice(&data[179..211]);
+    header[131..179].copy_from_slice(&data[131..179]);
+    fs::write(&path, header).unwrap();
+    let cube = ([1000.0, 2000.0, 0.0], 2048.0);
+    fs::write(path.with_extension("lax"), index(&las(data), cube)).unwrap();
+    let units = |west: f64| {
+        let reader = json!({"xmin": [west], "ymin": [2010.0], "xmax": [west + 20.0],
+            "ymax": [2030.0]});
+        let run = Run::of(pipeline(
+            std::slice::from_ref(&path),
+            json!({}),
+            reader,
+            count(),
+        ));
+        let plan = run.plan();
+        assert!(plan.warnings_of_sources().is_empty());
+        let mut units = plan.units(&plan.chunks().get(0).unwrap()).unwrap();
+        let of = units.sources.remove(0);
+        assert!(of.candidates.is_some());
+        assert!(units.estimate.reads.kept < 20_000.0);
+        let pieces = |of: &SourceUnits| {
+            let pieces = of.units.iter().map(|u| match &u.unit {
+                ReadUnit::Piece(piece) => piece.records().start,
+                other => panic!("{other:?}"),
+            });
+            pieces.collect::<Vec<_>>()
+        };
+        // Boxes that another chunk learned, far away: the index is wrong then,
+        // which shows when the pieces are checked, and only then.
+        let open = plan.source(0).unwrap();
+        let Reader::Plain(plain) = open.reader() else {
+            unreachable!()
+        };
+        for piece in plain.pieces() {
+            let mut found = StoredBox::default();
+            let far = vec![i32::MAX; piece.records().count()];
+            found.add(&far, &far);
+            plain.boxes().learn(&piece.records(), found);
+        }
+        assert_eq!(plain.boxes().known(), plain.pieces().len());
+        let again = plan.units(&plan.chunks().get(0).unwrap()).unwrap().sources;
+        assert_eq!(pieces(&again[0]), pieces(&of));
+        assert!(again[0].units.iter().all(|unit| unit.core));
+        let window = plan.window(0, WindowLimits::default()).unwrap();
+        for unit in &window.units {
+            assert!(plan.may_hold(unit, 0).unwrap());
+        }
+        pieces(&of)
+    };
+    assert_eq!(units(1100.0), [0]);
+    assert_eq!(units(1700.0), [50_000]);
+    assert_eq!(units(2150.0), [100_000]);
+    assert_eq!(units(1490.0), [0, 50_000]);
 }
 
 /// The points of such pieces.

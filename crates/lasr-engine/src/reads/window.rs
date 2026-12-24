@@ -42,7 +42,8 @@ pub struct WindowUnit {
     /// Its source, by its place in the catalog.
     pub source: usize,
     /// The unit, whole: of a piece of which an index gives candidates, the
-    /// piece.
+    /// piece. Each chunk checks its points against its own
+    /// [`candidates`](super::SourceUnits::candidates).
     pub unit: ReadUnit,
     /// Its bytes, estimated for a tile (IO-42).
     pub bytes: u64,
@@ -66,7 +67,8 @@ pub struct Window {
     /// For each chunk, the units that it needs, by their index in
     /// [`units`](Self::units), and what it takes: none for a chunk that reads
     /// no points. The error of a chunk whose units cannot be listed is that of
-    /// the chunk, or of the run when it says so ([`ReadError::concerns_run`]).
+    /// the chunk, or of the run when it says so ([`ReadError::concerns_run`]):
+    /// the window then ends with that chunk.
     pub chunks: Vec<Result<(Vec<usize>, ChunkEstimate), ReadError>>,
 }
 
@@ -118,8 +120,14 @@ impl ReadPlan<'_> {
             let reads = match failed.map_or_else(|| self.units(&chunk), Err) {
                 Ok(reads) => reads,
                 Err(error) => {
+                    // Such as a server that does not answer: each later chunk
+                    // would wait for it as long again.
+                    let ends = error.concerns_run();
                     window.chunks.push(Err(error));
                     window.places.end += 1;
+                    if ends {
+                        break;
+                    }
                     continue;
                 }
             };
@@ -220,7 +228,8 @@ impl ReadPlan<'_> {
 
     /// Whether a unit that a window lists may still hold points of a chunk, now
     /// that others have decoded some of the file: to be asked before it is
-    /// decoded (IO-49). `true` for one that no box is learned of.
+    /// decoded (IO-49). `true` for one that no box is learned of, and for those
+    /// that an index chose, which are checked against it whatever was learned.
     pub fn may_hold(&self, unit: &WindowUnit, place: usize) -> Result<bool, ReadError> {
         let (ReadUnit::Piece(piece), Some(chunk)) = (&unit.unit, self.chunks().get(place)) else {
             return Ok(true);
@@ -229,7 +238,7 @@ impl ReadPlan<'_> {
         Ok(match open.reader() {
             Reader::Plain(plain) => {
                 let region = chunk.region(unit.source);
-                plain.boxes().may_hold(&piece.records(), region.as_ref())
+                plain.lax().is_some() || plain.boxes().may_hold(&piece.records(), region.as_ref())
             }
             _ => true,
         })

@@ -315,7 +315,7 @@ pub fn write_in_chunks(
 }
 
 /// A LAStools index of a file, over the square of a cube.
-fn index(file: &LasFile, ([x, y, _], half): Cube) -> Vec<u8> {
+pub fn index(file: &LasFile, ([x, y, _], half): Cube) -> Vec<u8> {
     let edges = [x - half, x + half, y - half, y + half].map(|v| v as f32);
     Index::of(&places(&whole(file)), 4, edges, 0, 2).write()
 }
