@@ -238,6 +238,11 @@ impl Case {
         self.names(file) || self.names(&format!("{file}#points"))
     }
 
+    /// Whether a test must compare the points of `file` as a multiset alone.
+    pub fn skips_order(&self, file: &str) -> bool {
+        self.names(&format!("{file}#order"))
+    }
+
     /// Whether a test must not compare the extra-bytes digests of `file`.
     pub fn skips_extra_bytes(&self, file: &str) -> bool {
         self.names(file) || self.names(&format!("{file}#extra_bytes"))

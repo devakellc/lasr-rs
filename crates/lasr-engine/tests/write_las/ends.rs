@@ -7,6 +7,7 @@ use lasr_engine::platform::Signal;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
+use super::engine::{On, on_engine};
 use super::random::{made, records};
 use super::run::{Before, Dir, Done, How, run};
 
@@ -47,7 +48,7 @@ fn broken(output: &str, how: How<'_>, breaks: fn() -> Result<(), Error>) -> (Dir
         &document,
         How {
             threads: 1,
-            batch: BATCH,
+            batch: Some(BATCH),
             before: &|chunk, batch| {
                 if (chunk, batch) == (2, 2) {
                     return breaks();
@@ -154,6 +155,7 @@ fn a_merged_file_without_points_after_failures() {
             let path = dir.0.join("out").join(output);
             std::fs::write(&path, "an earlier file").unwrap();
             let how = How {
+                batch: Some(BATCH),
                 keep_going: true,
                 before,
                 ..How::default()
@@ -197,7 +199,7 @@ fn a_failed_chunk_that_had_written_much_is_taken_back() {
         };
         let how = How {
             threads: 1,
-            batch: 50_000,
+            batch: Some(50_000),
             keep_going: true,
             before: &|chunk, batch| match (chunk, batch) {
                 (1, 3) => an_error(),
@@ -228,7 +230,7 @@ fn an_interrupted_run_leaves_no_merged_file() {
         until_stopped: Some((1, 1)),
         interrupted: &|| asked.load(Ordering::SeqCst).then_some(Signal::Interrupt),
         threads: 1,
-        batch: BATCH,
+        batch: Some(BATCH),
         ..How::default()
     };
     let done = run(&document, how).unwrap();
@@ -302,4 +304,52 @@ fn a_full_disk_leaves_nothing() {
         );
         assert_eq!(left(&dir), [""; 0], "{output}");
     }
+}
+
+/// Beyond the memory for them the pieces of a merged file wait in a file (EN-30): the
+/// first chunk ends after all others came, which have more than that.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_later_chunks_do_not_wait_for_the_first() {
+    let source = super::run::data().expect("LASR_RS_DATA is not set");
+    let source = source.join("lasr").join("bcts");
+    let out = Dir::new();
+    let wide = |name: &str| {
+        json!({"algoname": "add_attribute", "name": name, "description": "",
+            "data_type": "double", "scale": 1.0, "offset": 0.0})
+    };
+    let document = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [source.to_str().unwrap()], "chunk": 50},
+        {"algoname": "reader"},
+        wide("one"),
+        wide("two"),
+        wide("three"),
+        {"algoname": "nothing", "stream": true},
+        {"algoname": "write_las", "output": out.text("a.las")},
+    ]});
+    let others = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let on = On {
+        threads: 4,
+        hook: &|chunk, points| {
+            let place = chunk.plan().place();
+            if place != 0 {
+                let mut others = others.lock().unwrap();
+                others.insert((place, points.len()));
+                return Ok(());
+            }
+            // Of 2,834,350 points of more than 44 bytes, more than may wait in memory.
+            let begun = std::time::Instant::now();
+            let came = || others.lock().unwrap().iter().map(|(_, n)| n).sum::<usize>();
+            while came() < 2_400_000 {
+                if begun.elapsed().as_secs() > 120 {
+                    return Err(Error::Stage("the others wait for the first".into()));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(())
+        },
+        ..On::default()
+    };
+    let gave = on_engine(&document, on).unwrap();
+    assert_eq!(gave.ended.message, None);
 }

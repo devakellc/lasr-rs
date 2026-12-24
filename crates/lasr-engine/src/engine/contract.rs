@@ -12,7 +12,7 @@ use crate::pipeline::{self, Operation, Pipeline, StageName};
 use crate::plan;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
-use crate::run::RunningChunk;
+use crate::run::{RunningChunk, TileTimes};
 use crate::runner::{self, Error, Ordered, Pool};
 
 /// How a stage does its work in a run.
@@ -228,6 +228,16 @@ pub struct Needs {
     pub chunk: u64,
 }
 
+impl Needs {
+    /// Those of two stages.
+    pub(super) fn and(self, other: Self) -> Self {
+        Self {
+            run: self.run.saturating_add(other.run),
+            chunk: self.chunk.saturating_add(other.chunk),
+        }
+    }
+}
+
 /// A stage that changes the points and does nothing else: a function of a chunk and
 /// its points, on the pool. The types of a closure have to be written out.
 ///
@@ -375,6 +385,14 @@ impl<'c> StageChunk<'c> {
     /// themselves, by its place in the catalog. `None` when no points are read.
     pub fn first(&self) -> Option<usize> {
         self.running.first()
+    }
+
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset, which can differ from that of the dataset
+    /// ([`first`](Self::first)): in [`Execute::take`] of the points taken so far,
+    /// in [`Execute::end`] of all, and not known in [`Execute::points`].
+    pub fn tile_times(&self) -> TileTimes {
+        self.running.tile_times()
     }
 
     /// The seed of what is drawn at random for the points of this call of
