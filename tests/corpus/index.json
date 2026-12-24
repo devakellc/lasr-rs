@@ -2934,6 +2934,17 @@
       "deviations": [
         {
           "ids": [
+            "V329"
+          ],
+          "touches": "the last digits of the heights of the ground, by less than 10^-9 m but for one point, 0.09 mm beside a triangle whose plane lasR takes, by 5 * 10^-6 m",
+          "fields": [
+            "hag.laz#attribute:ground",
+            "hag.laz#extra_bytes",
+            "hag.laz#points"
+          ]
+        },
+        {
+          "ids": [
             "V25"
           ],
           "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
@@ -2969,7 +2980,30 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V329"
+          ],
+          "touches": "one height that lies halfway between two steps of the file",
+          "fields": [
+            "strip.laz#attribute:Z",
+            "strip.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_collinear",

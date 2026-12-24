@@ -4,8 +4,11 @@
 #
 # Covers: store_in_attribute, the operators - and = (ST-13)
 # Golden: yes
-# Deviations: V25: the WKT record lasR adds, and with it bit 4 of the global
-# encoding, the number of records and the offset to the point data
+# Deviations: V329: the last digits of the heights of the ground, by less than
+# 10^-9 m but for one point, 0.09 mm beside a triangle whose plane lasR takes,
+# by 5 * 10^-6 m [hag.laz#attribute:ground, hag.laz#extra_bytes,
+# hag.laz#points]; V25: the WKT record lasR adds, and with it bit 4 of the
+# global encoding, the number of records and the offset to the point data
 # [hag.laz#records, hag.laz#header:global_encoding,
 # hag.laz#header:number_of_vlrs, hag.laz#header:offset_to_point_data]; V93:
 # the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes,

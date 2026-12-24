@@ -37,18 +37,37 @@ const CASES: &[Case] = &[
     ("normalize_raster_nearest", "normalized_nearest.laz", &[]),
     ("normalize_add", "added.laz", &[]),
     ("normalize_attribute", "hag.laz", &[]),
-    ("normalize_bcts_chunks", "strip.laz", &[]),
-    ("normalize_max_edge", "normalized_max_edge.laz", &[]),
-    ("normalize_topography", "normalized.laz", &[]),
+    (
+        "normalize_bcts_chunks",
+        "strip.laz",
+        &["the value of 1997 points is not sure"],
+    ),
+    (
+        "normalize_max_edge",
+        "normalized_max_edge.laz",
+        &["1190 points without a value are deleted"],
+    ),
+    (
+        "normalize_topography",
+        "normalized.laz",
+        &["the value of 1 point is not sure"],
+    ),
 ];
 
-/// How many values differ by V330, near the edge of the query, beyond which lasR reads no
-/// cell. With a buffer it has ours (run in the reference image): in `normalize_raster` with
-/// 24 m but one, by a step of the file, and in `normalize_raster_nearest` with 5 m.
-const AT_EDGES: &[(&str, &str, usize)] = &[
-    ("load_raster_dtm", "between", 859),
-    ("normalize_raster", "Z", 5),
-    ("normalize_raster_nearest", "Z", 439),
+/// How many values differ from lasR's, and by how much at most.
+///
+/// V330: near the edge of the query, beyond which lasR reads no cell. With a buffer it has
+/// ours (run in the reference image): in `normalize_raster` with 24 m but one, by a step of
+/// the file, and in `normalize_raster_nearest` with 5 m.
+///
+/// V329: lasR interpolates in `f64` on whole coordinates, and in a triangle that a point lies
+/// just beside. Exact fractions give our value in the two cases (run once, outside the tests).
+const DIFFER: &[(&str, &str, usize, f64)] = &[
+    ("load_raster_dtm", "between", 859, f64::INFINITY),
+    ("normalize_raster", "Z", 5, 0.0033),
+    ("normalize_raster_nearest", "Z", 439, f64::INFINITY),
+    ("normalize_bcts_chunks", "Z", 1, 0.010_001),
+    ("normalize_attribute", "ground", 5081, 5e-6),
 ];
 
 fn values(file: &LasFile, attribute: &str) -> Vec<f64> {
@@ -108,13 +127,16 @@ fn check(cases: &[Case]) {
             let file = LocalFile::open(out.0.join(name)).unwrap();
             let file = LasFile::open(Arc::new(file)).unwrap();
             files::compare(&case, name, &bytes, &file, &mut problems);
-            for (_, attribute, expected) in AT_EDGES.iter().filter(|(of, ..)| of == id) {
+            for (_, attribute, expected, most) in DIFFER.iter().filter(|(of, ..)| of == id) {
                 let golden = golden::path(&format!("tests/golden/{id}/{name}"));
                 let golden = LasFile::open(Arc::new(LocalFile::open(golden).unwrap())).unwrap();
                 let [ours, theirs] = [&file, &golden].map(|file| values(file, attribute));
                 assert_eq!(ours.len(), theirs.len());
                 let differ = ours.iter().zip(&theirs).filter(|(a, b)| a != b).count();
                 assert_eq!(differ, *expected, "{id}");
+                let apart = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs());
+                let apart = apart.fold(0.0, f64::max);
+                assert!(apart <= *most, "{id}: {apart}");
             }
             first = Some(bytes);
         }
