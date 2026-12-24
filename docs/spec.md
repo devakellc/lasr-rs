@@ -528,10 +528,12 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-12.** A loaded point cloud and a batch hold at most 2³² − 1 points, so
   indexes fit in `u32`. The planner refuses, before reading, a loaded chunk
   whose estimate exceeds this, and the check is repeated when the cloud is
-  assembled. A chunk of a source with an octree is looked at while the run is
-  planned when it covers so much of the box of the source that a quarter of 2³²
-  points could lie in it, and else when its units are listed, before it is read
-  (EN-14). Counters of streamed points are 64-bit and have no such limit.
+  assembled. A chunk whose local sources have more points together is looked at
+  while the run is planned, by its units. For one of remote sources with an
+  octree that is done when it covers so much of the box of the source that a
+  quarter of 2³² points could lie in it, and else when its units are listed,
+  before it is read (EN-14, OQ-179). Counters of streamed points are 64-bit and
+  have no such limit.
 
 ### 4.3 Coordinates
 
@@ -2282,8 +2284,13 @@ proxy; and URLs with their query string at the trace level of its logs
   table. Units are decoded in parallel, each from its own byte range. Several
   small units MAY be grouped into one batch (target: 0.5 to 1 million points);
   batches are formed from the chunk table alone, never from the thread count,
-  so that they are the same on every machine (EN-40). The point count of the
-  last chunk is derived from the header. The chunk table is found as LASzip
+  so that they are the same on every machine (EN-40). A file of at most 16,384
+  chunks that hold points has each as a read unit. In one of more, which a table
+  of a few kilobytes can count, neighbours are taken together until a unit has
+  50,000 points, or a 16,384th of the points of the file when that is more; a
+  unit takes no further chunk with which it would be longer than 64 MiB. So a
+  file has at most some 16,384 units and one for each 32 MiB. The point count of
+  the last chunk is derived from the header. The chunk table is found as LASzip
   finds it (`LASreadPoint::read_chunk_table`): its offset is in the first 8
   bytes of the point data, −1 sending the reader to the last 8 bytes of the
   file; its version is 0, and its chunks start one after the other from the end
@@ -3134,6 +3141,8 @@ a neighbour, or the area of a query.
     interval in the wider form. Any other index is not used, with a warning
     that says why, and the file is read as one without index (IO-49) (D55,
     V86).
+  - An index is not used for a LAZ file whose small chunks are read together
+    (IO-29), which is then read as one without index.
   - The first and the last record of each interval of a cell are points of
     that cell. When records are read through an index, those among them that
     do not lie in their cell, by more than one stored unit of the file and
@@ -3173,7 +3182,8 @@ a neighbour, or the area of a query.
   for the run, so later reads of the same file decode only the chunks that
   touch the region. The boxes are in the coordinates of the file (DM-16), so
   that they serve chunks of any scale. An uncompressed file is read in pieces of
-  1,000,000 records, whose boxes are kept in the same way (OQ-178).
+  1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
+  those of small chunks that are read together (IO-29).
 - **IO-50.** When several query chunks read the same plain file, the file is
   decoded once and its points are routed to those chunks.
 - **IO-51.** The engine never writes index files next to the inputs unless
@@ -3453,8 +3463,12 @@ and optional connections to earlier stages by identifier.
 Before reading any point the planner decides what to read and how.
 
 - **EN-10.** Output names are expanded and checked (6.7), parameters and
-  connections are validated, and the catalog is built. Every error that can
-  be found without reading points is reported here.
+  connections are validated, and the catalog is built. Every error that can be
+  found without reading points is reported here, but for two that would take
+  requests of a remote source: that a chunk has too many points (DM-12), and
+  that a remote COPC file has a damaged hierarchy, which is an error with
+  `-depth` and without (IO-34). They are reported when the units of the chunk
+  are listed. A local file is opened for `-depth` here.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -3501,8 +3515,14 @@ Before reading any point the planner decides what to read and how.
   is exact for octree sources and drives the bytes to fetch and the memory of
   decoding; and kept, the count of each unit times the share of its XY
   footprint inside the region. For a plain file read partly, kept is the
-  file's count times the area share, times 1.5, and no more than is decoded. The
-  footprint of a unit is the part of its cube in the declared box of the source.
+  file's count times the area share, times 1.5, and no more than is decoded;
+  once the boxes of all its units are known (IO-49), it is the sum of that over
+  them. A share that cannot be told is 1: of a box or a region so large that the
+  numbers leave nothing of it, and of a declared box that is wider than the
+  coordinates of the file can be. The footprint of a unit is the part of its
+  cube in the declared box of the source. Of a sequential unit (IO-29) the
+  memory of decoding is that of a batch of 1,000,000 points and what the cursor
+  holds: 16 MiB, or a chunk of formats 6 to 10 when that is longer.
   The units of a chunk are listed when they are asked for, for some chunks that
   follow each other at a time, and not kept for all (EN-42, OQ-176).
 - **EN-14.** Planning of a remote EPT source is incremental: the hierarchy is
@@ -5071,7 +5091,7 @@ they stay cheap:
 | OQ-176 | For how many chunks at a time the units are listed. The cache of read units (IO-12) wants to know every chunk that needs a unit, and a run can have a million chunks over files of a million units (EN-42). Options: (a) for a window of chunks that follow each other, as built: up to 4,096 chunks, 128 open sources and 1,048,576 uses of a unit; a unit that chunks of two windows need can be read twice; (b) for the whole run, with an error above a limit. Recommendation: (a) | Open |
 | OQ-177 | Which chunk decides the schema of a merged file when `stop_if` stops the first ones. D195 names chunk 0. Options: (a) the first chunk whose points are read, as built; (b) chunk 0 all the same: the file would take the attributes and the scale of a source of which it holds no point. Recommendation: (a) | Open |
 | OQ-178 | Whether an uncompressed LAS file is read in pieces whose boxes are kept, as IO-49 says for the chunks of a LAZ file. Options: (a) yes, by the million records, as built: 16 bytes for each piece, and later chunks leave out what lies beside them; (b) no: each chunk reads the whole file. Recommendation: (a) | Open |
-| OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
+| OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) of local sources while the run is planned, whenever they have more points together than the limit, which costs no request; of remote ones while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk of every source while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -6875,5 +6895,9 @@ P2a-3b, read plans: what a run reads, decided before it reads points
   time (OQ-176).
 - DM-12 says when a chunk of an octree source is looked at (OQ-179), and IO-49
   that an uncompressed file is read in pieces (OQ-178).
+- IO-29 bounds the units of a LAZ file of very many chunks, for which an index
+  beside it is not used (IO-48): 10,000,000 chunks of a point took 4.1 GB in a
+  window. EN-13 says what is estimated where a share cannot be told and of a
+  sequential unit, and EN-10 which errors come later.
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179.

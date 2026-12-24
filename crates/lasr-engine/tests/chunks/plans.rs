@@ -302,9 +302,9 @@ fn a_damaged_hierarchy_is_not_used() {
     );
     let (is_plain, warnings) = owned(&of(&whole, json!({})));
     assert!(!is_plain && warnings.is_empty(), "{warnings:?}");
+    // Refused while the run is planned, since the file is local (EN-10).
     let run = of(&file, json!({"filter": ["-depth 1"]}));
-    let plan = run.plan();
-    let error = plan.units(&plan.chunks().get(0).unwrap()).unwrap_err();
+    let error = run.try_plan().unwrap_err();
     assert!(matches!(error, ReadError::DepthLimit(_)), "{error}");
 }
 
@@ -382,8 +382,32 @@ fn a_chunk_of_too_many_points_is_refused() {
     of(json!({"chunk": 1000.0}), count()).plan();
 }
 
+/// Points that lie in a corner of a local dataset: the nodes say so while the
+/// run is planned, where the share of the box does not (DM-12, OQ-179).
+#[test]
+fn a_dense_corner_is_refused_while_planned() {
+    let made = directory();
+    let most = 2_500_000_000u64;
+    let hierarchy = json!({"0-0-0-0": 50, "1-1-0-0": 1, "2-3-0-0": 1,
+        "3-7-0-0": most, "3-7-0-1": most});
+    let file = [dataset(&made.0, 1000.0, [1000.0; 2], &hierarchy)];
+    let of = |reader: Value| run(&file, json!({}), reader, json!([count()]));
+    let error = refusal(&run(
+        &file,
+        json!({"chunk": 250.0}),
+        json!({}),
+        json!([count()]),
+    ));
+    assert!(error.contains("points"), "{error}");
+    // One query of a sixty-fourth of the box, in the corner and elsewhere.
+    let at =
+        |x: f64| of(json!({"xmin": [x], "ymin": [-1000.0], "xmax": [x + 250.0], "ymax": [-750.0]}));
+    refusal(&at(750.0));
+    at(-1000.0).plan();
+}
+
 /// A run over a dataset of many nodes in many chunks: a window at a time, with
-/// no more units than its limits say, and time in proportion to them.
+/// no more units than its limits say.
 #[test]
 fn many_chunks_over_many_nodes() {
     let made = directory();

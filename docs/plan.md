@@ -1277,15 +1277,33 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
   chunks may have learned where its points lie since the window was listed. A
   read through a `.lax` file learns nothing, as it does not see every point.
 - P2a-4f, plain files that several queries read: `ReadPlan::routed` names them,
-  with their chunks. A file without a usable chunk table is one unit
-  (`Unit::is_sequential`), for the cursor of P2a-4d. `OpenSource::open` opens a
-  file by `LasFile::open`; it is the one place to call what P2a-4d has for a
-  header that the catalog has read.
+  with their chunks. A file without a usable chunk table is one piece
+  (`FilePiece::is_sequential`): its one unit, of `FilePiece::units`, goes to the
+  cursor of P2a-4d with `Plain::file`. The bytes of any other piece of a LAZ file
+  go to `LasFile::decode_units`, since it can be several chunks (IO-29). Files
+  are opened with `Catalog::open`.
 - P2a-4b and P2a-4f, memory. `ChunkEstimate::memory` counts one unit that is
   decoded at a time, and not what the decoder holds itself (IO-48): for each
-  thread more it is `decoding` and a decoder. The budget is not in the plan.
+  thread more it is `decoding` and a decoder. Of a sequential file it counts a
+  batch of `BATCH_POINTS`, the most that the cursor may be asked for, and what
+  the cursor holds; in loaded mode all points that the chunk keeps come on top.
+  The budget is not in the plan.
+- P2a-4f, the runner and the windows. The runner asks for the estimate of a
+  chunk when it needs it, in the order of the chunks. What answers it holds the
+  current window and, when the place asked for lies beyond, lists the next one,
+  from the end of that one, and makes the `Units` of it; the answer is
+  `ChunkEstimate::memory`. The closure of a chunk keeps the window that it is of
+  until it ends. A chunk whose units could not be listed is given an estimate of
+  0 and returns the error of its place from its closure, so that the order of
+  errors is that of the runner. A window is listed while chunks of the one
+  before still run, whose sources are open too.
+- P2a-4f, opening. `window` opens the sources of its chunks side by side, 16 at
+  a time: 128 COPC files on the test server, 50 ms an answer, take 1.1 s, and
+  6.6 s one after the other. It blocks for that long, not on a thread of the
+  pool.
 - A chunk opens every source that it reads at the same time: one that reads more
-  files than the process may have open fails with the error of the system. The
+  files than the process may have open needs what P2a-4g builds in `LocalFile`,
+  a bound on the descriptors, with files opened again when they are read. The
   limit on sources of a window does not cut a chunk.
 - GPS times of a tile of an EPT dataset whose encoding differs from that of the
   probe tile show only when the tile is opened.

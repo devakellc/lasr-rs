@@ -132,6 +132,35 @@ pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
     writer.finish(file.point_count()).unwrap().0.into_inner()
 }
 
+/// The start of the LAZ file of a LAS file up to its points, with chunks of so
+/// many of them, and its LASzip record.
+pub fn laz_start(data: &[u8], chunk: u32) -> (Vec<u8>, ::laz::LazVlr) {
+    let mut out = laz(data.to_vec(), None);
+    let start = u32::from_le_bytes(out[96..100].try_into().unwrap()) as usize;
+    out.truncate(start);
+    let id = out.windows(14).position(|w| w == b"laszip encoded");
+    let at = id.unwrap() + 52;
+    out[at + 12..at + 16].copy_from_slice(&chunk.to_le_bytes());
+    let vlr = ::laz::LazVlr::from_buffer(&out[at..]).unwrap();
+    (out, vlr)
+}
+
+/// A LAS file as LAZ in chunks of so many points, fewer than a writer makes.
+pub fn laz_in_chunks(data: &[u8], chunk: u32) -> Vec<u8> {
+    let (out, vlr) = laz_start(data, chunk);
+    let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(data[107..111].try_into().unwrap()) as usize;
+    let length = usize::from(u16::from_le_bytes([data[105], data[106]]));
+    assert_eq!(vlr.items_size() as usize, length);
+    let mut to = Cursor::new(out);
+    to.set_position(to.get_ref().len() as u64);
+    let mut compressor = ::laz::LasZipCompressor::new(to, vlr).unwrap();
+    let records = &data[start..start + count * length];
+    compressor.compress_many(records).unwrap();
+    compressor.done().unwrap();
+    compressor.into_inner().into_inner()
+}
+
 /// A LAS 1.2 file with the points of another for which `keep` holds, by their
 /// number, and its header.
 fn part(data: &[u8], keep: impl Fn(usize) -> bool) -> (Vec<u8>, u32) {
@@ -248,6 +277,22 @@ fn write_ept(path: &Path, data: &[u8], cube: Cube) {
 
 /// Writes a LAS file as a source of a kind, and gives its path.
 pub fn write(directory: &Directory, name: &str, data: &[u8], kind: Kind, cube: Cube) -> PathBuf {
+    write_in_chunks(directory, name, data, kind, cube, None)
+}
+
+/// As [`write`], a LAZ file in chunks of so many points.
+pub fn write_in_chunks(
+    directory: &Directory,
+    name: &str,
+    data: &[u8],
+    kind: Kind,
+    cube: Cube,
+    chunk: Option<u32>,
+) -> PathBuf {
+    let laz = |data: Vec<u8>, pdrf| match chunk {
+        Some(points) => laz_in_chunks(&data, points),
+        None => laz(data, pdrf),
+    };
     let path = |ending: &str| directory.0.join(format!("{name}{ending}"));
     let (path, bytes) = match kind {
         Kind::Las => (path(".las"), data.to_vec()),

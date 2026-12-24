@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use lasr_engine::pipeline::{self, Pipeline};
 use lasr_engine::plan::Split;
-use lasr_engine::reads::{ReadPlan, ReadSettings, ReadUnit, WindowLimits};
+use lasr_engine::reads::{ReadError, ReadPlan, ReadSettings, ReadUnit, WindowLimits};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::{Value, json};
 use server::Server;
@@ -23,8 +23,12 @@ fn bytes(relative: &str) -> Vec<u8> {
 }
 
 fn pipeline(url: &str, catalog: &Value, reader: &Value, stage: &Value) -> Pipeline {
+    pipeline_of(&[url.to_owned()], catalog, reader, stage)
+}
+
+fn pipeline_of(urls: &[String], catalog: &Value, reader: &Value, stage: &Value) -> Pipeline {
     let mut all = [
-        json!({"algoname": "build_catalog", "files": [url]}),
+        json!({"algoname": "build_catalog", "files": urls}),
         json!({"algoname": "reader"}),
         stage.clone(),
     ];
@@ -75,6 +79,9 @@ fn dataset(server: &Server) {
 fn sources() -> ByteSources {
     ByteSources::new(HttpSettings::default(), Environment::default())
 }
+
+const FILES: usize = 24;
+const DELAY: u64 = 20;
 
 const PAGES: [&str; 4] = [
     "ept-hierarchy/1-0-0-0.json",
@@ -199,4 +206,60 @@ fn a_copc_file_is_opened_once() {
     }
     plan.source(0).unwrap();
     assert!(!asked(&server).is_empty());
+}
+
+/// A remote COPC file with a damaged hierarchy is not opened to refuse `-depth`
+/// while the run is planned (EN-10).
+#[test]
+fn a_damaged_remote_hierarchy_shows_when_units_are_listed() {
+    let server = Server::start();
+    let file = bytes("tests/golden/copc/made/damaged/page-cycle.copc.laz");
+    server.put("/ept/a.copc.laz", file);
+    let count = json!({"algoname": "summarise", "metrics": ["count"]});
+    let url = server.url("/ept/a.copc.laz");
+    let reader = json!({"filter": ["-depth 1"]});
+    let pipeline = pipeline(&url, &json!({}), &reader, &count);
+    let sources = sources();
+    let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+    asked(&server);
+    let settings = ReadSettings::default();
+    let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+    assert!(asked(&server).is_empty());
+    let error = plan.units(&plan.chunks().get(0).unwrap()).unwrap_err();
+    // The damage, since a remote file is not read whole instead (D84).
+    assert!(!matches!(error, ReadError::DepthLimit(_)), "{error}");
+    assert!(error.to_string().contains("the two overlap"), "{error}");
+}
+
+/// The files of a window are opened side by side: each takes round trips of its
+/// own.
+#[test]
+fn a_window_opens_its_files_side_by_side() {
+    let server = Server::start();
+    let file = bytes("tests/data/synthetic/pdrf6/dataset.copc.laz");
+    let name = |i: usize| format!("/ept/{i}.copc.laz");
+    let files: Vec<String> = (0..FILES).map(|i| server.url(&name(i))).collect();
+    for i in 0..FILES {
+        server.put(&name(i), &file[..]);
+    }
+    let count = json!({"algoname": "summarise", "metrics": ["count"]});
+    let pipeline = pipeline_of(&files, &json!({}), &json!({}), &count);
+    let sources = sources();
+    let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+    let settings = ReadSettings::default();
+    let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+    asked(&server);
+    server.delay(std::time::Duration::from_millis(DELAY));
+    let start = std::time::Instant::now();
+    let window = plan.window(0, WindowLimits::default()).unwrap();
+    println!(
+        "{FILES} files with {DELAY} ms an answer in {:?}",
+        start.elapsed()
+    );
+    assert_eq!(window.places.len(), FILES);
+    assert!(window.chunks.iter().all(Result::is_ok));
+    let asked = asked(&server);
+    println!("{} requests", asked.values().sum::<usize>());
+    assert_eq!(asked.len(), FILES);
+    assert!(server.at_once() > 4, "{}", server.at_once());
 }

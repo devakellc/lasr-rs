@@ -3,6 +3,7 @@
 //! together (DM-9), GPS times of two encodings (D137), the most points of a
 //! chunk (DM-12), and the files that it writes (EN-34, EN-35).
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
@@ -13,17 +14,17 @@ use lasr_io::las::PointFormat;
 use lasr_io::{ChunkWarnings, Location};
 
 use super::error::{GpsSources, ReadError, ReadWarning};
-use super::share::edges;
+use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::Names;
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{Operation, Pipeline, Stage, StageName};
-use crate::plan::Chunk;
+use crate::plan::{Chunk, box_to_read};
 use crate::summarise::Summarise;
 
-/// How many times as many points as its area says a chunk of a source with an
-/// octree may hold before its nodes are looked at while the run is planned.
+/// How many times as many points as its area says a chunk of a remote source with
+/// an octree may hold before its nodes are looked at while the run is planned.
 const DENSER: f64 = 4.0;
 
 /// The files that a run writes, each claimed before anything is read (EN-35).
@@ -202,7 +203,7 @@ pub(super) fn chunks(
     let sources = plan.catalog.sources();
     let (mut writers, times_read) = timed_stages(plan);
     let mut read = Timed::default();
-    let mut counted = HashMap::new();
+    let mut densities = HashMap::new();
     let mut of_schemas = ChunkWarnings::default();
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
@@ -261,7 +262,7 @@ pub(super) fn chunks(
             }
         }
         if plan.mode == Mode::Loaded {
-            most_points(plan, &chunk, &mut counted)?;
+            most_points(plan, &chunk, &mut densities)?;
         }
     }
     for writer in &writers {
@@ -331,34 +332,66 @@ fn stages(
 }
 
 /// That a loaded chunk holds no more points than a cloud (DM-12). Its units are
-/// listed only when the counts of its sources and their boxes leave it open: they
-/// are again when it runs, and the many small chunks of a dataset of billions of
-/// points are not all to ask for its hierarchy now (EN-14).
+/// listed only when its sources have more together, and what is known of where
+/// they lie leaves it open: for a local octree the counts of its nodes, for a
+/// remote one its box, since the many small chunks of a dataset of billions of
+/// points are not all to ask for its hierarchy now (EN-14). They are again when
+/// they run.
 ///
-/// `counted` holds the points of the datasets that do not count theirs (D95), by
-/// their hierarchy, where that is read whole anyway: a local one, or a chunk that
-/// reads all of it. Any other is looked at when the units of the chunk are listed.
+/// `densities` holds the nodes of the octrees that were looked at.
 fn most_points(
     plan: &ReadPlan<'_>,
     chunk: &Chunk,
-    counted: &mut HashMap<usize, u64>,
+    densities: &mut HashMap<usize, Density>,
 ) -> Result<(), ReadError> {
-    let mut most = 0.0;
+    let sources = plan.catalog.sources();
+    // Of a remote dataset the whole hierarchy is read when the chunk reads it.
+    let is_near =
+        |index: usize| !sources[index].location().is_remote() || chunk.region(index).is_none();
+    let mut all = 0u64;
     for source in chunk.sources() {
-        let of_catalog = &plan.catalog.sources()[source.index];
-        let region = chunk.region(source.index);
-        let points = match (of_catalog.point_count(), counted.get(&source.index)) {
-            (Some(points), _) | (None, Some(&points)) => points,
-            _ if of_catalog.location().is_remote() && region.is_some() => continue,
-            _ => {
-                let open = plan.source(source.index)?;
-                let points = open.count(plan.sources)?;
-                counted.insert(source.index, points);
+        let index = source.index;
+        let points = match (sources[index].point_count(), densities.get(&index)) {
+            (Some(points), _) => points,
+            (None, Some(density)) => density.total(),
+            // A dataset that does not count its points (D95).
+            (None, None) if is_near(index) => {
+                let density = plan.density(&*plan.source(index)?, None)?;
+                let points = density.total();
+                densities.insert(index, density);
                 points
             }
+            (None, None) => 0,
         };
-        let kept = kept_of_plain(edges(&of_catalog.bounds()), points, region.as_ref());
-        most += if plan.has_octree(source.index) {
+        all = all.saturating_add(points);
+    }
+    if all <= MAX_POINTS {
+        return Ok(());
+    }
+    let mut most = 0.0;
+    for source in chunk.sources() {
+        let index = source.index;
+        let region = chunk.region(index);
+        if plan.has_octree(index) && is_near(index) {
+            let open = plan.source(index)?;
+            let density = match densities.entry(index) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(at) => at.insert(plan.density(&open, None)?),
+            };
+            // A disc lies in its box: no less than its nodes give.
+            most += match region.as_ref().map(box_to_read) {
+                Some(Some(area)) => open.points_within(density, &area),
+                _ => density.total() as f64,
+            };
+            continue;
+        }
+        let (Some(points), Some(schema)) = (sources[index].point_count(), sources[index].schema())
+        else {
+            continue;
+        };
+        let bounds = edges(&sources[index].bounds());
+        let kept = kept_of_plain(bounds, points, region.as_ref(), schema.coordinates());
+        most += if plan.has_octree(index) {
             (kept * DENSER).min(points as f64)
         } else {
             kept

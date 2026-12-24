@@ -34,7 +34,9 @@ pub(super) fn footprint(cube: [f64; 6], bounds: Edges) -> Edges {
 }
 
 /// The share of the points of a box that lie in a region, taken as spread
-/// evenly over it: from 0 to 1. The box may have no width or no height.
+/// evenly over it: from 0 to 1. The box may have no width or no height. Where the
+/// numbers are too large, or too far apart, to tell, it is 1: an estimate may be
+/// too high, and never nothing for want of precision.
 pub(super) fn share(of: Edges, region: Option<&Region>) -> f64 {
     let share = match region {
         None => 1.0,
@@ -43,7 +45,7 @@ pub(super) fn share(of: Edges, region: Option<&Region>) -> f64 {
             Some(part) => {
                 let along = |axis: usize| {
                     let whole = of[axis + 2] - of[axis];
-                    if whole > 0.0 {
+                    if whole > 0.0 && whole.is_finite() {
                         (part[axis + 2] - part[axis]) / whole
                     } else {
                         1.0
@@ -54,12 +56,35 @@ pub(super) fn share(of: Edges, region: Option<&Region>) -> f64 {
         },
         Some(&Region::Circle { x, y, radius }) => {
             let [west, south, east, north] = [of[0] - x, of[1] - y, of[2] - x, of[3] - y];
+            // The nearest and the farthest place of the box.
+            let near = [west.max(-east).max(0.0), south.max(-north).max(0.0)];
+            let far = [west.abs().max(east.abs()), south.abs().max(north.abs())];
+            if near[0].hypot(near[1]) > radius {
+                return 0.0;
+            }
+            if far[0].hypot(far[1]) <= radius {
+                return 1.0;
+            }
             match (east > west, north > south) {
                 (true, true) => {
                     let quarter = |x, y| quarter_area(x, y, radius);
-                    let area = quarter(east, north) - quarter(west, north) - quarter(east, south)
-                        + quarter(west, south);
-                    area / ((east - west) * (north - south))
+                    let parts = [
+                        quarter(east, north),
+                        -quarter(west, north),
+                        -quarter(east, south),
+                        quarter(west, south),
+                    ];
+                    let whole = (east - west) * (north - south);
+                    // Each is known to some 1e-15 of the largest; a disc far
+                    // larger than the box leaves nothing of what they differ by.
+                    let largest = parts
+                        .into_iter()
+                        .fold(radius * radius, |a: f64, b| a.max(b.abs()));
+                    if largest * 1e-13 > whole {
+                        1.0
+                    } else {
+                        parts.into_iter().sum::<f64>() / whole
+                    }
                 }
                 // On a line, or in a point.
                 (true, false) => chord(west, east, south, radius),
@@ -68,11 +93,10 @@ pub(super) fn share(of: Edges, region: Option<&Region>) -> f64 {
             }
         }
     };
-    // A region with an edge that is no number holds no point.
     if share.is_finite() {
         share.clamp(0.0, 1.0)
     } else {
-        0.0
+        1.0
     }
 }
 
@@ -167,6 +191,11 @@ impl Density {
         }
         points
     }
+
+    /// The points of all nodes.
+    pub(super) fn total(&self) -> u64 {
+        self.cells.get(&(0, 0, 0)).map_or(0, |cell| cell[1])
+    }
 }
 
 #[cfg(test)]
@@ -175,6 +204,23 @@ mod tests {
 
     fn rectangle(e: Edges) -> Region {
         Region::Rectangle(BoundingBox::new(e[0], e[1], e[2], e[3]).unwrap())
+    }
+
+    /// Where the numbers do not say, the share is 1, and where they do it is
+    /// exact, however large the disc.
+    #[test]
+    fn a_share_that_is_not_known_is_all() {
+        let of = [0.0, 0.0, 100.0, 50.0];
+        let disc = |x: f64, y: f64, radius: f64| share(of, Some(&Region::Circle { x, y, radius }));
+        // The rim cuts the box.
+        assert_eq!(disc(1e9, 20.0, 1e9 - 1.0), 1.0);
+        assert_eq!(disc(1e160, 20.0, 1e160), 1.0);
+        assert_eq!(disc(1e9, 20.0, 1e9 - 200.0), 0.0);
+        assert_eq!(disc(1e9, 20.0, 1e9 + 200.0), 1.0);
+        let half = disc(50.0 + 1e4, 25.0, 1e4);
+        assert!((half - 0.5).abs() < 0.01, "{half}");
+        let huge = [-1.7e308, -1.0, 1.7e308, 1.0];
+        assert_eq!(share(huge, Some(&rectangle([0.0, -1.0, 9.0, 1.0]))), 1.0);
     }
 
     /// Against a count of the points of a fine grid.

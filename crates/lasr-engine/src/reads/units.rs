@@ -5,22 +5,27 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 
-use lasr_core::{BoundingBox, Schema};
+use lasr_core::{BoundingBox, Scaling, Schema};
 use lasr_io::copc::{CopcFile, Node, Query, VoxelKey};
 use lasr_io::ept::{EptDataset, EptKey, EptNode, EptQuery};
 use lasr_io::las::{
     CandidateRead, Candidates, LasFile, LaxIndex, MAX_READ, Region, Selected, Selection, Unit,
 };
-use lasr_io::{ByteSources, Catalog, Error, Location, SourceKind};
+use lasr_io::{ByteSources, Catalog, Error, Location, SourceKind, Warning};
 
 use super::boxes::PieceBoxes;
 use super::error::{ReadError, ReadWarning};
+use super::pieces::{FilePiece, pieces};
 use super::share::{Density, Edges, edges, footprint, share};
 use crate::plan::{Chunk, CoreArea, box_to_read};
 
 /// By how much the points kept of a plain file read partly are taken for more
 /// than its area says (EN-13): points are not spread evenly.
 const UNEVEN: f64 = 1.5;
+
+/// The points of a batch of a file that is read through a
+/// [`UnitCursor`](lasr_io::las::UnitCursor), by which its memory is estimated.
+pub const BATCH_POINTS: u64 = MAX_READ;
 
 /// A source opened to plan what is read of it, and to read it. A run keeps one
 /// for a source as long as a chunk that is not done reads it: what a COPC file
@@ -50,7 +55,9 @@ pub enum Reader<'c> {
 /// A plain file.
 #[derive(Debug)]
 pub struct Plain {
-    file: LasFile,
+    file: Arc<LasFile>,
+    /// Its pieces, one list for every chunk.
+    pieces: Arc<[FilePiece]>,
     /// The index in the `.lax` file beside it, when it can be used (IO-48).
     lax: Option<LaxIndex>,
     /// Where the points of its pieces lie, as far as is known (IO-49).
@@ -58,15 +65,43 @@ pub struct Plain {
 }
 
 impl Plain {
-    fn new(file: LasFile, lax: Option<LaxIndex>) -> Result<Self, Error> {
+    /// `with_index` says whether the `.lax` file beside it is looked for. What
+    /// was tolerated of that comes too.
+    fn new(file: LasFile, with_index: bool) -> Result<(Self, Option<Warning>), Error> {
         let [x, y, _] = file.schema().coordinates();
-        let boxes = PieceBoxes::new([x, y], pieces(&file)?.map(|unit| unit.records()));
-        Ok(Self { file, lax, boxes })
+        let pieces = pieces(&file)?;
+        // An index names records, which are read by the chunk that holds them:
+        // not where chunks are taken together.
+        let one_each = pieces.iter().all(|piece| !piece.is_several());
+        let (lax, warning) = if with_index && one_each {
+            file.lax_index()
+        } else {
+            (None, None)
+        };
+        let plain = Self {
+            boxes: PieceBoxes::new([x, y], Arc::clone(&pieces)),
+            file: Arc::new(file),
+            pieces,
+            lax,
+        };
+        Ok((plain, warning))
     }
 
     /// The file.
-    pub fn file(&self) -> &LasFile {
+    pub fn file(&self) -> &Arc<LasFile> {
         &self.file
+    }
+
+    /// Its pieces, in file order.
+    pub fn pieces(&self) -> &[FilePiece] {
+        &self.pieces
+    }
+
+    /// The piece that a unit of an index is of: that chunk of a LAZ file, or
+    /// those records of an uncompressed one.
+    pub(super) fn piece_of(&self, unit: &Unit) -> FilePiece {
+        let found = self.boxes.find(&unit.records());
+        found.map_or_else(|| FilePiece::of_records(unit), |(_, piece)| piece.clone())
     }
 
     /// Its index, when it has one that is used.
@@ -81,42 +116,23 @@ impl Plain {
     }
 }
 
-/// The pieces of a plain file, in file order: its chunks when it is a LAZ file,
-/// or all of it when it is read as one sequential unit (IO-29); the records of
-/// an uncompressed one by the million, none of them the whole of a large file.
-fn pieces(file: &LasFile) -> Result<impl Iterator<Item = Unit> + '_, Error> {
-    let units = file.units()?;
-    let count = if units.is_some() {
-        0
-    } else {
-        file.point_count()
-    };
-    let start = u64::from(file.header().offset_to_point_data());
-    let length = u64::from(file.record_length());
-    // Within the file, which was checked to hold its records.
-    let at = move |record: u64| start.saturating_add(record.saturating_mul(length));
-    let of_las = (0..count.div_ceil(MAX_READ)).map(move |i| {
-        let records = i * MAX_READ..count.min((i + 1) * MAX_READ);
-        Unit::chunk(records.clone(), at(records.start)..at(records.end))
-    });
-    let of_laz = units.unwrap_or_default().iter();
-    Ok(of_laz
-        .filter(|unit| !unit.is_empty())
-        .cloned()
-        .chain(of_las))
-}
-
 /// A read unit of a source, as its reader takes it.
 #[derive(Clone, Debug)]
 pub enum ReadUnit {
-    /// A piece of a plain file: a chunk of a LAZ file; the whole of one without
-    /// a usable chunk table ([`Unit::is_sequential`]), to be read through a
-    /// cursor (IO-29); or up to a million records of an uncompressed file.
-    Piece(Unit),
+    /// A piece of a plain file: a chunk of a LAZ file, or small ones that follow
+    /// one another; the whole of one without a usable chunk table
+    /// ([`FilePiece::is_sequential`]), to be read through a cursor (IO-29); or
+    /// up to a million records of an uncompressed file.
+    Piece(FilePiece),
     /// The candidates of an index in a piece, or in an interval of an
     /// uncompressed file (IO-48). They are of the
     /// [`candidates`](SourceUnits::candidates) of the chunk.
-    Candidates(CandidateRead),
+    Candidates {
+        /// Which records.
+        read: CandidateRead,
+        /// The piece that they are of.
+        piece: FilePiece,
+    },
     /// A node of a COPC file.
     Node(Node),
     /// A tile of an EPT dataset.
@@ -138,10 +154,10 @@ pub enum UnitId {
 impl ReadUnit {
     /// What tells it from the others of its source.
     pub fn id(&self) -> UnitId {
-        let of = |unit: &Unit| UnitId::Records(unit.records().start, unit.records().end);
+        let of = |records: Range<u64>| UnitId::Records(records.start, records.end);
         match self {
-            Self::Piece(unit) => of(unit),
-            Self::Candidates(read) => of(read.unit()),
+            Self::Piece(piece) => of(piece.records()),
+            Self::Candidates { piece, .. } => of(piece.records()),
             Self::Node(node) => UnitId::Node(node.key()),
             Self::Tile(node) => UnitId::Tile(node.key()),
         }
@@ -152,8 +168,8 @@ impl ReadUnit {
     /// them.
     pub fn points(&self) -> u64 {
         match self {
-            Self::Piece(unit) => unit.len(),
-            Self::Candidates(read) => {
+            Self::Piece(piece) => piece.points(),
+            Self::Candidates { read, .. } => {
                 let start = read.unit().records().start;
                 read.records().last().map_or(0, |last| last.end - start)
             }
@@ -165,8 +181,8 @@ impl ReadUnit {
     /// Its bytes in its file; `None` for a tile, which is a file.
     pub fn range(&self) -> Option<Range<u64>> {
         match self {
-            Self::Piece(unit) => Some(unit.bytes()),
-            Self::Candidates(read) => Some(read.unit().bytes()),
+            Self::Piece(piece) => Some(piece.bytes()),
+            Self::Candidates { piece, .. } => Some(piece.bytes()),
             Self::Node(node) => Some(node.bytes()),
             Self::Tile(_) => None,
         }
@@ -198,19 +214,26 @@ pub struct Estimate {
     pub kept: f64,
     /// The bytes to fetch.
     pub bytes: u64,
-    /// The points of the largest unit.
+    /// The most points of a unit that are decoded at once: all of them, or a
+    /// batch of a file that a cursor reads (IO-29).
     pub largest_points: u64,
-    /// The bytes of the longest unit.
+    /// The most bytes of a unit that are held while it is decoded: all of them,
+    /// or those that a cursor holds.
     pub largest_bytes: u64,
 }
 
 impl Estimate {
     fn add(&mut self, points: u64, bytes: u64, share: f64) {
-        self.decoded = self.decoded.saturating_add(points);
+        self.add_held(points, bytes, [points, bytes]);
         self.kept += points as f64 * share;
+    }
+
+    /// Adds a unit of which so many points and bytes are held at once.
+    fn add_held(&mut self, points: u64, bytes: u64, held: [u64; 2]) {
+        self.decoded = self.decoded.saturating_add(points);
         self.bytes = self.bytes.saturating_add(bytes);
-        self.largest_points = self.largest_points.max(points);
-        self.largest_bytes = self.largest_bytes.max(bytes);
+        self.largest_points = self.largest_points.max(held[0]);
+        self.largest_bytes = self.largest_bytes.max(held[1]);
     }
 
     /// Of two sources of a chunk together.
@@ -282,9 +305,7 @@ impl<'c> OpenSource<'c> {
         let reader = if let Some(dataset) = source.ept() {
             Reader::Ept(dataset)
         } else {
-            let open = || LasFile::open(sources.open(location)?);
-            let file = open()?;
-            catalog.fill(index, &file)?;
+            let file = catalog.open(index, sources)?;
             if source.kind() == Some(SourceKind::Copc) {
                 // Every page is loaded, whatever is asked for, and no node is
                 // left out by its cube.
@@ -301,19 +322,22 @@ impl<'c> OpenSource<'c> {
                     }
                     Ok(file)
                 };
+                // To read it another way without opening it again.
+                let (bytes, header) = (Arc::clone(file.source()), file.file_header());
                 match CopcFile::new(file).and_then(load) {
                     Ok(file) => Reader::Copc(Box::new(file)),
                     Err(error) if reads_as_laz(&error, location) => {
                         warnings.push(ReadWarning::HierarchyNotUsed(error.to_string()));
                         // lasR does not use the index of such a file.
-                        Reader::Plain(Box::new(Plain::new(open()?, None)?))
+                        let file = LasFile::from_header(bytes, &header)?;
+                        Reader::Plain(Box::new(Plain::new(file, false)?.0))
                     }
                     Err(error) => return Err(error.into()),
                 }
             } else {
-                let (lax, warning) = file.lax_index();
+                let (plain, warning) = Plain::new(file, true)?;
                 warnings.extend(warning.map(ReadWarning::Source));
-                Reader::Plain(Box::new(Plain::new(file, lax)?))
+                Reader::Plain(Box::new(plain))
             }
         };
         if depth.is_some() && matches!(reader, Reader::Plain(_)) {
@@ -357,23 +381,6 @@ impl<'c> OpenSource<'c> {
             Reader::Ept(dataset) => dataset.info().cube(),
         };
         BoundingBox::new(cube[0], cube[1], cube[3], cube[4]).ok()
-    }
-
-    /// Its points, down to the depth that is read, by its hierarchy when it has
-    /// one, which is read whole.
-    pub(super) fn count(&self, sources: &ByteSources) -> Result<u64, Error> {
-        let add = |all: u64, points: u64| all.saturating_add(points);
-        Ok(match &self.reader {
-            Reader::Plain(plain) => plain.file.point_count(),
-            Reader::Copc(file) => {
-                let nodes = self.nodes(file, None)?;
-                nodes.iter().map(Node::point_count).fold(0, add)
-            }
-            Reader::Ept(dataset) => {
-                let nodes = self.tiles(dataset, sources, None)?;
-                nodes.iter().map(EptNode::points).fold(0, add)
-            }
-        })
     }
 
     /// The points of its nodes in a rectangle.
@@ -523,12 +530,20 @@ impl<'c> OpenSource<'c> {
         out: &mut SourceUnits,
     ) -> Result<(), Error> {
         let file = &plain.file;
+        let coordinates = file.schema().coordinates();
+        let points = file.point_count();
+        let by_area = kept_of_plain(self.bounds, points, region.as_ref(), coordinates);
         let mut push = |unit: ReadUnit, core: bool, estimate: &mut Estimate| {
             let bytes = unit.range().map_or(0, |r| r.end.saturating_sub(r.start));
-            estimate.add(unit.points(), bytes, 0.0);
+            let points = unit.points();
+            let held = match &unit {
+                ReadUnit::Piece(piece) if piece.is_sequential() => held(file, piece)?,
+                _ => [points, bytes],
+            };
+            estimate.add_held(points, bytes, held);
             out.units.push(ChunkUnit { unit, core, bytes });
+            Ok::<_, Error>(())
         };
-        let mut most = file.point_count();
         if let (Some(lax), Some(region)) = (&plain.lax, region) {
             let selected = as_stored(file);
             let candidates = file.candidates(lax, &region, &selected);
@@ -537,34 +552,69 @@ impl<'c> OpenSource<'c> {
                 let core = of_core.as_ref().map_or(all_core, |core| {
                     read.records().iter().any(|r| meets(core.intervals(), r))
                 });
-                push(ReadUnit::Candidates(read), core, &mut out.estimate);
+                let piece = plain.piece_of(read.unit());
+                push(
+                    ReadUnit::Candidates { read, piece },
+                    core,
+                    &mut out.estimate,
+                )?;
             }
-            most = candidates.records();
+            out.estimate.kept = by_area.min(candidates.records() as f64);
             out.candidates = Some(candidates);
-        } else {
-            for unit in pieces(file)? {
-                let records = unit.records();
-                if plain.boxes.may_hold(&records, region.as_ref()) {
-                    let core =
-                        part.map_or(all_core, |core| plain.boxes.may_hold(&records, Some(&core)));
-                    push(ReadUnit::Piece(unit), core, &mut out.estimate);
-                }
-            }
-            most = most.min(out.estimate.decoded);
+            return Ok(());
         }
-        out.estimate.kept =
-            kept_of_plain(self.bounds, file.point_count(), region.as_ref()).min(most as f64);
+        // By the boxes of the pieces, once each is known.
+        let mut by_boxes = Some(0.0);
+        for (at, piece) in plain.boxes.holding(region.as_ref()) {
+            let core = part.map_or(all_core, |core| plain.boxes.may_hold_at(at, Some(&core)));
+            by_boxes = by_boxes.zip(plain.boxes.known_box(at)).map(|(sum, found)| {
+                let share = share(found, region.as_ref()) * UNEVEN;
+                sum + piece.points() as f64 * share.min(1.0)
+            });
+            push(ReadUnit::Piece(piece.clone()), core, &mut out.estimate)?;
+        }
+        let kept = by_boxes.unwrap_or(by_area);
+        out.estimate.kept = kept.min(out.estimate.decoded as f64);
         Ok(())
     }
 }
 
+/// The points and the bytes that are held at once of a file that a cursor reads
+/// (IO-29, D44): a batch, and 16 MiB or, where a chunk is decoded whole, one
+/// chunk. How long that is no table says: twice the mean of the file.
+fn held(file: &LasFile, piece: &FilePiece) -> Result<[u64; 2], Error> {
+    const OF_CURSOR: u64 = 16 << 20;
+    let (points, bytes) = (piece.points(), piece.bytes());
+    let bytes = bytes.end.saturating_sub(bytes.start);
+    let mut held = OF_CURSOR;
+    if file.header().point_format().is_extended()
+        && let Some(chunk) = piece.units(file)?.first().and_then(Unit::points_per_chunk)
+    {
+        let share = chunk as f64 / points.max(1) as f64;
+        // Saturates.
+        held = held.max((2.0 * share * bytes as f64).ceil() as u64);
+    }
+    Ok([points.min(BATCH_POINTS), bytes.min(held)])
+}
+
 /// The points that a chunk keeps of a plain file (EN-13): all of them, or by
-/// the share of the box in the region and [`UNEVEN`].
-pub(super) fn kept_of_plain(bounds: Edges, points: u64, region: Option<&Region>) -> f64 {
+/// the share of the box in the region and [`UNEVEN`]. All of them too when the
+/// box is wider than the coordinates of the file can be: it says nothing.
+pub(super) fn kept_of_plain(
+    bounds: Edges,
+    points: u64,
+    region: Option<&Region>,
+    [x, y, _]: [Scaling; 3],
+) -> f64 {
     let points = points as f64;
+    let is_wider = [x, y].into_iter().enumerate().any(|(axis, scaling)| {
+        let [a, b] = [i32::MIN, i32::MAX].map(|v| scaling.coordinate(v));
+        let width = bounds[axis + 2] - bounds[axis];
+        width.is_nan() || width > (b - a).abs()
+    });
     match region {
-        None => points,
-        Some(region) => (points * share(bounds, Some(region)) * UNEVEN).min(points),
+        Some(region) if !is_wider => (points * share(bounds, Some(region)) * UNEVEN).min(points),
+        _ => points,
     }
 }
 

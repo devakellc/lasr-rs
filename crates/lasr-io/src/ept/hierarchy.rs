@@ -5,6 +5,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use lasr_core::grid::BoundingBox;
@@ -225,9 +226,71 @@ enum Listed {
 
 /// A hierarchy file: the nodes it lists.
 #[derive(Debug)]
-struct Page(Vec<(EptKey, Listed)>);
+struct Page {
+    /// In the order of their keys: by depth, then X, Y and Z.
+    nodes: Vec<(EptKey, Listed)>,
+    /// Those of each depth, where they are and how many are not empty.
+    depths: Vec<(Range<usize>, usize)>,
+}
 
 impl Page {
+    fn of(nodes: Vec<(EptKey, Listed)>) -> Self {
+        let mut depths = Vec::new();
+        let mut start = 0;
+        for same in nodes.chunk_by(|(a, _), (b, _)| a.depth == b.depth) {
+            let filled = same.iter().filter(|(_, l)| *l != Listed::Points(0));
+            depths.push((start..start + same.len(), filled.count()));
+            start += same.len();
+        }
+        Self { nodes, depths }
+    }
+
+    /// Calls `found` for the nodes down to a depth for which
+    /// [`EptKey::touches`] holds, everywhere for `None`, in the order of their
+    /// keys. Whether it left out one that is not empty by its place.
+    ///
+    /// A node lies farther east the greater its X, however its cube is rounded,
+    /// and farther north the greater its Y: the nodes of a depth are searched for
+    /// the columns that a region touches, and each of these for its rows, so that
+    /// a page of many nodes is not gone through for every chunk of a run.
+    fn select(
+        &self,
+        depth: Option<u32>,
+        region: Option<(BoundingBox, [f64; 6], [f64; 2])>,
+        mut found: impl FnMut(EptKey, Listed),
+    ) -> bool {
+        let mut left_out = false;
+        for (range, filled) in &self.depths {
+            let nodes = &self.nodes[range.clone()];
+            if depth.is_some_and(|most| nodes[0].0.depth > most) {
+                break;
+            }
+            let Some((region, root, slack)) = region else {
+                nodes.iter().for_each(|&(node, listed)| found(node, listed));
+                continue;
+            };
+            let mut taken = 0;
+            let reach = |node: &(EptKey, Listed)| node.0.reach(root, slack);
+            let from = nodes.partition_point(|n| reach(n)[2] < region.xmin());
+            let to = nodes.partition_point(|n| reach(n)[0] <= region.xmax());
+            let mut columns = nodes.get(from..to).unwrap_or_default();
+            while let Some((first, _)) = columns.first() {
+                let x = first.x;
+                let (column, others) = columns.split_at(columns.partition_point(|n| n.0.x == x));
+                columns = others;
+                let from = column.partition_point(|n| reach(n)[3] < region.ymin());
+                let to = column.partition_point(|n| reach(n)[1] <= region.ymax());
+                for &(node, listed) in column.get(from..to).unwrap_or_default() {
+                    debug_assert!(node.touches(root, slack, &region));
+                    taken += usize::from(listed != Listed::Points(0));
+                    found(node, listed);
+                }
+            }
+            left_out |= taken < *filled;
+        }
+        left_out
+    }
+
     /// Reads the bytes of the page of `key`. Everything in it must have a
     /// meaning: a member passed over would be a hole in the points that
     /// nothing tells. It lists its node and nodes below it only, since a query
@@ -301,7 +364,7 @@ impl Page {
                 known + entries.len()
             )));
         }
-        Ok(Self(entries))
+        Ok(Self::of(entries))
     }
 }
 
@@ -376,7 +439,7 @@ impl EptHierarchy {
             return None;
         }
         self.looked = self.pages();
-        let mut listed = self.pages.values().flat_map(|page| &page.0);
+        let mut listed = self.pages.values().flat_map(|page| &page.nodes);
         if !listed.all(|(node, l)| *l != Listed::Page || self.is_known(*node)) {
             return None;
         }
@@ -420,7 +483,7 @@ impl EptHierarchy {
                 self.too_large = Some(reason.clone());
             }
         })?;
-        self.listed += page.0.len();
+        self.listed += page.nodes.len();
         self.pages.insert(key, page);
         Ok(())
     }
@@ -518,23 +581,17 @@ impl EptWalk<'_> {
                 }
             };
             let (query, cube, slack) = (self.query, self.hierarchy.cube, self.slack);
-            let touches =
-                move |node: EptKey| query.region.is_none_or(|r| node.touches(cube, slack, &r));
-            let deep = move |node: EptKey| query.depth.is_some_and(|d| node.depth > d);
-            let selected = || {
-                let listed = page.0.iter();
-                listed.filter(move |(node, _)| !deep(*node) && touches(*node))
-            };
-            self.left_out = self.left_out
-                || page.0.iter().any(|&(node, listed)| {
-                    listed != Listed::Points(0) && !deep(node) && !touches(node)
-                });
+            let region = query.region.map(|region| (region, cube, slack));
             // Counted first: a set that grows holds three times its entries.
-            let leads = selected().filter(|(_, l)| *l == Listed::Page).count();
+            let (mut count, mut leads) = (0, 0);
+            self.left_out |= page.select(query.depth, region, |_, listed| {
+                count += 1;
+                leads += usize::from(listed == Listed::Page);
+            });
             self.reached.reserve(leads);
             self.wanted.reserve(leads);
-            self.nodes.reserve(selected().count() - leads);
-            for &(node, listed) in selected() {
+            self.nodes.reserve(count - leads);
+            page.select(query.depth, region, |node, listed| {
                 match listed {
                     Listed::Points(0) => {}
                     // One node, whatever the pages that list it: its points
@@ -554,7 +611,7 @@ impl EptWalk<'_> {
                         }
                     }
                 }
-            }
+            });
         }
     }
 }
@@ -599,7 +656,7 @@ impl Search<'_> {
                     return Some(Step::Page(key));
                 }
                 Some(page) => {
-                    for &(node, listed) in &page.0 {
+                    for &(node, listed) in &page.nodes {
                         match listed {
                             Listed::Points(0) => {}
                             Listed::Points(points) => {
@@ -632,6 +689,63 @@ impl Search<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The search of a page gives what a test of each of its nodes gives.
+    #[test]
+    fn a_page_is_searched_as_if_each_node_was_tested() {
+        let mut state = 7u32;
+        let mut random = move |below: u32| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) % below
+        };
+        let mut nodes = Vec::new();
+        for depth in 0..6 {
+            for x in 0..1u32 << depth {
+                for y in 0..1u32 << depth {
+                    let listed = match random(4) {
+                        0 => continue,
+                        1 => Listed::Points(0),
+                        2 => Listed::Points(5),
+                        _ => Listed::Page,
+                    };
+                    let z = random(1 << depth);
+                    nodes.push((EptKey { depth, x, y, z }, listed));
+                }
+            }
+        }
+        nodes.sort_unstable_by_key(|(node, _)| *node);
+        let page = Page::of(nodes.clone());
+        let root = [0.1, -7.3, 0.0, 100.1, 92.7, 100.0];
+        let (mut some, mut none) = (0, 0);
+        for case in 0..400 {
+            let at = |v: u32| f64::from(v) - 30.0;
+            let (x, y) = (at(random(160)), at(random(160)));
+            let (w, h) = (f64::from(random(30)), f64::from(random(30)));
+            let region = BoundingBox::new(x, y, x + w, y + h).unwrap();
+            let slack = [[0.0, 0.0], [0.5, 3.0]][case % 2];
+            let depth = [None, Some(3)][case / 2 % 2];
+            let shallow = |n: &&(EptKey, Listed)| depth.is_none_or(|d| n.0.depth <= d);
+            let touches = |n: &&(EptKey, Listed)| n.0.touches(root, slack, &region);
+            let each: Vec<_> = nodes
+                .iter()
+                .filter(shallow)
+                .filter(touches)
+                .copied()
+                .collect();
+            let mut others = nodes.iter().filter(shallow).filter(|n| !touches(n));
+            let left_out = others.any(|n| n.1 != Listed::Points(0));
+            let mut found = Vec::new();
+            let area = Some((region, root, slack));
+            let told = page.select(depth, area, |node, listed| found.push((node, listed)));
+            assert_eq!((found, told), (each.clone(), left_out));
+            some += usize::from(each.len() > 5);
+            none += usize::from(!left_out);
+            let mut all = 0;
+            assert!(!page.select(depth, None, |_, _| all += 1));
+            assert_eq!(all, nodes.iter().filter(shallow).count());
+        }
+        assert!(some > 100 && none < 400, "{some} {none}");
+    }
 
     /// The nodes of all the pages count, each page as it is read: the one that
     /// passes the maximum is refused before anything of it is kept.

@@ -1119,6 +1119,64 @@ impl LasFile {
         self.columns(&records, selected)
     }
 
+    /// The points of neighbouring `units` of a LAZ file, taken together from its
+    /// [`units`](Self::units), from `bytes`, those from the first unit to the
+    /// end of the last: what [`decode`](Self::decode) gives of each, one after
+    /// the other. Small chunks are read so (IO-29).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`decode`](Self::decode); units that do not follow one another,
+    /// or a sequential one beside others.
+    pub fn decode_units(
+        &self,
+        units: &[Unit],
+        bytes: &[u8],
+        selected: &Selected,
+    ) -> Result<PointCloud, Error> {
+        if let [unit] = units {
+            return self.decode(unit, bytes, selected);
+        }
+        self.check(selected)?;
+        let laz = self.compressed()?;
+        let base = units.first().map_or(0, |unit| unit.bytes().start);
+        let mut end = base;
+        for unit in units {
+            let at = unit.bytes();
+            if let Some(reason) = unit.too_dense() {
+                return Err(self.invalid(Some(at.start), reason));
+            }
+            if at.start != end || at.end < end || unit.is_sequential() {
+                let reason = "the units do not follow one another";
+                return Err(self.invalid(Some(at.start), reason.into()));
+            }
+            end = at.end;
+        }
+        if bytes.len() as u64 != end - base {
+            let given = bytes.len();
+            let expected = end - base;
+            let reason =
+                format!("the units are {expected} bytes long, and {given} bytes were given");
+            return Err(self.invalid(Some(base), reason));
+        }
+        let points = units.iter().map(Unit::len).fold(0, u64::saturating_add);
+        // Not allocated: the count may lie.
+        let asked = usize::try_from(points)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(laz.record_size());
+        let mut records = laz::Records::new(asked);
+        for unit in units.iter().filter(|unit| !unit.is_empty()) {
+            let at = unit.bytes();
+            // Within the bytes, as was just looked at.
+            let own = &bytes[(at.start - base) as usize..(at.end - base) as usize];
+            let whole = 0..unit.len();
+            let whole = std::slice::from_ref(&whole);
+            laz.decode_unit(unit, own, whole, selected.layers, &mut records)
+                .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+        }
+        self.columns(&records.kept, selected)
+    }
+
     /// The points of the records `ranges` of one unit of a LAZ file, sorted,
     /// disjoint and within it: its bytes fetched, and each of its points
     /// decoded once, up to the last asked for.

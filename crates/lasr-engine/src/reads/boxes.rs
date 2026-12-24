@@ -2,10 +2,15 @@
 //! decoded (IO-49).
 
 use std::ops::Range;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use lasr_core::{PointCloud, Scaling};
 use lasr_io::las::Region;
+
+use super::pieces::FilePiece;
+use super::share::{Edges, edges};
+use crate::plan::Boxes;
 
 /// The least and the greatest stored X and Y of points, in the scale and offset
 /// of their file, and their number.
@@ -48,6 +53,18 @@ impl StoredBox {
         found
     }
 
+    /// Its edges, in these scales and offsets.
+    fn edges(&self, scaling: [Scaling; 2]) -> Edges {
+        let along = |axis: usize| {
+            let ends = [self.edges[axis], self.edges[axis + 2]];
+            let [a, b] = ends.map(|v| scaling[axis].coordinate(v));
+            // A scale can be negative.
+            [a.min(b), a.max(b)]
+        };
+        let [[west, east], [south, north]] = [along(0), along(1)];
+        [west, south, east, north]
+    }
+
     /// Whether a region may hold a point of the box, whose coordinates have
     /// these scales and offsets. Whenever [`Region::contains`] holds for a point
     /// of it this does too: a coordinate grows with the stored number, however
@@ -57,13 +74,7 @@ impl StoredBox {
         if self.points == 0 {
             return false;
         }
-        let along = |axis: usize| {
-            let ends = [self.edges[axis], self.edges[axis + 2]];
-            let [a, b] = ends.map(|v| scaling[axis].coordinate(v));
-            // A scale can be negative.
-            [a.min(b), a.max(b)]
-        };
-        let [[west, east], [south, north]] = [along(0), along(1)];
+        let [west, south, east, north] = self.edges(scaling);
         match region {
             Region::Rectangle(b) => {
                 b.xmin() <= east && west <= b.xmax() && b.ymin() <= north && south <= b.ymax()
@@ -84,27 +95,34 @@ impl StoredBox {
 #[derive(Debug)]
 pub struct PieceBoxes {
     scaling: [Scaling; 2],
-    /// The records of each piece, of which none is empty, and its box.
-    pieces: Vec<(Range<u64>, OnceLock<StoredBox>)>,
+    pieces: Arc<[FilePiece]>,
+    /// The box of each.
+    boxes: Vec<OnceLock<StoredBox>>,
+    /// How many are not known.
+    left: AtomicUsize,
+    /// Which of them touch a rectangle, once all are known: a run can ask for a
+    /// million chunks.
+    index: OnceLock<Boxes>,
 }
 
 impl PieceBoxes {
-    /// Those of a file with these pieces, in file order, and these scales and
-    /// offsets of X and Y.
-    pub(super) fn new(scaling: [Scaling; 2], pieces: impl IntoIterator<Item = Range<u64>>) -> Self {
-        let pieces = pieces.into_iter().map(|p| (p, OnceLock::new())).collect();
-        Self { scaling, pieces }
+    /// Those of a file with these pieces and these scales and offsets of X and Y.
+    pub(super) fn new(scaling: [Scaling; 2], pieces: Arc<[FilePiece]>) -> Self {
+        Self {
+            scaling,
+            boxes: pieces.iter().map(|_| OnceLock::new()).collect(),
+            left: AtomicUsize::new(pieces.len()),
+            pieces,
+            index: OnceLock::new(),
+        }
     }
 
-    /// The place of the piece of these records.
-    fn find(&self, records: &Range<u64>) -> Option<usize> {
-        let at = self
-            .pieces
-            .partition_point(|(p, _)| p.start < records.start);
-        self.pieces
-            .get(at)
-            .filter(|(p, _)| p == records)
-            .map(|_| at)
+    /// The piece of these records, and its place.
+    pub(super) fn find(&self, records: &Range<u64>) -> Option<(usize, &FilePiece)> {
+        let start = |piece: &FilePiece| piece.records().start;
+        let at = self.pieces.partition_point(|p| start(p) < records.start);
+        let found = self.pieces.get(at).filter(|p| p.records() == *records);
+        found.map(|piece| (at, piece))
     }
 
     /// Keeps the box of the piece of these records, once all of its points went
@@ -113,40 +131,121 @@ impl PieceBoxes {
     /// kept.
     pub fn learn(&self, records: &Range<u64>, found: StoredBox) {
         if found.points == records.end.saturating_sub(records.start)
-            && let Some(at) = self.find(records)
-        {
+            && let Some((at, _)) = self.find(records)
             // Another chunk may have decoded it too, and found the same.
-            let _ = self.pieces[at].1.set(found);
+            && self.boxes[at].set(found).is_ok()
+            && self.left.fetch_sub(1, Ordering::AcqRel) == 1
+        {
+            let all = self.boxes.iter().filter_map(OnceLock::get);
+            let index = Boxes::new(all.map(|found| found.edges(self.scaling)));
+            let _ = self.index.set(index);
         }
     }
 
     /// Whether the piece of these records may hold a point of a region, `None`
     /// for everywhere: it may as long as its box is not known.
     pub fn may_hold(&self, records: &Range<u64>, region: Option<&Region>) -> bool {
-        let known = self.find(records).and_then(|at| self.pieces[at].1.get());
-        match (known, region) {
+        self.find(records)
+            .is_none_or(|(at, _)| self.may_hold_at(at, region))
+    }
+
+    pub(super) fn may_hold_at(&self, at: usize, region: Option<&Region>) -> bool {
+        match (self.boxes[at].get(), region) {
             (Some(found), Some(region)) => found.may_touch(region, self.scaling),
             _ => true,
         }
     }
 
+    /// The pieces that may hold a point of a region, in file order.
+    pub(super) fn holding<'s>(
+        &'s self,
+        region: Option<&'s Region>,
+    ) -> impl Iterator<Item = (usize, &'s FilePiece)> {
+        let near = match (region, self.index.get()) {
+            (Some(region), Some(index)) => Some(index.all(around(region))),
+            _ => None,
+        };
+        let all = if near.is_some() { 0 } else { self.pieces.len() };
+        let near = near.unwrap_or_default().into_iter().map(|at| at as usize);
+        near.chain(0..all)
+            .filter(move |&at| self.may_hold_at(at, region))
+            .map(|at| (at, &self.pieces[at]))
+    }
+
+    /// The box of a piece; `None` until all are known.
+    pub(super) fn known_box(&self, at: usize) -> Option<Edges> {
+        self.index.get()?;
+        Some(self.boxes[at].get()?.edges(self.scaling))
+    }
+
     /// How many boxes are known.
     pub fn known(&self) -> usize {
-        let known = |(_, found): &&(_, OnceLock<StoredBox>)| found.get().is_some();
-        self.pieces.iter().filter(known).count()
+        self.pieces.len() - self.left.load(Ordering::Acquire)
+    }
+}
+
+/// A rectangle around a region, a little wider than a disc.
+fn around(region: &Region) -> Edges {
+    match *region {
+        Region::Rectangle(b) => edges(&b),
+        Region::Circle { x, y, radius } => {
+            // The sums are rounded.
+            let by = radius + (radius + x.abs().max(y.abs())) * 1e-12;
+            [x - by, y - by, x + by, y + by]
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use lasr_core::BoundingBox;
+    use lasr_io::las::Unit;
 
     use super::*;
+
+    fn listed(records: &[Range<u64>]) -> Arc<[FilePiece]> {
+        let unit = |r: &Range<u64>| FilePiece::of_records(&Unit::chunk(r.clone(), r.clone()));
+        records.iter().map(unit).collect()
+    }
+
+    /// With the last box the pieces of a region are looked up, and are those that
+    /// a test of each gives.
+    #[test]
+    fn known_boxes_are_looked_up() {
+        let scaling = [Scaling::new(0.01, 5.0), Scaling::new(-0.01, 0.0)].map(Result::unwrap);
+        let records: Vec<Range<u64>> = (0..700).map(|i| i..i + 1).collect();
+        let boxes = PieceBoxes::new(scaling, listed(&records));
+        for i in 0..700u64 {
+            assert!(boxes.index.get().is_none());
+            let mut found = StoredBox::default();
+            let at = [i * 37 % 1000, i * 101 % 1000].map(|v| v as i32);
+            found.add(&[at[0]], &[at[1]]);
+            // Twice counts once.
+            boxes.learn(&(i..i + 1), found);
+            boxes.learn(&(i..i + 1), found);
+        }
+        assert_eq!(boxes.known(), 700);
+        assert!(boxes.index.get().is_some());
+        let mut held = 0;
+        for i in 0..100 {
+            let (x, y, radius) = (5.0 + f64::from(i) * 0.1, -0.1 * f64::from(i % 37), 0.4);
+            let area = BoundingBox::new(x, y, x + 1.0, y + 0.7).unwrap();
+            for region in [Region::Rectangle(area), Region::Circle { x, y, radius }] {
+                let one = |at: &usize| boxes.may_hold_at(*at, Some(&region));
+                let each: Vec<usize> = (0..700).filter(one).collect();
+                let looked: Vec<usize> = boxes.holding(Some(&region)).map(|(at, _)| at).collect();
+                assert_eq!(looked, each);
+                held += each.len();
+            }
+        }
+        assert!(held > 100, "{held}");
+        assert_eq!(boxes.holding(None).count(), 700);
+    }
 
     #[test]
     fn a_box_is_kept_once_it_has_every_point() {
         let scaling = [Scaling::new(-0.5, 10.0), Scaling::new(0.01, 0.0)].map(Result::unwrap);
-        let boxes = PieceBoxes::new(scaling, [0..3, 3..5]);
+        let boxes = PieceBoxes::new(scaling, listed(&[0..3, 3..5]));
         let near =
             |x: f64, y: f64| Region::Rectangle(BoundingBox::new(x, y, x + 1.0, y + 1.0).unwrap());
         let mut found = StoredBox::default();

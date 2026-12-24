@@ -9,11 +9,16 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 #[derive(Default)]
 struct Shared {
     objects: Mutex<HashMap<String, Arc<[u8]>>>,
     asked: Mutex<Vec<String>>,
+    /// How long an answer waits.
+    delay: Mutex<Duration>,
+    /// The requests that wait now, and the most that did.
+    waiting: Mutex<[usize; 2]>,
 }
 
 /// It serves until the process of the tests ends.
@@ -45,6 +50,16 @@ impl Server {
     pub fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
         let mut objects = self.shared.objects.lock().unwrap();
         objects.insert(path.to_owned(), bytes.into().into());
+    }
+
+    /// Lets every answer wait from now on, as a server far away does.
+    pub fn delay(&self, by: Duration) {
+        *self.shared.delay.lock().unwrap() = by;
+    }
+
+    /// The most requests that waited at once.
+    pub fn at_once(&self) -> usize {
+        self.shared.waiting.lock().unwrap()[1]
     }
 
     /// The paths of the requests since the last call.
@@ -91,6 +106,17 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
         let path = words.next().unwrap_or_default().to_owned();
         let object = shared.objects.lock().unwrap().get(&path).cloned();
         shared.asked.lock().unwrap().push(path);
+        let delay = *shared.delay.lock().unwrap();
+        if !delay.is_zero() {
+            let wait = |by: isize| {
+                let mut waiting = shared.waiting.lock().unwrap();
+                waiting[0] = waiting[0].saturating_add_signed(by);
+                waiting[1] = waiting[1].max(waiting[0]);
+            };
+            wait(1);
+            thread::sleep(delay);
+            wait(-1);
+        }
         let (head, body) = match (&object, asked_range) {
             (None, _) => ("404 Not Found".to_owned(), &[][..]),
             (Some(object), None) => ("200 OK".to_owned(), &object[..]),

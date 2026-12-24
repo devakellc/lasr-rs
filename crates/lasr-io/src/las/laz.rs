@@ -711,6 +711,16 @@ impl Unit {
     pub fn is_sequential(&self) -> bool {
         matches!(self.coding, Coding::Sequential(_))
     }
+
+    /// The points of a compressed chunk of a unit that is
+    /// [sequential](Self::is_sequential), as its LASzip record gives them; as
+    /// many as there are of a file that was compressed without chunks.
+    pub fn points_per_chunk(&self) -> Option<u64> {
+        match self.coding {
+            Coding::Sequential(points) => Some(points),
+            Coding::Chunk(_) => None,
+        }
+    }
 }
 
 /// One entry of a chunk table: the bytes of a chunk and, for chunks of

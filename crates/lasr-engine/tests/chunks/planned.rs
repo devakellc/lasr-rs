@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use lasr_core::PointCloud;
 use lasr_engine::pipeline::{self, Pipeline};
@@ -11,7 +12,7 @@ use lasr_engine::plan::{Chunk, Place, Split};
 use lasr_engine::reads::{
     ReadError, ReadPlan, ReadSettings, ReadUnit, Reader, StoredBox, UnitId, Whole, WindowLimits,
 };
-use lasr_io::las::Selection;
+use lasr_io::las::{Selection, UnitCursor};
 use lasr_io::{ByteSources, Catalog};
 use serde_json::{Value, json};
 
@@ -119,7 +120,7 @@ impl<'p, 'c> Units<'p, 'c> {
                 estimated += unit.unit.points();
                 // The candidates of each chunk are others.
                 let of_chunk = match &unit.unit {
-                    ReadUnit::Candidates(_) => chunk.place() + 1,
+                    ReadUnit::Candidates { .. } => chunk.place() + 1,
                     _ => 0,
                 };
                 let key = (source.index, unit.unit.id(), of_chunk);
@@ -130,14 +131,33 @@ impl<'p, 'c> Units<'p, 'c> {
                 let cloud = match (open.reader(), &unit.unit) {
                     (Reader::Plain(plain), ReadUnit::Piece(piece)) => {
                         let file = plain.file();
-                        let cloud = file.read(piece.records(), &file.select(&all)).unwrap();
+                        let selected = file.select(&all);
+                        let cloud = match piece.units(file).unwrap() {
+                            [] => file.read(piece.records(), &selected).unwrap(),
+                            of if piece.is_sequential() => {
+                                let mut cursor = UnitCursor::new(
+                                    Arc::clone(file),
+                                    &of[0],
+                                    selected.into(),
+                                    1 << 20,
+                                )
+                                .unwrap();
+                                let cloud = cursor.next_batch().unwrap().unwrap().points;
+                                assert!(cursor.next_batch().unwrap().is_none());
+                                cloud
+                            }
+                            of => {
+                                let bytes = file.source().read(piece.bytes()).unwrap();
+                                file.decode_units(of, &bytes, &selected).unwrap()
+                            }
+                        };
                         if self.learns {
                             let found = StoredBox::of(&cloud);
                             plain.boxes().learn(&piece.records(), found);
                         }
                         cloud
                     }
-                    (Reader::Plain(plain), ReadUnit::Candidates(read)) => {
+                    (Reader::Plain(plain), ReadUnit::Candidates { read, .. }) => {
                         let file = plain.file();
                         let candidates = units.candidates.as_ref().unwrap();
                         let selected = file.select(&all);
@@ -351,7 +371,7 @@ fn the_units_of_a_plan_hold_what_its_chunks_keep() {
 }
 
 /// What each chunk keeps of all points of its sources.
-fn whole(run: &Run, plan: &ReadPlan<'_>) -> Vec<Vec<[usize; 2]>> {
+pub fn whole(run: &Run, plan: &ReadPlan<'_>) -> Vec<Vec<[usize; 2]>> {
     let sources = run.catalog.sources().iter();
     let made: Vec<_> = sources.map(super::made::Made::open).collect();
     let mut found = Vec::new();

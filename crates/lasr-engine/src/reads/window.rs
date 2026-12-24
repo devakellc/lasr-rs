@@ -24,9 +24,9 @@ pub struct WindowLimits {
 }
 
 impl Default for WindowLimits {
-    /// 4,096 chunks, 128 sources and a million units, some 200 MB for units that no two
-    /// chunks share: far more than run at once, so that few units lie on both
-    /// sides of the end of a window.
+    /// 4,096 chunks, 128 sources and a million units, some 250 MB for units that
+    /// no two chunks share: far more than run at once, so that few units lie on
+    /// both sides of the end of a window.
     fn default() -> Self {
         Self {
             chunks: 4096,
@@ -96,6 +96,7 @@ impl ReadPlan<'_> {
             chunks: Vec::new(),
         };
         let mut known: HashMap<(usize, UnitId), usize> = HashMap::new();
+        let mut errors = self.open(&self.ahead(from, limits));
         let mut open: HashSet<usize> = HashSet::new();
         let mut listed = 0usize;
         while let Some(chunk) = self.chunks().get(window.places.end) {
@@ -113,7 +114,8 @@ impl ReadPlan<'_> {
                 break;
             }
             open.extend(chunk.sources().iter().map(|s| s.index));
-            let reads = match self.units(&chunk) {
+            let failed = chunk.sources().iter().find_map(|s| errors.remove(&s.index));
+            let reads = match failed.map_or_else(|| self.units(&chunk), Err) {
                 Ok(reads) => reads,
                 Err(error) => {
                     window.chunks.push(Err(error));
@@ -135,9 +137,7 @@ impl ReadPlan<'_> {
                             window.units.push(WindowUnit {
                                 source: source.index,
                                 unit: match unit.unit {
-                                    ReadUnit::Candidates(read) => {
-                                        ReadUnit::Piece(read.unit().clone())
-                                    }
+                                    ReadUnit::Candidates { piece, .. } => ReadUnit::Piece(piece),
                                     unit => unit,
                                 },
                                 bytes: unit.bytes,
@@ -156,6 +156,26 @@ impl ReadPlan<'_> {
             window.places.end += 1;
         }
         (!window.chunks.is_empty()).then_some(window)
+    }
+
+    /// The sources of the chunks from a place on, as many chunks and sources as a
+    /// window may have.
+    fn ahead(&self, from: usize, limits: WindowLimits) -> Vec<usize> {
+        let (mut all, mut seen) = (Vec::new(), HashSet::<usize>::new());
+        let places = from..from.saturating_add(limits.chunks.max(1));
+        for chunk in places.map_while(|place| self.chunks().get(place)) {
+            if !self.reads(&chunk) {
+                continue;
+            }
+            let own = chunk.sources().iter().map(|s| s.index);
+            let new: Vec<usize> = own.filter(|index| !seen.contains(index)).collect();
+            if !all.is_empty() && all.len() + new.len() > limits.sources {
+                break;
+            }
+            seen.extend(&new);
+            all.extend(new);
+        }
+        all
     }
 
     /// The plain files that several queries of a window read, in the order of the

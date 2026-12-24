@@ -23,11 +23,13 @@ mod attributes;
 mod boxes;
 mod checks;
 mod error;
+mod pieces;
 mod share;
 mod units;
 mod window;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
@@ -45,8 +47,10 @@ pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
 pub use error::{GpsSources, ReadError, ReadWarning};
+pub use pieces::{FilePiece, MAX_PIECES};
 pub use units::{
-    ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource, SourceUnits, UnitId,
+    BATCH_POINTS, ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource,
+    SourceUnits, UnitId,
 };
 pub use window::{Routed, Window, WindowLimits, WindowUnit};
 
@@ -197,11 +201,18 @@ fn width(schema: &Schema) -> f64 {
     (columns.sum::<usize>() + 1) as f64
 }
 
-/// Bytes, for a number that an estimate gave.
-fn bytes(estimate: f64) -> u64 {
+/// The whole number that an estimate comes to. One that is no number is the
+/// largest: nothing is let in because its size could not be told (EN-23).
+fn whole_number(estimate: f64) -> u64 {
+    if estimate.is_nan() {
+        return u64::MAX;
+    }
     // Saturates.
     estimate.max(0.0).ceil() as u64
 }
+
+/// The most threads that open sources side by side.
+const OPENERS: usize = 16;
 
 impl<'c> ReadPlan<'c> {
     /// Plans a run of a pipeline over a catalog. `inputs` are files that the run
@@ -316,6 +327,20 @@ impl<'c> ReadPlan<'c> {
                 let location = self.catalog.sources()[index].location();
                 return Err(ReadError::DepthLimit(location.to_string()));
             }
+            // A local COPC file has none that can be used when its hierarchy is
+            // damaged: opening it tells, and refuses it. A remote one costs
+            // requests, and is an error of its own when it is opened.
+            let mut opened = 0;
+            for index in (0..read.len()).filter(|&i| read[i]) {
+                let source = &self.catalog.sources()[index];
+                if source.kind() == Some(SourceKind::Copc) && !source.location().is_remote() {
+                    self.source(index)?;
+                    opened += 1;
+                    if opened > KEPT_OPEN {
+                        lock(&self.slots[index]).open = None;
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -423,7 +448,7 @@ impl<'c> ReadPlan<'c> {
                 }
                 let density = listed.as_ref().map(|(_, density)| density);
                 let points = density.map_or(0.0, |d| source.points_within(d, area));
-                Ok(bytes(points.round()))
+                Ok(whole_number(points.round()))
             },
         )?;
         self.chunks = chunks;
@@ -594,6 +619,31 @@ impl<'c> ReadPlan<'c> {
         Ok(open)
     }
 
+    /// Opens those of these sources that are not, side by side: a remote file
+    /// takes round trips, during which the others can be asked for. Gives the
+    /// errors.
+    fn open(&self, sources: &[usize]) -> HashMap<usize, ReadError> {
+        let is_closed = |i: &&usize| lock(&self.slots[**i]).open.is_none();
+        let closed: Vec<usize> = sources.iter().filter(is_closed).copied().collect();
+        let errors = Mutex::default();
+        let next = AtomicUsize::new(0);
+        let work = || {
+            while let Some(&index) = closed.get(next.fetch_add(1, Ordering::Relaxed)) {
+                if let Err(error) = self.source(index) {
+                    lock::<HashMap<_, _>>(&errors).insert(index, error);
+                }
+            }
+        };
+        std::thread::scope(|scope| {
+            for _ in 1..closed.len().min(OPENERS) {
+                // One less when the system gives none: this thread opens them all.
+                let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+            }
+            work();
+        });
+        errors.into_inner().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// A chunk needs its sources no more: it ended, or will not run. To be told
     /// once for each chunk that [`reads`](Self::reads) points. A source that no
     /// other chunk to come reads is closed, once what holds it lets go.
@@ -702,11 +752,17 @@ impl<'c> ReadPlan<'c> {
             Mode::Streaming => reads.largest_points as f64,
             Mode::Loaded => reads.kept,
         };
-        let memory = points * per_point + per_area * chunk.core().area() + decoding;
+        // The area of a region without end is none too.
+        let cells = if per_area > 0.0 {
+            per_area * chunk.core().area()
+        } else {
+            0.0
+        };
+        let memory = points * per_point + cells + decoding;
         Ok(ChunkEstimate {
             reads,
-            memory: bytes(memory),
-            decoding: bytes(decoding),
+            memory: whole_number(memory),
+            decoding: whole_number(decoding),
         })
     }
 }
