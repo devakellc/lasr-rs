@@ -47,7 +47,9 @@ fn every_pipeline_is_read_without_a_warning() {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
                 let error = error.to_string();
-                if error.ends_with("it is planned for phase 3 of lasr-rs") {
+                let planned =
+                    ["3", "4"].map(|phase| format!("it is planned for phase {phase} of lasr-rs"));
+                if planned.iter().any(|planned| error.ends_with(planned)) {
                     waiting.push(name);
                 } else {
                     refused.push((name, error));

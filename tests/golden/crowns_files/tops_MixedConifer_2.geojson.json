@@ -1,0 +1,51 @@
+{
+ "source": "tops_MixedConifer_2.geojson",
+ "name": "layer",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::26912"
+  }
+ },
+ "geometries": [
+  "Point"
+ ],
+ "attributes": {},
+ "count": 16,
+ "ids_in_file_order": [
+  25,
+  26,
+  27,
+  29,
+  30,
+  33,
+  38,
+  40,
+  41,
+  42,
+  43,
+  44,
+  8,
+  46,
+  9,
+  10
+ ],
+ "features": [
+  {"id":26,"properties":{},"geometry":{"type":"Point","coordinates":[481260.60000000003,3812970.5,23.61]}},
+  {"id":44,"properties":{},"geometry":{"type":"Point","coordinates":[481263.5,3812958.14,23.92]}},
+  {"id":25,"properties":{},"geometry":{"type":"Point","coordinates":[481264.66000000003,3812951.43,22.07]}},
+  {"id":43,"properties":{},"geometry":{"type":"Point","coordinates":[481267.52,3812988.86,25.95]}},
+  {"id":27,"properties":{},"geometry":{"type":"Point","coordinates":[481271.94,3812970.5,24.99]}},
+  {"id":42,"properties":{},"geometry":{"type":"Point","coordinates":[481274.48,3812981.7800000003,26.59]}},
+  {"id":41,"properties":{},"geometry":{"type":"Point","coordinates":[481274.98,3812958.8200000003,26.91]}},
+  {"id":40,"properties":{},"geometry":{"type":"Point","coordinates":[481281.5,3812988.74,28.09]}},
+  {"id":30,"properties":{},"geometry":{"type":"Point","coordinates":[481287.26,3812965.38,21.31]}},
+  {"id":29,"properties":{},"geometry":{"type":"Point","coordinates":[481287.95,3812953.5100000002,23.52]}},
+  {"id":33,"properties":{},"geometry":{"type":"Point","coordinates":[481288.55,3812972.33,27.37]}},
+  {"id":8,"properties":{},"geometry":{"type":"Point","coordinates":[481288.64,3812996.93,24.64]}},
+  {"id":9,"properties":{},"geometry":{"type":"Point","coordinates":[481293.65,3812998.81,24.08]}},
+  {"id":38,"properties":{},"geometry":{"type":"Point","coordinates":[481294.96,3812963.65,28.92]}},
+  {"id":46,"properties":{},"geometry":{"type":"Point","coordinates":[481296.37,3812983.31,27.57]}},
+  {"id":10,"properties":{},"geometry":{"type":"Point","coordinates":[481299.65,3812996.5700000003,25.24]}}
+ ]
+}

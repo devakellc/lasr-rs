@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
+They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
 
@@ -24,6 +24,7 @@ tests/golden/
   <case>/<name>.tif.ranges.json  the cells that lasR does not repeat, with the
                            lowest and highest value over several runs
   <case>/<name>.vrt        a VRT output, as written
+  <case>/<name>.geojson.json  a vector output: the head of the layer and its features
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.las.classes.u8  the class of each point, a byte each, where a
@@ -63,6 +64,14 @@ tests/golden/
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
   geotiff_read/gdal.json   how, and what GDAL reads from it
 ```
+
+A vector file is read as JSON, not by GDAL, which changes a number that two
+features share (V381). Its `features` are sorted by their coordinates and
+numbers; `ids_in_file_order` says how they came, and where numbers are missing or
+come twice, `places_in_file` gives the place in the file of each feature, from 0.
+A ring starts at its smallest position, in the direction that it had, and the
+parts of a multipolygon and the rings of a polygon but the first are sorted, since
+lasR starts a triangle at any corner. Coordinates and attributes are as written.
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
 run in `tests/data`, or in the data directory for `large/`, with `/` between
@@ -145,6 +154,8 @@ has:
   - `<file>#order` for the order of the points: the sorted digests are
     compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
+  - `<file>#features` for which features a vector file has, `<file>#ids` for
+    their numbers, and `<file>#attribute:<name>` for one attribute of them;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster
