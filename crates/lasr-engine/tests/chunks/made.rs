@@ -103,6 +103,16 @@ pub fn places(cloud: &PointCloud) -> Vec<(f64, f64)> {
 
 /// The points of a LAS file as LAZ, in a point format or that of the file.
 pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
+    written(data, pdrf, true)
+}
+
+/// The points of a LAS file in point format 6, whose records LAZ stores in layers.
+#[allow(dead_code, reason = "the tests of the runs alone use it")]
+pub fn extended(data: Vec<u8>) -> Vec<u8> {
+    written(data, Some(6), false)
+}
+
+fn written(data: Vec<u8>, pdrf: Option<u8>, compressed: bool) -> Vec<u8> {
     let file = las(data);
     let mut cloud = whole(&file);
     let header = file.cloud_header().unwrap();
@@ -113,7 +123,7 @@ pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
     let options = LasOptions {
         version: None,
         pdrf,
-        compressed: true,
+        compressed,
     };
     let content = LasContent {
         location: &Location::Local("out.laz".into()),
@@ -151,7 +161,7 @@ pub fn laz_start(data: &[u8], chunk: u32) -> (Vec<u8>, ::laz::LazVlr) {
 pub fn laz_in_chunks(data: &[u8], chunk: u32) -> Vec<u8> {
     let (out, vlr) = laz_start(data, chunk);
     let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
-    let count = u32::from_le_bytes(data[107..111].try_into().unwrap()) as usize;
+    let count = las(data.to_vec()).point_count() as usize;
     let length = usize::from(u16::from_le_bytes([data[105], data[106]]));
     assert_eq!(vlr.items_size() as usize, length);
     let mut to = Cursor::new(out);

@@ -1,7 +1,8 @@
 //! Whole runs (6.4 of the specification): a read plan on the runner, with stages
 //! of the tests.
 //!
-//! - `behave`: units decoded once, errors, cancels, estimates that are wrong;
+//! - `behave`: units decoded once, errors, cancels;
+//! - `estimates`: which chunks run beside others, and what the run learns for it;
 //! - `corpus`: cases of the corpus, chunk by chunk;
 //! - `engine`: what the tests run, and stages that keep what they are given;
 //! - `whole`: the points that each chunk is to get, made from the whole files, one
@@ -27,6 +28,8 @@ mod made;
 mod behave;
 mod corpus;
 mod engine;
+mod estimates;
+mod look;
 mod memory;
 mod random;
 #[cfg(feature = "remote")]

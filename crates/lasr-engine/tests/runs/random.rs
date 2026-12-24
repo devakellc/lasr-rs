@@ -8,8 +8,8 @@ use lasr_engine::run::RunSettings;
 use serde_json::{Value, json};
 
 use super::bytes;
-use super::engine::{Input, keep, pipeline, pool, rows};
-use super::made::{Cube, Directory, KINDS, Kind, directory, index, las, write_in_chunks};
+use super::engine::{Input, keep_in, pipeline, pool, rows};
+use super::made::{Cube, Directory, KINDS, Kind, directory, extended, index, las, write_in_chunks};
 use super::whole;
 
 /// Numbers at random, the same for a seed.
@@ -138,7 +138,12 @@ pub fn files(r: &mut Rng, kind: Kind) -> (Vec<String>, Directory) {
     let count = if kind == Kind::Ept { 1 } else { 1 + r.below(3) };
     let of = |f| {
         let chunk = Some(r.one(&[30, 7, 100]));
-        let path = write_in_chunks(&directory, &format!("f{f}"), &file(r), kind, CUBE, chunk);
+        let mut data = file(r);
+        // Every other one, whose records have 28 bytes after 227.
+        if kind == Kind::Laz && ((data.len() - 227) / 28).is_multiple_of(2) {
+            data = extended(data);
+        }
+        let path = write_in_chunks(&directory, &format!("f{f}"), &data, kind, CUBE, chunk);
         if matches!(kind, Kind::Laz | Kind::LazWithLax) && r.below(3) == 0 {
             let bytes = without_table(std::fs::read(&path).unwrap());
             std::fs::write(&path, bytes).unwrap();
@@ -286,6 +291,7 @@ fn check(seed: u64, cuts: usize) {
                             shared_bytes: r.one(&[0, 3000, 1 << 20]),
                             cursor_points,
                             record_bytes,
+                            look_below: r.one(&[0.0, 0.4, 100.0]),
                             window: WindowLimits {
                                 chunks: 1 + r.below(30) as usize,
                                 units: 1 + r.below(100) as usize,
@@ -293,7 +299,9 @@ fn check(seed: u64, cuts: usize) {
                             },
                             beside: 0,
                         };
-                        let run = keep(&plan, pool, settings);
+                        // With little of it chunks wait for others, or run alone.
+                        let memory = r.one(&[1, 6 << 20, 1 << 34]);
+                        let run = keep_in(memory, &plan, pool, settings);
                         assert!(
                             run.outcome.error.is_none(),
                             "{what}: {:?}",
