@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 
 use lasr_core::{Cell, NODATA, PointCloud};
@@ -247,6 +248,48 @@ fn a_file_does_not_tell_whether_its_raster_is_taken() {
         };
         let taken = of(true);
         assert!(!taken.is_empty() && taken == of(false), "{name} {reader}");
+    }
+}
+
+/// A stage that takes a raster sees the same cells from both makers: those that
+/// `rasterize` made of the points of the chunk, and those that `load_raster` reads of the
+/// file that an earlier run wrote of them.
+#[test]
+fn both_makers_give_the_same_cells() {
+    let dir = Dir::new();
+    let file = dir.text("whole.tif");
+    let files = ["coarse.las", "fine.las"].map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let made = json!({"algoname": "rasterize", "uid": "r", "res": 1.5, "method": "z_mean"});
+    let mut written = made.clone();
+    written["output"] = json!(file);
+    let input = Input::new(&files, &json!({}), &json!([written]));
+    let plan = input.plan();
+    let to = OutputFiles::new(false, None).unwrap();
+    let ended = run(Engine::new(&plan).unwrap(), &pool(2), &to, |_| {});
+    assert_eq!(ended.message, None);
+
+    let loaded = json!({"algoname": "load_raster", "uid": "r", "file": file});
+    let whole = json!({"algoname": "reader"});
+    for catalog in [
+        json!({}),
+        json!({"chunk": 7}),
+        json!({"chunk": 10, "buffer": 5.3}),
+    ] {
+        let of_points = windows(&catalog, &whole, from_ref(&made));
+        let of_file = windows(&catalog, &whole, from_ref(&loaded));
+        assert!(of_points.keys().eq(of_file.keys()));
+        let mut compared = 0;
+        for (name, window) in &of_points {
+            let of_file = &of_file[name].values;
+            assert!(of_file.values().all(|(_, is_complete)| *is_complete));
+            for (place, (values, is_complete)) in &window.values {
+                if *is_complete {
+                    assert_eq!(values, &of_file[place].0, "{catalog} {name} {place:?}");
+                    compared += usize::from(values[0].is_some());
+                }
+            }
+        }
+        assert!(compared > 10, "{catalog}");
     }
 }
 
