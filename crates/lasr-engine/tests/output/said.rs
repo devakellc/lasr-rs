@@ -17,7 +17,7 @@ use lasr_io::ept::{EptKey, EptUnit, SkippedUnit, SkippedUnits};
 use lasr_io::{HostCounts, IoCounts};
 use serde_json::{Value, json as value};
 
-use super::Dir;
+use super::{Dir, schema};
 
 const SIGNED: &str = "https://user:SECRET@host/a.las?X-Amz-Signature=SECRET";
 
@@ -223,7 +223,9 @@ fn a_log_on_a_full_disk_fails_once() {
 fn json(report: &RunReport) -> Value {
     let text = report.to_json();
     assert!(text.ends_with("}\n") && !text.contains("SECRET"), "{text}");
-    serde_json::from_str(&text).unwrap()
+    let report = serde_json::from_str(&text).unwrap();
+    schema::assert_valid("report", &report);
+    report
 }
 
 #[test]
@@ -288,6 +290,37 @@ fn the_report_holds_what_en_49_asks_for() {
     assert_eq!(made["partial_files"]["listed"][0], "o/a.las.0123.part");
     // Nothing that acts on a terminal.
     assert!(!report.to_json().contains('\u{9b}'));
+
+    // The schema refuses a report without one of its keys, or with one of another type.
+    let of_report = schema::schema("report");
+    let mut keys = 0;
+    let mut open = vec![String::new()];
+    while let Some(parent) = open.pop() {
+        let Some(members) = made.pointer(&parent).unwrap().as_object() else {
+            if made.pointer(&format!("{parent}/0")).is_some() {
+                open.push(format!("{parent}/0"));
+            }
+            continue;
+        };
+        for key in members.keys().filter(|_| parent != "/io/hosts") {
+            for another in [None, Some(value!({"of": "another type"}))] {
+                let mut wrong = made.clone();
+                let members = wrong.pointer_mut(&parent).unwrap().as_object_mut().unwrap();
+                members.remove(key);
+                members.extend(another.map(|value| (key.clone(), value)));
+                assert!(
+                    !schema::errors(&of_report, &wrong).is_empty(),
+                    "{parent}/{key}"
+                );
+            }
+            keys += 1;
+            open.push(format!("{parent}/{key}"));
+        }
+        if parent == "/io" {
+            open.push("/io/hosts/host:443".to_owned());
+        }
+    }
+    assert!(keys > 60, "{keys}");
 
     report.outcome = Outcome::Failed(format!("no {SIGNED}"));
     assert_eq!(json(&report)["error"], "no https://...");

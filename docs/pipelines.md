@@ -1388,6 +1388,9 @@ something, in the order of the pipeline: `load_matrix`, `rasterize`,
 such a stage gives `[]`. Progress, warnings, errors and the text of `info` go to
 standard error.
 
+[results.md](results.md) describes both documents key by key, for programs that
+read them, and has a JSON Schema of each.
+
 **The report** says how the run went:
 
 | Member | Holds |

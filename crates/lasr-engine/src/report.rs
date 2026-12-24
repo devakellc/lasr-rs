@@ -23,6 +23,10 @@ use crate::printable::printable_json;
 /// and the most tiles (D147, D160).
 pub const MAX_LISTED: usize = 1000;
 
+/// The number of the form of the report (BN-8). It goes up when a key is taken away or
+/// changes its type or its meaning, not with a new one: see `docs/results.md`.
+pub const FORMAT: u32 = 1;
+
 /// How a run ended.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Outcome {
@@ -320,6 +324,7 @@ impl RunReport {
             .map(|(name, host)| (name.clone(), counts(host)))
             .collect();
         let report = json!({
+            "format": FORMAT,
             "lasr_rs": VERSION,
             "outcome": outcome,
             "error": error,

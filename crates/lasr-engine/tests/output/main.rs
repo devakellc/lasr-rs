@@ -5,6 +5,8 @@ mod claims;
 mod files;
 mod names;
 mod said;
+#[path = "../schema/mod.rs"]
+mod schema;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};

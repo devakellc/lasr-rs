@@ -29,6 +29,8 @@ mod made;
 mod matrix;
 mod products;
 mod rasters;
+#[path = "../schema/mod.rs"]
+mod schema;
 #[cfg(feature = "remote")]
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]

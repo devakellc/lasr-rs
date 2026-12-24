@@ -15,6 +15,8 @@ mod description;
 mod forms;
 mod hostile;
 mod result;
+#[path = "../schema/mod.rs"]
+mod schema;
 mod specification;
 
 use std::path::{Path, PathBuf};
