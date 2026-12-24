@@ -307,10 +307,16 @@ with evidence; the step is named.
 | D258 | A raster file whose cells do not lie on multiples of its resolution | It keeps its own grid, in which `transform_with` looks points up. A stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid for its rasters (DM-26 to DM-28). Answers OQ-258 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D259 | The triangulation | A port of lasR's patched delaunator and of its incremental code, with exact predicates and a rule for ties, so that one set of points has one triangulation in whatever order it comes. `spade` has no place for the rule, needs more than twice the memory, and brings a licence that is not on the list. Answers OQ-8 as recommended | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D260 | A cache of edge strips | None. It would save about 0.3 s of a tile whose ground takes many seconds to triangulate. To be looked at again if decoding takes more than a quarter of the time in the benchmark of the phase 3 exit. Answers OQ-9 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D275 | How the bands of a raster lie in its file | Each band in tiles of its own: a program that shows one band of many reads its tiles alone, and tiles of no data are left out band by band. Answers OQ-244 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D276 | What else goes when a raster is replaced | The `.aux.xml`, `.ovr` and `.msk` beside it, as in GDAL and lasR, but never an input of the run: overviews and masks of the old raster would be shown for the new one. Answers OQ-245 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D277 | GeoTIFF keys of a LAS file that do harm in a raster | Key 1025 is written as 1, for 2 moves the raster by half a cell in GDAL; damaged keys give way to the code when they hold one, else to nothing, with a warning. Answers OQ-246 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D278 | The revision of GeoTIFF keys that are copied | 1.1 when key 4096 holds an EPSG code, so that GDAL shows the vertical CRS without being asked. The codes of GeoTIFF 1.0, 5101 to 5112 and 5171, keep their revision, for GDAL loses them at 1.1; they are not replaced by the codes of today, which would change what the source says. Answers OQ-247 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D279 | The level of Deflate for rasters | 6, GDAL's default. P2b-4 measures the whole run. Answers OQ-248 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D280 | The unit that `info` prints when the CRS gives none | `units`: the file does not say, and an area in square degrees is none in square metres. Answers OQ-224 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D287 | Which of several vertices or cells equally near a point gives it its value | That of the smaller X, then of the smaller Y, as QR-13 settles circles: a rule by the number of the point would depend on the chunk. The specification did not say | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D295 | How GeoTIFF files are read | By a reader of our own for the header, the directory and the tables, with `miniz_oxide` for Deflate, `weezl` for LZW and `ruzstd` for ZSTD; the crate `tiff` is not used. Without its native feature `tiff` does not unpack ZSTD, which lasR's own rasters are written with, so that the tiles of the commonest files would need a second path beside it, with the predictors, the bands and the byte orders done again. One path serves every compression, checks each length of a file before anything is allocated (QR-8), and reads the tables in pieces. The cost is some 1,100 lines to keep, which GDAL's files and a fuzz target test | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D303 | What `load_matrix` adds to the result of a run | The bare matrix, four rows of four numbers, as lasR, so that a program that reads lasR's result reads this one. Answers OQ-289 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D309 | A need in metres where the CRS is geographic | It is converted with 111,320 m for a degree of latitude, and for longitude with that times the cosine of the latitude farthest from the equator in the box of the run, 89 degrees at most; one width serves both axes, the larger of the two. As a number of degrees 20 m would make every chunk read the whole run. Answers OQ-320 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D310 | `transform_with` a raster or a triangulation of the chunk that was made before a matrix moved the points | An error at plan time that names the three stages: the heights that come out would mean nothing. lasR takes it without a word (V357). A raster file is not concerned. Answers OQ-321 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -3422,26 +3428,60 @@ decoded once per run even with buffers, saves little (OQ-9).
 ### 5.11 GeoTIFF
 
 - **IO-55.** Rasters are written as tiled GeoTIFF: 32-bit float samples,
-  512 × 512 tiles, Deflate compression with the floating-point predictor,
-  BigTIFF when the file may exceed 4 GiB. Band names and the no-data value are
-  written the way GDAL writes them (tags 42112 and 42113). Georeferencing is
-  written as pixel scale and tie point tags.
+  512 × 512 tiles, Deflate compression with the floating-point predictor (level
+  6, D279), each band in tiles of its own, one band after the other (D275).
+  The directory comes first and the tiles in order after it, so that an output
+  must seek, once, at its end. The file is a BigTIFF when its tiles would pass
+  4 GiB if none of them compressed, which the grid and the bands tell before a
+  cell is known: from 3,724 tiles, all bands together, some 976 million cells.
+  Band names and the no-data value are written the way GDAL writes them (tags
+  42112 and 42113); a character of a name that XML cannot hold becomes a space.
+  Georeferencing is written as pixel scale and tie point tags. The cells of a
+  tile beyond the last row or column are no-data. A raster of more than
+  2,147,483,647 columns, rows or tiles, which GDAL does not read, or of more
+  than 65,535 bands is an error with the plan.
 - **IO-56.** The CRS is written in the first of these forms that applies:
   1. the GeoTIFF key records of the source, copied as they are, when the CRS
-     came from LAS GeoTIFF keys and was not replaced;
-  2. GeoKeys holding the EPSG codes, when the horizontal code and its kind
-     are known, from a WKT (DM-36) or from the EPSG table (DM-40): key 3072
-     for a projected CRS or 2048 for a geographic one, and key 4096 for the
-     vertical part of a compound CRS, in which case the key directory is
-     written at revision 1.1.1. The codes of the parts of a compound WKT
-     that D29 takes from the table are written so too (D31; GDAL writes
-     user-defined keys for lasR, V65);
+     came from LAS GeoTIFF keys and was not replaced, but for three things
+     (D277, D278). `GTRasterTypeGeoKey` (1025) is written as 1 where it is
+     something else: with 2 GDAL moves the raster by half a cell. The revision
+     of the keys, 1.0 in LAS files, is written as 1.1 when key 4096 holds an
+     EPSG code, for GDAL to show the vertical CRS; not for the codes of GeoTIFF
+     1.0 (5101 to 5106, 5109 to 5112 and 5171, such as 5103 for NAVD88), which
+     GDAL knows in keys of revision 1.0 alone. And records that are not whole
+     are not copied, since GDAL then ignores every key: a directory that
+     declares more keys than it holds or whose version is not 1, a value in the
+     directory whose count is not 1, a value beyond its record or, for a text,
+     beyond the first NUL of the record, a record that was not read. Nor are
+     keys copied whose codes DM-36 finds and GDAL would not: with a
+     `GTModelTypeGeoKey` (1024) of another kind of CRS, a key 4096 whose code
+     EPSG gives to a CRS that is not vertical, or a key that is there twice with
+     two values. The next forms are for them;
+  2. GeoKeys holding the EPSG codes, when the horizontal code and its kind are
+     known, from a WKT (DM-36) or from the EPSG table (DM-40): key 3072 for a
+     projected CRS or 2048 for a geographic one, and key 4096 for the vertical
+     part of a compound CRS, in which case the key directory is written at
+     revision 1.1.1 (1.1.0 for those codes of GeoTIFF 1.0). The codes of the
+     parts of a compound WKT that D29 takes from the table are written so too
+     (D31; GDAL writes user-defined keys for lasR, V65);
   3. no keys, a warning, and the WKT in a file `<name>.tif.aux.xml` beside the
      raster, in the form GDAL reads, when a WKT is known (read, or from the
-     EPSG table);
+     EPSG table) that can be parsed and has at most 100,000 bytes, the most that
+     GDAL reads: with another, GDAL does not open the raster, or does not give
+     its CRS, for a program that asks for exceptions;
   4. nothing, with a warning.
 
-  A stale `.aux.xml` is removed when a raster is replaced.
+  A source without CRS, or whose WKT is blank, gives no warning. When the
+  vertical part of a compound CRS alone has no code, or one that EPSG gives to
+  another kind of CRS, the second form holds the horizontal part, with a
+  warning. GDAL 3.8 shows the vertical part of the
+  first two forms without being asked, but that of a code of GeoTIFF 1.0 only
+  with `GTIFF_REPORT_COMPD_CS=YES`.
+
+  When a raster or a VRT is replaced, what GDAL takes for its parts by their
+  names is removed once the new file is there: `<name>.aux.xml`, unless the new
+  raster has its own, the overviews `<name>.ovr` and the mask `<name>.msk`
+  (D276). A file that the run reads is never removed.
 - **IO-57.** A merged raster is assembled in a store of fixed geometry: in
   memory when small, else a scratch file beside the output. Chunks and
   batches merge their cells into it as they complete, with the rule of DM-32,
@@ -3450,19 +3490,66 @@ decoded once per run even with buffers, saves little (OQ-9).
   is the same file whatever the number of threads. Tiles that hold only
   no-data are omitted (GDAL reads them as no-data).
 - **IO-58.** An output name ending in `.vrt` makes one GeoTIFF per chunk named
-  `<chunk>_<stem>.tif` and a VRT file that lists them in chunk order and
-  carries the CRS, as in lasR. Where two of these files overlap, the later
-  one shows, as in lasR. The VRT lists the file of every chunk; when chunks
-  have no point, lasR lists the files of the first chunks instead (V34,
-  `rasterize_vrt_empty`).
-- **IO-59.** `load_raster` reads the one band that is asked for from GeoTIFF
-  files of one band or more, stored by pixel or by band, with strips or tiles,
-  uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are ZSTD), with
-  or without predictor, classic or BigTIFF. A tile or strip of zero bytes reads
-  as no-data. The no-data tag may hold a number or `nan`. The pixel-is-point
-  convention (key 1025) is honoured. A rotated or sheared raster and any other
-  format are refused with a message that says why. Only the window a chunk needs
-  is read.
+  `<chunk>_<stem>.tif` and a VRT file that lists them in chunk order and carries
+  the CRS, as in lasR. Where two of these files overlap, the later one shows, as
+  in lasR. The VRT lists the file of every chunk; when chunks have no point,
+  lasR lists the files of the first chunks instead (V34, `rasterize_vrt_empty`).
+  A cell shows the last file that has a value there. The files are named by
+  their path from the directory of the VRT, after `./`, so that GDAL takes no
+  name for something else; one with `<VRTDataset` in it, which GDAL reads as the
+  text of a VRT wherever it stands, is an error. Its CRS is the WKT that is
+  known, when form 3 of IO-56 would write it, else the EPSG codes
+  (`EPSG:3005+5713`); the codes also when the one given with a WKT is another
+  than that of the WKT (DM-37), as in the keys of the files. A vertical code
+  that GDAL does not know would cost it the whole CRS: one of GeoTIFF 1.0 is
+  named by its code of today (5703 for 5103), and with any other the horizontal
+  code stands alone, with a warning. The codes known are those of PROJ 9.4, the
+  database of the reference image. A CRS of user-defined keys is left out, with
+  a warning. Files whose grids are not whole cells apart, and a VRT of more than
+  2,147,483,647 columns or rows, are errors.
+- **IO-59.** `load_raster` reads the one band that is asked for, counted from 1,
+  from GeoTIFF files, and only the window that a chunk needs (D295). What is
+  read:
+
+  - strips and tiles; the bands of a cell side by side or each band by itself;
+    both byte orders; classic TIFF and BigTIFF;
+  - uncompressed cells, Deflate (compressions 8 and 32946), LZW and ZSTD (lasR's
+    own rasters are ZSTD), with the predictors 1 (none), 2 (differences) and 3
+    (floating point);
+  - the sample types that GDAL writes for real numbers: integers of 8, 16, 32
+    and 64 bits with and without a sign, floating-point numbers of 32 and 64,
+    one type for all bands. A cell becomes the nearest `f32`.
+
+  A tile or strip of zero bytes, or one that is not in the file, reads as
+  no-data (V337). The no-data tag may hold a number or `nan`. Cells of that
+  value become no-data; NaN in a file with another no-data value stays NaN
+  (OQ-297). The cells lie where the pixel scale and the tie point say, or the
+  matrix (tag 34264), as GDAL takes them; the pixel-is-point convention (key
+  1025) is honoured. The cells need not be square (D258). The CRS is that of the
+  GeoTIFF keys. Only the first image of a file is read: the others are overviews
+  and masks. Masks, scales and offsets of a band, and files beside the raster
+  (`.aux.xml`, `.msk`, world files) are not looked at (V338).
+
+  Refused, with a message that names what is not read: any other compression,
+  such as JPEG, PackBits, LERC or the LZW of before TIFF 6; samples of other
+  widths, such as 1, 12 or 24 bits or floating-point numbers of 16, and complex
+  ones; bands of different types; YCbCr colours; bits in reversed order
+  (FillOrder 2); a raster that is rotated or sheared, whose rows run north or
+  columns west, that is placed by ground control points, or that does not say
+  where it lies; a band that the file does not have; and any other format.
+
+  No length that a file gives is believed. A directory has at most 65,535 tags,
+  the GeoTIFF keys at most 65,535 values of each kind, the text of the no-data
+  value at most 256 bytes. The tables of the strips and tiles stay in the file,
+  and 4,096 entries are held at a time. A compressed strip or tile is read when
+  its cells fit in the largest unit that the memory budget allows (EN-42), when
+  the bytes in the file can unpack to as many at all, and when they are no more
+  than twice as many and 64 KiB; it unpacks to the bytes of its cells and never
+  more. A ZSTD frame that says that its copies reach farther back than its strip
+  or tile is long (GDAL writes 128 MiB at the highest level) gets no more memory
+  for that. A strip or tile that is not compressed is read in pieces of 1 MiB,
+  however long it is. Damage is an error that names the file and the strip or
+  tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 
@@ -5144,7 +5231,8 @@ v0.23 did not change how lasR reads EPT tiles.
   of virtual point clouds `vpc_parse`, S3 access `s3_shared_file`,
   `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
   keys (DM-36) `crs`, the `.lax` index `lax`, filters and metrics `filter_parse`
-  and `metric_parse`, and pipeline JSON `pipeline_read`. The nightly job runs
+  and `metric_parse`, pipeline JSON `pipeline_read`, and the reader of rasters
+  `geotiff_read`. The nightly job runs
   them with libFuzzer; the body of a target is a function that uses only the
   public interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures. The targets check the memory of each
@@ -5223,6 +5311,12 @@ v0.23 did not change how lasR reads EPT tiles.
   whatever the input: a tree of all the values of the text, 48 times a list
   of one-digit numbers while it grows, is a finding.
 
+  Opening a GeoTIFF file may hold 128 KiB plus 8 `n`. Reading a window of it may
+  hold what the reader says of itself, and 64 KiB: the bytes of a strip or tile
+  packed and unpacked, a row, and the tables of the decoder. The target reads
+  windows of 48 by 48 cells, and only where a strip or tile unpacks within
+  16 MiB in all.
+
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
   for at once belongs to a file of more than 400 KB. A target of another parser
@@ -5253,9 +5347,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | `ureq` 3.6, pinned to that minor version (`~3.6`), with its `rustls` feature | HTTPS, feature `remote`. The crypto provider is the one that feature bundles. Pinned because IO-13 counts connections through its `unversioned` transport API, which its semver promise does not cover; moving to another minor version is a recorded decision | `lasr-io` |
 | `webpki-root-certs` | The public root certificates that IO-16 trusts, to which it adds those of `SSL_CERT_FILE` and `AWS_CA_BUNDLE` (D20); CDLA-Permissive-2.0 (D13); feature `remote` | `lasr-io` |
 | `crs-definitions`, pinned to `=0.6.0`, with its default features off and its feature `wkt` | The EPSG table of DM-40 (D19); CC0-1.0. The default feature `proj4` would add 0.88 MB to a binary for PROJ strings that nothing uses | `lasr-core` |
-| `miniz_oxide` | Deflate for GeoTIFF | `lasr-io` |
-| `tiff` | Reading GeoTIFF inputs (phase 3), without its `zstd` feature, which is its only native code | `lasr-io` |
-| `ruzstd` | Decoding ZSTD tiles of GeoTIFF inputs (phase 3) | `lasr-io` |
+| `miniz_oxide` | Deflate for GeoTIFF, written (IO-55) and read (IO-59) | `lasr-io` |
+| `ruzstd` | Decoding ZSTD strips and tiles of GeoTIFF inputs (IO-59, D295), without its default features but `std`; MIT | `lasr-io` |
+| `weezl` | Decoding LZW strips and tiles of GeoTIFF inputs (IO-59, D295); MIT or Apache-2.0 | `lasr-io` |
 | `robust` | Exact geometric predicates (phase 3), which check the project's own | `lasr-algo`, in tests |
 | `lexopt` | Command-line parsing | `lasr-cli` |
 | `libc` on Unix, `windows-sys` on Windows | Bindings for the `platform` module (AR-5); they add no native code | `lasr-engine` |
@@ -5507,6 +5601,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V276 | `info` prints `(null)` for the CRS of a file without one, of one with user-defined GeoTIFF keys and of one with a geographic key alone, with `m` as the unit of all three; for a projected key with a vertical one, the name of the projected CRS alone; `EPTF (v1.4)` for a dataset of EPT, which has no version (run in the reference image on `crs/none.las`, `geotiff_user_defined.las`, `geotiff_geographic.las`, `geotiff_projected_vertical.las` and `pdrf6/ept`) | `none`, `not known`, the name, or both codes; `units` where no unit is known, and for degrees; `EPT` (ST-2) | The text says what is known |
 | V277 | For a query and for a chunk of a grid, `info` prints the box of the chunk with its buffer as the extent, for a chunk by file the box of the file with the buffer around it. As the points it prints those of all files that the chunk reads, whole, and, when no stage needs points or the run streams, those of the whole catalog for every chunk: 225 for each of two tiles of 113 and 112 without a grid, a buffer or a query. A run that loads points prints the count and the box of those that the chunk holds, its buffer included: 121 for each of these tiles, and for a rectangle with 4 points a density of `inf`. The density divides the one by the other: 83.4 for 2.9 with a circle of 3 m, 5.2 to 23.5 with a grid of 20 m and a buffer of 2 m (`pdrf6/dataset.las`), and 2.8e19 per m² for a chunk of a grid that is a point at the corner of the catalog (`edges/tiles`). For a dataset of EPT with a rectangle it prints the extent of the dataset with 748 points, of 3,002. Behind a `filter` that left no point, in a run that loads points, it prints 0 points and an extent of ±1.8e308. An area that prints as 0.0 gives a density all the same: 1066677946.9 points per m² for `scales/coarse.las` (all run in the reference image) | The extent, the count and the density of the source, whatever is left of its points (ST-2, D294); a density of 0 for an area of 0, as in ST-3 | Defect: a density of points that are elsewhere |
 | V278 | `info` counts the nodes of a COPC hierarchy that hold no point: 150 for the 149 of `pages.copc.laz` | Nodes with points are counted (ST-2) | An empty node is no voxel with points |
+| V291 | Tiles of 256 × 256 cells, the bands of a cell side by side (`INTERLEAVE=PIXEL`): seen in the rasters of the corpus | 512 × 512, each band in tiles of its own (IO-55, D275) | A band is read, and a tile compressed, without the others |
+| V292 | GDAL writes the GeoTIFF keys of a raster from the EPSG code, with the names of the CRS and of its base and the codes of its units (keys 1026, 2049, 2054, 3076; `rasterize_metrics`), and user-defined keys for a CRS without a code of EPSG (`crs_wkt_esri_authority`) | The keys of the source, of revision 1.1 when they hold a vertical EPSG code, else the codes alone (keys 1024, 1025, 3072 or 2048, 4096), else the WKT in a `.aux.xml` (IO-56) | Names and definitions need a CRS database (D4). GDAL finds the same CRS |
+| V293 | GDAL, through which lasR creates a raster, deletes the files `.aux.xml`, `.ovr` and `.msk` beside one that it replaces (run in the reference image on GDAL 3.8.4) | The same three, once the new raster is there, but no file that the run reads (IO-56, D276) | An input is not lost |
+| V294 | The CRS of a VRT is the WKT 1 that GDAL makes (`rasterize_vrt`: without the vertical part, V22) | The WKT that is known, else the EPSG codes, with the vertical one (IO-58) | No CRS database (D4) |
 | V295 | The window of `focal` shrinks to its centre when `size` is below the square root of twice the resolution, because the squared radius is compared with half a cell: at 0.1 m a `size` of 0.3 or 0.44, and at 0.25 m one of 0.6, give the raster back, and the disc of 9 cells would change 48,842 of 810,000 (`max` on `MixedConifer.las`, run in the reference image). At 0.45, and at 0.5 m and more, lasR has the disc | The disc for every size | Defect: a filter that does nothing |
 | V296 | `triangulate` adds normal noise of 10⁻¹⁰ to every coordinate, from `std::random_device` (lasR issue 217), so that points on one circle and several points at one place are decided anew in every run. Two runs of a DTM of 1 m on 200 by 200 m of a benchmark tile differ in up to 4 of 40,000 cells, by at most 18 mm; two of a canopy raster of 0.5 m from first returns in up to 515 of 160,000 cells, by up to 26 m, and after `pit_fill` in up to 3,419: 2,529 places there hold first returns of several heights, up to 41 m apart (run in the reference image) | No noise; exact predicates and one rule for each case (QR-13, OQ-249) | Results that repeat (EN-40) |
 | V297 | `transform_with` a matrix cuts coordinates off instead of rounding them: the identity moves 54,609 of the 73,403 points of `Topography.las` by a step (0.25 mm) in x or y, and 286 of the 81,590 of `Megaplot.las` in z (run in the reference image) | Rounded (ST-14) | Defect |
@@ -5520,6 +5618,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V329 | A raster of a triangulation counts the centre of a cell as inside a triangle when it lies up to 0.14 mm beside it (`TriangleXYZ::contains`: a squared distance of 2 × 10⁻⁸, in the unit of the coordinates), and takes the plane of whichever such triangle comes last. Of a canopy model of 0.5 m from the first returns of `Topography.las` 15 of 326,914 cells differ by more than 1 mm from the value in the triangle that holds the centre, by up to 66 mm, and one of them lies outside the hull; of a DTM of 1 m 1 of 81,653, by 2 mm (run in the reference image against `spikes/src/delaunay.rs`, each cell checked with exact numbers) | The triangle that holds the centre (ST-12) | No cell depends on the order of the triangles |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
+| V337 | A strip or tile that is not in a raster file holds no-data when the file has a no-data value, and 0 when it has none (GDAL, through which `load_raster` reads: `sparse_without_no_data` of `tests/golden/geotiff_read`) | No-data in both (IO-59) | Nobody measured a 0 there: as heights, such cells would pull points to the ground at 0 |
+| V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; what is not read is refused by name (IO-59) | No native code; one file says all that is used |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -5714,6 +5814,11 @@ they stay cheap:
 | OQ-226 | What `info` prints for the chunks of a grid or of a query. lasR prints the box of the chunk with a count of the whole files (V277). Options: (a) the source for each chunk, so that the chunks of a file print the same text; (b) the box of the chunk as the extent, with no count or density, since neither is known before the points are read; (c) one text for each source of the run, not for each chunk. Recommendation: (a), as built: ST-2 describes the source, each chunk has its text as in lasR, and every number is right. Answered on 2026-12-24 (D294): (a) | Answered; built |
 | OQ-229 | The exit status when the file of the result, the report, the log, the progress or the profile cannot be made, or the directory of an output takes no file. EN-48 says that it fails the run before reading, and CL-1 gives 2 for every refusal at plan time. Options: (a) 1: the pipeline and the command line are right, and the same command may do another time, on a disk that has room, as built; (b) 2, as for everything found before the first point. Recommendation: (a). Answered on 2026-12-24 (D247): (a) | Answered; built |
 | OQ-230 | What a signal does while the result waits for whoever reads standard output. EN-45 says that a signal after the last chunk changes nothing in the status, but a reader that never reads would then hold the program until a second Ctrl-C, and `SIGTERM` would do nothing. Options: (a) it ends the program at once with the status of the signal: every file is written by then, and the result on standard output is not whole, as built; (b) it is ignored, but for a second Ctrl-C. Recommendation: (a). Answered on 2026-12-24 (D248): (a) | Answered; built |
+| OQ-244 | How the bands of a raster lie in its file. lasR has them side by side, in tiles of 256 × 256 cells (V291). Options: (a) each band in tiles of its own, as built: a program that shows or reads one band of many reads its tiles alone, a tile of no-data in one band is left out of it, and what a tile takes in memory does not grow with the bands; (b) side by side: a program that wants every band of a few cells reads fewer tiles. Recommendation: (a). Answered on 2026-12-24 (D275): (a) | Answered; built |
+| OQ-245 | What else lies beside a raster that is replaced. IO-56 removes `<name>.tif.aux.xml`. Overviews (`.ovr`) and masks (`.msk`) made for the old raster with another program are taken by GDAL for those of the new one, so that a map shows the old raster when zoomed out; GDAL deletes them when it creates a raster, and so does lasR (V293). Options: (a) the `.aux.xml` alone, since no requirement names the others; (b) the three, as lasR. Recommendation: (b). Answered on 2026-12-24 (D276): (b) | Answered; built |
+| OQ-246 | GeoTIFF keys of a LAS file that do harm in a raster. IO-56 said that they are copied as they are. Key 1025 with the value 2 (`PixelIsPoint`), which says nothing of points, moves the raster by half a cell in GDAL; keys that are damaged in one place make GDAL ignore them all (both run in the reference image). Options: (a) write 1 for key 1025, and for damaged keys the code, when they hold one, else nothing with a warning, as built; (b) copy them all the same. Recommendation: (a). Answered on 2026-12-24 (D277): (a) | Answered; built |
+| OQ-247 | The vertical CRS of keys that are copied. LAS files hold keys of revision 1.0, also with key 4096 (the `bcts` tiles: 3005 and 5713). GDAL 3.8 then shows the horizontal CRS alone, unless `GTIFF_REPORT_COMPD_CS=YES` is set; with revision 1.1 it shows both (run in the reference image). Options: (a) copy the revision as it is, as IO-56 said; (b) write 1.1 when key 4096 holds a code, all else copied, as for the second form of IO-56. Recommendation: (b). Answered on 2026-12-24 (D278): (b), but for the codes of GeoTIFF 1.0 (5101 to 5112 and 5171), with which GDAL finds no vertical CRS in keys of revision 1.1, asked for it or not, and with revision 1.0 the CRS of today when asked (each code from 1 to 32766 run in the reference image) | Answered; built |
+| OQ-248 | The level of Deflate for rasters, which decides their size and most of the time to write them. Measured once with `miniz_oxide` 0.9.1 on a busy machine, one thread, a tile of 512 × 512: the 1 m raster of the `bcts` tiles 27 ms and 275 KB at level 1, 78 ms and 264 KB at level 6; five metrics at 5 m, 7 ms and 194 KB, 21 ms and 158 KB. Options: (a) 6, GDAL's default, as built; (b) 1: a third of the time, 4 to 50 % more bytes. Recommendation: (a), as a raster is small beside the points it is made from; P2b-4 measures the whole run. Answered on 2026-12-24 (D279): (a) | Answered; built |
 | OQ-249 | Which of several points at one place, equal in x and y, a triangulation keeps. lasR's noise decides (V296). On 200 by 200 m of a benchmark tile 2,529 places hold first returns of several heights, up to 41 m apart; of its 523,664 ground points two share a place, at one height. Options: (a) the highest, then the first: what `max` gives, and right for canopy models, the one use where it matters; (b) the lowest, then the first: safer for a DTM whose ground class holds errors; (c) the mean: a height that no point has. Recommendation: (a). Answered on 2026-12-24 (D249): (a) | Answered; to be built by P3b-1 and P3b-2 |
 | OQ-250 | The value of a point that no triangle holds, or whose cell of a raster has no data, in `transform_with`. lasR takes the nearest vertex, or the nearest cell with a value, among those of the chunk, however far. Options: (a) as lasR, with a warning that counts the points whose nearest one is farther away than the buffer, since another chunk could have given another (ST-11 has the exact rule, which replaced this one); (b) no value, so that `-` deletes the points outside the hull of the ground, at the edge of every survey. Recommendation: (a). Answered on 2026-12-24 (D250): (a) | Answered; to be built by P3b-5 |
 | OQ-251 | What may follow a `transform_with` a matrix. lasR gives the chunk the box of its turned corners, on which later stages make their rasters. The chunks of a run then overlap, and no grid of the run is known before all points are turned. Options: (a) a point belongs to the chunk that owned it before; stages of points follow freely, for a rotation about the vertical keeps distances (ST-14 has what holds for other matrices); a stage that makes or reads a raster after it is an error at plan time unless the run has one chunk, and then the turned coordinates give the cells, on a grid over their box; (b) as lasR; (c) every stage that needs a buffer is refused too. Recommendation: (a). Answered on 2026-12-24 (D251): (a) | Answered; to be built by P3a-2 |
@@ -5725,6 +5830,9 @@ they stay cheap:
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
 | OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; to be built by P3a-4 |
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
+| OQ-297 | NaN in a raster file whose no-data value is another number, or that has none (IO-59). lasR keeps the NaN, and a point there gets it as its value. Options: (a) it stays NaN, as in lasR, and as built; (b) it is no-data, so that a point there is treated as one outside the raster (D250). Recommendation: (a) for the reader, which gives what is in the file, and P3a-4 says what a stage does with a NaN | Open; for the owner |
+| OQ-298 | A valid cell of exactly −9999 in a file whose no-data value is another. In memory every raster marks no-data by −9999, so that the cell becomes no-data, silently, as in lasR. Options: (a) as built; (b) an error or a warning. Recommendation: (a): heights and other measures do not reach it | Open; for the owner |
+| OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a) | Open; for the owner |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
 
@@ -7678,6 +7786,22 @@ P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
 - DM-39 says when the header of the first file of a VPC is read for its CRS.
 - New: V275 to V278 and OQ-224 to OQ-226.
 
+P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
+
+- IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
+  the last row and column, and which rasters are refused. IO-56 says what is
+  changed in keys that are copied and which are not, that no WKT longer than
+  GDAL reads is written, and when there is no warning. IO-58 says which CRS a
+  VRT carries, how it names its files and when it is refused.
+- `miniz_oxide`, which QR-12 lists, is a dependency of `lasr-io` now, with
+  `adler2` (0BSD, MIT or Apache-2.0), the one crate it brings, and so is `rayon`.
+- After the answers to its questions: what lies beside a raster that is replaced
+  goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
+- New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
+- After the review: keys with a count or a text that GDAL refuses are not
+  copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
+  vertical code that GDAL does not know (IO-58).
+
 P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
 
 - New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
@@ -7709,3 +7833,12 @@ P3a-2, products and connections, and points moved by a matrix (2026-12-24):
   does not declare read for them (D309).
 - New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
   product of the old coordinates.
+
+P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
+
+- IO-59 says which layouts, compressions and samples are read, what is refused,
+  and the limits that a file meets before anything is allocated.
+- QR-12: `tiff` is out and `weezl` is in (D295). `ruzstd` and `weezl` are
+  dependencies of `lasr-io` now, each without one of its own.
+- QR-8: the target `geotiff_read` and what its calls may hold.
+- New: D295, V337 and V338, OQ-297 to OQ-299.

@@ -320,6 +320,29 @@ pub enum Error {
         /// Why.
         reason: String,
     },
+    /// A GeoTIFF file that contradicts itself, or a strip or tile of it that is
+    /// damaged (IO-59).
+    InvalidRaster {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What was found and what was expected.
+        reason: String,
+    },
+    /// A GeoTIFF file in a form that lasr-rs does not read (IO-59), or without
+    /// the band that is asked for.
+    UnsupportedRaster {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// What is not supported.
+        reason: String,
+    },
+    /// A raster that cannot be written as it is asked for (IO-55, IO-58).
+    RasterNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
     /// A value of a point that its field of a LAS or LAZ file cannot hold
     /// (IO-25, V39, V55).
     PointValue {
@@ -779,6 +802,9 @@ impl Error {
             | Self::OtherPoints { .. }
             | Self::PointRange { .. }
             | Self::LasNotWritten { .. }
+            | Self::RasterNotWritten { .. }
+            | Self::InvalidRaster { .. }
+            | Self::UnsupportedRaster { .. }
             | Self::PointValue { .. }
             | Self::Output { .. }
             | Self::Catalog { .. }
@@ -1003,10 +1029,13 @@ impl fmt::Display for Error {
             | Self::EptPlaces { location, reason }
             | Self::EptTooLarge { location, reason }
             | Self::NotTheFile { location, reason }
-            | Self::UnsupportedEpt { location, reason } => {
+            | Self::UnsupportedEpt { location, reason }
+            | Self::InvalidRaster { location, reason }
+            | Self::UnsupportedRaster { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
-            Self::LasNotWritten { location, reason } => {
+            Self::LasNotWritten { location, reason }
+            | Self::RasterNotWritten { location, reason } => {
                 write!(f, "cannot write {location}: {reason}")
             }
             Self::PointValue {

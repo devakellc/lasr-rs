@@ -13,7 +13,10 @@
 //! (D28). The golden table `tests/golden/grid/cells.txt` holds the results
 //! of lasR's own code, the same at both commits.
 
+use std::ops::Range;
+
 use crate::Error;
+use crate::raster::{TILE_SIZE, Tile};
 
 mod integer;
 
@@ -249,6 +252,36 @@ impl Grid {
     /// north: `row × ncols + col`, as lasR numbers cells.
     pub const fn index(&self, cell: Cell) -> u64 {
         cell.row as u64 * self.ncols as u64 + cell.col as u64
+    }
+
+    /// The number of rows of tiles (IO-55).
+    pub const fn tile_rows(&self) -> u32 {
+        self.nrows.div_ceil(TILE_SIZE)
+    }
+
+    /// The number of columns of tiles.
+    pub const fn tile_cols(&self) -> u32 {
+        self.ncols.div_ceil(TILE_SIZE)
+    }
+
+    /// The rows and the columns of the grid that lie in a tile: fewer than
+    /// [`TILE_SIZE`] in the last row and the last column of tiles.
+    ///
+    /// # Panics
+    ///
+    /// When the tile is outside the grid.
+    pub fn tile_extent(&self, tile: Tile) -> [Range<u32>; 2] {
+        assert!(
+            tile.row < self.tile_rows() && tile.col < self.tile_cols(),
+            "{tile:?} is outside a grid of {} rows and {} columns of tiles",
+            self.tile_rows(),
+            self.tile_cols()
+        );
+        let along = |tile: u32, end: u32| {
+            let start = tile * TILE_SIZE;
+            start..start.saturating_add(TILE_SIZE).min(end)
+        };
+        [along(tile.row, self.nrows), along(tile.col, self.ncols)]
     }
 }
 
