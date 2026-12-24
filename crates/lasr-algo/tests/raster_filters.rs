@@ -608,7 +608,7 @@ fn equal_zeros_and_infinities() {
         let cells = Cells::new(values, values.len(), 1, NODATA).unwrap();
         focal(&cells, &window, function)[1].to_bits()
     };
-    for (values, first) in [([0.0, -0.0, 0.0], 0.0f32), ([-0.0, 0.0, -0.0], -0.0)] {
+    for (values, first) in [([0.0, -0.0, -0.0], 0.0f32), ([-0.0, 0.0, 0.0], -0.0)] {
         assert_eq!(of(&values, Function::Min), first.to_bits());
         assert_eq!(of(&values, Function::Max), first.to_bits());
         assert_eq!(of(&values, Function::Sum), 0.0f32.to_bits());
