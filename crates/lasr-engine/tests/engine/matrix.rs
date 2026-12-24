@@ -232,21 +232,33 @@ fn the_cells_behind_a_matrix_count_where_they_are() {
         let input = Input::new(&one, &json!({}), &stages(matrices, more));
         let plan = input.plan();
         let chunk = plan.chunks().get(0).unwrap();
-        plan.units(&chunk).unwrap().estimate.memory as i64
+        let memory = plan.units(&chunk).unwrap().estimate.memory as i64;
+        (memory, plan.chunks().buffer().width())
     };
-    let cells = |matrix: Numbers| memory(&[matrix], raster) - memory(&[matrix], &[]);
+    // The bytes of the cells, and the buffer that is around the core region in them.
+    let cells = |matrix: Numbers| {
+        let (with, buffer) = memory(&[matrix], raster);
+        (with - memory(&[matrix], &[]).0, buffer)
+    };
     let mut scaled = IDENTITY;
     (scaled[0], scaled[5]) = (100.0, 100.0);
-    // 100 by 100.01 m, 4 bytes a cell, and up to a byte of rounding. The box around a
-    // square that is turned by 45 degrees is twice as large.
+    // 100 by 100.01 m and the buffer, 4 bytes a cell, and up to a byte of rounding. The
+    // box around a square that is turned by 45 degrees is twice as large.
     // The points take the same with each.
     let eighth = turns(std::f64::consts::FRAC_PI_4)[0];
-    let (still, of_points) = (100.0 * 100.01, cells(IDENTITY));
+    let sides = |buffer: f64| [100.0 + 2.0 * buffer, 100.01 + 2.0 * buffer];
+    let (of_points, buffer) = cells(IDENTITY);
+    assert!(buffer >= 1.0);
+    let [w, h] = sides(buffer);
+    let still = w * h;
+    let scaled_area = |[w, h]: [f64; 2]| 10_000.0 * w * h;
+    let turned_area = |[w, h]: [f64; 2]| (w + h) * (w + h) / 2.0;
     for (matrix, area) in [
-        (scaled, 10_000.0 * 100.0 * 100.01),
-        (eighth, 200.01 * 200.01 / 2.0),
+        (scaled, &scaled_area as &dyn Fn([f64; 2]) -> f64),
+        (eighth, &turned_area),
     ] {
-        let found = (cells(matrix) - of_points) as f64;
+        let (found, buffer) = cells(matrix);
+        let (found, area) = ((found - of_points) as f64, area(sides(buffer)));
         assert!(
             (found - 4.0 * (area - still)).abs() <= 1.0,
             "{found} {area}"
