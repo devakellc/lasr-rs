@@ -26,6 +26,10 @@ tests/golden/
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
+  delaunay/triangles.txt   triangulations, from lasR's delaunator
+  delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
+  raster_filters/          what lasR's focal and pit_fill make of rasters
+  index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -327,6 +331,50 @@ the number of cells, which no case reaches: both give the same file.
 The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
 
+## Triangulations
+
+`delaunay/triangles.txt` is made by
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) in the reference
+image with lasR's own delaunator (`tools/reference/run.sh delaunay`), of the
+stored X and Y of 500 ground points of lasR's `Topography.las` and of five
+generated sets: 1,480 points and 2,674 triangles. The format is at the head of
+[delaunay_cases.cpp](../../tools/reference/delaunay_cases.cpp). Between points
+on one circle the sides are those that the order of the points gives; the stage
+of lasR moves the points at random first.
+
+The tier 1 test is `crates/lasr-algo/tests/delaunay_golden.rs`: every triangle
+with no fourth point on its circle must be in both triangulations, and the
+circle of every other triangle of lasR's must be empty too.
+
+`delaunay/frozen.txt` is made by the same step with lasR's incremental code, by
+the rule with which `spikefree` freezes triangles: 800 points of
+`Topography.las`, 500 generated ones, and 8 that show what lasR does with a
+point on the side of a frozen triangle (V321), with 1,918 triangles. The format
+and the rule are at the head of
+[frozen_cases.cpp](../../tools/reference/frozen_cases.cpp). The tier 1 test is
+`crates/lasr-algo/tests/frozen_golden.rs`: every triangle and which are frozen
+must be the same, but for the 8 points.
+
+## Filters of rasters
+
+`raster_filters/` is not made from a corpus run:
+[raster_filter_cases.py](../../tools/reference/raster_filter_cases.py) calls the
+functions of lasR's own library in the reference image
+(`tools/reference/run.sh filters`). `golden.py` neither compares nor removes the
+directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <raster>` for each input, whose
+cells are the first band of `<raster>` of this directory, or are in `cells.f32`
+when that is `-`, and after it a line for each case: `focal <fun> <size> <res>`
+or `pit_fill <lap_size> <thr_lap> <thr_spk> <med_size> <dil_radius>`.
+`cells.f32` holds, in the order of the lines, the cells of each input marked `-`
+and those that lasR makes in each case, little-endian `f32`, no data −9999.
+
+The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
+bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
+141 cells of V310.
+
 ## The fixtures as PDAL reads them
 
 `inputs/` is not made from a corpus run either:
@@ -372,6 +420,18 @@ numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
 which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
 `crates/lasr-io/tests/las/fixtures.rs`.
+
+## Points kept by voxels and cells
+
+`voxels/` is not made from a corpus run:
+[voxels.py](../../tools/reference/voxels.py) runs the stages `sampling_voxel`,
+`sampling_pixel`, `sampling_poisson`, `filter_grid`, `classify_with_ivf` and
+`sort` of lasR on four clouds of 300 to 1,990 points, one of them a piece of
+`Topography.las` (`tools/reference/run.sh voxels`). `golden.py` neither compares
+nor removes the directory. Each file holds the points of a cloud, then for each
+stage what lasR ran and what it kept, classified or sorted; the lines are
+described at the top of the script. Where lasR draws random numbers only the
+count is kept. The tier 1 test is `crates/lasr-algo/tests/voxels.rs`.
 
 ## Intervals selected with `.lax` files
 

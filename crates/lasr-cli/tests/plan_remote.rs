@@ -9,6 +9,8 @@
 #[path = "../../lasr-io/tests/test_server/mod.rs"]
 mod test_server;
 
+mod running;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -82,7 +84,17 @@ impl Drop for Pipeline {
 /// `lasr` with the S3 access of a user whose store is `server`. The secrets of
 /// these tests hold `QZXJ`.
 fn command(server: &TestServer, name: &str, pipeline: &Pipeline) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    let program = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command_of(program, server, name, pipeline)
+}
+
+/// The same with a command that starts the program.
+fn command_of(
+    mut command: Command,
+    server: &TestServer,
+    name: &str,
+    pipeline: &Pipeline,
+) -> Command {
     for (name, _) in std::env::vars_os() {
         let upper = name.to_string_lossy().to_ascii_uppercase();
         if upper.starts_with("AWS_") || upper.ends_with("_PROXY") || upper == "SSL_CERT_FILE" {
@@ -111,7 +123,7 @@ fn command(server: &TestServer, name: &str, pipeline: &Pipeline) -> Command {
 /// The exit status, standard output and standard error of a command, in neither
 /// of which a secret is.
 fn ran(command: &mut Command) -> (Option<i32>, String, String) {
-    let output = command.output().expect("lasr does not start");
+    let output = running::output(command);
     let out = String::from_utf8(output.stdout).unwrap();
     let error = String::from_utf8(output.stderr).unwrap();
     for text in [&out, &error] {
@@ -164,7 +176,18 @@ fn every_kind_of_source_has_the_plan_that_it_has_on_disk() {
             let start = "\"location\":\"";
             let moved = local.replace(start, &format!("{start}{root}"));
             let seen = &server.seen()[before..];
-            // What servers were asked for is all that differs.
+            // What differs is what servers were asked for, and the memory that the
+            // I/O layer takes from the chunks, a quarter of 4 GiB, for remote sources
+            // alone (EN-23).
+            let of_chunks = |line: &str| {
+                let (_, bytes) = line
+                    .strip_prefix("  \"memory\": ")?
+                    .split_once("\"chunks\":")?;
+                bytes.trim_end_matches("},").parse::<u64>().ok()
+            };
+            let memory = moved.lines().find_map(of_chunks).unwrap();
+            let less = format!("\"chunks\":{}}}", memory - (1 << 30));
+            let moved = moved.replace(&format!("\"chunks\":{memory}}}"), &less);
             let (requested, others): (Vec<&str>, Vec<&str>) =
                 out.lines().partition(|line| line.contains("\"requested\""));
             let none = r#"  "requested": {"bytes":0,"requests":0},"#;
@@ -346,6 +369,8 @@ fn a_query_opens_the_files_that_it_meets() {
 fn a_signal_ends_a_plan_that_waits() {
     use std::time::{Duration, Instant};
 
+    use running::Running;
+
     for (name, signal, status, what) in [
         ("plan", "INT", 130, "was interrupted"),
         ("run", "TERM", 143, "was told to terminate"),
@@ -355,14 +380,12 @@ fn a_signal_ends_a_plan_that_waits() {
         server.put("/a.las", fixture(WEST));
         server.faults("/a.las", [Fault::Stall]);
         let pipeline = Pipeline::new(&[&signed(&server, "a.las")], SUMMARISE);
-        let mut command = command(&server, name, &pipeline);
-        // These tests may have been started to ignore a signal, as by `nohup`,
-        // which a child keeps and a shell cannot undo.
-        if ignores(signal) {
-            eprintln!("SIG{signal} is ignored here: not tested");
+        // These tests may have been started to ignore a signal.
+        let Some(program) = running::heeding(signal, env!("CARGO_BIN_EXE_lasr")) else {
             continue;
-        }
-        let child = command.spawn().unwrap();
+        };
+        let mut command = command_of(program, &server, name, &pipeline);
+        let child = Running::of(command.spawn().unwrap());
         let start = Instant::now();
         while server.seen().is_empty() {
             assert!(
@@ -371,11 +394,8 @@ fn a_signal_ends_a_plan_that_waits() {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        // The shell has the command everywhere.
-        let kill = format!("kill -{signal} {}", child.id());
-        let sent = Command::new("sh").args(["-c", &kill]).status().unwrap();
-        assert!(sent.success());
-        let output = child.wait_with_output().unwrap();
+        child.kill(signal);
+        let output = child.end();
         assert_eq!(output.status.code(), Some(status), "{signal}");
         assert_eq!(output.stdout, b"");
         let error = String::from_utf8(output.stderr).unwrap();
@@ -385,13 +405,4 @@ fn a_signal_ends_a_plan_that_waits() {
         );
         assert_eq!(error.lines().count(), 1, "{error}");
     }
-}
-
-/// Whether this process was started to ignore a signal: `trap` in a shell that
-/// it starts changes nothing then, and the shell outlives the signal.
-#[cfg(unix)]
-fn ignores(signal: &str) -> bool {
-    let kill = format!("kill -{signal} $$; exit 0");
-    let status = Command::new("sh").args(["-c", &kill]).status().unwrap();
-    status.code() == Some(0)
 }

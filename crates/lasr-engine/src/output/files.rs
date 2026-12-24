@@ -1,7 +1,7 @@
 //! Files written under a temporary name and renamed when they are complete
 //! (EN-36, EN-37, EN-39).
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
@@ -40,15 +40,35 @@ struct State {
     ended: bool,
     next: u64,
     /// The files under their temporary names.
-    open: BTreeMap<u64, PathBuf>,
+    open: BTreeMap<u64, Part>,
     /// The final names of the files that were created, and neither committed nor
-    /// discarded, be they open or dropped.
-    unnamed: HashSet<PathBuf>,
+    /// discarded, be they open or dropped, each with the number of such files.
+    unnamed: HashMap<PathBuf, usize>,
     /// The names of those that were committed, but for the ones of chunks that ended
     /// well.
     named: HashSet<PathBuf>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
+}
+
+/// A file under its temporary name.
+#[derive(Debug)]
+struct Part {
+    path: PathBuf,
+    /// Nobody wants it, also when incomplete files are kept.
+    is_discarded: bool,
+}
+
+impl State {
+    /// A file for this output was committed or discarded.
+    fn settled(&mut self, target: &Path) {
+        if let Some(count) = self.unnamed.get_mut(target) {
+            *count -= 1;
+            if *count == 0 {
+                self.unnamed.remove(target);
+            }
+        }
+    }
 }
 
 /// What a run left that is no output.
@@ -124,8 +144,12 @@ impl OutputFiles {
         let (file, path) = created.map_err(failed)?;
         let id = state.next;
         state.next += 1;
-        state.open.insert(id, path.clone());
-        state.unnamed.insert(output.target().to_owned());
+        let part = Part {
+            path: path.clone(),
+            is_discarded: false,
+        };
+        state.open.insert(id, part);
+        *state.unnamed.entry(output.target().to_owned()).or_default() += 1;
         drop(state);
         Ok(OutputFile {
             run: Arc::clone(&self.0),
@@ -201,10 +225,10 @@ impl OutputFiles {
         }
     }
 
-    /// Whether an output was created, and neither committed nor discarded: a defect
-    /// of who wrote it, when all went well.
+    /// Whether a file was created for an output, and neither committed nor discarded:
+    /// a defect of who wrote it, when all went well.
     pub(crate) fn is_unnamed(&self, output: &OutputPath) -> bool {
-        self.0.lock().unnamed.contains(output.target())
+        self.0.lock().unnamed.contains_key(output.target())
     }
 
     /// Whether an output was committed.
@@ -218,27 +242,27 @@ impl OutputFiles {
     }
 
     /// Ends the run, well or not: every file that is not committed is removed,
-    /// or kept when the user asked for it, and every directory that was made for
-    /// one and holds nothing. Called again, it tries again what failed.
+    /// or kept when the user asked for it and nobody discarded it, and every
+    /// directory that was made for one and holds nothing. Called again, it tries again what failed.
     pub fn end(&self) -> Leftovers {
         let mut state = self.0.lock();
         state.ended = true;
         let mut left = Leftovers::default();
-        if self.0.keep {
-            left.kept = state.open.values().cloned().collect();
-        } else {
-            state.open.retain(|_, part| match remove(part) {
-                Ok(()) => false,
-                Err(error) => {
-                    left.not_removed.push(OutputError::File {
-                        doing: "remove the temporary file",
-                        name: printable(&part.to_string_lossy()).into_owned(),
-                        error,
-                    });
-                    true
-                }
+        state.open.retain(|_, Part { path, is_discarded }| {
+            if self.0.keep && !*is_discarded {
+                left.kept.push(path.clone());
+                return true;
+            }
+            let Err(error) = remove(path) else {
+                return false;
+            };
+            left.not_removed.push(OutputError::File {
+                doing: "remove the temporary file",
+                name: printable(&path.to_string_lossy()).into_owned(),
+                error,
             });
-        }
+            true
+        });
         // The system removes none that holds something. Those of files that could
         // not be removed are for the next call.
         let mut stay = Vec::new();
@@ -333,7 +357,7 @@ impl OutputFile {
             match fs::rename(&self.path, self.output.target()) {
                 Ok(()) => {
                     state.open.remove(&self.id);
-                    state.unnamed.remove(self.output.target());
+                    state.settled(self.output.target());
                     state.named.insert(self.output.target().to_owned());
                     return Ok(());
                 }
@@ -354,9 +378,12 @@ impl OutputFile {
         // Closed first: some systems remove no open file.
         self.file = None;
         let mut state = self.run.lock();
-        state.unnamed.remove(self.output.target());
-        if state.open.contains_key(&self.id) && remove(&self.path).is_ok() {
-            state.open.remove(&self.id);
+        state.settled(self.output.target());
+        if let Some(part) = state.open.get_mut(&self.id) {
+            part.is_discarded = true;
+            if remove(&self.path).is_ok() {
+                state.open.remove(&self.id);
+            }
         }
     }
 
@@ -664,6 +691,20 @@ fn open_in_place(path: &Path) -> io::Result<File> {
     // On Windows it is never a file, and a pipe may refuse a client that asks
     // only to append.
     OpenOptions::new().write(true).append(cfg!(unix)).open(path)
+}
+
+/// Opens an output that is a pipe or a device ([`OutputPath::in_place`]), to be held
+/// while others open and write it. A pipe with a name waits for its reader here.
+///
+/// # Errors
+///
+/// What the system refuses.
+pub fn held_open(output: &OutputPath) -> Result<File, OutputError> {
+    open_in_place(output.target()).map_err(|error| OutputError::File {
+        doing: "write",
+        name: output.shown(),
+        error,
+    })
 }
 
 /// Writes a whole text, such as the report or the result of a run, that is there

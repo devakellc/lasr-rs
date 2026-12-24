@@ -1,4 +1,4 @@
-//! `lasr plan` and the checks of `lasr run` as a user runs them (section 9,
+//! `lasr plan`, and the checks that `lasr run` shares with it, as a user runs them (section 9,
 //! EN-10, EN-17): the golden files of plans, the options, the exit statuses and
 //! what goes to which stream.
 //!
@@ -12,6 +12,8 @@
 //! ```
 //!
 //! writes them again, to be read in the diff before they are committed.
+
+mod running;
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -111,12 +113,15 @@ impl Drop for Scratch {
 }
 
 fn lasr(directory: &Path, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_lasr"))
-        .args(arguments)
-        .current_dir(directory)
-        .stdin(Stdio::null())
-        .output()
-        .expect("lasr does not start")
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.args(arguments).current_dir(directory);
+    piped(&mut command)
+}
+
+/// Runs a command without an input, and reads what it writes.
+fn piped(command: &mut Command) -> Output {
+    command.stdin(Stdio::null());
+    running::output(command.stdout(Stdio::piped()).stderr(Stdio::piped()))
 }
 
 /// Copies a directory of files and of directories of files.
@@ -383,20 +388,15 @@ fn a_plan_over_more_files_than_may_be_open() {
         "ulimit -n 200 && exec '{}' plan '{file}' --json",
         env!("CARGO_BIN_EXE_lasr")
     );
-    let output = Command::new("sh")
-        .args(["-c", &limited])
-        .current_dir(&scratch.0)
-        .output()
-        .unwrap();
+    let mut command = Command::new("sh");
+    let output = piped(command.args(["-c", &limited]).current_dir(&scratch.0));
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
     let out = String::from_utf8(output.stdout).unwrap();
     assert_eq!(out.matches(r#""index":"#).count(), 400);
 }
 
-/// Every option is taken by both commands, and none of them has a file written.
-/// Only `plan` succeeds: `run` ends with a status that nobody takes for a run
-/// that was done, and prints no result (P2a-8b).
+/// Every option is taken by `lasr plan`, and none of them has a file written.
 #[test]
 fn every_option_is_taken_and_nothing_is_written() {
     let scratch = Scratch::new();
@@ -428,14 +428,10 @@ fn every_option_is_taken_and_nothing_is_written() {
     let (status, out, error) = run(&[&["plan", &file, "--json"], &options[..]].concat());
     assert_eq!((status, error.as_str()), (Some(0), ""));
     assert!(out.contains("\"threads\": 1\n"), "{out}");
-    // Half of 2 GiB is for what the I/O layer keeps, and a sixteenth for the results
-    // that wait (EN-23, EN-31).
-    let memory = r#""memory": {"budget":2147483648,"chunks":939524096}"#;
+    // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
+    // I/O layer, which local files do not use (EN-23).
+    let memory = r#""memory": {"budget":2147483648,"chunks":2013265920}"#;
     assert!(out.contains(memory), "{out}");
-    let (status, out, error) = run(&[&["run", &file], &options[..]].concat());
-    assert_eq!((status, out.as_str()), (Some(1), ""));
-    assert!(error.contains("does not run pipelines yet"), "{error}");
-    assert_eq!(error.lines().count(), 1, "{error}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
 
@@ -513,11 +509,12 @@ fn warnings_of_a_plan() {
         of_memory.starts_with("warning: `--memory` gives "),
         "{error}"
     );
-    for (command, status, last) in [("plan", 0, 0), ("run", 1, 1)] {
-        let (given, out, error) = run(&[command, &file, "--threads", "1000000"]);
-        assert_eq!(given, Some(status), "{error}");
+    for command in ["plan", "run"] {
+        let options = ["--threads", "1000000", "--no-progress"];
+        let (given, out, error) = run(&[&[command, &file], &options[..]].concat());
+        assert_eq!(given, Some(0), "{error}");
         let lines: Vec<&str> = error.lines().collect();
-        assert_eq!(lines.len(), 3 + last, "{error}");
+        assert_eq!(lines.len(), 3, "{error}");
         assert!(
             lines[..3].iter().all(|l| l.starts_with("warning: ")),
             "{error}"
@@ -540,7 +537,7 @@ fn a_chunk_beyond_the_budget() {
     assert_eq!(status, Some(0), "{error}");
     assert!(out.contains(r#""chunks_over_memory":1"#), "{out}");
     assert!(
-        error.starts_with("warning: 1 of 1 chunks need more memory than the 448.0 KiB"),
+        error.starts_with("warning: 1 of 1 chunks need more memory than the 960.0 KiB"),
         "{error}"
     );
     assert!(
@@ -576,12 +573,14 @@ fn a_pipeline_from_a_pipe() {
     let (reader, mut writer) = std::io::pipe().unwrap();
     std::io::Write::write_all(&mut writer, pipeline(WEST, SUMMARISE).as_bytes()).unwrap();
     drop(writer);
-    let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command
         .args(["plan", "/dev/stdin"])
         .current_dir(data())
         .stdin(reader)
-        .output()
-        .unwrap();
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = running::output(&mut command);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
 }
@@ -595,14 +594,14 @@ fn a_closed_standard_output() {
     for form in [&[][..], &["--json"]] {
         let (reader, writer) = std::io::pipe().unwrap();
         drop(reader);
-        let output = Command::new(env!("CARGO_BIN_EXE_lasr"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        command
             .args(["plan", &file])
             .args(form)
             .current_dir(data())
             .stdout(writer)
-            .stderr(Stdio::piped())
-            .output()
-            .unwrap();
+            .stderr(Stdio::piped());
+        let output = running::output(&mut command);
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }
