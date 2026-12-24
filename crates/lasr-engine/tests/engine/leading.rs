@@ -149,11 +149,14 @@ fn gave(
     // Messages come as chunks end.
     let mut warnings = warnings.into_inner().unwrap();
     warnings.sort();
-    let mut lines: Vec<String> = (log.read("log").lines())
-        .filter(|line| line.contains("Chunk "))
-        .map(without_times)
-        .collect();
+    let mut lines: Vec<String> = log.read("log").lines().filter_map(of_chunk).collect();
     lines.sort();
+    // "1/2 (name): 12 points, …"
+    let points = lines.iter().map(|line| -> u64 {
+        let (_, after) = line.split_once("): ").unwrap();
+        after.split(' ').next().unwrap().parse().unwrap()
+    });
+    assert_eq!(Some(points.sum()), ended.report.measured.points_kept);
     Ok(Gave {
         result: without_dir(to_json(&ended.results)),
         stages,
@@ -167,14 +170,12 @@ fn gave(
     })
 }
 
-/// A line of a log without what depends on time.
-fn without_times(line: &str) -> String {
-    let words = line.split(' ');
-    let is_time = |word: &&str| {
-        let word = word.trim_end_matches([',', 's', ';']);
-        !(word.contains(['.', ':']) && word.chars().any(|c| c.is_ascii_digit()))
-    };
-    words.filter(is_time).collect::<Vec<_>>().join(" ")
+/// The part of a line of a log that tells of a chunk, without its time.
+fn of_chunk(line: &str) -> Option<String> {
+    let (_, of) = line.split_once("Chunk ")?;
+    let is_time = |word: &&str| word.contains('.') && word.parse::<f64>().is_ok();
+    let words = of.split(' ').filter(|word| !is_time(word));
+    Some(words.collect::<Vec<_>>().join(" "))
 }
 
 /// A stage that leads, or `stop_if`.
@@ -207,13 +208,13 @@ fn leads(r: &mut Rng) -> Value {
 /// which no stage leads, whatever the threads and the memory.
 #[test]
 fn a_run_gives_what_it_gives_without_leading_stages() {
-    check(1..9);
+    check(1..6);
 }
 
 #[test]
 #[ignore = "takes a minute without optimizations"]
 fn many_runs_give_what_they_give_without_leading_stages() {
-    check(9..150);
+    check(6..150);
 }
 
 fn check(seeds: std::ops::Range<u64>) {
