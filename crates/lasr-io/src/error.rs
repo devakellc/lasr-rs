@@ -819,6 +819,8 @@ impl Error {
             | Self::IndexMismatch { .. }
             | Self::UnitTooLarge { .. }
             | Self::ChunksTooMany { .. }
+            // A disk that takes nothing fails every later chunk as well (D419).
+            | Self::Output { .. }
             | Self::NotTheFile { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
@@ -844,7 +846,6 @@ impl Error {
             | Self::InvalidRaster { .. }
             | Self::UnsupportedRaster { .. }
             | Self::PointValue { .. }
-            | Self::Output { .. }
             | Self::Catalog { .. }
             | Self::SameFile { .. }
             | Self::UnknownInput { .. }
@@ -1495,6 +1496,12 @@ mod tests {
             reason: "x".into(),
         };
         assert!(!damaged.concerns_run());
+        // What cannot be written is no matter of one source (D419).
+        let output = Error::Output {
+            location: "x".into(),
+            error: io::Error::from(io::ErrorKind::StorageFull),
+        };
+        assert!(output.concerns_run());
     }
 
     /// An error of how the run is set up is of no unit (IO-17, D145).

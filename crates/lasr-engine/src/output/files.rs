@@ -51,6 +51,8 @@ struct State {
     /// The names of those that were committed, but for the ones of chunks that ended
     /// well.
     named: HashSet<PathBuf>,
+    /// How many those of chunks that ended well were.
+    of_chunks: usize,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
 }
@@ -304,7 +306,15 @@ impl OutputFiles {
 
     /// The chunk of an output ended well: nobody will ask for it.
     pub(crate) fn settle(&self, output: &OutputPath) {
-        self.0.lock().named.remove(output.target());
+        let mut state = self.0.lock();
+        if state.named.remove(output.target()) {
+            state.of_chunks += 1;
+        }
+    }
+
+    /// How many files of chunks that ended well were committed by then.
+    pub(crate) fn of_chunks(&self) -> usize {
+        self.0.lock().of_chunks
     }
 
     /// Ends the run, well or not: every file that is not committed is removed,

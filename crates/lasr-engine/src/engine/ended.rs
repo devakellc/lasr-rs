@@ -7,7 +7,7 @@ use std::time::Instant;
 use lasr_io::MAX_OPEN_FILES;
 
 use super::Settings;
-use super::chunk::Counted;
+use super::chunk::{Counted, is_of_output};
 use super::contract::name;
 use super::telling::{Telling, begun, shown};
 use crate::output::{Leftovers, write_text};
@@ -189,6 +189,10 @@ impl<'t, 'c> Closing<'t, 'c> {
             }
             None => shown(&failure.error),
         });
+        let message = message.map(|message| match &error {
+            Some(failure) if is_of_output(&failure.error) => message + &self.files_there(),
+            _ => message,
+        });
         let mut ran = self.ran.take();
         let of_runner = ran.iter().flat_map(|ran| &ran.outcome.warnings);
         of_runner.for_each(|warning| telling.of_run(warning.to_string()));
@@ -261,6 +265,28 @@ impl<'t, 'c> Closing<'t, 'c> {
         // So that who waits for 100 finds every file (D207).
         telling.finish(ended.error.is_none() && ended.unwritten.is_empty());
         ended
+    }
+
+    /// The files of chunks that are there when the run ends because one could not be
+    /// written, for its message (D419); empty when it writes none.
+    fn files_there(&self) -> String {
+        let (plan, files) = (self.plan, self.settings.files);
+        let stages = 0..plan.pipeline().stages().len();
+        let places = plan.chunks().iter().map(|chunk| chunk.place());
+        let outputs = places.flat_map(|place| {
+            (stages.clone()).filter_map(move |stage| plan.outputs().of_chunk(stage, place))
+        });
+        let mut outputs = outputs.peekable();
+        if outputs.peek().is_none() {
+            return String::new();
+        }
+        // Those of the chunk that failed, and what was written in its turn.
+        let others = outputs.filter(|file| files.is_named(file)).count();
+        match files.of_chunks() + others {
+            0 => "; the run ends, and no file of a chunk is there".into(),
+            1 => "; the run ends, and one file of a chunk is there".into(),
+            count => format!("; the run ends, and {count} files of chunks are there"),
+        }
     }
 
     /// The numbers of the report.

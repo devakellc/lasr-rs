@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::corpus::Image;
 use super::made::{Dir, text};
-use super::runs::{FAR, Way, image, made};
+use super::runs::{FAR, Way, image, made, made_failing};
 
 /// Numbers that a seed gives.
 struct Random(u64);
@@ -256,7 +256,7 @@ fn as_in_one(seed: u64) -> String {
         );
         json!(all)
     };
-    let one = found(&[whole.clone()], &json!({}), &stages, &FAR[..1]);
+    let one = found(std::slice::from_ref(&whole), &json!({}), &stages, &FAR[..1]);
     let chunk = random.one_of(&[17.0, 25.0, 33.0]);
     let buffer = random.one_of(&[0.0, 0.0, 12.0]);
     let catalog = json!({"chunk": chunk, "buffer": buffer});
@@ -544,9 +544,9 @@ fn files_that_are_run_alone_have_their_own_trees() {
     }
 }
 
-/// `--keep-going`: a chunk whose file cannot be written has no trees. The others have those
-/// of a run in one, their numbers have no gap, and the trees of the chunk that failed keep
-/// the crowns that others show, with numbers beyond.
+/// `--keep-going`: a chunk that fails has no trees. The others have those of a run in one,
+/// their numbers have no gap, and the trees of the chunk that failed keep the crowns that
+/// others show, with numbers beyond.
 #[test]
 fn a_chunk_that_fails_takes_only_its_own_trees() {
     let dir = Dir::new();
@@ -556,28 +556,14 @@ fn a_chunk_that_fails_takes_only_its_own_trees() {
             let dir = Dir::new();
             let mut stages = both(&dir, connected);
             stages.truncate(3);
-            // A file for each chunk. In the way of one lies a directory.
-            stages.push(
-                json!({"algoname": "triangulate", "max_edge": 5, "use_attribute": "Z",
-                "output": dir.text("*_x.geojson")}),
-            );
+            // No point lies there: the stage in its place is what fails.
+            stages.push(json!({"algoname": "filter", "filter": "Z < -1"}));
             let text = text(&files, &json!({"chunk": 20}), &json!(stages));
-            // It is there from the first question of the run on: the plan would refuse it.
-            let began = std::sync::Once::new();
-            let breaks = || {
-                if breaks {
-                    began.call_once(|| {
-                        std::fs::create_dir(dir.0.join("whole_4_x.geojson")).unwrap();
-                        std::fs::write(dir.0.join("whole_4_x.geojson/in"), "").unwrap();
-                    });
-                }
-                false
-            };
-            made(&String::from_utf8(text).unwrap(), &dir, way, &breaks)
+            let text = String::from_utf8(text).unwrap();
+            // One with others around it.
+            made_failing(&text, &dir, way, &|| false, breaks.then_some(4))
         };
         let whole = ran(MANY[0], false).well();
-        let names: Vec<_> = whole.files.keys().cloned().collect();
-        assert!(names.contains(&"whole_4_x.geojson".to_owned()), "{names:?}");
         let whole = Numbered::of(&whole.files);
         let mut first: Option<BTreeMap<String, Vec<u8>>> = None;
         for way in MANY {
@@ -618,6 +604,69 @@ fn a_chunk_that_fails_takes_only_its_own_trees() {
         let numbers: Vec<_> = beyond.keys().copied().collect();
         let from = left.places.len();
         assert_eq!(numbers, (from..from + numbers.len()).collect::<Vec<_>>());
+    }
+}
+
+/// D419: a file of a chunk that cannot get its name ends the run, whatever its format and
+/// also when it keeps going. The message names it, and says how many files are there.
+#[test]
+fn a_file_of_a_chunk_that_cannot_be_written_ends_the_run() {
+    let source = Dir::new();
+    let files = one_file(&source, 82);
+    let stages: [(&str, Value); 3] = [
+        ("las", json!({"algoname": "write_las"})),
+        (
+            "tif",
+            json!({"algoname": "rasterize", "res": 1, "method": "max"}),
+        ),
+        (
+            "geojson",
+            json!({"algoname": "triangulate", "max_edge": 5, "use_attribute": "Z"}),
+        ),
+    ];
+    for (format, stage) in stages {
+        let mut most = 0;
+        for (threads, keep_going) in [(1, false), (1, true), (8, true)] {
+            let dir = Dir::new();
+            let mut stage = stage.clone();
+            stage["output"] = dir.text(&format!("*_x.{format}")).into();
+            let text = text(&files, &json!({"chunk": 20}), &json!([stage]));
+            // It is there from the first question of the run on: the plan would refuse it.
+            let (blocked, began) = (format!("whole_6_x.{format}"), std::sync::Once::new());
+            let blocks = || {
+                began.call_once(|| {
+                    std::fs::create_dir(dir.0.join(&blocked)).unwrap();
+                });
+                false
+            };
+            let way = Way {
+                keep_going,
+                ..way(threads, 1 << 32)
+            };
+            let made = made(&String::from_utf8(text).unwrap(), &dir, way, &blocks);
+            let ended = made.ended;
+            assert!(ended.error.is_some() && ended.failed.is_empty(), "{format}");
+            assert!(ended.results.is_empty(), "{format}");
+            // The whole files alone, and nothing under a temporary name.
+            let there = made.files.len();
+            assert!(
+                made.files
+                    .keys()
+                    .all(|name| name.ends_with(&format!("_x.{format}")))
+            );
+            let count = match there {
+                0 => "; the run ends, and no file of a chunk is there".to_owned(),
+                1 => "; the run ends, and one file of a chunk is there".to_owned(),
+                _ => format!("; the run ends, and {there} files of chunks are there"),
+            };
+            let message = ended.message.unwrap();
+            assert!(
+                message.contains(&blocked) && message.ends_with(&count),
+                "{message}"
+            );
+            most = most.max(there);
+        }
+        assert!(most > 1, "{format}: {most} files");
     }
 }
 

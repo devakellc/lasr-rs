@@ -10,7 +10,7 @@ use lasr_core::{PointCloud, RasterView};
 use super::contract::{OfRun, OfTrees, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
-use crate::output::OutputFiles;
+use crate::output::{OutputError, OutputFiles};
 use crate::pipeline::{ConnectKey, StageName};
 use crate::raster_file::{RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
@@ -107,6 +107,20 @@ impl std::fmt::Display for InStage {
 impl std::error::Error for InStage {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.error.source()
+    }
+}
+
+/// Whether an error says that an output could not be created, written or given its name.
+pub(super) fn is_of_output(error: &Error) -> bool {
+    let of_io = |error: &lasr_io::Error| matches!(error, lasr_io::Error::Output { .. });
+    match error {
+        Error::Io(error) => of_io(error),
+        Error::Run(error) => {
+            let named = error.downcast_ref::<InStage>();
+            let error = named.map_or(error, |named| &named.error);
+            error.is::<OutputError>() || error.downcast_ref().is_some_and(of_io)
+        }
+        _ => false,
     }
 }
 

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::corpus::{self, CASES, Image, LARGE_CASES, is_as_lasr};
 use super::golden::{self, Manifest};
-use super::made::{Dir, Input, data, pool, run};
+use super::made::{Dir, Input, data, hooked, pool, run};
 use super::tiff::Tiff;
 
 /// How a run goes.
@@ -118,9 +118,30 @@ pub fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
 }
 
 pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
+    made_failing(text, dir, way, interrupted, None)
+}
+
+/// The same with a stage in the place of each `filter` that keeps all points and fails the
+/// chunk of this place.
+pub fn made_failing(
+    text: &str,
+    dir: &Dir,
+    way: Way,
+    interrupted: &(dyn Fn() -> bool + Sync),
+    fails: Option<usize>,
+) -> Made {
     let input = Input::of(text.as_bytes());
     let plan = input.plan();
-    let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
+    let call = |call: &'static str, chunk: Option<&StageChunk<'_>>| match (call, chunk) {
+        ("commit", Some(chunk)) if Some(chunk.plan().place()) == fails => {
+            Err(Error::Stage("it fails".into()))
+        }
+        _ => Ok(()),
+    };
+    let engine = match fails {
+        None => Engine::new(&plan).unwrap_or_else(|e| panic!("{e}")),
+        Some(_) => hooked(&plan, Needs::default(), &call),
+    };
     let warnings = Mutex::new(engine.warnings().to_vec());
     let tell = |message: Message<'_>| {
         if let Message::Warning(text) = message {
