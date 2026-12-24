@@ -23,8 +23,13 @@ use rayon::prelude::*;
 
 use super::{Cloth, Error, NEIGHBOURS, Parameters, filled};
 
-/// The particles of a block of work, for loops without an order.
-const WORK: usize = 1 << 14;
+/// The particles of a block of work, and the fewest for a thread, about half a
+/// millisecond of a step. With less the threads would wait for each other more
+/// than they work, all the more on a machine that is busy with something else.
+const WORK: usize = 1 << 16;
+/// The same for threads that work in bands. The tests take less, so that small
+/// clouds use them.
+const LEAST: usize = if cfg!(test) { 1 << 6 } else { WORK };
 /// The rows of a band, which are worked on at a time, 4 at least.
 const LANES: usize = 8;
 /// Those and the rows of their neighbours.
@@ -171,7 +176,9 @@ impl Fabric {
         let bands = self.rows.div_ceil(LANES);
         // More would only wait for each other.
         let useful = self.steps().div_ceil(LANES * LAG + REACH + STRIDE);
-        let threads = rayon::current_num_threads().min(bands).min(useful);
+        let threads = rayon::current_num_threads()
+            .min(useful)
+            .min(self.positions.len() / LEAST);
         // A band is taken by a thread that works on it at once, and waits for the
         // band before alone, which was taken before: nobody waits for a task that
         // has not started.

@@ -171,6 +171,13 @@ mod plain {
             plain
         }
 
+        /// The bits of the heights of the ground, and the particles that a search
+        /// left marked.
+        pub fn ground(&self) -> (Vec<u64>, Vec<bool>) {
+            let visited = self.particles.iter().map(|p| p.visited).collect();
+            (bits(&self.heights), visited)
+        }
+
         fn join(&mut self, a: (usize, usize), b: (usize, usize)) {
             let (a, b) = (a.1 * self.width + a.0, b.1 * self.width + b.0);
             self.particles[a].neighbours.push(b);
@@ -371,6 +378,8 @@ fn random_cloud(random: &mut Random) -> Cloud {
     let empty = random.of(&[0.0, 0.5]);
     let count = random.of(&[1, 4, 30, 700]);
     let offset = random.of(&[0.0, -31.0, 10_000_000.0]);
+    // Near 0 a height minus the way to it is not that height to the bit.
+    let base = random.of(&[0.0, 300.0]);
     let mut points = Vec::new();
     for _ in 0..count {
         let (x, y) = (random.unit() * width, random.unit() * height);
@@ -390,10 +399,10 @@ fn random_cloud(random: &mut Random) -> Cloud {
         points.push([
             offset + round(x),
             offset + round(y),
-            round(300.0 + ground + above),
+            round(base + ground + above),
         ]);
     }
-    points.push([offset, offset, 300.0]);
+    points.push([offset, offset, base]);
     Cloud::new(&points)
 }
 
@@ -424,6 +433,95 @@ fn the_cloth_is_that_of_one_particle_after_the_other() {
                 cloud.x.len()
             );
         }
+    }
+}
+
+/// Cloths whose last rows and columns fall on each place of a band.
+#[test]
+fn a_cloth_of_any_size_is_that_of_one_particle_after_the_other() {
+    let mut random = Random(3);
+    let parameters = Parameters {
+        cloth_resolution: 1.0,
+        iterations: 4,
+        ..Parameters::default()
+    };
+    for columns in 127..=133 {
+        for rows in [17, 18, 19, 23] {
+            let mut points = vec![
+                [0.0, 0.0, 9.0],
+                [columns as f64 - 4.0, rows as f64 - 4.0, 9.0],
+            ];
+            for _ in 0..columns * rows / 5 {
+                let (x, y) = (random.below(columns - 3), random.below(rows - 3));
+                points.push([x as f64, y as f64, random.unit()]);
+            }
+            let cloud = Cloud::new(&points);
+            let expected = plain::Plain::new(cloud.points(), &parameters).run(&parameters);
+            assert_eq!(expected.len(), columns * rows);
+            let found = on_threads(2, || cloud.drape(&parameters));
+            assert!(found == expected, "{columns} by {rows}");
+        }
+    }
+}
+
+/// Groups of up to 50 particles are not smoothed.
+#[test]
+fn a_small_group_stays() {
+    let (columns, rows) = (60, 4);
+    let cloth = Cloth {
+        columns,
+        rows,
+        x: 0.0,
+        y: 0.0,
+        start: 1.0,
+        step: 1.0,
+    };
+    for (size, laid) in [(50, false), (51, true)] {
+        let moves = |i: usize| (columns..columns + size).contains(&i);
+        let mut movable: Vec<bool> = (0..cloth.len()).map(moves).collect();
+        let mut positions: Vec<f64> = movable.iter().map(|&m| m.into()).collect();
+        let ground = vec![0.0; cloth.len()];
+        let marks = vec![0; cloth.len()];
+        smoothing::run(&mut positions, &mut movable, &ground, marks, &cloth).unwrap();
+        assert_eq!(positions.contains(&1.0), !laid);
+        assert_eq!(movable.contains(&true), !laid);
+    }
+}
+
+/// Points in a few rows and columns, so that most particles search among their
+/// neighbours, past marks that others left. The heights tell which point a
+/// search found.
+#[test]
+fn the_search_among_neighbours_is_that_of_lasr() {
+    let mut random = Random(2);
+    let parameters = Parameters {
+        cloth_resolution: 1.0,
+        ..Parameters::default()
+    };
+    let rounds = if cfg!(debug_assertions) { 400 } else { 20_000 };
+    for round in 0..rounds {
+        let mut lines = |side: usize| -> Vec<usize> {
+            let count = 1 + random.below(4);
+            (0..count).map(|_| random.below(side)).collect()
+        };
+        let (columns, rows) = (lines(22), lines(18));
+        let points = 1 + random.below(7);
+        let points: Vec<_> = (0..points)
+            .map(|i| {
+                [
+                    random.of(&columns) as f64,
+                    random.of(&rows) as f64,
+                    i as f64,
+                ]
+            })
+            .collect();
+        let cloud = Cloud::new(&points);
+        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        let found = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
+        let expected = plain::Plain::new(cloud.points(), &parameters).ground();
+        let stuck = found.stuck.iter().map(|&mark| mark != 0).collect();
+        let found = (bits(&found.heights), stuck);
+        assert!(found == expected, "round {round}, {points:?}");
     }
 }
 

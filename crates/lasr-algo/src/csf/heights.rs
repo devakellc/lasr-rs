@@ -10,9 +10,9 @@
 //!
 //! lasR makes each such search from scratch, over an area that grows with the
 //! square of the distance: two points in opposite corners of a square of 1 km
-//! would take it hours. Here the distance of every particle to the next height
-//! is worked out once, so that a search goes straight along the path that lasR
-//! finds.
+//! would take it hours. Here the distance of every particle to the next height,
+//! and the height that a search without marks finds, are worked out once. Only a
+//! search that a mark could change goes along its path, straight to the end.
 
 use std::collections::VecDeque;
 
@@ -28,6 +28,11 @@ const FAR: f64 = 9_999_999_999.0;
 pub(super) const STUCK: u8 = 1;
 /// No way to a height goes through here, in the search at hand.
 const DEAD: u8 = 2;
+/// Up to this distance a search goes along its path, which costs no more than to
+/// tell whether it has to.
+const CLOSE: u32 = 4;
+/// With more marks than this it does so too.
+const MANY: usize = 32;
 
 pub(super) struct Ground {
     /// Upside down.
@@ -49,19 +54,23 @@ pub(super) fn ground(
     let mut search = Search {
         own: &own,
         marks: stuck,
+        stuck: Vec::new(),
         distance: Vec::new(),
+        ends: Vec::new(),
         cloth,
     };
     for particle in 0..heights.len() {
         if heights[particle] <= NONE {
             if search.distance.is_empty() {
                 search.distance = filled(cloth, parameters, || u32::MAX)?;
+                search.ends = filled(cloth, parameters, || 0)?;
                 search.measure();
             }
             heights[particle] = search.from(particle);
         }
     }
     let stuck = search.marks;
+    debug_assert!(stuck.iter().all(|&mark| mark & DEAD == 0));
     Ok(Ground { heights, stuck })
 }
 
@@ -137,8 +146,13 @@ fn along_lines(own: &[f64], heights: &mut [f64], columns: usize) {
 struct Search<'a> {
     own: &'a [f64],
     marks: Vec<u8>,
+    /// The particles that are marked as stuck, but for those of a search without
+    /// a result.
+    stuck: Vec<usize>,
     /// How many steps from neighbour to neighbour the next height is away.
     distance: Vec<u32>,
+    /// The particle whose height a search finds when nothing is marked.
+    ends: Vec<u32>,
     cloth: &'a Cloth,
 }
 
@@ -153,6 +167,7 @@ impl Search<'_> {
         for (particle, &own) in self.own.iter().enumerate() {
             if own > NONE {
                 self.distance[particle] = 0;
+                self.ends[particle] = particle as u32;
                 // Those within the data have nobody to tell.
                 if self.neighbours(particle).any(|n| self.own[n] <= NONE) {
                     queue.push_back(particle);
@@ -160,10 +175,17 @@ impl Search<'_> {
             }
         }
         while let Some(particle) = queue.pop_front() {
-            let next = self.distance[particle] + 1;
+            let distance = self.distance[particle];
+            // All that are closer have their ends.
+            let closer = self
+                .neighbours(particle)
+                .find(|&n| self.distance[n] < distance);
+            if let Some(closer) = closer {
+                self.ends[particle] = self.ends[closer];
+            }
             for neighbour in self.neighbours(particle) {
                 if self.distance[neighbour] == u32::MAX {
-                    self.distance[neighbour] = next;
+                    self.distance[neighbour] = distance + 1;
                     queue.push_back(neighbour);
                 }
             }
@@ -173,14 +195,43 @@ impl Search<'_> {
     /// The height that lasR finds from a particle without one, and the marks that
     /// it leaves.
     fn from(&mut self, particle: usize) -> f64 {
-        let Some(found) = self.straight(particle) else {
+        let found = if self.free(particle) {
+            self.ends[particle] as usize
+        } else if let Some(found) = self.straight(particle) {
+            found
+        } else {
             return self.around(particle);
         };
-        self.marks[particle] |= STUCK;
+        self.stick(particle);
         for neighbour in self.neighbours(particle) {
             self.marks[neighbour] &= !STUCK;
         }
+        let marks = &self.marks;
+        self.stuck.retain(|&p| marks[p] & STUCK != 0);
         self.own[found]
+    }
+
+    fn stick(&mut self, particle: usize) {
+        self.marks[particle] |= STUCK;
+        self.stuck.push(particle);
+    }
+
+    /// Whether no marked particle can be in the way to a height: one that is lies
+    /// closer to it by the steps to get there, of 2 columns and rows at most. The
+    /// first step may go to a marked one.
+    fn free(&self, particle: usize) -> bool {
+        let distance = self.distance[particle];
+        if distance <= CLOSE || distance == u32::MAX || self.stuck.len() > MANY {
+            return false;
+        }
+        let place = |p: usize| (p % self.cloth.columns, p / self.cloth.columns);
+        let (column, row) = place(particle);
+        self.stuck.iter().all(|&other| {
+            let (x, y) = place(other);
+            let apart = column.abs_diff(x).max(row.abs_diff(y));
+            let steps = distance.saturating_sub(self.distance[other]);
+            steps < 2 || apart > 2 * steps as usize
+        })
     }
 
     /// The end of the first shortest way to a height, the neighbours being taken
@@ -224,7 +275,7 @@ impl Search<'_> {
     /// seen stays marked, so that all such searches together see each particle
     /// once.
     fn around(&mut self, particle: usize) -> f64 {
-        self.marks[particle] |= STUCK;
+        self.stick(particle);
         // The first ones are not marked, and can come twice.
         let mut seen: Vec<usize> = self.neighbours(particle).collect();
         let mut next = 0;
@@ -234,6 +285,8 @@ impl Search<'_> {
                 for particle in seen {
                     self.marks[particle] &= !STUCK;
                 }
+                let marks = &self.marks;
+                self.stuck.retain(|&p| marks[p] & STUCK != 0);
                 return self.own[at];
             }
             for neighbour in self.neighbours(at) {
