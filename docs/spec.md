@@ -515,7 +515,10 @@ A point cloud holds the points of one chunk as one column per attribute.
 - **DM-12.** A loaded point cloud and a batch hold at most 2³² − 1 points, so
   indexes fit in `u32`. The planner refuses, before reading, a loaded chunk
   whose estimate exceeds this, and the check is repeated when the cloud is
-  assembled. Counters of streamed points are 64-bit and have no such limit.
+  assembled. A chunk of a source with an octree is looked at while the run is
+  planned when it covers so much of the box of the source that a quarter of 2³²
+  points could lie in it, and else when its units are listed, before it is read
+  (EN-14). Counters of streamed points are 64-bit and have no such limit.
 
 ### 4.3 Coordinates
 
@@ -3084,7 +3087,8 @@ a neighbour, or the area of a query.
   doing so the reader records the bounding box of each LAZ chunk and keeps it
   for the run, so later reads of the same file decode only the chunks that
   touch the region. The boxes are in the coordinates of the file (DM-16), so
-  that they serve chunks of any scale.
+  that they serve chunks of any scale. An uncompressed file is read in pieces of
+  1,000,000 records, whose boxes are kept in the same way (OQ-178).
 - **IO-50.** When several query chunks read the same plain file, the file is
   decoded once and its points are routed to those chunks.
 - **IO-51.** The engine never writes index files next to the inputs unless
@@ -3370,7 +3374,10 @@ Before reading any point the planner decides what to read and how.
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
   filter also reads it; an attribute removed before any use is not decoded;
-  a point cloud writer needs every attribute alive at its position.
+  a point cloud writer needs every attribute alive at its position. An attribute
+  that a stage writes is read even when its values are not used, since the stage
+  needs the column. Of buffer points the values that only a `write_las` without
+  `keep_buffer` reads are not used (D193).
 - **EN-12.** Chunks are made as in 4.4. In addition, in loaded mode, a
   by-file chunk on an octree source, or a rectangle query on one, whose
   estimated point count exceeds the split target is cut along the octree:
@@ -3409,7 +3416,10 @@ Before reading any point the planner decides what to read and how.
   is exact for octree sources and drives the bytes to fetch and the memory of
   decoding; and kept, the count of each unit times the share of its XY
   footprint inside the region. For a plain file read partly, kept is the
-  file's count times the area share, times 1.5.
+  file's count times the area share, times 1.5, and no more than is decoded. The
+  footprint of a unit is the part of its cube in the declared box of the source.
+  The units of a chunk are listed when they are asked for, for some chunks that
+  follow each other at a time, and not kept for all (EN-42, OQ-176).
 - **EN-14.** Planning of a remote EPT source is incremental: the hierarchy is
   loaded for the region of the chunks about to run, pruned by that region grown
   by the buffer (IO-39). A run over a whole dataset, and any automatic split,
@@ -4891,6 +4901,10 @@ they stay cheap:
 | OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. A `write_las` with `keep_buffer` to one file for the run writes the points of the buffer of each chunk: cut, the points along the inner cuts would be written more than once. EN-12 named none of the three. Options: (a) all three prevent the split; (b) `head n` and the merged file with buffers do, and the text of `info` is printed once for the pieces of a chunk, as built: it describes the source and needs no point, and a diagnostic stage must not make a large octree load whole; (c) none does. Recommendation: (b). Answered on 2026-12-24 (D208): (b) | Answered; `info` is built by P2a-6b |
 | OQ-172 | What `set_crs` does with a WKT that cannot be parsed, or that is longer than is parsed, and what with a code outside the EPSG table that comes with a WKT. DM-37 named neither. They are two questions. The WKT: lasR fails on one that GDAL cannot import. Options: (a) an error at plan time, as built; (b) the text is taken as it is, with a warning, as the WKT of a file is. Recommendation: (a): a text typed into a pipeline can be corrected, one in a file cannot. The code: lasR takes any code of PROJ's database and ignores the WKT (V57): it runs with 9473 and with 5713 beside a WKT, and fails with 999999 (run in the reference image). Options: (a) an error, as for the code alone; (b) the code is accepted and is the one reported, with a warning when the root of the WKT carries another, as built. Recommendation: (b): the WKT is the CRS, and the table, which lacks many valid codes, has nothing to add to it. Answered on 2026-12-24 (D209): (a for the WKT, b for the code) | Answered |
 | OQ-173 | What a stage does with a name that the points lack when the source has extra-bytes descriptors that were not read (D166, more than are read). The plan asks for an error where a condition, a metric or a stage names one. `add_attribute`, `remove_attribute(s)` and `keep_attributes` accept an unknown name otherwise. Options: (a) an error for all of them, as built: an attribute would be there twice, stay, or be lost without a word; (b) an error only where a value is read or written, a warning for the others. Recommendation: (a): such a file is damaged or made to do harm, and the message names the cause. Answered on 2026-12-24 (D210): (a) | Answered |
+| OQ-176 | For how many chunks at a time the units are listed. The cache of read units (IO-12) wants to know every chunk that needs a unit, and a run can have a million chunks over files of a million units (EN-42). Options: (a) for a window of chunks that follow each other, as built: up to 4,096 chunks, 128 open sources and 1,048,576 uses of a unit; a unit that chunks of two windows need can be read twice; (b) for the whole run, with an error above a limit. Recommendation: (a) | Open |
+| OQ-177 | Which chunk decides the schema of a merged file when `stop_if` stops the first ones. D195 names chunk 0. Options: (a) the first chunk whose points are read, as built; (b) chunk 0 all the same: the file would take the attributes and the scale of a source of which it holds no point. Recommendation: (a) | Open |
+| OQ-178 | Whether an uncompressed LAS file is read in pieces whose boxes are kept, as IO-49 says for the chunks of a LAZ file. Options: (a) yes, by the million records, as built: 16 bytes for each piece, and later chunks leave out what lies beside them; (b) no: each chunk reads the whole file. Recommendation: (a) | Open |
+| OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -6635,3 +6649,16 @@ cloud (2026-12-24):
   merged file with buffers, and ST-2 says how often `info` prints (D208).
 - The corpus names V17 for the two flags that lasR clears with `Withheld` in
   `remove_attributes`, which its header had left out.
+
+P2a-3b, read plans: what a run reads, decided before it reads points
+(2026-12-24):
+
+- EN-11 says that an attribute a stage writes is read, and what is not used of
+  buffer points.
+- EN-13 says what the footprint of a unit is, that the estimate of a plain file
+  is no more than is decoded, and that units are listed for some chunks at a
+  time (OQ-176).
+- DM-12 says when a chunk of an octree source is looked at (OQ-179), and IO-49
+  that an uncompressed file is read in pieces (OQ-178).
+- An index found wrong ends the run, as D191 says (EN-44).
+- New: OQ-176 to OQ-179.
