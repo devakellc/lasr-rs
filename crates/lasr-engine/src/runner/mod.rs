@@ -3,10 +3,11 @@
 //!
 //! What is done with a chunk is a closure of the caller, so that this module
 //! knows nothing of reading or of stages. [`Runner::run`] starts the chunks in
-//! their order, as far as their estimates fit the memory (EN-24). Each has a thread of its own, its coordinator, outside the
-//! [`Pool`] of threads that compute (EN-19). The closure runs there: it may wait
-//! for a source or for its turn in an output, and gives what is to be computed
-//! to the pool through its [`Chunk`]:
+//! their order, as far as their estimates fit the memory (EN-24). Each has a
+//! thread of its own, its coordinator, outside the [`Pool`] of threads that
+//! compute (EN-19). The closure runs there: it may wait for a source or for its
+//! turn in an output, and gives what is to be computed to the pool through its
+//! [`Chunk`]:
 //!
 //! - [`Chunk::compute`] runs one job, in which loops of rayon, [`try_map`],
 //!   [`reduce_blocks`] and [`sum`] use the whole pool;
