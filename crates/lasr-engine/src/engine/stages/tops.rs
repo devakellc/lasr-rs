@@ -273,11 +273,11 @@ impl<'p> LocalMaximum<'p> {
         let mut state = ChunkVectors::default();
         let mut owned = trees
             .owned()
-            .map(|tree| self.feature(trees, tree))
+            .map(|(place, tree)| (tree.key, self.feature(trees, (place, tree))))
             .peekable();
         while owned.peek().is_some() {
             chunk.runner().check()?;
-            vectors.add(chunk, &mut state, owned.by_ref().take(FEATURES).collect())?;
+            vectors.add_trees(chunk, &mut state, owned.by_ref().take(FEATURES).collect())?;
         }
         vectors.end(chunk, state)
     }
@@ -565,6 +565,10 @@ impl Execute for LocalMaximum<'_> {
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
         self.vectors.as_mut().map_or(Ok(()), |v| v.prepare(files))
+    }
+
+    fn grown(&self) -> u64 {
+        self.vectors.as_ref().map_or(0, VectorOutput::grown)
     }
 
     fn sink(&self) -> Option<&dyn Ordered> {

@@ -2,19 +2,21 @@
 //! `local_maximum` that gives the trees.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_engine::engine::{Engine, Execute, Message, Own, Settings, StageChunk, StageRun};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
+use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use lasr_engine::trees::{Tree, TreeKey, Trees};
 use serde_json::{Value, json};
 
 use super::golden;
-use super::made::{Dir, Input, no_files, pool, run, tiles};
+use super::made::{Dir, Input, data, no_files, pool, run, tiles};
 
 /// Which trees a run has.
 enum Woods {
@@ -26,6 +28,8 @@ enum Woods {
 
 struct Planter<'t> {
     woods: &'t Woods,
+    /// When it had the points of a chunk last.
+    began: &'t Mutex<Option<Instant>>,
     /// The points that the chunk gets, by their places, and their intensities.
     seen: &'t Mutex<Vec<([f64; 3], f64)>>,
 }
@@ -50,6 +54,7 @@ impl Execute for Planter<'_> {
     }
 
     fn points(&self, _: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Vec<Tree>, Error> {
+        *self.began.lock().unwrap() = Some(Instant::now());
         // Only what a stage reads is there.
         let intensities = golden::attribute_values(points, "Intensity");
         let intensities = intensities.map(Result::unwrap);
@@ -168,10 +173,16 @@ fn metrics(
     let input = Input::new(files, catalog, &json!(stages));
     let plan = input.plan();
     let warnings = plan.warnings().iter().map(ToString::to_string).collect();
-    let seen = Mutex::new(Vec::new());
+    let (seen, began) = (Mutex::default(), Mutex::new(None));
     let engine = Engine::with(&plan, |setup| {
         let is_planter = matches!(setup.stage().operation(), Operation::LocalMaximum { .. });
-        is_planter.then(|| Own::new(Planter { woods, seen: &seen }))
+        is_planter.then(|| {
+            Own::new(Planter {
+                woods,
+                began: &began,
+                seen: &seen,
+            })
+        })
     });
     let told = Mutex::new(Vec::new());
     let tell = |message: Message<'_>| {
@@ -366,6 +377,10 @@ fn trees_without_points_around() {
         );
         assert_eq!(done.open(), [0; 0]);
     }
+    // Chunks without a point say too what may lie beyond them.
+    let keys = json!({"k": 3, "metrics": "count"});
+    let told = metrics(&tiles(), &json!({"chunk": 45}), &woods, &keys, "X > -1", 2);
+    assert!(told.open()[0] >= 2, "{:?}", told.told);
     // One neighbour alone has no deviation.
     let done = metrics(
         &tiles(),
@@ -379,6 +394,120 @@ fn trees_without_points_around() {
         assert!(feature["properties"]["z_mean"].is_number());
         assert_eq!(feature["properties"]["z_sd"], Value::Null, "{feature}");
     }
+}
+
+/// The features are those of the tops that `local_maximum` wrote, with their numbers and
+/// places to the bit: a tree of two queries once in a file of the run, with the neighbours
+/// that it has in one chunk.
+#[test]
+fn the_features_are_those_of_the_tops() {
+    let chm = json!({"algoname": "rasterize", "res": 3, "method": "max", "uid": "chm"});
+    let points = json!({"algoname": "local_maximum", "ws": 6, "min_height": -1e3, "uid": "t"});
+    let mut cells = points.clone();
+    cells["connect"] = "chm".into();
+    let whole = json!({"algoname": "reader"});
+    // Two discs that overlap, and one that is far from them.
+    let queries = json!({"algoname": "reader", "xcenter": [1008.0, 1016.0, 1060.0],
+        "ycenter": [2010.0, 2012.0, 2030.0], "radius": [20.0, 22.0, 9.0]});
+    let around = json!({"algoname": "neighborhood_metrics", "connect": "t", "k": 5, "r": 7,
+        "metrics": NAMES});
+    for before in [vec![points], vec![chm, cells]] {
+        let of = |reader: &Value, catalog: &Value, name: &str, threads| {
+            let dir = Dir::new();
+            let mut first = json!({"algoname": "build_catalog", "files": tiles()});
+            let more = catalog.as_object().unwrap().clone();
+            first.as_object_mut().unwrap().extend(more);
+            let mut stages = vec![first, reader.clone()];
+            stages.extend(before.iter().cloned());
+            stages.push(around.clone());
+            let names = ["tops", "around"].map(|of| dir.text(&name.replace('?', of)));
+            let last = stages.len() - 1;
+            stages[last - 1]["output"] = names[0].clone().into();
+            stages[last]["output"] = names[1].clone().into();
+            let input = Input::of(json!({ "pipeline": stages }).to_string().as_bytes());
+            let plan = input.plan();
+            let (pool, none) = (pool(threads), no_files());
+            let ended = run(Engine::new(&plan).unwrap(), &pool, &none, |_| ());
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            let files = ended.results.iter().map(|result| match result {
+                StageResult::Vectors { files, .. } => files.clone(),
+                other => panic!("{other:?}"),
+            });
+            let features = |files: Vec<String>| -> Vec<Value> {
+                let of = |file: &String| {
+                    let text = std::fs::read_to_string(file).unwrap();
+                    let file: Value = serde_json::from_str(&text).unwrap();
+                    file["features"].as_array().unwrap().clone()
+                };
+                files.iter().flat_map(of).collect()
+            };
+            let [tops, around] = files.map(features).collect::<Vec<_>>().try_into().unwrap();
+            assert_eq!(tops.len(), around.len());
+            for (top, feature) in tops.iter().zip(&around) {
+                assert_eq!(top["id"], feature["id"]);
+                assert_eq!(top["geometry"], feature["geometry"]);
+            }
+            around
+        };
+        let one = json!({"chunk": 1e7});
+        let all = sorted(of(&whole, &one, "?.geojson", 2));
+        assert!(all.len() > 15, "{}", all.len());
+        for catalog in [json!({}), json!({"chunk": 30})] {
+            for name in ["?.geojson", "*_?.geojson"] {
+                assert!(sorted(of(&whole, &catalog, name, 4)) == all, "{catalog}");
+            }
+        }
+        let some = of(&queries, &json!({}), "?.geojson", 4);
+        let ids: Vec<u64> = some.iter().map(|f| f["id"].as_u64().unwrap()).collect();
+        assert!(ids.iter().copied().eq(0..ids.len() as u64), "{ids:?}");
+        // A file for each query has its trees, those of both with one number.
+        let each = of(&queries, &json!({}), "*_?.geojson", 4);
+        // A cell is of one of them.
+        assert_eq!(each.len() > some.len(), before.len() == 1);
+        for feature in &each {
+            let id = feature["id"].as_u64().unwrap() as usize;
+            assert_eq!(*feature, some[id]);
+        }
+        if before.len() == 1 {
+            assert!(sorted(some).iter().all(|f| all.binary_search(f).is_ok()));
+        }
+    }
+}
+
+/// EN-45: a run that is told to stop does not measure around the trees that are left.
+#[test]
+fn a_run_is_stopped_among_the_trees() {
+    let (files, dir) = ([data("synthetic/pdrf6/dataset.las")], Dir::new());
+    let stages = json!([{"algoname": "local_maximum", "ws": 1, "uid": "t"},
+        {"algoname": "neighborhood_metrics", "connect": "t", "k": 300, "metrics": NAMES,
+         "output": dir.text("m.geojson")}]);
+    let input = Input::new(&files, &json!({}), &stages);
+    let plan = input.plan();
+    let took = |is_stopped: bool| {
+        let (seen, began) = (Mutex::default(), Mutex::new(None));
+        let engine = Engine::with(&plan, |setup| {
+            let is_planter = matches!(setup.stage().operation(), Operation::LocalMaximum { .. });
+            let planter = Planter {
+                woods: &Woods::Among,
+                began: &began,
+                seen: &seen,
+            };
+            is_planter.then(|| Own::new(planter))
+        });
+        let interrupted = || {
+            let began = began.lock().unwrap().is_some();
+            (is_stopped && began).then_some(Signal::Interrupt)
+        };
+        let ended = run(engine.unwrap(), &pool(1), &no_files(), |settings| {
+            settings.interrupted = &interrupted;
+        });
+        assert_eq!(ended.message.is_some(), is_stopped);
+        let began: Instant = began.lock().unwrap().unwrap();
+        began.elapsed()
+    };
+    let [whole, stopped]: [Duration; 2] = [false, true].map(took);
+    println!("{stopped:?} of {whole:?}");
+    assert!(stopped * 2 < whole, "{stopped:?} of {whole:?}");
 }
 
 #[test]

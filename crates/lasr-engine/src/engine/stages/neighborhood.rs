@@ -176,6 +176,10 @@ impl Execute for Neighborhood<'_> {
         self.vectors.prepare(files)
     }
 
+    fn grown(&self) -> u64 {
+        self.vectors.grown()
+    }
+
     fn sink(&self) -> Option<&dyn Ordered> {
         self.vectors.sink()
     }
@@ -222,15 +226,16 @@ impl Execute for Neighborhood<'_> {
                 Some(found) => &found.values[place * width..][..width],
                 None => &none,
             };
-            self.feature(tree, values)
+            (tree.key, self.feature(tree, values))
         });
         let mut vectors = ChunkVectors::default();
         loop {
-            let some: Vec<Feature> = owned.by_ref().take(TREES).collect();
+            let some: Vec<_> = owned.by_ref().take(TREES).collect();
             if some.is_empty() {
                 break;
             }
-            self.vectors.add(chunk, &mut vectors, some)?;
+            chunk.runner().check()?;
+            self.vectors.add_trees(chunk, &mut vectors, some)?;
         }
         Ok((self.vectors.end(chunk, vectors)?, open))
     }
