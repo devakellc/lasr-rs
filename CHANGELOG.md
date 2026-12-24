@@ -28,13 +28,17 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
   `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
   and LAZ files; `rasterize` with metrics, or with the values of `triangulate`,
-  to GeoTIFF files and virtual rasters; `filter_grid`, `sampling_pixel`,
+  to GeoTIFF files and virtual rasters; `triangulate` and `hulls`, which write
+  triangles and outlines to GeoJSON files; `region_growing`, which finds the crowns
+  of trees; `filter_grid`, `sampling_pixel`,
   `sampling_poisson` and `sampling_voxel`, which thin points, and `sort`;
   `classify_with_csf` and `classify_with_ptd` for the ground;
   `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
-  `load_matrix` with `transform_with`, which moves points by a matrix; and
-  `load_raster`, which reads GeoTIFF files. The [reference](docs/pipelines.md)
-  describes each, with examples.
+  `svd` for the shape of the neighbours of a point; `load_matrix` with
+  `transform_with`, which moves points by a matrix; `load_raster`, which reads
+  GeoTIFF files; and `local_maximum`, which finds the tops of trees among points
+  or in a raster and writes them to a GeoJSON file. The
+  [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 
@@ -58,8 +62,8 @@ notices first:
 - One number of threads takes the place of the four parallel strategies. The
   strategies of a pipeline are read and give that number.
 - No `.lax` file is written beside the sources.
-- `classify_with_ipf` looks as far as its `radius`, lasR only as far as the square
-  root of it.
+- `classify_with_ipf` looks as far as its `radius` and `svd` as far as its `r`,
+  lasR only as far as the square root of it.
 - `classify_with_csf` and `classify_with_ptd` give the same classes for every
   number of threads, and refuse points in degrees. `classify_with_ptd` converts
   its fixed lengths of 30 m and 0.75 m where the units are feet.

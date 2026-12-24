@@ -4336,3 +4336,82 @@ On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
 each of their crowns has cells whose centre is beyond the box of the file
 (V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
 4,383 by file and 4,514 in one chunk (V381).
+
+## P4a-3: the crowns of trees
+
+2026-12-24, the machine of 36 processors while other work ran on it, at a load
+of some 120: the figures are rough, and the two programs ran one after the
+other, not side by side. `crates/lasr-algo/examples/crowns.rs` makes rasters of
+2,000 by 2,000 cells and grows the crowns with `lasr_algo::crowns::grow`; lasR's
+class `LASRregiongrowing` grew them from the same file in the reference image
+(`crown_cases time`). Both work on one thread. The least of five runs in
+milliseconds, with the default parameters:
+
+| Raster | Trees | Cells in crowns | lasR | lasr-rs |
+|---|---|---|---|---|
+| trees 6 cells apart | 111,556 | 3,999,999 | 4,629 | 473 |
+| trees 12 cells apart, rough | 27,889 | 3,914,918 | 6,508 | 522 |
+| one crown over noise, `max_cr` 10⁶ | 1 | 1,875,880 | not run | 13,588 (one run) |
+
+- The labels of the first two are those of lasR in all 8,000,000 cells.
+- lasR goes over every cell of every region in each round. Here a region is left
+  out once a round added nothing to it, and a cell once no neighbour of it can
+  join.
+- The third is no forest, and shows what a hard case costs: one crown over noise
+  has a long border for as many rounds as it is wide. The caller can stop it.
+  The review of the kernel, on the same busy machine: 3.6 s for such a crown of
+  0.72 million cells and 25.6 s for one of 2.87 million, so that the time grows
+  as the power 1.4 of the cells, not as their square. `max_cr` bounds it.
+- Memory: at most 40 bytes a cell, 104 a crown and 12 a tree (`crowns::bytes`,
+  held by a test).
+
+## P4a-2: tops of trees
+
+2026-12-24, the machine of 36 processors, while other work ran on it: a load of
+110 to 145. The figures are rough for that; ours were run twice and differed by
+up to a third.
+
+The benchmark tile `503379`, 44,847,974 points, as an uncompressed file, every
+point counting (`min_height` 0 on heights above the sea). Seconds of the kernel,
+FX-30, and of lasR's `local_maximum`, which is what its run took beyond one of
+`summarise` (29.6 with one thread, 14.2 with 8):
+
+| `ws` | Threads | lasr-rs | lasR | Tops, lasr-rs | lasR |
+|---|---|---|---|---|---|
+| 3 | 1 | 10.9, 14.8 | 167 | 41,739 | 42,250 |
+| 3 | 8 | 3.6, 4.5 | 21 | 41,739 | 42,250 |
+| 5 | 1 | 11.6, 13.9 | 128 | 17,525 | 17,675 |
+| 5 | 8 | 4.6, 4.2 | 14 | 17,525 | 17,675 |
+
+- lasR has more tops since it asks for an equal height that is a top already
+  (OQ-350). That each of ours is one of lasR's is tested on lasR's own two clouds.
+- At most 42 bytes a point, most of them while the partition is built.
+- A search through all points takes some 0.2 s for one of them, or 100 days for
+  all.
+
+```sh
+export RAYON_NUM_THREADS=8
+cargo run --release -p lasr-algo --example tops_speed -- t.las 5 0
+```
+
+## P4c-3: the memory of outlines and triangles
+
+What `hulls` with `connect` and `triangulate` with `output` take beside the
+triangulation, counted by the allocator on 2026-12-24: 2,000 to 300,000 points,
+random, on a shaken lattice and in a strip of two rows, with `max_edge` from 0.8
+times the spacing up, just above it where most holes are, below 0 and 0.
+Coordinates had two decimals. A temporary test made them, which is not kept.
+
+| What | Measured at most | Counted |
+|---|---|---|
+| Which triangles a chunk owns | 2.07 bytes a point | 2 |
+| The numbers of these triangles, for `triangulate` | 8.07 bytes a point | 8 |
+| Making an outline, its places as positions included | 71 bytes a side | 156 |
+| An outline as a feature, and its text | 146 bytes a side | 220 |
+| A feature of 50,000 triangles, and its text | 26 MB | 36 MB on one thread, more on others |
+| The same in a chunk of fewer triangles | 1,144 bytes a point | 1,212 |
+
+The sides of an outline are up to 0.97 a point, most where `max_edge` is just
+above the spacing. No plan knows them: they are counted when the triangles are
+there. A side counts more than was measured since a coordinate can have 20
+characters.

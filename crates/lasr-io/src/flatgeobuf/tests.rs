@@ -134,10 +134,46 @@ fn what_is_taken_back_leaves_nothing() {
     assert_eq!(file(first, 3), file(whole, 3));
 
     let mut none = writer(&plan);
+    let start = none.mark();
     none.write(&of(9.0, 5)).unwrap();
+    let later = none.mark();
     none.take_back(&start).unwrap();
-    assert!(none.take_back(&mark).is_err());
+    for void in [start, later] {
+        let error = none.take_back(&void).unwrap_err().to_string();
+        assert!(error.contains("were taken back"), "{error}");
+    }
     assert_eq!(file(none, 0), file(writer(&plan), 0));
+}
+
+/// D408: a feature without a number is left out, with its box.
+#[test]
+fn features_get_the_numbers_of_their_trees() {
+    let plan = points();
+    let given = [9.0, 1.0, -9.0, 2.0].map(|x| point(x, 1.0));
+    let mut some = writer(&plan);
+    let encoded = plan.encode(&given).unwrap();
+    some.write_as(&encoded, &[None, Some(7), None, Some(3)])
+        .unwrap();
+    some.write_as(&encoded, &[None; 4]).unwrap();
+    let mut own = writer(&plan);
+    let kept = [(1.0, 7), (2.0, 3)].map(|(x, id)| Feature {
+        id: Some(id),
+        ..point(x, 1.0)
+    });
+    own.write(&plan.encode(&kept).unwrap()).unwrap();
+    assert!(file(some, 2) == file(own, 2));
+
+    let mut none = writer(&plan);
+    let mut refused = |numbers: &[Option<u64>], features: &Features| {
+        none.write_as(features, numbers).unwrap_err().to_string()
+    };
+    let error = refused(&[None; 3], &encoded);
+    assert!(error.contains("3 numbers are given for 4"), "{error}");
+    let error = refused(&[None, Some(1 << 63), None, None], &encoded);
+    assert!(error.contains("9223372036854775808"), "{error}");
+    let numbered = plan.encode(&kept).unwrap();
+    let error = refused(&[None; 2], &numbered);
+    assert!(error.contains("a number already"), "{error}");
 }
 
 #[test]

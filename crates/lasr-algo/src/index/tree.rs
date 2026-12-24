@@ -256,6 +256,16 @@ impl<const D: usize> KdTree<D> {
         most - count.left
     }
 
+    /// Calls `f` with the number of each point that [`within`](Self::within) finds, in no
+    /// order that says anything, and without memory for them.
+    pub(crate) fn each_within(&self, from: &At<D>, radius: f64, mut f: impl FnMut(u32)) {
+        let all = self.visit_circle(from, self.space.squared_radius(radius), |point| {
+            f(point);
+            ControlFlow::<()>::Continue(())
+        });
+        debug_assert!(all.is_continue());
+    }
+
     /// Calls `find` for each point of the index with its position and its number,
     /// in parallel, and puts what it returns at that number of `out`. The other
     /// values of `out` stay.

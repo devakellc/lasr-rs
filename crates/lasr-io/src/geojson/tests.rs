@@ -130,10 +130,77 @@ fn what_is_taken_back_leaves_nothing() {
     assert_eq!(finished(first, 3), whole(&[(1.0, 1), (2.0, 2)]));
 
     let mut none = writer(&plan);
+    let start = none.mark();
     none.write(&of(9.0, 5)).unwrap();
     none.take_back(&start).unwrap();
-    assert!(none.take_back(&mark).is_err());
     assert_eq!(finished(none, 0), whole(&[]));
+}
+
+/// The file is that of the features that have a number.
+#[test]
+fn a_feature_without_a_number_is_left_out() {
+    let plan = plan(GeometryType::Point, false, &[]);
+    let of = |places: &[f64]| {
+        let features: Vec<Feature> = places.iter().map(|&x| point(x, 1.0)).collect();
+        plan.encode(&features).unwrap()
+    };
+    let mut some = writer(&plan);
+    some.write_as(&of(&[1.0, 2.0]), &[None, None]).unwrap();
+    some.write_as(&of(&[]), &[]).unwrap();
+    some.write_as(&of(&[7.0, 8.0, 9.0]), &[None, Some(4), None])
+        .unwrap();
+    some.write_as(&of(&[8.0, 3.0]), &[None, Some(2)]).unwrap();
+    some.write_as(&of(&[5.0, 8.0]), &[Some(9), None]).unwrap();
+    let error = some.write_as(&of(&[1.0]), &[]).unwrap_err().to_string();
+    assert!(
+        error.contains("0 numbers are given for 1 features"),
+        "{error}"
+    );
+
+    let mut wanted = writer(&plan);
+    for (x, id) in [(8.0, 4), (3.0, 2), (5.0, 9)] {
+        wanted.write_numbered(&of(&[x]), id).unwrap();
+    }
+    let (found, wanted) = (finished(some, 3), finished(wanted, 3));
+    assert_eq!(found.0, wanted.0);
+    assert_eq!(found.1.bytes, wanted.1.bytes);
+}
+
+/// A mark whose place was taken back is in the middle of what came after.
+#[test]
+fn a_mark_serves_once() {
+    let plan = plan(GeometryType::Point, false, &[]);
+    let of = |x: f64, n: usize| plan.encode(&vec![point(x, 1.0); n]).unwrap();
+    let mut file = writer(&plan);
+    let first = file.mark();
+    file.write(&of(1.0, 1)).unwrap();
+    let second = file.mark();
+    file.take_back(&first).unwrap();
+    file.write(&of(-22.5, 2)).unwrap();
+    for void in [&second, &first] {
+        let error = file.take_back(void).unwrap_err().to_string();
+        assert!(error.contains("were taken back"), "{error}");
+    }
+    let (text, _) = finished(file, 2);
+    let read: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(read["features"].as_array().unwrap().len(), 2);
+}
+
+/// Of all pieces, whichever of them reaches farthest on a side.
+#[test]
+fn the_box_holds_every_piece() {
+    let plan = plan(GeometryType::Point, false, &[]);
+    let places = [(0.0, 0.0), (-3.0, 1.0), (1.0, -4.0), (5.0, 2.0), (2.0, 6.0)];
+    for turn in 0..places.len() {
+        let mut file = writer(&plan);
+        for i in 0..places.len() {
+            let (x, y) = places[(i + turn) % places.len()];
+            file.write(&plan.encode(&[point(x, y)]).unwrap()).unwrap();
+        }
+        let (_, written) = finished(file, 5);
+        let wanted = BoundingBox::new(-3.0, -4.0, 5.0, 6.0).unwrap();
+        assert_eq!(written.bounds, Some(wanted));
+    }
 }
 
 #[test]
@@ -314,6 +381,11 @@ fn a_crs_is_named_as_gdal_names_it() {
             codes(Some(32617), Some(4326)),
             "EPSG::32617",
             "EPSG:4326 is not known to be",
+        ),
+        (
+            codes(Some(99_999), Some(5703)),
+            ",crs:EPSG::99999,crs:EPSG::5703",
+            "has no EPSG:99999",
         ),
         (
             codes(None, Some(5703)),

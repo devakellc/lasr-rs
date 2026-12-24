@@ -9,7 +9,7 @@ use lasr_io::flatgeobuf::{self, FlatGeobufPlan, FlatGeobufWriter};
 use lasr_io::geojson::{self, GeoJsonPlan, GeoJsonWriter, VectorFormat, Written};
 use lasr_io::{Location, Warning};
 
-use super::write::of_run;
+use super::write::of_file;
 use crate::output::{OutputFile, OutputFiles, OutputPath, ScratchFile};
 use crate::runner::{Error, WAITING_MEMORY};
 
@@ -103,12 +103,12 @@ impl Plan {
 
     /// Creates the file, under a temporary name.
     pub(super) fn create(&self, path: &OutputPath, files: &OutputFiles) -> Result<Writer, Error> {
-        let out = files.create(path).map_err(of_run)?;
+        let out = files.create(path).map_err(of_file)?;
         let out = BufWriter::with_capacity(BUFFER, out);
         Ok(match self {
             Self::GeoJson(plan) => Writer::GeoJson(Box::new(GeoJsonWriter::create(plan, out)?)),
             Self::FlatGeobuf(plan) => {
-                let scratch = files.scratch(path).map_err(of_run)?;
+                let scratch = files.scratch(path).map_err(of_file)?;
                 Writer::FlatGeobuf(Box::new(FlatGeobufWriter::create(plan, out, scratch)?))
             }
         })
@@ -120,6 +120,14 @@ impl Features {
         match self {
             Self::GeoJson(features) => features.count(),
             Self::FlatGeobuf(features) => features.count(),
+        }
+    }
+
+    /// The bytes, also of features whose bytes were taken out.
+    pub(super) fn len(&self) -> usize {
+        match self {
+            Self::GeoJson(features) => features.len(),
+            Self::FlatGeobuf(features) => features.len(),
         }
     }
 
@@ -161,6 +169,21 @@ impl Writer {
             }
             (Self::FlatGeobuf(to), Features::FlatGeobuf(features)) => {
                 Ok(to.write_numbered(features, first)?)
+            }
+            _ => Err(MIXED),
+        }
+    }
+
+    /// Writes each feature with its number, but for those without one.
+    pub(super) fn write_as(
+        &mut self,
+        features: &Features,
+        numbers: &[Option<u64>],
+    ) -> Result<(), Error> {
+        match (self, features) {
+            (Self::GeoJson(to), Features::GeoJson(features)) => Ok(to.write_as(features, numbers)?),
+            (Self::FlatGeobuf(to), Features::FlatGeobuf(features)) => {
+                Ok(to.write_as(features, numbers)?)
             }
             _ => Err(MIXED),
         }

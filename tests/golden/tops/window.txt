@@ -1,0 +1,5 @@
+# The tops that lasR finds, made by tools/reference/tops.py.
+points 0 3 29,89,149,209
+points 0 4 29,89,149,209
+points 0 10 29,179
+cells 0 3 1029.5/2007.5/841,1029.5/2005.5/841,1029.5/2003.5/841,1029.5/2001.5/841

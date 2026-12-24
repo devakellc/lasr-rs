@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lasr_core::{Cell, PointCloud, RasterView};
-use lasr_engine::engine::{Connectable, Ended, Engine, Execute, Own, StageChunk, StageRun};
+use lasr_engine::engine::{Connectable, Ended, Engine, Execute, Needs, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{ConnectKey, ProductKind};
 use lasr_engine::plan;
@@ -18,7 +18,7 @@ use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Input, data, no_files, pool, run, tiles};
+use super::made::{Hooked, Input, data, no_files, pool, run, tiles};
 
 /// How many products there are.
 type Alive = Arc<AtomicUsize>;
@@ -284,6 +284,45 @@ fn a_product_lives_as_long_as_its_chunk() {
     let names = ["begin", "points", "take", "end", "commit"];
     let expected = [0, 1].map(|place| names.map(|name| (place, name)));
     assert_eq!(calls, expected.into_iter().flatten().collect());
+}
+
+/// It is gone before the chunk merges what it made and gives its output, which can wait
+/// long for the chunks before it.
+#[test]
+fn a_product_does_not_wait_with_the_output() {
+    let input = Input::new(&tiles(), &json!({}), &of_chunk());
+    let plan = input.plan();
+    let alive = Alive::default();
+    let maker = |call: &'static str, chunk: Option<&StageChunk<'_>>| match call {
+        "end" => chunk
+            .unwrap()
+            .give(Made::new("", ProductKind::Raster, 1, &alive)),
+        _ => Ok(()),
+    };
+    let merged = Mutex::new(Vec::new());
+    let taker = |call: &'static str, _: Option<&StageChunk<'_>>| {
+        match call {
+            "commit" => assert_eq!(alive.load(SeqCst), 1),
+            "merge" => merged.lock().unwrap().push(alive.load(SeqCst)),
+            _ => {}
+        }
+        Ok(())
+    };
+    let needs = Needs::default();
+    let engine = Engine::with(&plan, |setup| match setup.index() {
+        1 => Some(Own::new(Hooked {
+            needs,
+            call: &maker,
+        })),
+        2 => Some(Own::new(Hooked {
+            needs,
+            call: &taker,
+        })),
+        _ => None,
+    });
+    let ended = run(engine.unwrap(), &pool(1), &no_files(), |s| s.budget = 1);
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    assert_eq!(merged.into_inner().unwrap(), [0, 0]);
 }
 
 /// The run streams, and the product is there with the batches.

@@ -75,6 +75,24 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
 
         let mark = writer.mark();
         let numbered = piece.iter().any(|feature| feature.id.is_some());
+        // Each its own number, or none.
+        let each = (first.is_some() && how & 96 == 32).then(|| {
+            let mut one = || (bytes.next() & 3 > 0).then(|| bytes.word() >> 1);
+            (0..n).map(|_| one()).collect::<Vec<_>>()
+        });
+        if let Some(each) = each {
+            if let Err(error) = writer.write_as(&encoded, &each) {
+                assert!(numbered, "{error}");
+                continue;
+            }
+            for (mut feature, id) in piece.into_iter().zip(each) {
+                feature.id = id;
+                if id.is_some() {
+                    expected.push(feature);
+                }
+            }
+            continue;
+        }
         let result = match first {
             Some(first) => writer.write_numbered(&encoded, first),
             None => writer.write(&encoded),

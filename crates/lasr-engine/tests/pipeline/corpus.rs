@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
     CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
-    Pipeline, PixelMethod, Query, Stage, StopCondition, stages,
+    Pipeline, PixelMethod, Query, Stage, StopCondition, Windows, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -39,28 +39,17 @@ const REFUSED: [(&str, &str); 6] = [
     ),
 ];
 
-/// Whether a case has a stage of which not all keys are read yet, and that has no
-/// constructor: P4c-1 and P4c-2 bring them, and take this out.
-fn is_partly_read(case: &Value) -> bool {
-    let mut stages = case["pipeline"].as_array().unwrap().iter();
-    stages
-        .any(|stage| stage["algoname"] == "local_maximum" || stage["algoname"] == "region_growing")
-}
-
 #[test]
 fn every_pipeline_is_read_without_a_warning() {
     let (mut refused, mut waiting) = (Vec::new(), Vec::new());
     for (name, file) in cases() {
-        let text = load(&file);
-        let is_partly_read = is_partly_read(&text);
-        match read(&text) {
-            Ok(_) if is_partly_read => {}
+        match read(&load(&file)) {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
                 let error = error.to_string();
                 let planned =
                     ["3", "4"].map(|phase| format!("it is planned for phase {phase} of lasr-rs"));
-                if is_partly_read || planned.iter().any(|planned| error.ends_with(planned)) {
+                if planned.iter().any(|planned| error.ends_with(planned)) {
                     waiting.push(name);
                 } else {
                     refused.push((name, error));
@@ -192,7 +181,11 @@ fn construct(json: &Value) -> Stage {
         }
         "triangulate" => {
             let max_edge = number(take("max_edge"));
-            stages::triangulate(max_edge, &filter, string(take("use_attribute")))
+            stages::triangulate(max_edge, &filter, string(take("use_attribute")), output)
+        }
+        "hulls" => {
+            let connect = json.get("connect").map(|_| string(take("connect")));
+            stages::hulls(connect, output)
         }
         "load_raster" => {
             let band = take("band").as_u64().unwrap().try_into().unwrap();
@@ -231,6 +224,29 @@ fn construct(json: &Value) -> Stage {
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
         }
+        "local_maximum" => {
+            let ws = number(take("ws"));
+            let windows = match json.get("ws_lut") {
+                Some(_) => {
+                    let [min, step] = ["ws_lut_min", "ws_lut_step"].map(|k| number(take(k)));
+                    Windows::table(min, step, numbers(take("ws_lut")))
+                }
+                None => Windows::fixed(ws),
+            };
+            let (windows, min_height) = (windows.unwrap(), number(take("min_height")));
+            if json.get("connect").is_some() {
+                assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+                let connect = string(take("connect"));
+                stages::local_maximum_raster(connect, windows, min_height, output)
+            } else {
+                let [attribute, store] =
+                    ["use_attribute", "store_in_attribute"].map(|k| string(take(k)));
+                let record = boolean(take("record_attributes"));
+                let store = Some(store).filter(|name| !name.is_empty());
+                let ws = windows;
+                stages::local_maximum(ws, min_height, &filter, output, attribute, record, store)
+            }
+        }
         "sampling_voxel" => {
             assert_eq!(take("method"), "random");
             stages::sampling_voxel(number(take("res")), &filter, whole(take("shuffle_size")))
@@ -263,6 +279,12 @@ fn construct(json: &Value) -> Stage {
             let (n, class) = (n.try_into().unwrap(), class.try_into().unwrap());
             stages::classify_with_ivf(&res, n, class, &filter)
         }
+        "region_growing" => {
+            let [raster, seeds] = ["connect1", "connect2"].map(|key| string(take(key)));
+            let limits = ["th_tree", "th_seed", "th_cr", "max_cr"];
+            let [tree, seed, mean, most] = limits.map(|key| number(take(key)));
+            stages::region_growing(raster, seeds, tree, seed, mean, most, output)
+        }
         "sort" => stages::sort_points(boolean(take("spatial"))),
         "classify_with_csf" => {
             let mut single = |k| number(take(k)) as f32;
@@ -288,6 +310,17 @@ fn construct(json: &Value) -> Stage {
             let radius = number(take("radius"));
             stages::classify_with_ipf(radius, n as usize, class as u8, &filter)
         }
+        "svd" => {
+            let (k, r) = (take("k").as_u64().unwrap(), number(take("r")));
+            let features = string(take("features")).to_owned();
+            stages::geometry_features(
+                k as usize,
+                r,
+                &features,
+                boolean(take("always_up")),
+                &filter,
+            )
+        }
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -307,9 +340,6 @@ fn constructors_make_what_the_reader_reads() {
         }
         println!("{name}");
         let json = load(&file);
-        if is_partly_read(&json) {
-            continue;
-        }
         let (catalog, elements) = json["pipeline"].as_array().unwrap().split_first().unwrap();
         assert_eq!(catalog["algoname"], "build_catalog");
         let processing = &json["processing"];
@@ -352,9 +382,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and fourteen
-    // of phase 3.
-    assert_eq!(seen.len(), 29, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, fourteen of
+    // phase 3 and three of phase 4.
+    assert_eq!(seen.len(), 32, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
@@ -716,6 +746,13 @@ fn constructors_check_their_arguments() {
         (stages::classify_with_sor(8, nan, 18, &[]), "`m`"),
         (stages::classify_with_ipf(0.0, 1, 18, &[]), "`radius`"),
         (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
+        (stages::geometry_features(0, 0.0, "n", false, &[]), "`k`"),
+        (stages::geometry_features(8, nan, "n", false, &[]), "`r`"),
+        (stages::geometry_features(8, -1.0, "n", false, &[]), "`r`"),
+        (
+            stages::geometry_features(8, 0.0, "nx", false, &[]),
+            "letter 'x'",
+        ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),

@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::shape::{Features, Near};
 use lasr_algo::{Operand, csf, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
@@ -47,6 +48,8 @@ pub use lasr_algo::ptd::Parameters as Densification;
 pub use lasr_algo::sampling::Extreme;
 // The parameters of the cloth of `classify_with_csf`.
 pub use lasr_algo::csf::Parameters as Cloth;
+/// The windows of a `local_maximum` (FX-31), as `lasr-algo` has them.
+pub use lasr_algo::tops::{Tops, Windows, WindowsError};
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -159,7 +162,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
+    /// (D204), or what else lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -183,13 +186,6 @@ impl Stage {
                 _ => "",
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
-        }
-        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
-            return Err(PipelineError::Unsupported {
-                stage: StageName::new(None, operation.algoname()),
-                form: Some("with an `output`"),
-                support: catalogue::VECTORS,
-            });
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
@@ -379,6 +375,9 @@ pub enum Operation {
         /// The band, counted from 1.
         band: u32,
     },
+    /// `hulls` (ST-33): the box of each chunk, or with `connect` the outline of its
+    /// triangles.
+    Hulls,
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -486,6 +485,20 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `svd`, lasR's `geometry_features()` (ST-35, FX-35): attributes for the shape that
+    /// the neighbours of a point have.
+    Svd {
+        /// How many of the nearest neighbours count, the point among them; 0 for all
+        /// within `r`.
+        k: usize,
+        /// How near they are, in the unit of the coordinates: the distance itself, where
+        /// lasR looks as far as its square root (D288). 0 for any distance.
+        r: f64,
+        /// What is recorded.
+        features: Features,
+        /// Whether the normals look up.
+        always_up: bool,
+    },
     /// `classify_with_ipf` (FX-24): a class for the points with few others around.
     ClassifyWithIpf {
         /// How near a neighbour is, in the unit of the coordinates: the distance
@@ -496,12 +509,17 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
-    /// `local_maximum` (ST-31). Not run yet, and what else it has is not read.
+    /// `local_maximum` (ST-31): the tops of trees among the points, or among the cells of
+    /// the raster of `connect`, which has none of the attributes below.
     LocalMaximum {
-        /// The diameter of the window.
-        ws: f64,
-        /// The least height of a tree.
-        min_height: f64,
+        /// The windows, and the least height of a tree.
+        tops: Tops,
+        /// The attribute whose highest values are tops: `Z`, but for points.
+        attribute: String,
+        /// Whether a tree has other attributes of its point too.
+        record: bool,
+        /// The attribute that gets 1 at a top and 0 at every other point.
+        store_in: Option<String>,
     },
     /// `region_growing` (ST-32), whose raster is that of `connect1` and whose seeds are the
     /// trees of `connect2`. Not run yet.
@@ -583,6 +601,7 @@ impl Operation {
             Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
             Self::Triangulate { .. } => "triangulate",
             Self::LoadRaster { .. } => "load_raster",
+            Self::Hulls => "hulls",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
@@ -598,6 +617,7 @@ impl Operation {
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
             Self::LocalMaximum { .. } => "local_maximum",
             Self::RegionGrowing { .. } => "region_growing",
+            Self::Svd { .. } => "svd",
         }
     }
 
@@ -621,6 +641,7 @@ impl Operation {
             | Self::SetCrs { .. }
             | Self::StopIf(_)
             | Self::LoadRaster { .. }
+            | Self::Hulls
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -652,6 +673,7 @@ impl Operation {
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
                 | Self::LocalMaximum { .. }
+                | Self::Svd { .. }
         )
     }
 
@@ -660,7 +682,10 @@ impl Operation {
         self.makes_raster()
             || matches!(
                 self,
-                Self::WriteLas { .. } | Self::LocalMaximum { .. } | Self::RegionGrowing { .. }
+                Self::WriteLas { .. }
+                    | Self::Hulls
+                    | Self::Triangulate { .. }
+                    | Self::LocalMaximum { .. }
             )
     }
 
@@ -823,11 +848,24 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
-            Self::LocalMaximum { ws, min_height } => {
-                positive("ws", *ws)?;
-                match min_height.is_finite() {
-                    true => Ok(()),
-                    false => Err("`min_height` must be a number".into()),
+            Self::LocalMaximum {
+                tops,
+                attribute,
+                store_in,
+                ..
+            } => {
+                if !tops.min_height.is_finite() {
+                    Err("`min_height` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute that is the highest at \
+                         a top, is empty"
+                            .into(),
+                    )
+                } else if store_in.as_deref().is_some_and(is_coordinate) {
+                    Err("editing the coordinates of points is not allowed".into())
+                } else {
+                    Ok(())
                 }
             }
             Self::RegionGrowing {
@@ -844,6 +882,15 @@ impl Operation {
                 }
                 positive("max_cr", *max_cr)
             }
+            Self::Svd { k, r, .. } => match Near::of(*k, *r) {
+                Ok(Some(_)) if r.is_finite() => Ok(()),
+                Ok(None) => Err(
+                    "it needs a number of neighbours in `k`, a radius in `r`, or \
+                                 both, above 0"
+                        .into(),
+                ),
+                _ => Err("`r` must be a number from 0".into()),
+            },
             _ => Ok(()),
         }
     }
@@ -1036,7 +1083,8 @@ impl Pipeline {
     /// The names of the bands of the raster that the stage at a place makes, in their
     /// order, an empty one for a band without a name; none for a stage that makes no
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
-    /// out of another those of that one, as in lasR; else one band without a name.
+    /// out of another those of that one, as in lasR, and for `region_growing` the first of
+    /// them; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
         let makes_raster = |stage: &usize| {
             self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
@@ -1046,7 +1094,14 @@ impl Pipeline {
         }
         let mut taken = self.connections(index).iter().map(|&(_, from)| from);
         if let Some(from) = taken.find(makes_raster) {
-            return self.bands(from);
+            let mut bands = self.bands(from);
+            if matches!(
+                self.stages[index].operation(),
+                Operation::RegionGrowing { .. }
+            ) {
+                bands.truncate(1);
+            }
+            return bands;
         }
         match self.stages[index].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),

@@ -62,6 +62,18 @@ fn a_geometry_is_one_that_every_format_holds() {
             Geometry::Point(Position::new(f64::NAN, 1.0)),
             "NaN, 1 are not all finite",
         ),
+        (
+            Geometry::Point(Position::new(1.0, f64::INFINITY)),
+            "1, inf are not all finite",
+        ),
+        (
+            Geometry::Point(Position::new(f64::NEG_INFINITY, 1.0)),
+            "-inf, 1 are not all finite",
+        ),
+        (
+            Geometry::Point(Position::with_z(1.0, 2.0, 3.0)),
+            "a position has a Z, and its layer has none",
+        ),
         (Geometry::LineString(ring(&[(0.0, 0.0)])), "has 1 positions"),
         (Geometry::LineString(Vec::new()), "has 0 positions"),
         (Geometry::MultiPolygon(Vec::new()), "no polygon"),
@@ -148,6 +160,12 @@ fn a_feature_has_what_its_layer_declares() {
         (
             with(|f| f.geometry = Geometry::Point(Position::new(1.0, 2.0))),
             "a position has no Z, and its layer has one",
+        ),
+        (
+            with(|f| {
+                f.geometry = Geometry::Point(Position::with_z(1.0, 2.0, f64::NEG_INFINITY));
+            }),
+            "the coordinates 1, 2, -inf are not all finite",
         ),
         (
             with(|f| f.geometry = Geometry::LineString(Vec::new())),

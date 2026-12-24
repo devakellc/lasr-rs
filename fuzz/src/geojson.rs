@@ -15,6 +15,7 @@
 
 use std::io::Cursor;
 
+use lasr_core::BoundingBox;
 use lasr_core::vector::{Feature, FieldValue, Geometry, Layer, Polygon, Position};
 use lasr_io::Location;
 use lasr_io::geojson::{GeoJsonPlan, GeoJsonWriter};
@@ -37,6 +38,7 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
     let mut writer = GeoJsonWriter::create(&plan, Cursor::new(Vec::new())).expect("an empty file");
     let mut expected: Vec<Feature> = Vec::new();
     let mut made = 0;
+    let mut is_partial = false;
     while !bytes.0.is_empty() && made < MOST {
         let how = bytes.next();
         let n = usize::from(how % 8);
@@ -52,6 +54,8 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
         let mut encoded = None;
         let peak = meter(&mut || encoded = Some(plan.encode(&piece)));
         let encoded = encoded.expect("a meter runs the work it is given");
+        // The check of the layer is the judge of what is refused: its own tests say what
+        // that is.
         let good = piece.iter().all(|feature| layer.check(feature).is_ok());
         let mut encoded = match encoded {
             Ok(encoded) => encoded,
@@ -72,6 +76,25 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
 
         let mark = writer.mark();
         let numbered = piece.iter().any(|feature| feature.id.is_some());
+        // Each its own number, or none.
+        let each = (first.is_some() && how & 96 == 32).then(|| {
+            let mut one = || (bytes.next() & 3 > 0).then(|| bytes.word() >> 1);
+            (0..n).map(|_| one()).collect::<Vec<_>>()
+        });
+        if let Some(each) = each {
+            if let Err(error) = writer.write_as(&encoded, &each) {
+                assert!(numbered, "{error}");
+                continue;
+            }
+            for (mut feature, id) in piece.into_iter().zip(each) {
+                feature.id = id;
+                if id.is_some() {
+                    expected.push(feature);
+                }
+            }
+            is_partial = true;
+            continue;
+        }
         let result = match first {
             Some(first) => writer.write_numbered(&encoded, first),
             None => writer.write(&encoded),
@@ -97,6 +120,21 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
     file.truncate(usize::try_from(written.bytes).expect("a small file"));
     assert_eq!(file.len() as u64, written.bytes);
     compare(&file, &layer, &expected);
+    let places = expected
+        .iter()
+        .flat_map(|feature| feature.geometry.lines().flatten());
+    let sides = places.fold(None, |sides: Option<[f64; 4]>, at| {
+        let [xmin, ymin, xmax, ymax] = sides.unwrap_or([at.x, at.y, at.x, at.y]);
+        Some([
+            xmin.min(at.x),
+            ymin.min(at.y),
+            xmax.max(at.x),
+            ymax.max(at.y),
+        ])
+    });
+    let sides = sides.and_then(|[a, b, c, d]| BoundingBox::new(a, b, c, d).ok());
+    // Features that are left out lie in the box too.
+    assert!(is_partial || written.bounds == sides);
     Some(written.features)
 }
 
@@ -105,6 +143,11 @@ fn compare(file: &[u8], layer: &Layer, features: &[Feature]) {
     let read: Value = serde_json::from_slice(file).expect("a file that is JSON");
     assert_eq!(read["type"], "FeatureCollection");
     assert_eq!(read["name"], layer.name());
+    if let Some(code) = layer.crs().and_then(|crs| crs.info().horizontal) {
+        let name = read["crs"]["properties"]["name"].as_str().expect("the CRS");
+        let is_it = name.contains(&format!("EPSG::{code}")) || name.ends_with("CRS84");
+        assert!(is_it, "{name} for {code}");
+    }
     let found = read["features"].as_array().expect("a list of features");
     assert_eq!(found.len(), features.len());
     for (found, feature) in found.iter().zip(features) {

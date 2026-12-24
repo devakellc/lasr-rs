@@ -3,7 +3,7 @@
 #
 # Covers: transform_with the crowns (ST-32, D387)
 # Golden: yes
-# Deviations: none
+# Deviations: V386: the heights of cells, cut to 1/1000 [tops.geojson#z]
 chm <- rasterize(1, "max", ofile = "")
 tops <- local_maximum_raster(chm, 5, ofile = out("tops.geojson"))
 tree <- region_growing(chm, tops, max_cr = 10, ofile = out("crowns.tif"))

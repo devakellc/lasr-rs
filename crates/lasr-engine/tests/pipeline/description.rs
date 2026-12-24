@@ -464,6 +464,91 @@ fn stages_that_classify_noise() {
     }
 }
 
+/// ST-35: what a stage that finds the shape of neighbours reads, writes and needs.
+#[test]
+fn stages_that_find_shapes() {
+    let ten = BufferNeed::of_metres(10.0);
+    let radius = |r: f64| BufferNeed {
+        cell: r,
+        ..BufferNeed::of(r)
+    };
+    for (more, need, needs_order) in [
+        (json!({"k": 8}), ten, true),
+        (json!({"k": 0, "r": 2.5}), radius(2.5), false),
+        (json!({"k": 8, "r": 2.5}), radius(2.5), true),
+    ] {
+        let mut more = more;
+        more["features"] = json!("ns");
+        let all = form("svd", more.clone());
+        assert_eq!(all.loads, Some(Loads::Neighbours));
+        assert_eq!((all.buffer, all.needs_order), (Some(need), needs_order));
+        assert_eq!((all.one_per_chunk, all.keeps_chunks), (None, None));
+        let given = ["normalX", "normalY", "normalZ", "sphericity"];
+        assert!(all.attributes.writes.iter().eq(given));
+        assert_eq!(all.attributes.adds.len(), 4);
+        assert_eq!(all.attributes.reads, names(&["X", "Y", "Z"]));
+        // The others keep what an earlier stage or the source gave them.
+        more["filter"] = json!(["UserData > 1"]);
+        let mut read = vec!["X", "Y", "Z", "UserData"];
+        read.extend(given);
+        assert_eq!(form("svd", more).attributes.reads, names(&read));
+    }
+    // Without features nothing is done.
+    let none = form("svd", json!({"k": 8}));
+    assert!(none.streams() && none.buffer.is_none());
+}
+
+/// ST-31: what `local_maximum` reads, writes and needs, among points and among cells.
+#[test]
+fn the_tops_of_trees() {
+    let table = json!({"ws_lut": [2, 9, 5], "filter": ["UserData > 1"],
+        "use_attribute": "Amplitude", "store_in_attribute": "top"});
+    let found = form("local_maximum", table);
+    // Half of the largest window, wherever it is in the table.
+    let need = BufferNeed {
+        cell: 4.5,
+        ..BufferNeed::of(4.5)
+    };
+    assert_eq!(found.buffer, Some(need));
+    assert_eq!(found.loads, Some(Loads::Neighbours));
+    let expected = names(&["X", "Y", "Z", "Amplitude", "UserData"]);
+    assert_eq!(found.attributes.reads, expected);
+    assert!(found.attributes.writes.iter().eq(["top"]));
+    assert_eq!((found.product, found.result_key), (Product::Trees, None));
+    assert!(found.memory.per_point > 0.0);
+    let more = json!({"record_attributes": true, "output": "a.geojson"});
+    let found = form("local_maximum", more);
+    let expected = [
+        "X",
+        "Y",
+        "Z",
+        "Intensity",
+        "gpstime",
+        "ReturnNumber",
+        "Classification",
+        "ScanAngle",
+    ];
+    assert_eq!(found.attributes.reads, names(&expected));
+    assert_eq!(found.result_key, Some("local_maximum"));
+
+    let pipeline = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": "a.las"},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "res": 2, "method": "max", "uid": "r"},
+        {"algoname": "local_maximum", "ws": 7, "connect": "r"},
+    ]});
+    let found = describe(&read(&pipeline).unwrap().pipeline).pop().unwrap();
+    assert_eq!(found.loads, Some(Loads::Connection));
+    // A cell more, for those that the window touches.
+    let need = BufferNeed {
+        cell: 2.0,
+        ..BufferNeed::of(5.5)
+    };
+    assert_eq!(found.buffer, Some(need));
+    assert!(!found.needs_order && found.attributes.reads == names(&[]));
+    assert!(found.memory.per_area > 0.0 && found.memory.per_point == 0.0);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -494,6 +579,7 @@ fn what_depends_on_the_order_of_the_points() {
         ("classify_with_csf", json!({}), true),
         ("classify_with_sor", json!({}), true),
         ("classify_with_ipf", json!({}), false),
+        ("local_maximum", json!({}), true),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -552,7 +638,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
-    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
+    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.25);
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),
@@ -562,6 +648,18 @@ fn the_memory_grows_with_what_a_stage_holds() {
         assert!((least..most).contains(&found), "{name} {found}");
         let filtered = memory(name, filter.clone()).per_point;
         assert_eq!(filtered, found + 0.125, "{name}");
+    }
+    // FX-35: the values of a point while all are found, in 1, 2, 4 .. 32 places, in the
+    // pieces of the threads and together, and those that it gets.
+    let shapes = |features| memory("svd", json!({"k": 8, "features": features})).per_point;
+    let one = shapes("s");
+    assert!((29.9..30.1).contains(&one), "{one}");
+    for (features, places, given) in [("sl", 2.0, 2.0), ("Es", 4.0, 4.0), ("*", 32.0, 23.0)] {
+        let (more, expected) = (
+            shapes(features) - one,
+            8.0 * (places - 1.0) + 4.0 * (given - 1.0),
+        );
+        assert!((more - expected).abs() < 0.001, "{features}: {more}");
     }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);

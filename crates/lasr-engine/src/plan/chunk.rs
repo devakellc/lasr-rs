@@ -147,6 +147,12 @@ impl Chunk {
         self.core.bounds().unwrap_or(self.frame)
     }
 
+    /// The core region grown by the buffer (DM-23): beyond it no point is there but those
+    /// of the only source of a chunk by file. `None` for a chunk without a core region.
+    pub fn kept(&self) -> Option<Region> {
+        self.kept
+    }
+
     /// What it was cut from, when it is a piece.
     pub fn piece(&self) -> Option<Piece> {
         self.piece
@@ -175,12 +181,6 @@ impl Chunk {
     /// see [`box_to_read`].
     pub fn region(&self, source: usize) -> Option<Region> {
         self.region_within(source, self.reach)
-    }
-
-    /// Where every point of the run is that the chunk read: its core region grown by the
-    /// buffer (DM-23). `None` when there is no such region.
-    pub(crate) fn kept(&self) -> Option<Region> {
-        self.kept
     }
 
     /// Where the points lie that the chunk owns of one of its sources: what

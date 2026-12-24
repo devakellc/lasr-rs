@@ -23,9 +23,7 @@ use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::{Description, Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{
-    Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
-};
+use crate::pipeline::{Operation, Pipeline, PixelMethod, Stage, StageName, is_coordinate};
 use crate::plan::{Chunk, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
@@ -171,7 +169,9 @@ fn compared(operation: &Operation) -> Option<Operand> {
             use_attribute,
             ..
         } => Operand::parse(use_attribute),
-        Operation::Triangulate { attribute, .. } => Some(Operand::canonical(attribute)),
+        Operation::Triangulate { attribute, .. } | Operation::LocalMaximum { attribute, .. } => {
+            Some(Operand::canonical(attribute))
+        }
         _ => None,
     }
 }
@@ -201,13 +201,21 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        Operation::Svd { features, .. } => {
+            let every_point = stage.filter().is_empty();
+            attributes::plan_give(schema, &features.attributes(), every_point, descriptors)
+        }
+        Operation::LocalMaximum {
+            store_in: Some(name),
+            ..
+        } => attributes::plan_edit(schema, name, true, descriptors),
         _ => Ok(Change::default()),
     }
 }
 
 /// The schemas of the points before each stage, given that of the points read,
 /// which every stage can work on.
-pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
     for (index, stage) in pipeline.stages().iter().enumerate() {
@@ -235,6 +243,24 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
             stage: name(plan.pipeline, stage),
             moved: name(plan.pipeline, moved),
             reason,
+            chunks,
+        }),
+        _ => Ok(()),
+    }
+}
+
+/// That crowns are taken in a run of one chunk alone: in one of several the numbers of
+/// their trees are known when all chunks have ended (D387).
+pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let chunks = plan.chunks.len();
+    let stages = plan.pipeline.stages().iter().enumerate();
+    let mut crowns =
+        stages.filter(|(_, stage)| matches!(stage.operation(), Operation::RegionGrowing { .. }));
+    let taken = crowns.find_map(|(maker, _)| Some((plan.takers(maker).next()?, maker)));
+    match taken {
+        Some((stage, maker)) if chunks > 1 => Err(ReadError::Crowns {
+            stage: name(plan.pipeline, stage),
+            maker: name(plan.pipeline, maker),
             chunks,
         }),
         _ => Ok(()),
@@ -328,8 +354,7 @@ pub(super) fn rasters(
         }
         let mut crs = None;
         for taker in plan.takers(index) {
-            let makes = plan.pipeline.stages()[taker].operation().links().makes;
-            if makes == Some(ProductKind::Raster)
+            if plan.pipeline.stages()[taker].operation().makes_raster()
                 && let Some(reason) = file.grid().beside()
             {
                 return Err(ReadError::RasterGrid {
@@ -403,8 +428,16 @@ pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
         // Both are the same for 1.
         Operation::ClassifyWithIpf { radius, .. } if *radius != 1.0 => Some(ReadWarning::Radius {
             stage: name(pipeline, index),
+            key: "radius",
             radius: *radius,
         }),
+        Operation::Svd { r, features, .. } if *r > 0.0 && *r != 1.0 && !features.is_empty() => {
+            Some(ReadWarning::Radius {
+                stage: name(pipeline, index),
+                key: "r",
+                radius: *r,
+            })
+        }
         _ => None,
     })
 }

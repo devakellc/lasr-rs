@@ -70,17 +70,18 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py;
-# flatgeobuf: flatgeobuf.py and geojson: geojson.py, both with the tests of
-# lasr-io; geotiff: geotiff.py; geotiff_read: geotiff_read.py;
-# index: index_cases.py; info: info.py and the tests of
-# lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise: noise.py; plan:
-# the tests of lasr-cli; raster_filters: raster_filter_cases.py; voxels:
-# voxels.py; written: written.py).
+# copc: copc.py; crowns: crown_cases.py; csf: csf_cases.py; delaunay:
+# delaunay_cases.py; flatgeobuf: flatgeobuf.py and geojson: geojson.py, both with
+# the tests of lasr-io; geotiff: geotiff.py; geotiff_read: geotiff_read.py;
+# index: index_cases.py; info: info.py and the tests of lasr-cli; inputs:
+# inputs.py; lax: lax.py; laz: laz.py; noise: noise.py; outline: outline.py; plan:
+# the tests of lasr-cli; raster_filters: raster_filter_cases.py; shape: shape.py;
+# tops: tops.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "csf", "delaunay", "flatgeobuf", "geojson", "geotiff",
-               "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz", "noise", "plan",
-               "raster_filters", "voxels", "written")
+OTHER_STEPS = ("copc", "crowns", "csf", "delaunay", "flatgeobuf", "geojson", "geotiff",
+               "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
+               "noise", "outline", "plan", "raster_filters", "shape", "tops",
+               "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).

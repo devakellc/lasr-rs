@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB,
+`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `crowns/` 0.7 MB,
 `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
 
 ## Layout
@@ -36,12 +36,15 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/spikefree.txt   surfaces of lasR's spikefree
+  crowns/                  the crowns of trees that lasR grows from its seeds
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
   delaunay/ptd_large.txt   the same of three whole clouds
   delaunay/ptd_jittered.txt  the same of 20,000 points, 315 of them outliers
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
+  shape/<cloud>.txt        what lasR's svd gives points (shape.py)
+  tops/<cloud>.txt         the tops that lasR's local_maximum finds (tops.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -61,6 +64,8 @@ tests/golden/
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
+  outline/outlines.txt     outlines of triangles that lasr-rs made, as WKT
+  outline/gdal.txt         what GDAL finds of them (outline.py)
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
   geotiff_read/gdal.json   how, and what GDAL reads from it
   geojson/<name>.geojson   vectors that the writer of lasr-rs wrote
@@ -129,6 +134,11 @@ Nor are those of `geojson/` and `flatgeobuf/`: tests of `lasr-io`
 ([one](../../crates/lasr-io/tests/geojson/files.rs),
 [the other](../../crates/lasr-io/tests/flatgeobuf/files.rs)) write them, as above.
 
+Nor is `outline/outlines.txt`: a test of `lasr-algo`
+([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,
+and checks that GDAL found each polygon valid, with the parts, the holes and the
+area of its triangles.
+
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
 
@@ -163,7 +173,9 @@ has:
     compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
   - `<file>#features` for which features a vector file has, `<file>#ids` for
-    their numbers, and `<file>#attribute:<name>` for one attribute of them;
+    their numbers, `<file>#attribute:<name>` for one attribute of them, and
+    `<file>#z` for heights that lasR cut to 1/1000 (V386), which lasr-rs has at
+    most that much higher;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster
@@ -485,6 +497,27 @@ The tier 1 test is `golden_files_of_lasr` of
 `crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
 bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
 141 cells of V310.
+
+## Crowns
+
+`crowns/` is not made from a corpus run either:
+[crown_cases.py](../../tools/reference/crown_cases.py) grows the crowns with the
+class of lasR's own library in the reference image
+(`tools/reference/run.sh crowns`), and fails when they are not those of the stage
+in a pipeline. `golden.py` neither compares nor removes the directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <west> <north> <res>` for each
+raster of heights, and after it a line
+`C <th_tree> <th_seed> <th_cr> <max_cr> <seeds>` for each case. `cells.bin` holds,
+in the order of the lines, little-endian, the heights of a raster (`f32`, no data
+−9999), and for a case x, y and z of each seed (`f64`) and the label of each cell
+(`u16`): the place of its seed in the list, from 0, or 65535.
+
+The heights are the highest Z of `MixedConifer.las` and `Megaplot.las` in cells
+of 1 m, the seeds lasR's tops of these cells or of the points, and there are
+eight rasters that the script makes. The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/crowns.rs`: every cell is in the crown that it has in
+lasR.
 
 ## The cloth simulation
 

@@ -45,7 +45,9 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 
 use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe_with};
 use crate::output::Claims;
-use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
+use crate::pipeline::{
+    Matrix, Operation, Pipeline, ProductKind, Query, Stage, StageName, StopCondition,
+};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
 use share::{Density, edges};
@@ -53,7 +55,7 @@ use share::{Density, edges};
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
-pub(crate) use checks::change;
+pub(crate) use checks::{change, schemas};
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use far::{FarSource, ReadWith};
@@ -302,7 +304,11 @@ fn needs(
             }
         }));
     }
-    let changes = |stage: usize| descriptions[stage].product == Product::None;
+    let changes = |stage: usize| {
+        let of = &descriptions[stage];
+        // A `local_maximum` can do both (ST-31).
+        of.product == Product::None || !of.attributes.writes.is_empty()
+    };
     let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
     let (needs, before) = add_up(&own, sources, changes);
     (needs, before.iter().map(Need::reach).collect())
@@ -540,6 +546,7 @@ impl<'c> ReadPlan<'c> {
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
             checks::after_matrix(&plan)?;
+            checks::crowns(&plan)?;
             // Before what reads as 0 because of such a name.
             checks::names(&plan, &mut warnings);
             checks::chunks(&plan, &mut warnings)?;
@@ -711,6 +718,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::RasterizeTriangulation { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
+            | Operation::Hulls
             | Operation::LocalMaximum { .. }
             | Operation::RegionGrowing { .. }
             | Operation::ClassifyWithCsf { .. }
@@ -736,6 +744,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::Sort { spatial: false }
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
+            | Operation::Svd { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
             | Operation::ClassifyWithPtd { .. } => false,
@@ -1126,14 +1135,17 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep the X and Y that their sources give
     /// ([`PointCloud::source_places`](lasr_core::PointCloud::source_places)): a
-    /// stage puts them in cells (DM-29), and a source has another scale or offset
-    /// than the chunk, whose schema this is.
+    /// stage puts them in cells (DM-29) or makes trees, which are known by them (D385), and
+    /// a source has another scale or offset than the chunk, whose schema this is.
     pub fn keeps_places(&self, chunk: &Chunk, of_chunk: &SchemaOfChunk) -> bool {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        before.any(|stage| matches!(stage.operation(), Operation::Rasterize { .. }))
-            && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
+        before.any(|stage| {
+            let operation = stage.operation();
+            matches!(operation, Operation::Rasterize { .. })
+                || operation.links().makes == Some(ProductKind::Trees)
+        }) && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
     /// Whether a stage writes the points of the run to one file.

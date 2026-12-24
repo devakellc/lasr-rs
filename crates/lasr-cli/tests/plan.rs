@@ -482,7 +482,7 @@ fn refusals_of_plan_time() {
     let write = |name: &str, text: String| scratch.write(name, text);
     let to_itself = format!(r#", {{"algoname": "write_las", "output": {WEST}}}"#);
     let text = scratch.write("no.json", "{");
-    let stage = write("a.json", pipeline(WEST, r#", {"algoname": "hulls"}"#));
+    let stage = write("a.json", pipeline(WEST, r#", {"algoname": "svd"}"#));
     let source = write("b.json", pipeline(r#""no/such.las""#, SUMMARISE));
     let input = write("c.json", pipeline(WEST, &to_itself));
     let damaged = r#""synthetic/defects/truncated_last_record.las""#;
@@ -500,7 +500,7 @@ fn refusals_of_plan_time() {
         (&["no/such.json"][..], "cannot open no/such.json"),
         (&[directory], ""),
         (&[&text], "cannot read the pipeline: it is not JSON"),
-        (&[&stage], "stage 3, 'hulls' is not supported"),
+        (&[&stage], "stage 3, 'svd' is not supported"),
         (&[&source], "no/such.las"),
         (&[&input], "it is an input of the run"),
         (&[&damaged], "the last point record is cut"),

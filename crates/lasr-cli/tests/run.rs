@@ -29,8 +29,8 @@ const NOT_YET: [&str; 3] = [
 ];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (145, 21);
-const LEAST_LARGE: (usize, usize) = (103, 21);
+const LEAST: (usize, usize) = (146, 21);
+const LEAST_LARGE: (usize, usize) = (113, 22);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -43,6 +43,10 @@ const REFUSED: [&str; 8] = [
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
+
+/// The cases whose files agree with lasR's within a tolerance and not to the byte, which
+/// the tests of the engine compare (`points::shape`).
+const WITHIN: [&str; 4] = ["svd_few", "svd_letters", "svd_nearest", "svd_sphere"];
 
 fn repository() -> PathBuf {
     // Not made canonical, which on Windows takes no `/` any more.
@@ -216,10 +220,11 @@ impl Case<'_> {
 
     /// Compares the point records of a written file with what lasR wrote, and says
     /// whether it did: where a deviation names the points it is left to the tests of
-    /// the engine, which compare each attribute that no deviation names.
+    /// the engine, which compare each attribute that no deviation names, and so are the
+    /// cases of [`WITHIN`].
     fn compare_points(&self, path: &Path) -> bool {
         let name = path.file_name().unwrap().to_str().unwrap();
-        if self.names(name, "points") {
+        if self.names(name, "points") || WITHIN.contains(&self.id) {
             return false;
         }
         let id = self.id;

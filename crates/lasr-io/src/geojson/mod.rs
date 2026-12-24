@@ -218,6 +218,12 @@ impl Features {
         self.count
     }
 
+    /// The bytes, also of features whose bytes were taken out.
+    #[expect(clippy::len_without_is_empty, reason = "no list")]
+    pub fn len(&self) -> usize {
+        self.length
+    }
+
     /// Takes the bytes out, to keep them elsewhere. A writer refuses the
     /// features until they are [back](Self::put_bytes).
     pub fn take_bytes(&mut self) -> Vec<u8> {
@@ -384,6 +390,19 @@ pub struct Mark {
     features: u64,
     bounds: Option<[f64; 4]>,
     too_large: u64,
+    /// How often something was taken back before.
+    taken: u64,
+}
+
+/// The numbers that features get as they are written.
+#[derive(Clone, Copy)]
+enum Ids<'a> {
+    /// None but their own.
+    Own,
+    /// One after the other from this.
+    From(u64),
+    /// One for each, or none for one that is left out.
+    These(&'a [Option<u64>]),
 }
 
 /// Writes the features of a file to `W`, a new file or bytes in memory. Numbers
@@ -421,6 +440,7 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
                 features: 0,
                 bounds: None,
                 too_large: 0,
+                taken: 0,
             },
             plan,
             failed: false,
@@ -435,7 +455,7 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
     /// changes nothing; the errors of the output, after which the file cannot
     /// be finished.
     pub fn write(&mut self, features: &Features) -> Result<(), Error> {
-        self.put(features, None)
+        self.put(features, Ids::Own)
     }
 
     /// Writes the next features of the file with the numbers `first`, `first` +
@@ -446,10 +466,22 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
     /// Those of [`write`](Self::write); features that have numbers already, or
     /// numbers above 2⁶³ − 1, which change nothing.
     pub fn write_numbered(&mut self, features: &Features, first: u64) -> Result<(), Error> {
-        self.put(features, Some(first))
+        self.put(features, Ids::From(first))
     }
 
-    fn put(&mut self, features: &Features, first: Option<u64>) -> Result<(), Error> {
+    /// Writes the next features of the file, each with the number that it has here; one
+    /// without a number is left out, since a feature that was written stands for it: it
+    /// lies in the box of the file already.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`write_numbered`](Self::write_numbered); another number of numbers than
+    /// of features, which changes nothing either.
+    pub fn write_as(&mut self, features: &Features, numbers: &[Option<u64>]) -> Result<(), Error> {
+        self.put(features, Ids::These(numbers))
+    }
+
+    fn put(&mut self, features: &Features, ids: Ids<'_>) -> Result<(), Error> {
         let plan = Arc::clone(&self.plan);
         if !Arc::ptr_eq(&features.plan, &plan) {
             return Err(plan.failed("the features were encoded for another file".into()));
@@ -457,63 +489,80 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
         if features.bytes.len() != features.length {
             return Err(plan.failed("the bytes of some features were not given back".into()));
         }
+        let largest = match ids {
+            Ids::Own => None,
+            Ids::From(first) => Some(first.saturating_add(features.count.saturating_sub(1))),
+            Ids::These(numbers) if numbers.len() as u64 != features.count => {
+                return Err(plan.failed(format!(
+                    "{} numbers are given for {} features",
+                    numbers.len(),
+                    features.count
+                )));
+            }
+            Ids::These(numbers) => numbers.iter().copied().max().flatten(),
+        };
         if features.count == 0 {
             return Ok(());
         }
-        if let Some(first) = first {
-            if features.numbered {
-                return Err(plan.failed("some of its features have a number already".into()));
-            }
-            number(
-                &plan,
-                &mut Vec::new(),
-                first.saturating_add(features.count - 1),
-            )?;
+        if !matches!(ids, Ids::Own) && features.numbered {
+            return Err(plan.failed("some of its features have a number already".into()));
         }
-        // Before the first feature of a file stands no comma.
-        let skipped = usize::from(self.written.features == 0);
-        let bytes = &features.bytes[skipped..];
+        if let Some(largest) = largest {
+            number(&plan, &mut Vec::new(), largest)?;
+        }
         self.failed = true;
-        let written = match first {
-            None => self
-                .out
-                .write_all(bytes)
-                .map(|()| bytes.len() as u64)
-                .map_err(|e| plan.io(e))?,
-            Some(first) => self.numbered(bytes, first)?,
+        let (bytes, count) = match ids {
+            Ids::Own => {
+                // Before the first feature of a file stands no comma.
+                let skipped = usize::from(self.written.features == 0);
+                let bytes = &features.bytes[skipped..];
+                self.out.write_all(bytes).map_err(|e| plan.io(e))?;
+                (bytes.len() as u64, features.count)
+            }
+            Ids::From(first) => self.numbered(&features.bytes, (first..).map(Some))?,
+            Ids::These(numbers) => self.numbered(&features.bytes, numbers.iter().copied())?,
         };
         self.failed = false;
-        self.written.at += written;
-        self.written.features += features.count;
-        self.written.bounds = join(self.written.bounds, features.bounds);
-        self.written.too_large += features.too_large;
+        if count > 0 {
+            self.written.at += bytes;
+            self.written.features += count;
+            self.written.bounds = join(self.written.bounds, features.bounds);
+            self.written.too_large += features.too_large;
+        }
         Ok(())
     }
 
-    /// Writes the lines of features with their numbers. JSON has no line end
-    /// inside of a text, and the features none between their parts: a line is a
-    /// feature.
-    fn numbered(&mut self, bytes: &[u8], first: u64) -> Result<u64, Error> {
+    /// Writes features with their numbers, but for those without one, and says how many
+    /// bytes and features these are. JSON has no line end inside of a text, and the
+    /// features none between their parts: a line is a feature, with the comma before the
+    /// next.
+    fn numbered(
+        &mut self,
+        bytes: &[u8],
+        numbers: impl Iterator<Item = Option<u64>>,
+    ) -> Result<(u64, u64), Error> {
         let plan = Arc::clone(&self.plan);
-        let (mut written, mut next) = (0, first);
+        let (mut written, mut count) = (0, 0);
         let mut id = Vec::new();
-        for line in bytes.split_inclusive(|&b| b == b'\n') {
+        // Before the first line end stands the comma after what was written.
+        let lines = bytes.split(|&b| b == b'\n').skip(1);
+        for (line, feature) in lines.zip(numbers) {
+            let Some(feature) = feature else { continue };
             id.clear();
-            let (start, rest) = match line.strip_prefix(START.as_bytes()) {
-                Some(rest) => {
-                    number(&plan, &mut id, next)?;
-                    next += 1;
-                    (START.as_bytes(), rest)
-                }
-                // The comma and the line end before the first feature.
-                None => (&b""[..], line),
+            number(&plan, &mut id, feature)?;
+            let between = match self.written.features + count {
+                0 => &BETWEEN[1..],
+                _ => BETWEEN,
             };
-            for part in [start, &id, rest] {
+            let line = line.strip_suffix(b",").unwrap_or(line);
+            let rest = line.strip_prefix(START.as_bytes()).unwrap_or(line);
+            for part in [between, START.as_bytes(), &id, rest] {
                 self.out.write_all(part).map_err(|e| plan.io(e))?;
                 written += part.len() as u64;
             }
+            count += 1;
         }
-        Ok(written)
+        Ok((written, count))
     }
 
     /// Where the file ends now, before what follows the features.
@@ -522,16 +571,23 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
     }
 
     /// Takes the features back that were written since `mark`, a mark of this
-    /// writer: the next ones go in their place. The output may be longer than
+    /// writer: the next ones go in their place. Every mark made before is void
+    /// then, this one too. The output may be longer than
     /// the file then: after [`finish`](Self::finish) the caller cuts it to
     /// [`Written::bytes`].
     ///
     /// # Errors
     ///
-    /// A file one of whose writes failed; a mark beyond its end; the errors of
-    /// the output.
+    /// A file one of whose writes failed; a mark that is void or beyond its end; the
+    /// errors of the output.
     pub fn take_back(&mut self, mark: &Mark) -> Result<(), Error> {
         self.is_whole()?;
+        let taken = self.written.taken;
+        if mark.taken != taken {
+            return Err(self
+                .plan
+                .failed("features before the place to come back to were taken back".into()));
+        }
         if mark.at > self.written.at {
             return Err(self
                 .plan
@@ -543,7 +599,10 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
             sought.map_err(|e| self.plan.io(e))?;
             self.failed = false;
         }
-        self.written = *mark;
+        self.written = Mark {
+            taken: taken + 1,
+            ..*mark
+        };
         Ok(())
     }
 
@@ -571,6 +630,7 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
             features: written,
             bounds,
             too_large,
+            taken: _,
         } = self.written;
         if written != features {
             return Err(self.plan.failed(format!(

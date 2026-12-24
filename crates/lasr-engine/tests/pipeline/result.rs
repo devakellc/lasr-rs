@@ -48,13 +48,9 @@ fn typed(element: &Value) -> StageResult {
     match key.as_str() {
         "write_las" => StageResult::WriteLas(files()),
         "rasterize" => StageResult::Rasterize(files()),
+        "region_growing" => StageResult::RegionGrowing(files()),
         "local_maximum" => StageResult::Vectors {
             key: "local_maximum",
-            files: files(),
-        },
-        // P4c-2 says what it returns; the text is the same.
-        "region_growing" => StageResult::Vectors {
-            key: "region_growing",
             files: files(),
         },
         "summary" => {
@@ -155,14 +151,16 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
-                Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
-                Operation::RegionGrowing { .. } if stage.output().is_some() => {
-                    Some("region_growing")
-                }
                 Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. }
                     if stage.output().is_some() =>
                 {
                     Some("rasterize")
+                }
+                Operation::Triangulate { .. } if stage.output().is_some() => Some("triangulate"),
+                Operation::Hulls if stage.output().is_some() => Some("hulls"),
+                Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
+                Operation::RegionGrowing { .. } if stage.output().is_some() => {
+                    Some("region_growing")
                 }
                 _ => None,
             })

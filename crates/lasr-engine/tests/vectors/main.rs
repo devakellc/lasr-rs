@@ -4,15 +4,24 @@
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
 
+#[path = "../../../../fuzz/src/budget.rs"]
+#[allow(dead_code)]
+mod budget;
+mod flatgeobuf;
+#[path = "../../../../fuzz/src/flatgeobuf.rs"]
+#[allow(dead_code)]
+mod fuzz_flatgeobuf;
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
+mod hulls;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
 mod made;
+#[path = "../../../../fuzz/src/vectors.rs"]
+#[allow(dead_code)]
+mod vectors;
 
-use std::io::Cursor;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
 
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
@@ -27,10 +36,9 @@ use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
 use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
-use lasr_engine::runner::{Error, Ordered};
+use lasr_engine::runner::{Error, Ordered, WAITING_MEMORY};
+use lasr_engine::trees::TreeKey;
 use lasr_engine::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
-use lasr_io::Location;
-use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
 use serde_json::{Value, json};
 
 use made::{Dir, Input, data, no_files, pool, run};
@@ -48,18 +56,15 @@ struct Tops {
     fails: Fails,
     /// Loses what a chunk gave.
     forgets: bool,
+    /// Gives a feature that is none of the layer first, and goes on after the error.
+    spoils: bool,
+    /// The chunk in the place of whose file a directory comes.
+    blocked: Option<usize>,
     /// How often each feature is given.
     times: usize,
-    /// Notes when the end of a file begins, that of the chunk with this place or that of
-    /// the run, and how it ended.
-    stops: Option<(usize, &'static Mutex<Stopped>)>,
-}
-
-/// When a file began to end, and what that gave.
-#[derive(Default)]
-struct Stopped {
-    since: Option<Instant>,
-    gave: Option<Result<(), Error>>,
+    /// Is told when the end of a file begins, by the place of its chunk, or `usize::MAX` for
+    /// that of the run, and what that gave.
+    ends: Option<&'static flatgeobuf::Ends>,
 }
 
 fn layer(has_z: bool) -> Layer {
@@ -79,41 +84,17 @@ impl Tops {
             has: |_| true,
             fails: |_| Ok(()),
             forgets: false,
+            spoils: false,
+            blocked: None,
             times: 1,
-            stops: None,
-        }
-    }
-
-    /// Ends a file, by its place among those of the chunks.
-    fn ends<T>(&self, place: usize, end: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
-        let Some((_, noted)) = self.stops.filter(|(of, _)| *of == place) else {
-            return end();
-        };
-        noted.lock().unwrap().since = Some(Instant::now());
-        let gave = end();
-        let mut noted = noted.lock().unwrap();
-        match gave {
-            Ok(gave) => {
-                noted.gave = Some(Ok(()));
-                Ok(gave)
-            }
-            Err(error) => {
-                // The runner takes one of its own back.
-                let same = match &error {
-                    Error::Stopped => Error::Stopped,
-                    Error::Interrupted(signal) => Error::Interrupted(*signal),
-                    other => panic!("{other:?}"),
-                };
-                noted.gave = Some(Err(same));
-                Err(error)
-            }
+            ends: None,
         }
     }
 }
 
 impl Execute for Tops {
     type State = ChunkVectors;
-    type Part = Vec<Feature>;
+    type Part = Vec<(TreeKey, Feature)>;
     type Output = VectorsOfChunk;
     type Sum = VectorSum;
 
@@ -129,6 +110,10 @@ impl Execute for Tops {
         self.vectors.sink()
     }
 
+    fn grown(&self) -> u64 {
+        self.vectors.grown()
+    }
+
     fn begin(&self, _: &StageChunk<'_>) -> Result<ChunkVectors, Error> {
         Ok(ChunkVectors::default())
     }
@@ -137,7 +122,7 @@ impl Execute for Tops {
         &self,
         chunk: &StageChunk<'_>,
         points: &mut Arc<PointCloud>,
-    ) -> Result<Vec<Feature>, Error> {
+    ) -> Result<Vec<(TreeKey, Feature)>, Error> {
         let place = chunk.plan().place();
         if !(self.has)(place) {
             return Ok(Vec::new());
@@ -148,71 +133,71 @@ impl Execute for Tops {
             let x = x.coordinate(points.x()[i]);
             let y = y.coordinate(points.y()[i]);
             let z = z.coordinate(points.z()[i]);
-            Feature {
+            let feature = Feature {
                 id: None,
                 geometry: Geometry::Point(Position::with_z(x, y, z)),
                 values: vec![FieldValue::Integer(place as i64)],
-            }
+            };
+            (TreeKey::of_point(x, y), feature)
         };
-        let given = (0..points.len()).filter(core).map(feature);
-        Ok(given
-            .flat_map(|feature| vec![feature; self.times])
-            .collect())
+        // A "tree" for each place.
+        let mut seen = std::collections::HashSet::new();
+        let all = (0..points.len()).filter(core).map(feature);
+        let all = all.filter(|(key, _)| seen.insert(*key));
+        Ok(all.flat_map(|tree| vec![tree; self.times]).collect())
     }
 
     fn take(
         &self,
         chunk: &StageChunk<'_>,
         state: &mut ChunkVectors,
-        features: Vec<Feature>,
+        features: Vec<(TreeKey, Feature)>,
     ) -> Result<(), Error> {
-        self.vectors.add(chunk, state, features)
+        let mut add = |trees: Vec<(TreeKey, Feature)>| match self.numbers {
+            Numbers::OfRun => self.vectors.add_trees(chunk, state, trees),
+            Numbers::None => {
+                let features = trees.into_iter().map(|(_, feature)| feature);
+                self.vectors.add(chunk, state, features.collect())
+            }
+        };
+        if self.spoils {
+            let mut spoilt = features.clone();
+            spoilt.iter_mut().for_each(|(_, f)| f.values.clear());
+            let _ = add(spoilt);
+            let _ = add(features);
+            return Ok(());
+        }
+        add(features)
     }
 
     fn end(&self, chunk: &StageChunk<'_>, state: ChunkVectors) -> Result<VectorsOfChunk, Error> {
-        (self.fails)(chunk.plan().place())?;
+        let place = chunk.plan().place();
+        (self.fails)(place)?;
+        if self.blocked == Some(place) {
+            std::fs::create_dir(chunk.output().unwrap().target()).unwrap();
+        }
         if self.forgets {
             return Ok(VectorsOfChunk::default());
         }
-        // One whose numbers wait is written when it is joined.
-        match self.numbers {
-            Numbers::None => self.ends(chunk.plan().place(), || self.vectors.end(chunk, state)),
-            Numbers::OfRun => self.vectors.end(chunk, state),
-        }
+        flatgeobuf::told(self.ends, place, || self.vectors.end(chunk, state))
     }
 
     fn commit(&self, _: &StageChunk<'_>, output: &mut VectorsOfChunk) -> Result<(), Error> {
         self.vectors.commit(output)
     }
 
-    fn held(&self, output: &VectorsOfChunk) -> usize {
-        let held = self.vectors.held(output);
-        // Only features that wait for their numbers wait in memory, and they are counted.
-        let waits = self.numbers == Numbers::OfRun && self.vectors.sink().is_none();
-        let least = if waits {
-            80 * output.features() as usize
-        } else {
-            0
-        };
-        assert!(held >= least && (waits || held == 0), "{held}");
-        held
-    }
-
     fn join(
         &self,
         run: &StageRun<'_>,
         sum: &mut VectorSum,
-        chunk: &plan::Chunk,
+        _: &plan::Chunk,
         output: Option<VectorsOfChunk>,
     ) -> Result<(), Error> {
-        match self.numbers {
-            Numbers::None => self.vectors.join(run, sum, output),
-            Numbers::OfRun => self.ends(chunk.place(), || self.vectors.join(run, sum, output)),
-        }
+        self.vectors.join(run, sum, output)
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut VectorSum) -> Result<(), Error> {
-        self.ends(usize::MAX, || self.vectors.finish(run, sum))
+        flatgeobuf::told(self.ends, usize::MAX, || self.vectors.finish(run, sum))
     }
 
     fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {
@@ -226,37 +211,50 @@ fn writer(dir: &Dir, output: &str) -> Value {
     json!([{"algoname": "rasterize", "res": 1, "method": ["max"], "output": dir.text(output)}])
 }
 
-/// Runs a stage of the tests that writes `output`, in chunks of 40 m.
-fn write(
-    dir: &Dir,
-    output: &str,
+/// Runs these stages of the tests, each changed by its place among them, in chunks of 40 m.
+fn write_all(
+    stages: &Value,
     threads: usize,
     numbers: Numbers,
     keep_going: bool,
-    change: fn(&mut Tops),
+    change: impl Fn(usize, &mut Tops),
 ) -> Ended {
-    write_until(dir, output, threads, numbers, keep_going, change, &|| None)
+    let files = [data("synthetic/edges/tiles")];
+    let input = Input::new(&files, &json!({"chunk": 40}), stages);
+    write_input(&input, stages, threads, numbers, keep_going, change)
 }
 
-/// [`write`], which a signal can stop.
-fn write_until(
-    dir: &Dir,
-    output: &str,
+/// The same over any input with these stages.
+fn write_input(
+    input: &Input,
+    stages: &Value,
     threads: usize,
     numbers: Numbers,
     keep_going: bool,
-    change: fn(&mut Tops),
+    change: impl Fn(usize, &mut Tops),
+) -> Ended {
+    write_until(input, stages, threads, numbers, keep_going, change, &|| {
+        None
+    })
+}
+
+/// The same, which a signal can stop.
+fn write_until(
+    input: &Input,
+    stages: &Value,
+    threads: usize,
+    numbers: Numbers,
+    keep_going: bool,
+    change: impl Fn(usize, &mut Tops),
     interrupted: &(dyn Fn() -> Option<Signal> + Sync),
 ) -> Ended {
-    let stages = writer(dir, output);
-    let files = [data("synthetic/edges/tiles")];
-    let input = Input::new(&files, &json!({"chunk": 40}), &stages);
     let plan = input.plan();
+    let first = plan.pipeline().stages().len() - stages.as_array().unwrap().len();
     let engine = Engine::with(&plan, |setup| {
         let is_writer = matches!(setup.stage().operation(), Operation::Rasterize { .. });
         is_writer.then(|| {
             let mut stage = Tops::new(setup, numbers);
-            change(&mut stage);
+            change(setup.index() - first, &mut stage);
             Own::new(stage)
         })
     });
@@ -270,6 +268,19 @@ fn write_until(
             settings.interrupted = interrupted;
         },
     )
+}
+
+/// Runs one stage of the tests, which writes `output`.
+fn write(
+    dir: &Dir,
+    output: &str,
+    threads: usize,
+    numbers: Numbers,
+    keep_going: bool,
+    change: fn(&mut Tops),
+) -> Ended {
+    let change = |_: usize, stage: &mut Tops| change(stage);
+    write_all(&writer(dir, output), threads, numbers, keep_going, change)
 }
 
 fn unchanged(_: &mut Tops) {}
@@ -363,131 +374,6 @@ fn a_run_without_a_feature_writes_a_file_of_none() {
     assert_eq!(features(&dir.read("all.geojson")), [Value::Null; 0]);
 }
 
-/// EN-45: the end of a FlatGeobuf file, which can take a minute, stops at a signal, and
-/// leaves nothing: that of the run, and that of a chunk on its own thread or in its turn.
-#[test]
-fn a_signal_stops_the_end_of_a_flatgeobuf_file() {
-    static OF_RUN: Mutex<Stopped> = Mutex::new(EMPTY);
-    static OF_CHUNK: Mutex<Stopped> = Mutex::new(EMPTY);
-    static IN_TURN: Mutex<Stopped> = Mutex::new(EMPTY);
-    const EMPTY: Stopped = Stopped {
-        since: None,
-        gave: None,
-    };
-    let of_run: fn(&mut Tops) = |stage| {
-        stage.times = 200;
-        stage.stops = Some((usize::MAX, &OF_RUN));
-    };
-    let of_chunk: fn(&mut Tops) = |stage| {
-        stage.times = 1_000;
-        stage.stops = Some((0, &OF_CHUNK));
-    };
-    let in_turn: fn(&mut Tops) = |stage| {
-        stage.times = 1_000;
-        stage.stops = Some((0, &IN_TURN));
-    };
-    for (output, numbers, change, noted) in [
-        ("all.fgb", Numbers::OfRun, of_run, &OF_RUN),
-        ("*_t.fgb", Numbers::None, of_chunk, &OF_CHUNK),
-        ("*_t.fgb", Numbers::OfRun, in_turn, &IN_TURN),
-    ] {
-        let dir = Dir::new();
-        let signal = || {
-            let since = noted.lock().unwrap().since;
-            since.map(|_| Signal::Terminate)
-        };
-        let ended = write_until(&dir, output, 1, numbers, true, change, &signal);
-        let Stopped { since, gave } = &*noted.lock().unwrap();
-        // Not after it was whole.
-        assert!(
-            matches!(gave, Some(Err(Error::Interrupted(_) | Error::Stopped))),
-            "{output}: {gave:?}"
-        );
-        let took = since.unwrap().elapsed();
-        assert!(took < Duration::from_secs(1), "{output}: {took:?}");
-        let error = ended.error.unwrap().error;
-        assert!(
-            matches!(error, Error::Interrupted(Signal::Terminate)),
-            "{error:?}"
-        );
-        assert_eq!(dir.names(), [""; 0], "{output}");
-    }
-}
-
-/// The features that a GeoJSON file holds, written to a FlatGeobuf file without the engine.
-/// One without a feature has the attribute for numbers when its siblings have it.
-fn as_flatgeobuf(features: &[Value], numbers: Numbers) -> Vec<u8> {
-    let location = Location::Local("a.fgb".into());
-    let mut plan = FlatGeobufPlan::new(&location, layer(true)).unwrap();
-    if numbers == Numbers::OfRun {
-        plan = plan.with_numbers();
-    }
-    let features: Vec<Feature> = features
-        .iter()
-        .map(|feature| {
-            let [x, y, z] = [0, 1, 2].map(|i| feature["geometry"]["coordinates"][i].as_f64());
-            Feature {
-                id: feature.get("id").and_then(Value::as_u64),
-                geometry: Geometry::Point(Position::with_z(x.unwrap(), y.unwrap(), z.unwrap())),
-                values: vec![FieldValue::Integer(chunk_of(feature) as i64)],
-            }
-        })
-        .collect();
-    let empty = || Cursor::new(Vec::new());
-    let mut writer = FlatGeobufWriter::create(&plan, empty(), empty()).unwrap();
-    writer.write(&plan.encode(&features).unwrap()).unwrap();
-    let written = writer.finish(features.len() as u64).unwrap();
-    written.0.into_inner()
-}
-
-/// IO-70: the extension says the format, and a FlatGeobuf file, of the run or of a chunk,
-/// holds the features of the GeoJSON file, whatever the threads; also without those of a
-/// chunk that failed.
-#[test]
-fn flatgeobuf_files_hold_what_geojson_files_hold() {
-    let some: fn(&mut Tops) = |stage| stage.has = |place| place != 1;
-    let fails: fn(&mut Tops) = |stage| {
-        stage.has = |place| place != 1;
-        stage.fails = third;
-    };
-    for numbers in [Numbers::None, Numbers::OfRun] {
-        for (change, failed) in [(some, 0), (fails, 1)] {
-            for (name, threads) in [("all", 1), ("all", 8), ("*_t", 1), ("*_t", 8)] {
-                let dir = Dir::new();
-                let [text, binary] = ["geojson", "fgb"].map(|extension| {
-                    let output = format!("{name}.{extension}");
-                    let ended = write(&dir, &output, threads, numbers, true, change);
-                    assert!(ended.error.is_none(), "{:?}", ended.message);
-                    assert_eq!(ended.failed.len(), failed);
-                    listed(&ended)
-                });
-                assert!(name == "all" || text.len() > 2);
-                // No scratch file is left.
-                assert_eq!(dir.names().len(), text.len() + binary.len());
-                assert_eq!(text.len(), binary.len());
-                for (text, binary) in text.iter().zip(&binary) {
-                    assert_eq!(text.strip_suffix("geojson"), binary.strip_suffix("fgb"));
-                    let held = features(&std::fs::read_to_string(text).unwrap());
-                    let written = std::fs::read(binary).unwrap();
-                    assert!(written == as_flatgeobuf(&held, numbers), "{binary}");
-                }
-            }
-        }
-    }
-}
-
-/// A run that fails leaves an earlier FlatGeobuf file and no scratch file.
-#[test]
-fn a_run_that_fails_leaves_no_part_of_a_flatgeobuf_file() {
-    let dir = Dir::new();
-    std::fs::write(dir.text("all.fgb"), "an earlier file").unwrap();
-    let fails = |stage: &mut Tops| stage.fails = third;
-    let ended = write(&dir, "all.fgb", 2, Numbers::OfRun, false, fails);
-    assert!(ended.error.is_some());
-    assert_eq!(dir.names(), ["all.fgb"]);
-    assert_eq!(dir.read("all.fgb"), "an earlier file");
-}
-
 fn third(place: usize) -> Result<(), Error> {
     match place {
         2 => Err(Error::Stage("a stage failed".into())),
@@ -557,6 +443,145 @@ fn a_run_that_keeps_going_writes_the_other_chunks() {
     }
 }
 
+/// Runs a stage of the tests over three queries that overlap.
+fn write_queries(dir: &Dir, output: &str, threads: usize, fails: Fails) -> Ended {
+    let queries = [
+        [1050.0, 2050.0, 30.0],
+        [1060.0, 2050.0, 30.0],
+        [1055.0, 2070.0, 25.0],
+    ];
+    let of = |at: usize| queries.map(|circle: [f64; 3]| circle[at]);
+    let stages = writer(dir, output);
+    let files = [data("synthetic/edges/tiles")];
+    let mut document: Value =
+        serde_json::from_slice(&made::text(&files, &json!({}), &stages)).unwrap();
+    document["pipeline"][1] = json!({"algoname": "reader", "xcenter": of(0),
+        "ycenter": of(1), "radius": of(2)});
+    let input = Input::of(document.to_string().as_bytes());
+    assert_eq!(input.plan().chunks().len(), 3);
+    let change = |_: usize, stage: &mut Tops| stage.fails = fails;
+    write_input(&input, &stages, threads, Numbers::OfRun, true, change)
+}
+
+/// D408: a tree that several queries own has one number, that of its first feature, and is
+/// once in the file of the run. When the first chunk fails, it is a tree of the next.
+#[test]
+fn a_tree_of_several_queries_is_there_once() {
+    let fine: Fails = |_| Ok(());
+    let first: Fails = |place| match place {
+        0 => Err(Error::Stage("a stage failed".into())),
+        _ => Ok(()),
+    };
+    let place = |feature: &Value| feature["geometry"]["coordinates"].to_string();
+    for (fails, failed) in [(fine, 0), (first, 1)] {
+        for threads in [1, 4] {
+            let dir = Dir::new();
+            let ended = write_queries(&dir, "*_t.geojson", threads, fails);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            assert_eq!(ended.failed.len(), failed);
+            let read = |file: &String| features(&std::fs::read_to_string(file).unwrap());
+            let each: Vec<Value> = listed(&ended).iter().flat_map(read).collect();
+            let mut numbers = std::collections::HashMap::new();
+            let mut once = Vec::new();
+            for feature in &each {
+                let next = numbers.len();
+                let number = *numbers.entry(place(feature)).or_insert(next);
+                assert_eq!(feature["id"], number);
+                if number == next {
+                    once.push(feature.clone());
+                }
+            }
+            assert!(once.len() > 10 && once.len() < each.len());
+
+            let dir = Dir::new();
+            let ended = write_queries(&dir, "all.geojson", threads, fails);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            assert_eq!(features(&dir.read("all.geojson")), once);
+        }
+    }
+}
+
+/// What the last chunk wrote before it failed is cut from the end of the file.
+#[test]
+fn nothing_is_left_of_a_last_chunk_that_fails() {
+    fn last(stage: &mut Tops) {
+        stage.has = |place| place < 3;
+        stage.fails = third;
+    }
+    for numbers in [Numbers::None, Numbers::OfRun] {
+        let one = Dir::new();
+        let without = |stage: &mut Tops| stage.has = |place| place < 2;
+        is_well(&write(&one, "all.geojson", 1, numbers, false, without));
+        let dir = Dir::new();
+        let ended = write(&dir, "all.geojson", 2, numbers, true, last);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ended.failed.len(), 1);
+        assert_eq!(dir.read("all.geojson"), one.read("all.geojson"));
+    }
+}
+
+/// No file of a chunk has its name before every stage of the chunk has ended (EN-37).
+#[test]
+fn a_chunk_that_a_later_stage_fails_has_no_file() {
+    for numbers in [Numbers::None, Numbers::OfRun] {
+        for threads in [1, 8] {
+            let dir = Dir::new();
+            let mut stages = writer(&dir, "*_a.geojson");
+            let later = writer(&dir, "*_b.geojson")[0].clone();
+            stages.as_array_mut().unwrap().push(later);
+            let change = |place: usize, stage: &mut Tops| {
+                if place == 1 {
+                    stage.fails = third;
+                }
+            };
+            let ended = write_all(&stages, threads, numbers, true, change);
+            assert!(ended.error.is_none(), "{:?}", ended.message);
+            assert_eq!(ended.failed.len(), 1);
+            assert_eq!(ended.failed[0].files, [""; 0]);
+            let [
+                StageResult::Vectors { files: a, .. },
+                StageResult::Vectors { files: b, .. },
+            ] = &ended.results[..]
+            else {
+                panic!("{:?}", ended.results)
+            };
+            assert_eq!(a.len(), b.len());
+            assert_eq!(dir.names().len(), 2 * a.len());
+            let of_failed = |file: &String| file.contains("_2_");
+            assert!(a.len() > 1 && !dir.names().iter().any(of_failed));
+        }
+    }
+}
+
+/// The run ends where a file with numbers of the run cannot be written, also when it keeps
+/// going (D393), and says what is there; without such numbers its chunk alone fails.
+#[test]
+fn a_file_of_a_chunk_that_cannot_be_written() {
+    let blocked = |stage: &mut Tops| stage.blocked = Some(2);
+    for threads in [1, 8] {
+        let dir = Dir::new();
+        let ended = write(&dir, "*_t.geojson", threads, Numbers::OfRun, true, blocked);
+        assert!(ended.error.is_some() && ended.results.is_empty());
+        let message = ended.message.unwrap();
+        let names = dir.names();
+        assert_eq!(names.len(), 3, "{names:?}");
+        for part in [
+            "_2_t.geojson'",
+            "the run ends, since its features are numbered: of the chunks before 2 files are \
+             there, the last '",
+            "_1_t.geojson'",
+        ] {
+            assert!(message.contains(part), "{message}");
+        }
+
+        let dir = Dir::new();
+        let ended = write(&dir, "*_t.geojson", threads, Numbers::None, true, blocked);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ended.failed.len(), 1);
+        assert_eq!(dir.names().len(), listed(&ended).len() + 1);
+    }
+}
+
 /// The features may be missing for the failures alone (OQ-199).
 #[test]
 fn a_file_without_a_feature_after_failures_is_not_written() {
@@ -583,6 +608,69 @@ fn features_that_are_lost_are_an_error() {
     let ended = write(&dir, "all.geojson", 2, Numbers::None, false, forgets);
     assert!(ended.error.is_some());
     assert_eq!(dir.names(), [""; 0]);
+
+    // The files are there by then, whole.
+    let dir = Dir::new();
+    let ended = write(&dir, "*_t.geojson", 2, Numbers::OfRun, false, forgets);
+    assert!(ended.error.is_some());
+
+    let spoils = |stage: &mut Tops| stage.spoils = true;
+    for output in ["all.geojson", "*_t.geojson"] {
+        for numbers in [Numbers::None, Numbers::OfRun] {
+            let dir = Dir::new();
+            let ended = write(&dir, output, 2, numbers, false, spoils);
+            assert!(ended.error.is_some());
+            assert_eq!(dir.names(), [""; 0]);
+        }
+    }
+}
+
+/// What waits at an ordered output is reserved, and what a file gathers.
+#[test]
+fn a_stage_says_what_writing_takes() {
+    let needs = |output: &str, numbers| {
+        let dir = Dir::new();
+        let stages = writer(&dir, output);
+        let input = Input::new(
+            &[data("synthetic/edges/tiles")],
+            &json!({"chunk": 40}),
+            &stages,
+        );
+        let plan = input.plan();
+        let stage = plan.pipeline().stages().len() - 1;
+        let made = VectorOutput::new(&plan, stage, layer(true), numbers);
+        made.unwrap().unwrap().needs(4, 1)
+    };
+    for (output, numbers) in [
+        ("all.geojson", Numbers::None),
+        ("all.geojson", Numbers::OfRun),
+        ("*_t.geojson", Numbers::OfRun),
+    ] {
+        let needs = needs(output, numbers);
+        assert!(needs.run > WAITING_MEMORY && needs.chunk == 0);
+        // Four threads encode pieces of 2,000 features, and one more waits.
+        assert!(needs.point > 100 && needs.at_most > 5 * 2_000 * 100);
+    }
+    let of_chunks = needs("*_t.geojson", Numbers::None);
+    assert!(of_chunks.run == 0 && of_chunks.chunk >= 1 << 20);
+    // What the end of a FlatGeobuf file takes: that of the run once nothing waits any more.
+    let more = |name: &str, numbers| {
+        let [text, binary] = ["geojson", "fgb"].map(|end| needs(&format!("{name}.{end}"), numbers));
+        [binary.run - text.run, binary.chunk - text.chunk]
+    };
+    assert_eq!(more("all", Numbers::OfRun), [0, 0]);
+    assert_eq!(more("*_t", Numbers::OfRun), [8 << 20, 0]);
+    assert_eq!(more("*_t", Numbers::None), [0, 8 << 20]);
+}
+
+/// The plan of a run refuses it too, before any stage is set up.
+#[test]
+fn a_run_with_another_format_has_no_plan() {
+    let dir = Dir::new();
+    let trees = json!([{"algoname": "local_maximum", "ws": 5, "output": dir.text("a.gpkg")}]);
+    let input = Input::new(&[data("synthetic/edges/tiles")], &json!({}), &trees);
+    let error = input.try_plan().err().unwrap().to_string();
+    assert!(error.contains(".gpkg is no format"), "{error}");
 }
 
 #[test]

@@ -1,0 +1,278 @@
+//! FlatGeobuf files on the engine (IO-70): they hold what the GeoJSON files hold, and their
+//! end, which can take a minute, stops at a signal.
+
+use std::io::Cursor;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use lasr_core::vector::Polygon;
+use lasr_io::Location;
+use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
+
+use super::*;
+
+/// The file whose end is watched, and when that began and whether it gave an error.
+pub struct Ends {
+    of: usize,
+    seen: Mutex<(Option<Instant>, Option<bool>)>,
+}
+
+/// Ends a file, that of a chunk by its place or that of the run.
+pub fn told<T>(
+    ends: Option<&Ends>,
+    place: usize,
+    end: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    let Some(ends) = ends.filter(|ends| ends.of == place) else {
+        return end();
+    };
+    ends.seen.lock().unwrap().0 = Some(Instant::now());
+    let gave = end();
+    ends.seen.lock().unwrap().1 = Some(matches!(gave, Err(Error::Interrupted(_) | Error::Stopped)));
+    gave
+}
+
+/// The features that a GeoJSON file holds, written to a FlatGeobuf file without the engine.
+/// One without a feature has the attribute for numbers when its siblings have it.
+fn as_flatgeobuf(features: &[Value], numbers: Numbers) -> Vec<u8> {
+    let location = Location::Local("a.fgb".into());
+    let mut plan = FlatGeobufPlan::new(&location, layer(true)).unwrap();
+    if numbers == Numbers::OfRun {
+        plan = plan.with_numbers();
+    }
+    let features: Vec<Feature> = features
+        .iter()
+        .map(|feature| {
+            let [x, y, z] = [0, 1, 2].map(|i| feature["geometry"]["coordinates"][i].as_f64());
+            Feature {
+                id: feature.get("id").and_then(Value::as_u64),
+                geometry: Geometry::Point(Position::with_z(x.unwrap(), y.unwrap(), z.unwrap())),
+                values: vec![FieldValue::Integer(chunk_of(feature) as i64)],
+            }
+        })
+        .collect();
+    let empty = || Cursor::new(Vec::new());
+    let mut writer = FlatGeobufWriter::create(&plan, empty(), empty()).unwrap();
+    writer.write(&plan.encode(&features).unwrap()).unwrap();
+    let written = writer.finish(features.len() as u64).unwrap();
+    written.0.into_inner()
+}
+
+/// Runs both formats, and compares each file with its sibling. Says how many there are.
+fn compare(
+    numbers: Numbers,
+    name: &str,
+    failed: usize,
+    write: impl Fn(&Dir, &str) -> Ended,
+) -> usize {
+    let dir = Dir::new();
+    let [text, binary] = ["geojson", "fgb"].map(|extension| {
+        let ended = write(&dir, &format!("{name}.{extension}"));
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        assert_eq!(ended.failed.len(), failed);
+        listed(&ended)
+    });
+    // No scratch file is left.
+    assert_eq!(dir.names().len(), text.len() + binary.len());
+    assert_eq!(text.len(), binary.len());
+    for (text, binary) in text.iter().zip(&binary) {
+        assert_eq!(text.strip_suffix("geojson"), binary.strip_suffix("fgb"));
+        let held = features(&std::fs::read_to_string(text).unwrap());
+        let written = std::fs::read(binary).unwrap();
+        assert!(written == as_flatgeobuf(&held, numbers), "{binary}");
+    }
+    text.len()
+}
+
+/// The extension says the format, and a FlatGeobuf file, of the run or of a chunk, holds the
+/// features of the GeoJSON file, whatever the threads; also without those of a chunk that
+/// failed.
+#[test]
+fn flatgeobuf_files_hold_what_geojson_files_hold() {
+    let some: fn(&mut Tops) = |stage| stage.has = |place| place != 1;
+    let fails: fn(&mut Tops) = |stage| {
+        stage.has = |place| place != 1;
+        stage.fails = third;
+    };
+    for numbers in [Numbers::None, Numbers::OfRun] {
+        for (change, failed) in [(some, 0), (fails, 1)] {
+            for (name, threads) in [("all", 1), ("all", 8), ("*_t", 1), ("*_t", 8)] {
+                let files = compare(numbers, name, failed, |dir, output| {
+                    write(dir, output, threads, numbers, true, change)
+                });
+                assert!(name == "all" || files > 2);
+            }
+        }
+    }
+}
+
+/// D408: a tree that several queries own has one number in all files, and is once in the
+/// file of the run.
+#[test]
+fn a_tree_of_several_queries_has_one_number_in_flatgeobuf_files() {
+    for name in ["all", "*_t"] {
+        for threads in [1, 4] {
+            let fine: Fails = |_| Ok(());
+            for (fails, failed) in [(fine, 0), (third, 1)] {
+                compare(Numbers::OfRun, name, failed, |dir, output| {
+                    write_queries(dir, output, threads, fails)
+                });
+            }
+        }
+    }
+}
+
+/// A run that fails leaves an earlier FlatGeobuf file and no scratch file.
+#[test]
+fn a_run_that_fails_leaves_no_part_of_a_flatgeobuf_file() {
+    let dir = Dir::new();
+    std::fs::write(dir.text("all.fgb"), "an earlier file").unwrap();
+    let fails = |stage: &mut Tops| stage.fails = third;
+    let ended = write(&dir, "all.fgb", 2, Numbers::OfRun, false, fails);
+    assert!(ended.error.is_some());
+    assert_eq!(dir.names(), ["all.fgb"]);
+    assert_eq!(dir.read("all.fgb"), "an earlier file");
+}
+
+/// EN-45: that of the run, and that of a chunk on its own thread. One that is written in its
+/// turn is a test of `vectors::write`.
+#[test]
+fn a_signal_stops_the_end_of_a_flatgeobuf_file() {
+    static OF_RUN: Ends = Ends {
+        of: usize::MAX,
+        seen: Mutex::new((None, None)),
+    };
+    static OF_CHUNK: Ends = Ends {
+        of: 0,
+        seen: Mutex::new((None, None)),
+    };
+    for (output, numbers, times, ends) in [
+        ("all.fgb", Numbers::OfRun, 200, &OF_RUN),
+        ("*_t.fgb", Numbers::None, 1_000, &OF_CHUNK),
+    ] {
+        let dir = Dir::new();
+        let stages = writer(&dir, output);
+        let files = [data("synthetic/edges/tiles")];
+        let input = Input::new(&files, &json!({"chunk": 40}), &stages);
+        let change = |_: usize, stage: &mut Tops| {
+            stage.times = times;
+            stage.ends = Some(ends);
+        };
+        let signal = || ends.seen.lock().unwrap().0.map(|_| Signal::Terminate);
+        let ended = write_until(&input, &stages, 1, numbers, true, change, &signal);
+        let (since, stopped) = *ends.seen.lock().unwrap();
+        // Not after the file was whole.
+        assert_eq!(stopped, Some(true), "{output}");
+        let took = since.unwrap().elapsed();
+        assert!(took < Duration::from_secs(1), "{output}: {took:?}");
+        let error = ended.error.unwrap().error;
+        assert!(
+            matches!(error, Error::Interrupted(Signal::Terminate)),
+            "{error:?}"
+        );
+        assert_eq!(dir.names(), [""; 0], "{output}");
+    }
+}
+
+fn positions(line: &Value) -> Vec<Position> {
+    let of = |at: &Value| {
+        let at = |k: usize| at.get(k).and_then(Value::as_f64);
+        Position {
+            x: at(0).unwrap(),
+            y: at(1).unwrap(),
+            z: at(2),
+        }
+    };
+    line.as_array().unwrap().iter().map(of).collect()
+}
+
+/// A feature without attributes of a GeoJSON file.
+fn feature(of: &Value) -> Feature {
+    let (kind, at) = (&of["geometry"]["type"], &of["geometry"]["coordinates"]);
+    let polygon = |rings: &Value| {
+        let mut rings = rings.as_array().unwrap().iter().map(positions);
+        Polygon {
+            outer: rings.next().unwrap(),
+            holes: rings.collect(),
+        }
+    };
+    Feature {
+        id: of.get("id").and_then(Value::as_u64),
+        geometry: match kind.as_str().unwrap() {
+            "Point" => Geometry::Point(positions(&json!([at]))[0]),
+            "Polygon" => Geometry::Polygon(polygon(at)),
+            "MultiPolygon" => {
+                Geometry::MultiPolygon(at.as_array().unwrap().iter().map(polygon).collect())
+            }
+            other => panic!("{other}"),
+        },
+        values: Vec::new(),
+    }
+}
+
+/// The stages themselves: the trees of `local_maximum` have the numbers of the run in the
+/// attribute `id` (D411), also over queries that overlap (D408); `triangulate` and `hulls` have none.
+#[test]
+fn the_trees_and_the_hulls_of_stages_are_those_of_the_geojson_files() {
+    let queries = json!({"algoname": "reader", "xcenter": [1050, 1060, 1055],
+        "ycenter": [2050, 2050, 2070], "radius": [30, 30, 25]});
+    let files = [data("synthetic/edges/tiles")];
+    let mut repeats = 0;
+    for (reader, catalog) in [
+        (json!({"algoname": "reader"}), json!({"chunk": 40})),
+        (queries, json!({})),
+    ] {
+        for (name, threads) in [("all", 1), ("all", 8), ("*_t", 1), ("*_t", 8)] {
+            let dir = Dir::new();
+            let mut results = ["geojson", "fgb"].map(|extension| {
+                let output = |of: &str| dir.text(&format!("{name}_{of}.{extension}"));
+                let stages = json!([
+                    {"algoname": "local_maximum", "ws": 3, "output": output("trees")},
+                    {"algoname": "hulls", "output": output("boxes")},
+                    {"algoname": "triangulate", "uid": "t", "max_edge": 5,
+                     "use_attribute": "Z", "output": output("mesh")},
+                    {"algoname": "hulls", "connect": "t", "output": output("hulls")},
+                ]);
+                let mut document: Value =
+                    serde_json::from_slice(&made::text(&files, &catalog, &stages)).unwrap();
+                document["pipeline"][1] = reader.clone();
+                let input = Input::of(document.to_string().as_bytes());
+                let plan = input.plan();
+                let (pool, to) = (pool(threads), no_files());
+                let ended = run(Engine::new(&plan).unwrap(), &pool, &to, |_| {});
+                is_well(&ended);
+                ended.results.into_iter()
+            });
+            for (geometry, has_z, is_numbered) in [
+                (GeometryType::Point, true, true),
+                (GeometryType::Polygon, false, false),
+                (GeometryType::MultiPolygon, true, false),
+                (GeometryType::MultiPolygon, false, false),
+            ] {
+                let [text, binary] = results.each_mut().map(|results| match results.next() {
+                    Some(StageResult::Vectors { files, .. }) => files,
+                    other => panic!("{other:?}"),
+                });
+                assert_eq!(text.len(), binary.len());
+                assert_eq!(text.len() > 1, name != "all");
+                let layer = Layer::new("layer", geometry, has_z, Vec::new(), None).unwrap();
+                let mut ids = Vec::new();
+                for (text, binary) in text.iter().zip(&binary) {
+                    let held = features(&std::fs::read_to_string(text).unwrap());
+                    let held: Vec<Feature> = held.iter().map(feature).collect();
+                    let written = std::fs::read(binary).unwrap();
+                    fuzz_flatgeobuf::compare(&written, &layer, &held, is_numbered);
+                    ids.extend(held.iter().filter_map(|feature| feature.id));
+                }
+                assert_eq!(!ids.is_empty(), is_numbered);
+                let all = ids.len();
+                ids.sort_unstable();
+                ids.dedup();
+                assert!(ids.iter().copied().eq(0..ids.len() as u64));
+                repeats += all - ids.len();
+                assert!(name != "all" || all == ids.len());
+            }
+        }
+    }
+    assert!(repeats > 0);
+}

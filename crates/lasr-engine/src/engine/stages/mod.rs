@@ -4,15 +4,20 @@
 mod attributes;
 mod cells;
 mod cloth;
+mod crowns;
 mod delete;
 mod densify;
+mod hulls;
 mod info;
 mod interpolate;
 mod load_raster;
 mod matrix;
+mod mesh;
 mod noise;
 mod rasterize;
+mod shape;
 mod summarise;
+mod tops;
 mod triangulate;
 mod write_las;
 
@@ -110,8 +115,15 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Triangulate {
             max_edge,
             attribute,
-        } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
-        Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. } => {
+        } => {
+            let warnings = &mut making.warnings;
+            some(triangulate::Triangulate::new(
+                setup, *max_edge, attribute, warnings,
+            )?)
+        }
+        Operation::Rasterize { .. }
+        | Operation::RasterizeTriangulation { .. }
+        | Operation::RegionGrowing { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
@@ -163,9 +175,23 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
-        Operation::TransformWith { .. }
-        | Operation::LocalMaximum { .. }
-        | Operation::RegionGrowing { .. } => {
+        Operation::Hulls => hulls::Hulls::new(setup, &mut making.warnings)?.and_then(some),
+        Operation::Svd { features, .. } if features.is_empty() => None,
+        Operation::Svd {
+            k,
+            r,
+            features,
+            always_up,
+        } => shape::features(setup, *k, *r, *features, *always_up).and_then(some),
+        Operation::LocalMaximum { .. } => {
+            let stage = tops::LocalMaximum::new(setup, &mut making.warnings);
+            let stage = stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
+        }
+        Operation::TransformWith { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

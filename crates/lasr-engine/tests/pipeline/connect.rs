@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Loads, describe, describe_with};
+use lasr_engine::describe::{Files, Loads, Product, describe, describe_with};
 use lasr_engine::pipeline::{ConnectKey, Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -91,6 +91,135 @@ fn a_connection_that_cannot_be_is_refused() {
         let message = refusal(&after_reader(&stages));
         assert!(message.ends_with(&expected), "{message}\nnot\n{expected}");
     }
+}
+
+/// The cells of `region_growing` hold the numbers of trees: a label for points, and nothing
+/// to compute with (D387).
+#[test]
+fn crowns_are_taken_as_labels_alone() {
+    let trees = json!({"algoname": "local_maximum", "ws": 3, "connect": "a", "uid": "s"});
+    let crowns =
+        json!({"algoname": "region_growing", "connect1": "a", "connect2": "s", "uid": "c"});
+    let with = |last: Value| after_reader(&[raster("a"), trees.clone(), crowns.clone(), last]);
+    let label = json!({"algoname": "transform_with", "connect": "c", "operator": "=",
+        "store_in_attribute": "tree", "bilinear": false});
+    let read = read(&with(label.clone())).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read.pipeline.connection(4, ConnectKey::Connect), Some(3));
+    let mut smooth = label.clone();
+    smooth["bilinear"] = true.into();
+    for stage in [
+        smooth,
+        transform("c"),
+        json!({"algoname": "transform_with", "connect": "c", "operator": "+", "bilinear": false}),
+        json!({"algoname": "local_maximum", "ws": 3, "connect": "c"}),
+        json!({"algoname": "region_growing", "connect1": "c", "connect2": "s"}),
+    ] {
+        let message = refusal(&with(stage));
+        assert!(
+            message
+                .contains("names stage 4, 'region_growing', whose cells hold the numbers of trees"),
+            "{message}"
+        );
+    }
+}
+
+/// ST-31, D374: what only points have is refused where the cells of a raster are looked at.
+#[test]
+fn tops_of_cells_take_nothing_of_points() {
+    let tops = |more: Value| {
+        let mut stage = json!({"algoname": "local_maximum", "ws": 3, "connect": "a"});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        [raster("a"), stage]
+    };
+    for (more, named) in [
+        (json!({"filter": "Z > 2"}), "`min_height`"),
+        (json!({"use_attribute": "Intensity"}), "`use_attribute`"),
+        (json!({"record_attributes": true}), "`record_attributes`"),
+        (json!({"store_in_attribute": "A"}), "`store_in_attribute`"),
+    ] {
+        let message = refusal(&after_reader(&tops(more)));
+        assert!(
+            message.contains("'local_maximum': with `connect`"),
+            "{message}"
+        );
+        assert!(message.contains(named), "{message}");
+    }
+    // As lasR's writes them, with nothing in them.
+    let empty = json!({"filter": [""], "use_attribute": "Z", "record_attributes": false,
+        "store_in_attribute": ""});
+    assert_eq!(piped(&tops(empty)).stages().len(), 3);
+}
+
+/// EN-1, ST-32: each of the two connections of a stage is told by its key.
+#[test]
+fn each_of_two_connections_is_checked() {
+    let trees = |uid: &str| json!({"algoname": "local_maximum", "ws": 3, "uid": uid});
+    let grow = |more: Value| {
+        let mut stage = json!({"algoname": "region_growing"});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        stage
+    };
+    let both = |first: &str, second: &str| grow(json!({"connect1": first, "connect2": second}));
+    let name = "'region_growing': ";
+    for (stages, expected) in [
+        (
+            vec![raster("a"), grow(json!({"connect1": "a"}))],
+            "`connect2`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
+            vec![trees("t"), grow(json!({"connect2": "t"}))],
+            "`connect1`, the `uid` of an earlier stage that makes a raster, is missing",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("x", "t")],
+            "`connect1` names 'x', and no stage has this `uid`",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("a", "x")],
+            "`connect2` names 'x', and no stage has this `uid`",
+        ),
+        (
+            vec![raster("a"), both("a", "t"), trees("t")],
+            "`connect2` names stage 4, 'local_maximum', which comes after it",
+        ),
+        (
+            vec![trees("t"), both("a", "t"), raster("a")],
+            "`connect1` names stage 4, 'rasterize', which comes after it",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("t", "a")],
+            "`connect1` names stage 3, 'local_maximum', which makes trees, and it takes a raster",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("a", "a")],
+            "`connect2` names stage 2, 'rasterize', which makes a raster, and it takes trees",
+        ),
+        (
+            vec![
+                raster("a"),
+                matrix("m"),
+                transform("m"),
+                trees("t"),
+                both("a", "t"),
+            ],
+            "`connect1` names stage 2, 'rasterize', whose raster has the coordinates that the \
+             points had before stage 4, 'transform_with' moved them by a matrix",
+        ),
+    ] {
+        let message = refusal(&after_reader(&stages));
+        assert!(
+            message.contains(name) && message.ends_with(expected),
+            "{message}\nnot\n{expected}"
+        );
+    }
+    // Two connections to one kind of stage each, in either order.
+    let connected = piped(&[trees("t"), raster("a"), both("a", "t")]);
+    let named = |key| connected.connection(3, key);
+    assert_eq!(named(ConnectKey::Connect1), Some(2));
+    assert_eq!(named(ConnectKey::Connect2), Some(1));
+    assert_eq!(named(ConnectKey::Connect), None);
 }
 
 /// A stage made by the library is checked like one of a document.
@@ -210,4 +339,31 @@ fn the_bands_of_a_raster_have_the_names_of_its_metrics() {
     let bands = |index| piped.bands(index);
     assert_eq!(bands(1), ["z_max", "count"]);
     assert!([0, 2, 3].map(bands).iter().all(Vec::is_empty));
+}
+
+/// `hulls` takes a triangulation or nothing, and reads no points of its own (ST-33).
+#[test]
+fn what_hulls_takes() {
+    let hulls =
+        |connect: &str| json!({"algoname": "hulls", "connect": connect, "output": "h.json"});
+    let triangles = json!({
+        "algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"
+    });
+    let alone = &describe(&piped(&[hulls("")]))[1];
+    assert!(!alone.reads_points && alone.loads.is_none() && alone.buffer.is_none());
+    assert_eq!(alone.product, Product::Vectors(Files::Merged));
+    let pipeline = piped(&[triangles.clone(), hulls("t")]);
+    assert_eq!(pipeline.connection(2, ConnectKey::Connect), Some(1));
+    assert!(pipeline.is_taken(1));
+    let of_triangles = &describe(&pipeline)[2];
+    assert_eq!(of_triangles.loads, Some(Loads::Connection));
+    assert!(of_triangles.buffer.is_none());
+    let message = refusal(&after_reader(&[raster("a"), hulls("a")]));
+    let expected = "which makes a raster, and it takes a triangulation";
+    assert!(message.contains(expected), "{message}");
+    // The builder says the same as the document.
+    let built = stages::hulls(Some("t"), "h.json").unwrap();
+    assert_eq!(built.connect(), Some("t"));
+    assert_eq!(built.operation(), pipeline.stages()[2].operation());
+    assert_eq!(stages::hulls(None, "").unwrap().connect(), None);
 }

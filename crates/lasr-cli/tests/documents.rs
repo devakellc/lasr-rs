@@ -225,17 +225,22 @@ fn every_stage_has_its_place() {
     let mut count = 0;
     for name in names {
         count += 1;
-        let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"]});
+        let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"],
+            "ws": 5, "connect1": "r", "connect2": "t"});
         let catalog = json!({"algoname": "build_catalog", "files": "tiles"});
-        let pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        let mut pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        if name == "region_growing" {
+            // It is not refused as one that does not run before it has what it takes.
+            let raster = json!({"algoname": "rasterize", "res": 1, "method": ["max"], "uid": "r"});
+            let trees = json!({"algoname": "local_maximum", "ws": 5, "uid": "t"});
+            let stages = pipeline["pipeline"].as_array_mut().unwrap();
+            stages.splice(2..2, [raster, trees]);
+        }
         fs::write(files.0.join("stage.json"), pipeline.to_string()).unwrap();
         let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
-        // These two are read, so that they miss a key here, and do not run: P4c-1 and P4c-2
-        // take them out.
-        let is_read_alone = ["local_maximum", "region_growing"].contains(&name);
-        let runs = !is_read_alone && !refused.iter().any(|text| error.contains(text));
+        let runs = !refused.iter().any(|text| error.contains(text));
         let quoted = format!("`{name}`");
         if runs {
             // Two names of one stage share a section, and the catalog has one of its own.
@@ -362,8 +367,8 @@ fn every_key_and_default_is_that_of_the_code() {
                         let object = example.0.pointer(&example.1).unwrap();
                         object[key].is_null() || with(example, key, None).is_ok() || alone(example)
                     });
-                    // These two need one of their keys, whichever.
-                    let is_one_of_some = ["remove_attribute", "set_crs"].contains(name);
+                    // These need one of their keys, whichever.
+                    let is_one_of_some = ["remove_attribute", "set_crs", "svd"].contains(name);
                     assert!(
                         (is_optional || is_one_of_some) && !is_later,
                         "{what}: the stage is not read without it: say `required`, or, when it \

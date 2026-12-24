@@ -24,7 +24,7 @@ use std::fmt::{Display, Write as _};
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
     self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
-    StopCondition,
+    StopCondition, Windows,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -58,6 +58,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
             "chm_tin_first",
+            "crowns_pit_fill",
             "focal_functions",
             "focal_small_cells",
             "focal_window",
@@ -70,37 +71,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "spikefree_filter",
             "spikefree_height_buffer",
             "spikefree_mixed",
-        ],
-    ),
-    (
-        "a table of windows in `local_maximum` (P4c-1)",
-        &["tops_windows"],
-    ),
-    (
-        "`region_growing` whose raster gives points their tree (P4c-2); `crowns_pit_fill` `pit_fill` (P3b-6)",
-        &["crowns_label", "crowns_pit_fill"],
-    ),
-    (
-        "`hulls`, and `triangulate` with `output` (P4c-3); those that connect also `triangulate` (P3b-4)",
-        &[
-            "hulls_chunks",
-            "hulls_files",
-            "hulls_parts",
-            "hulls_topography",
-            "mesh_chunks",
-            "mesh_none",
-            "mesh_topography",
-        ],
-    ),
-    (
-        "`svd` (P4c-4)",
-        &[
-            "svd_both",
-            "svd_chunks",
-            "svd_few",
-            "svd_letters",
-            "svd_nearest",
-            "svd_sphere",
         ],
     ),
     (
@@ -328,6 +298,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
+            | Operation::Hulls
             | Operation::RegionGrowing { .. }
     );
     if matches!(
@@ -338,7 +309,10 @@ fn check(stage: &Stage, element: &Value) {
     } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
         assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
         assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
-    } else if matches!(stage.operation(), Operation::LocalMaximum { .. }) {
+    } else if matches!(
+        stage.operation(),
+        Operation::LocalMaximum { .. } | Operation::Hulls
+    ) {
         let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
         assert_eq!(stage.connect(), named);
     } else {
@@ -451,9 +425,33 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
-        Operation::LocalMaximum { ws, min_height } => {
-            assert_eq!(*ws, number("ws", 0.0));
-            assert_eq!(*min_height, number("min_height", 2.0));
+        Operation::LocalMaximum {
+            tops,
+            attribute,
+            record,
+            store_in,
+        } => {
+            let table: Vec<f64> = list(&element["ws_lut"])
+                .iter()
+                .map(|window| window.as_f64().expect("a number"))
+                .collect();
+            let windows = match table.is_empty() {
+                true => Windows::fixed(number("ws", 0.0)),
+                false => {
+                    Windows::table(number("ws_lut_min", 0.0), number("ws_lut_step", 0.5), table)
+                }
+            };
+            assert_eq!(Ok(&tops.windows), windows.as_ref());
+            assert_eq!(tops.min_height, number("min_height", 2.0));
+            let expected = element["use_attribute"].as_str().unwrap_or("Z");
+            assert_eq!(attribute, expected);
+            assert_eq!(*record, boolean("record_attributes"));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
+            let of_cells = attribute == "Z" && !record && store_in.is_none();
+            assert!(stage.connect().is_none() || (of_cells && filter.is_empty()));
         }
         Operation::RegionGrowing {
             th_tree,
@@ -589,6 +587,37 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*n as f64, number("n", 0.0));
             assert_eq!(f64::from(*class), number("class", 18.0));
         }
+        Operation::Svd {
+            k,
+            r,
+            features,
+            always_up,
+        } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            let letters = text("features");
+            let has = |letter| letters.contains([letter, '*']);
+            for (letter, first, count) in [
+                ('C', "coeff00", 9),
+                ('E', "lambda1", 3),
+                ('a', "anisotropy", 1),
+                ('p', "planarity", 1),
+                ('s', "sphericity", 1),
+                ('l', "linearity", 1),
+                ('o', "omnivariance", 1),
+                ('c', "curvature", 1),
+                ('e', "eigensum", 1),
+                ('i', "inclination", 1),
+                ('n', "normalX", 3),
+            ] {
+                let of = &first[..first.len() - usize::from(count > 1)];
+                let of = if letter == 'C' { "coeff" } else { of };
+                let found = features.names().filter(|name| name.starts_with(of)).count();
+                assert_eq!(found, if has(letter) { count } else { 0 }, "{first}");
+            }
+            assert_eq!(*always_up, boolean("always_up"));
+        }
         Operation::LoadMatrix { matrix, check } => {
             let rows = matrix.rows();
             let numbers = list(&element["matrix"]).into_iter();
@@ -629,7 +658,11 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
             assert_eq!(f64::from(*class), number("class", 2.0));
         }
-        Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
+        Operation::Info
+        | Operation::DeletePoints
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::Hulls => {}
         other => panic!("an operation that is not compared: {other:?}"),
     }
 }

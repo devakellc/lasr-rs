@@ -325,6 +325,12 @@ impl Features {
         self.count
     }
 
+    /// The bytes, also of features whose bytes were taken out.
+    #[expect(clippy::len_without_is_empty, reason = "no list")]
+    pub fn len(&self) -> usize {
+        self.length
+    }
+
     /// Takes the bytes out, to keep them elsewhere. A writer refuses the
     /// features until they are [back](Self::put_bytes).
     pub fn take_bytes(&mut self) -> Vec<u8> {
@@ -518,6 +524,19 @@ pub struct Mark {
     numbered: bool,
     bounds: Option<Bounds>,
     too_large: u64,
+    /// How often something was taken back before.
+    taken: u64,
+}
+
+/// The numbers that features get as they are written.
+#[derive(Clone, Copy)]
+enum Ids<'a> {
+    /// None but their own.
+    Own,
+    /// One after the other from this.
+    From(u64),
+    /// One for each, or none for one that is left out.
+    These(&'a [Option<u64>]),
 }
 
 /// Writes the features of a file to `W`, a new file or bytes in memory. They wait
@@ -560,6 +579,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
                 numbered: plan.numbered,
                 bounds: None,
                 too_large: 0,
+                taken: 0,
             },
             plan,
             failed: false,
@@ -574,7 +594,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     /// changes nothing; the errors of the scratch file, after which the file
     /// cannot be finished.
     pub fn write(&mut self, features: &Features) -> Result<(), Error> {
-        self.put(features, None)
+        self.put(features, Ids::Own)
     }
 
     /// Writes the next features of the file with the numbers `first`, `first` +
@@ -585,10 +605,21 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     /// Those of [`write`](Self::write); features that have numbers already, or
     /// numbers above 2⁶³ − 1, which change nothing.
     pub fn write_numbered(&mut self, features: &Features, first: u64) -> Result<(), Error> {
-        self.put(features, Some(first))
+        self.put(features, Ids::From(first))
     }
 
-    fn put(&mut self, features: &Features, first: Option<u64>) -> Result<(), Error> {
+    /// Writes the next features of the file, each with the number that it has here; one
+    /// without a number is left out, since a feature that was written stands for it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`write_numbered`](Self::write_numbered); another number of numbers than
+    /// of features, which changes nothing either.
+    pub fn write_as(&mut self, features: &Features, numbers: &[Option<u64>]) -> Result<(), Error> {
+        self.put(features, Ids::These(numbers))
+    }
+
+    fn put(&mut self, features: &Features, ids: Ids<'_>) -> Result<(), Error> {
         let plan = Arc::clone(&self.plan);
         if !Arc::ptr_eq(&features.plan, &plan) {
             return Err(plan.failed("the features were encoded for another file".into()));
@@ -596,65 +627,93 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
         if features.bytes.len() != features.length {
             return Err(plan.failed("the bytes of some features were not given back".into()));
         }
+        let largest = match ids {
+            Ids::Own => None,
+            Ids::From(first) => Some(first.saturating_add(features.count.saturating_sub(1))),
+            Ids::These(numbers) if numbers.len() as u64 != features.count => {
+                return Err(plan.failed(format!(
+                    "{} numbers are given for {} features",
+                    numbers.len(),
+                    features.count
+                )));
+            }
+            Ids::These(numbers) => numbers.iter().copied().max().flatten(),
+        };
         if features.count == 0 {
             return Ok(());
         }
-        if let Some(first) = first {
-            if features.numbered {
-                return Err(plan.failed("some of its features have a number already".into()));
-            }
-            number(&plan, first.saturating_add(features.count - 1))?;
+        if !matches!(ids, Ids::Own) && features.numbered {
+            return Err(plan.failed("some of its features have a number already".into()));
+        }
+        if let Some(largest) = largest {
+            number(&plan, largest)?;
         }
         self.failed = true;
-        let written = match first {
-            None => self
-                .scratch
-                .write_all(&features.bytes)
-                .map(|()| features.bytes.len() as u64)
-                .map_err(|e| plan.scratch(e))?,
-            Some(first) => self.numbered(&features.bytes, first)?,
+        let written = match ids {
+            Ids::Own => {
+                let written = self.scratch.write_all(&features.bytes);
+                written.map_err(|e| plan.scratch(e))?;
+                Mark {
+                    at: self.written.at + features.bytes.len() as u64,
+                    features: self.written.features + features.count,
+                    numbered: self.written.numbered || features.numbered,
+                    bounds: join(self.written.bounds, features.bounds),
+                    too_large: self.written.too_large + features.too_large,
+                    ..self.written
+                }
+            }
+            Ids::From(first) => self.numbered(&features.bytes, (first..).map(Some))?,
+            Ids::These(numbers) => self.numbered(&features.bytes, numbers.iter().copied())?,
         };
         self.failed = false;
-        self.written.at += written;
-        self.written.features += features.count;
-        self.written.numbered |= features.numbered || first.is_some();
-        self.written.bounds = join(self.written.bounds, features.bounds);
-        self.written.too_large += features.too_large;
+        self.written = written;
         Ok(())
     }
 
-    /// Writes features with their numbers: a feature ends with its attributes,
-    /// so that one more goes after them, in the place of the zeros.
-    fn numbered(&mut self, mut bytes: &[u8], first: u64) -> Result<u64, Error> {
+    /// Writes features with their numbers, but for those without one, and says where the
+    /// file ends then: a feature ends with its attributes, so that one more goes after
+    /// them, in the place of the zeros.
+    fn numbered(
+        &mut self,
+        mut bytes: &[u8],
+        mut numbers: impl Iterator<Item = Option<u64>>,
+    ) -> Result<Mark, Error> {
         const ROOM: usize = 64 << 10;
         let plan = Arc::clone(&self.plan);
         let mut waiting = Vec::new();
-        let (mut written, mut next) = (0, first);
+        let mut written = self.written;
         while !bytes.is_empty() {
             let (head, rest) = bytes.split_at(BEFORE);
             let length = read_u32(&head[BEFORE - 4..]) as usize;
             let size = read_u32(rest) as usize + 4;
             let (feature, rest) = rest.split_at(size);
             bytes = rest;
+            let Some(id) = numbers.next().flatten() else {
+                continue;
+            };
             let start = waiting.len() + BEFORE;
             let attributes = read_u32(&feature[length..]);
             waiting.extend_from_slice(head);
             waiting.extend_from_slice(&feature[..length + 4 + attributes as usize]);
-            waiting.extend_from_slice(&number(&plan, next)?);
+            waiting.extend_from_slice(&number(&plan, id)?);
             let size = (waiting.len() - start).next_multiple_of(ALIGNED);
             waiting.resize(start + size, 0);
             for (at, value) in [(0, size as u32 - 4), (length, attributes + NUMBER)] {
                 waiting[start + at..][..4].copy_from_slice(&value.to_le_bytes());
             }
-            next += 1;
-            if waiting.len() >= ROOM || bytes.is_empty() {
-                self.scratch
-                    .write_all(&waiting)
-                    .map_err(|e| plan.scratch(e))?;
-                written += waiting.len() as u64;
+            written.at += (BEFORE + size) as u64;
+            written.features += 1;
+            written.numbered = true;
+            written.bounds = join(written.bounds, Some(read_bounds(head)));
+            written.too_large += u64::from(size > MOST_READ);
+            if waiting.len() >= ROOM {
+                let full = self.scratch.write_all(&waiting);
+                full.map_err(|e| plan.scratch(e))?;
                 waiting.clear();
             }
         }
+        let rest = self.scratch.write_all(&waiting);
+        rest.map_err(|e| plan.scratch(e))?;
         Ok(written)
     }
 
@@ -664,14 +723,21 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     }
 
     /// Takes the features back that were written since `mark`, a mark of this
-    /// writer: the next ones go in their place.
+    /// writer: the next ones go in their place. Every mark made before is void
+    /// then, this one too.
     ///
     /// # Errors
     ///
-    /// A file one of whose writes failed; a mark beyond its end; the errors of
-    /// the scratch file.
+    /// A file one of whose writes failed; a mark that is void or beyond its end; the
+    /// errors of the scratch file.
     pub fn take_back(&mut self, mark: &Mark) -> Result<(), Error> {
         self.is_whole()?;
+        let taken = self.written.taken;
+        if mark.taken != taken {
+            return Err(self
+                .plan
+                .failed("features before the place to come back to were taken back".into()));
+        }
         if mark.at > self.written.at {
             return Err(self
                 .plan
@@ -683,7 +749,10 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             sought.map_err(|e| self.plan.scratch(e))?;
             self.failed = false;
         }
-        self.written = *mark;
+        self.written = Mark {
+            taken: taken + 1,
+            ..*mark
+        };
         Ok(())
     }
 
@@ -739,6 +808,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             numbered,
             bounds,
             too_large,
+            taken: _,
         } = self.written;
         if written != features {
             return Err(self

@@ -69,6 +69,28 @@ pub(super) struct OfChunk {
     pub(super) held: usize,
 }
 
+impl OfChunk {
+    /// Of a chunk whose outputs hold so many bytes.
+    fn new(
+        outputs: Vec<Option<Made>>,
+        of_outputs: usize,
+        owned: Vec<(usize, Vec<TreeKey>)>,
+        counted: Vec<Counted>,
+        warnings: Vec<String>,
+    ) -> Self {
+        let texts = warnings.iter().map(String::capacity).sum::<usize>();
+        let keys = owned.iter().map(|(_, keys)| keys.capacity()).sum::<usize>();
+        let beside = texts.saturating_add(keys.saturating_mul(size_of::<TreeKey>()));
+        Self {
+            outputs,
+            owned,
+            counted,
+            warnings,
+            held: beside.saturating_add(of_outputs),
+        }
+    }
+}
+
 /// An error of a stage, with its name.
 #[derive(Debug)]
 struct InStage {
@@ -478,7 +500,14 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let outputs = self.plan.outputs();
         let stages = 0..states.len();
         let files = || (stages.clone()).filter_map(|stage| outputs.of_chunk(stage, place));
-        if files().any(|file| self.files.is_unnamed(file)) {
+        // A stage with an ordered output gives the file its name there, in its turn.
+        let has_sink = |stage: usize| {
+            let stage = self.stages[stage].as_ref();
+            stage.is_some_and(|stage| stage.sink().is_some())
+        };
+        let own = stages.clone().filter(|&stage| !has_sink(stage));
+        let mut own = own.filter_map(|stage| outputs.of_chunk(stage, place));
+        if own.any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
             ));
@@ -497,9 +526,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         self.telling.stages(place, &counted);
         let warnings = std::mem::take(&mut *lock(&warnings));
         // Asked here, once: at the output it is asked for under a lock.
-        let mut held = warnings.iter().map(String::capacity).sum::<usize>();
-        let keys = owned.iter().map(|(_, keys)| keys.capacity()).sum::<usize>();
-        held = held.saturating_add(keys * size_of::<TreeKey>());
+        let mut held = 0_usize;
         let mut outputs = Vec::with_capacity(states.len());
         for state in states {
             let output = caught(|| state.map(InChunk::output).transpose());
@@ -509,16 +536,25 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 output
             }));
         }
-        let made = OfChunk {
-            outputs,
-            owned,
-            counted,
-            warnings,
-            held,
-        };
+        let made = OfChunk::new(outputs, held, owned, counted, warnings);
         chunk.runner().push(self.joined, made)?;
         // Last: the entry of a chunk that fails names the files that it committed.
         files().for_each(|file| self.files.settle(file));
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// EN-23: what waits for the chunks before is counted with the trees.
+    #[test]
+    fn what_a_chunk_gives_counts_its_trees() {
+        let keys = |count: usize| vec![TreeKey::of_point(1.0, 2.0); count];
+        let owned = vec![(2, keys(100)), (5, keys(10))];
+        let warnings = vec!["twelve bytes".to_owned()];
+        let made = OfChunk::new(Vec::new(), 7, owned, Vec::new(), warnings);
+        assert_eq!(made.held, 7 + 110 * 16 + 12);
     }
 }

@@ -32,7 +32,8 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-const OF_LATER: [&str; 17] = [
+const OF_LATER: [&str; 19] = [
+    "hulls",
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",
@@ -50,6 +51,7 @@ const OF_LATER: [&str; 17] = [
     "sampling_pixel",
     "sampling_poisson",
     "sort",
+    "svd",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -68,6 +70,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
         "sampling_poisson" => json!({"distance": 1}),
         "load_raster" => json!({"file": "a.tif"}),
+        "svd" => json!({"k": 8}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
@@ -169,20 +172,18 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 35,
-        "the stages of phase 2, fifteen of phase 3 and two of phase 4"
+        supported, 37,
+        "the stages of phase 2, fifteen of phase 3 and four of phase 4"
     );
-    assert_eq!(refused.len(), 14, "{refused:?}");
+    assert_eq!(refused.len(), 12, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
         "focal",
-        "hulls",
         "neighborhood_metrics",
         "pit_fill",
         "spikefree",
-        "svd",
         "write_cog",
         "write_vpc",
         "write_pcd",
@@ -215,13 +216,6 @@ fn what_the_messages_of_unsupported_stages_say() {
         assert!(message.contains(&format!("`{key}`")), "{message}");
         assert!(!message.contains("change every point"), "{message}");
     }
-    let mut stage = least("triangulate");
-    stage["output"] = "a.gpkg".into();
-    assert_eq!(
-        refused(stage),
-        "stage 2, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 \
-         of lasr-rs"
-    );
     for output in ["a.copc.laz", "*.COPC.LAZ"] {
         assert_eq!(
             refused(json!({"algoname": "write_las", "output": output})),
@@ -303,8 +297,6 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
             let mut keys: Vec<&str> = words
                 .filter(|w| w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
                 .filter(|w| !matches!(*w, "filter" | "connect" | "keep_attributes"))
-                // Not read yet.
-                .filter(|w| stage != "local_maximum" || matches!(*w, "ws" | "min_height"))
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);

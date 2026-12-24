@@ -18,6 +18,7 @@ without any tool (spec VF-1, VF-2).
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [raster_filter_cases.cpp](raster_filter_cases.cpp), [raster_filter_cases.py](raster_filter_cases.py) | Filter rasters with lasR's own `focal` and `pit_fill`, into `tests/golden/raster_filters` |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
+| [crown_cases.cpp](crown_cases.cpp), [crown_cases.py](crown_cases.py) | Grow the crowns of trees with lasR's own `region_growing`, into `tests/golden/crowns`, and time it |
 | [csf_cases.cpp](csf_cases.cpp), [csf_cases.py](csf_cases.py) | Run lasR's own cloth simulation on one thread, into `tests/golden/csf` |
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
 | [ptd_cases.cpp](ptd_cases.cpp) | Classifies points with lasR's `PTD`, for `delaunay_cases.py`, and times it |
@@ -25,6 +26,8 @@ without any tool (spec VF-1, VF-2).
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
 | [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
 | [noise.py](noise.py) | Records the points that lasR's `classify_with_sor` and `classify_with_ipf` classify, into `tests/golden/noise` |
+| [shape.py](shape.py) | Records what lasR's `svd` gives points, into `tests/golden/shape` |
+| [tops.py](tops.py) | Records the tops that lasR's `local_maximum` finds, into `tests/golden/tops` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
@@ -32,6 +35,7 @@ without any tool (spec VF-1, VF-2).
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
 | [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
+| [outline.py](outline.py) | Records what GDAL finds of outlines of triangles that lasr-rs made, into `tests/golden/outline` |
 | [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
 | [geojson.py](geojson.py) | Records what GDAL reads from GeoJSON files that lasr-rs wrote, what it takes for their CRS and how large a feature it reads, into `tests/golden/geojson` |
 | [flatgeobuf.py](flatgeobuf.py) | Records what GDAL reads from FlatGeobuf files that lasr-rs wrote, and what it finds in them through their index, into `tests/golden/flatgeobuf` |
@@ -144,6 +148,10 @@ tools/reference/run.sh index             # tests/golden/index from lasR's indexe
 tools/reference/run.sh index --check     # fail if it would change
 tools/reference/run.sh noise             # tests/golden/noise from lasR's stages
 tools/reference/run.sh noise --check     # fail if a file would change
+tools/reference/run.sh shape             # tests/golden/shape from lasR's svd
+tools/reference/run.sh shape --check     # fail if a file would change
+tools/reference/run.sh tops              # tests/golden/tops from lasR's stage
+tools/reference/run.sh tops --check      # fail if a file would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh lax               # tests/golden/lax from LASlib
@@ -166,6 +174,8 @@ tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
 tools/reference/run.sh geotiff_read --check   # fail if they would change
 tools/reference/run.sh geojson           # what GDAL reads of our vectors
 tools/reference/run.sh geojson --check   # fail if it would change
+tools/reference/run.sh outline           # what GDAL finds of our outlines
+tools/reference/run.sh outline --check   # fail if it would change
 tools/reference/run.sh flatgeobuf        # the same of FlatGeobuf files
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
@@ -183,6 +193,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/csf` for `csf`, `tests/golden/delaunay` for `delaunay`,
 `tests/golden/raster_filters` for `filters`,
 `tests/golden/index` for `index`, `tests/golden/noise` for `noise`,
+`tests/golden/shape` for `shape`, `tests/golden/tops` for `tops`,
 `tests/golden/inputs` for `inputs`,
 `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
@@ -190,6 +201,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/voxels` for `voxels`,
 `tests/golden/geotiff` for `geotiff`, `tests/golden/geotiff_read` for
 `geotiff_read`, `tests/golden/geojson` for `geojson`,
+`tests/golden/outline` for `outline`,
 `tests/golden/flatgeobuf` for `flatgeobuf`,
 `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
@@ -235,6 +247,14 @@ fixtures: the nearest, those within a radius, those of circles, rectangles and
 triangles (spec SX-1 to SX-5). It needs no run of the corpus and takes some
 seconds.
 
+`crowns` compiles `crown_cases.cpp` in the same way, runs lasR's two large
+fixtures through `rasterize`, `local_maximum` and `region_growing` on one
+thread, and has the class `LASRregiongrowing` grow the crowns again from these
+heights and seeds, and from ones that the script makes (spec FX-33). It needs no
+run of the corpus and takes some 20 seconds. With `time` as its argument the
+program prints how long lasR takes for a raster that
+`crates/lasr-algo/examples/crowns.rs` writes.
+
 `csf` compiles `csf_cases.cpp` with the same compiler and flags, links it with
 the `lasR.so` of the R package of the image, and has the class `CSF` of
 `src/vendor/csf` classify clouds that the script makes and lasR's two large
@@ -247,6 +267,14 @@ gives other last bits (V325).
 five clouds and writes which points they classify (spec FX-23, FX-24). Two of
 the clouds are lasR's large fixtures, of the data directory. It needs no run of
 the corpus.
+
+`shape` runs lasR's `svd` on one thread on a small cloud and on
+`MixedConifer.las` of the data directory, and writes the attributes of points
+(spec FX-35). It needs no run of the corpus.
+
+`tops` runs lasR's `local_maximum` on one thread, on the points of five clouds and
+on rasters of their highest points (spec FX-30 to FX-32). Two of the clouds are
+lasR's large fixtures, of the data directory. It needs no run of the corpus.
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
 synthetic and lasR's, and writes for each its point count, its bounds and
@@ -331,6 +359,11 @@ corpus and takes about 20 seconds.
 It records as well which codes of EPSG are vertical CRS for GDAL, and which
 codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
+
+`outline` has GDAL check the polygons of `tests/golden/outline/outlines.txt`,
+which a test of `lasr-algo` wrote (spec FX-34), and records whether each is valid,
+its parts, holes and area. `cargo test -p lasr-algo --test outline_golden --
+--ignored` writes them again. It takes a second.
 
 `geotiff_read` has GDAL write small rasters with each layout, compression,
 predictor, byte order and sample type of IO-59, and some that are refused, and
