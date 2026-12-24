@@ -1407,7 +1407,7 @@ tops is recorded.
 
 **First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf)
 and OQ-10 (writing to S3); OQ-3, the EPSG table, was answered by D19 and is
-built in P1-1. Write the list of structural assertions of IO-65.
+built in P1-1. The list of structural assertions of IO-65 is in section 10a.
 
 Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
@@ -1424,6 +1424,56 @@ tile; about 250 s and 740 MB for the four tiles merged.
 
 **Exit.** Written COPC files meet IO-65 and IO-67. Written COG files pass
 GDAL's validation script.
+
+### 10a. The COPC writer (P5a-1)
+
+Two halves are built at the same time against the types of
+`lasr-io`'s `copc::write` (`CopcPlan`, `NodeEncoder`, `EncodedNode`,
+`CopcWriter`, `Octree`): P5a-1b writes the file of given nodes, P5a-1 makes the
+nodes and the stage.
+
+| Part | What | Tested by |
+|---|---|---|
+| Kernel (`lasr-algo`, `octree`) | From point records in memory to nodes: the octree from the bounds and the number of the points (IO-68), the depth, the sampling of each octant above the deepest on its plane grid by the largest hash of the record (IO-67), small nodes into their parent and the order in a node (IO-69). The same nodes when an octant is sampled in one pass over points that come in batches, for more points than memory holds. No I/O (AR-2) | Every point once, in the octant that holds it; each rule against a slow and plain one; one pass and in memory give the same nodes; the nodes do not depend on the number of threads; IO-67 on tiles as they are, sorted by GPS time and shuffled |
+| Spill (`lasr-engine`) | The records that wait for the end of the input, in blocks: in memory up to a share of the budget, then in a scratch file beside the output whose blocks are used again (IO-66). A subtree that memory does not hold is cut into its octants three depths below, through the same file | The same bytes with room for all points and with the least; the most memory and disk held; a full disk; no file left after an error or a stop |
+| File (P5a-1b, `lasr-io`) | Header, records, info record, one chunk per node, chunk table, hierarchy pages, 32-bit limits (IO-65, IO-69) | The assertions below, on files of its own and of the stage; PDAL, `copc-reader` and our reader give back every point |
+| Stage (`write_las` to `.copc.laz`) | The keys of IO-64 and their checks with the pipeline, names, one file for the run or one for each chunk, memory in the needs of the stage (EN-22), warnings, `lasr plan`, the documents | Runs of pipelines: merged and per chunk, empty, changed points, `bbox`, a stop and an error at each step; the same bytes for 1 and more threads |
+
+The structural assertions of IO-65, which the checker of P5a-1b makes of any
+file, from its bytes and not through our reader:
+
+1. The file is LAS 1.4 with a header of 375 bytes, point format 6, 7 or 8 with
+   the compression bit, and legacy counts of 0.
+2. The first variable-length record begins at byte 375, is `copc` 1 and holds
+   160 bytes, the last 88 of them 0; no other record of user `copc` but the
+   hierarchy, an extended record `copc` 1000, once.
+3. The LASzip record has the layered compressor, chunks of variable size and
+   the items of the point format with its extra bytes.
+4. The cube has a finite centre and a finite half side above 0, and holds the
+   bounds of the header; the spacing is finite and above 0.
+5. The root page lies in the hierarchy record and is a whole number of entries,
+   as every page; a page holds at most 4,096.
+6. A key is valid for its depth and has one entry that is no pointer; every node
+   but the root has the entry of its parent.
+7. A pointer leads to a page of the record that holds the entry of its own key
+   and nothing outside its subtree; pages do not overlap, and with the record
+   header they fill the record.
+8. An entry with points names one chunk of the chunk table, by place, size and
+   number of points, and each chunk is named once; an entry without points has
+   place and size 0.
+9. The chunks follow one another from the first point to the chunk table, which
+   the extended records follow, to the end of the file.
+10. The points of the entries add up to the count of the header, and so do its
+    counts by return.
+11. Each chunk decodes to its number of points; each point lies in the cube of
+    its node, sides included; the points of a node are in the order of IO-69.
+12. The bounds of the header are those of the points, to the bit, and the
+    smallest and largest GPS time of the info record those of the times that
+    are not 0, or 0 when there are none.
+
+The nodes are those of lasR's writer when it has memory for all points; OQ-380
+says what differs when it has not. The time and the memory of the whole tile
+against lasR's baselines are left to the comparison with lasR.
 
 ## 11. Phase 6: ready for bindings
 
