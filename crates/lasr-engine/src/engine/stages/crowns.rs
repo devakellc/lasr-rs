@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use lasr_algo::cells::Cells;
 use lasr_algo::crowns::{self, Parameters, Seed, grow};
 use lasr_core::{Cell, Grid, NODATA, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
+use rayon::prelude::*;
 
 use crate::engine::{Setup, StageChunk};
 use crate::output::{OutputError, OutputFiles, OutputPath, ScratchFile};
@@ -19,13 +20,17 @@ use crate::pipeline::{ConnectKey, Operation};
 use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
 use crate::runner::Error;
-use crate::trees::{Finals, MOST_TREES, Owners, TooManyTrees, Tree, TreeKey, Trees};
+use crate::trees::{Finals, MOST_TREES, Numbers, Owners, TooManyTrees, Tree, TreeKey, Trees};
 
 /// What a cell without a crown holds until the end of the run, so that of the chunks that
 /// write it the same one decides whether it has a crown and which. Only of chunks that see
 /// the same trees: of files that are run alone each has its own, and the crown of a later
-/// one wins over none (ST-30, DM-32).
+/// one wins over none (ST-30, DM-32). Nor in a cell without a height, which says nothing of
+/// the crowns there: a query that overlaps can have one.
 const NO_CROWN: f32 = -1.0;
+
+/// The label of a cell without a height, beside [`crowns::NONE`] for one without a crown.
+const NO_HEIGHT: u32 = crowns::NONE - 1;
 
 type Refusal = Box<dyn std::error::Error + Send + Sync>;
 
@@ -219,7 +224,14 @@ impl Crowns {
             }
         });
         let seeds: Vec<_> = seeds.collect();
-        grow(&cells, [&x, &y], &seeds, &self.parameters, stop)
+        let mut crowns = grow(&cells, [&x, &y], &seeds, &self.parameters, stop)?;
+        let labels = crowns.labels.par_iter_mut().zip(&heights);
+        labels.for_each(|(label, &height)| {
+            if height.is_nan() || height == NODATA {
+                *label = NO_HEIGHT;
+            }
+        });
+        Ok(crowns)
     }
 
     /// Keeps the cells of a chunk for its file. Gives their place.
@@ -254,9 +266,11 @@ impl Crowns {
         }
     }
 
-    /// What there is to say of trees without a crown.
-    pub(super) fn warning(&self, without: &Without) -> Option<String> {
-        let (trees, their) = match without.count {
+    /// What there is to say of trees without a crown. One that a query found without a
+    /// height can have its crown from another.
+    pub(super) fn warning(&self, without: &Without, numbers: &Numbers) -> Option<String> {
+        let shown = without.known.iter().filter(|key| numbers.is_shown(key));
+        let (trees, their) = match without.count - shown.count() as u64 {
             0 => return None,
             1 => ("1 tree has".to_owned(), "its"),
             count => (format!("{count} trees have"), "their"),
@@ -272,7 +286,7 @@ impl Crowns {
 pub(super) struct Grown<'c> {
     raster: &'c dyn RasterView,
     trees: &'c [Tree],
-    /// In the cells of the window of the raster.
+    /// In the cells of the window of the raster, those without a height [`NO_HEIGHT`].
     crowns: crowns::Crowns,
     /// What the cells that it writes hold without a crown.
     no_crown: f32,
@@ -280,16 +294,16 @@ pub(super) struct Grown<'c> {
 
 impl Grown<'_> {
     /// The trees in the cells of a block, by their places in the list, and which of them
-    /// have one. Those beside the window, and those that the chunk does not write, are in
-    /// no crown.
+    /// have one. Those beside the window, and those that the chunk does not write, count as
+    /// without a height.
     fn labels(&self, cells: &ChunkCells) -> (Vec<u32>, Vec<bool>) {
-        let mut labels = vec![crowns::NONE; cells.block().len() as usize];
+        let mut labels = vec![NO_HEIGHT; cells.block().len() as usize];
         let mut are_shown = vec![false; self.trees.len()];
         written(self.raster, cells, |own, there| {
             let label = self.crowns.labels[there];
             labels[own] = label;
-            if label != crowns::NONE {
-                are_shown[label as usize] = true;
+            if let Some(is_shown) = are_shown.get_mut(label as usize) {
+                *is_shown = true;
             }
         });
         (labels, are_shown)
@@ -358,7 +372,8 @@ impl Grown<'_> {
     }
 }
 
-/// The numbers of the trees in the cells of a block.
+/// The numbers of the trees in the cells of a block, `without` in those that have a height
+/// and no crown, and no data in those without a height.
 fn values(
     layout: &Layout,
     cells: &ChunkCells,
@@ -368,6 +383,7 @@ fn values(
 ) -> Patch {
     let value = |label: u32| match label {
         crowns::NONE => without,
+        NO_HEIGHT => NODATA,
         // Exact, below the most trees that there can be.
         label => numbers[label as usize] as f32,
     };

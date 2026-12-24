@@ -6187,6 +6187,9 @@ vectors (DM-34, IO-61).
     in the cells of each it has the number of the feature there. In a cell that
     several files write into a raster of the run, the first number holds: one of
     a later file wins over no crown in an earlier one, as in DM-32.
+  - Of chunks that see the same trees, those of queries too, the one whose value
+    counts by DM-32 decides that a cell has no crown. One without a height there
+    says nothing: it writes no data, and the crown of a later query holds.
   - A number is known when the chunks before have ended, and a crown can belong
     to a tree of a later chunk. Until the end of the run cells therefore hold a
     provisional number, given at first sight, and the files of `region_growing`
