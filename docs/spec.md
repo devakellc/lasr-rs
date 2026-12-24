@@ -5141,7 +5141,7 @@ stages are in 8.6.
   value have one window, which FX-30 relies on.
 - **FX-32.** *Tops of a raster.* The points are the centres of the cells with
   data, their values those of the cells as `f32`, in rows from the north and in
-  each row from the west. lasR rounds the values to 1/1000 first (V386).
+  each row from the west. lasR cuts the values to 1/1000 first (V386).
 - **FX-33.** *Crowns*, after Dalponte and Coomes (2016), as lasR grows them.
   Each seed has a height, and the region of its cell. In rounds, the regions are
   gone over in the order of the cells of their seeds, row by row from the
@@ -6026,7 +6026,9 @@ vectors (DM-34, IO-61).
   the unit of the values.
   - `record_attributes` adds `Intensity`, `gpstime`, `ReturnNumber`,
     `Classification` and `ScanAngle` of the point, their true values (V385),
-    those that the points have, and `use_attribute` when it is none of them.
+    those that the points have, and `use_attribute` when it is none of them. The
+    layer has the type of an attribute that holds its values; `ScanAngle`, which
+    is whole in some point formats only, is a real one in all, as in lasR.
   - `store_in_attribute` names an attribute that the points have, which gets 1
     at a top and 0 at all other points. The stage then changes points by their
     neighbours, and its need is added to those of later stages.
@@ -6034,6 +6036,12 @@ vectors (DM-34, IO-61).
     `use_attribute` other than `Z`, `record_attributes` and `store_in_attribute`
     are errors, and so are a window, a table or a `min_height` that FX-31 or
     `f64` does not allow.
+  - The points of a chunk are stored with the scale of its first source (DM-14).
+    Where sources have other scales or offsets, two chunks can therefore round a
+    point apart by half a step, and heights that are equal within that, or a
+    point as near to half of its window, can give another top. Each tree still
+    is one chunk's, and is where its source has it. `ws_lut` counts, when it is
+    there and not empty, whatever `ws` says, as in lasR.
 - **ST-32.** `region_growing`. The cells are those of the raster of `connect1`,
   its first band; the seeds are the trees of `connect2` (FX-33). Warnings as in
   lasR: seeds of points, or of another raster than that of `connect1`. Cells
@@ -6853,7 +6861,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V383 | A top on the edge of two chunks is written by both, twice in a GeoJSON file: the point (50, 20) with chunks of 50. A top in a cell of a raster whose centre lies beyond the box of the chunk is written by none: `Megaplot.las`, 1 m, `ws` 5, 8 of 954, whose crowns are in the raster (run in the reference image) | Each tree is written once, by the chunk that owns it (ST-30) | Defect |
 | V384 | Two copies of a point are two tops with one number (run in the reference image) | One top (FX-30) | One tree |
 | V385 | `record_attributes` writes 0 for `gpstime` and `Classification` of every top: `MixedConifer.las` has times of 149,928 and more, and classes 1, 2 and 11 (run in the reference image) | The values of the point (ST-31) | Defect |
-| V386 | `local_maximum` on a raster makes a cloud of it whose scale is 0.001, so that heights that differ by less count as equal, and the feature has the rounded one (`localmaximum.cpp`, read). Of two cells side by side, 16.62236 and 16.62295, on a pit-filled raster of a triangulation of `MixedConifer.las`, the lower one was the top, the first of the two, and all heights were cut so (run in the reference image; no golden file has it, since lasR does not repeat such a raster, V296) | The cells as they are (FX-32) | Defect; the same for files in steps of 0.001 or more |
+| V386 | `local_maximum` on a raster makes a cloud of it whose scale is 0.001, and cuts the heights to that, so that some that differ by less count as equal, and the feature has the lower one: 20.399 for a cell of 20.4, in 75 of 169 tops of `MixedConifer.las` in cells of 1 m (`tops_raster`) (`localmaximum.cpp`, read). Of two cells side by side, 16.62236 and 16.62295, on a pit-filled raster of a triangulation of `MixedConifer.las`, the lower one was the top, the first of the two, and all heights were cut so (run in the reference image) | The cells as they are (FX-32) | Defect |
 | V387 | `region_growing` takes a cell that is above the *lower* of `th_seed` × the height of the seed and `th_cr` × the mean of the region (`regiongrowing.cpp`), where its documentation asks for both. With both, 118 of the 6,236 cells of crowns of `MixedConifer.las` and 975 of the 35,886 of `Megaplot.las` differ, 1 m, `ws` 5 (the rule of FX-33, which gives lasR's crowns without exception, against that of the documentation) | As lasR does, not as it says (FX-33, OQ-353) | The results of lasR; the documentation of the stage says which |
 | V388 | The buffer of `region_growing` is 10, whatever `max_cr` is, and the seeds of a crown that comes over the edge can lie farther away. `Megaplot.las`, chunks of 50 m, seeds of points: 4 of 35,951 cells differ from one chunk with `max_cr` 20 and `ws` 5, 258 of 35,198 with 40 and 10; with a buffer of 20 none and 4, with 30 none (run in the reference image) | A need of `max_cr` (ST-32, OQ-354) | Defect |
 | V389 | Of two seeds in one cell of `region_growing` the last has the crown, and the other tree none, without a word. `MixedConifer.las`, seeds of points with `ws` 2, cells of 5 m: 296 of 771 trees have a crown (run in the reference image) | The higher one has it, of equal ones the first (FX-33, OQ-356) | The tree that is seen from above |
@@ -9549,3 +9557,8 @@ P4c-4, the stage `svd` (2026-12-24):
 
 - ST-35 says what has no edge, what the points that a filter leaves out keep, and
   what the warnings are. Appendix B has the shapes of its keys.
+
+P4c-1, the stage `local_maximum` (2026-12-24):
+
+- ST-31 has what sources of other scales do to the tops, and that `ws_lut` wins
+  over `ws`. Appendix B has the shapes of the four keys that it lacked.

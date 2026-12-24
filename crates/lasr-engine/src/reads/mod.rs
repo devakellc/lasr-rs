@@ -55,7 +55,7 @@ use share::{Density, edges};
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
-pub(crate) use checks::change;
+pub(crate) use checks::{change, schemas};
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use far::{FarSource, ReadWith};
@@ -304,7 +304,11 @@ fn needs(
             }
         }));
     }
-    let changes = |stage: usize| descriptions[stage].product == Product::None;
+    let changes = |stage: usize| {
+        let of = &descriptions[stage];
+        // A `local_maximum` can do both (ST-31).
+        of.product == Product::None || !of.attributes.writes.is_empty()
+    };
     let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
     let (needs, before) = add_up(&own, sources, changes);
     (needs, before.iter().map(Need::reach).collect())

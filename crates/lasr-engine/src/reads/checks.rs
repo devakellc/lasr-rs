@@ -171,7 +171,9 @@ fn compared(operation: &Operation) -> Option<Operand> {
             use_attribute,
             ..
         } => Operand::parse(use_attribute),
-        Operation::Triangulate { attribute, .. } => Some(Operand::canonical(attribute)),
+        Operation::Triangulate { attribute, .. } | Operation::LocalMaximum { attribute, .. } => {
+            Some(Operand::canonical(attribute))
+        }
         _ => None,
     }
 }
@@ -205,13 +207,17 @@ pub(crate) fn change(
             let every_point = stage.filter().is_empty();
             attributes::plan_give(schema, &features.attributes(), every_point, descriptors)
         }
+        Operation::LocalMaximum {
+            store_in: Some(name),
+            ..
+        } => attributes::plan_edit(schema, name, true, descriptors),
         _ => Ok(Change::default()),
     }
 }
 
 /// The schemas of the points before each stage, given that of the points read,
 /// which every stage can work on.
-pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
     for (index, stage) in pipeline.stages().iter().enumerate() {

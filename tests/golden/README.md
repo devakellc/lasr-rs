@@ -43,6 +43,7 @@ tests/golden/
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
   shape/<cloud>.txt        what lasR's svd gives points (shape.py)
+  tops/<cloud>.txt         the tops that lasR's local_maximum finds (tops.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -161,7 +162,9 @@ has:
     compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
   - `<file>#features` for which features a vector file has, `<file>#ids` for
-    their numbers, and `<file>#attribute:<name>` for one attribute of them;
+    their numbers, `<file>#attribute:<name>` for one attribute of them, and
+    `<file>#z` for heights that lasR cut to 1/1000 (V386), which lasr-rs has at
+    most that much higher;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster

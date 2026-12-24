@@ -15,7 +15,7 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, tops};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -399,14 +399,22 @@ pub fn describe_with(
             let is_connected = taken.iter().any(|&(_, from)| of_chunk(from))
                 || (pipeline.is_taken(index) && of_chunk(index));
             // By its raster, not by the points around a point.
-            if let (Operation::LocalMaximum { ws, .. }, &[(_, maker)]) = (stage.operation(), taken)
+            if let (Operation::LocalMaximum { tops: of, .. }, &[(_, maker)]) =
+                (stage.operation(), taken)
             {
                 description.loads = None;
+                description.needs_order = false;
                 description.attributes.reads = Names::default();
-                description.buffer = cell(pipeline, maker, &cell_of).map(|cell| BufferNeed {
-                    cell,
-                    ..BufferNeed::of(ws / 2.0 + cell)
-                });
+                description.memory = Memory::default();
+                if let Some(cell) = cell(pipeline, maker, &cell_of) {
+                    description.buffer = Some(BufferNeed {
+                        cell,
+                        ..BufferNeed::of(of.windows.largest() / 2.0 + cell)
+                    });
+                    // Every cell may hold data.
+                    let of_cell = CELL + PLACE_OF_CELL + for_each(|n| tops::bytes(n, n));
+                    description.memory.per_area = of_cell / (cell * cell);
+                }
             }
             if is_connected && description.loads.is_none() {
                 description.loads = Some(Loads::Connection);
@@ -534,6 +542,19 @@ const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
+
+/// The row and the column of a cell as `lasr_algo::tops` looks at it.
+const PLACE_OF_CELL: f64 = 8.0;
+
+/// The attributes that `record_attributes` of a `local_maximum` adds to a tree, where the
+/// points have them, in the order of lasR (ST-31).
+pub(crate) static RECORDED: [Attribute; 5] = [
+    canonical::INTENSITY,
+    canonical::GPS_TIME,
+    canonical::RETURN_NUMBER,
+    canonical::CLASSIFICATION,
+    canonical::SCAN_ANGLE,
+];
 
 /// Whether the value of a cell is sure.
 const SURE: f64 = 1.0;
@@ -711,12 +732,33 @@ impl Description {
                 d.memory.product_per_point = Triangulation::PER_POINT;
                 d.memory.per_point += Triangulation::MAKING;
             }
-            Operation::LocalMaximum { ws, .. } => {
+            Operation::LocalMaximum {
+                tops: of,
+                attribute,
+                record,
+                store_in,
+            } => {
                 // On the points; `describe` knows of a raster.
-                d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
+                let mut read = vec![XYZ[0], XYZ[1], XYZ[2], attribute];
+                if *record {
+                    read.extend(RECORDED.iter().map(Attribute::name));
+                }
+                d.attributes.reads = filtered(&read);
+                // Every point gets one or the other value.
+                d.attributes.writes = set(store_in);
                 d.product = Product::Trees;
+                d.result_key = (files != Files::None).then_some("local_maximum");
                 d.loads = Some(Loads::Neighbours);
-                d.buffer = Some(BufferNeed::of(ws / 2.0));
+                let half = of.windows.largest() / 2.0;
+                d.buffer = Some(BufferNeed {
+                    // For the tolerance, as for `classify_with_ipf`.
+                    cell: half,
+                    ..BufferNeed::of(half)
+                });
+                // The first of equal heights is the top (FX-30).
+                d.needs_order = true;
+                // The tops are few, and count when they are given.
+                d.memory.per_point += for_each(|n| tops::bytes(n, n));
             }
             Operation::RegionGrowing { max_cr, .. } => {
                 let files = Files::of(stage.output(), true);

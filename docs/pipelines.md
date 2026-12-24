@@ -71,8 +71,8 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix`, the raster of a `load_raster` or the triangles
-  of a `triangulate`.
+  the matrix of a `load_matrix`, the raster of a `load_raster` or a `rasterize`,
+  or the triangles of a `triangulate`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -688,8 +688,8 @@ It is in the result as four rows, without the name of the stage:
 ### `load_raster`
 
 Gives one band of a raster file, such as a terrain model, to a later stage that
-names it in `connect`. No stage that takes a raster runs yet: until one does,
-this one only checks the file.
+names it in `connect`, such as
+[`local_maximum`](#local_maximum).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -738,6 +738,74 @@ The first of these pipelines makes a raster, and the second loads it:
 
 Unlike lasR: a cell that holds NaN is one without data, also when the file does
 not say so.
+
+### `local_maximum`
+
+Finds the tops of trees: the points, or the cells of a raster, that are the
+highest in a round window around them. They are written as points with X, Y and
+Z, and later stages can take them.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `ws` | none | The diameter of the window, in the unit of the coordinates. Required without `ws_lut` |
+| `min_height` | `2` | Nothing lower is a top, in the unit of Z or of `use_attribute` |
+| `ws_lut` | none | Windows that depend on the height: those at the heights `ws_lut_min`, `ws_lut_min` + `ws_lut_step` and so on. Between two of them the window is interpolated; below and above the table the first and the last hold. It wins over `ws` |
+| `ws_lut_min` | `0` | The height of the first window of the table |
+| `ws_lut_step` | `0.5` | How far apart the heights of the table are |
+| `use_attribute` | `"Z"` | The attribute whose highest values are the tops |
+| `record_attributes` | `false` | Whether the tops are written with the `Intensity`, `gpstime`, `ReturnNumber`, `Classification` and `ScanAngle` of their points, those that the points have, and with `use_attribute` |
+| `store_in_attribute` | none | An attribute that the points have, which gets 1 at a top and 0 at all other points |
+| `filter` | none | The points looked at: the others are no tops and hide none |
+| `output` | none | The file of the tops, `.geojson` or `.json`; with a `*` one for each chunk |
+| `connect` | none | The `uid` of a stage that gives a raster, whose first band is looked at instead of the points |
+
+Of several points of the same height in one window the first is the top, in the
+order of the sources and of the points in them. The `id` of a top in the file is
+its number, from 0: by chunk, and in a chunk in the order of the points, or of
+the cells row by row from the north.
+
+It needs a buffer of half the largest window, and with `connect` a cell and the
+buffer of the raster more, which the run adds. So a tree at the edge of a chunk
+is found once, and tops do not depend on the chunks. One thing does: a chunk
+stores the coordinates of all its points with the scale of its first source, so
+where sources have different scales, points of nearly the same height, or at
+nearly half the window, can come out otherwise in other chunks.
+
+With `connect` there are no points to filter or to record: `filter`,
+`record_attributes`, `store_in_attribute` and another `use_attribute` than `Z`
+are errors. `min_height` leaves out the low cells.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "local_maximum", "ws": 5, "min_height": 3,
+     "record_attributes": true, "output": "tops.geojson"}
+  ]
+}
+```
+
+The tops of a raster, with wider windows for higher trees, 3 m at a height of 5
+and 6 m at 25 and above:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "uid": "chm", "res": 1, "method": ["max"]},
+    {"algoname": "local_maximum", "connect": "chm", "ws_lut": [3, 6],
+     "ws_lut_min": 5, "ws_lut_step": 20, "output": "trees.geojson"}
+  ]
+}
+```
+
+Unlike lasR: which of several points of the same height is the top does not
+depend on threads or chunks, so there can be fewer tops than lasR finds on flat
+crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`
+and `Classification` are those of the point, where lasR writes 0; and `filter`
+with `connect` is an error, where lasR filters the cells by X, Y and Z.
 
 ### `nothing`
 
@@ -1399,8 +1467,9 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: `load_matrix`, `rasterize`,
-`summarise` and `write_las`. A pipeline without such a stage gives `[]`.
+something, in the order of the pipeline: `load_matrix`, `local_maximum`,
+`rasterize`, `summarise` and `write_las`. A pipeline without such a stage gives
+`[]`.
 Progress, warnings, errors and the text of `info` go to standard error.
 
 **The report** says how the run went:
@@ -1438,7 +1507,7 @@ that names the stage.
 |---|---|
 | `transform_with` a raster or a triangulation | planned, phase 3 |
 | `focal`, `pit_fill`, `spikefree` | planned, phase 3 |
-| `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing` | planned, phase 4 |
+| `hulls`, `neighborhood_metrics`, `region_growing` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |

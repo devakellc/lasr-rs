@@ -3,9 +3,10 @@
 #
 # Covers: trees without a neighbour (ST-36)
 # Golden: yes
-# Deviations: ST-36: features without a number [metrics.geojson#ids]; V395:
-# the metrics of no point [metrics.geojson#attribute:count,
-# metrics.geojson#attribute:z_mean]
+# Deviations: ST-36: features without a number [metrics.geojson#ids]; V395: the
+# metrics of no point [metrics.geojson#attribute:count,
+# metrics.geojson#attribute:z_mean]; V386: the heights of cells, cut to 1/1000
+# [metrics.geojson#z, tops.geojson#z]
 chm <- rasterize(1, "max", ofile = "")
 tops <- local_maximum_raster(chm, 10, ofile = out("tops.geojson"))
 pipeline <- reader() + chm + tops +

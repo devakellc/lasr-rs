@@ -26,13 +26,14 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
     Cloth, Densification, Extreme, Matrix, Metrics, Operation, Operator, PipelineError,
-    PixelMethod, Query, Stage, StageName, StopCondition,
+    PixelMethod, Query, Stage, StageName, StopCondition, Tops, Windows,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -629,6 +630,51 @@ pub fn geometry_features(
         always_up,
     };
     Stage::new(operation, owned(filter), "")
+}
+
+/// Finds the tops of trees among the points (ST-31). `ws` is one window or a table of them
+/// (`ws_lut` of lasR). lasR's `min_height` is 2 and its `use_attribute` `Z`; it records and
+/// stores nothing. Without `ofile`, empty, the tops are not written.
+///
+/// # Errors
+///
+/// A `min_height` that is not finite, a `use_attribute` that is empty, a coordinate in
+/// `store_in_attribute`, a filter that cannot be read.
+pub fn local_maximum(
+    ws: Windows,
+    min_height: f64,
+    filter: &[&str],
+    ofile: &str,
+    use_attribute: &str,
+    record_attributes: bool,
+    store_in_attribute: Option<&str>,
+) -> Result {
+    let operation = Operation::LocalMaximum {
+        tops: Tops {
+            min_height,
+            windows: ws,
+        },
+        attribute: use_attribute.to_owned(),
+        record: record_attributes,
+        store_in: store_in_attribute.map(str::to_owned),
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
+/// The same among the cells of the raster of the stage whose identifier is `connect_uid`.
+/// It takes no filter: `min_height` leaves out the low cells (D374).
+///
+/// # Errors
+///
+/// A `min_height` that is not finite.
+pub fn local_maximum_raster(
+    connect_uid: &str,
+    ws: Windows,
+    min_height: f64,
+    ofile: &str,
+) -> Result {
+    let stage = local_maximum(ws, min_height, &[], ofile, canonical::Z, false, None)?;
+    Ok(stage.with_connect(connect_uid))
 }
 
 /// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's

@@ -19,6 +19,8 @@
 #                                             lasR classifies as noise
 #   tools/reference/run.sh shape [--check]    tests/golden/shape: what lasR's
 #                                             svd gives points
+#   tools/reference/run.sh tops [--check]     tests/golden/tops: the tops that
+#                                             lasR finds
 #   tools/reference/run.sh inputs [--check]   tests/golden/inputs: the fixtures
 #                                             as PDAL reads them
 #   tools/reference/run.sh lax [--check]      tests/golden/lax: what LASlib
@@ -57,7 +59,8 @@
 # tests/golden/delaunay for delaunay,
 # tests/golden/raster_filters for filters, tests/golden/index for index,
 # tests/golden/noise for noise, tests/golden/shape for shape,
-# tests/golden/inputs for inputs, tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for copc,
+# tests/golden/tops for tops, tests/golden/inputs for inputs,
+# tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for copc,
 # tests/golden/info for info,
 # tests/golden/written for written, tests/golden/voxels for voxels,
 # tests/golden/geotiff for geotiff, tests/golden/geotiff_read for geotiff_read,
@@ -78,7 +81,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,72p' "$0" >&2
+    sed -n '2,54p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -97,6 +100,7 @@ case $step in
     index) cmd="python3 tools/reference/index_cases.py"; writable=tests/golden/index ;;
     noise) cmd="python3 tools/reference/noise.py"; writable=tests/golden/noise ;;
     shape) cmd="python3 tools/reference/shape.py"; writable=tests/golden/shape ;;
+    tops) cmd="python3 tools/reference/tops.py"; writable=tests/golden/tops ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
     lax) cmd="python3 tools/reference/lax.py"; writable=tests/golden/lax ;;
     laz) cmd="python3 tools/reference/laz.py"; writable=tests/golden/laz ;;

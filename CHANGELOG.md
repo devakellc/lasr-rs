@@ -33,9 +33,10 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `classify_with_csf` and `classify_with_ptd` for the ground;
   `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
   `svd` for the shape of the neighbours of a point; `load_matrix` with
-  `transform_with`, which moves points by a matrix; and `load_raster`, which
-  reads GeoTIFF files. The [reference](docs/pipelines.md) describes each, with
-  examples.
+  `transform_with`, which moves points by a matrix; `load_raster`, which reads
+  GeoTIFF files; and `local_maximum`, which finds the tops of trees among points
+  or in a raster and writes them to a GeoJSON file. The
+  [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 

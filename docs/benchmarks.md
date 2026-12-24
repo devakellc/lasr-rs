@@ -4336,3 +4336,32 @@ On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
 each of their crowns has cells whose centre is beyond the box of the file
 (V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
 4,383 by file and 4,514 in one chunk (V381).
+
+## P4a-2: tops of trees
+
+2026-12-24, the machine of 36 processors, while other work ran on it: a load of
+110 to 145. The figures are rough for that; ours were run twice and differed by
+up to a third.
+
+The benchmark tile `503379`, 44,847,974 points, as an uncompressed file, every
+point counting (`min_height` 0 on heights above the sea). Seconds of the kernel,
+FX-30, and of lasR's `local_maximum`, which is what its run took beyond one of
+`summarise` (29.6 with one thread, 14.2 with 8):
+
+| `ws` | Threads | lasr-rs | lasR | Tops, lasr-rs | lasR |
+|---|---|---|---|---|---|
+| 3 | 1 | 10.9, 14.8 | 167 | 41,739 | 42,250 |
+| 3 | 8 | 3.6, 4.5 | 21 | 41,739 | 42,250 |
+| 5 | 1 | 11.6, 13.9 | 128 | 17,525 | 17,675 |
+| 5 | 8 | 4.6, 4.2 | 14 | 17,525 | 17,675 |
+
+- lasR has more tops since it asks for an equal height that is a top already
+  (OQ-350). That each of ours is one of lasR's is tested on lasR's own two clouds.
+- At most 42 bytes a point, most of them while the partition is built.
+- A search through all points takes some 0.2 s for one of them, or 100 days for
+  all.
+
+```sh
+export RAYON_NUM_THREADS=8
+cargo run --release -p lasr-algo --example tops_speed -- t.las 5 0
+```

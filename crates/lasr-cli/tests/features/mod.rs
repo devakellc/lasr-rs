@@ -3,7 +3,8 @@
 //! map, with its attributes and its number.
 //!
 //! What a deviation names is left out: the file, or in it `#features`, `#ids` (the numbers
-//! and the order), `#header:<member>` and `#attribute:<name>`. Where the features are named,
+//! and the order), `#header:<member>` and `#attribute:<name>`. With `#z` the heights of lasR
+//! may be cut to 1/1000 (V386). Where the features are named,
 //! some of them are others: the rest is compared, which is most of them.
 
 use std::cmp::Ordering;
@@ -144,9 +145,13 @@ fn is_near(found: f64, golden: f64) -> bool {
 
 /// Whether two positions are one. X and Y are `f64` in lasR, whose boxes of chunks are
 /// 10⁻⁹ wider on each side (`hulls_files`).
-fn is_at(found: &[f64], golden: &[f64]) -> bool {
+fn is_at(found: &[f64], golden: &[f64], is_cut: bool) -> bool {
     let place = (0..2).all(|i| (found[i] - golden[i]).abs() <= 2e-9);
     let height = match (found.get(2), golden.get(2)) {
+        (Some(&found), Some(&golden)) if is_cut => {
+            let away = found - golden;
+            away > -1e-6 && away < 0.001 + 1e-6
+        }
         (Some(&found), Some(&golden)) => is_near(found, golden),
         (found, golden) => found.is_none() && golden.is_none(),
     };
@@ -157,9 +162,9 @@ fn same<T>(a: &[T], b: &[T], each: impl Fn(&T, &T) -> bool) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(a, b)| each(a, b))
 }
 
-fn is_same_place(found: &Feature, golden: &Feature) -> bool {
+fn is_same_place(found: &Feature, golden: &Feature, is_cut: bool) -> bool {
     same(&found.parts, &golden.parts, |a, b| {
-        same(a, b, |a, b| same(a, b, |a, b| is_at(a, b)))
+        same(a, b, |a, b| same(a, b, |a, b| is_at(a, b, is_cut)))
     })
 }
 
@@ -245,6 +250,7 @@ pub fn compare(text: &str, golden: &Value, is_named: &dyn Fn(&str) -> bool) -> R
         }
     }
 
+    let is_cut = is_named("z");
     // Those at one place, one with one.
     let mut pairs = Vec::new();
     if is_named("features") {
@@ -254,10 +260,10 @@ pub fn compare(text: &str, golden: &Value, is_named: &dyn Fn(&str) -> bool) -> R
                 by_each(&g.parts, &feature.parts, |a, b| order_polygons(a, b)).is_lt()
             };
             while left
-                .next_if(|g| is_before(g) && !is_same_place(feature, g))
+                .next_if(|g| is_before(g) && !is_same_place(feature, g, is_cut))
                 .is_some()
             {}
-            if let Some(golden) = left.next_if(|g| is_same_place(feature, g)) {
+            if let Some(golden) = left.next_if(|g| is_same_place(feature, g, is_cut)) {
                 pairs.push((feature, golden));
             }
         }
@@ -275,7 +281,7 @@ pub fn compare(text: &str, golden: &Value, is_named: &dyn Fn(&str) -> bool) -> R
             return Err(format!("{} features for {}", mine.len(), theirs.len()));
         }
         for (feature, golden) in mine.iter().zip(&theirs) {
-            if !is_same_place(feature, golden) {
+            if !is_same_place(feature, golden, is_cut) {
                 return Err(format!("{feature:?} for {golden:?}"));
             }
             pairs.push((feature, golden));
@@ -359,7 +365,7 @@ fn a_file_is_what_it_is() {
 #[test]
 fn what_differs_is_found() {
     type Change = fn(&mut Vec<Value>);
-    let all: [(&str, &str, &str, Change); 12] = [
+    let all: [(&str, &str, &str, Change); 13] = [
         ("tops_raster", "tops", "features", |f| {
             // A cell further.
             let x = f[3]["geometry"]["coordinates"][0].as_f64().unwrap();
@@ -368,6 +374,10 @@ fn what_differs_is_found() {
         ("tops_raster", "tops", "features", |f| {
             let z = f[3]["geometry"]["coordinates"][2].as_f64().unwrap();
             f[3]["geometry"]["coordinates"][2] = (z + 0.001).into();
+        }),
+        ("tops_raster", "tops", "z", |f| {
+            let z = f[3]["geometry"]["coordinates"][2].as_f64().unwrap();
+            f[3]["geometry"]["coordinates"][2] = (z + 0.0009).into();
         }),
         ("tops_raster", "tops", "features", |f| drop(f.pop())),
         ("tops_raster", "tops", "ids", |f| f.swap(3, 4)),

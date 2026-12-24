@@ -240,9 +240,8 @@ fn every_stage_has_its_place() {
         let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
-        // These two are read, so that they miss a key here, and do not run: P4c-1 and P4c-2
-        // take them out.
-        let is_read_alone = ["local_maximum", "region_growing"].contains(&name);
+        // It is read, so that it misses a key here, and does not run: P4c-2 takes it out.
+        let is_read_alone = name == "region_growing";
         let runs = !is_read_alone && !refused.iter().any(|text| error.contains(text));
         let quoted = format!("`{name}`");
         if runs {
