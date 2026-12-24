@@ -11,7 +11,7 @@ use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Call, Dir, Input, data, hooked, no_files, pool, run, text, tiles};
+use super::made::{Call, Dir, Input, data, hooked, no_files, pool, run, tiles};
 
 /// Runs with a stage of the test, and gives what was told, in its order, and the report.
 fn told(
@@ -219,7 +219,7 @@ fn a_remote_file_that_may_have_changed_is_told_once() {
     let bytes = std::fs::read(data("synthetic/edges/tiles/west.las")).unwrap();
     server.put("/a.las", bytes);
     server.stamp("Mon, 21 Dec 2026 00:00:00 GMT");
-    let text = text(&[server.url("/a.las")], &json!({"chunk": 25}), &one_stage());
+    let text = super::made::text(&[server.url("/a.las")], &json!({"chunk": 25}), &one_stage());
     let input = Input::of(&text);
     server.stamp("Tue, 22 Dec 2026 00:00:00 GMT");
     let (ended, texts, report) = told(&input, Needs::default(), NOTHING, |_| {});
