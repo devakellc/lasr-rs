@@ -35,6 +35,7 @@ mod remote;
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]
 mod server;
+mod shares;
 mod whole;
 
 /// The bytes of a file of the repository.

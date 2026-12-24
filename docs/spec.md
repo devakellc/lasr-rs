@@ -1812,8 +1812,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   code is not read. The answer is not kept, so that a page is asked for again
   when it is read again, and nor are the other pages of its depth that were
   asked for with it, since the same may come for them. So it is after any error
-  of a page that ends the query, but for that of a hierarchy that is too large,
-  of which no page is read again (D159). The query waits for none of them: those
+  of a page that is of the run. Of a remote dataset the error of a page that is
+  of the unit, one that is not there, may not be read or is damaged, is kept for
+  the run without the page: each later query that needs the page is told the
+  same, and nothing is asked for again (IO-12). The other pages that were asked
+  for with it are read again when a query needs them. Of a hierarchy that is too
+  large no page is read again (D159). The query waits for none of them: those
   that arrived are forgotten, those not yet sent are withdrawn, and what those
   in flight bring goes to nobody, so that the next query is not given it (IO-11).
   Such an answer ends the search for the probe tile too, and the read of a tile
@@ -3805,7 +3809,14 @@ Before reading any point the planner decides what to read and how.
   chunks. What the first take is the sum of three settings, the limits of IO-11,
   IO-12 and IO-14, 1 GiB with the defaults
   (`SchedulerSettings::reserved_bytes`); with a budget of less than 2 GiB they
-  are smaller, so that they take half of it at most (`with_budget`, D222).
+  are smaller, so that they take half of it at most (`with_budget`, D222). The
+  points that wait for chunks of one window (IO-50) are reserved too, 256 MiB or
+  an eighth of the budget. This one is an estimate and not a bound: the lists of
+  the units, of which two windows take another eighth of the budget at most, and
+  the points that wait for a second window, which live beside those of the first
+  only while its last chunks run, are not taken off. Both at their most at once
+  are a quarter of the budget more; no run measured came near it, and to reserve
+  them would take that quarter from the chunks of every run.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
