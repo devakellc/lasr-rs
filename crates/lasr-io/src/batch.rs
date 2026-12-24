@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use crate::error::Error;
 use crate::source::ByteSource;
+use crate::units::UnitBytes;
 
 /// What a read is for: metadata, which IO-11 caches, or point data, which
 /// IO-13 counts apart.
@@ -27,10 +28,11 @@ use crate::source::ByteSource;
 pub enum ReadKind {
     /// Small metadata: a header and its records, a COPC hierarchy page,
     /// `ept.json`, an EPT hierarchy file. A remote object keeps it for the
-    /// run (IO-11): asked for again, it is not requested again.
+    /// run (IO-11): asked for again, it is not requested again, as long as
+    /// what is kept stays within its bound (D135).
     Metadata,
     /// Point data: LAZ chunks, COPC nodes, EPT tiles. Never kept by the
-    /// scheduler.
+    /// scheduler; [`Units`](crate::Units) keeps those that several chunks need.
     Points,
 }
 
@@ -94,7 +96,7 @@ impl BatchRead {
     }
 
     /// Reads it now, on this thread.
-    fn read_now(&self) -> Result<Vec<u8>, Error> {
+    pub(crate) fn read_now(&self) -> Result<Vec<u8>, Error> {
         match (self.kind, &self.asked) {
             (ReadKind::Metadata, Asked::Range(range)) => self.source.read_metadata(range.clone()),
             (ReadKind::Metadata, Asked::Whole { most }) => self.source.read_all_metadata(*most),
@@ -116,8 +118,12 @@ impl BatchRead {
 /// once with [`Error::Cancelled`], or with [`Error::SchedulerPanicked`] when
 /// a panic cancelled it. [`Error::concerns_run`] tells both, and every error
 /// that leaves open whether the unit is there, from a unit that is absent or
-/// may not be read: none of them is skipped. Dropping a batch abandons its
+/// may not be read: none of them is skipped. Dropping a batch withdraws its
 /// remote reads that have not started.
+///
+/// [`Batch::next_unit`] gives the bytes as [`UnitBytes`], which count as held
+/// until they are dropped (IO-14): what decodes them keeps them until then.
+/// Those of [`Iterator::next`] are plain, and count until they are taken.
 pub struct Batch {
     len: usize,
     left: usize,
@@ -131,6 +137,20 @@ pub struct Batch {
 impl Batch {
     /// Starts `reads`.
     pub fn new(reads: impl IntoIterator<Item = BatchRead>) -> Self {
+        Self::start(reads, None)
+    }
+
+    /// Starts `reads`, at `place` in the order of need of the run (IO-14): the
+    /// remote reads of point data of a lower place start first, whenever they
+    /// were handed over, and those of batches without a place before them all.
+    /// The place is the index of the chunk that the reads are for.
+    pub fn at(place: u64, reads: impl IntoIterator<Item = BatchRead>) -> Self {
+        Self::start(reads, Some(place))
+    }
+
+    fn start(reads: impl IntoIterator<Item = BatchRead>, place: Option<u64>) -> Self {
+        #[cfg(not(feature = "remote"))]
+        let _ = place;
         let mut local = VecDeque::new();
         #[cfg(feature = "remote")]
         let mut remote = Vec::new();
@@ -149,7 +169,7 @@ impl Batch {
             left: len,
             local,
             #[cfg(feature = "remote")]
-            remote: (!remote.is_empty()).then(|| crate::scheduler::Pending::start(remote)),
+            remote: (!remote.is_empty()).then(|| crate::scheduler::Pending::start(remote, place)),
         }
     }
 
@@ -167,33 +187,39 @@ impl Batch {
     pub fn remaining(&self) -> usize {
         self.left
     }
+
+    /// The next read that has completed, by its index: a remote read that
+    /// has arrived, else a local one read now, else the next remote read to
+    /// arrive, waited for. `None` once every read has been given.
+    pub fn next_unit(&mut self) -> Option<(usize, Result<UnitBytes, Error>)> {
+        if self.left == 0 {
+            return None;
+        }
+        #[cfg(feature = "remote")]
+        if let Some((index, read)) = self.remote.as_mut().and_then(|remote| remote.try_next()) {
+            self.left -= 1;
+            return Some((index, read.map(UnitBytes::arrived)));
+        }
+        if let Some((index, read)) = self.local.pop_front() {
+            self.left -= 1;
+            return Some((index, read.read_now().map(UnitBytes::from)));
+        }
+        #[cfg(feature = "remote")]
+        if let Some((index, read)) = self.remote.as_mut().and_then(|remote| remote.next()) {
+            self.left -= 1;
+            return Some((index, read.map(UnitBytes::arrived)));
+        }
+        None
+    }
 }
 
 impl Iterator for Batch {
     type Item = (usize, Result<Vec<u8>, Error>);
 
-    /// The next read that has completed, by its index: a remote read that
-    /// has arrived, else a local one read now, else the next remote read to
-    /// arrive, waited for. `None` once every read has been given.
+    /// [`Batch::next_unit`], its bytes counted as decoded.
     fn next(&mut self) -> Option<Self::Item> {
-        if self.left == 0 {
-            return None;
-        }
-        #[cfg(feature = "remote")]
-        if let Some(arrived) = self.remote.as_mut().and_then(|remote| remote.try_next()) {
-            self.left -= 1;
-            return Some(arrived);
-        }
-        if let Some((index, read)) = self.local.pop_front() {
-            self.left -= 1;
-            return Some((index, read.read_now()));
-        }
-        #[cfg(feature = "remote")]
-        if let Some(arrived) = self.remote.as_mut().and_then(|remote| remote.next()) {
-            self.left -= 1;
-            return Some(arrived);
-        }
-        None
+        let (index, read) = self.next_unit()?;
+        Some((index, read.map(UnitBytes::into_vec)))
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {

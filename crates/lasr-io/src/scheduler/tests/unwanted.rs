@@ -267,10 +267,12 @@ fn a_request_that_no_worker_took_is_withdrawn() {
     let seen = shared.locked(|state| {
         let whole = Asked::Whole { most: MOST };
         let read = (0, object, whole, ReadKind::Metadata);
-        rig.scheduler.queue(state, vec![read], &link);
+        rig.scheduler
+            .queue(state, None, vec![read], &link, &mut Vec::new());
+        shared.dispatch(state);
         let before = (state.handoff.len(), state.core.in_flight());
         link.batch.abandoned.store(true, Ordering::Relaxed);
-        shared.leave(state);
+        shared.leave(state, &[]);
         let after = (state.handoff.len(), state.core.in_flight());
         (before, after, state.cache.pending.len())
     });
@@ -344,8 +346,10 @@ fn reads_given_up_before_they_are_queued_are_not() {
     });
     rig.scheduler.give_up(&[Arc::clone(&link)]);
     let whole = Asked::Whole { most: MOST };
-    rig.scheduler
-        .submit(vec![(0, object, whole, ReadKind::Metadata)], &link);
+    rig.scheduler.submit(
+        vec![(None, vec![(0, object, whole, ReadKind::Metadata)])],
+        &link,
+    );
     drop(link);
     let told = within(&background(move || receiver.iter().collect::<Vec<_>>()));
     assert!(matches!(told[..], [Message::Cancelled]));
@@ -753,11 +757,13 @@ fn one_of_two_that_no_worker_took_is_withdrawn() {
     let (first, second) = (read(0), read(1));
     let shared = &rig.scheduler.shared;
     let seen = shared.locked(|state| {
-        rig.scheduler.queue(state, first, &goes);
-        rig.scheduler.queue(state, second, &stays);
+        let tickets = &mut Vec::new();
+        rig.scheduler.queue(state, None, first, &goes, tickets);
+        rig.scheduler.queue(state, None, second, &stays, tickets);
+        shared.dispatch(state);
         let before = state.handoff.len();
         goes.batch.abandoned.store(true, Ordering::Relaxed);
-        shared.leave(state);
+        shared.leave(state, &[]);
         let core = &state.core;
         (before, state.handoff.len(), core.in_flight(), core.limit())
     });

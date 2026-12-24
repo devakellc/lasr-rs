@@ -529,6 +529,10 @@ impl ByteSource for AsMetadata {
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.read_asked(Asked::Whole { most })
     }
+
+    fn max_unit_bytes(&self) -> u64 {
+        self.source.max_unit_bytes()
+    }
 }
 
 /// Refuses what is not a regular file: opening a named pipe that the files of

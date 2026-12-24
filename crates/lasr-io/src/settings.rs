@@ -160,18 +160,30 @@ pub struct SchedulerSettings {
     /// The largest request, in bytes, that merged ranges make (IO-10).
     /// Default 8 MiB. A single range larger than this is asked for alone.
     pub merge_max: u64,
-    /// The bytes of point data received that the scheduler holds for
-    /// readers that have not taken them from their batch, past which no
-    /// request of point data starts (IO-14): requests in flight are not
-    /// stopped, and what they reserve counts, the length of a range or of a
-    /// whole object where it is known, else what the objects received from
-    /// the host suggest, and what they receive beyond it as it arrives. Those
-    /// that started before anything arrived can pass this, by the most bytes
-    /// of an object each. Default 512 MiB. A batch that holds nothing and has nothing in flight may
-    /// still start one request, so that no reader waits for ever; metadata
-    /// is never held back. The cache of read units of P2a-4 counts bytes
-    /// until they are decoded.
+    /// The bytes of point data received and not yet decoded past which no
+    /// request of point data starts (IO-14), but one that a reader waits for.
+    /// What the requests in flight reserve counts: the length of a range or of
+    /// a whole object where it is known, else what the objects received from
+    /// the host suggest. So does what they receive beyond it, as it arrives:
+    /// once that passes this too, those of them needed last are stopped, and
+    /// asked for again when there is room. Default 512 MiB. Metadata is never
+    /// held back.
     pub max_held_bytes: u64,
+    /// The bytes of metadata received that are kept for the run (IO-11, D135):
+    /// what was used longest ago is dropped first and is asked for again when
+    /// it is needed, and nothing of more than a quarter of this is kept.
+    /// Default 256 MiB.
+    pub max_metadata_bytes: u64,
+    /// The bytes of read units decoded once and still needed, by other chunks,
+    /// that are kept (IO-12): those needed again last are dropped first and
+    /// fetched again. Default 256 MiB.
+    pub max_shared_bytes: u64,
+    /// The longest read unit that is asked for whole on the word of a table of
+    /// its file, a node of a COPC file or a LAZ chunk, in bytes (EN-42). A
+    /// longer one is [`Error::UnitTooLarge`](crate::Error::UnitTooLarge). The
+    /// engine sets this to the memory budget of the run (EN-22), beyond which
+    /// nothing could be decoded; without it, the default is 4 GiB.
+    pub max_unit_bytes: u64,
 }
 
 impl Default for SchedulerSettings {
@@ -190,11 +202,35 @@ impl Default for SchedulerSettings {
             merge_gap: 64 << 10,
             merge_max: 8 << 20,
             max_held_bytes: 512 << 20,
+            max_metadata_bytes: 256 << 20,
+            max_shared_bytes: 256 << 20,
+            max_unit_bytes: 4 << 30,
         }
     }
 }
 
 impl SchedulerSettings {
+    /// These settings within `budget`, the memory budget of a run (EN-22): no
+    /// unit may be longer than it, and what the I/O layer keeps and holds
+    /// takes half of it at most ([`SchedulerSettings::reserved_bytes`]), a
+    /// quarter for the bytes not yet decoded and an eighth for each cache.
+    #[must_use]
+    pub fn with_budget(mut self, budget: u64) -> Self {
+        self.max_held_bytes = self.max_held_bytes.min(budget / 4);
+        self.max_metadata_bytes = self.max_metadata_bytes.min(budget / 8);
+        self.max_shared_bytes = self.max_shared_bytes.min(budget / 8);
+        self.max_unit_bytes = budget;
+        self
+    }
+
+    /// What the engine sets aside for the I/O layer (EN-23): the most bytes of
+    /// metadata and of read units that it keeps, and of those not yet decoded.
+    pub fn reserved_bytes(&self) -> u64 {
+        self.max_held_bytes
+            .saturating_add(self.max_metadata_bytes)
+            .saturating_add(self.max_shared_bytes)
+    }
+
     /// The ceiling, at least 1.
     #[cfg_attr(not(feature = "remote"), allow(dead_code))]
     pub(crate) fn ceiling(&self) -> usize {
@@ -248,6 +284,9 @@ mod tests {
             merge_gap,
             merge_max,
             max_held_bytes,
+            max_metadata_bytes,
+            max_shared_bytes,
+            max_unit_bytes,
         } = scheduler;
         // IO-6, D80, D81.
         assert_eq!((initial_limit, ceiling), (8, 64));
@@ -263,6 +302,24 @@ mod tests {
         assert_eq!((merge_gap, merge_max), (65_536, 8_388_608));
         // IO-14: 512 MiB.
         assert_eq!(max_held_bytes, 536_870_912);
+        // IO-11 (D135) and IO-12: 256 MiB each.
+        assert_eq!(max_metadata_bytes, 268_435_456);
+        assert_eq!(max_shared_bytes, 268_435_456);
+        // EN-42: 4 GiB, without a memory budget.
+        assert_eq!(max_unit_bytes, 4_294_967_296);
+    }
+
+    /// What the I/O layer keeps and holds takes half of a small budget at most,
+    /// and no more than its defaults of a large one.
+    #[test]
+    fn a_budget_bounds_what_is_kept_and_held() {
+        let of = |budget| SchedulerSettings::default().with_budget(budget);
+        let small = of(1 << 30);
+        assert_eq!(small.reserved_bytes(), 1 << 29);
+        assert_eq!(small.max_unit_bytes, 1 << 30);
+        let large = of(64 << 30);
+        assert_eq!(large.reserved_bytes(), 1 << 30);
+        assert_eq!(large.max_unit_bytes, 64 << 30);
     }
 
     /// No body is cut without a minimum rate or without a window to measure

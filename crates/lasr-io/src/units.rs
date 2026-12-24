@@ -1,0 +1,234 @@
+//! The read units of a run (IO-12): LAZ chunks, COPC nodes and EPT tiles, each
+//! needed by one chunk of the run or by several, fetched ahead of the chunks in
+//! their order (IO-14), their bytes held until they are decoded.
+
+use std::collections::{BTreeSet, VecDeque};
+use std::fmt;
+use std::ops::Deref;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::batch::BatchRead;
+use crate::error::Error;
+
+/// The read units that the chunks of a run need, as the plan knows them.
+///
+/// Making it hands the reads of every remote unit over, in the order of the
+/// first chunk that needs each, those of one chunk merged where they lie close
+/// (IO-10). They are fetched ahead as far as the bounds of what is held allow
+/// ([`SchedulerSettings::max_held_bytes`](crate::SchedulerSettings::max_held_bytes)).
+/// A unit that several chunks need is fetched once: it is kept until the last of
+/// them has decoded it, within
+/// [`SchedulerSettings::max_shared_bytes`](crate::SchedulerSettings::max_shared_bytes),
+/// beyond which the units needed last are dropped, fetched again when their
+/// turn comes and counted as such (IO-13).
+///
+/// Local units are read on the thread that asks for them, by each chunk that
+/// needs them: what is read twice comes from the page cache of the system.
+///
+/// Chunks may be read by several threads at once and in any order; they are
+/// meant to start in the order of their index (EN-24), which is that in which
+/// their units are fetched. Dropping this gives up the units of the chunks not
+/// read; those being read go on.
+pub struct Units {
+    reads: Arc<Vec<BatchRead>>,
+    /// The units of each chunk, taken when it is read or skipped.
+    chunks: Mutex<Vec<Vec<usize>>>,
+    #[cfg(feature = "remote")]
+    pub(crate) remote: Option<Arc<crate::scheduler::Store>>,
+}
+
+impl Units {
+    /// The units `reads`, of which the chunk `i` needs those that `chunks[i]`
+    /// names by their index.
+    ///
+    /// # Panics
+    ///
+    /// When a chunk names a unit that is not there.
+    pub fn new(reads: Vec<BatchRead>, chunks: Vec<Vec<usize>>) -> Self {
+        let named = chunks.iter().flatten().max();
+        assert!(
+            named.is_none_or(|unit| *unit < reads.len()),
+            "a chunk names a unit that is not there"
+        );
+        Self {
+            #[cfg(feature = "remote")]
+            remote: crate::scheduler::Store::new(&reads, &chunks),
+            reads: Arc::new(reads),
+            chunks: Mutex::new(chunks),
+        }
+    }
+
+    fn chunks(&self) -> MutexGuard<'_, Vec<Vec<usize>>> {
+        self.chunks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The units of the chunk `chunk`, as they arrive, each once. A chunk is
+    /// read once: a second time, as one that is not there, it has no unit.
+    pub fn chunk(&self, chunk: usize) -> ChunkUnits {
+        let mut chunks = self.chunks();
+        let units = chunks.get_mut(chunk).map(std::mem::take);
+        let units: BTreeSet<usize> = units.unwrap_or_default().into_iter().collect();
+        let left = units.len();
+        #[cfg(feature = "remote")]
+        let (units, remote) = match &self.remote {
+            Some(store) => {
+                let (remote, local) = units.into_iter().partition(|unit| store.reads(*unit));
+                let next = chunks.get(chunk + 1).map_or(&[][..], Vec::as_slice);
+                (local, Some(store.open(chunk, remote, next)))
+            }
+            None => (units, None),
+        };
+        ChunkUnits {
+            reads: Arc::clone(&self.reads),
+            left,
+            local: units.into_iter().collect(),
+            #[cfg(feature = "remote")]
+            remote,
+        }
+    }
+
+    /// The chunk `chunk` will not be read: what only it needs is not fetched.
+    pub fn skip(&self, chunk: usize) {
+        let units = self.chunks().get_mut(chunk).map(std::mem::take);
+        self.give_up(units.into_iter().map(|units| (chunk, units)));
+    }
+
+    fn give_up(&self, chunks: impl Iterator<Item = (usize, Vec<usize>)>) {
+        #[cfg(feature = "remote")]
+        if let Some(store) = &self.remote {
+            store.skip(
+                chunks.flat_map(|(chunk, units)| units.into_iter().map(move |unit| (chunk, unit))),
+            );
+        }
+        #[cfg(not(feature = "remote"))]
+        drop(chunks);
+    }
+}
+
+impl Drop for Units {
+    fn drop(&mut self) {
+        let chunks = std::mem::take(&mut *self.chunks());
+        self.give_up(chunks.into_iter().enumerate());
+    }
+}
+
+impl fmt::Debug for Units {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Units")
+            .field("units", &self.reads.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The units of one chunk, given as they arrive, by their index in what
+/// [`Units::new`] was given, each with its bytes or its own error (IO-17), as a
+/// [`Batch`](crate::Batch) gives its reads. Asking for the next may wait for the
+/// network: a coordinator thread does, a thread of the pool never (EN-19).
+///
+/// Dropped before its end, it gives up the units it was not given.
+pub struct ChunkUnits {
+    reads: Arc<Vec<BatchRead>>,
+    left: usize,
+    local: VecDeque<usize>,
+    #[cfg(feature = "remote")]
+    remote: Option<crate::scheduler::OpenChunk>,
+}
+
+impl Iterator for ChunkUnits {
+    type Item = (usize, Result<UnitBytes, Error>);
+
+    /// A remote unit that is here, else a local one read now, else the next
+    /// remote one to arrive, waited for.
+    fn next(&mut self) -> Option<Self::Item> {
+        self.left = self.left.checked_sub(1)?;
+        #[cfg(feature = "remote")]
+        if let Some(unit) = self.remote.as_mut().and_then(|remote| remote.try_next()) {
+            return Some(unit);
+        }
+        if let Some(unit) = self.local.pop_front() {
+            return Some((unit, self.reads[unit].read_now().map(UnitBytes::from)));
+        }
+        #[cfg(feature = "remote")]
+        if let Some(unit) = self.remote.as_mut().and_then(|remote| remote.next()) {
+            return Some(unit);
+        }
+        None
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+impl fmt::Debug for ChunkUnits {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChunkUnits")
+            .field("left", &self.left)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The bytes of a read unit: a LAZ chunk, a COPC node, an EPT tile. Those of a
+/// remote unit count as held until this is dropped, or made a plain `Vec`
+/// (IO-14): what decodes them drops them when it is done.
+pub struct UnitBytes {
+    bytes: Arc<Vec<u8>>,
+    /// Dropped with the bytes, which it lets go of.
+    use_of: Option<Box<dyn Send + Sync>>,
+}
+
+impl UnitBytes {
+    /// The bytes that a scheduler gave, held as long as `held` lives.
+    #[cfg(feature = "remote")]
+    pub(crate) fn arrived((bytes, held): (Vec<u8>, Option<crate::scheduler::HeldBytes>)) -> Self {
+        Self {
+            bytes: Arc::new(bytes),
+            use_of: held.map(|held| Box::new(held) as Box<dyn Send + Sync>),
+        }
+    }
+
+    /// Bytes that count until `use_of` is dropped.
+    #[cfg(feature = "remote")]
+    pub(crate) fn in_use(bytes: Arc<Vec<u8>>, use_of: impl Send + Sync + 'static) -> Self {
+        Self {
+            bytes,
+            use_of: Some(Box::new(use_of)),
+        }
+    }
+
+    /// The bytes alone: they are no longer counted as held. They are copied when
+    /// another chunk still needs them.
+    pub fn into_vec(self) -> Vec<u8> {
+        let Self { bytes, use_of } = self;
+        let bytes = Arc::try_unwrap(bytes).unwrap_or_else(|bytes| bytes.to_vec());
+        drop(use_of);
+        bytes
+    }
+}
+
+/// Bytes that no scheduler holds: read from a local file, or made.
+impl From<Vec<u8>> for UnitBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes: Arc::new(bytes),
+            use_of: None,
+        }
+    }
+}
+
+impl Deref for UnitBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+impl fmt::Debug for UnitBytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UnitBytes")
+            .field("len", &self.bytes.len())
+            .field("is_held", &self.use_of.is_some())
+            .finish()
+    }
+}

@@ -34,6 +34,10 @@ pub struct Counts {
     /// Read units fetched again after the cache of read units dropped them
     /// (IO-12), as that cache tells with `ByteSources::fetched_again`.
     pub refetched: u64,
+    /// Requests of point data stopped while their body arrived, and made again
+    /// later, since more had arrived than may be held (IO-14). The bytes that
+    /// they had received are in `bytes`.
+    pub stopped: u64,
     /// The time requests waited in the scheduler without being in flight,
     /// summed over requests: for a place under the limit of requests in
     /// flight (IO-6), for the back-off before a retry (IO-9), and while the
@@ -54,6 +58,7 @@ impl Counts {
         self.retries += other.retries;
         self.throttled += other.throttled;
         self.refetched += other.refetched;
+        self.stopped += other.stopped;
         self.waiting += other.waiting;
     }
 }

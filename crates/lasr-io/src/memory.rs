@@ -9,23 +9,30 @@ use std::sync::Arc;
 use crate::error::Error;
 use crate::location::Location;
 use crate::source::{ByteSource, check_length};
+use crate::units::UnitBytes;
 
 /// Bytes in memory, read as a byte source. The location says where they
 /// came from, for messages: the URL of a tile fetched whole, or any name a
-/// test gives. Clones share the bytes.
+/// test gives. Clones share the bytes; those of a remote unit count as held
+/// until the last of them is dropped (IO-14).
 #[derive(Clone)]
 pub struct MemorySource {
     location: Location,
-    bytes: Arc<Vec<u8>>,
+    bytes: Arc<UnitBytes>,
 }
 
 impl MemorySource {
     /// A source over `bytes`, which came from `location`. A `Vec` is kept as
     /// it is, not copied.
     pub fn new(location: Location, bytes: impl Into<Vec<u8>>) -> Self {
+        Self::of_unit(location, UnitBytes::from(bytes.into()))
+    }
+
+    /// A source over the bytes of a read unit, which came from `location`.
+    pub fn of_unit(location: Location, bytes: UnitBytes) -> Self {
         Self {
             location,
-            bytes: Arc::new(bytes.into()),
+            bytes: Arc::new(bytes),
         }
     }
 }

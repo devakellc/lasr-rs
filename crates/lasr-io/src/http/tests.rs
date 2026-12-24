@@ -277,7 +277,7 @@ impl Observer for Seen {
         self.reads.fetch_add(1, Ordering::SeqCst);
     }
 
-    fn answered(&self) {
+    fn answered(&self, _: Option<u64>) {
         let received = self.received.load(Ordering::SeqCst);
         self.answered.lock().unwrap().push(received);
     }
