@@ -24,6 +24,7 @@ mod boxes;
 mod checks;
 mod depths;
 mod error;
+mod far;
 mod pieces;
 mod share;
 mod units;
@@ -52,6 +53,7 @@ pub use checks::Outputs;
 pub(crate) use checks::change;
 pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
+pub use far::{FarSource, ReadWith};
 pub use pieces::{FilePiece, MAX_PIECES};
 pub use units::{
     BATCH_POINTS, ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource,

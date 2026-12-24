@@ -64,7 +64,8 @@ value continuing on the next comment lines:
   brackets the fields a test must not compare, separated by `, `, in the
   forms of [tests/golden/README.md](../golden/README.md) (JSON pointers into
   `result.json`, `<file>#header:<key>`, `<file>#records`,
-  `<file>#attribute:<name>`, `<file>#points`, `<file>#band:<name>`). The
+  `<file>#attribute:<name>`, `<file>#points`, `<file>#order`,
+  `<file>#band:<name>`). The
   cells of a `#band:` field are not written here: `run.sh cells` computes
   them (below). The CRS of summaries and rasters is not tagged here either:
   `golden.py` derives those entries from the CRS records of the sources.
