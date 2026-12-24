@@ -534,6 +534,17 @@ impl<'c> ReadPlan<'c> {
         self.sources
     }
 
+    /// The memory that the I/O layer takes of the budget (EN-23): none when every
+    /// source is a local file, which is read without it.
+    pub(crate) fn io_memory(&self) -> u64 {
+        let mut sources = self.catalog.sources().iter();
+        if sources.any(|source| source.location().is_remote()) {
+            self.sources.settings().scheduler.reserved_bytes()
+        } else {
+            0
+        }
+    }
+
     /// The mode of the run.
     pub fn mode(&self) -> Mode {
         self.mode

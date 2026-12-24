@@ -44,6 +44,8 @@ pub struct FailedChunk {
 pub struct Ending {
     /// The chunks that failed, in their order.
     pub failed: Vec<FailedChunk>,
+    /// Whether chunks failed that were told when they did, as a run does.
+    pub told_of_failed: bool,
     /// What ended it early.
     pub ended_by: Option<EndedBy>,
     /// The incomplete outputs that were kept (`--keep-partial`), as messages
@@ -63,8 +65,10 @@ impl Ending {
             Some(EndedBy::Signal(signal)) => signal.exit_status(),
             Some(EndedBy::Refused(_)) => 2,
             Some(EndedBy::Failed(_)) => 1,
-            None if self.failed.is_empty() && self.unwritten.is_empty() => 0,
-            None => 1,
+            None => {
+                let failed = self.told_of_failed || !self.failed.is_empty();
+                u8::from(failed || !self.unwritten.is_empty())
+            }
         }
     }
 
@@ -126,6 +130,11 @@ mod tests {
         let refused = || Some(EndedBy::Refused("no".into()));
         let error = || Some(EndedBy::Failed("no".into()));
         let signal = |signal| Some(EndedBy::Signal(signal));
+        let told = Ending {
+            told_of_failed: true,
+            ..Ending::default()
+        };
+        assert_eq!((told.status(), told.messages().len()), (1, 0));
         for (ended_by, chunks, unwritten, status) in [
             (None, 0, false, 0),
             (None, 1, false, 1),
@@ -152,6 +161,7 @@ mod tests {
     fn the_messages_come_in_order() {
         let ending = Ending {
             failed: vec![failed(3), failed(5)],
+            told_of_failed: false,
             ended_by: Some((&runner::Error::Interrupted(Signal::Interrupt)).into()),
             kept: vec!["a.las.1.part".into()],
             not_removed: vec!["cannot remove b".into()],

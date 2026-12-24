@@ -666,6 +666,20 @@ fn open_in_place(path: &Path) -> io::Result<File> {
     OpenOptions::new().write(true).append(cfg!(unix)).open(path)
 }
 
+/// Opens an output that is a pipe or a device ([`OutputPath::in_place`]), to be held
+/// while others open and write it. A pipe with a name waits for its reader here.
+///
+/// # Errors
+///
+/// What the system refuses.
+pub fn held_open(output: &OutputPath) -> Result<File, OutputError> {
+    open_in_place(output.target()).map_err(|error| OutputError::File {
+        doing: "write",
+        name: output.shown(),
+        error,
+    })
+}
+
 /// Writes a whole text, such as the report or the result of a run, that is there
 /// complete or not at all; a terminal, a pipe or a device is written to.
 ///

@@ -304,8 +304,6 @@ What P1-6 leaves to the packages that build on it:
   `Error::S3Unsupported`); credentials are looked up with the first read, on a
   thread of the scheduler. Nothing lists a bucket: a directory in S3 is not an
   input.
-- P2a-8b. A cancelled run ends its reads at once, while a thread that waits for
-  a credential endpoint ends within 8 s.
 - Tests that need S3 give `ByteSources::with_outside` files, endpoints and a
   clock of their own, as `crates/lasr-io/tests/s3` does: with
   `ByteSources::new` the shared files are those of the home directory in the
@@ -376,9 +374,6 @@ What P1-11 leaves:
   `lasr info`, and stops only with a run that has ended (`Error::ended_run`); a
   run keeps `Catalog::build_with`, which stops at the first error. A panic of a
   reader of headers is an error of its file for the first (D173).
-- P2a-8b. The hook of `crates/lasr-cli/src/main.rs` prints the place of a panic
-  and not its text (EN-43). `lasr run`, whose jobs catch panics (EN-20), needs
-  `literal_message` (`crates/lasr-io/src/error.rs`) for the text of its errors.
 - A server that fails for file after file is given up by `lasr info` alone
   (D168, D186, D187): `Turns` (`crates/lasr-io/src/catalog/turns.rs`) says
   which file is read next, for a run too, where no file is held back. What
@@ -394,9 +389,6 @@ What P1-11 leaves:
 - Every package that adds a file to `tests/data`: a source needs its golden
   file of `lasr info` (`LASR_RS_BLESS=1 cargo test -p lasr-cli --test info`,
   then `run.sh info`), another file its line in `NOT_SOURCES` of that test.
-- P2a-8. `lasr-cli` has its parser, its exit statuses and the escaping of what
-  it prints (`printable`). An interrupt ends `lasr info` by the signal, which
-  a shell shows as 130; `run` and `plan` listen to it (EN-45).
 
 What P1-3 leaves to the packages that build on it:
 
@@ -593,11 +585,6 @@ What P1-5 part 2 leaves to the packages that build on it:
   the order by chunk, the bytes held until they are decoded, the bound of what
   arrives, the caches of IO-11 and IO-12 (what it leaves is below the table of
   the parts, section 6).
-- P2a-8b. After `ByteSources::cancel()`, which the engine calls when a run ends
-  early, a request that resolves a name or opens a TCP connection still ends
-  within those timeouts (20 s with the defaults), on a thread of the scheduler,
-  and so does, on Windows, one that waits for bytes of a server that hangs (30
-  s, D177).
 - P1-8 and P1-9. Every read of a whole object states the most bytes it takes
   (P1-5e, IO-15): the EPT reader for `ept.json`, a page and a tile, with the
   numbers of D109; the catalog does for a remote `.vpc`.
@@ -877,40 +864,27 @@ seven parts need only what phase 1 left.
 | P2a-7a | What `write_las` writes, before it is a stage: from the description of the stages, the catalog and the names of the outputs to one plan for each kind of file, with every refusal that needs no point (DM-38, D61, D137, D140, D174); the points of chunks gathered into runs, encoded on the pool, and written into a file for each chunk or, through the ordered sink, into one for the run (IO-25 to IO-27, IO-31, IO-52, IO-53, ST-9, EN-37 to EN-39, D212, V35). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a, P2a-6a |
 | P2a-7b | `write_las` as a stage of the engine: its cases on COPC and EPT (V2), and all others of the corpus through the engine, with their results; sources too far for a scale refused in the plan of every run (DM-14). Done 2026-12-24 | P2a-5b, P2a-7a |
 | P2a-8a | `lasr plan`, the options of `lasr run` with their settings and every check before the first point, and the exit status and last messages of a run from plain data (CL-1, CL-2, EN-17). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a |
-| P2a-8b | `lasr run` runs the pipeline: result, report, progress and logs, and what follows an error or a signal (CL-1, CL-2, EN-9, EN-44, EN-45, EN-48, EN-49) | P2a-6b, P2a-7b, P2a-8a |
+| P2a-8b | `lasr run` runs the pipeline: result, report, progress and logs, and what follows an error or a signal (CL-1, CL-2, EN-9, EN-44, EN-45, EN-48, EN-49). Done 2026-12-24 for the stages of P2a-5b; those of P2a-6b and P2a-7b join by themselves | P2a-5b, P2a-8a |
 
-What P2a-8a leaves to P2a-8b:
+What P2a-8b leaves to the parts after it. `run` in `crates/lasr-cli/src/run.rs`
+gives the order of a run and why:
 
-- `run` in `crates/lasr-cli/src/run.rs` makes every check, tells the first
-  warnings and ends with an error that says that this version does not run
-  pipelines. There the run goes, over the `Planned` that it has: `reads` for the
-  chunks, `texts` for the log, the progress, the profile, the report and the
-  result, which are claimed already and are written with
-  `prepared.files.write_text` after `end`, and `prepared.settings` for the
-  threads, the memory for chunks (`Settings::chunk_memory`), whether to keep
-  going and whether to show progress.
-- `Watch::end` stops the thread that ends the program at a signal, and gives the
-  `Interrupt`, to be kept until the program ends: its `signal` is for
-  `Runner::interrupted`. A signal that came just before is still in it.
-  `Runner::interrupted` is looked at again before merged files are committed.
-- `Runner::warn` prints a warning while the run goes on, on the thread of a
-  chunk. After the run come `Outcome::warnings` and
-  `Planned::last_warnings`, with what `first_warnings` gave.
-- `lasr_engine::ending::Ending` takes how a run ended, the chunks that failed,
-  the outputs that were kept or not removed, and a result or a report that could
-  not be written. It gives the exit status, whether there is a result to print,
-  and the lines for standard error; `tell` in `run.rs` prints them. An
-  `EndedBy` is made from a `runner::Error`.
-- The panic hook of the program is set before the first run, which adds its own
-  in front.
-- `run` lists no units, so that it passes where `plan` gives 2 for a page of a
-  hierarchy that is gone, and it does not tell `last_warnings` yet: the run has
-  to.
-- The files of the result, the report, the log, the progress and the profile are
-  created before the first point is read (EN-48), so that a run does not find
-  out at its end that one cannot be written.
-- The tests `every_option_is_taken_and_nothing_is_written`, `warnings_of_a_plan`
-  and `a_signal_ends_a_plan_that_waits` hold what `run` does today.
+- P2a-6b and P2a-7b. `crates/lasr-cli/tests/run.rs` runs the corpus through the
+  program, and leaves out a case that is refused with `does not run this stage
+  yet`. A new stage brings its cases in: raise `LEAST` and `LEAST_LARGE` there,
+  and name the stage in the README. It compares the result alone, and that the
+  files that it lists are there; what they hold is for the tests of the engine.
+- P2a-6b. The text of `info` reaches `tell_of_run`, which prints it on standard
+  error with what acts on a terminal escaped, line by line.
+- P2a-7b, with the last stage. `lasr plan` does not make the stages
+  (`Engine::new`), since those that are not built are refused there and a plan of
+  them is of use. Once all are built it should, so that it refuses what
+  `lasr run` refuses. It can then take off the memory that a stage needs for the
+  run (`Needs::run`) too, which the engine alone knows.
+- Later, small and rare. A log, a timings or a progress file that is a pipe holds
+  the run once the pipe is full and its reader, still there, reads no more, also
+  against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C
+  ends the program. A reader that leaves costs a warning alone.
 
 What P2a-6a leaves to the parts that build on it:
 
@@ -942,8 +916,8 @@ What P2a-6a leaves to the parts that build on it:
   pruned them all, but it prints the schema: it takes that of the source, not
   that of the points it gets. It prints one text for the pieces of a chunk.
 
-P2a-8b waits for P2a-6b. The X and Y of the source that a raster needs after a
-conversion (DM-29) are for P2b-1.
+The X and Y of the source that a raster needs after a conversion (DM-29) are for
+P2b-1.
 
 What P2a-4c leaves to the parts that build on it:
 
@@ -1063,10 +1037,6 @@ What P2a-4g leaves:
   leaves 157 for everything else, and one of 64 nothing: what is opened before
   the sources gets its descriptors. With `MAX_OPEN_FILES` and the 64
   connections, 96 outputs reach 256, and 864 reach 1,024.
-- P2a-8b. The program, and not the library, raises its soft limit of open files
-  to the hard one when it starts, in the `platform` module (OQ-188), before the
-  first file is opened: a bound that the system lowered rises only when no
-  `LocalFile` is held any more, so not during a run.
 
 What P2a-4e leaves to the parts that build on it:
 
@@ -1098,9 +1068,6 @@ text of `Execute` is for the author of a stage):
 
 - P2a-6b. A stage has its line in `engine/stages/mod.rs`; one that only changes
   points is a `Points`. `info` makes its text in `end` and prints it in `join`.
-- P2a-8b. The command prints what `Settings::tell` gets, and the warnings from
-  before the run; the engine tells the later ones, and each failed chunk as it
-  fails. It writes the result and the report to their files.
 - P2b-1 and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
   and `product`, EN-32). In a streaming run it is there in `end` alone. A merged
   raster is filled in `join`, in the order of the chunks, or through an ordered
