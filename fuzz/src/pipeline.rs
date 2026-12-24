@@ -58,7 +58,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
             "chm_tin_first",
-            "crowns_tutorial",
+            "crowns_pit_fill",
             "focal_functions",
             "focal_small_cells",
             "focal_window",

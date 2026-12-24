@@ -37,6 +37,7 @@ type Fails = fn(usize) -> Result<(), Error>;
 /// of a pipeline.
 struct Tops {
     vectors: VectorOutput,
+    numbers: Numbers,
     /// Whether a chunk, by its place, has features.
     has: fn(usize) -> bool,
     fails: Fails,
@@ -57,6 +58,7 @@ impl Tops {
         let vectors = VectorOutput::new(setup.plan(), setup.index(), layer(true), numbers);
         Self {
             vectors: vectors.unwrap().unwrap(),
+            numbers,
             has: |_| true,
             fails: |_| Ok(()),
             forgets: false,
@@ -132,7 +134,16 @@ impl Execute for Tops {
     }
 
     fn held(&self, output: &VectorsOfChunk) -> usize {
-        self.vectors.held(output)
+        let held = self.vectors.held(output);
+        // Only features that wait for their numbers wait in memory, and they are counted.
+        let waits = self.numbers == Numbers::OfRun && self.vectors.sink().is_none();
+        let least = if waits {
+            80 * output.features() as usize
+        } else {
+            0
+        };
+        assert!(held >= least && (waits || held == 0), "{held}");
+        held
     }
 
     fn join(

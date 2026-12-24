@@ -232,7 +232,10 @@ fn every_stage_has_its_place() {
         let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
-        let runs = !refused.iter().any(|text| error.contains(text));
+        // It is read, so that it misses a key here, and runs without an `output` alone: P4c-1
+        // takes it out.
+        let is_read_alone = name == "local_maximum";
+        let runs = !is_read_alone && !refused.iter().any(|text| error.contains(text));
         let quoted = format!("`{name}`");
         if runs {
             // Two names of one stage share a section, and the catalog has one of its own.

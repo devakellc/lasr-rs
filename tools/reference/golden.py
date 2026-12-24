@@ -71,14 +71,15 @@ CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
 # copc: copc.py; crowns: crown_cases.py; csf: csf_cases.py; delaunay:
-# delaunay_cases.py; geotiff: geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
+# delaunay_cases.py; geojson: geojson.py and the tests of lasr-io; geotiff:
+# geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
 # and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
 # noise.py; plan: the tests of lasr-cli; raster_filters: raster_filter_cases.py;
 # tops: tops.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "crowns", "csf", "delaunay", "geotiff", "geotiff_read",
-               "grid", "index", "info", "inputs", "lax", "laz", "noise", "plan",
-               "raster_filters", "tops", "voxels", "written")
+OTHER_STEPS = ("copc", "crowns", "csf", "delaunay", "geojson", "geotiff",
+               "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
+               "noise", "plan", "raster_filters", "tops", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
