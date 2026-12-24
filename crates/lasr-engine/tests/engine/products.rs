@@ -463,7 +463,7 @@ fn a_product_beyond_the_estimate_counts_in_the_need_of_its_chunk() {
 /// lead left, and not by those that were read.
 #[test]
 fn a_product_of_deleted_points_is_beyond_the_estimate() {
-    let maker = json!({"algoname": "triangulate", "uid": "t"});
+    let maker = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"});
     let taker = json!({"algoname": "transform_with", "connect": "t"});
     let delete = json!({"algoname": "filter"});
     let whole = json!({"algoname": "nothing", "loop": true});

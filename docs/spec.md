@@ -4260,7 +4260,8 @@ Before reading any point the planner decides what to read and how.
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
-  The sources come in the reading order of FX-16, but in the order of the
+  They come into the cloud as they are decoded: about a million points wait for
+  it at most, and those that come before their turn. The sources come in the reading order of FX-16, but in the order of the
   catalog when a stage goes by the points around a point (FX-17 to FX-24, ST-19,
   D345); `head n` counts in the reading order in either case.
   The stages at the start of the pipeline that can lead, up to the last of them
@@ -9218,6 +9219,9 @@ P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
   what a chunk is estimated to hold then, and 6.5 what calls these stages get.
 - EN-49: the time of a stage that gets batches is a sum over calls at once.
 - New: OQ-314, answered by D358. After the review: D376, how far the stages lead.
+- EN-26, after the second look: the batches of a chunk come together as they are
+  decoded, and no longer all at its end. A stage that leads and removes nothing
+  took up to 9 % more memory than none; it takes the same now.
 
 P3c-1b, the stages on voxels and cells (2026-12-24):
 
