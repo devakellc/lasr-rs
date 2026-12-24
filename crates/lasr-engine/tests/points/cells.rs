@@ -54,8 +54,13 @@ const HOW: How = How {
 /// Runs these stages after a reader and before a `write_las`. The error is of the plan or
 /// of the run.
 fn try_run(catalog: &Value, stages: &[Value], how: How) -> Result<Done, String> {
+    try_run_of(catalog, &json!({"algoname": "reader"}), stages, how)
+}
+
+/// The same with this reader.
+fn try_run_of(catalog: &Value, reader: &Value, stages: &[Value], how: How) -> Result<Done, String> {
     let output = std::env::temp_dir().join("no_file_of_lasr_rs.las");
-    let mut all = vec![catalog.clone(), json!({"algoname": "reader"})];
+    let mut all = vec![catalog.clone(), reader.clone()];
     all.extend(stages.iter().cloned());
     all.push(json!({"algoname": "write_las", "output": output}));
     let text = json!({ "pipeline": all }).to_string();
@@ -576,6 +581,74 @@ fn stages_in_a_row_leave_what_they_leave_in_one_chunk() {
             let done = run(&files(&OCTREE, size), stages, HOW);
             assert!(done.points.len() > 3);
             assert!(sorted(core(&done.points)) == one, "chunks of {size}");
+        }
+    }
+}
+
+/// A cell is whole only when all of it is read, and beyond the edge of a disc its corner
+/// can be farther than its sides are long. With more buffer nothing changes.
+#[test]
+fn a_chunk_has_the_whole_cells_of_its_points() {
+    let ivf = |x: f64, y: f64, n| {
+        json!({"algoname": "classify_with_ivf", "res_x": x, "res_y": y, "res_z": 40, "n": n,
+               "class": 30})
+    };
+    let highest = json!({"algoname": "filter_grid", "res": 4.0});
+    let pixel = json!({"algoname": "sampling_pixel", "res": 3.0, "method": "min"});
+    let voxel = json!({"algoname": "sampling_voxel", "res": 5.0});
+    let mut r = Rng(7);
+    let mut circles = [Vec::new(), Vec::new(), Vec::new()];
+    for _ in 0..60 {
+        circles[0].push(500_016.0 + r.below(3200) as f64 / 100.0);
+        circles[1].push(4_400_000.0 + r.below(3200) as f64 / 100.0);
+        circles[2].push(0.5 + r.below(250) as f64 / 100.0);
+    }
+    let [x, y, radius] = &circles;
+    let corner = |to: f64| {
+        x.iter()
+            .zip(radius)
+            .map(|(x, r)| x + to * r)
+            .collect::<Vec<_>>()
+    };
+    let side = |to: f64| {
+        y.iter()
+            .zip(radius)
+            .map(|(y, r)| y + to * r)
+            .collect::<Vec<_>>()
+    };
+    let discs = json!({"algoname": "reader", "xcenter": x, "ycenter": y, "radius": radius});
+    let boxes = json!({"algoname": "reader", "xmin": corner(-1.0), "xmax": corner(1.0),
+                       "ymin": side(-1.0), "ymax": side(1.0)});
+    for reader in [discs, boxes] {
+        for stage in [
+            highest.clone(),
+            pixel.clone(),
+            voxel.clone(),
+            ivf(3.0, 1.0, 40),
+        ] {
+            let of = |buffer: f64| {
+                let mut catalog = files(&OCTREE, 0.0);
+                catalog["buffer"] = json!(buffer);
+                let done =
+                    try_run_of(&catalog, &reader, std::slice::from_ref(&stage), HOW).unwrap();
+                let mut chunks: Vec<Vec<Row>> = done
+                    .points
+                    .iter()
+                    .map(|c| sorted(core(std::slice::from_ref(c))))
+                    .collect();
+                chunks.sort_unstable();
+                chunks
+            };
+            let (own, more) = (of(0.0), of(9.0));
+            assert!(own.len() > 40, "{}", own.len());
+            let differ = own.iter().zip(&more).filter(|(a, b)| a != b).count();
+            assert_eq!(
+                differ,
+                0,
+                "of {}: {stage} {}",
+                own.len(),
+                reader.get("radius").is_some()
+            );
         }
     }
 }

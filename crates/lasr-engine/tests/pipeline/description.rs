@@ -280,6 +280,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
                 by_query: 2.0,
                 by_area: 2.0,
                 cell: 2.0,
+                ..BufferNeed::default()
             };
             assert_eq!(
                 of(2.0, window, &["max", method], "a.tif"),
@@ -292,6 +293,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
         by_query: 4.0,
         by_area,
         cell: 2.0,
+        ..BufferNeed::default()
     };
     for (output, by_area) in [("a.tif", 6.0), ("", 6.0), ("*.tif", 4.0), ("a.vrt", 4.0)] {
         assert_eq!(
@@ -350,7 +352,18 @@ fn stages_on_voxels_and_cells() {
         assert_eq!(found.loads, Some(Loads::Neighbours), "{name}");
         assert_eq!(found.attributes.reads, reads, "{name} {more}");
         let buffer = found.buffer.unwrap();
-        assert_eq!((buffer.by_query, buffer.by_area), (reach, reach), "{name}");
+        // Beyond a disc the corner of a cell is as far as its diagonal (FX-17).
+        let of_disc = match name {
+            "sampling_poisson" => reach,
+            "classify_with_ivf" => 2.0 * 2_f64.hypot(3.0),
+            _ => 3_f64.hypot(3.0),
+        };
+        assert_eq!(
+            (buffer.by_query, buffer.by_area),
+            (of_disc, reach),
+            "{name}"
+        );
+        assert_eq!(buffer.metres, 0.0);
         assert_eq!(buffer.cell, 3.0, "{name}");
         let writes = found.attributes.writes.iter().map(String::as_str);
         let expected = (name == "classify_with_ivf").then_some(class);

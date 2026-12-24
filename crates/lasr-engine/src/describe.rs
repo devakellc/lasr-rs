@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet, Operand, isolated};
+use lasr_algo::{Function, MetricSet, Operand};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -184,10 +184,10 @@ pub enum Loads {
     Order,
 }
 
-/// The buffer that a stage needs, in the unit of the coordinates: a `rasterize`
-/// (FX-15), for which the ways of cutting a run differ, or one that goes by the points
-/// of voxels or cells.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The buffer that a stage needs, in the unit of the coordinates but for
+/// [`metres`](Self::metres): a `rasterize` (FX-15), for which the ways of cutting a run
+/// differ, or one that goes by the points around a point.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
     pub by_query: f64,
@@ -196,6 +196,28 @@ pub struct BufferNeed {
     pub by_area: f64,
     /// The size of the cells, of which the tolerance of EN-15 is a part.
     pub cell: f64,
+    /// A length in metres, whatever the unit of the coordinates, which is added
+    /// (D253).
+    pub metres: f64,
+}
+
+impl BufferNeed {
+    /// This distance, in the unit of the coordinates.
+    pub fn of(distance: f64) -> Self {
+        Self {
+            by_query: distance,
+            by_area: distance,
+            ..Self::default()
+        }
+    }
+
+    /// This distance in metres (D253).
+    pub fn of_metres(metres: f64) -> Self {
+        Self {
+            metres,
+            ..Self::default()
+        }
+    }
 }
 
 /// Why a chunk must not be cut by the automatic split (EN-12).
@@ -400,7 +422,7 @@ impl Description {
             Operation::SamplingVoxel { res, .. } => {
                 // A random order is made of all three.
                 d.attributes.reads = filtered(&XYZ);
-                goes_by_neighbours(d, *res, *res);
+                goes_by_cells(d, [*res; 2], *res);
                 d.memory.compacts = true;
             }
             Operation::SamplingPixel {
@@ -416,7 +438,7 @@ impl Description {
                     }
                     _ => filtered(&XYZ),
                 };
-                goes_by_neighbours(d, *res, *res);
+                goes_by_cells(d, [*res; 2], *res);
                 d.memory.compacts = true;
             }
             Operation::SamplingPoisson {
@@ -433,7 +455,7 @@ impl Description {
             }
             Operation::FilterGrid { res, .. } => {
                 d.attributes.reads = filtered(&XYZ);
-                goes_by_neighbours(d, *res, *res);
+                goes_by_cells(d, [*res; 2], *res);
                 d.memory.compacts = true;
             }
             Operation::ClassifyWithIvf { res, .. } => {
@@ -441,7 +463,8 @@ impl Description {
                 d.attributes.writes = set([class.name()]);
                 // The points that are not isolated keep theirs.
                 d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
-                goes_by_neighbours(d, isolated::buffer(*res), res[0].max(res[1]));
+                // The voxels around that of a point, whole.
+                goes_by_cells(d, [2.0 * res[0], 2.0 * res[1]], res[0].max(res[1]));
                 d.memory.per_point += AROUND;
             }
             Operation::Sort { spatial } => {
@@ -478,12 +501,21 @@ const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
 fn goes_by_neighbours(d: &mut Description, reach: f64, cell: f64) {
     d.loads = Some(Loads::Neighbours);
     d.buffer = Some(BufferNeed {
-        by_query: reach,
-        by_area: reach,
         cell,
+        ..BufferNeed::of(reach)
     });
     d.needs_order = true;
     d.memory.per_point += GROUPED;
+}
+
+/// The same of a stage that goes by whole cells, which reach up to `x` and `y` from a
+/// point. A disc is grown by a distance, and beyond its edge a corner of a cell can be as
+/// far as the diagonal.
+fn goes_by_cells(d: &mut Description, [x, y]: [f64; 2], cell: f64) {
+    goes_by_neighbours(d, x.max(y), cell);
+    if let Some(need) = &mut d.buffer {
+        need.by_query = x.hypot(y);
+    }
 }
 
 /// Adds what these metrics read.
@@ -528,6 +560,7 @@ fn buffer(res: f64, window: f64, files: Files) -> BufferNeed {
             half + aligned
         },
         cell: res,
+        metres: 0.0,
     }
 }
 
