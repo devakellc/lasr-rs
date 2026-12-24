@@ -156,6 +156,11 @@ fn wood(count: usize, scale: f64, has: impl Fn(f64) -> bool) -> Vec<u8> {
         })
         .filter(|(_, [x, ..])| has(f64::from(*x) * scale))
         .collect();
+    with_header(points, scale)
+}
+
+/// Points with their numbers, X, Y, Z, intensity and class.
+fn with_header(points: Vec<(usize, [i32; 5])>, scale: f64) -> Vec<u8> {
     let mut bytes = vec![0; 227];
     bytes[..4].copy_from_slice(b"LASF");
     bytes[24..26].copy_from_slice(&[1, 2]);
@@ -571,6 +576,24 @@ fn a_tree_of_two_queries_is_one() {
         let shared = each[0].len() + each[1].len() - found.len();
         assert!(shared > 20, "{shared}");
         assert_eq!(found.into_values().collect::<Vec<_>>(), one);
+    }
+}
+
+/// Queries beside the data make no file (EN-46), and no sink that numbers trees, whether
+/// all of them do or some.
+#[test]
+fn queries_beside_the_data_have_no_file() {
+    let (dir, files) = file(&wood(500, 0.01, |_| true));
+    let catalog = json!({"files": files});
+    // A raster of a file beside the queries is refused.
+    for (before, more) in &kinds(&dir, &files)[..2] {
+        for (x, expected) in [(vec![152.0], 0), (vec![152.0, 60.0], 1)] {
+            let reader = json!({"xcenter": x, "ycenter": vec![60; x.len()],
+                "radius": vec![1.5; x.len()]});
+            let last = with(tops(more), &json!({"output": dir.text("*_t.geojson")}));
+            let made = written(&dir, &catalog, &reader, before, last);
+            assert_eq!(made.len(), expected, "{more}");
+        }
     }
 }
 
