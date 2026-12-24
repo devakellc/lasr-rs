@@ -2,11 +2,35 @@
 //! `f32` bands. Windows, stores and merging are built on this type by the
 //! engine (DM-27, DM-30 to DM-33).
 
+use std::ops::Range;
+
 use crate::Error;
 use crate::grid::{Cell, Grid};
 
 /// The no-data value of every raster (DM-26).
 pub const NODATA: f32 = -9999.0;
+
+/// One band of a raster around a chunk, whatever made it: what a stage that takes the
+/// raster of another looks values up in (EN-32), as `transform_with`, `focal` and
+/// `pit_fill` do. The window of a chunk of `rasterize` is one, and so is that of a
+/// file that `load_raster` reads (EN-33).
+///
+/// Cells are counted on the grid of the whole raster, from its north-west corner, also
+/// where the window has not all of them, so that every chunk names a cell alike.
+pub trait RasterView: Send + Sync {
+    /// The cell of a place; `None` beyond the raster. The window may not have it.
+    fn cell(&self, x: f64, y: f64) -> Option<Cell>;
+
+    /// The value of a cell; `None` for one without data, for a NaN, and beyond the
+    /// window.
+    fn value(&self, cell: Cell) -> Option<f32>;
+
+    /// The rows that the window has.
+    fn rows(&self) -> Range<u32>;
+
+    /// The columns that the window has.
+    fn cols(&self) -> Range<u32>;
+}
 
 /// A raster in memory: a grid and its bands.
 #[derive(Clone, Debug, PartialEq)]
