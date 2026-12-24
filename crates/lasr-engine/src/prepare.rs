@@ -164,7 +164,7 @@ impl Settings {
         let products = plan.descriptions().iter().map(|d| &d.product);
         let sinks = products.filter(merged).count() as u64;
         let reserved = [
-            self.http.scheduler.reserved_bytes(),
+            plan.io_memory(),
             sinks.saturating_mul(WAITING_MEMORY),
             crate::engine::join::memory(self.memory),
             RunSettings::default()

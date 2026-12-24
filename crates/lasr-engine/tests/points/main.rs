@@ -14,7 +14,9 @@
 //!   of the engine that it waits for;
 //! - `deviating`: what the specification says of the fields that a deviation
 //!   names, computed otherwise than by the product;
-//! - `pruning`: pipelines made at random, with and without what is not decoded.
+//! - `pruning`: pipelines made at random, with and without what is not decoded;
+//! - `stages`: pipelines made at random of the stages that change points, on the engine
+//!   and by the same functions on whole files.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -27,3 +29,4 @@ mod deviating;
 mod engine;
 mod pipeline;
 mod pruning;
+mod stages;

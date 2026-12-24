@@ -1,16 +1,15 @@
 //! The same pipelines on the engine of the product, with every kind of source, chunk
-//! and thread that a case asks for. In the place of a stage that it does not run yet is
-//! one of the tests: those that change attributes (P2a-6b), and `write_las` (P2a-7b),
-//! which keeps the points here.
+//! and thread that a case asks for. In the place of a `write_las`, which it does not
+//! run yet (P2a-7b), is a stage that keeps the points here.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use lasr_core::PointCloud;
-use lasr_engine::engine::{Engine, Execute, Own, Points, Settings, StageChunk, StageRun};
+use lasr_engine::engine::{Engine, Execute, Own, Settings, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline::{self, Operation};
+use lasr_engine::pipeline;
 use lasr_engine::plan;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::result::{StageResult, to_json};
@@ -19,7 +18,7 @@ use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::{Value, json};
 
 use super::golden;
-use super::pipeline::{Run, apply, corpus, joined, writes};
+use super::pipeline::{Run, corpus, joined, writes};
 
 /// Keeps the points that a `write_las` gets, by chunk.
 struct Keep<'t>(&'t Mutex<Vec<PointCloud>>);
@@ -98,25 +97,7 @@ pub fn try_run(id: &str, threads: usize) -> Result<Run, String> {
     let plan = plan.map_err(|e| e.to_string())?;
     let written = Mutex::default();
     let engine = Engine::with(&plan, |setup| {
-        let stage = setup.stage();
-        match stage.operation() {
-            Operation::Nothing { .. } => Some(Own::new(Points(
-                |_: &StageChunk<'_>, _: &mut PointCloud| Ok(()),
-            ))),
-            Operation::EditAttribute { .. }
-            | Operation::AddAttribute(_)
-            | Operation::RemoveAttributes(_)
-            | Operation::KeepAttributes(_)
-            | Operation::AddRgb
-            | Operation::RemoveRgb => Some(Own::new(Points(
-                move |_: &StageChunk<'_>, points: &mut PointCloud| {
-                    apply(stage, points);
-                    Ok(())
-                },
-            ))),
-            _ if writes(stage) => Some(Own::new(Keep(&written))),
-            _ => None,
-        }
+        writes(setup.stage()).then(|| Own::new(Keep(&written)))
     });
     let engine = engine.map_err(|e| e.to_string())?;
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();
