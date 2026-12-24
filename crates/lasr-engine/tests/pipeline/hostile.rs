@@ -189,12 +189,19 @@ fn every_message_is_short() {
             .filter(|s| is(s, "build_catalog"))
             .collect::<Vec<_>>();
         before.push(&reader);
-        before.extend(
-            stages
-                .iter()
-                .filter(|s| s["uid"] == stage["connect"] && !s["uid"].is_null()),
-        );
         before.retain(|s| s["algoname"] != stage["algoname"]);
+        // What it is connected to, and what that is.
+        let mut needed = vec![stage];
+        let mut connected = Vec::new();
+        for earlier in stages.iter().rev() {
+            let is_named = |key| !earlier["uid"].is_null() && earlier["uid"] == key;
+            let keys = |s: &Value| ["connect", "connect1", "connect2"].map(|key| s[key].clone());
+            if needed.iter().any(|s| keys(s).into_iter().any(is_named)) {
+                needed.push(earlier);
+                connected.insert(0, earlier);
+            }
+        }
+        before.extend(connected);
         let mut all: Vec<Value> = before.into_iter().cloned().collect();
         let at = if is(stage, "build_catalog") {
             0

@@ -462,8 +462,7 @@ fn the_features_are_those_of_the_tops() {
         assert!(ids.iter().copied().eq(0..ids.len() as u64), "{ids:?}");
         // A file for each query has its trees, those of both with one number.
         let each = of(&queries, &json!({}), "*_?.geojson", 4);
-        // A cell is of one of them.
-        assert_eq!(each.len() > some.len(), before.len() == 1);
+        assert!(each.len() > some.len());
         for feature in &each {
             let id = feature["id"].as_u64().unwrap() as usize;
             assert_eq!(*feature, some[id]);

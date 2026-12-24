@@ -38,7 +38,7 @@ pub(super) fn features<'p>(
     // No chunk has more points than the run, when that is known.
     let points = setup.plan().catalog().point_count().unwrap_or(u64::MAX);
     Some(Shapes {
-        pipeline: plan.pipeline(),
+        pipeline: setup.plan().pipeline(),
         index: setup.index(),
         near,
         features,
@@ -350,7 +350,7 @@ mod tests {
         let svd = crate::pipeline::stages::geometry_features(9, 0.0, "s", false, &[]).unwrap();
         let reader = crate::pipeline::stages::reader_coverage(&[], None).unwrap();
         let pipeline = Pipeline::new(
-            crate::pipeline::CatalogOptions::new(Vec::new()),
+            crate::pipeline::CatalogOptions::new(vec![lasr_io::Location::parse("a.las").unwrap()]),
             crate::pipeline::Options::default(),
             vec![reader, svd],
         );
