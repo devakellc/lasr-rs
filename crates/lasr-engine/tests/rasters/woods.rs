@@ -107,6 +107,9 @@ struct Found {
     /// The size and the origin of the raster of crowns, and the place of the tree in each
     /// cell.
     crowns: Option<(String, Vec<Option<[u64; 3]>>)>,
+    /// The place of each tree of `neighborhood_metrics` and what it says of its neighbours,
+    /// in the order of the tops.
+    around: Vec<([u64; 3], String)>,
 }
 
 impl Found {
@@ -114,6 +117,9 @@ impl Found {
     fn unlike(&self, other: &Self) -> String {
         let less = |a: &Self, b: &Self| a.tops.iter().filter(|t| !b.tops.contains(t)).count();
         let tops = [less(self, other), less(other, self)];
+        if let Some((a, b)) = self.around.iter().zip(&other.around).find(|(a, b)| a != b) {
+            return format!("{tops:?} tops of one alone, around {a:?} and {b:?}");
+        }
         let (Some(one), Some(two)) = (&self.crowns, &other.crowns) else {
             return format!("{tops:?} tops of one alone");
         };
@@ -204,7 +210,24 @@ fn found(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value, ways
     let mut tops = places.clone();
     tops.sort_unstable();
     assert!(tops.windows(2).all(|two| two[0] != two[1]), "a tree twice");
-    Found { tops, crowns }
+    let around = files.get("around.geojson").map(|bytes| {
+        let layer: Value = serde_json::from_slice(bytes).unwrap();
+        let said = layer["features"].as_array().unwrap().iter();
+        let said = said.map(|feature| feature["properties"].to_string());
+        let mut around: Vec<_> = (features(bytes).into_iter().zip(said))
+            .map(|((number, place), said)| {
+                assert_eq!(place, places[number], "the number of another tree");
+                (place, said)
+            })
+            .collect();
+        around.sort_unstable();
+        around
+    });
+    Found {
+        tops,
+        crowns,
+        around: around.unwrap_or_default(),
+    }
 }
 
 /// A run in chunks finds what a run in one does.
@@ -241,6 +264,20 @@ fn as_in_one(seed: u64) -> String {
             json!({"algoname": "rasterize", "res": res, "connect": "m", "uid": "r"}),
         ],
     ]);
+    // Another raster made of that one.
+    let filter = random.one_of(&[
+        None,
+        None,
+        Some(json!({"algoname": "pit_fill", "connect": "r0", "uid": "r"})),
+        Some(
+            json!({"algoname": "focal", "connect": "r0", "uid": "r", "size": 3.0 * res,
+            "fun": "mean"}),
+        ),
+    ]);
+    if let Some(filter) = filter {
+        stages.last_mut().unwrap()["uid"] = "r0".into();
+        stages.push(filter);
+    }
     // What a chunk makes of its points before.
     let before = random.one_of(&[
         vec![],
@@ -266,6 +303,7 @@ fn as_in_one(seed: u64) -> String {
     }
     stages.splice(0..0, before);
     let max_cr = random.one_of(&[4.0, 10.0]);
+    let [k, r] = random.one_of(&[[0.0, 3.0], [20.0, 2.0], [8.0, 0.0]]);
     let stages = |dir: &Dir| {
         let mut all = stages.clone();
         let mut tops = tops.clone();
@@ -275,6 +313,11 @@ fn as_in_one(seed: u64) -> String {
             json!({"algoname": "region_growing", "connect1": "r", "connect2": "t",
             "max_cr": max_cr, "output": dir.text("crowns.tif")}),
         );
+        all.push(
+            json!({"algoname": "neighborhood_metrics", "connect": "t", "k": k as u32, "r": r,
+            "metrics": ["count", "z_mean", "z_sd", "z_p95"],
+            "output": dir.text("around.geojson")}),
+        );
         json!(all)
     };
     let one = found(std::slice::from_ref(&whole), &json!({}), &stages, &FAR[..1]);
@@ -282,11 +325,34 @@ fn as_in_one(seed: u64) -> String {
     let buffer = random.one_of(&[0.0, 0.0, 12.0]);
     let catalog = json!({"chunk": chunk, "buffer": buffer});
     let of = format!("seed {seed}: {catalog} {}", stages(&dir));
-    assert!(one == found(&[whole], &catalog, &stages, &FAR), "{of}");
-    let by_file = found(&two, &json!({}), &stages, &FAR[1..]);
-    assert!(one == by_file, "by file, {of}: {}", one.unlike(&by_file));
+    let mut chains = "";
+    for (files, catalog, ways) in [
+        (&[whole][..], catalog, &FAR[..]),
+        (&two[..], json!({}), &FAR[1..]),
+    ] {
+        let many = found(files, &catalog, &stages, ways);
+        if one == many {
+            continue;
+        }
+        let of = format!(
+            "{catalog}, {} files, {of}: {}",
+            files.len(),
+            one.unlike(&many)
+        );
+        assert!(
+            (&one.tops, &one.around) == (&many.tops, &many.around),
+            "{of}"
+        );
+        // A crown depends on the seeds beside it, theirs on those beside them, and so on
+        // (ST-32): what is left of that goes with a buffer that shows a chunk all of them.
+        let mut wide = catalog;
+        wide["buffer"] = 60.into();
+        assert!(one == found(files, &wide, &stages, ways), "{of}");
+        chains = " but for a chain of crowns";
+    }
     assert!(one.tops.len() > 10, "{} tops, {of}", one.tops.len());
-    of
+    assert_eq!(one.around.len(), one.tops.len());
+    of + chains
 }
 
 #[test]
@@ -880,7 +946,12 @@ fn area(ring: &[[i64; 2]]) -> i64 {
 #[ignore = "takes minutes"]
 fn many_woods_are_the_same_in_chunks() {
     let from = std::env::var("LASR_RS_SEED").map_or(1000, |seed| seed.parse().unwrap());
+    let mut failed = Vec::new();
     for seed in from..from + 300 {
-        println!("{}", as_in_one(seed));
+        match std::panic::catch_unwind(|| as_in_one(seed)) {
+            Ok(of) => println!("same: {of}"),
+            Err(_) => failed.push(seed),
+        }
     }
+    assert!(failed.is_empty(), "{failed:?}");
 }
