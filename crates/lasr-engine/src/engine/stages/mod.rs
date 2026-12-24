@@ -15,7 +15,7 @@ mod write_las;
 
 use std::fmt;
 
-pub use triangulate::{Found, Lookup, Triangulation};
+pub use triangulate::{Found, Heights, Lookup, Triangulation};
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};

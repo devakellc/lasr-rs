@@ -26,7 +26,7 @@ pub use contract::{
 };
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
-pub use stages::{Found, Lookup, Own, Refused, Triangulation};
+pub use stages::{Found, Heights, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::platform::Signal;
