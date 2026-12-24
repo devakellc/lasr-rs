@@ -4040,3 +4040,20 @@ which needs the whole chunk, but for the first row: a raster of `z_mean` and
 - As many points and bytes are read as before: fewer are kept. No pipeline of the
   corpus that runs so far gains by it. Of those that load their chunks one has a
   stage that leads, `stop_if_chunk_id_below`, and it deletes nothing.
+
+Stages that add attributes led too at first, and took more memory for it. Since
+D376 stages lead only as far as one that can delete points. The same tile as one
+chunk, 8 threads, a budget of 12 GiB, `summarise` with `z_p95` at the end;
+highest memory in MiB. The first two columns are one run each of the review, the
+third two runs of the commit with D376 on the same day, one at a time.
+
+| Pipeline | No stage leads | All that can lead | D376 |
+|---|---|---|---|
+| `add_rgb`, the three set | 2,206 | 2,697 | 2,235, 2,232 |
+| one `double` added and set | 2,320 | 2,854 | 2,297, 2,268 |
+| four added and set | 3,247 | 4,411 | 3,303, 3,369 |
+| four added, not set | 1,948 | 4,588 | 1,905, 1,932 |
+| `delete_points` of all but ground, then four added and set | | | 1,246, 1,240 |
+
+The third row is 2 to 4 % above the one run without stages that lead, though
+nothing leads there: single runs differ by as much.
