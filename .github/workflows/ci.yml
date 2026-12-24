@@ -107,8 +107,10 @@ jobs:
       - *checkout
       - *cache
       - run: rustup toolchain install
-      - run: cargo test --workspace
-      - run: cargo test --workspace --no-default-features
+      # Every test program runs, also after one that fails: a run costs money, and
+      # shows all that is wrong on its system.
+      - run: cargo test --workspace --no-fail-fast
+      - run: cargo test --workspace --no-fail-fast --no-default-features
 
   linux-arm64:
     name: Check Linux arm64 without remote

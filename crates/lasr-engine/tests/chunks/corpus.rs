@@ -19,7 +19,10 @@ fn document(id: &str) -> Pipeline {
     };
     let path = golden::path(&format!("tests/corpus/{folder}{id}.json"));
     let quoted = |path: PathBuf| {
-        let text = json!(path.to_str().unwrap()).to_string();
+        // Without what Windows puts before a canonical path, which then takes no
+        // `/`, and the documents have one after the placeholder.
+        let path = path.to_str().unwrap();
+        let text = json!(path.strip_prefix(r"\\?\").unwrap_or(path)).to_string();
         text[1..text.len() - 1].to_owned()
     };
     let mut text = std::fs::read_to_string(path).unwrap();
