@@ -883,6 +883,13 @@ mod tests {
         let value = |col| window.value(0, Cell { row: 1, col });
         assert_eq!([1, 2, 3, 4].map(value), [None, None, None, Some(7.5)]);
         assert_eq!(window.value(0, Cell { row: 0, col: 4 }), None);
+        // So has a cell beside it.
+        let of = |(col, value)| (Cell { row: 3, col }, value);
+        let beside = [(0, f32::NAN), (1, NODATA), (2, 8.5)].map(of).to_vec();
+        let window = &window;
+        let wider = Wider { window, beside };
+        let value = |col| wider.value(0, Cell { row: 3, col });
+        assert_eq!([0, 1, 2, 3].map(value), [None, None, Some(8.5), None]);
     }
 
     /// It has the band that was asked for, whichever that is in the file.
