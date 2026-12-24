@@ -196,8 +196,14 @@ pub(crate) trait Observer {
     /// redirect's read so that its connection is reused.
     fn received(&self, bytes: u64);
     /// The headers of the answer that gives the object have arrived, after
-    /// any redirect: its body follows. An error page is no such answer.
-    fn answered(&self);
+    /// any redirect: its body follows, of `length` bytes when they say so. An
+    /// error page is no such answer.
+    fn answered(&self, length: Option<u64>);
+    /// Asked after each read of a body: whether the rest of it is to be read.
+    /// If not, the call fails, for no fault of the server.
+    fn goes_on(&self) -> bool {
+        true
+    }
 }
 
 /// Observes nothing.
@@ -207,7 +213,7 @@ impl Observer for () {
     fn not_sent(&self) {}
     fn led_on(&self) {}
     fn received(&self, _: u64) {}
-    fn answered(&self) {}
+    fn answered(&self, _: Option<u64>) {}
 }
 
 /// An HTTP client shared by every remote source of a run, and by any number
@@ -511,7 +517,7 @@ impl HttpClient {
                 );
                 return Err((Failure::Final, cause));
             }
-            observer.answered();
+            observer.answered(head.content_length);
         }
         match (status, asked) {
             (206, Asked::Range(range)) => {

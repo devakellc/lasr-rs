@@ -13,12 +13,13 @@ use super::hierarchy::EptNode;
 use super::ledger::EptUnit;
 use super::reads::Reads;
 use super::{EptDataset, advise, lock};
-use crate::batch::ReadKind;
+use crate::batch::{BatchRead, ReadKind};
 use crate::chunk_schema::descriptors_differ;
 use crate::error::Error;
 use crate::las::{LasFile, Selected, Selection};
 use crate::memory::MemorySource;
 use crate::source::ByteSources;
+use crate::units::UnitBytes;
 use crate::warning::{Warning, WarningKind};
 
 /// The tiles of some nodes, as they arrive: not in the order of the nodes
@@ -27,13 +28,15 @@ use crate::warning::{Warning, WarningKind};
 /// missing is missing for whoever comes to it later.
 ///
 /// All the reads of a remote dataset are handed to the I/O scheduler at once.
-/// Beside the tiles taken, this holds those that arrived and wait. Once they
+/// Beside the tiles taken, this holds those that arrived and wait. Once both
 /// pass `SchedulerSettings::max_held_bytes` (512 MiB), no other request starts
-/// until some are taken (IO-14); the length of a tile is not known before it
-/// is read, so those in flight by then may come on top, as many as the limit
-/// of requests in flight. A caller that wants less waiting asks for fewer
-/// nodes at once ([`EptDataset::estimated_bytes`]). Of a local dataset one
-/// tile is read each time one is asked for, and nothing waits.
+/// until some are decoded and dropped, but for one that the caller waits for
+/// (IO-14). Of a local dataset one tile is read each time one is asked for, and
+/// nothing waits.
+///
+/// The tiles of the chunks of a run, which may need the same ones, are fetched
+/// through [`Units`](crate::Units) instead: [`EptDataset::read_of`] gives the
+/// read of a tile, and [`EptDataset::fetched`] takes what it brought.
 pub struct EptTiles<'d> {
     dataset: &'d EptDataset,
     /// The probe tile, if it is one of the nodes.
@@ -101,27 +104,68 @@ impl<'d> Iterator for EptTiles<'d> {
             let Some(&node) = self.nodes.get(index) else {
                 continue;
             };
-            // Of a tile left out before, too: such an answer is of the run, as
-            // the failure of a request is.
-            let policy = self.dataset.policy();
-            let read = read
-                .and_then(|bytes| policy.received(self.sources, EptUnit::Tile, node.key, bytes));
-            match read {
-                Ok(_) if left_out(node.key) => {}
-                Ok(bytes) => {
-                    return Some(Ok(FetchedTile {
-                        dataset: self.dataset,
-                        node,
-                        bytes: Some(bytes),
-                    }));
-                }
-                Err(error) => {
-                    if let Err(error) = self.dataset.leave_out(node, advise(error)) {
-                        return Some(Err(error));
-                    }
-                }
+            let fetched = self.dataset.fetched(self.sources, &node, Some(read));
+            if let Some(fetched) = fetched.transpose() {
+                return Some(fetched);
             }
         }
+    }
+}
+
+impl EptDataset {
+    /// The read of the tile of a node, for [`Units`](crate::Units); `None` for
+    /// the probe tile, which is in memory.
+    ///
+    /// # Errors
+    ///
+    /// Those of opening the tile, a local one that is not there among them,
+    /// which go to [`fetched`](Self::fetched) as the errors of its read do.
+    pub fn read_of(
+        &self,
+        sources: &ByteSources,
+        node: &EptNode,
+    ) -> Result<Option<BatchRead>, Error> {
+        if node.key == self.probe.node.key {
+            return Ok(None);
+        }
+        let source = sources.open_unit(&self.policy().locate(EptUnit::Tile, node.key)?)?;
+        let most = sources.settings().max_tile_bytes;
+        Ok(Some(BatchRead::whole(source, ReadKind::Points, most)))
+    }
+
+    /// The tile of a node from what its read gave ([`read_of`](Self::read_of)),
+    /// `None` for the probe tile, as [`EptTiles`] gives it: `None` for a tile
+    /// that is left out (IO-17), by this call or before.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`EptTiles`].
+    pub fn fetched(
+        &self,
+        sources: &ByteSources,
+        node: &EptNode,
+        read: Option<Result<UnitBytes, Error>>,
+    ) -> Result<Option<FetchedTile<'_>>, Error> {
+        // Of a tile left out before, too: such an answer is of the run, as the
+        // failure of a request is.
+        let received = read.map(|read| {
+            read.and_then(|bytes| (self.policy()).received(sources, EptUnit::Tile, node.key, bytes))
+        });
+        let bytes = match received.transpose() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.leave_out(*node, advise(error))?;
+                return Ok(None);
+            }
+        };
+        if lock(&self.ledger).is_skipped(node.key) {
+            return Ok(None);
+        }
+        Ok(Some(FetchedTile {
+            dataset: self,
+            node: *node,
+            bytes,
+        }))
     }
 }
 
@@ -140,7 +184,7 @@ pub struct FetchedTile<'d> {
     dataset: &'d EptDataset,
     node: EptNode,
     /// `None` for the probe tile, which the dataset holds.
-    bytes: Option<Vec<u8>>,
+    bytes: Option<UnitBytes>,
 }
 
 impl<'d> FetchedTile<'d> {
@@ -168,8 +212,8 @@ impl<'d> FetchedTile<'d> {
             Some(bytes) => {
                 let size = bytes.len() as u64;
                 let location = dataset.policy().locate(EptUnit::Tile, node.key)?;
-                let opened =
-                    LasFile::open(Arc::new(MemorySource::new(location, bytes))).and_then(|file| {
+                let opened = LasFile::open(Arc::new(MemorySource::of_unit(location, bytes)))
+                    .and_then(|file| {
                         check_schema(&file, dataset.schema())?;
                         // The chunk table is in memory: what is wrong with it
                         // is known now, not after some of the points.
@@ -201,7 +245,7 @@ impl fmt::Debug for FetchedTile<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FetchedTile")
             .field("node", &self.node)
-            .field("bytes", &self.bytes.as_ref().map(Vec::len))
+            .field("bytes", &self.bytes.as_ref().map(|bytes| bytes.len()))
             .finish_non_exhaustive()
     }
 }

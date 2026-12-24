@@ -18,18 +18,20 @@
 #[path = "../../../fuzz/src/headers.rs"]
 #[allow(dead_code)]
 mod headers;
+#[path = "scratch/mod.rs"]
+mod scratch;
 #[cfg(feature = "remote")]
 #[path = "test_server/mod.rs"]
 mod test_server;
 
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, Location};
 
-/// A file that is deleted also when a check fails.
+/// A directory that is deleted also when a check fails.
 struct Scratch(std::path::PathBuf);
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -99,13 +101,13 @@ fn measure_headers() {
     }
     let file = headers::file(&headers::empty(), &[headers::long_wkt()]);
 
-    let name = format!("lasr-header-{}.las", std::process::id());
-    let path = Scratch(std::env::temp_dir().join(name));
-    std::fs::write(&path.0, &file).unwrap();
-    let one = [Location::Local(path.0.clone())];
+    let dir = Scratch(scratch::fresh_dir(std::env::temp_dir(), "header"));
+    let path = dir.0.join("a.las");
+    std::fs::write(&path, &file).unwrap();
+    let one = [Location::Local(path)];
     // 11 or 12 MB are measured, and 16 or 17 with a copy of the records.
     check(&one, HttpSettings::default(), 14);
-    drop(path);
+    drop(dir);
 
     #[cfg(feature = "remote")]
     if huge_pages() {

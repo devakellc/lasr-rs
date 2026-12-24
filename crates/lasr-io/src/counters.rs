@@ -32,12 +32,16 @@ pub struct Counts {
     /// Throttling answers: 429 and 503 (IO-6).
     pub throttled: u64,
     /// Read units fetched again after the cache of read units dropped them
-    /// (IO-12), as that cache tells with `ByteSources::fetched_again`.
+    /// (IO-12), as [`Units`](crate::Units), which keeps them, tells.
     pub refetched: u64,
+    /// Requests of point data stopped while their body arrived, and made again
+    /// later, since more had arrived than may be held (IO-14). The bytes that
+    /// they had received are in `bytes`.
+    pub stopped: u64,
     /// The time requests waited in the scheduler without being in flight,
     /// summed over requests: for a place under the limit of requests in
     /// flight (IO-6), for the back-off before a retry (IO-9), and while the
-    /// bytes not taken by readers held them back (IO-14). A wait ends when
+    /// bytes not decoded yet held them back (IO-14). A wait ends when
     /// the attempt it precedes starts, or when the request is dropped,
     /// nobody waiting for it any more, or cancelled; the counts also hold
     /// the waits still going on, up to the moment they are read. This is
@@ -54,6 +58,7 @@ impl Counts {
         self.retries += other.retries;
         self.throttled += other.throttled;
         self.refetched += other.refetched;
+        self.stopped += other.stopped;
         self.waiting += other.waiting;
     }
 }

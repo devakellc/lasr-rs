@@ -9,13 +9,15 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
+use lasr_io::copc::{CopcFile, Query};
+use lasr_io::las::{LasFile, Selection};
 use lasr_io::{
     ByteSource, ByteSources, Catalog, Environment, Error, HttpSettings, Location, SourceKind,
     SpatialIndex, WarningKind,
 };
 use serde_json::{Value, json};
 
-use super::test_server::{Fault, TestServer};
+use super::test_server::{Fault, Seen, TestServer};
 use super::{Scratch, fixture, golden, kinds, names, told};
 
 const KEYS: &str = "synthetic/crs/geotiff_projected.las";
@@ -1260,4 +1262,77 @@ fn the_bytes_of_headers_are_let_go() {
     assert_eq!(requests(&sources), (5, 0));
     read("/a.las", Some(0..100));
     assert_eq!(requests(&sources), (5, 0));
+}
+
+/// D74: the points of a file whose header the catalog read cost no request
+/// for its header again: one read of the points and nothing else.
+#[test]
+fn a_file_is_opened_from_the_header_that_the_catalog_read() {
+    let server = TestServer::start();
+    server.put("/a.las", long_las(KEYS));
+    server.put("/b.laz", bytes("lasr/Example.laz"));
+    // Records that take more than is kept of a header.
+    let mut long = bytes(KEYS);
+    let points = u32::from_le_bytes(long[96..100].try_into().unwrap());
+    let mut record = vec![0u8; 54];
+    record[2..6].copy_from_slice(b"test");
+    record[20..22].copy_from_slice(&40_000u16.to_le_bytes());
+    record.resize(54 + 40_000, 7);
+    let at = usize::from(u16::from_le_bytes([long[94], long[95]]));
+    long[96..100].copy_from_slice(&(points + 40_054).to_le_bytes());
+    let count = u32::from_le_bytes(long[100..104].try_into().unwrap()) + 1;
+    long[100..104].copy_from_slice(&count.to_le_bytes());
+    long.splice(at..at, record);
+    server.put("/c.las", long);
+
+    let sources = sources(8);
+    for (path, again) in [("/a.las", 0), ("/b.laz", 0), ("/c.las", 1)] {
+        let inputs = locations(&server, &[path.into()]);
+        let catalog = Catalog::build(&inputs, &sources).unwrap();
+        let before = server.seen().len();
+        let file = catalog.open(0, &sources).unwrap();
+        assert_eq!(server.seen().len() - before, again, "{path}");
+        let direct = LasFile::open(sources.open(&inputs[0]).unwrap()).unwrap();
+        assert_eq!(file.header(), direct.header(), "{path}");
+        assert_eq!(file.records(), direct.records(), "{path}");
+        assert_eq!(file.warnings(), direct.warnings(), "{path}");
+        let read = |file: &LasFile| {
+            let selected = file.select(&Selection::all());
+            file.read(0..file.point_count(), &selected).unwrap()
+        };
+        assert_eq!(read(&file), read(&direct), "{path}");
+    }
+
+    // A COPC file: its hierarchy and its nodes, and not its header.
+    server.put("/d.laz", bytes("synthetic/pdrf6/dataset.copc.laz"));
+    let inputs = locations(&server, &["/d.laz".into()]);
+    let catalog = Catalog::build(&inputs, &sources).unwrap();
+    let before = server.seen().len();
+    let copc = CopcFile::new(catalog.open(0, &sources).unwrap()).unwrap();
+    assert_eq!(server.seen().len(), before);
+    let selected = copc.las().select(&Selection::all());
+    let nodes = copc.nodes(&Query::default(), &selected).unwrap();
+    assert!(!copc.read(&nodes[0], &selected).unwrap().is_empty());
+    let starts_at_0 = |seen: &Seen| seen.header("range").unwrap().contains("=0-");
+    assert!(!server.seen()[before..].iter().any(starts_at_0));
+
+    // The file is another by the time its points are read (IO-1).
+    let inputs = locations(&server, &["/a.las".into()]);
+    let catalog = Catalog::build(&inputs, &sources).unwrap();
+    let mut longer = long_las(KEYS);
+    longer.push(0);
+    server.put("/a.las", longer);
+    let file = catalog.open(0, &sources).unwrap();
+    let error = file.read(0..10, &file.select(&Selection::all()));
+    assert!(error.unwrap_err().to_string().contains("changed"));
+
+    // A file on disk is opened, and nothing is kept of it; an index beyond the
+    // sources is an error.
+    let inputs = [Location::Local(fixture(KEYS))];
+    let catalog = Catalog::build(&inputs, &sources).unwrap();
+    assert!(catalog.open(0, &sources).unwrap().point_count() > 0);
+    assert!(matches!(
+        catalog.open(1, &sources),
+        Err(Error::Catalog { .. })
+    ));
 }

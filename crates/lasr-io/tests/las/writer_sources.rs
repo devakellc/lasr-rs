@@ -247,8 +247,7 @@ fn ept_datasets_written_and_read_again() {
     }
     // No tile of them holds a record that is passed on: here the probe tile,
     // and no other, has one of somebody else.
-    let copy = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("lasr-io-written-ept-{}", std::process::id()));
+    let copy = crate::scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-written-ept");
     for part in ["", "ept-data", "ept-hierarchy"] {
         fs::create_dir_all(copy.join(part)).unwrap();
         for entry in fs::read_dir(golden::path(dataset).join(part)).unwrap() {

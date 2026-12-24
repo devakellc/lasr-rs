@@ -156,8 +156,12 @@ impl OutputFiles {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            // FILE_FLAG_DELETE_ON_CLOSE.
-            options.custom_flags(0x0400_0000);
+            // FILE_FLAG_DELETE_ON_CLOSE and FILE_ATTRIBUTE_TEMPORARY, which
+            // keeps it from the disk while memory lasts. Nobody else opens it,
+            // as the mode has it on Unix.
+            options
+                .custom_flags(0x0400_0000 | 0x0000_0100)
+                .share_mode(0);
         }
         let created = create_new(&beside, &options, &mut state.made, random);
         #[cfg(not(windows))]
@@ -354,6 +358,64 @@ impl ScratchFile {
             io::Error::new(error.kind(), text)
         })
     }
+
+    /// Writes all bytes at a place of the file, for several threads at once. On
+    /// Windows this moves the place where [`Write`] and [`Read`] go on, on Unix
+    /// not: a file is used in one of the two ways.
+    pub(crate) fn write_all_at(&self, bytes: &[u8], at: u64) -> io::Result<()> {
+        self.named(write_all_at(&self.file, bytes, at))
+    }
+
+    /// Fills `bytes` from a place of the file, as [`Self::write_all_at`] writes.
+    pub(crate) fn read_exact_at(&self, bytes: &mut [u8], at: u64) -> io::Result<()> {
+        self.named(read_exact_at(&self.file, bytes, at))
+    }
+
+    /// One that every write fails to, as on a full disk.
+    #[cfg(test)]
+    pub(crate) fn unwritable(path: &Path) -> Self {
+        fs::write(path, "").unwrap();
+        Self {
+            file: File::open(path).unwrap(),
+            dir: "full".into(),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn write_all_at(file: &File, bytes: &[u8], at: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(file, bytes, at)
+}
+
+#[cfg(unix)]
+fn read_exact_at(file: &File, bytes: &mut [u8], at: u64) -> io::Result<()> {
+    std::os::unix::fs::FileExt::read_exact_at(file, bytes, at)
+}
+
+#[cfg(windows)]
+fn write_all_at(file: &File, mut bytes: &[u8], mut at: u64) -> io::Result<()> {
+    while !bytes.is_empty() {
+        match std::os::windows::fs::FileExt::seek_write(file, bytes, at) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(n) => (bytes, at) = (&bytes[n..], at + n as u64),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn read_exact_at(file: &File, mut bytes: &mut [u8], mut at: u64) -> io::Result<()> {
+    while !bytes.is_empty() {
+        match std::os::windows::fs::FileExt::seek_read(file, bytes, at) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(n) => (bytes, at) = (&mut bytes[n..], at + n as u64),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 impl Write for ScratchFile {
@@ -501,11 +563,14 @@ fn synced(file: &File) -> io::Result<()> {
 /// The first wait for an error that may pass; each next one is twice as long.
 const FIRST_WAIT: Duration = Duration::from_millis(10);
 
-/// Whether to try again after this wait, the last below a second: on Windows
-/// alone, where a file that is held for a moment and a directory that is being
-/// removed refuse what is asked of them.
+/// Whether to try again after this wait, the last below a second: on Windows,
+/// where a file that is held for a moment and a directory that is being removed
+/// refuse what is asked of them, and on macOS, where a file cannot be made in
+/// such a directory for another reason (`EINVAL`) than in one that is gone.
 fn may_pass(error: &io::Error, wait: Duration) -> bool {
-    cfg!(windows) && is_held(error) && wait < Duration::from_secs(1)
+    let passes = (cfg!(windows) && is_held(error))
+        || (cfg!(target_os = "macos") && error.kind() == ErrorKind::InvalidInput);
+    passes && wait < Duration::from_secs(1)
 }
 
 /// Whether Windows refuses a file since another program holds it for a moment,

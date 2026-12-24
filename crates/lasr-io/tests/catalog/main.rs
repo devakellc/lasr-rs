@@ -29,6 +29,8 @@ mod golden;
 mod budget;
 #[path = "../../../../fuzz/src/vpc.rs"]
 mod fuzz_vpc;
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]
@@ -45,7 +47,6 @@ mod remote;
 mod vpc;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use lasr_io::{
     ByteSources, Catalog, Environment, Error, HttpSettings, Location, Warning, WarningKind,
@@ -114,11 +115,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("lasr-catalog-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(scratch::fresh_dir(std::env::temp_dir(), "catalog"))
     }
 
     /// Writes a file, in directories made as needed, and gives its path.

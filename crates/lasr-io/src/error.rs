@@ -172,6 +172,35 @@ pub enum Error {
         /// Its size, and what is read at most.
         reason: String,
     },
+    /// A unit that must be held whole and is longer, on the word of its file,
+    /// than a run may hold
+    /// ([`SchedulerSettings::max_unit_bytes`](crate::SchedulerSettings::max_unit_bytes),
+    /// EN-42): a node of a COPC file, of which nothing was read, or a LAZ chunk
+    /// in layers, of which nothing was decoded. The file may be sound, and what a run
+    /// reads must not depend on the memory that it has, so that the unit is not
+    /// left out and the run ends ([`concerns_run`](Self::concerns_run)).
+    UnitTooLarge {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The unit, as `the node 3-1-0-2` or `the chunk of 50000 points`.
+        unit: String,
+        /// Its bytes in the file, as the file says.
+        bytes: Range<u64>,
+        /// The longest unit that is read.
+        most: u64,
+    },
+    /// A chunk table that counts more chunks than may be listed (EN-42), an
+    /// error of the run as [`UnitTooLarge`](Self::UnitTooLarge) is.
+    ChunksTooMany {
+        /// The file, as its location prints it (IO-4).
+        location: String,
+        /// The chunks it counts.
+        chunks: u32,
+        /// The bytes that their list takes.
+        needed: u64,
+        /// The most that it may take.
+        most: u64,
+    },
     /// A coordinate of a source that does not fit in the 32-bit stored
     /// integers of the scale and offset it is read into (DM-14).
     Coordinate {
@@ -673,7 +702,10 @@ impl Error {
     /// [`CopcPlaces`](Self::CopcPlaces), D161, and
     /// [`IndexMismatch`](Self::IndexMismatch), D191), or that a dataset cannot be
     /// read whole, whatever comes next ([`EptTooLarge`](Self::EptTooLarge),
-    /// D159). A reader that skips units that cannot be read (IO-17), and an
+    /// D159), or that a unit or the list of the units takes more than the run
+    /// may hold ([`UnitTooLarge`](Self::UnitTooLarge),
+    /// [`ChunksTooMany`](Self::ChunksTooMany), EN-42). A reader that skips
+    /// units that cannot be read (IO-17), and an
     /// engine that keeps going after a failed chunk (EN-44), ask this first and
     /// stop with the error, whatever a run allows.
     ///
@@ -693,6 +725,8 @@ impl Error {
             | Self::EptPlaces { .. }
             | Self::EptTooLarge { .. }
             | Self::IndexMismatch { .. }
+            | Self::UnitTooLarge { .. }
+            | Self::ChunksTooMany { .. }
             | Self::NotTheFile { .. } => true,
             Self::Request { failure, .. } => !failure.is_of_the_object(),
             Self::RedirectedVpc { error, .. } => error.concerns_run(),
@@ -860,6 +894,30 @@ impl fmt::Display for Error {
             | Self::CopcTooLarge { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
+            Self::UnitTooLarge {
+                location,
+                unit,
+                bytes,
+                most,
+            } => write!(
+                f,
+                "cannot read {location}: {unit}, bytes {}..{}, is {} bytes long, more than the \
+                 {most} bytes that a unit may have (max_unit_bytes)",
+                bytes.start,
+                bytes.end,
+                bytes.end.saturating_sub(bytes.start)
+            ),
+            Self::ChunksTooMany {
+                location,
+                chunks,
+                needed,
+                most,
+            } => write!(
+                f,
+                "cannot read {location}: its chunk table counts {chunks} chunks, whose list \
+                 takes {needed} bytes, more than the {most} bytes that a unit may have \
+                 (max_unit_bytes)"
+            ),
             Self::Coordinate {
                 location,
                 axis,
@@ -1051,8 +1109,8 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
 /// `&'static str` is. One that was made as it ran may repeat a part of a
 /// location, with what locations hide (IO-4), a query string or a password, in
 /// any form: it is not given, and the place that the panic hook prints finds the
-/// defect.
-pub(crate) fn literal_message(payload: &(dyn Any + Send)) -> String {
+/// defect. The engine asks for the panics of its jobs too (EN-43).
+pub fn literal_message(payload: &(dyn Any + Send)) -> String {
     if payload.is::<String>() {
         return "a message that is not shown, as it may hold a part of a location".into();
     }
@@ -1372,6 +1430,18 @@ mod tests {
             Error::EptTooLarge {
                 location: text(),
                 reason: text(),
+            },
+            Error::UnitTooLarge {
+                location: text(),
+                unit: text(),
+                bytes: 0..2,
+                most: 1,
+            },
+            Error::ChunksTooMany {
+                location: text(),
+                chunks: 2,
+                needed: 160,
+                most: 1,
             },
             Error::NotTheFile {
                 location: text(),

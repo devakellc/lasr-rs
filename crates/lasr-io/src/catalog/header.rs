@@ -25,7 +25,7 @@ use crate::batch::Asked;
 use crate::copc::is_copc;
 use crate::ept::EptDataset;
 use crate::error::{Error, Failure, guarded};
-use crate::las::{LasFile, PointFormat};
+use crate::las::{FileHeader, LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{
     ByteSource, ByteSources, LastRequest, LocalFile, Reached, forget_metadata, last_request,
@@ -121,6 +121,21 @@ pub struct SourceHeader {
     pub(super) crs: Option<Arc<Crs>>,
     pub(super) index: SpatialIndex,
     pub(super) warnings: Vec<Warning>,
+    /// What reads the points of a remote file without its header being asked
+    /// for again (D74), unless it takes more than [`MAX_KEPT_HEADER`].
+    pub(super) file: Option<FileHeader>,
+}
+
+/// The most bytes that the catalog keeps of the header of a remote file for
+/// the reader of its points (D74, IO-33). A file whose records take more is
+/// opened again, for one request more.
+pub(super) const MAX_KEPT_HEADER: usize = 16 << 10;
+
+/// What is kept of an open file for the reader of its points: nothing of a
+/// local one, whose header costs no request.
+fn kept(file: &LasFile) -> Option<FileHeader> {
+    let header = file.location().is_remote().then(|| file.file_header())?;
+    (header.held_bytes() <= MAX_KEPT_HEADER).then_some(header)
 }
 
 impl SourceHeader {
@@ -150,11 +165,12 @@ impl SourceHeader {
             records,
             bounds: file.header().bounds(),
             point_count: Some(file.point_count()),
-            schema: Arc::new(file.schema().clone()),
+            schema: Arc::clone(file.shared_schema()),
             crs,
             index,
             // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
+            file: kept(file),
         })
     }
 
@@ -177,6 +193,7 @@ impl SourceHeader {
             crs: dataset.crs().cloned().map(Arc::new),
             index: SpatialIndex::Ept,
             warnings: Vec::new(),
+            file: None,
         })
     }
 
@@ -460,7 +477,10 @@ fn not_asked(location: &Location, turns: &Turns, index: usize) -> Error {
 }
 
 /// Opens a location as a source of bytes.
-fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+pub(super) fn open(
+    sources: &ByteSources,
+    location: &Location,
+) -> Result<Arc<dyn ByteSource>, Error> {
     if let Location::Local(path) = location {
         regular(path)?;
     }
@@ -528,6 +548,10 @@ impl ByteSource for AsMetadata {
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.read_asked(Asked::Whole { most })
+    }
+
+    fn max_unit_bytes(&self) -> u64 {
+        self.source.max_unit_bytes()
     }
 }
 

@@ -20,7 +20,7 @@ use crate::cutoff::Cutoff;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
-use crate::settings::HttpSettings;
+use crate::settings::{HttpSettings, SchedulerSettings};
 
 /// An object that answers "read this range" (IO-1). Readers work on byte
 /// sources only and never assume a file system. A source is shared by the
@@ -70,6 +70,13 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
     fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.read_all(most)
     }
+
+    /// The longest unit that a reader asks for whole on the word of a table of
+    /// the object ([`SchedulerSettings::max_unit_bytes`], EN-42): that of the
+    /// [`ByteSources`] that opened it, else the default.
+    fn max_unit_bytes(&self) -> u64 {
+        SchedulerSettings::default().max_unit_bytes
+    }
 }
 
 /// A local file, read with positional reads from the calling thread (IO-5):
@@ -80,6 +87,7 @@ pub struct LocalFile {
     path: PathBuf,
     file: File,
     length: u64,
+    max_unit_bytes: u64,
 }
 
 impl LocalFile {
@@ -120,7 +128,15 @@ impl LocalFile {
             path,
             file,
             length: metadata.len(),
+            max_unit_bytes: SchedulerSettings::default().max_unit_bytes,
         })
+    }
+
+    /// [`LocalFile::open`], with the bound of a unit that `settings` give.
+    fn open_with(path: &Path, settings: &HttpSettings) -> Result<Arc<dyn ByteSource>, Error> {
+        let mut file = Self::open(path)?;
+        file.max_unit_bytes = settings.scheduler.max_unit_bytes;
+        Ok(Arc::new(file))
     }
 
     /// Fills `buf` from `offset` on, and returns how many bytes it read: fewer
@@ -212,6 +228,10 @@ impl ByteSource for LocalFile {
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         check_length(&self.path, self.length, most)?;
         self.read(0..self.length)
+    }
+
+    fn max_unit_bytes(&self) -> u64 {
+        self.max_unit_bytes
     }
 }
 
@@ -327,7 +347,7 @@ impl ByteSources {
         use crate::scheduler::ScheduledObject;
         #[cfg(feature = "remote")]
         let object = match location {
-            Location::Local(path) => return Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Local(path) => return LocalFile::open_with(path, &self.settings),
             Location::Http(url) => ScheduledObject::new(self.scheduler()?, url.clone()),
             Location::S3 { bucket, key } => {
                 let object = self.s3()?.object(bucket, key)?;
@@ -342,7 +362,7 @@ impl ByteSources {
         }));
         #[cfg(not(feature = "remote"))]
         match location {
-            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Local(path) => LocalFile::open_with(path, &self.settings),
             Location::Http(_) | Location::S3 { .. } => Err(Error::NoNetwork {
                 location: location.to_string(),
             }),
@@ -480,20 +500,6 @@ impl ByteSources {
         1
     }
 
-    /// Counts a read unit of `source` fetched again after the cache of read
-    /// units dropped it (IO-12, IO-13): only that cache knows it did, and
-    /// it says so here when it asks for the unit again. A source that the
-    /// scheduler of these sources does not serve, a local file among them,
-    /// is not counted.
-    pub fn fetched_again(&self, source: &Arc<dyn ByteSource>) {
-        #[cfg(feature = "remote")]
-        if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
-            scheduler.refetched(&object);
-        }
-        #[cfg(not(feature = "remote"))]
-        let _ = source;
-    }
-
     /// The I/O counters of the run so far (IO-13), empty until a remote
     /// location is opened.
     pub fn counts(&self) -> IoCounts {
@@ -512,12 +518,22 @@ impl ByteSources {
 
 /// [`ByteSources::forget_metadata`], for a thread that holds the source alone.
 pub(crate) fn forget_metadata(source: &Arc<dyn ByteSource>) {
+    forget(source, None);
+}
+
+/// [`ByteSources::forget_metadata`], for what was read within `range` alone, a
+/// page of a hierarchy that was parsed.
+pub(crate) fn forget_metadata_range(source: &Arc<dyn ByteSource>, range: &Range<u64>) {
+    forget(source, Some(range));
+}
+
+fn forget(source: &Arc<dyn ByteSource>, range: Option<&Range<u64>>) {
     #[cfg(feature = "remote")]
     if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
-        scheduler.forget(&object);
+        scheduler.forget(&object, range);
     }
     #[cfg(not(feature = "remote"))]
-    let _ = source;
+    let _ = (source, range);
 }
 
 /// Reads metadata of `source` for the reader at `place` of `cutoff`, which
@@ -541,6 +557,18 @@ pub(crate) fn read_metadata_until(
         Asked::Range(range) => source.read_metadata(range),
         Asked::Whole { most } => source.read_all_metadata(most),
     }
+}
+
+/// Tells `source` the length of its object, learned by another open of it,
+/// unless it knows one: an answer that gives another is then an error (IO-1).
+/// Only a source of the scheduler has something to learn.
+pub(crate) fn expect_length(source: &Arc<dyn ByteSource>, length: u64) {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        object.expect_length(length);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (source, length);
 }
 
 /// Whether an answer to `source` came after a redirect.
