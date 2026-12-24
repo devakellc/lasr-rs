@@ -6208,7 +6208,7 @@ vectors (DM-34, IO-61).
   hold the number of the tree as `f32`, which is exact up to 16,777,216 (V390);
   a run with more trees fails with an error that names the limit (OQ-352). Trees
   without a crown, because another has their cell or it has no data, are counted
-  in a warning.
+  in a warning, one that several queries own once (D408).
   - `transform_with` with `=` can take the raster, to give each point the number
     of its tree, in a run of one chunk (D387); `bilinear` is then an error,
     since a mean of numbers is the number of another tree. With several chunks

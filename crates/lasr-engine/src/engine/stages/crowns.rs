@@ -5,6 +5,7 @@
 //! provisional numbers, in the store of the raster of the run or in a scratch file, and
 //! every file is written at the end of the run.
 
+use std::collections::HashSet;
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -18,7 +19,7 @@ use crate::pipeline::{ConnectKey, Operation};
 use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
 use crate::runner::Error;
-use crate::trees::{Finals, MOST_TREES, TooManyTrees, Tree, Trees};
+use crate::trees::{Finals, MOST_TREES, Owners, TooManyTrees, Tree, TreeKey, Trees};
 
 /// What a cell without a crown holds until the end of the run, so that of the chunks that
 /// write it the same one decides whether it has a crown and which. Only of chunks that see
@@ -34,8 +35,8 @@ pub(super) struct Crowns {
     /// The name of the band, that of the raster in which they grow, as in lasR.
     name: Vec<String>,
     res: f64,
-    /// What the cells of a chunk hold that have no crown.
-    no_crown: f32,
+    /// Which chunks can own the same tree.
+    owners: Owners,
     /// Where the cells of the chunks wait that have a file each, once prepared.
     waiting: Option<Waiting>,
 }
@@ -45,10 +46,18 @@ pub(super) struct Crowns {
 pub(super) struct Found {
     /// The provisional numbers of the trees that its cells show.
     pub(super) shown: Vec<u32>,
-    /// How many trees it owns that have no crown.
-    pub(super) without: u64,
+    /// The trees that it owns and that have no crown.
+    pub(super) without: Vec<TreeKey>,
     /// Where its cells wait for its file.
     pub(super) waits_at: Option<u64>,
+}
+
+/// The trees of a run without a crown.
+#[derive(Default)]
+pub(super) struct Without {
+    count: u64,
+    /// Those of queries, of which several can own a tree. It is one tree (D408).
+    known: HashSet<TreeKey>,
 }
 
 impl Crowns {
@@ -98,10 +107,7 @@ impl Crowns {
             parameters,
             name: pipeline.bands(setup.index()),
             res,
-            no_crown: match pipeline.catalog().independent_files {
-                true => NODATA,
-                false => NO_CROWN,
-            },
+            owners: Owners::of(setup.plan()),
             waiting: None,
         }))
     }
@@ -170,7 +176,10 @@ impl Crowns {
             raster,
             trees,
             crowns,
-            no_crown: self.no_crown,
+            no_crown: match self.owners {
+                Owners::Files => NODATA,
+                Owners::One | Owners::Queries => NO_CROWN,
+            },
         })
     }
 
@@ -235,12 +244,22 @@ impl Crowns {
         })
     }
 
+    /// Counts the trees of a chunk without a crown.
+    pub(super) fn count(&self, all: &mut Without, of_chunk: Vec<TreeKey>) {
+        if self.owners == Owners::Queries {
+            all.known.extend(of_chunk);
+            all.count = all.known.len() as u64;
+        } else {
+            all.count += of_chunk.len() as u64;
+        }
+    }
+
     /// What there is to say of trees without a crown.
-    pub(super) fn warning(&self, without: u64) -> Option<String> {
-        let (trees, their) = match without {
+    pub(super) fn warning(&self, without: &Without) -> Option<String> {
+        let (trees, their) = match without.count {
             0 => return None,
             1 => ("1 tree has".to_owned(), "its"),
-            _ => (format!("{without} trees have"), "their"),
+            count => (format!("{count} trees have"), "their"),
         };
         Some(format!(
             "{trees} no crown, because a higher one has {their} cell of the raster, or it has no \
@@ -255,6 +274,7 @@ pub(super) struct Grown<'c> {
     trees: &'c [Tree],
     /// In the cells of the window of the raster.
     crowns: crowns::Crowns,
+    /// What the cells that it writes hold without a crown.
     no_crown: f32,
 }
 
@@ -278,9 +298,10 @@ impl Grown<'_> {
     /// What the chunk says of its trees before it writes any.
     pub(super) fn found(&self) -> Found {
         let without = self.crowns.without.iter();
-        let without = without.filter(|&&tree| self.trees[tree as usize].is_owned);
+        let without = without.map(|&tree| &self.trees[tree as usize]);
+        let without = without.filter(|tree| tree.is_owned).map(|tree| tree.key);
         Found {
-            without: without.count() as u64,
+            without: without.collect(),
             ..Found::default()
         }
     }

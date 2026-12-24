@@ -15,7 +15,7 @@ use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
 use super::Triangulation;
-use super::crowns::{Crowns, Found, Numbered};
+use super::crowns::{Crowns, Found, Numbered, Without};
 use super::filtered::Filtered;
 use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
 use super::spikefree::{self, Spikefree};
@@ -1120,7 +1120,7 @@ pub(super) struct Sum {
     /// The cells of a triangulation that are not sure, in the chunks that write them.
     unsure: Unsure,
     /// The trees without a crown.
-    without: u64,
+    without: Without,
     /// Where the cells of each chunk wait for its file, by the places of the chunks.
     waiting: Vec<(usize, u64)>,
 }
@@ -1394,8 +1394,8 @@ impl Execute for Rasterize<'_, '_> {
             Some(made) => {
                 sum.names.extend(made.name);
                 sum.unsure = sum.unsure + made.unsure;
-                if let Some(found) = made.crowns {
-                    sum.without += found.without;
+                if let (Some(found), Makes::Crowns(crowns)) = (made.crowns, &self.makes) {
+                    crowns.count(&mut sum.without, found.without);
                     let waits_at = found.waits_at.map(|at| (chunk.place(), at));
                     sum.waiting.extend(waits_at);
                 }
@@ -1416,7 +1416,7 @@ impl Execute for Rasterize<'_, '_> {
         }
         let numbers = match &self.makes {
             Makes::Crowns(crowns) => {
-                if let Some(warning) = crowns.warning(sum.without) {
+                if let Some(warning) = crowns.warning(&sum.without) {
                     run.warn(format!("{}: {warning}", run.name()));
                 }
                 let numbers = run.numbers(ConnectKey::Connect2)?.finals()?;
