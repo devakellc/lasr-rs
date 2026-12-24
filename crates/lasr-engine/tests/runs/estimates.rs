@@ -121,7 +121,7 @@ fn chunks_wait_until_a_wrong_box_is_known() {
 }
 
 /// With a right box the first units of a file are enough for others to start, long
-/// before the chunk that decoded them is done, also when it only looked at them.
+/// before the chunk that decoded them is done.
 #[test]
 fn chunks_start_once_the_first_units_agree_with_the_box() {
     let directory = directory();
@@ -130,13 +130,9 @@ fn chunks_start_once_the_first_units_agree_with_the_box() {
     let of = |i: u32| [0.0, 5.0 * f64::from(i), 99.9, 5.0 * f64::from(i) + 4.95];
     let few = [40.0, 1.0, 40.2, 1.2];
     let (least, per_point) = estimate(&rectangles(&path, &[few]).plan());
-    // The second first chunk looks at all pieces and takes the last five alone, and
-    // the third decodes all and looks at none.
+    // The second first chunk keeps the last five pieces alone.
     let last = [0.0, 19.45, 99.9, 19.95];
-    let of_last = n / 100 * 75 + 5000;
-    for (first, look_below, expected) in
-        [(of(0), 100.0, n), (last, 100.0, of_last), (of(0), 0.0, n)]
-    {
+    for (first, expected) in [(of(0), n), (last, n / 100 * 75 + 5000)] {
         let input = rectangles(&path, &[first, of(1), of(2), of(3)]);
         let plan = input.plan();
         let begun = Begun::default();
@@ -155,13 +151,59 @@ fn chunks_start_once_the_first_units_agree_with_the_box() {
         let points = f64::from(n) * per_point;
         let runner = Runner::new(&pool, points as u64 + 2 * (least + DECODER));
         let settings = RunSettings {
-            look_below,
+            look_below: 100.0,
             ..RunSettings::default()
         };
         let run = run(&plan, &runner, settings, &[], &Do { act });
         assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
         let found: u64 = run.outcome.results.iter().flatten().sum();
         assert_eq!(found, u64::from(expected));
+    }
+}
+
+/// The same where each file is of one chunk, whose units no other needs: also when it
+/// only looks at them.
+#[test]
+fn the_first_units_of_a_chunk_alone_agree_with_the_box() {
+    let directories = [directory(), directory()];
+    let n = 200_000;
+    let large = file(
+        &directories[0],
+        &grid(n / 1000),
+        [0.0, 0.0, 99.9, 19.9],
+        true,
+    );
+    let far = file(&directories[1], &[[500.0, 500.0]], [500.0; 4], true);
+    let (least, per_point) = estimate(&rectangles(&far, &[[499.0, 499.0, 501.0, 501.0]]).plan());
+    let files = [large, far];
+    // A quarter from pieces that it decodes, and the last five of those that it looks at.
+    for (south, north, look_below, expected) in
+        [(0.0, 4.95, 0.0, n / 4), (19.45, 19.95, 100.0, 5000)]
+    {
+        let reader = json!({"xmin": [0.0, 499.0], "ymin": [south, 499.0],
+            "xmax": [99.9, 501.0], "ymax": [north, 501.0]});
+        let input = Input::of(pipeline(&files, &json!({}), &reader, &stages(false, false)));
+        let plan = input.plan();
+        let begun = Begun::default();
+        let act = |step: &str, chunk: usize, _: u64| {
+            match (step, chunk) {
+                ("begin", _) => begun.begins(chunk),
+                ("points", 0) => assert!(begun.has(1, LIMIT), "chunk 1 waits for its end"),
+                _ => {}
+            }
+            Ok(())
+        };
+        let pool = pool(1);
+        // The first with a quarter of the points, times 1.5, and not with all of them.
+        let points = f64::from(n) * per_point * 0.7;
+        let runner = Runner::new(&pool, points as u64 + 2 * (least + DECODER));
+        let settings = RunSettings {
+            look_below,
+            ..RunSettings::default()
+        };
+        let run = run(&plan, &runner, settings, &[], &Do { act });
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        assert_eq!(run.outcome.results, [Some(u64::from(expected)), Some(1)]);
     }
 }
 
