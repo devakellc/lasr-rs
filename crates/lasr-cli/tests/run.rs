@@ -1062,6 +1062,64 @@ fn a_signal_ends_a_run_that_triangulates() {
     }
 }
 
+/// A disk that is full in the middle of the file of a chunk, which a limit on the size of
+/// a file plays: the run ends, also with `--keep-going`, says which file it was and how many
+/// are there, and leaves nothing of the one (D419).
+#[cfg(unix)]
+#[test]
+fn a_disk_that_is_full_during_a_run() {
+    for (name, stage) in [
+        (
+            "*_x.las",
+            r#", {"algoname": "write_las", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.tif",
+            r#", {"algoname": "rasterize", "res": 1, "method": "max", "output": OUTPUT}"#,
+        ),
+        (
+            "*_x.geojson",
+            r#", {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "output": OUTPUT}"#,
+        ),
+    ] {
+        let scratch = Scratch::new();
+        let sources = ["a.las", "b.las", "c.las"].map(|name| scratch.0.join(name));
+        for (source, count) in sources.iter().zip([40, 20_000, 40]) {
+            fs::write(source, many_points(count)).unwrap();
+        }
+        let files: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
+        let output = in_json(&scratch.0.join(name));
+        let file = scratch.pipeline(&files, &stage.replace("OUTPUT", &output));
+        // 64 blocks of 512 or 1,024 bytes: more than the files of the first and the last
+        // chunk need, and less than that of the one between them.
+        let script = r#"trap '' XFSZ; ulimit -f 64; exec "$0" "$@""#;
+        let program = env!("CARGO_BIN_EXE_lasr");
+        let mut shell = Command::new("sh");
+        let options = ["run", &file, "--threads=1", "--keep-going"];
+        set(
+            &mut shell,
+            &[&["-c", script, program], &options[..]].concat(),
+        );
+        let (status, out, error) = ran(&mut shell);
+        assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+        let refused = name.replace('*', "b");
+        let told = error.lines().find(|line| line.starts_with("error: "));
+        let told = told.unwrap_or_else(|| panic!("{error}"));
+        for part in [
+            "chunk 1, b: ",
+            &refused,
+            "os error",
+            "; the run ends, and one file of a chunk is there",
+        ] {
+            assert!(told.contains(part), "{part}: {told}");
+        }
+        let first = name.replace('*', "a");
+        let names = ["a.las", "b.las", "c.las", "p.json", &first].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{told}");
+    }
+}
+
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when
 /// what it waits for comes (EN-45).
 #[cfg(unix)]
