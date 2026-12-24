@@ -833,6 +833,12 @@ impl Chunk<'_> {
         Ok(())
     }
 
+    /// Stops the run for a signal that the chunk heard of before the runner asked.
+    pub(crate) fn interrupt(&self, signal: Signal) {
+        self.shared.stop.interrupt(signal);
+        self.shared.wake();
+    }
+
     /// The pool of the run.
     pub(crate) fn pool(&self) -> &Pool {
         self.shared.pool

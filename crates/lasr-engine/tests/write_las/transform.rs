@@ -1,0 +1,125 @@
+//! The cases of the corpus with `transform_with` a raster (ST-13), against the points that
+//! lasR wrote.
+
+use std::sync::Arc;
+
+use lasr_io::LocalFile;
+use lasr_io::las::{LasFile, Selection};
+use serde_json::Value;
+
+use super::engine::{On, on_engine};
+use super::run::{Dir, data, placed};
+use super::{files, golden};
+
+/// The cases, the files of points that they write, and parts of what is told.
+const CASES: &[(&str, &str, &[&str])] = &[
+    ("load_raster_band", "band.laz", &[]),
+    ("load_raster_dtm", "loaded.laz", &[]),
+    // Triangles at the edge of the query, which points beyond could change.
+    (
+        "normalize_raster",
+        "normalized_raster.laz",
+        &["41 cells", "326 points is not sure"],
+    ),
+    ("normalize_raster_chunks", "strip.laz", &[]),
+    ("normalize_raster_nearest", "normalized_nearest.laz", &[]),
+];
+
+/// How many values differ by V330, near the edge of the query, beyond which lasR reads no
+/// cell. With a buffer it has ours (run in the reference image): in `normalize_raster` with
+/// 24 m but one, by a step of the file, and in `normalize_raster_nearest` with 5 m.
+const AT_EDGES: &[(&str, &str, usize)] = &[
+    ("load_raster_dtm", "between", 859),
+    ("normalize_raster", "Z", 5),
+    ("normalize_raster_nearest", "Z", 439),
+];
+
+fn values(file: &LasFile, attribute: &str) -> Vec<f64> {
+    let cloud = file.read(0..file.point_count(), &file.select(&Selection::all()));
+    let cloud = cloud.unwrap();
+    let mut values = vec![0.0; cloud.len()];
+    let id = cloud.schema().find(attribute).unwrap();
+    cloud.read_f64(id, 0, &mut values).unwrap();
+    values
+}
+
+fn document(id: &str, out: &Dir) -> Value {
+    let mut document = golden::json(&golden::path(&format!("tests/corpus/{id}.json")));
+    placed(&mut document, &out.0);
+    document
+}
+
+/// Each case with one thread and with several, which write the same bytes.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_points_as_lasr_wrote_them() {
+    data().expect("LASR_RS_DATA");
+    let mut problems = Vec::new();
+    for (id, name, expected) in CASES {
+        let case = golden::Manifest::load().case(id);
+        let mut first: Option<Vec<u8>> = None;
+        for threads in [8, 1] {
+            let out = Dir::new();
+            let on = On {
+                threads,
+                any_mode: true,
+                ..On::default()
+            };
+            let gave = on_engine(&document(id, &out), on).unwrap_or_else(|e| panic!("{id}: {e}"));
+            assert_eq!(gave.ended.message, None, "{id}");
+            let told = &gave.warnings;
+            assert_eq!(told.len(), expected.len(), "{id}: {told:?}");
+            let mut pairs = told.iter().zip(*expected);
+            assert!(
+                pairs.all(|(told, part)| told.contains(part)),
+                "{id}: {told:?}"
+            );
+            let bytes = out.read(name);
+            if let Some(first) = &first {
+                assert!(*first == bytes, "{id}: {threads} threads");
+                continue;
+            }
+            let file = LocalFile::open(out.0.join(name)).unwrap();
+            let file = LasFile::open(Arc::new(file)).unwrap();
+            files::compare(&case, name, &bytes, &file, &mut problems);
+            for (_, attribute, expected) in AT_EDGES.iter().filter(|(of, ..)| of == id) {
+                let golden = golden::path(&format!("tests/golden/{id}/{name}"));
+                let golden = LasFile::open(Arc::new(LocalFile::open(golden).unwrap())).unwrap();
+                let [ours, theirs] = [&file, &golden].map(|file| values(file, attribute));
+                assert_eq!(ours.len(), theirs.len());
+                let differ = ours.iter().zip(&theirs).filter(|(a, b)| a != b).count();
+                assert_eq!(differ, *expected, "{id}");
+            }
+            first = Some(bytes);
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// V330: the stage asks for the cells that it needs, so that the heights at the edges of
+/// the chunks are the same without the buffer that lasR has to be given.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_heights_at_edges_need_no_buffer() {
+    data().expect("LASR_RS_DATA");
+    let id = "normalize_raster_chunks";
+    let of = |buffer: f64| {
+        let out = Dir::new();
+        let mut document = document(id, &out);
+        for place in ["/pipeline/0/buffer", "/processing/buffer"] {
+            if let Some(place) = document.pointer_mut(place) {
+                *place = buffer.into();
+            }
+        }
+        let on = On {
+            threads: 4,
+            any_mode: true,
+            ..On::default()
+        };
+        let gave = on_engine(&document, on).unwrap();
+        assert_eq!(gave.ended.message, None);
+        assert_eq!(gave.warnings, [""; 0]);
+        out.read("strip.laz")
+    };
+    assert!(of(5.0) == of(0.0));
+}

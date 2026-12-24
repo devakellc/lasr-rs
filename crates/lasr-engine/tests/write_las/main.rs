@@ -41,6 +41,7 @@ mod random;
 mod rules;
 mod run;
 mod stage;
+mod transform;
 mod writer;
 
 /// The bytes of a file of the repository.
