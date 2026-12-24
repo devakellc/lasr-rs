@@ -226,6 +226,8 @@ fn files_of_every_format_hold_their_points() {
         }
     }
     paths.push("tests/data/synthetic/pdrf6/dataset.las".into());
+    // Whose own COPC records are not passed through.
+    paths.push(DATASET.into());
     let (mut written, mut formats) = (0, BTreeSet::new());
     for path in &paths {
         println!("{path}");
@@ -245,6 +247,7 @@ fn files_of_every_format_hold_their_points() {
         // The records of the source, but the CRS, which is a WKT here.
         let evlrs = file.las().extended_records().unwrap();
         assert!(evlrs[0].is("copc", 1000));
+        assert_eq!(evlrs.iter().filter(|r| r.is("copc", 1000)).count(), 1);
         if let Some(crs) = &input.crs {
             let read = file.las().crs().unwrap().unwrap();
             assert_eq!(read.info().horizontal, crs.info().horizontal, "{path}");
