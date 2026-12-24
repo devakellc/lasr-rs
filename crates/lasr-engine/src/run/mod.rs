@@ -53,16 +53,18 @@ mod damage;
 mod decode;
 mod join;
 mod memory;
+mod seen;
 mod shared;
 mod strays;
 mod supply;
 #[cfg(test)]
 mod tests;
+mod times;
 mod window;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_algo::ReaderFilter;
@@ -73,10 +75,12 @@ use crate::plan;
 use crate::reads::{ReadError, ReadPlan, WindowLimits};
 use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
 use memory::Shortfalls;
+use seen::Seen;
 use strays::Tally;
 use window::WindowRun;
 
 pub use strays::Strays;
+pub use times::TileTimes;
 
 /// What is done with the points of a run. It is shared by all chunks; what
 /// changes while a chunk runs is its [`State`](Self::State).
@@ -152,6 +156,8 @@ pub struct RunningChunk<'r> {
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
     keeps_places: bool,
+    /// What [`TileTimes`] holds.
+    times: AtomicU8,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -190,6 +196,14 @@ impl<'r> RunningChunk<'r> {
         self.keeps_places
     }
 
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset. In [`Stages::take`] they are those of the points
+    /// that it was called for so far, and in [`Stages::end`] of all; in a streaming
+    /// run [`Stages::points`] cannot tell.
+    pub fn tile_times(&self) -> TileTimes {
+        TileTimes(self.times.load(Ordering::Relaxed))
+    }
+
     /// The seed of what is drawn at random for a batch, by the number that
     /// [`Stages::points`] is given (EN-41).
     pub fn seed(&self, batch: u64) -> u64 {
@@ -225,6 +239,11 @@ pub struct RunSettings {
     /// read together; one with longer records is read in several batches, on which
     /// it bears as [`cursor_points`](Self::cursor_points) does.
     pub record_bytes: u64,
+    /// Below which part of a file, by the area of its box, that the chunks take which
+    /// a piece is decoded for, a job looks at X and Y of a piece of an unknown box
+    /// first, where they are stored apart: 0 for never. The points do not depend
+    /// on it.
+    pub look_below: f64,
     /// The bytes that every chunk which reads needs beside its estimate (EN-24).
     pub beside: u64,
     /// Whether a streaming chunk gathers its cells
@@ -239,6 +258,7 @@ impl Default for RunSettings {
             window: WindowLimits::default(),
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
+            look_below: 0.4,
             beside: 0,
             gathers: false,
         }
@@ -280,6 +300,9 @@ pub struct Decoded {
     pub units: u64,
     /// Their points, before any was dropped.
     pub points: u64,
+    /// The pieces of files of which X and Y were decoded first, to see where their
+    /// points lie (IO-49). Those that the chunk needs count among the units too.
+    pub looked: u64,
 }
 
 /// What the chunks of a run were expected to read, added up as each was about to
@@ -353,6 +376,8 @@ struct Run<'r, 'c, S> {
     shortfalls: Mutex<Shortfalls>,
     units: AtomicU64,
     points: AtomicU64,
+    looked: AtomicU64,
+    seen: Seen,
     expected: Mutex<Expected>,
 }
 
@@ -403,6 +428,8 @@ pub fn run<S: Stages>(
         shortfalls: Mutex::default(),
         units: AtomicU64::new(0),
         points: AtomicU64::new(0),
+        looked: AtomicU64::new(0),
+        seen: Seen::default(),
         expected: Mutex::default(),
     };
     let release = || plan.sources().cancel();
@@ -414,7 +441,9 @@ pub fn run<S: Stages>(
         .chunks()
         .iter()
         .next()
-        .is_some_and(|c| c.query().is_none());
+        .is_some_and(|c| c.query().is_none())
+        // What the stages take for each chunk does not shrink with it.
+        && settings.beside < runner.memory;
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),
@@ -428,6 +457,7 @@ pub fn run<S: Stages>(
         decoded: Decoded {
             units: state.units.load(Ordering::Relaxed),
             points: state.points.load(Ordering::Relaxed),
+            looked: state.looked.load(Ordering::Relaxed),
         },
         expected: *lock(&state.expected),
     }
@@ -465,7 +495,8 @@ impl<S: Stages> Run<'_, '_, S> {
                     sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
                     sum.kept += estimate.reads.kept;
                     sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
-                    sum.memory = sum.memory.max(estimate.memory);
+                    let memory = estimate.memory.saturating_add(self.settings.beside);
+                    sum.memory = sum.memory.max(memory);
                 }
                 Ok(admission.estimate)
             }

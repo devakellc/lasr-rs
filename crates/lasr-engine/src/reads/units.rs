@@ -541,6 +541,12 @@ impl<'c> OpenSource<'c> {
         Ok(out)
     }
 
+    /// The share of its points that lie in a region, `None` for everywhere, by the
+    /// box that it declares: from 0 to 1.
+    pub(crate) fn share_in(&self, region: Option<&Region>) -> f64 {
+        share(self.bounds, region)
+    }
+
     /// The points that a chunk keeps of this source, by the boxes of its pieces;
     /// `None` as long as one of them is not known, and for a source that has an
     /// octree or an index. It waits for nothing.

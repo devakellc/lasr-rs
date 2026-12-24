@@ -15,7 +15,7 @@ use lasr_engine::runner::{Error, Runner};
 use serde_json::{Value, json};
 
 use super::engine::{Input, Keep, keep, pipeline, pool, rows};
-use super::made::{Kind, directory, index, las, laz_in_chunks, write_in_chunks};
+use super::made::{Kind, directory, extended, index, las, laz_in_chunks, write_in_chunks};
 use super::random::{CUBE, Rng, las_of, stages, without_table};
 use super::whole;
 
@@ -232,46 +232,119 @@ fn errors_stand_in_the_order_of_the_batches() {
     }
 }
 
-/// A file of several pieces, whose boxes the first chunk learns: by file with a
-/// buffer the other chunks then pass over what lies beside them (IO-49), and by grid
-/// nothing is decoded twice (IO-50).
+/// A file of several pieces and one beside it on the east that needs little of it,
+/// each piece decoded as seldom as can be. A chunk by file with a buffer learns the
+/// boxes of the pieces of its neighbour, which the neighbour, or the other way round,
+/// passes over then (IO-49), and nothing is decoded twice when the points can wait
+/// (IO-50).
 #[test]
 fn the_boxes_of_pieces_are_learned() {
     let directory = directory();
-    let data = strips_file(100_000);
-    let path = write_in_chunks(&directory, "s", &data, Kind::Laz, CUBE, Some(50_000));
-    // Beside it on the east, a file that needs little of it.
     let beside = las_of(
         &[[1020.5, 2000.0], [1025.0, 2010.0]],
         [0.001; 2],
         [1000.0, 2000.0],
         [1020.5, 2000.0, 1025.0, 2010.0],
     );
-    let other = directory.0.join("t.las");
-    std::fs::write(&other, beside).unwrap();
-    let files = [path, other].map(|p| p.to_str().unwrap().to_owned());
-    for (catalog, units) in [
+    // One of the attributes of each: chunks of others share nothing.
+    let others = [("t.las", beside.clone()), ("v.las", extended(beside))].map(|(name, data)| {
+        let path = directory.0.join(name);
+        std::fs::write(&path, data).unwrap();
+        path
+    });
+    let buffer = json!({"buffer": 1.0});
+    let grid = json!({"chunk": 10.0, "buffer": 0.5});
+    let room = 256 << 20;
+    // The file is of point format 1, or stored in layers; it comes first, or last.
+    for (layered, is_first, catalog, shared, (units, looked)) in [
+        (false, true, &buffer, room, (3, 0)),
+        (false, true, &grid, room, (3, 0)),
         // Two pieces and the small file, one piece again, and the small file again.
-        (json!({"buffer": 1.0}), 5),
-        (json!({"chunk": 10.0, "buffer": 0.5}), 3),
+        (false, true, &buffer, 0, (5, 0)),
+        // The small one, both pieces for one of them, the small one, both pieces.
+        (false, false, &buffer, 0, (6, 0)),
+        // Both pieces are looked at, and the second alone decoded for the small one.
+        (true, false, &buffer, 0, (5, 2)),
+        (true, false, &buffer, room, (3, 0)),
+        (true, true, &grid, room, (3, 0)),
     ] {
-        let input = Input::of(pipeline(&files, &catalog, &json!({}), &stages(true, false)));
+        let mut data = strips_file(100_000);
+        if layered {
+            data = extended(data);
+        }
+        let name = format!("{}{layered}", if is_first { "s" } else { "u" });
+        let path = write_in_chunks(&directory, &name, &data, Kind::Laz, CUBE, Some(50_000));
+        let mut files =
+            [&path, &others[usize::from(layered)]].map(|p| p.to_str().unwrap().to_owned());
+        if !is_first {
+            files.reverse();
+        }
+        let what = format!("{layered} {is_first} {catalog} {shared}");
+        let input = Input::of(pipeline(&files, catalog, &json!({}), &stages(true, false)));
         let plan = input.plan();
-        // One chunk after the other, so that what the first learns is known.
-        let pool = pool(2);
+        // One chunk after the other, so that what the first learns is known, and one
+        // piece after the other.
+        let pool = pool(1);
         let mut runner = Runner::new(&pool, 1 << 30);
         runner.most = std::num::NonZeroUsize::MIN;
-        let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        let settings = RunSettings {
+            shared_bytes: shared,
+            ..RunSettings::default()
+        };
+        let run = run(&plan, &runner, settings, &[], &Keep);
         assert!(run.outcome.error.is_none());
-        assert_eq!(run.decoded.units, units, "{catalog}");
+        let decoded = (run.decoded.units, run.decoded.looked);
+        assert_eq!(decoded, (units, looked), "{what}");
         let core = |c: &PointCloud| c.flags().iter().filter(|&f| f & BUFFERED == 0).count();
         let chunks = run.outcome.results.iter().flatten().flatten();
-        assert_eq!(
-            chunks.map(|(_, c)| core(c)).sum::<usize>(),
-            100_002,
-            "{catalog}"
-        );
+        let points = chunks.map(|(_, c)| core(c)).sum::<usize>();
+        assert_eq!(points, 100_002, "{what}");
     }
+}
+
+/// A damaged piece is the error of the first chunk that needs it, whatever the
+/// threads do: whether another looked at X and Y first, or decoded all of it for
+/// others, or has its box.
+#[test]
+fn a_damaged_piece_is_an_error_of_who_needs_it() {
+    let directory = directory();
+    // Four pieces, one after the other along X.
+    let data = extended(strips_file(200_000));
+    let path = write_in_chunks(&directory, "s", &data, Kind::Laz, CUBE, Some(50_000));
+    let mut bytes = std::fs::read(&path).unwrap();
+    let last = {
+        let file = las(bytes.clone());
+        let units = file.units().unwrap().unwrap();
+        assert_eq!(units.len(), 4);
+        units[3].bytes().start as usize
+    };
+    // A chunk starts with a record, its count, and the lengths of its nine layers.
+    // The last, that of the GPS times, gives all but four bytes to the one before.
+    let length = usize::from(u16::from_le_bytes([bytes[105], bytes[106]]));
+    let of = last + length + 4 + 7 * 4;
+    let [before, own] = [of, of + 4].map(|at| {
+        let four = bytes[at..at + 4].try_into().unwrap();
+        u32::from_le_bytes(four)
+    });
+    bytes[of..of + 4].copy_from_slice(&(before + own - 4).to_le_bytes());
+    bytes[of + 4..of + 8].copy_from_slice(&4u32.to_le_bytes());
+    std::fs::write(&path, &bytes).unwrap();
+    let files = [path.to_str().unwrap().to_owned()];
+    let catalog = json!({"chunk": 10.0, "buffer": 1.0});
+    let mut told = BTreeSet::new();
+    for (threads, shared_bytes) in [(1, 0), (1, 256 << 20), (8, 0), (8, 1 << 20)] {
+        let of = pipeline(&files, &catalog, &json!({}), &stages(true, false));
+        let settings = RunSettings {
+            shared_bytes,
+            ..RunSettings::default()
+        };
+        let run = keep(&Input::of(of).plan(), &pool(threads), settings);
+        told.insert(text(&run));
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
+    // The third of the first row, from X = 1010 on.
+    let (chunk, text) = told.first().unwrap();
+    assert_eq!(*chunk, Some(2), "{text}");
 }
 
 /// The runs over a LAZ file with this index beside it: of a query, whose chunk
@@ -450,6 +523,51 @@ fn failed(input: &Input, is_late: bool, threads: usize) -> (Vec<usize>, Option<u
     assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
     let failed = run.outcome.failed.iter().map(|(chunk, _)| *chunk);
     (failed.collect(), run.outcome.results[0])
+}
+
+/// A chunk decodes three pieces, and what it saw of them serves another before the
+/// first is taken and their boxes are learned: with no room for points, that one
+/// needs none of them and decodes none.
+#[test]
+fn what_was_seen_of_a_piece_serves_who_comes_next() {
+    let directory = directory();
+    let row = |i: u32| [1000.0 + f64::from(i % 100) * 0.05, 2005.0];
+    let points: Vec<_> = (0..300).map(row).collect();
+    let bounds = [1000.0, 2000.0, 1100.0, 2010.0];
+    let data = extended(las_of(&points, [0.001; 2], [1000.0, 2000.0], bounds));
+    let mut laz = laz_in_chunks(&data, 100);
+    laz[179..187].copy_from_slice(&1100.0f64.to_le_bytes());
+    let path = directory.0.join("seen.laz");
+    std::fs::write(&path, laz).unwrap();
+    let queries = json!({"xmin": [1000.0, 1050.0], "ymin": vec![2000.0; 2],
+        "xmax": [1010.0, 1060.0], "ymax": vec![2010.0; 2]});
+    let files = [path.to_str().unwrap().to_owned()];
+    let input = Input::of(pipeline(&files, &json!({}), &queries, &stages(true, false)));
+    for (look_below, looked) in [(0.0, 0), (0.4, 3)] {
+        let reached = Reached::default();
+        let act = |step: &str, chunk: usize, batch: u64| {
+            match (step, chunk, batch) {
+                // The first piece holds the others back, which are done.
+                ("points", 0, 0) => reached.wait(1, "end"),
+                ("points", 0, 200) => reached.tell(0, "last"),
+                ("begin", 1, _) => reached.wait(0, "last"),
+                ("end", 1, _) => reached.tell(1, "end"),
+                _ => {}
+            }
+            Ok(())
+        };
+        let settings = RunSettings {
+            look_below,
+            shared_bytes: 0,
+            ..RunSettings::default()
+        };
+        let pool = pool(4);
+        let runner = Runner::new(&pool, 1 << 30);
+        let run = run(&input.plan(), &runner, settings, &[], &Do { act });
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        assert_eq!(run.outcome.results, [Some(300), Some(0)]);
+        assert_eq!((run.decoded.units, run.decoded.looked), (3, looked));
+    }
 }
 
 /// A file with an index is damaged somewhere behind the first points. Whether the

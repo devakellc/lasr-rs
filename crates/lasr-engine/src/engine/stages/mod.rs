@@ -6,6 +6,7 @@ mod delete;
 mod info;
 mod rasterize;
 mod summarise;
+mod write_las;
 
 use std::fmt;
 
@@ -60,7 +61,8 @@ fn some<'p>(stage: impl Execute + 'p) -> Slot<'p> {
 
 /// What the stages of a run have in common while they are made.
 #[derive(Default)]
-pub(super) struct Making {
+pub(super) struct Making<'c> {
+    files: write_las::Planned<'c>,
     /// What the user should know before the run, each thing once.
     pub(super) warnings: Vec<String>,
 }
@@ -68,7 +70,7 @@ pub(super) struct Making {
 /// Makes the stage of a run. It creates nothing.
 pub(super) fn made<'p, 'c: 'p>(
     setup: &Setup<'p, 'c>,
-    making: &mut Making,
+    making: &mut Making<'c>,
 ) -> Result<Slot<'p>, Refused> {
     let operation = setup.stage().operation();
     Ok(match operation {
@@ -89,6 +91,12 @@ pub(super) fn made<'p, 'c: 'p>(
             })?;
             stage.and_then(some)
         }
+        Operation::WriteLas { .. } => {
+            let Making {
+                files, warnings, ..
+            } = making;
+            some(write_las::WriteLas::new(setup, files, warnings)?)
+        }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))
         }
@@ -97,11 +105,5 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
-        Operation::WriteLas { .. } => {
-            return Err(Refused {
-                stage: setup.name(),
-                error: "this version of lasr-rs does not run this stage yet".into(),
-            });
-        }
     })
 }

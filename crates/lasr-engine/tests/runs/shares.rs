@@ -241,17 +241,23 @@ fn strays_of_a_unit_are_counted_once() {
         }
         let catalog = json!({"buffer": 5.0});
         let input = Input::of(pipeline(&paths, &catalog, &json!({}), &stages(true, false)));
-        for threads in [1, 8] {
+        for (threads, shared_bytes) in [(1, 0), (8, 0), (1, 1 << 20), (8, 1 << 20)] {
             let settings = RunSettings {
                 cursor_points: 30,
+                shared_bytes,
                 ..RunSettings::default()
             };
             let run = keep(&input.plan(), &pool(threads), settings);
             assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
-            // Each was decoded by both.
-            assert!(run.decoded.points >= 600, "{:?}", run.decoded);
+            // Without room, each was decoded by both.
+            let is_twice = run.decoded.points >= 600;
+            assert!(shared_bytes > 0 || is_twice, "{:?}", run.decoded);
             let outside: Vec<_> = run.strays.iter().map(|(s, n)| (*s, n.outside)).collect();
-            assert_eq!(outside, [(0, 40)], "{kind:?} {has_table} {threads}");
+            assert_eq!(
+                outside,
+                [(0, 40)],
+                "{kind:?} {has_table} {threads} {shared_bytes}"
+            );
         }
     }
 }

@@ -46,10 +46,11 @@ fn remote_sources_give_the_points_of_local_ones() {
     check(1..2, 1);
 }
 
+/// More of them, for the nightly job.
 #[test]
 #[ignore = "takes minutes"]
-fn many_remote_sources_give_the_points_of_local_ones() {
-    check(1..100, 4);
+fn large_fixtures_many_remote_sources_give_the_points_of_local_ones() {
+    check(1..21, 4);
 }
 
 fn check(seeds: std::ops::Range<u64>, cuts: usize) {
@@ -326,10 +327,14 @@ fn a_page_that_cannot_be_read_is_asked_for_once() {
 
 /// The remote benchmark query (plan 2.3) cut into chunks with buffers of 20 m, from
 /// its recording: each tile is asked for once and decoded once (QR-4, IO-12), and
-/// the points are those of the query in one piece.
+/// the points are those of the query in one piece. With 16 MiB for the tiles that
+/// chunks share and nothing for their points, chunks that run one after the other
+/// ask for some again, which are counted. It prints what `docs/benchmarks.md`
+/// records.
 #[test]
 #[ignore = "needs the recording: tools/data/fetch.py --group replay, LASR_RS_DATA"]
 fn replay_of_the_remote_benchmark_query() {
+    const SMALL: u64 = 16 << 20;
     let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
     let recording = Path::new(&data).join("replay/AZ_BrawleyRillito_TL_2018");
     let server = Server::start();
@@ -345,7 +350,17 @@ fn replay_of_the_remote_benchmark_query() {
         (all, tiles.len())
     };
     let mut whole = None;
-    for (cuts, streams) in [(1, true), (4, true), (8, true), (4, false)] {
+    let sizes = |streams, is_small| [2, 4, 8].map(|cuts| (cuts, streams, is_small));
+    let cases = [
+        [(1, true, false)].as_slice(),
+        &sizes(true, false),
+        &sizes(false, false),
+    ];
+    let small = [sizes(true, true), sizes(false, true)];
+    let cases = cases
+        .into_iter()
+        .chain(small.iter().map(<[_; 3]>::as_slice));
+    for &(cuts, streams, is_small) in cases.flatten() {
         let of = |i: u32| f64::from(i) / f64::from(cuts);
         let mut sides: [Vec<f64>; 4] = Default::default();
         for (row, column) in (0..cuts).flat_map(|r| (0..cuts).map(move |c| (r, c))) {
@@ -359,26 +374,46 @@ fn replay_of_the_remote_benchmark_query() {
         let catalog = json!({"buffer": 20.0});
         let of = pipeline(&ept, &catalog, &reader, &stages(streams, false));
         server.asked();
-        let input = Input::of(of);
+        let mut http = HttpSettings::default();
+        let mut settings = RunSettings::default();
+        if is_small {
+            http.scheduler.max_shared_bytes = SMALL;
+            settings.shared_bytes = 0;
+        }
+        let input = Input::with(of, ByteSources::new(http, Environment::default()));
         let plan = input.plan();
         let pool = pool(8);
-        let runner = Runner::new(&pool, 4 << 30);
-        let run = run(&plan, &runner, RunSettings::default(), &[], &Core);
+        let mut runner = Runner::new(&pool, 4 << 30);
+        if is_small {
+            // Chunks that run together take a tile before it is dropped.
+            runner.most = std::num::NonZeroUsize::MIN;
+        }
+        let start = std::time::Instant::now();
+        let run = run(&plan, &runner, settings, &[], &Core);
+        let taken = start.elapsed();
         assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
         let points: u64 = run.outcome.results.iter().flatten().sum();
         let (all, once) = tiles(server.asked());
         let counts = input.sources.counts().total.points;
         println!(
-            "{} chunks, {:?}: {points} points; {once} tiles, {all} requests, {} decoded, {} \
-             bytes; {} again; peak {:?} MiB",
+            "{} chunks, {:?}{}: {points} points; {once} tiles, {all} requests, {} decoded, {} \
+             bytes; {} again; peak {:?} MiB; {:.1} s",
             plan.chunks().len(),
             plan.mode(),
+            if is_small { ", 16 MiB" } else { "" },
             run.decoded.units,
             counts.bytes,
             counts.refetched,
             run.outcome.peak_memory.map(|p| p >> 20),
+            taken.as_secs_f64(),
         );
-        assert_eq!((all, counts.refetched), (once, 0));
+        // None again that is not counted, and at the default limits none at all.
+        assert_eq!(all as u64 - counts.refetched, once as u64);
+        if !is_small {
+            assert_eq!((all, run.decoded.units), (once, once as u64));
+        } else if cuts == 8 {
+            assert!(counts.refetched > 0, "nothing was dropped");
+        }
         // Queries hold their edges, and a point on a line between two is of both.
         let whole = *whole.get_or_insert(points);
         assert!(

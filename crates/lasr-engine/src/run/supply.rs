@@ -12,6 +12,7 @@ use lasr_io::{Batch, BatchRead, ChunkUnits, UnitBytes};
 
 use super::damage;
 use super::decode::Source;
+use super::seen::Glance;
 use super::shared::{Claim, Part, Turn};
 use super::window::{self, WindowRun};
 use super::{Run, RunSettings, error_of};
@@ -44,6 +45,8 @@ pub(super) enum Work<'w> {
     Points(Vec<Range<u64>>, lasr_core::PointCloud),
     /// Points that another chunk decoded.
     Ready(Part),
+    /// Nothing, as another chunk saw: none of the points is for this one.
+    Beside(Glance),
     /// Nothing: it could not be read. The error stands in the order of the batches,
     /// so that it is told only when the ones before it are sound (EN-43).
     Failed(Error),
@@ -200,6 +203,23 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             Turn::Claimed(claim) => Some(Arc::new(claim)),
             Turn::Alone => None,
         };
+        // While it waited, another may have seen where the points of the piece lie.
+        if let Reader::Plain(plain) = open.reader()
+            && let Some(glance) = self.run.seen.of(source.index, id)
+            && let Some(own) = self.window.other(self.run.plan, place)
+            && !plain
+                .boxes()
+                .may_touch(&glance.held, own.chunk.region(source.index).as_ref())
+        {
+            drop(claim);
+            self.pass_over(unit);
+            return Ok(item(0, Work::Beside(glance), None));
+        }
+        if !self.run.plan.may_hold(of, place).map_err(error_of)? {
+            drop(claim);
+            self.pass_over(unit);
+            return Ok(None);
+        }
         if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &of.unit)
             && window::is_serial(plain.file(), piece, self.run.settings.record_bytes)
         {
