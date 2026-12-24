@@ -707,11 +707,11 @@ mod tests {
         assert!(!kept(&mut |c| c
             .replace_columns(vec![0; 2], |c| c)
             .unwrap()));
-        assert!(!kept(&mut |c| drop(c.parts_mut())));
+        assert!(!kept(&mut |c| _ = c.parts_mut()));
         assert!(!kept(&mut |c| c.set_coordinates(c.schema().coordinates())));
-        assert!(!kept(&mut |c| drop(c.values_mut(0))));
-        assert!(!kept(&mut |c| drop(c.values_mut(1))));
-        assert!(kept(&mut |c| drop(c.values_mut(2))));
+        assert!(!kept(&mut |c| _ = c.values_mut(0)));
+        assert!(!kept(&mut |c| _ = c.values_mut(1)));
+        assert!(kept(&mut |c| _ = c.values_mut(2)));
         assert!(kept(&mut |c| c.flags_mut().fill(0)));
     }
 

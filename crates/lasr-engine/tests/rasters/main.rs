@@ -13,6 +13,7 @@
 //!   for the cases, against those cells and the rasters of `engine`, and how a
 //!   run with rasters ends;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
+//! - `windows`: the raster of a chunk that later stages take;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
 
@@ -34,3 +35,4 @@ mod runs;
 #[path = "../../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
 mod vrt;
+mod windows;

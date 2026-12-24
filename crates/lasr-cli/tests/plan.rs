@@ -709,7 +709,7 @@ fn a_stage_that_is_not_built_is_a_warning() {
         {"algoname": "reader"},
         {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
         {"algoname": "transform_with", "connect": "r"}]}"#;
-    let file = scratch.write("pipeline.json", text.to_owned());
+    let file = scratch.write("pipeline.json", text);
     let output = lasr(&scratch.0, &["plan", &file]);
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(0), "{error}");

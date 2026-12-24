@@ -352,6 +352,13 @@ pub trait Connectable: Any + Send + Sync {
     fn raster(&self) -> Option<&dyn RasterView> {
         None
     }
+
+    /// A band of the raster, from 0, the first of which is that of
+    /// [`raster`](Self::raster); `None` beyond the last. A raster of several bands says
+    /// what they are.
+    fn band(&self, band: usize) -> Option<&dyn RasterView> {
+        self.raster().filter(|_| band == 0)
+    }
 }
 
 /// The stage whose product a stage takes.
@@ -686,6 +693,17 @@ impl<'c> StageChunk<'c> {
         raster.ok_or(Error::Misused(
             "a stage takes a product that is no raster as one",
         ))
+    }
+
+    /// A band of the raster that the stage takes, from 0; `None` beyond the last: for a
+    /// stage that works on each, as `focal` does (ST-10).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`connected_raster`](Self::connected_raster).
+    pub fn connected_band(&self, band: usize) -> Result<Option<&'c dyn RasterView>, Error> {
+        self.connected_raster()?;
+        Ok(self.taken()?.band(band))
     }
 
     /// The product that the stage takes.

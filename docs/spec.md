@@ -866,7 +866,14 @@ ymax' = round((ymax − r/2) / r) × r + r
   its last row or column (`rasterize_tags`, `rasterize_per_chunk`; proposed,
   OQ-22).
 - **DM-30.** The raster window of a chunk is the aligned core region grown by
-  `ceil(buffer / r)` cells on each side. In a file written per chunk, only the
+  `ceil(buffer / r)` cells on each side. It is what later stages that connect to
+  the raster see (EN-32), with the points of the buffer in its cells also where
+  the metric streams, no cell blanked by a circle, and with queries also beyond
+  the raster of the run, where there are points too. Its outermost cells may
+  lack points that the chunk did not read: the window says which cells are
+  *complete*, those of which every point that counts in them lies in the core
+  region with the buffer, or beyond the box of the catalog (OQ-342). In a file
+  written per chunk, only the
   cells of the aligned core region are written. In a merged raster a chunk
   writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
@@ -5190,7 +5197,13 @@ the filters of cells, whose needs are in their own requirements.
   error at plan time, whatever `check` says (V360). Behind a matrix the area of
   `summarise` is that of the moved points (D324), and the cells of a raster
   count in the estimate of a chunk (EN-24) over the box around its moved core
-  region.
+  region. The grid of such a raster is that over the box around the moved
+  bounds of the run, whose corners take the lowest and the highest Z of the
+  sources; when these are not known and the matrix tilts, the raster is an error
+  at plan time. A cell is written when a point of the core counts in it, for the
+  box also holds places beside the region, and the cell of a point goes by its
+  new coordinates, not by those of its source (DM-29). A query of a circle has
+  no mask then.
 - **ST-15.** `load_raster` gives the cells as the file has them, on the grid of
   the file (V298, D258), and points are looked up in that grid. DM-26 to DM-28
   know one grid for the rasters that a run makes: when the cells of the file are
@@ -6238,6 +6251,7 @@ they stay cheap:
 | OQ-319 | When the files that a VRT lists get their names. Options: (a) with the VRT, when the run ends: built. An older VRT stays whole when the run fails, but a run that is stopped after hours leaves none of its files, and until the end there is room for both on the disk; (b) each when its chunk ends, as other files of chunks (EN-37): a run that is stopped leaves what is done, and an older VRT of the same name then shows old and new files together. Recommendation: (a); who wants to keep what is done can ask for `*_<stem>.tif`. Answered on 2026-12-24 (D328): (a) | Answered; built |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
+| OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -8331,3 +8345,8 @@ P3a-2, products and connections, and points moved by a matrix (2026-12-24):
 - After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
   how a place is sure behind a matrix, and the area of `summarise` follows the
   points (ST-14, D324). New: V359 and V360.
+
+P3a-5, a raster as a product of its chunk (2026-12-24):
+
+- DM-30 says what the window of a chunk holds for later stages, and which of its
+  cells are complete; ST-14 where a raster lies behind a matrix. New: OQ-342.
