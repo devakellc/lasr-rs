@@ -505,8 +505,9 @@ const SAMPLE: f64 = 16.0;
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
 
-/// The new value of a point for `transform_with`, and the place of one without a value,
-/// which goes.
+/// The new value of a point for `transform_with`, 8 bytes at most, and 8 for the place of
+/// one without a value, which goes. With `=` none goes, and an `i32` that takes the scale
+/// of Z has its 4 bytes and the 4 that it had before.
 const STORED: f64 = 16.0;
 
 /// The coordinates of a point as numbers, and whether it is ground.

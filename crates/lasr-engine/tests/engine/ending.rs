@@ -751,8 +751,10 @@ fn the_directories_of_new_names_go_to_the_disk() {
         // The two files of the chunks and the raster, then each directory once.
         let dirs: Vec<_> = sent.iter().map(|(_, is_dir)| *is_dir).collect();
         assert_eq!(dirs, [false, false, false, true, true], "{sent:?}");
-        assert_eq!(sent[3].0, dir.0);
-        assert_eq!(sent[4].0, dir.0.join("made"));
+        // The directory for temporary files is a link on macOS.
+        let of_run = dir.0.canonicalize().unwrap();
+        assert_eq!(sent[3].0, of_run);
+        assert_eq!(sent[4].0, of_run.join("made"));
         let seconds = report["seconds_syncing"].as_f64().unwrap();
         assert!(seconds >= 5.0 * wait.as_secs_f64(), "{seconds}");
         assert_eq!(told.len(), usize::from(refuses), "{told:?}");
