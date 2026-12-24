@@ -51,7 +51,7 @@ cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "
 
 read -ra parts <<<"${PARTS:-tile tiles memory most fine beyond small look}"
 python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${parts[@]}" \
-    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${UNCHECKED:+--unchecked}
+    --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean} ${CHECKED:+--checked "$CHECKED"} ${UNCHECKED:+--unchecked}
 python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
 if [ -d "${LASR_RS_DATA:-}/replay" ] && [ -z "${NO_REPLAY:-}" ]; then
     time timeout -k 30 3300 taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \

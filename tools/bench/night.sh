@@ -6,18 +6,25 @@
 #
 # First it looks at what the measurements need, and builds, so that what is missing is
 # said in the first minutes. Then come the PIECES, each into a directory of OUT with its
-# name. Each takes two hours at most and stands for itself, so that a shorter
-# gap in the work of the machine is of use too; those that PIECES names, or without it
-# the first seven, which take some ten hours:
+# name. Each stands for itself and takes two hours at most, or without PIECES the first
+# alone, which has all that the exits of the phases 2a to 4 ask for:
 #
-# - engine: tools/bench/engine.sh, one tile, the four and the memory;
-# - raster: tools/bench/whole.sh, the raster of the four tiles beside lasR on 1 and 16
-#   threads, and raster8: the same on 8;
-# - remote: tools/bench/whole.sh, the memory of the raster and the remote queries;
-# - dtm: tools/bench/terrain.sh, the ground's surface, heights and canopy models;
-# - ground: tools/bench/terrain.sh, the classes of ground and noise;
+# - exits: the raster of the four tiles on 1 and 16 threads (QR-3, QR-6), the memory
+#   (QR-7), the remote query (QR-5), the DTM (phase 3), the tree tops (phase 4) and one tile
+#   through the engine (QR-1, QR-2). It needs CHECKED, the log of an earlier comparison of
+#   the points by the same commit, which can be made at any hour, whatever others do:
+#
+#     sg docker -c 'CPUS=0-7 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh CHECK'
+#     sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
+#
+# No exit asks for the others, which can run on any other day:
+#
+# - tiles: tools/bench/engine.sh, the four tiles through the engine;
+# - raster: tools/bench/whole.sh, the raster on 8 threads, and with points on 1 and 16;
+# - surfaces: tools/bench/terrain.sh, canopy models, the classes of ground and noise;
 # - terrain: tools/bench/terrain.sh, the DTM and the heights of the four tiles in chunks;
 # - rest: the other parts of tools/bench/engine.sh, for its numbers;
+# - second: tools/bench/whole.sh, a remote query to another host (OQ-6);
 # - hosts: tools/bench/hosts.py, which needs no quiet machine.
 #
 # One that fails, as when others use the machine, does not keep the others from running,
@@ -34,8 +41,9 @@ mkdir "$1"
 OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
+[ -z "${CHECKED:-}" ] || CHECKED=$(realpath "$CHECKED")
 cd "$(dirname "$0")/../.."
-read -ra pieces <<<"${PIECES:-engine raster raster8 remote dtm ground terrain}"
+read -ra pieces <<<"${PIECES:-exits}"
 
 missing() {
     echo "not begun: $1" >&2
@@ -43,9 +51,13 @@ missing() {
     exit 2
 }
 for one in "${pieces[@]}"; do
-    [[ " engine raster raster8 remote dtm ground terrain rest hosts " == *" $one "* ]] || missing "no piece $one"
+    [[ " exits tiles raster surfaces terrain rest second hosts " == *" $one "* ]] || missing "no piece $one"
 done
 [ -z "$(git status --porcelain)" ] || missing "commit first, a measurement of record names its commit"
+if [[ " ${pieces[*]} " =~ " "(exits|tiles)" " ]]; then
+    [ -n "${CHECKED:-}" ] || missing "no CHECKED, the log of a comparison of the points by this commit"
+    python3 tools/bench/engine.py checked "$CHECKED" --data "$TILES" || missing "the points were not compared for this"
+fi
 for tile in 502378 502379 503378 503379; do
     [ -f "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_$tile.laz" ] || missing "no tile $tile in $TILES"
 done
@@ -58,7 +70,7 @@ timeout 180 docker run --rm --network none "${LASR_IMAGE:-lasr-rs-reference:c16f
 [ "$(df --output=avail -B1M /dev/shm | tail -1)" -ge 6000 ] || missing "less than 6 GB free in /dev/shm"
 [ "$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)" -ge 24000 ] ||
     missing "less than 24 GB of memory available, 6 of them for /dev/shm"
-if [ -z "${OFFLINE:-}" ] && [[ " ${pieces[*]} " =~ " "(remote|hosts)" " ]]; then
+if [ -z "${OFFLINE:-}" ] && [[ " ${pieces[*]} " =~ " "(exits|second|hosts)" " ]]; then
     for dataset in s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_BrawleyRillito_TL_2018 \
         noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid12b/10418; do
         curl -sfI --max-time 20 -o /dev/null "https://$dataset/ept.json" ||
@@ -72,34 +84,46 @@ cargo test --release -p lasr-engine --test runs --no-run
 cargo test --release -p lasr-io --lib --no-run
 
 status=0
+ends=()
+
+# measure NAME SCRIPT PARTS: a script into its own directory. One that fails keeps no
+# other from running.
+measure() {
+    local name=$1 script=$2 parts=$3 gone
+    if PARTS=$parts "tools/bench/$script.sh" "$OUT/$name" "$TILES" 2>&1 | tee "$OUT/$name.out"; then
+        ends+=("$name: done, $OUT/$name/tables.md")
+        if gone=$(grep "GIVEN UP\|LEFT OUT" "$OUT/$name.out" | cut -c1-200); then
+            ends+=("$gone")
+            status=1
+        fi
+    else
+        ends+=("$name: FAILED, the end of $OUT/$name.out says why")
+        status=1
+    fi
+}
+
+# The replay (QR-4) counts requests, and passed: it is not timed.
+export NO_REPLAY=1
 for one in "${pieces[@]}"; do
-    unset UNCHECKED NO_REPLAY THREADS
     echo "$one: begun at $(date -u -Is)"
     case $one in
-    engine) script=engine parts="tile tiles memory" ;;
-    raster)
+    exits)
         # QR-6 needs one thread and 16 in the same round.
-        script=whole parts="cells raster"
-        export THREADS="1 16"
+        parts="cells raster memory remote"
+        [ -z "${OFFLINE:-}" ] || parts="cells raster memory"
+        LEAN=1 THREADS="1 16" measure exits-program whole "$parts"
+        measure exits-terrain terrain "dtm trees"
+        LEAN=1 CHECKED=$CHECKED measure exits-engine engine "tile memory"
         ;;
-    raster8)
-        script=whole parts="cells raster"
-        export THREADS=8
+    tiles) CHECKED=$CHECKED measure tiles engine "tiles" ;;
+    raster)
+        THREADS=8 measure raster-8 whole "cells raster"
+        THREADS="1 16" measure raster-points whole "cells raster"
         ;;
-    remote)
-        # The memory has a verdict only when the cells are lasR's; last, so that what
-        # comes before is measured whatever they are.
-        script=whole parts="memory remote second cells"
-        [ -z "${OFFLINE:-}" ] || parts="memory cells"
-        ;;
-    dtm) script=terrain parts="dtm surfaces" ;;
-    ground) script=terrain parts="ground noise" ;;
-    terrain) script=terrain parts="tiles" ;;
-    rest)
-        script=engine parts="most fine beyond small look"
-        # The piece `engine` compares the points of the same program, and has the replay.
-        export UNCHECKED=1 NO_REPLAY=1
-        ;;
+    surfaces) measure surfaces terrain "surfaces ground noise" ;;
+    terrain) measure terrain terrain "tiles" ;;
+    rest) CHECKED="" UNCHECKED=1 measure rest engine "most fine beyond small look" ;;
+    second) measure second whole "second" ;;
     hosts)
         read -ra host_args <<<"${HOST_ARGS:-}"
         mkdir "$OUT/hosts"
@@ -110,19 +134,8 @@ for one in "${pieces[@]}"; do
             ends+=("hosts: FAILED, the end of $OUT/hosts.out says why")
             status=1
         fi
-        continue
         ;;
     esac
-    if PARTS=$parts "tools/bench/$script.sh" "$OUT/$one" "$TILES" 2>&1 | tee "$OUT/$one.out"; then
-        ends+=("$one: done, $OUT/$one/tables.md")
-        if gone=$(grep "GIVEN UP\|LEFT OUT" "$OUT/$one.out" | cut -c1-200); then
-            ends+=("$gone")
-            status=1
-        fi
-    else
-        ends+=("$one: FAILED, the end of $OUT/$one.out says why")
-        status=1
-    fi
 done
 printf '%s\n' "ended at $(date -u -Is)" "${ends[@]}"
 exit $status

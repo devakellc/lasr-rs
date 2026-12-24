@@ -28,7 +28,7 @@ The parts, each in rounds that run every process once, one after the other, so
 that what is compared ran at nearly the same time:
 
 - tile: one tile, loaded and streaming: lasR's `nothing`, on N CPUs and on N + 1, the
-  engine, the readers alone, and the engine with X, Y, Z and the classification alone
+  engine, and the engine with X, Y, Z and the classification alone
   (QR-1, QR-2);
 - tiles: four tiles, by file, by file with a buffer of 20 m, and by a grid of
   250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads,
@@ -40,7 +40,7 @@ that what is compared ran at nearly the same time:
 - most: the grid by the most chunks that run at once and by the memory for points
   that wait (D214, OQ-193), with 4 and 16 threads;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
-  beside what was estimated, with 1 and 16 threads (QR-7);
+  beside what was estimated, with 16 threads, in five runs (QR-7);
 - fine: squares of 20 m with a buffer of 5 m, by the budget: what does not fit in
   the memory for points that wait is decoded again, and is counted;
 - beyond: the four tiles as one loaded chunk, by the budget: beyond it, a chunk has
@@ -59,6 +59,16 @@ counts for a ratio when neither process was disturbed. A peak counts whatever di
 the process. lasR and the engine each run once over the same small file, untimed, before
 a process times anything.
 
+A part with a target ends when in LEAST rounds, five, no process was disturbed, after
+--rounds at the latest. What disturbed a process is told by limits that were set before
+anything was measured (tools/bench/readers.py), and never by its time beside others; the
+tables say how many rounds were thrown away, and why. --lean leaves out what no target
+asks for: lasR's streaming run of one tile. --checked LOG takes the comparison of the
+points from the log of an earlier run, which may have been made at any hour: of the same
+commit, over the same tiles.
+
+    CPUS=0-7 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles" tools/bench/engine.sh CHECK
+
 There is no verdict without a comparison that passed, on CPUs given with --cpus, with
 --all-rounds, or when fewer than five rounds count; the tables say which it was.
 Before it begins, and before each part, it waits until others keep fewer than
@@ -68,6 +78,7 @@ hangs: it is ended, its part is given up, which the tables say, and the next beg
 """
 
 import argparse
+import hashlib
 import json
 import os
 import resource
@@ -181,7 +192,9 @@ class Bench:
         self.data = Path(arguments.data).resolve()
         self.tiles = [str(self.data / name) for name in TILES]
         self.rounds, self.threads = arguments.rounds, arguments.threads
-        self.cpus_given = arguments.cpus
+        self.cpus_given, self.lean = arguments.cpus, arguments.lean
+        # The processes that were disturbed, by part and round.
+        self.had = {}
         self.cpus = {}
         # The core and buffer points of each case, which every run must give.
         self.points = {}
@@ -228,7 +241,17 @@ class Bench:
         entry = what | {"threads": threads, "fields": fields, "at": time.strftime("%FT%TZ", time.gmtime()),
                         "watch": {"steal_pct": max(steal), "foreign_cpus": (busy - own) / seconds}}
         self.write(entry)
+        if "round" in entry:
+            self.had.setdefault(entry["part"], {}).setdefault(entry["round"], []).append(bool(disturbed_by(entry)))
         return entry
+
+    def enough(self, part: str) -> bool:
+        """Whether so many rounds had no disturbed process that a verdict needs no more."""
+        rounds = self.had.get(part, {}).values()
+        if sum(not any(one) for one in rounds) < readers.LEAST:
+            return False
+        self.write({"part": "enough", "of": part, "rounds": len(rounds)})
+        return True
 
     def write(self, entry: dict) -> None:
         print(json.dumps(entry), file=self.log, flush=True)
@@ -348,6 +371,19 @@ class Bench:
         return self.las2las(plain, self.work / "mixed.laz")
 
 
+def disturbed_by(entry: dict) -> str:
+    """What others did beside a process, when that is too much for its time to count."""
+    watch = entry["watch"]
+    fields = entry["fields"]
+    if entry["threads"] == 1 and "cpu_s" in fields and ("wall_s" in fields or "median_s" in fields):
+        if wall(entry) - float(fields["cpu_s"]) > readers.WAIT * wall(entry) + readers.ROUNDING:
+            return "it waited for its CPU"
+    if watch["steal_pct"] > readers.STEAL:
+        return "the hypervisor took its CPU"
+    limit = readers.FOREIGN + readers.FOREIGN_PER_THREAD * entry["threads"]
+    return "others used the machine" if abs(watch["foreign_cpus"]) > limit else ""
+
+
 def command_on(cpus: str, command: list) -> list:
     return ["taskset", "-c", cpus, *map(str, command)]
 
@@ -445,10 +481,11 @@ def tile(bench: Bench, n: int) -> None:
     for threads in bench.threads:
         for case in ("load", "stream"):
             of = {"part": "tile", "round": n}
-            steps += [partial(bench.lasr, "tile", one, case, "file", threads, spare=spare, **of)
-                      for spare in ((False, True) if threads > 1 else (False,))]
+            # QR-1 is held by the loaded runs.
+            if case == "load" or not bench.lean:
+                steps += [partial(bench.lasr, "tile", one, case, "file", threads, spare=spare, **of)
+                          for spare in ((False, True) if threads > 1 else (False,))]
             steps += [partial(bench.engine, "tile", one, case, "file", threads, **of),
-                      partial(bench.readers, threads, case, **of),
                       partial(bench.engine, "tile", one, f"{case}-zc", "file", threads, **of)]
     in_turn(n, steps)
 
@@ -487,10 +524,8 @@ def most(bench: Bench, n: int) -> None:
 
 
 def memory(bench: Bench, n: int) -> None:
-    # One thread takes long, and what is asked for is no time.
-    in_turn(n, [partial(bench.engine, cut, bench.tiles, case, cut, threads, part="memory", round=n)
-                for threads in ((1, 16) if n == 1 else (16,)) for cut in COARSE
-                for case in ("load", "stream")])
+    in_turn(n, [partial(bench.engine, cut, bench.tiles, case, cut, 16, part="memory", round=n)
+                for cut in COARSE for case in ("load", "stream")])
 
 
 def fine(bench: Bench, n: int) -> None:
@@ -561,20 +596,26 @@ def run(arguments) -> None:
                  "changes": len(dirty.stdout.splitlines()), "system": " ".join(os.uname()[::2]),
                  "cpu": model.split(": ")[1], "cpus": os.cpu_count(), "image": IMAGE,
                  "on": arguments.cpus or "own", "rounds": arguments.rounds,
-                 "unchecked": arguments.unchecked,
+                 "unchecked": arguments.unchecked, "tiles": hashes(bench.tiles),
                  "at": time.strftime("%FT%TZ", time.gmtime())})
     try:
         if not arguments.cpus:
             wait_for_quiet()
-        if not arguments.unchecked:
+        if arguments.checked:
+            for name in checked(arguments.checked, commit.stdout.strip(), hashes(bench.tiles)):
+                bench.write({"part": "same", "of": name, "from": arguments.checked})
+        elif not arguments.unchecked:
             same_points(bench, arguments.parts)
         if set(arguments.parts) & {"tiles", "fine"}:
             bench.index()
 
         def do(name: str) -> None:
-            for n in range(bench.rounds):
+            rounds = min(bench.rounds, readers.LEAST) if name == "memory" else bench.rounds
+            for n in range(rounds):
                 globals()[name](bench, n + 1)
-                print(f"{name}: round {n + 1} of {bench.rounds}", file=sys.stderr)
+                print(f"{name}: round {n + 1} of {rounds}", file=sys.stderr)
+                if name in ("tile", "tiles") and bench.enough(name):
+                    break
 
         each_part(bench, arguments.parts, do, ("most", "memory", "beyond"))
         bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
@@ -583,6 +624,29 @@ def run(arguments) -> None:
         sys.exit(f"not measured: {why}")
     finally:
         shutil.rmtree(bench.work)
+
+
+def hashes(tiles: list) -> dict:
+    found = {}
+    for path in map(Path, tiles):
+        with path.open("rb") as file:
+            found[path.name] = hashlib.file_digest(file, "sha256").hexdigest()
+    return found
+
+
+def checked(path: str, commit: str, tiles: dict) -> list:
+    """The cases for which an earlier run found the points of lasR: of this commit, of
+    these tiles and with this image."""
+    log = Log(path, every=False, cut=False)
+    setup = log.setup
+    if setup["commit"] != commit or setup["changes"]:
+        sys.exit(f"{path} compared the points of the commit {setup['commit'][:12]}, "
+                 f"{setup['changes']} files changed, and not of {commit[:12]}")
+    if setup.get("tiles") != tiles or setup["image"] != IMAGE:
+        sys.exit(f"{path} compared the points of other tiles, or with another lasR")
+    if lacks := {"tile", *COARSE} - log.same:
+        sys.exit(f"{path} did not compare {', '.join(sorted(lacks))}")
+    return sorted(log.same)
 
 
 class Log:
@@ -612,14 +676,7 @@ class Log:
                 e.get("budget"), e.get("look"))
 
     def disturbed(self, entry: dict) -> bool:
-        if self.every:
-            return False
-        watch = entry["watch"]
-        cpu = float(entry["fields"].get("cpu_s", "nan"))
-        if entry["threads"] == 1 and wall(entry) - cpu > readers.WAIT * wall(entry) + readers.ROUNDING:
-            return True
-        limit = readers.FOREIGN + readers.FOREIGN_PER_THREAD * entry["threads"]
-        return watch["steal_pct"] > readers.STEAL or abs(watch["foreign_cpus"]) > limit
+        return not self.every and bool(disturbed_by(entry))
 
     def counted(self, key: tuple) -> list:
         return [e for e in self.runs.get(key, []) if not self.disturbed(e)]
@@ -732,8 +789,31 @@ def tell(log) -> None:
         print("**Every round is shown**, also those in which others used the machine.\n")
     if setup.get("unchecked"):
         print("**The points were not compared** with lasR's in this run.\n")
+    tell_rounds(log)
     for e in log.given_up:
         print(f"**The part `{e['of']}` was given up**, its rounds are not all here: {e['why'][:200]}\n")
+
+
+def tell_rounds(log) -> None:
+    """How many rounds were thrown away, and why: by the limits of readers.py alone."""
+    found = {}
+    for e in log.entries:
+        if "round" in e and "watch" in e:
+            found.setdefault(e["part"], {}).setdefault(e["round"], []).append(disturbed_by(e))
+    rows = []
+    for part, rounds in found.items():
+        whys = [why for one in rounds.values() for why in one if why]
+        rows.append([part, str(len(rounds)), str(sum(any(one) for one in rounds.values())),
+                     "; ".join(f"{why}: {whys.count(why)}" for why in sorted(set(whys))) or "-",
+                     str(sum(map(len, rounds.values())))])
+    table("Rounds in which something was disturbed", ["Part", "Rounds", "With a disturbed process",
+          "Disturbed processes, by what", "Of so many"], rows)
+    if rows:
+        print(f"A process is disturbed when others keep more than {readers.FOREIGN} CPUs busy and "
+              f"{readers.FOREIGN_PER_THREAD} more for each of its threads, when the hypervisor takes more than "
+              f"{readers.STEAL} % of one of its CPUs, or, on one thread, when it waits for its CPU for more than "
+              f"{100 * readers.WAIT:.1f} % of its time. A ratio leaves out the rounds in which one of its own "
+              "processes was. A peak and the remote query leave out none.\n")
 
 
 def tell_codecs(cells, cpu) -> None:
@@ -764,7 +844,6 @@ def of_tile(log: Log) -> None:
         for label, slow, fast, target in (
                 (f"{case}: the engine / lasR", lasr, engine, 1.0 if case == "load" else None),
                 (f"{case}: the engine / lasR on one CPU more", spare, engine, None),
-                (f"{case}: the engine / the readers alone", key("readers"), engine, None),
                 (f"{case}: X, Y, Z and classification / all", engine, key("engine", f"{case}-zc"), 1.5)):
             for t in threads:
                 if slow is spare and t == 1:
@@ -838,7 +917,12 @@ def main() -> None:
     one.add_argument("--threads", nargs="+", type=int, default=list(readers.JUDGED))
     one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
+    one.add_argument("--lean", action="store_true", help="only what a target asks for")
+    one.add_argument("--checked", metavar="LOG", help="an earlier run that compared the points")
     one.add_argument("--unchecked", action="store_true", help="for a trial: do not compare the points")
+    three = commands.add_parser("checked", help="whether a log can be given to --checked")
+    three.add_argument("log")
+    three.add_argument("--data", required=True)
     two = commands.add_parser("tables")
     two.add_argument("log")
     two.add_argument("tables", nargs="*", metavar="TABLE", help=", ".join(TABLES))
@@ -847,6 +931,12 @@ def main() -> None:
     arguments = parser.parse_args()
     if arguments.command == "run":
         run(arguments)
+        return
+    if arguments.command == "checked":
+        commit = subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], check=True, text=True,
+                                capture_output=True).stdout.strip()
+        found = checked(arguments.log, commit, hashes([Path(arguments.data) / name for name in TILES]))
+        print("the points were compared: " + ", ".join(found))
         return
     if unknown := set(arguments.tables) - set(TABLES):
         parser.error(f"no such table: {', '.join(sorted(unknown))}")

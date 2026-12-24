@@ -3,27 +3,33 @@
 phase 3), and prints the tables of docs/benchmarks.md.
 
     tools/bench/terrain.sh OUT [TILES]
-    python3 tools/bench/terrain.py run LOG [--parts dtm surfaces ground noise tiles] [--rounds 7]
+    python3 tools/bench/terrain.py run LOG [--parts dtm trees surfaces ground noise tiles] [--rounds 7]
         [--data DIRECTORY] [--cpus LIST]
     python3 tools/bench/terrain.py tables LOG [--all-rounds] [--cut] [TABLE ...]
 
 terrain.sh is the measurement of record. It works as tools/bench/whole.py does, whose way
 to time, rounds, CPUs, wait for a quiet machine and rule for a disturbed round it uses.
 
-Both run the same stages, with the parameters that the plan names for the exit, on 1, 4
-and 16 threads, but for `tiles` over one file and in one chunk, lasR with
-concurrent_points(n), the one strategy that uses more threads there. The files, all of the first benchmark tile: `tile`, the whole of it, 45
-million points; `field`, 500 by 500 m in its middle, some 10 million; and `square`, 300
-by 300 m, some 4 million, for the stages that take lasR longest. lasR warms up on 20 by
-20 m of it. The parts:
+Both run the same stages, with the parameters that the plan names for the exit, on 1
+and 8 threads, but for `tiles` over one file and in one chunk, lasR with
+concurrent_points(n), the one strategy that uses more threads there. The files, all of
+the first benchmark tile: `tile`, the whole of it, 45 million points; `field`, 500 by
+500 m in its middle, some 10 million; and `square`, 300 by 300 m, some 4 million, for the
+stages that take lasR longest. lasR warms up on 20 by 20 m of it. `dtm` and `trees` have
+a target, and end when in five rounds nothing was disturbed, after --rounds at the
+latest; `surfaces`, `ground` and `noise` have three rounds. The parts:
 
-- dtm: a triangulation of the ground and its raster of 1 m, over the tile, on 8 threads
-  too: the plan asks for no more time than lasR takes, on 1 and 8 threads, and QR-3 for no
+- dtm: a triangulation of the ground and its raster of 1 m, over the tile: the plan asks for no more time than lasR takes, on 1 and 8 threads, and QR-3 for no
   more memory. On 8 threads both also run it in chunks of 250 m with 25 m of buffer, lasR
   with concurrent_files(8): the fastest way of ours is held against the fastest of lasR's.
   lasR runs on one CPU more as well, for its main thread. A target is met when the raster
   is lasR's within the tolerance of the plan: at most one cell in 5,000 off by more than
   1 mm or in one raster alone, and none by more than 0.1 m;
+- trees: `local_maximum` with a window of 5 m on the points of the tile, and on a canopy
+  model of 1 m of the heights above the ground, from the triangulation on: the exit of
+  phase 4 asks for no more time than lasR takes, on 1 and 8 threads. A target is met only
+  when each top is one of lasR's, by its place, and at most 1 in 100 of lasR's is
+  missing: a bound of this script, about what the exit names for its own clouds;
 - surfaces: heights above the ground, a canopy model of 0.5 m with its pits filled, and
   `spikefree` of 0.5 m;
 - ground: `classify_with_csf` and `classify_with_ptd`;
@@ -65,7 +71,9 @@ from engine import IMAGE, ROOT, in_turn, spread, table, wall
 FILES = {"tile": None, "field": 500, "square": 300, "small": 20}
 # Buffer and chunk in metres, by file, of a run in chunks. The DTM needs 21 m.
 CHUNKS = {"tile": (25, 250), "four": (25, 500)}
-THREADS = (1, 4, 16)
+THREADS = (1, 8)
+# The parts without a target, and their rounds.
+OTHERS = {"surfaces": 3, "ground": 3, "noise": 3, "tiles": 5}
 SUMMARISE = {"algoname": "summarise", "filter": [""], "iwbin": 50.0, "zwbin": 2.0, "output": ""}
 GROUND = {"algoname": "triangulate", "uid": "ground", "filter": ["Classification %in% 2 9"],
           "max_edge": 0.0, "use_attribute": "Z", "output": ""}
@@ -83,6 +91,15 @@ def classify(name: str, **parameters) -> list:
 # The part, the file and the stages of each case. One with an output ends in it.
 CASES = {
     "dtm": ("dtm", "tile", [GROUND, RASTER]),
+    "tops": ("trees", "tile", [
+        {"algoname": "local_maximum", "ws": 5.0, "min_height": 2.0, "filter": [""], "use_attribute": "Z",
+         "store_in_attribute": "", "record_attributes": False, "output": "@OUT@/tops.geojson"}]),
+    "canopy-tops": ("trees", "tile", [
+        GROUND, HEIGHTS,
+        {"algoname": "rasterize", "uid": "canopy", "res": 1.0, "window": 1.0, "method": ["max"],
+         "filter": [""], "output": ""},
+        {"algoname": "local_maximum", "connect": "canopy", "ws": 5.0, "min_height": 2.0, "filter": [""],
+         "output": "@OUT@/tops.geojson"}]),
     "normalize": ("surfaces", "field", [GROUND, HEIGHTS, SUMMARISE]),
     "pit_fill": ("surfaces", "field", [
         {"algoname": "rasterize", "uid": "chm", "res": 0.5, "window": 0.5, "method": ["max"],
@@ -121,7 +138,16 @@ DECLARED = {
     "ipf": "a neighbour exactly at the radius: D290",
 }
 DECLARED["dtm-tiles"] = DECLARED["dtm"]
-PARTS = ("dtm", "surfaces", "ground", "noise", "tiles")
+DECLARED["tops"] = DECLARED["canopy-tops"] = "tops of equal height in one window: V380, V383"
+# The part of lasR's tops that may be missing.
+MISSING = 1 / 100
+PARTS = ("dtm", "trees", "surfaces", "ground", "noise", "tiles")
+
+
+def tops(path: Path) -> list:
+    """The places of the features of a file, to the millimetre."""
+    features = json.loads(path.read_text("utf-8"))["features"]
+    return [tuple(round(1000 * v) for v in one["geometry"]["coordinates"][:2]) for one in features]
 
 
 class Terrain(whole.Whole):
@@ -208,6 +234,10 @@ class Terrain(whole.Whole):
                                          ROOT / "tools/bench/points.py", "but-z", *ours, "--", *files])
                 self.process(command, 8, who="points", **of | {"case": f"{case}, beside {name}"})
             return
+        if stages[-1]["output"].endswith(".geojson"):
+            ours, theirs = (tops(self.work / name / "tops.geojson") for name in ("ours", "theirs"))
+            self.write(of | {"fields": {"ours": len(ours), "lasr": len(theirs), "shared": len(set(ours) & set(theirs))}})
+            return
         if stages[-1] is not SUMMARISE:
             both = [self.work / name / "made.tif" for name in ("ours", "theirs")]
             command = self.in_image(IMAGE, "none", [ROOT / "tools/bench", self.work],
@@ -241,7 +271,7 @@ def do_part(bench: Terrain, part: str) -> None:
             bench.write({"part": "left out", "case": name, "why": lacks})
             print(f"{name}: LEFT OUT, {lacks}", file=sys.stderr)
             continue
-        if file not in files and part != "tiles":
+        if file not in files and part in ("surfaces", "ground", "noise"):
             files.append(file)
             cases[f"read-{file}"] = (file, [SUMMARISE])
         cases[name] = (file, stages)
@@ -257,7 +287,7 @@ def do_part(bench: Terrain, part: str) -> None:
         files = bench.files[file] if isinstance(bench.files[file], list) else [bench.files[file]]
         of = {"part": part, "round": n, "file": file, "way": way}
         cut = CHUNKS[file] if way == "chunks" else (0, 0)
-        spares = (False, True) if name in ("dtm", "dtm-tiles") and threads > 1 else (False,)
+        spares = (False, True) if part in ("dtm", "trees", "tiles") and threads > 1 else (False,)
         in_turn(n, [*(partial(bench.theirs, name, stages, files, threads, spare, cut, **of)
                       for spare in spares),
                     partial(bench.ours, name, stages, files, threads, cut, **of)])
@@ -266,23 +296,26 @@ def do_part(bench: Terrain, part: str) -> None:
             compared.add((name, way))
             bench.alike(name, stages, file, way)
 
-    for n in range(1, (min(bench.rounds, readers.LEAST) if part == "tiles" else bench.rounds) + 1):
+    rounds = min(bench.rounds, OTHERS.get(part, bench.rounds))
+    for n in range(1, rounds + 1):
         steps = []
         if part == "tiles":
             steps = [partial(both, n, name, threads, "chunks")
                      for threads in ((1, 8) if n <= 2 else (8,)) for name in cases]
         else:
-            for threads in sorted({*THREADS, 8} if part == "dtm" else THREADS):
+            for threads in THREADS:
                 steps += [partial(both, n, name, threads, "one") for name in cases]
                 if threads == 8 and "dtm" in cases:
                     steps.append(partial(both, n, "dtm", threads, "chunks"))
         in_turn(n, steps)
-        print(f"{part}: round {n} of {bench.rounds}", file=sys.stderr)
+        print(f"{part}: round {n} of {rounds}", file=sys.stderr)
+        if part not in OTHERS and bench.enough(part):
+            break
 
 
 def run(arguments) -> None:
     os.chdir(ROOT)
-    arguments.threads = list(THREADS)
+    arguments.threads, arguments.lean = list(THREADS), False
     bench = Terrain(arguments)
     git = {name: subprocess.run(["git", *command], check=True, text=True, capture_output=True).stdout
            for name, command in (("commit", ["rev-parse", "HEAD"]), ("changes", ["status", "--porcelain"]))}
@@ -321,6 +354,11 @@ class Log(engine.Log):
         if of not in self.alike:
             return "the cells were not compared with lasR's"
         f = self.alike[of]["fields"]
+        if "shared" in f:
+            if not int(f["ours"]):
+                return "there are no tops"
+            same = int(f["shared"]) == int(f["ours"]) >= (1 - MISSING) * int(f["lasr"])
+            return "" if same else "the tops are not lasR's"
         if f["same_place"] != "yes":
             return "the raster is not where lasR's is"
         if not (int(f["ours"]) and int(f["lasr"])):
@@ -351,26 +389,44 @@ def of_part(log: Log, part: str) -> None:
                    *(spread([wall(e) for e in one]) for one in both),
                    spread(log.ratio(lasr, ours)), field(0), field(1), engine.highest(log.runs[lasr]),
                    engine.highest(log.runs[ours]), str(len(pairs))]
-            if part in ("dtm", "tiles"):
+            if part in ("dtm", "trees", "tiles"):
                 row.append(spread(log.ratio(spare, ours)) if spare in log.runs else "")
             rows.append(row)
     if not rows:
         return
     table({"dtm": "The DTM of a tile, beside lasR", "surfaces": "Heights and canopy models",
-           "ground": "The ground", "noise": "Noise and voxels",
+           "trees": "Tree tops of a tile", "ground": "The ground", "noise": "Noise and voxels",
            "tiles": "Four tiles in chunks, with a buffer"}[part],
           ["What", "File", "In", "Threads", "lasR, s", "lasr-rs, s", "Faster by", "CPU, lasR", "CPU, lasr-rs",
            "Peak, lasR, MiB", "Peak, lasr-rs", "Rounds",
-           *(["Faster than lasR on one CPU more by"] if part in ("dtm", "tiles") else [])], rows)
+           *(["Faster than lasR on one CPU more by"] if part in ("dtm", "trees", "tiles") else [])], rows)
     print("Of `lasr` the whole process is timed, of lasR `exec()` alone. A peak is the highest of "
           "all rounds; lasR's includes R.\n")
     if part == "dtm":
         of_exit(log)
+    if part == "trees":
+        of_trees(log)
     for (case, way), e in log.alike.items():
         if e["fields"].get("zstd_cpu_s") and CASES[case][0] == part:
             alone = log.field((part, case, "lasr-rs", 1, way), "cpu_s")
             print(f"`{case}`, in {WAYS[way]}: ", end="")
             engine.tell_codecs(e["fields"], median(alone) if alone else None)
+
+
+def of_trees(log: Log) -> None:
+    rows = []
+    for case in ("tops", "canopy-tops"):
+        for threads in THREADS:
+            ours = ("trees", case, "lasr-rs", threads, "one")
+            if ours in log.runs:
+                whos = ("lasr", "lasr-spare") if threads > 1 else ("lasr",)
+                theirs = [("on one CPU more" if who == "lasr-spare" else "on as many CPUs",
+                           ("trees", case, who, threads, "one")) for who in whos]
+                name, speed, time, whole_, added, room = engine.beside(log, (case, "one"), theirs, ours)
+                rows.append([case, str(threads), name, spread(speed), time, spread(whole_), spread(added), room])
+    table("The exit of phase 4: tree tops beside the faster runs of lasR",
+          ["What", "Threads", "lasR", "lasr-rs is faster by", "No more time", "Its peak over lasR's",
+           "Over lasR's without R", "No more memory"], rows)
 
 
 def of_exit(log: Log) -> None:
@@ -416,6 +472,7 @@ def of_alike(log: Log) -> None:
         else:
             told = [", ".join(f"{k} {v}" for k, v in fields.items() if k != "commit"), ""]
             same = (fields["same_points"] == "yes" if "same_points" in fields else
+                    fields["shared"] == fields["ours"] == fields["lasr"] if "shared" in fields else
                     fields["same_place"] == "yes" and int(fields["ours"]) > 0
                     and all(float(fields[k]) == 0 for k in ("alone", "most")))
         rows.append([f"{case}, in {WAYS[way]}", *told, "" if same else DECLARED.get(case, "**not known**")])

@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
 
@@ -413,6 +414,72 @@ class Tables(unittest.TestCase):
         for e in entries:
             e.get("fields", {}).pop("before_mib", None)
         self.assertIn("a peak is not known", self.exit(entries, 1)[7])
+
+    # The tree tops: the exit of phase 4.
+
+    def trees(self, entries: list, threads: int) -> str:
+        text = self.shown(terrain, entries, ("trees",)).split("**The exit of phase 4")[1]
+        return next(line for line in text.splitlines() if line.startswith(f"| tops | {threads} |")).split(" | ")[4]
+
+    def of_trees(self) -> list:
+        runs = [e | {"part": "trees", "case": "tops"} for e in copy(of_terrain())[1:-1]
+                if "round" in e and e["way"] == "one"]
+        fields = {"ours": 3708, "lasr": 3743, "shared": 3708}
+        return [SETUP, {"part": "alike", "case": "tops", "way": "one", "fields": fields}, *runs, DONE]
+
+    def test_the_tops_of_trees(self):
+        self.assertEqual([self.trees(self.of_trees(), threads) for threads in (1, 8)], ["yes", "yes"])
+        for fields in ({"shared": 3707}, {"lasr": 3800}, {"ours": 0, "lasr": 0, "shared": 0}):
+            entries = self.of_trees()
+            entries[1]["fields"] |= fields
+            self.assertIn("not judged", self.trees(entries, 1))
+        self.assertIn("not compared", self.trees([e for e in self.of_trees() if e["part"] != "alike"], 1))
+
+    # When a part ends, and which rounds are thrown away.
+
+    def test_a_part_ends_when_five_rounds_count(self):
+        def rounds(disturbed: tuple) -> int:
+            told = []
+            bench = types.SimpleNamespace(had={}, write=told.append)
+            for n in range(1, 8):
+                # Of two processes the second is disturbed.
+                bench.had.setdefault("tile", {})[n] = [False, n in disturbed]
+                if engine.Bench.enough(bench, "tile"):
+                    self.assertEqual(told, [{"part": "enough", "of": "tile", "rounds": n}])
+                    return n
+            return 0
+
+        self.assertEqual([rounds(()), rounds((2,)), rounds((1, 3)), rounds((1, 3, 4))], [5, 6, 7, 0])
+
+    def test_the_rounds_that_were_thrown_away(self):
+        entries = of_engine()
+        tile = [e for e in entries if e["part"] == "tile"]
+        tile[0]["watch"] = tile[1]["watch"] = {"steal_pct": 0.0, "foreign_cpus": 3.0}
+        tile[-1]["watch"] = {"steal_pct": 2.0, "foreign_cpus": 0.0}
+        text = self.shown(engine, entries, ())
+        self.assertIn("| tile | 7 | 2 | others used the machine: 2; the hypervisor took its CPU: 1 | 21 |", text)
+        self.assertIn("| memory | 7 | 0 | - | 7 |", text)
+        waited = ran("tile", "engine", "tile-load", 1, 1, 2.0, cpu_s=1.5)
+        self.assertEqual(engine.disturbed_by(waited), "it waited for its CPU")
+
+    def test_an_earlier_comparison_of_the_points(self):
+        tiles = {"a.laz": "00"}
+        whole_ = [SETUP | {"tiles": tiles, "image": engine.IMAGE},
+                  *({"part": "same", "of": of} for of in ("tile", "file", "buffer", "grid")), DONE]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "check.log"
+
+            def found(entries: list, commit="0" * 40) -> list:
+                path.write_text("".join(json.dumps(e) + "\n" for e in entries), "utf-8")
+                return engine.checked(str(path), commit, tiles)
+
+            self.assertEqual(found(whole_), ["buffer", "file", "grid", "tile"])
+            for entries, commit in ((whole_, "1" * 40), (whole_[:-1], "0" * 40), (whole_[:2] + whole_[3:], "0" * 40),
+                                    ([whole_[0] | {"changes": 1}, *whole_[1:]], "0" * 40),
+                                    ([whole_[0] | {"tiles": {"a.laz": "01"}}, *whole_[1:]], "0" * 40),
+                                    ([whole_[0] | {"image": "another"}, *whole_[1:]], "0" * 40)):
+                with self.assertRaises(SystemExit):
+                    found(entries, commit)
 
     def test_every_second_round_runs_backwards(self):
         for n, order in ((1, [0, 1, 2]), (2, [2, 1, 0])):

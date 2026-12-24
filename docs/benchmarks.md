@@ -4236,7 +4236,7 @@ Commit, date, machine: to be measured. Table: to be measured (`tile`).
 - QR-1, loaded: to be measured. The readers alone were 1.27 to 1.82 times as
   fast as lasR (P1-11).
 - QR-2, X, Y, Z and the classification against all attributes: to be measured.
-- The engine against the readers alone: to be measured. In a trial the joining
+- The engine against the readers alone is not measured. In a trial the joining
   of the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16
   threads.
 
@@ -4359,41 +4359,70 @@ used, and with a remote query of 2 MB.
 
 ```sh
 sg docker -c 'tools/bench/lasr-ept/build.sh'       # once, some minutes, before
-sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
-sg docker -c 'LASR_RS_DATA=DATA PIECES="rest hosts" tools/bench/night.sh OTHER'
+export LASR_RS_DATA=DATA
+# At any hour, whatever others do: some 45 minutes.
+export CPUS=0-7 ROUNDS=0 NO_REPLAY=1 PARTS="tile tiles"
+sg docker -c 'tools/bench/engine.sh CHECK'
+unset CPUS ROUNDS NO_REPLAY PARTS
+# On the machine that stands still: some two and a half hours.
+sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
+# What no exit asks for, on any other day.
+sg docker -c 'PIECES="terrain rest" tools/bench/night.sh OTHER'
 ```
 
-It is in pieces of two hours at most, each of which can run alone, in any order,
-when the machine is free for so long. Without `PIECES` it runs the first seven.
+Without `PIECES` it runs `exits` alone, which has all that the exits of the
+phases 2a to 4 ask for. Each piece can run alone, when the machine is free for
+so long.
 
 **No case has run on a whole tile yet**, but for lasR's check of the points. On
-cut tiles, on CPUs that others used, each has run once but `normalize` and
-`heights-tiles`, whose stage `transform_with` is not there yet. No log of such a
-run can have a verdict, so "yes" and "no" were seen on made logs alone.
+cut tiles, on CPUs that others used, each has run once but `normalize`,
+`heights-tiles`, `tops` and `canopy-tops`, whose stages are not there yet. No
+log of such a run can have a verdict, so "yes" and "no" were seen on made logs
+alone.
+
+What `exits` measures:
+
+| Row | For | Length, estimated |
+|---|---|---|
+| all: checks and builds | what is missing is said here | 10 min |
+| the raster of the four tiles on 1 and 16 threads, lasR with each strategy | 2b: QR-3, QR-6 | 40 min |
+| the peak with 4 GiB on 16 threads: the raster, also with LAZ files, and the loaded and streaming runs of the engine | 2b: QR-7 | 15 min |
+| the remote query, five times | 2b: QR-5 | 20 min |
+| the DTM on 1 and 8 threads, in one chunk and in chunks | 3 | 15 min |
+| tree tops on 1 and 8 threads, from the points and from the ground on | 4 | 20 min, a guess |
+| one tile through the engine, on 1, 4, 8 and 16 threads | 2a: QR-1, QR-2 | 20 min |
+
+What no exit asks for:
 
 | Piece | Script, parts | For | Length, estimated |
 |---|---|---|---|
-| all | `night.sh`: checks and builds | what is missing is said here | 10 min |
-| `engine` | `engine.sh`: `tile`, `tiles`, `memory`, and the replay | QR-1, QR-2, QR-4, QR-7 | 1 h 55 min |
-| `raster` | `whole.sh`: `cells`, `raster`, on 1 and 16 threads | QR-3, QR-6 | 1 h 45 min |
-| `raster8` | `whole.sh`: the same on 8 threads | QR-3 | 55 min |
-| `remote` | `whole.sh`: `memory`, `remote`, `second`, `cells` | QR-7, QR-5, OQ-6 | 50 min |
-| `dtm` | `terrain.sh`: `dtm`, `surfaces` | the exit of phase 3, QR-3 | 1 h 35 min |
-| `ground` | `terrain.sh`: `ground`, `noise` | the exit of phase 3 | 1 h 30 min |
-| `terrain` | `terrain.sh`: `tiles` | the terrain in chunks | 1 h 35 min |
-| `rest` | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 35 min |
-| `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
+| `tiles` | `engine.sh`: `tiles`; needs `CHECKED` too | the engine over four tiles | 35 min |
+| `raster` | `whole.sh`: `raster` on 8 threads, then on 1 and 16 with LAZ files | QR-3, QR-6 | 1 h 40 min |
+| `surfaces` | `terrain.sh`: `surfaces`, `ground`, `noise`, three rounds on 1 and 8 threads | the stages beside lasR | 35 min |
+| `terrain` | `terrain.sh`: `tiles` | the terrain in chunks | 1 h 10 min |
+| `rest` | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 05 min |
+| `second` | `whole.sh`: `second` | OQ-6 | 5 min |
+| `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long`; no quiet machine | OQ-6, both hosts | 1 h 40 min |
 
-The first seven take ten hours. The lengths follow from the CPU time on cut tiles,
-from the times of P0-6, P3-0 and P3b-4 and from the bounds of each run; those of
-`ivf` and of the voxels are a guess. `hosts` needs no quiet machine. The most of
-`raster` is one thread, which QR-6 needs in the same round as 16: with `ROUNDS=5`
-a piece is shorter by two sevenths, but then no round may be disturbed.
+The lengths follow from the CPU time on cut tiles, times 0.65: what one thread
+took to load a tile on this machine when it was quiet (P1-11), over what the cut
+tiles gave on the busy one. They may be off by a quarter.
 
-- **Before the night**, at any hour, since nothing is timed: lasR's check of the
-  points of the full tiles, without which `engine.sh` measures nothing. It
-  passed on 2026-12-24, on 8 CPUs of a busy machine in 45 minutes: `CPUS=0-7
-  PARTS="tile tiles" ROUNDS=0 tools/bench/engine.sh OUT`.
+- **When a part ends**: `raster`, `dtm`, `trees` and `tile` end when in five rounds
+  no process was disturbed, after seven at the latest. A row with fewer than five
+  rounds that count has no verdict, nor has QR-5 or QR-7 with fewer than five
+  runs.
+- **When a round is thrown away** was written down in `tools/bench/readers.py` on
+  2026-12-23, before anything was measured with it, and looks at no time beside
+  others': more than 0.25 CPUs busy with other work, and 0.01 more for each
+  thread; more than 0.5 % of a CPU taken by the hypervisor; or, on one thread,
+  more than 0.5 % of the time spent waiting for a CPU. The tables say in how many
+  rounds that was so, and which of the three it was. No peak and no remote run is
+  left out for it.
+- **The points are compared beforehand**, since nothing is timed. `exits` and
+  `tiles` do not begin without the log of that, or when it is of another commit,
+  of other tiles, of a tree with changes or not whole. That comparison passed on
+  2026-12-24, for an earlier commit.
 - **A stage that is not there yet** is left out by `terrain.sh`, which its
   tables and the last lines say.
 - **What hangs**: a process that takes 55 minutes is ended and its part given
@@ -4401,15 +4430,15 @@ a piece is shorter by two sevenths, but then no round may be disturbed.
   container within three minutes, the parts that need it are given up at once.
 - **Idle**: the whole machine, from the first part to the last. Each part waits
   up to ten minutes while others keep more than half a CPU busy, then ends its
-  piece; the next is still begun. `remote` also needs a network that
+  script; the next is still begun. The remote query also needs a network that
   nothing else uses.
 - **Memory and disk**: 6 GB in `/dev/shm`, freed at the end, and 24 GB of memory
   available, that among them. On disk the logs, a few MB, and 5 GB for `target`
   when nothing is built yet; the two images share 2 GB, and that of lasR's
   branch adds some 100 MB.
-- **Network**: 9.5 GB at most, but for what is asked again. From the bucket of
-  the USGS five times 391 MB with `lasr` and some 570 MB with lasR (P0-6), 4.8
-  GB; from that of NOAA five times some 400 MB, 2 GB; and by `hosts.py` up to
+- **Network**: `exits` fetches 4.8 GB from the bucket of the USGS, five times 391
+  MB with `lasr` and some 570 MB with lasR (P0-6), but for what is asked again.
+  `second` fetches five times some 400 MB from that of NOAA, and `hosts.py` up to
   1.35 GB from each, of which the size of the tiles decides half.
 - The tree must have no changes, and `OUT` must not exist. What came out is in
   `tables.md` in the directory of each piece in `OUT`; the logs go to
@@ -4469,12 +4498,14 @@ a piece is shorter by two sevenths, but then no round may be disturbed.
 ### The terrain stages beside lasR
 
 `tools/bench/terrain.py` runs the same JSON with both programs, but for the last
-two cases over one file in one chunk, on 1, 4 and 16 threads, lasR with
+two cases over one file in one chunk, on 1 and 8 threads, lasR with
 `concurrent_points(n)`.
 
 | Case | File | Ends in |
 |---|---|---|
-| `dtm`: the ground triangulated, a raster of 1 m; on 8 threads too | a tile, 45 million points | GeoTIFF |
+| `dtm`: the ground triangulated, a raster of 1 m | a tile, 45 million points | GeoTIFF |
+| `tops`: `local_maximum` of 5 m on the points | a tile | GeoJSON |
+| `canopy-tops`: the same on a `max` raster of 1 m of the heights above the ground | a tile | GeoJSON |
 | `normalize`: heights above the ground | 500 by 500 m of it, some 10 million | `summarise` |
 | `pit_fill`: a `max` raster of 0.5 m, its pits filled | the same | GeoTIFF |
 | `spikefree` of 0.5 m | 300 by 300 m of it, some 4 million | GeoTIFF |
@@ -4492,6 +4523,10 @@ two cases over one file in one chunk, on 1, 4 and 16 threads, lasR with
   pipeline that a user writes first, the whole tile in one chunk, is slower than
   lasR's fastest, a sentence below the verdict says so. Of the others the tables
   give the time, the CPU time and the peak beside lasR's.
+- `tops` and `canopy-tops` have the target of the exit of phase 4, the same for
+  time. It needs every top to be one of lasR's, by its place, and at most 1 in 100
+  of lasR's to be missing. That bound is the script's: the exit names counts for
+  its own clouds, from 0 to 1.1 in 100, and none for a tile.
 - `summarise` costs little and gives the points of each class. Reading alone
   with it is timed beside, so that the stage's own time can be told: QR-1 and
   QR-2 are measured by the piece `engine`.

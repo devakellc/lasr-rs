@@ -36,7 +36,7 @@ The parts:
   500 m, as many at once as there are threads.
   lasR has an index beside each tile, made before anything is timed;
 - memory: the peak of both pipelines of `lasr` with a budget of 4 GiB, in five runs with
-  the most threads and one with fewer, which has no verdict (QR-7);
+  the most threads (QR-7);
 - remote: the benchmark query, or that of --query, in rounds of its own (--passes,
   five): `lasr run --threads 16` at default settings, then lasR's branch
   parallel-ept-acquisition with its best strategy, in turn on 17 CPUs and on 16, so that
@@ -46,6 +46,9 @@ The parts:
   runs of `lasr` with so many requests in flight at most (OQ-6);
 - second: a square of 750 m of a dataset of NOAA on S3 in another region, about 400 MB,
   by `lasr` alone at default settings, as many times (OQ-6, OQ-344).
+
+The part `raster` ends when in five rounds nothing was disturbed, after --rounds at the
+latest. --lean leaves out the timed runs that write points, which no target asks for.
 
 A file for --query is JSON: `files`, a list of URLs; `rectangle`, xmin, ymin, xmax and
 ymax; `points`, how many the query has, or null; and `lasr`, whether lasR runs it too.
@@ -211,16 +214,14 @@ def raster(bench: Whole, n: int) -> None:
         steps += [partial(bench.raster_of_lasr, threads, strategy, spare, **of)
                   for strategy in (NAMES if threads > 1 else ("time",))
                   for spare in ((False, True) if threads > 1 else (False,))]
-        steps.append(partial(bench.raster, threads, written=True, **of))
+        if not bench.lean:
+            steps.append(partial(bench.raster, threads, written=True, **of))
     in_turn(n, steps)
 
 
 def memory(bench: Whole, n: int) -> None:
-    # One thread takes long, and what is asked for is no time.
-    in_turn(n, [partial(bench.raster, threads, "--memory", f"{BUDGET}M", written=written,
-                        part="memory", round=n)
-                for threads in (bench.threads if n == 1 else (max(bench.threads),))
-                for written in (False, True)])
+    in_turn(n, [partial(bench.raster, max(bench.threads), "--memory", f"{BUDGET}M", written=written,
+                        part="memory", round=n) for written in (False, True)])
 
 
 def second(bench: Whole, n: int) -> None:
@@ -289,6 +290,8 @@ def run(arguments) -> None:
             for n in range(rounds):
                 globals()[name](bench, n + 1)
                 print(f"{name}: round {n + 1} of {rounds}", file=sys.stderr)
+                if name == "raster" and bench.enough(name):
+                    break
 
         engine.each_part(bench, arguments.parts, do, ("memory", "second"))
         bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
@@ -486,6 +489,7 @@ def main() -> None:
     one.add_argument("--rounds", type=int, default=7)
     one.add_argument("--passes", type=int, default=5, help="rounds of the remote query")
     one.add_argument("--threads", nargs="+", type=int, default=[1, 8, 16])
+    one.add_argument("--lean", action="store_true", help="only what a target asks for")
     one.add_argument("--connections", nargs="+", type=int, default=[], help="for `remote`")
     one.add_argument("--query", help="a file that names another remote query")
     one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")

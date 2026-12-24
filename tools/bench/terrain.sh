@@ -27,7 +27,7 @@ if [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
-read -ra parts <<<"${PARTS:-dtm surfaces ground noise tiles}"
+read -ra parts <<<"${PARTS:-dtm trees surfaces ground noise tiles}"
 timeout 60 docker image inspect "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" >/dev/null
 cargo build --release -p lasr-cli
 WORK=$(mktemp -d /dev/shm/lasr-rs-terrain-XXXXXX)

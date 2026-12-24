@@ -40,6 +40,6 @@ trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
 python3 tools/bench/whole.py run "$OUT/whole.log" --data "$WORK" --parts "${parts[@]}" \
-    --rounds "${ROUNDS:-7}" --passes "${PASSES:-5}" ${THREADS:+--threads $THREADS} ${CPUS:+--cpus "$CPUS"}
+    --rounds "${ROUNDS:-7}" --passes "${PASSES:-5}" ${THREADS:+--threads $THREADS} ${CPUS:+--cpus "$CPUS"} ${LEAN:+--lean}
 python3 tools/bench/whole.py tables "$OUT/whole.log" >"$OUT/tables.md"
 echo "done: $OUT/tables.md"
