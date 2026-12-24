@@ -94,12 +94,14 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// 2. Collect what it is made of in the parts and the state, and give it with
 ///    [`StageChunk::give`], at the latest in [`end`](Self::end), for *every* chunk: one
 ///    without points gives a product that is empty. The engine refuses a stage that
-///    forgets it. What takes long to compute goes to the pool.
+///    forgets it. What takes long to compute goes to the pool. The product holds
+///    nothing of the points but copies: a stage between the two may change them.
 /// 3. Say in [`Description::memory`] what the product takes for each point
 ///    ([`product_per_point`](crate::describe::Memory::product_per_point)) or for each
 ///    unit of area. It stays until the chunk ends, and what it holds beyond that is
 ///    added to the need of the chunk when it is given: later chunks wait for it, but
-///    the budget may be exceeded meanwhile.
+///    the budget may be exceeded meanwhile. The plan counts all points of a chunk,
+///    also when the filter of the stage lets few pass.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
 ///    That of the stage it reads from is added by the plan. A need of whole cells says
@@ -114,7 +116,9 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// run. A raster has several makers, each with a type of its own: it is asked for by
 /// [`StageChunk::connected_raster`], as a [`RasterView`], and never by type, and the type
 /// of each maker says how it is one ([`Connectable::raster`]). A triangulation has one
-/// type for all makers, as a matrix has, and [`StageChunk::connected`] gives it. The
+/// type for all makers, [`Triangulation`](super::Triangulation), as a matrix has, and
+/// [`StageChunk::connected`] gives it; [`Known`](crate::plan::Known) says what of the
+/// plane the chunk knows (ST-11). The
 /// product of the run is there in every call, also in a streaming run; that of a chunk
 /// makes the run load its chunks ([`Loads::Connection`](crate::describe::Loads)), and
 /// is there from [`begin`](Self::begin) on. Both live longer than every state.

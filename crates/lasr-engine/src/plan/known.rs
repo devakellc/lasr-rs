@@ -1,0 +1,456 @@
+//! What a chunk knows of the plane: when the points that it did not read could not
+//! change what it says of a place (ST-11).
+
+use std::f64::consts::SQRT_2;
+
+use lasr_algo::Matrix;
+use lasr_core::BoundingBox;
+use lasr_io::las::Region;
+
+use super::boxes::{Edges, edges};
+use super::{Chunk, Chunks};
+
+/// Which shapes in the plane are *covered* for a chunk: the part of them that lies in
+/// the box of the catalog lies in the region that the chunk read, its core with the
+/// buffer. Nothing is known to lie beyond the box of the catalog, so that a side of the
+/// region at or beyond it bounds nothing, and a chunk over the whole catalog covers
+/// everything.
+///
+/// The shapes have the coordinates of a stage. Behind a matrix that keeps distances in x
+/// and y they are taken back to those that were read. Behind any other only everything,
+/// or nothing, is covered (D251). A shape is grown by √2 steps of the coordinates, by
+/// which a point can be moved when it is brought to the scale of the cloud (DM-14), and
+/// by as much again for each matrix, which rounds the points: what is covered is so
+/// surely.
+#[derive(Clone, Debug)]
+pub struct Known {
+    missing: Missing,
+    moved: Option<Moved>,
+    /// How much a shape is grown.
+    by: f64,
+}
+
+/// What of the box of the catalog the chunk did not read.
+#[derive(Clone, Copy, Debug)]
+enum Missing {
+    Nothing,
+    /// All of these, which can overlap, west, east, south and north of the region;
+    /// `None` where it reaches the box of the catalog.
+    Strips([Option<Edges>; 4]),
+    /// What lies in this box and not in the disc.
+    AroundDisc {
+        catalog: Edges,
+        centre: [f64; 2],
+        radius: f64,
+    },
+    /// All, or what cannot be told.
+    Any,
+}
+
+/// A matrix that keeps distances, and the way back.
+#[derive(Clone, Copy, Debug)]
+struct Moved {
+    there: Matrix,
+    back: Matrix,
+}
+
+/// How far a point may be from z 0, in the unit of the coordinates: what it matters by
+/// behind a matrix that keeps distances as far as can be told, and tilts by a trifle.
+const HIGHEST: f64 = 1e5;
+
+/// By what part of itself a length may change under a matrix that keeps distances as far
+/// as can be told.
+const STRETCHED: f64 = 4e-6;
+
+impl Known {
+    /// What a chunk of these chunks knows, for shapes in coordinates that `matrices`
+    /// matrices, `moved` in all, made of those that were read, and whose steps are at
+    /// most `step` long.
+    pub(crate) fn new(
+        chunks: &Chunks,
+        chunk: &Chunk,
+        moved: Option<Matrix>,
+        matrices: usize,
+        step: f64,
+    ) -> Self {
+        let mut missing = match chunk.kept() {
+            None => Missing::Any,
+            Some(region) => Missing::of(&region, &chunks.bounds()),
+        };
+        let moved = moved.and_then(|there| {
+            let back = there.inverse().filter(|_| there.keeps_distances());
+            if back.is_none() && !matches!(missing, Missing::Nothing) {
+                missing = Missing::Any;
+            }
+            Some(Moved { there, back: back? })
+        });
+        let tilt = moved.map_or(0.0, |Moved { there, .. }| {
+            let [a, b, ..] = there.rows();
+            HIGHEST * a[2].hypot(b[2])
+        });
+        Self {
+            missing,
+            moved,
+            by: SQRT_2 * step * (1 + matrices) as f64 + tilt,
+        }
+    }
+
+    /// For a chunk that is a run of its own, as each file is with `independent_files`:
+    /// nothing is that it did not read.
+    pub(crate) fn everything() -> Self {
+        Self {
+            missing: Missing::Nothing,
+            moved: None,
+            by: 0.0,
+        }
+    }
+
+    /// Whether the whole box of the catalog is covered, and so any shape.
+    pub fn is_everything(&self) -> bool {
+        matches!(self.missing, Missing::Nothing)
+    }
+
+    /// Whether a disc is covered.
+    pub fn covers_disc(&self, x: f64, y: f64, radius: f64) -> bool {
+        if self.is_everything() {
+            return true;
+        }
+        let centre = match &self.moved {
+            None => [x, y],
+            Some(moved) => {
+                let [x, y, _] = moved.back.point([x, y, 0.0]);
+                [x, y]
+            }
+        };
+        let stretched = if self.moved.is_some() { STRETCHED } else { 0.0 };
+        let radius = radius * (1.0 + stretched) + self.by + rounding(centre);
+        match &self.missing {
+            Missing::Nothing => true,
+            Missing::Any => false,
+            Missing::Strips(strips) => strips.iter().flatten().all(|strip| {
+                // To the nearest place of the strip.
+                let [x, y] = nearest(strip, centre);
+                (x - centre[0]).hypot(y - centre[1]) > radius
+            }),
+            Missing::AroundDisc {
+                catalog,
+                centre: of,
+                radius: within,
+            } => {
+                let away = |[x, y]: [f64; 2]| (x - of[0]).hypot(y - of[1]);
+                let is_near = |place: [f64; 2]| away(place) < *within;
+                let distance = away(centre);
+                if distance + radius < *within {
+                    return true;
+                }
+                if !(distance + radius).is_finite() {
+                    return false;
+                }
+                // The farthest place of what the disc and the box have in common is one
+                // of these: a corner of the box, a place of the circle on a side of it,
+                // or that of the circle opposite to the centre of the region.
+                let [west, south, east, north] = *catalog;
+                let is_in = |[x, y]: [f64; 2]| west <= x && x <= east && south <= y && y <= north;
+                let corners = corners(catalog).into_iter();
+                let mut corners =
+                    corners.filter(|[x, y]| (x - centre[0]).hypot(y - centre[1]) <= radius);
+                let crossed = |line: f64, k: usize| {
+                    let across = line - centre[k];
+                    let along = (radius * radius - across * across).sqrt();
+                    [-along, along].map(|along| {
+                        let mut place = [line; 2];
+                        place[1 - k] = centre[1 - k] + along;
+                        place
+                    })
+                };
+                let sides = [(west, 0), (east, 0), (south, 1), (north, 1)];
+                let mut crossings = sides.into_iter().flat_map(|(line, k)| crossed(line, k));
+                let opposite = if distance > 0.0 {
+                    let part = radius / distance;
+                    [0, 1].map(|k| centre[k] + (centre[k] - of[k]) * part)
+                } else {
+                    // Any place of the circle is as far: this one is outside the region.
+                    return false;
+                };
+                corners.all(is_near)
+                    // One that does not cross gives no number, and is in no box.
+                    && crossings.all(|place| !is_in(place) || is_near(place))
+                    && (!is_in(opposite) || is_near(opposite))
+            }
+        }
+    }
+
+    /// Whether the half plane on the left of the way from one place to another is
+    /// covered.
+    pub fn covers_left(&self, [from, to]: [[f64; 2]; 2]) -> bool {
+        if self.is_everything() {
+            return true;
+        }
+        let along = [to[0] - from[0], to[1] - from[1]];
+        let length = along[0].hypot(along[1]);
+        // How far a place that was read lies to the left.
+        let left = |place: [f64; 2]| {
+            let [x, y] = match &self.moved {
+                None => place,
+                Some(moved) => {
+                    let [x, y, _] = moved.there.point([place[0], place[1], 0.0]);
+                    [x, y]
+                }
+            };
+            let across = along[0] * (y - from[1]) - along[1] * (x - from[0]);
+            across / length + self.by + rounding(from) + rounding([x, y])
+        };
+        match &self.missing {
+            Missing::Nothing => true,
+            Missing::Any => false,
+            Missing::Strips(strips) => {
+                let mut strips = strips.iter().flatten();
+                strips.all(|strip| corners(strip).into_iter().all(|corner| left(corner) < 0.0))
+            }
+            Missing::AroundDisc {
+                catalog,
+                centre,
+                radius,
+            } => {
+                let corners = corners(catalog);
+                let is_near = |[x, y]: [f64; 2]| (x - centre[0]).hypot(y - centre[1]) < *radius;
+                // The corners of what the half plane and the box have in common.
+                (0..4).all(|k| {
+                    let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                    let (of_a, of_b) = (left(a), left(b));
+                    let is_corner_near = of_a < 0.0 || is_near(a);
+                    let is_crossed = (of_a < 0.0) != (of_b < 0.0);
+                    is_corner_near
+                        && (!is_crossed || {
+                            let part = of_a / (of_a - of_b);
+                            is_near([0, 1].map(|k| a[k] + (b[k] - a[k]) * part))
+                        })
+                }) && length > 0.0
+            }
+        }
+    }
+}
+
+impl Missing {
+    fn of(region: &Region, catalog: &BoundingBox) -> Self {
+        let catalog = edges(catalog);
+        match *region {
+            Region::Rectangle(region) => {
+                let [west, south, east, north] = catalog;
+                let read = edges(&region);
+                let strips = [
+                    (read[0] > west).then(|| [west, south, read[0].min(east), north]),
+                    (read[2] < east).then(|| [read[2].max(west), south, east, north]),
+                    (read[1] > south).then(|| [west, south, east, read[1].min(north)]),
+                    (read[3] < north).then(|| [west, read[3].max(south), east, north]),
+                ];
+                match strips.iter().any(Option::is_some) {
+                    true => Self::Strips(strips),
+                    false => Self::Nothing,
+                }
+            }
+            Region::Circle { x, y, radius } => {
+                let is_in = |[a, b]: [f64; 2]| (a - x).hypot(b - y) < radius;
+                match corners(&catalog).into_iter().all(is_in) {
+                    true => Self::Nothing,
+                    false => Self::AroundDisc {
+                        catalog,
+                        centre: [x, y],
+                        radius,
+                    },
+                }
+            }
+        }
+    }
+}
+
+/// Clockwise from the south-west.
+fn corners(&[west, south, east, north]: &Edges) -> [[f64; 2]; 4] {
+    [[west, south], [west, north], [east, north], [east, south]]
+}
+
+/// The place of a box that is nearest to one.
+fn nearest(&[west, south, east, north]: &Edges, [x, y]: [f64; 2]) -> [f64; 2] {
+    [x.max(west).min(east), y.max(south).min(north)]
+}
+
+/// More than what the few operations here may be wrong by, near such coordinates.
+fn rounding([x, y]: [f64; 2]) -> f64 {
+    16.0 * f64::EPSILON * (x.abs() + y.abs())
+}
+
+#[cfg(test)]
+mod tests {
+    use lasr_algo::Matrix;
+
+    use super::super::random::Random;
+    use super::super::{Buffer, Cutting, Source};
+    use super::*;
+    use crate::pipeline::Query;
+
+    fn bounds([west, south, east, north]: Edges) -> BoundingBox {
+        BoundingBox::new(west, south, east, north).unwrap()
+    }
+
+    fn chunks(boxes: &[Edges], chunk: f64, queries: &[Query], buffer: f64) -> Chunks {
+        let source = |&b: &Edges| Source {
+            stem: "s".into(),
+            bounds: bounds(b),
+        };
+        let cutting = Cutting {
+            chunk,
+            queries,
+            noprocess: None,
+            buffer: Buffer::new(buffer, []).unwrap(),
+        };
+        Chunks::new(boxes.iter().map(source).collect(), &cutting).unwrap()
+    }
+
+    /// Turned by an angle, mirrored or not, and moved.
+    fn turned(angle: f64, mirror: bool, by: [f64; 2]) -> Matrix {
+        let (s, c) = angle.sin_cos();
+        let m = if mirror { -1.0 } else { 1.0 };
+        let rows = [
+            [c * m, -s, 0.0, by[0]],
+            [s * m, c, 0.0, by[1]],
+            [0.0, 0.0, 1.0, 3.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let numbers: Vec<f64> = rows.into_iter().flatten().collect();
+        Matrix::new(numbers.try_into().unwrap()).unwrap()
+    }
+
+    /// The word of the definition, by a lattice of places in the box of the catalog: no
+    /// shape that is covered holds one that the chunk did not read, also behind a turn,
+    /// and one that is not covered comes near such a place, within its own growth and a
+    /// step of the lattice.
+    #[test]
+    fn covered_is_what_holds_no_place_that_was_not_read() {
+        const SIDE: usize = 40;
+        let mut r = Random::new(23);
+        let mut unit = move || r.unit();
+        let catalog = [100.0, 200.0, 180.0, 260.0];
+        let spacing = 80.0 / SIDE as f64;
+        let boxes = [[100.0, 200.0, 150.0, 260.0], [140.0, 210.0, 180.0, 240.0]];
+        let mut seen = [[0; 2]; 2];
+        let rounds = if cfg!(miri) { 2 } else { 240 };
+        for round in 0..rounds {
+            let circle = Query::Circle {
+                x: 90.0 + 100.0 * unit(),
+                y: 190.0 + 80.0 * unit(),
+                radius: 5.0 + 50.0 * unit(),
+            };
+            let area = [110.0 + 20.0 * unit(), 205.0, 160.0, 215.0 + 40.0 * unit()];
+            let buffer = 12.0 * unit();
+            let all = match round % 4 {
+                0 => chunks(&boxes, 0.0, &[], buffer),
+                1 => chunks(&boxes, 35.0, &[], buffer),
+                2 => chunks(&boxes, 0.0, &[Query::Rectangle(bounds(area))], buffer),
+                _ => chunks(&boxes, 0.0, &[circle], buffer),
+            };
+            assert_eq!(edges(&all.bounds()), catalog);
+            let matrix = (round % 3 > 0)
+                .then(|| turned(7.0 * unit(), round % 3 == 2, [1e5 * unit(), 1e5 * unit()]));
+            for chunk in all.iter() {
+                let step = 0.01;
+                let known = Known::new(&all, &chunk, matrix, usize::from(matrix.is_some()), step);
+                let kept = chunk.kept().unwrap();
+                let mut missing = Vec::new();
+                for i in 0..=SIDE {
+                    for j in 0..=SIDE {
+                        let x = catalog[0] + i as f64 * spacing;
+                        let y = catalog[1] + j as f64 * 60.0 / SIDE as f64;
+                        let to = |m: &Matrix| m.point([x, y, 0.0]);
+                        let there = matrix.as_ref().map_or([x, y, 0.0], to);
+                        if !kept.contains(x, y) {
+                            missing.push(there);
+                        }
+                    }
+                }
+                if known.is_everything() {
+                    assert!(missing.is_empty());
+                }
+                for _ in 0..20 {
+                    let place = [
+                        catalog[0] - 30.0 + 140.0 * unit(),
+                        catalog[1] - 30.0 + 120.0 * unit(),
+                        0.0,
+                    ];
+                    let [x, y, _] = matrix.as_ref().map_or(place, |m| m.point(place));
+                    let radius = 40.0 * unit() * unit();
+                    let by_disc = known.covers_disc(x, y, radius);
+                    let angle = 7.0 * unit();
+                    let (s, c) = angle.sin_cos();
+                    let by_half = known.covers_left([[x, y], [x + 9.0 * c, y + 9.0 * s]]);
+                    let away = |p: &[f64; 3]| (p[0] - x).hypot(p[1] - y) - radius;
+                    let right = |p: &[f64; 3]| s * (p[0] - x) - c * (p[1] - y);
+                    // From the nearest place that was not read, on the lattice.
+                    let disc = missing.iter().map(away).fold(f64::INFINITY, f64::min);
+                    let half = missing.iter().map(right).fold(f64::INFINITY, f64::min);
+                    for (k, (is_covered, distance)) in
+                        [(by_disc, disc), (by_half, half)].into_iter().enumerate()
+                    {
+                        seen[k][usize::from(is_covered)] += 1;
+                        if is_covered {
+                            assert!(distance > 1.4 * step, "{round} {k}: {distance}");
+                        } else {
+                            assert!(distance < 2.0 * spacing, "{round} {k}: {distance}");
+                        }
+                    }
+                }
+            }
+        }
+        let least = if cfg!(miri) { 0 } else { 1000 };
+        assert!(seen.as_flattened().iter().all(|&n| n > least), "{seen:?}");
+    }
+
+    #[test]
+    fn a_matrix_that_does_not_keep_distances_leaves_all_or_nothing() {
+        let boxes = [[0.0, 0.0, 10.0, 10.0], [10.0, 0.0, 20.0, 10.0]];
+        let mut numbers = [0.0; 16];
+        for (at, number) in [(0, 2.0), (5, 1.0), (10, 1.0), (15, 1.0)] {
+            numbers[at] = number;
+        }
+        let scaled = Matrix::new(numbers).unwrap();
+        numbers[0] = 0.0;
+        let flat = Matrix::new(numbers).unwrap();
+        for matrix in [scaled, flat] {
+            for (buffer, everything) in [(1.0, false), (10.0, true)] {
+                let all = chunks(&boxes, 0.0, &[], buffer);
+                let known = Known::new(&all, &all.get(0).unwrap(), Some(matrix), 1, 0.01);
+                assert_eq!(known.is_everything(), everything);
+                assert_eq!(known.covers_disc(1.0, 5.0, 0.1), everything);
+                assert_eq!(known.covers_left([[1.0, 1.0], [1.0, 2.0]]), everything);
+            }
+        }
+    }
+
+    /// Circles of flat triangles, and sides of no length.
+    #[test]
+    fn numbers_that_are_none_cover_nothing() {
+        let boxes = [[0.0, 0.0, 10.0, 10.0], [10.0, 0.0, 20.0, 10.0]];
+        let circle = Query::Circle {
+            x: 5.0,
+            y: 5.0,
+            radius: 5.0,
+        };
+        for all in [
+            chunks(&boxes, 0.0, &[], 1.0),
+            chunks(&boxes, 0.0, &[circle], 1.0),
+        ] {
+            let known = Known::new(&all, &all.get(0).unwrap(), None, 0, 0.01);
+            assert!(!known.is_everything() && known.covers_disc(5.0, 5.0, 1.0));
+            for [x, y, radius] in [
+                [5.0, 5.0, f64::INFINITY],
+                [5.0, 5.0, f64::NAN],
+                [f64::NAN, 5.0, 1.0],
+                [f64::INFINITY, 5.0, f64::INFINITY],
+                [-1e300, 5.0, 1e300],
+            ] {
+                assert!(!known.covers_disc(x, y, radius), "{x} {y} {radius}");
+            }
+            assert!(!known.covers_left([[1.0, 1.0], [1.0, 1.0]]));
+            assert!(!known.covers_left([[1.0, 1.0], [f64::NAN, 1.0]]));
+        }
+    }
+}

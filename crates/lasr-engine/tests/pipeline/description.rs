@@ -320,6 +320,8 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("triangulate", json!({}), false),
+        ("triangulate", json!({"use_attribute": "Intensity"}), true),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -358,6 +360,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["max"]}), 0.0, false),
         ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
         ("write_las", filter.clone(), 0.125, false),
+        ("triangulate", filter.clone(), 4.125, false),
     ] {
         let found = memory(name, more.clone());
         assert_eq!(
@@ -366,6 +369,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
+    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
     let deleted = memory("filter", filter);

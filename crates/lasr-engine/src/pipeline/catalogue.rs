@@ -51,6 +51,9 @@ pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an o
 /// Of `rasterize` with `connect`.
 pub(super) const TRIANGULATION: Unsupported = Unsupported::Planned(3);
 
+/// Of `triangulate` with an `output`.
+pub(super) const VECTORS: Unsupported = Unsupported::Planned(4);
+
 /// Of `write_las` to a `.copc.laz` file.
 pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 
@@ -59,9 +62,10 @@ pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
         "sort" | "sampling_voxel" | "sampling_pixel" | "sampling_poisson" | "filter_grid"
-        | "triangulate" | "load_raster" | "focal" | "pit_fill" | "spikefree"
-        | "classify_with_sor" | "classify_with_ipf" | "classify_with_ivf" | "classify_with_csf"
-        | "classify_with_ptd" => Unsupported::Planned(3),
+        | "load_raster" | "focal" | "pit_fill" | "spikefree" | "classify_with_sor"
+        | "classify_with_ipf" | "classify_with_ivf" | "classify_with_csf" | "classify_with_ptd" => {
+            Unsupported::Planned(3)
+        }
         "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
             Unsupported::Planned(4)
         }

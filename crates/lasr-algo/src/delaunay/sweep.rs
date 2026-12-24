@@ -29,6 +29,9 @@ use crate::plane::{Plane, Site, orient};
 /// The buckets of the hash that are looked at for a point of the hull.
 const PROBES: usize = 8;
 
+/// The triangles, and the points of the hull.
+type Made = (Vec<Triangle>, Vec<u32>);
+
 /// After so many points and turned sides together it is asked whether to stop: some
 /// ten milliseconds.
 const STEPS: u64 = 1 << 14;
@@ -64,7 +67,7 @@ pub(super) fn triangles(
     sites: &[Site],
     centre: Site,
     stop: &(dyn Fn() -> bool + Sync),
-) -> Result<Option<(Vec<Triangle>, Vec<u32>)>, Error> {
+) -> Result<Option<Made>, Error> {
     let &[a, b, ref others @ ..] = sites else {
         return Ok(None);
     };

@@ -96,6 +96,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl From<ScalesApart> for Error {
+    fn from(error: ScalesApart) -> Self {
+        Self::ScalesApart(error)
+    }
+}
+
 /// The triangulation of the points of a cloud. Points are named by their places
 /// in the cloud, triangles by numbers from 0.
 #[derive(Clone, Debug)]
@@ -236,6 +242,12 @@ impl Delaunay {
     /// The plane of the points.
     pub fn plane(&self) -> &Plane {
         &self.plane
+    }
+
+    /// The sites of the points that were kept, in an order of its own: that of their
+    /// numbers once it is [renumbered](Self::renumber).
+    pub fn kept(&self) -> &[Site] {
+        &self.sites
     }
 
     /// The three points of a triangle, clockwise.

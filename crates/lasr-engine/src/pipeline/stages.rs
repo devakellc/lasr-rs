@@ -302,6 +302,21 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
 }
 
+/// Triangulates the points that match the filter, for the stages that connect to it
+/// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. It has
+/// no output yet.
+///
+/// # Errors
+///
+/// A `max_edge` that is not finite, no attribute.
+pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str) -> Result {
+    let operation = Operation::Triangulate {
+        max_edge,
+        attribute: use_attribute.to_owned(),
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
 /// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]
 /// (ST-14). With `check`, lasR's default, it may only turn and move points.
 ///

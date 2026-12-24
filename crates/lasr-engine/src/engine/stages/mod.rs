@@ -6,9 +6,12 @@ mod delete;
 mod info;
 mod matrix;
 mod summarise;
+mod triangulate;
 mod write_las;
 
 use std::fmt;
+
+pub use triangulate::{Found, Lookup, Triangulation};
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
@@ -96,6 +99,10 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
         Operation::TransformWith { .. }
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>

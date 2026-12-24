@@ -809,6 +809,8 @@ PIPELINE = b"""\
 {"algoname": "nothing", "read": true, "stream": true, "loop": false},
 {"algoname": "rasterize", "res": 1, "window": 3.0, "method": ["max", "z_mean"],
  "default_value": -1, "output": "*.tif"},
+{"algoname": "triangulate", "max_edge": -12.5, "use_attribute": "Intensity",
+ "filter": "Classification == 2"},
 {"algoname": "load_matrix", "uid": "m", "check": false,
  "matrix": [1, 0, 0, 5.5, 0, 2, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1]},
 {"algoname": "transform_with", "connect": "m", "operator": "=",

@@ -2,7 +2,7 @@
 
 use std::borrow::Borrow;
 
-use super::{Delaunay, NONE, next};
+use super::{Delaunay, Error, NONE, next};
 use crate::plane::{Place, Site, interpolate, orient_place};
 
 /// About how many triangles share a cell of the locator.
@@ -66,9 +66,14 @@ enum Kind {
 
 impl<D: Borrow<Delaunay>> Locator<D> {
     /// A locator for the triangles of `delaunay`.
-    pub fn new(delaunay: D) -> Self {
-        let grid = Grid::new(delaunay.borrow());
-        Self { delaunay, grid }
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Stopped`] when `stop` said so: it is asked every some ten milliseconds,
+    /// as by [`Delaunay::new`].
+    pub fn new(delaunay: D, stop: &(dyn Fn() -> bool + Sync)) -> Result<Self, Error> {
+        let grid = Grid::new(delaunay.borrow(), stop)?;
+        Ok(Self { delaunay, grid })
     }
 
     /// The triangulation.
@@ -107,7 +112,9 @@ impl Locator<Delaunay> {
 }
 
 impl Grid {
-    fn new(delaunay: &Delaunay) -> Self {
+    fn new(delaunay: &Delaunay, stop: &(dyn Fn() -> bool + Sync)) -> Result<Self, Error> {
+        /// So many take some ten milliseconds.
+        const AT_ONCE: usize = 1 << 20;
         let extent = |sites: &mut dyn Iterator<Item = Site>| {
             let (mut least, mut greatest) = ([i32::MAX; 2], [i32::MIN; 2]);
             for site in sites {
@@ -134,9 +141,14 @@ impl Grid {
             rows,
             starts: vec![NONE; columns * rows],
         };
-        for (t, triangle) in (0..).zip(&delaunay.triangles) {
-            let cell = grid.cell(delaunay.sites[triangle.corners[0] as usize]);
-            grid.starts[cell] = t;
+        for (part, triangles) in delaunay.triangles.chunks(AT_ONCE).enumerate() {
+            if stop() {
+                return Err(Error::Stopped);
+            }
+            for (t, triangle) in ((part * AT_ONCE) as u32..).zip(triangles) {
+                let cell = grid.cell(delaunay.sites[triangle.corners[0] as usize]);
+                grid.starts[cell] = t;
+            }
         }
         // An empty cell has the triangle of the cell before it.
         let mut last = 0;
@@ -146,7 +158,7 @@ impl Grid {
             }
             last = *start;
         }
-        grid
+        Ok(grid)
     }
 
     /// The cell of a site: beyond the grid the nearest.

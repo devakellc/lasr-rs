@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 2] = ["load_matrix", "transform_with"];
+const OF_PHASE_3: [&str; 3] = ["load_matrix", "transform_with", "triangulate"];
 
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
@@ -51,6 +51,7 @@ pub(super) fn least(algoname: &str) -> Value {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
         "transform_with" => json!({"connect": "m"}),
+        "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -126,8 +127,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 20, "the stages of phase 2 and two of phase 3");
-    assert_eq!(refused.len(), 29, "{refused:?}");
+    assert_eq!(supported, 21, "the stages of phase 2 and three of phase 3");
+    assert_eq!(refused.len(), 28, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -150,7 +151,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "spikefree",
         "sort",
         "svd",
-        "triangulate",
         "write_cog",
         "write_vpc",
         "write_pcd",
@@ -168,13 +168,20 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
-        refused(json!({"algoname": "triangulate", "max_edge": 0})),
-        "stage 2, 'triangulate' is not supported yet: it is planned for phase 3 of lasr-rs"
+        refused(json!({"algoname": "focal", "size": 0})),
+        "stage 2, 'focal' is not supported yet: it is planned for phase 3 of lasr-rs"
     );
     assert_eq!(
         refused(json!({"algoname": "rasterize", "connect": "a", "res": 1})),
         "stage 2, 'rasterize' with `connect` is not supported yet: it is planned for phase 3 of \
          lasr-rs"
+    );
+    let mut stage = least("triangulate");
+    stage["output"] = "a.gpkg".into();
+    assert_eq!(
+        refused(stage),
+        "stage 2, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 \
+         of lasr-rs"
     );
     for output in ["a.copc.laz", "*.COPC.LAZ"] {
         assert_eq!(

@@ -150,7 +150,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), or one that lasr-rs does not support.
+    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -172,6 +172,13 @@ impl Stage {
                 _ => "",
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
+        }
+        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
+            return Err(PipelineError::Unsupported {
+                stage: StageName::new(None, operation.algoname()),
+                form: Some("with an `output`"),
+                support: catalogue::VECTORS,
+            });
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
@@ -323,6 +330,14 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `triangulate` (ST-11): makes the triangles of the points.
+    Triangulate {
+        /// Which triangles count: all for 0, for a number above 0 those whose longest
+        /// edge is shorter, and below 0 those where it is longer than its amount.
+        max_edge: f64,
+        /// The attribute whose values are interpolated in them, by its exact name.
+        attribute: String,
+    },
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -407,6 +422,7 @@ impl Operation {
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } => "rasterize",
+            Self::Triangulate { .. } => "triangulate",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
@@ -446,6 +462,7 @@ impl Operation {
                 | Self::DeletePoints
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
+                | Self::Triangulate { .. }
                 | Self::WriteLas { .. }
         )
     }
@@ -526,6 +543,22 @@ impl Operation {
                     return Err("`default_value` does not fit in a 32-bit number".into());
                 }
                 Ok(())
+            }
+            Self::Triangulate {
+                max_edge,
+                attribute,
+            } => {
+                if !max_edge.is_finite() {
+                    Err("`max_edge` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute to interpolate, is \
+                         empty"
+                            .into(),
+                    )
+                } else {
+                    Ok(())
+                }
             }
             Self::LoadMatrix {
                 matrix,

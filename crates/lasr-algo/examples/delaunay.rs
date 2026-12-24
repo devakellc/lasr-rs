@@ -124,7 +124,7 @@ fn main() {
     }
 
     let start = Instant::now();
-    let locator = Locator::new(&d);
+    let locator = Locator::new(&d, &|| false).unwrap();
     let made = start.elapsed().as_secs_f64();
     // Every point as it comes, moved a little.
     println!(

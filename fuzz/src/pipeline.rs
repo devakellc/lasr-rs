@@ -57,7 +57,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
         &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
     ),
     (
-        "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
+        "`rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
         &[
             "chm_tin_first",
             "dtm_attribute",
@@ -70,19 +70,8 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`transform_with` a raster or a triangulation (P3b-5)",
-        &[
-            "normalize_add",
-            "normalize_attribute",
-            "normalize_bcts_chunks",
-            "normalize_collinear",
-            "normalize_max_edge",
-            "normalize_no_ground",
-            "normalize_one_point",
-            "normalize_raster",
-            "normalize_topography",
-            "normalize_two_points",
-        ],
+        "`rasterize` with `connect` (P3b-4), then `transform_with` its raster (P3b-5)",
+        &["normalize_raster"],
     ),
     (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
@@ -496,6 +485,13 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            assert_eq!(Some(*max_edge), element["max_edge"].as_f64());
+            assert_eq!(attribute, text("use_attribute"));
         }
         Operation::LoadMatrix { matrix, check } => {
             let rows = matrix.rows();

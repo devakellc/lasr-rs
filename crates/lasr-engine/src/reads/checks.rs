@@ -6,7 +6,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::{Crs, Schema};
@@ -366,6 +366,9 @@ fn stages(
         };
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
+        }
+        if let Operation::Triangulate { attribute, .. } = stage.operation() {
+            unread.extend(Operand::canonical(attribute).unread(&schema));
         }
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));

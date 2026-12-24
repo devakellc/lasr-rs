@@ -5067,7 +5067,10 @@ the filters of cells, whose needs are in their own requirements.
   places, or with all of them on one line, has no triangulation; that is no
   error, and ST-12 and ST-13 say what follows. No noise is added to the
   coordinates (V296). `use_attribute` names what is interpolated, `Z` by
-  default. An `output` is an error until phase 4.
+  default; the JSON must have it and `max_edge`, as lasR's builders write them.
+  An `output` is an error until phase 4. Nothing is triangulated when no stage
+  takes it. A signal ends it while it computes (EN-45): the sort, the sweep and
+  the grid by which places are found ask for one every some ten milliseconds.
 
   When a place is sure, for ST-12 and ST-13. A chunk knows the points of its
   region, the core with the buffer. A shape in the plane is *covered* when the
@@ -5086,6 +5089,10 @@ the filters of cells, whose needs are in their own requirements.
     that the circle around it through this vertex is covered;
   - in a chunk without a triangulation: when the whole box of the catalog is
     covered.
+
+  With `independent_files` each file is a run of its own, and everything is
+  covered. A place that no kept triangle holds, though one that `max_edge` leaves
+  out does, is sure when the circles of all triangles that hold it are covered.
 
   All of these can be told from the chunk alone, and err only by calling a place
   not sure. The points and the shapes have the coordinates of the stage; the
@@ -6187,6 +6194,7 @@ they stay cheap:
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
+| OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Built: (a). Recommended: (b) | Before phase 3 is done |
 
 ## 15. References
 
@@ -8266,3 +8274,10 @@ P3a-2, products and connections, and points moved by a matrix (2026-12-24):
 - After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
   how a place is sure behind a matrix, and the area of `summarise` follows the
   points (ST-14, D324). New: V359 and V360.
+
+P3b-4, first part, `triangulate` (2026-12-24):
+
+- ST-11 says what is sure with `independent_files` and in a hole of `max_edge`,
+  which keys the JSON must have, that nothing is made that no stage takes, and
+  how it ends early.
+- New: OQ-338, equal points when an attribute other than Z is interpolated.

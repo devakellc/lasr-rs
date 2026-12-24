@@ -500,6 +500,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
             | Operation::RemoveRgb
+            | Operation::Triangulate { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. } => false,
         })

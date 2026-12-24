@@ -607,7 +607,7 @@ fn places_are_found_in_every_triangle_that_holds_them() {
     let mut counts = HashMap::new();
     for (name, sites) in nasty() {
         let d = of(&sites).unwrap();
-        let locator = Locator::new(&d);
+        let locator = Locator::new(&d, &|| false).unwrap();
         let mut near = locator.cursor();
         let mut places: Vec<Place> = (0..40)
             .map(|_| sites[r.below(sites.len() as i32) as usize].into())
@@ -664,7 +664,7 @@ fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
         let [x, y] = sites[p as usize];
         f64::from(3 * x - 2 * y) * 0.01
     };
-    let locator = Locator::new(&d);
+    let locator = Locator::new(&d, &|| false).unwrap();
     let mut cursor = locator.cursor();
     let mut seen = [0; 2];
     for _ in 0..1000 {
@@ -703,7 +703,7 @@ fn the_coordinates_of_a_point_give_its_value() {
     for offset in [0.0, 8_900_000.0] {
         let scaling = [scaling[0], Scaling::new(1e-4, offset).unwrap(), scaling[2]];
         let d = of_scaled(&sites, scaling).unwrap();
-        let locator = Locator::new(&d);
+        let locator = Locator::new(&d, &|| false).unwrap();
         let mut cursor = locator.cursor();
         for t in 0..d.len() as u32 {
             for (p, s) in d.points(t).into_iter().zip(d.sites(t)) {
@@ -733,7 +733,7 @@ fn the_memory_is_what_is_told_beforehand() {
         assert!(stay as u64 <= 60 * points, "{n}: {stay}");
         let hash = 4 * sweep::buckets(n) as u64;
         assert_eq!(Delaunay::memory(points), 72 * points + hash);
-        let cells = 4 * Locator::new(&d).cells() as u64;
+        let cells = 4 * Locator::new(&d, &|| false).unwrap().cells() as u64;
         let told = Locator::memory(points);
         assert!(
             cells <= told && told <= 2 * points + 4,
@@ -805,7 +805,7 @@ fn a_place_is_beyond_the_sides_of_the_hull_that_see_it() {
         if ends.len() > 2000 {
             continue;
         }
-        let locator = Locator::new(&d);
+        let locator = Locator::new(&d, &|| false).unwrap();
         let mut cursor = locator.cursor();
         let extent = |k: usize| {
             let of = || hull.iter().map(|s| i64::from(s[k]));
@@ -848,7 +848,7 @@ fn a_place_far_away_is_outside() {
     let (lo, hi) = (i32::MIN, i32::MAX);
     for sites in [[[0, 0], [5, 0], [0, 5]], [[lo, lo], [hi, lo], [0, hi]]] {
         let d = of(&sites).unwrap();
-        let locator = Locator::new(&d);
+        let locator = Locator::new(&d, &|| false).unwrap();
         let sides = d.hull_sides(|_| true);
         for [x, y] in [[1e300, 0.0], [-1e300, 1e300], [3e7, -3e7], [0.0, -2.2e7]] {
             let place = d.plane().place(x, y).unwrap();
@@ -898,4 +898,7 @@ fn it_can_be_stopped_wherever_it_asks() {
         // The parts that are sorted side by side may ask once more each.
         assert!(asked <= last + 8, "{asked} after {last}");
     }
+    let d = Delaunay::new([&x, &y, &z], scales(0.01, 0.01), None, &|| false);
+    let d = d.unwrap().unwrap();
+    assert_eq!(Locator::new(&d, &|| true).unwrap_err(), Error::Stopped);
 }

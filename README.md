@@ -14,7 +14,8 @@ queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
 `remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
 move them by a matrix (`load_matrix` and `transform_with` it), and `summarise`,
-`info`, `nothing` and `write_las`. A pipeline with another stage is refused before
+`info`, `nothing` and `write_las`. `triangulate` runs too, though no stage that
+takes its triangles is built yet. A pipeline with another stage is refused before
 anything is read.
 
 ```sh

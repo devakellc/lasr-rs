@@ -168,6 +168,10 @@ fn construct(json: &Value) -> Stage {
                 default,
             )
         }
+        "triangulate" => {
+            let max_edge = number(take("max_edge"));
+            stages::triangulate(max_edge, &filter, string(take("use_attribute")))
+        }
         "load_matrix" => {
             let matrix = numbers(take("matrix")).try_into().unwrap();
             stages::load_matrix(matrix, boolean(take("check")))
@@ -249,9 +253,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and two of
+    // Every stage of phase 2 but the names that lasR's builders never write, and three of
     // phase 3.
-    assert_eq!(seen.len(), 17, "{seen:?}");
+    assert_eq!(seen.len(), 18, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.

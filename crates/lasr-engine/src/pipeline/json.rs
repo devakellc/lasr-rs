@@ -432,6 +432,10 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 default_value: object.number("default_value")?.map(|value| value as f32),
             }
         }
+        "triangulate" => Operation::Triangulate {
+            max_edge: object.required("max_edge", Object::number)?,
+            attribute: object.required("use_attribute", Object::text)?,
+        },
         "load_matrix" => {
             let numbers =
                 object.required("matrix", |object, key| object.list(key, NUMBERS, number))?;

@@ -1,0 +1,416 @@
+//! `triangulate` (ST-11): the triangles of the points of a chunk, for the stages that
+//! take their values (ST-12, ST-13).
+
+use std::sync::Arc;
+
+use lasr_algo::delaunay::{self, Delaunay, HullSides, Locator};
+use lasr_algo::plane::{Plane, Site};
+use lasr_algo::{Mask, Matrix};
+use lasr_core::{PointCloud, Scaling};
+use rayon::prelude::*;
+
+use crate::engine::{Connectable, Execute, Setup, StageChunk, StageRun};
+use crate::pipeline::{ProductKind, Stage};
+use crate::plan::{self, Known};
+use crate::result::StageResult;
+use crate::runner::Error;
+
+/// The triangles of the points of a chunk with the values of its points: the product of
+/// `triangulate`, one type whichever stage makes it. [`Triangulation::lookup`] finds the
+/// value at a place, and whether the points that the chunk did not read could change it.
+///
+/// It has values of its own, and outlives the points as they were: a stage between the
+/// two may change or delete them.
+#[derive(Debug)]
+pub struct Triangulation {
+    shape: Shape,
+    known: Known,
+}
+
+#[derive(Debug)]
+enum Shape {
+    /// No point matches the filter.
+    NoPoint,
+    /// Fewer than three places, or all on one line.
+    NoTriangle {
+        plane: Plane,
+        sites: Vec<Site>,
+        values: Vec<f64>,
+    },
+    Triangles(Box<Triangles>),
+}
+
+#[derive(Debug)]
+struct Triangles {
+    /// It numbers the points by their places in `values`.
+    locator: Locator<Delaunay>,
+    values: Vec<f64>,
+    max_edge: f64,
+    /// The sides of the hull beyond which nothing is that the chunk did not read.
+    covered: HullSides,
+}
+
+/// What a [`Triangulation`] says of a place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Found {
+    /// The value in the triangle that holds the place; `None` when none that counts
+    /// does, and for one that is no number.
+    pub value: Option<f64>,
+    /// Whether the points that the chunk did not read could not change this value, or
+    /// that there is none (ST-11).
+    pub is_sure: bool,
+    /// Whether no triangle at all holds the place, not even one that `max_edge` leaves
+    /// out: there `transform_with` takes the value of the nearest vertex (ST-13).
+    pub is_outside: bool,
+}
+
+/// Looks places up in a [`Triangulation`], one after the other: faster when each is near
+/// the one before. Every thread has its own.
+#[derive(Debug)]
+pub struct Lookup<'t> {
+    of: &'t Triangulation,
+    cursor: Option<(&'t Triangles, delaunay::Cursor<'t>)>,
+}
+
+impl Triangulation {
+    /// The bytes that it holds for each point.
+    pub(crate) const PER_POINT: f64 = 70.0;
+    /// Those that it takes beside while it is made: the places of the points in the
+    /// cloud, until their values are read, and before them the numbers of the hull while
+    /// it grows, without the values.
+    pub(crate) const MAKING: f64 = 4.0;
+
+    /// The triangulation of the points of a cloud that `mask` has, with the values of
+    /// `attribute`.
+    fn new(
+        cloud: &PointCloud,
+        mask: Option<&Mask>,
+        attribute: &str,
+        max_edge: f64,
+        known: Known,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Self, delaunay::Error> {
+        let columns = [cloud.x(), cloud.y(), cloud.z()];
+        let scaling = cloud.schema().coordinates();
+        let shape = match Delaunay::new(columns, scaling, mask, stop)? {
+            Some(mut delaunay) => {
+                let places = delaunay.renumber();
+                let locator = Locator::new(delaunay, stop)?;
+                Shape::Triangles(Box::new(Triangles {
+                    covered: locator
+                        .delaunay()
+                        .hull_sides(|ends| known.covers_left(ends)),
+                    locator,
+                    values: values(cloud, attribute, &places),
+                    max_edge,
+                }))
+            }
+            None => {
+                let plane = Plane::new(scaling[0], scaling[1]).map_err(delaunay::Error::from)?;
+                let places = on_a_line(columns, scaling, &plane, mask);
+                if places.is_empty() {
+                    Shape::NoPoint
+                } else {
+                    let site =
+                        |&p: &u32| plane.site(columns[0][p as usize], columns[1][p as usize]);
+                    Shape::NoTriangle {
+                        plane,
+                        sites: places.iter().map(site).collect(),
+                        values: values(cloud, attribute, &places),
+                    }
+                }
+            }
+        };
+        Ok(Self { shape, known })
+    }
+
+    /// That of a chunk without points.
+    fn empty(known: Known) -> Self {
+        let shape = Shape::NoPoint;
+        Self { shape, known }
+    }
+
+    /// Whether no point of the chunk matched the filter.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.shape, Shape::NoPoint)
+    }
+
+    /// Whether there are triangles; not with fewer than three places, nor when all are
+    /// on one line.
+    pub fn has_triangles(&self) -> bool {
+        matches!(self.shape, Shape::Triangles(_))
+    }
+
+    /// The vertices, each with its X, its Y and its value: one for each place that has
+    /// points, the highest of them (D249), in no order that means something. Those of a
+    /// chunk without triangles are here too.
+    pub fn vertices(&self) -> impl ExactSizeIterator<Item = [f64; 3]> + '_ {
+        let (plane, sites, values): (Option<&Plane>, &[Site], &[f64]) = match &self.shape {
+            Shape::NoPoint => (None, &[], &[]),
+            Shape::NoTriangle {
+                plane,
+                sites,
+                values,
+            } => (Some(plane), sites, values),
+            Shape::Triangles(all) => {
+                let delaunay = all.locator.delaunay();
+                (Some(delaunay.plane()), delaunay.kept(), &all.values)
+            }
+        };
+        sites.iter().zip(values).map(move |(&site, &value)| {
+            let [x, y] = plane.map_or([f64::NAN; 2], |plane| plane.coordinates(site));
+            [x, y, value]
+        })
+    }
+
+    /// What the chunk knows of the plane, for the shapes of whoever takes it: the circle
+    /// to the nearest vertex of ST-13.
+    pub fn known(&self) -> &Known {
+        &self.known
+    }
+
+    /// Looks places up, for one thread.
+    pub fn lookup(&self) -> Lookup<'_> {
+        let cursor = match &self.shape {
+            Shape::Triangles(all) => Some((&**all, all.locator.cursor())),
+            _ => None,
+        };
+        Lookup { of: self, cursor }
+    }
+}
+
+impl Lookup<'_> {
+    /// What the triangulation says of the place of these coordinates.
+    pub fn find(&mut self, x: f64, y: f64) -> Found {
+        let known = &self.of.known;
+        let nothing = Found {
+            value: None,
+            is_sure: known.is_everything(),
+            is_outside: true,
+        };
+        let Some((all, cursor)) = &mut self.cursor else {
+            return nothing;
+        };
+        let delaunay = all.locator.delaunay();
+        let Some(place) = delaunay.plane().place(x, y) else {
+            return nothing;
+        };
+        let position = cursor.find(place);
+        if position.is_outside() {
+            let is_sure =
+                known.is_everything() || delaunay.is_beyond(position, place, &all.covered);
+            return Found { is_sure, ..nothing };
+        }
+        let is_sure = |triangle: u32| {
+            known.is_everything() || {
+                let circle = delaunay.circle(triangle);
+                known.covers_disc(circle.x, circle.y, circle.radius)
+            }
+        };
+        let keeps = |triangle: u32| delaunay.keeps(triangle, all.max_edge);
+        let is_outside = false;
+        if let Some(triangle) = delaunay.holds(position, keeps) {
+            let value = |point: u32| all.values[point as usize];
+            let value = delaunay.interpolate(position, place, |t| t == triangle, value);
+            return Found {
+                value: value.filter(|value| value.is_finite()),
+                is_sure: is_sure(triangle),
+                is_outside,
+            };
+        }
+        // None of those that hold it counts. All of them have to be there in a
+        // triangulation of all points, and nothing beside them: on the hull something
+        // could be.
+        let mut are_sure = true;
+        delaunay.holds(position, |triangle| {
+            let is_within = || delaunay.neighbours(triangle).iter().all(Option::is_some);
+            are_sure &= is_sure(triangle) && (known.is_everything() || is_within());
+            false
+        });
+        Found {
+            value: None,
+            is_sure: are_sure,
+            is_outside,
+        }
+    }
+}
+
+/// The values of the points at these places of a cloud.
+fn values(cloud: &PointCloud, attribute: &str, places: &[u32]) -> Vec<f64> {
+    const WORK: usize = 1 << 14;
+    let mut values = vec![0.0; places.len()];
+    // One that is not there, or has no value, reads as 0 (DM-6).
+    let Some(id) = cloud.schema().find(attribute) else {
+        return values;
+    };
+    let blocks = values.par_chunks_mut(WORK).zip(places.par_chunks(WORK));
+    blocks.for_each(|(values, places)| {
+        for (value, &place) in values.iter_mut().zip(places) {
+            let read = cloud.read_f64(id, place as usize, std::slice::from_mut(value));
+            if read.is_err() {
+                *value = 0.0;
+            }
+        }
+    });
+    values
+}
+
+/// The points that count of those that make no triangle, by the rule of the
+/// triangulation (D249): for each place the highest, of these the first.
+fn on_a_line(
+    [x, y, z]: [&[i32]; 3],
+    scaling: [Scaling; 3],
+    plane: &Plane,
+    mask: Option<&Mask>,
+) -> Vec<u32> {
+    let mut all: Vec<u32> = match mask {
+        None => (0..x.len() as u32).collect(),
+        Some(mask) => mask.iter().map(|point| point as u32).collect(),
+    };
+    let site = |p: u32| plane.site(x[p as usize], y[p as usize]);
+    // The highest first.
+    let height = |p: u32| match z[p as usize] {
+        z if scaling[2].scale() < 0.0 => z,
+        z => !z,
+    };
+    all.par_sort_unstable_by_key(|&p| (site(p), height(p), p));
+    all.dedup_by_key(|p| site(*p));
+    all.shrink_to_fit();
+    all
+}
+
+impl Connectable for Triangulation {
+    fn kind(&self) -> ProductKind {
+        ProductKind::Triangulation
+    }
+
+    fn held(&self) -> usize {
+        size_of::<Self>()
+            + match &self.shape {
+                Shape::NoPoint => 0,
+                Shape::NoTriangle { sites, values, .. } => {
+                    sites.capacity() * size_of::<Site>() + values.capacity() * size_of::<f64>()
+                }
+                Shape::Triangles(all) => {
+                    size_of::<Triangles>()
+                        + all.locator.held()
+                        + all.values.capacity() * size_of::<f64>()
+                        + all.covered.held()
+                }
+            }
+    }
+}
+
+/// The stage. It does nothing when no stage takes what it makes.
+pub(super) struct Triangulate<'p> {
+    stage: &'p Stage,
+    is_taken: bool,
+    attribute: &'p str,
+    max_edge: f64,
+    chunks: &'p plan::Chunks,
+    /// Whether each file is a run of its own.
+    is_independent: bool,
+    /// The matrix from what was read to the points here, and of how many it is made.
+    moved: Option<Matrix>,
+    matrices: usize,
+}
+
+impl<'p> Triangulate<'p> {
+    pub(super) fn new(setup: &Setup<'p, '_>, max_edge: f64, attribute: &'p str) -> Self {
+        let pipeline = setup.plan().pipeline();
+        let before = 0..setup.index();
+        Self {
+            stage: setup.stage(),
+            is_taken: setup.is_taken(),
+            attribute,
+            max_edge,
+            chunks: setup.plan().chunks(),
+            is_independent: pipeline.catalog().independent_files,
+            moved: setup.moved(),
+            matrices: before.filter(|&at| pipeline.moves_by(at).is_some()).count(),
+        }
+    }
+
+    /// What a chunk knows, for coordinates with steps of at most `step`.
+    fn known(&self, chunk: &StageChunk<'_>, step: f64) -> Known {
+        let of = (self.chunks, chunk.plan());
+        match self.is_independent {
+            true => Known::everything(),
+            false => Known::new(of.0, of.1, self.moved, self.matrices, step),
+        }
+    }
+}
+
+impl Execute for Triangulate<'_> {
+    type State = Option<Triangulation>;
+    type Part = Option<Triangulation>;
+    type Output = ();
+    type Sum = ();
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<Self::State, Error> {
+        Ok(None)
+    }
+
+    fn points(
+        &self,
+        chunk: &StageChunk<'_>,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Self::Part, Error> {
+        if !self.is_taken {
+            return Ok(None);
+        }
+        let cloud: &PointCloud = points;
+        let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
+        let matched = filter.map(|filter| filter.evaluate(cloud));
+        let [x, y, _] = cloud.schema().coordinates();
+        let known = self.known(chunk, x.scale().abs().max(y.scale().abs()));
+        let runner = chunk.runner();
+        let made = Triangulation::new(
+            cloud,
+            matched.as_ref(),
+            self.attribute,
+            self.max_edge,
+            known,
+            &|| runner.is_stopped(),
+        );
+        made.map(Some).map_err(|error| match error {
+            delaunay::Error::Stopped => Error::Stopped,
+            error => Error::Stage(Box::new(error)),
+        })
+    }
+
+    fn take(
+        &self,
+        _: &StageChunk<'_>,
+        state: &mut Self::State,
+        part: Self::Part,
+    ) -> Result<(), Error> {
+        *state = part;
+        Ok(())
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, state: Self::State) -> Result<(), Error> {
+        if !self.is_taken {
+            return Ok(());
+        }
+        let empty = || Triangulation::empty(self.known(chunk, 0.0));
+        chunk.give(state.unwrap_or_else(empty))
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests;

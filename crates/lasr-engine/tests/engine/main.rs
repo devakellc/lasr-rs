@@ -10,6 +10,7 @@
 //! - `matrix`: points moved by a matrix, and what may follow;
 //! - `products`: what stages make for others, and the stages that connect to them;
 //! - `told`: warnings and errors, where they go, how often, and without what;
+//! - `triangulate`: the triangles of the chunks, for the stages that take them;
 //! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
 
@@ -32,4 +33,5 @@ mod products;
 #[path = "../requests/server.rs"]
 mod server;
 mod told;
+mod triangulate;
 mod waiting;

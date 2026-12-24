@@ -18,6 +18,7 @@ use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
+use crate::engine::Triangulation;
 use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
@@ -65,6 +66,8 @@ pub enum Product {
     Summary,
     /// A matrix, for later stages and for the result (ST-14).
     Matrix,
+    /// The triangles of the points of each chunk, for later stages (ST-11).
+    Triangulation,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
     /// A file of points: one for the run, or one for each chunk.
@@ -368,6 +371,7 @@ fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
         | Operation::SetCrs { .. }
         | Operation::StopIf(_)
         | Operation::Nothing { .. }
+        | Operation::Triangulate { .. }
         | Operation::LoadMatrix { .. }
         | Operation::TransformWith { .. }
         | Operation::WriteLas { .. } => None,
@@ -508,6 +512,18 @@ impl Description {
                     d.needs_order = sums(method.set());
                 }
                 d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
+            }
+            Operation::Triangulate { attribute, .. } => {
+                let z = canonical::Z;
+                // Of several points at one place the highest counts, and of several of
+                // these the first, which matters when their values are not their heights.
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
+                d.needs_order = attribute != z;
+                d.product = Product::Triangulation;
+                d.loads = Some(Loads::Connection);
+                d.buffer = Some(BufferNeed::of_metres(20.0));
+                d.memory.product_per_point = Triangulation::PER_POINT;
+                d.memory.per_point += Triangulation::MAKING;
             }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;
