@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 
-LASR = os.environ.get("LASR", "/scratch/lasr")
+LASR = os.environ.get("LASR", "/lasr/lasr")
 LOG = os.environ.get("CALLS")
 
 
@@ -38,9 +38,7 @@ def named(pairs):
 
 def histogram(bins, width):
     """Every bin between the first and the last, named by its lower edge, as in `to_R`."""
-    counts = {b["bin"]: b["count"] for b in bins}
-    if not counts:
-        return "numeric(0)"
+    counts = {b["bin"]: b["count"] for b in bins} or {0: 0}
     return named((f"{k * width:.6f}", counts.get(k, 0)) for k in range(min(counts), max(counts) + 1))
 
 
