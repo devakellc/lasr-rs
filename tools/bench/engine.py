@@ -130,9 +130,11 @@ class Bench:
             self.cpus[threads] = out.stdout.split("cpus=")[1].split()[0]
         return self.cpus[threads]
 
-    def process(self, command: list, threads: int, **what) -> dict:
+    def process(self, command: list, threads: int, read=None, **what) -> dict:
         """Runs a command on the CPUs of `threads`, and logs its line RESULT with
-        what else the machine did."""
+        what else the machine did. `read` gives the fields, and says what a failure
+        is, for a program without such a line: from the process, its seconds and
+        those of its CPUs."""
         used = self.of_threads(threads)
         before, start = cpu_times(), time.monotonic()
         own = children()
@@ -149,7 +151,9 @@ class Bench:
                 own += float(rest) / 1e6
             elif line.startswith("warning:"):
                 fields["warning"] = line
-        if done.returncode != 0 or not fields:
+        if read:
+            fields |= read(done, seconds, own)
+        elif done.returncode != 0 or not fields:
             sys.exit(f"{command}: {done.stdout}{done.stderr}")
         steal = [100 * (after[cpu][1] - before[cpu][1]) / seconds for cpu in expand(used)]
         busy = sum(after[cpu][0] - before[cpu][0] for cpu in after)
@@ -202,7 +206,7 @@ class Bench:
                     "exit $status", "lasr", "taskset", "-c", self.of_threads(threads), "Rscript",
                     ROOT / "tools/bench/engine.R", "/opt/lasr/rlib", how, threads, case,
                     *CUTS[cut], *files]
-        return self.process(command, threads, who="lasr", case=f"{name}-{case}", **what)
+        return self.process(command, threads, who="lasr", case=f"{name}-{case.split(':')[0]}", **what)
 
     def index(self) -> None:
         """Has lasR make its index of each tile, which it does in the first run with a

@@ -6221,6 +6221,8 @@ they stay cheap:
 | OQ-317 | A run with `--keep-going` in which chunks failed and no other gave a raster a value. Options: (a) as OQ-199 for `write_las`: no file, an earlier one stays, and a warning: built; (b) a raster of no-data, which cannot be told from one of a place without points. Recommendation: (a). Answered on 2026-12-24 (D319): (a) | Answered; built |
 | OQ-318 | The VRT of a run with `--keep-going` in which some chunks failed. Options: (a) it lists the files of the other chunks, and a warning says that it shows no data where chunks failed: built, as a merged raster holds the values of the others (D319); (b) no VRT, and the files of the others without one; (c) neither. An older file of a failed chunk stays under its name in each, and is not listed. Recommendation: (a). Answered on 2026-12-24 (D327): (a) | Answered; built |
 | OQ-319 | When the files that a VRT lists get their names. Options: (a) with the VRT, when the run ends: built. An older VRT stays whole when the run fails, but a run that is stopped after hours leaves none of its files, and until the end there is room for both on the disk; (b) each when its chunk ends, as other files of chunks (EN-37): a run that is stopped leaves what is done, and an older VRT of the same name then shows old and new files together. Recommendation: (a); who wants to keep what is done can ask for `*_<stem>.tif`. Answered on 2026-12-24 (D328): (a) | Answered; built |
+| OQ-344 | The second host of OQ-6, for the defaults of the I/O scheduler. The plan wants S3 and one that is not S3. Options: (a) the LiDAR HD of the IGN, France, COPC tiles of 1 km on `data.geopf.fr`, under the Licence Ouverte 2.0: not S3, and its terms name limits, 200 requests a second and address for a partial download, but 5 in 5 seconds with a ban of 5 minutes for a download, without saying which of the two a range request is; (b) the coastal lidar of NOAA, EPT and COPC in the bucket `noaa-nos-coastal-lidar-pds` in us-east-1, free to use as desired, with no limit named: S3 again, in another region; (c) the point clouds of CanElevation, COPC in a bucket in ca-central-1, under the Open Government Licence of Canada, S3 too. Recommendation: (b) first, for the EPT query of some 400 MB at default settings and with 8 to 64 requests in flight, and (a) for the host that is not S3, once the IGN has said, or a few requests one after the other have shown, that range requests count as partial downloads | Open, for the owner |
+| OQ-345 | How QR-5 shows that no attempt lasted longer than IO-8 allows. The report has no longest attempt. Options: (a) a run that is over within 80 s, the least bound of an attempt without its body, shows it, and of a longer one it is not known; (b) IO-13 also counts the longest attempt of each kind, and the report gives it. Recommendation: (a) for the measurement, since the runs are expected to take about half a minute, and (b) when one takes longer | Open; the script does (a) |
 
 ## 15. References
 
@@ -8310,3 +8312,8 @@ P2b-3, the `.vrt` output of `rasterize` (2026-12-24):
   chunks fail or are stopped, what an older one leaves, and how the files are
   named when the VRT is a link. EN-37 and EN-39 name the exception.
 - New: V354, OQ-318 and OQ-319.
+
+P2b-4b, the scripts of the measurements that end phase 2b (2026-12-24):
+
+- New: OQ-344, the second host of OQ-6, and OQ-345, how QR-5 shows that no attempt
+  outlasts IO-8.

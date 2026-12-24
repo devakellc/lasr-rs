@@ -3609,8 +3609,8 @@ sg docker -c 'tools/bench/engine.sh OUT'
 
 - `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
   that does not exist yet. The tree must have no changes.
-- It takes about three hours, by an estimate from trials, on the machine of the
-  other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
+- It takes three and a quarter hours, by an estimate from trials, on the machine
+  of the other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
   come first. `PARTS="tile tiles"` runs these alone.
 - It needs that machine alone, docker with the image of `tools/reference`, 5 GB
   in `/dev/shm` and 15 GB of memory. While others keep more than half a CPU busy
@@ -3643,7 +3643,7 @@ Commit, date, machine: to be measured. Table: to be measured (`tile`).
 ### Four tiles
 
 Table: to be measured (`tiles`). lasR has an index beside each file for the
-buffer, whose making is not in its time; the engine has none. "At once" are single
+buffer, whose making is not in its time; the engine has none. "At once" are three
 runs of lasR with `concurrent_files(8)`, the others with `concurrent_points(8)`:
 its best over several files is the faster of the two.
 
@@ -3749,3 +3749,77 @@ runs, and of seven as built.
 - A chunk beyond its budget: 10 million points loaded as one chunk on 4 threads
   with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s as
   built, with peaks of 631 and 633 MiB.
+
+## The night of the measurements (P2a-4h and P2b-4)
+
+What is still to be measured on a quiet machine, in one go. **Nothing here is
+measured yet**: the scripts ran on tiles cut to a million points each, on a
+machine that others used, and with a remote query of 2 MB.
+
+```sh
+sg docker -c 'tools/bench/lasr-ept/build.sh'       # once, some minutes, before
+sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
+```
+
+| Order | Script, part | For | Length, estimated |
+|---|---|---|---|
+| 1 | `night.sh`: checks and builds | what is missing is said here | 10 min |
+| 2 | `engine.sh`: every part, and the replay | QR-1, QR-2, QR-4, QR-7, D214 | 3 h 15 min |
+| 3 | `whole.sh`, `cells` | the raster is that of lasR | 5 min |
+| 4 | `whole.sh`, `raster` | QR-3, QR-6 | 1 h 50 min |
+| 5 | `whole.sh`, `memory` | QR-7 | 10 min |
+| 6 | `whole.sh`, `remote` | QR-5 | 25 min |
+
+That is some six hours; the lengths follow from the CPU time on cut tiles and
+from the times of P0-6. The most of 4 is one thread: `PARTS="cells raster"
+tools/bench/whole.sh` with `ROUNDS=5` takes an hour and a half, but then no round
+may be disturbed.
+
+- **Before the night**, at any hour, since nothing is timed: lasR's check of the
+  points of the full tiles, which was tried on cut ones alone. If it fails in the
+  night, `engine.sh` ends in its first minutes. It takes about 15 minutes, 8 CPUs
+  and 20 GB of memory, by estimate:
+  `CPUS=0-7 PARTS="tile tiles" ROUNDS=0 tools/bench/engine.sh OUT`.
+- **Idle**: the whole machine, from the first part to the last. Each part waits
+  up to ten minutes while others keep more than half a CPU busy, then ends its
+  script; the other script is still begun. `remote` also needs a network that
+  nothing else uses.
+- **Memory and disk**: 6 GB in `/dev/shm`, freed at the end, and 24 GB of memory
+  available, that among them. On disk the logs, a few MB, and 5 GB for `target`
+  when nothing is built yet; the two images share 2 GB, and that of lasR's branch
+  adds some 100 MB.
+- **Network**: about 5 GB from the public bucket of the USGS: five times 391 MB
+  with `lasr`, and some 570 MB with lasR (P0-6).
+- The tree must have no changes, and `OUT` must not exist. What came out is in
+  `OUT/engine/tables.md` and `OUT/whole/tables.md`; the logs go to
+  `tools/bench/results`.
+
+### How the program is held against lasR
+
+- Of `lasr run` the whole process is timed, of lasR `exec()` alone, after one
+  over a small file. Both have the tiles in memory and write there.
+- **QR-3**: "lasR's best strategy" is the fastest of `concurrent_points(n)`,
+  `concurrent_files(n)` and, with four files, `nested(4, n / 4)` for the same
+  number of threads, and `sequential()` for one. The peak is held against that of
+  the same strategy.
+- **QR-6**: the speed-up of the raster, and of the raster with `write_las` to one
+  LAZ file for each tile, over that of `examples/compute.rs` of `lasr-engine` in
+  the same round: a loop on 8 KiB for each thread, which waits for nothing.
+- **QR-5**: `lasr run --threads 16` at default settings, five times, each followed
+  by lasR's branch `parallel-ept-acquisition` with `concurrent_files(16)`, whose
+  best time was 154.7 s on the machine of P0-6. The report gives the requests and
+  the retries. It does not give the longest attempt: a run that is over within
+  80 s, the least that IO-8 allows an attempt before its body, had none beyond
+  the bounds; of a longer run the table says "not known" (OQ-345).
+- lasR's branch is commit `67b1cb14` of its public repository, the head of its
+  pull request 313, version 0.22.0. The image of `tools/reference` has v0.23
+  alone, which fetches one tile after the other and took 3,662 s at `d106d8a4`.
+  `tools/bench/lasr-ept` builds the branch on top of that image, in a library of
+  its own, and the log names the version and the commit that ran.
+
+### A second host (OQ-6)
+
+`whole.py run LOG --parts remote --query FILE --connections 8 16 32 64` runs
+another query at default settings and with fewer requests in flight. Which host
+is OQ-344. Of the six runs that the plan names for it, this is the first and a
+part of the second; the others have no script yet.
