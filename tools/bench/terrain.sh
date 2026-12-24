@@ -5,7 +5,7 @@
 #   sg docker -c 'tools/bench/terrain.sh OUT [TILES]'
 #
 # TILES holds the benchmark tiles, $LASR_RS_DATA/benchmark by default, of which it uses
-# the first. It needs the machine alone, 3 GB in /dev/shm, 15 GB of memory, and docker
+# the first, and of all four for the part `tiles`. It needs the machine alone, 6 GB in /dev/shm, 15 GB of memory, and docker
 # with the image of tools/reference.
 #
 # It writes OUT/terrain.log, the log of tools/bench/terrain.py, and OUT/tables.md. OUT
@@ -27,12 +27,14 @@ if [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
-read -ra parts <<<"${PARTS:-dtm surfaces ground noise}"
+read -ra parts <<<"${PARTS:-dtm surfaces ground noise tiles}"
 timeout 60 docker image inspect "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" >/dev/null
 cargo build --release -p lasr-cli
 WORK=$(mktemp -d /dev/shm/lasr-rs-terrain-XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
-cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz "$WORK"
+tiles=(502378)
+[[ " ${parts[*]} " != *" tiles "* ]] || tiles=(502378 502379 503378 503379)
+for tile in "${tiles[@]}"; do cp "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_$tile.laz" "$WORK"; done
 
 python3 tools/bench/terrain.py run "$OUT/terrain.log" --data "$WORK" --parts "${parts[@]}" \
     --rounds "${ROUNDS:-7}" ${CPUS:+--cpus "$CPUS"}

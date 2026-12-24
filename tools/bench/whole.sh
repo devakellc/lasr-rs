@@ -13,7 +13,7 @@
 # It writes OUT/whole.log, the log of tools/bench/whole.py, and OUT/tables.md. OUT
 # must not exist yet. The parts, what they do, and the rule for a disturbed round are
 # in tools/bench/whole.py; PARTS="cells raster", ROUNDS and CPUS are as for
-# tools/bench/engine.sh.
+# tools/bench/engine.sh, and THREADS="1 16" runs those numbers of threads alone.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -40,6 +40,6 @@ trap 'rm -rf "$WORK"' EXIT
 cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
 
 python3 tools/bench/whole.py run "$OUT/whole.log" --data "$WORK" --parts "${parts[@]}" \
-    --rounds "${ROUNDS:-7}" --passes "${PASSES:-5}" ${CPUS:+--cpus "$CPUS"}
+    --rounds "${ROUNDS:-7}" --passes "${PASSES:-5}" ${THREADS:+--threads $THREADS} ${CPUS:+--cpus "$CPUS"}
 python3 tools/bench/whole.py tables "$OUT/whole.log" >"$OUT/tables.md"
 echo "done: $OUT/tables.md"

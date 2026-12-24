@@ -24,17 +24,23 @@ The parts:
 
 - cells: the 1 m `max` raster of the four tiles has the same bytes with the fewest and
   the most threads and with 4 GiB, and in every timed run, and its cells are compared
-  with those of lasR. QR-3, QR-6 and QR-7 have a verdict only when none differs;
+  with those of lasR. QR-3, QR-6 and QR-7 have a verdict only when none differs. The
+  points that `lasr` writes to LAZ files are compared with those of the tiles, by their
+  number and a hash of each record (tools/bench/points.py): not with lasR's files, which
+  have the points on the edges twice (V13). What writes them has a verdict only when they
+  are the same;
 - raster: in each round, for each number of threads, the loop that only computes, the
   raster by `lasr`, by lasR with each strategy that uses so many threads, on as many CPUs
   and on one more, for its main thread, and `lasr` that writes the raster and the points
   to one LAZ file for each tile (QR-3, QR-6). One strategy cuts the tiles into chunks of
   500 m, as many at once as there are threads.
   lasR has an index beside each tile, made before anything is timed;
-- memory: the peak of both pipelines of `lasr` with a budget of 4 GiB (QR-7);
+- memory: the peak of both pipelines of `lasr` with a budget of 4 GiB, in five runs with
+  the most threads and one with fewer, which has no verdict (QR-7);
 - remote: the benchmark query, or that of --query, in rounds of its own (--passes,
   five): `lasr run --threads 16` at default settings, then lasR's branch
-  parallel-ept-acquisition with its best strategy (QR-5). A run that fails is written
+  parallel-ept-acquisition with its best strategy, in turn on 17 CPUs and on 16, so that
+  the best of its runs is that beside both (QR-5). A run that fails is written
   down and the others go on, since how many complete is what is asked. Each round
   fetches 391 MB with `lasr` and some 570 with lasR. --connections 8 16 32 64 adds
   runs of `lasr` with so many requests in flight at most (OQ-6);
@@ -59,7 +65,7 @@ from statistics import median
 
 import engine
 import readers
-from engine import BUDGET, IMAGE, OVER, ROOT, Bench, in_turn, peak, spread, table, wall
+from engine import BUDGET, IMAGE, OVER, ROOT, Bench, in_turn, spread, table, wall
 
 RELEASE = engine.TARGET.parent
 EPT_IMAGE = os.environ.get("LASR_EPT_IMAGE", "lasr-rs-ept:67b1cb14")
@@ -88,7 +94,7 @@ ATTEMPT = 80
 
 class Whole(Bench):
     def lasr_run(self, name: str, stages: list, threads: int, *options, files=None, query=None,
-                 may_fail=False, **what) -> dict:
+                 may_fail=False, cut=(0, 0), **what) -> dict:
         """Runs a pipeline with the program, into a directory that was empty."""
         out, path = self.work / "ours", self.work / f"{name}.json"
         shutil.rmtree(out, ignore_errors=True)
@@ -96,7 +102,8 @@ class Whole(Bench):
         report = self.work / "report.json"
         report.unlink(missing_ok=True)
         text = json.dumps({"pipeline": [
-            {"algoname": "build_catalog", "files": files or self.tiles, "buffer": 0, "chunk": 0},
+            {"algoname": "build_catalog", "files": files or self.tiles, "buffer": cut[0],
+             "chunk": cut[1]},
             {"algoname": "reader", **(query or {})}, *stages]})
         path.write_text(text.replace("@OUT@", str(out)), "utf-8")
         command = [RELEASE / "lasr", "run", path, "--threads", threads, "--no-progress",
@@ -187,6 +194,13 @@ def cells(bench: Whole) -> None:
                              ["python3", ROOT / "tools/bench/cells.py", kept, theirs])
     found = bench.process(command, 1, who="cells", case="raster", part="cells")["fields"]
     print(f"cells: {found}", file=sys.stderr)
+    bench.raster(most, written=True, part="check")
+    written = sorted((bench.work / "ours").glob("*_out.laz"))
+    command = bench.in_image(IMAGE, "none", [ROOT / "tools/bench", bench.data],
+                             ["taskset", "-c", bench.of_threads(8), "python3", ROOT / "tools/bench/points.py",
+                              "all", *written, "--", *bench.tiles])
+    found = bench.process(command, 8, who="points", case="written", part="points")["fields"]
+    print(f"points: {found}", file=sys.stderr)
 
 
 def raster(bench: Whole, n: int) -> None:
@@ -227,16 +241,20 @@ def remote(bench: Whole, n: int, query=None, part="remote") -> None:
               f"{run['fields'].get('outcome', 'no report')}", file=sys.stderr)
 
     def theirs() -> None:
+        # Its main thread has a CPU of its own in every second run.
+        spare = n % 2 == 1
+        cpus = bench.of_threads(16 + spare)
         command = bench.in_image(
             EPT_IMAGE, "bridge", [ROOT / "spikes/lasr"],
-            ["taskset", "-c", bench.of_threads(16), "Rscript", ROOT / "spikes/lasr/ept.R",
+            ["taskset", "-c", cpus, "Rscript", ROOT / "spikes/lasr/ept.R",
              "/opt/lasr/rlib-pea", *query["files"], *query["rectangle"], "concurrent_files", 16])
 
         def read(done, seconds: float, cpu: float) -> dict:
             fields = {"process_s": seconds, "cpu_s": cpu, "status": done.returncode}
             return fields | ({"error": done.stderr[-2000:]} if done.returncode else {})
 
-        bench.process(command, 16, read=read, who="lasr", case="concurrent_files", **of)
+        bench.process(command, 16, read=read, cpus=cpus, who="lasr-spare" if spare else "lasr",
+                      case="concurrent_files", **of)
     steps = [partial(ours, "defaults"), *([theirs] if query.get("lasr") else [])]
     in_turn(n, steps + [partial(ours, f"at most {most} in flight", "--io-concurrency", most)
                         for most in (bench.connections if part == "remote" else ())])
@@ -267,7 +285,7 @@ def run(arguments) -> None:
             if name == "cells":
                 cells(bench)
                 return
-            rounds = {"memory": 3, "remote": arguments.passes, "second": arguments.passes}.get(name, bench.rounds)
+            rounds = {"memory": readers.LEAST, "remote": arguments.passes, "second": arguments.passes}.get(name, bench.rounds)
             for n in range(rounds):
                 globals()[name](bench, n + 1)
                 print(f"{name}: round {n + 1} of {rounds}", file=sys.stderr)
@@ -286,6 +304,7 @@ class Log(engine.Log):
     def __init__(self, path: str, every: bool, cut: bool):
         super().__init__(path, every, cut)
         self.cells = next((e["fields"] for e in self.entries if e["part"] == "cells"), None)
+        self.written = next((e["fields"] for e in self.entries if e["part"] == "points"), None)
 
     def key(self, e: dict) -> tuple:
         return (e["part"], e["who"], e["case"], e.get("strategy"), e["threads"])
@@ -293,59 +312,54 @@ class Log(engine.Log):
     def threads(self) -> list:
         return sorted({key[4] for key in self.runs if key[0] == "raster"})
 
-    def apart(self, _of: str) -> str:
+    def apart(self, of: str) -> str:
         if not self.cells:
             return "the cells were not compared with lasR's"
         same = self.cells["same_place"] == "yes" and all(int(self.cells[k]) == 0 for k in ("alone", "differ"))
-        return "" if same else "the cells are not lasR's"
+        if not same:
+            return "the cells are not lasR's"
+        if not int(self.cells["ours"]):
+            return "the rasters have no cells"
+        if of != "written":
+            return ""
+        if not self.written:
+            return "the points that were written were not compared"
+        return "" if self.written["same_points"] == "yes" else "the points that were written are not those of the tiles"
 
 
 def tell_cells(log: Log) -> None:
     if log.cells:
         print("The cells against lasR's: " + ", ".join(f"{k} {v}" for k, v in log.cells.items()) + ".\n")
+    if log.written:
+        print("The points written to LAZ against those of the tiles: "
+              + ", ".join(f"{k} {v}" for k, v in log.written.items()) + ".\n")
 
 
 def of_raster(log: Log) -> None:
     tell_cells(log)
     rows, verdicts = [], []
     for threads in log.threads():
-        theirs = []
+        theirs = {}
         for key, runs in log.runs.items():
             part, who, case, strategy, of = key
             if part != "raster" or of != threads or who == "loop":
                 continue
-            lasr = who.startswith("lasr") and who != "lasr-rs"
             name = {"raster": "lasr-rs", "written": "lasr-rs, and points"}.get(case, f"lasR, {strategy}")
-            name += ", on one CPU more" if who == "lasr-spare" else ""
+            if who.startswith("lasr") and who != "lasr-rs":
+                # Each strategy has to be there on one CPU more too.
+                theirs[(part, "lasr", case, strategy, of)] = name
+                if threads > 1:
+                    theirs[(part, "lasr-spare", case, strategy, of)] = f"{name}, on one CPU more"
+                name += ", on one CPU more" if who == "lasr-spare" else ""
             counted = log.counted(key)
             rows.append([name, str(threads), spread([wall(e) for e in counted]),
                          spread(log.field(key, "cpu_s"), 1), engine.highest(runs),
                          f"{len(counted)} of {len(runs)}"])
-            if lasr:
-                theirs.append((median(wall(e) for e in counted) if counted else 0, name, key, len(counted)))
         ours = ("raster", "lasr-rs", "raster", None, threads)
-        if not theirs or ours not in log.runs:
-            continue
-        timed = [one for one in theirs if one[3]]
-        if not timed:
-            verdicts.append([str(threads), *["-"] * 2, log.verdict("raster", None, []), "-", "-",
-                             log.verdict("raster", None, [])])
-            continue
-        _, name, best, _ = min(timed)
-        speed = log.ratio(best, ours)
-        # One that was seldom timed may be the fastest.
-        counts = [[0] * one[3] for one in theirs]
-        time = log.verdict("raster", lambda v: True, *counts)
-        time = log.verdict("raster", lambda v: v >= 1, speed) if time == "yes" else time
-        # Peaks count whatever disturbed the round.
-        pairs = [(peak(a), peak(b), float(b["fields"].get("before_mib", 0)))
-                 for a, b in log.rounds(ours, best, all_of=True)]
-        if any(a is None or b is None or not before for a, b, before in pairs):
-            whole, added, room = [], [], "not judged: a peak is not known"
-        else:
-            whole, added = [a / b for a, b, _ in pairs], [a / max(b - before, 1) for a, b, before in pairs]
-            room = log.verdict("raster", lambda v: v <= 1, whole, added)
-        verdicts.append([str(threads), name, spread(speed), time, spread(whole), spread(added), room])
+        if theirs and ours in log.runs:
+            name, speed, time, whole, added, room = engine.beside(
+                log, "raster", [(name, key) for key, name in theirs.items()], ours)
+            verdicts.append([str(threads), name, spread(speed), time, spread(whole), spread(added), room])
     table("The 1 m `max` raster of the four tiles",
           ["What", "Threads", "Seconds", "CPU seconds", "Highest peak, MiB", "Rounds that count"], rows)
     table("QR-3: beside the strategy of lasR that is the fastest with so many threads",
@@ -354,8 +368,9 @@ def of_raster(log: Log) -> None:
     if rows:
         print("Of `lasr` the whole process is timed, of lasR `exec()` alone. The peaks are of all "
               "rounds; lasR's includes R, and what R and the library took before the run is taken "
-              "off beside it: both must hold. `lasr` writes Deflate, level 6, and lasR ZSTD, level "
-              "9; neither can write as the other.\n")
+              "off beside it: both must hold.\n")
+        alone = log.field(("raster", "lasr-rs", "raster", None, min(log.threads())), "cpu_s")
+        engine.tell_codecs(log.cells, median(alone) if alone else None)
 
 
 def of_scaling(log: Log) -> None:
@@ -370,7 +385,7 @@ def of_scaling(log: Log) -> None:
             ours, theirs = [a / b for a, b, _, _ in four], [c / d for _, _, c, d in four]
             parts = [a / b for a, b in zip(ours, theirs)]
             rows.append([name, str(threads), spread(ours), spread(theirs), spread(parts),
-                         log.verdict("raster", lambda v: v >= SCALING, parts) if threads == 16 else ""])
+                         log.verdict(case, lambda v: v >= SCALING, parts) if threads == 16 else ""])
     table("QR-6: speed-up over one thread, beside that of a loop that only computes",
           ["Pipeline", "Threads", "Its speed-up", "The loop's", "Part of it", f"At least {SCALING}"], rows)
 
@@ -379,7 +394,7 @@ def of_memory(log: Log) -> None:
     if not any(key[0] == "raster" for key in log.runs):
         tell_cells(log)
     rows = [[key[2], str(key[4]), engine.highest(runs), str(len(runs)),
-             log.below("raster", "memory", runs, BUDGET)]
+             log.below(key[2], "memory", runs, BUDGET)]
             for key, runs in log.runs.items() if key[0] == "memory"]
     table(f"QR-7: the highest peak with a budget of {BUDGET:,} MiB",
           ["Pipeline", "Threads", "MiB", "Runs", f"Below {BUDGET * OVER:,.0f}"], rows)
@@ -412,7 +427,7 @@ def of_remote(log: Log, part="remote", title="QR-5: the remote query, run by run
     rows = []
     for key, e in every:
         f, ours = e["fields"], key[1] == "lasr-rs"
-        row = ["lasr-rs" if ours else "lasR", key[2], str(e["round"]), "yes" if whole(e) else "no",
+        row = ["lasr-rs" if ours else "lasR", key[2] + (", on 17 CPUs" if key[1] == "lasr-spare" else ""), str(e["round"]), "yes" if whole(e) else "no",
                f"{wall(e):.1f}" if "wall_s" in f else "-", f"{float(f['cpu_s']):.1f}"]
         if ours:
             row += [*map(str, asked(e)[:3]), f"{asked(e)[3] / 1e6:.1f}"] if "io" in f else ["not known"] * 4
@@ -425,7 +440,8 @@ def of_remote(log: Log, part="remote", title="QR-5: the remote query, run by run
     if not ours:
         return
     done, judge = [e for e in ours if whole(e)], part == "remote"
-    theirs = [wall(e) for key, e in every if key[1] == "lasr" and whole(e)]
+    theirs = [wall(e) for key, e in every if key[1] != "lasr-rs" and whole(e)]
+    beside_both = {key[1] for key, e in every if key[1] != "lasr-rs" and whole(e)} == {"lasr", "lasr-spare"}
     why = ("a trial, on CPUs that were given" if log.setup["on"] != "own" else
            "not the query of QR-5" if log.setup["query"] != QUERY else
            f"fewer than {readers.LEAST} runs" if len(ours) < readers.LEAST else "")
@@ -449,7 +465,8 @@ def of_remote(log: Log, part="remote", title="QR-5: the remote query, run by run
               "no run of lasR is complete")
     # A run that failed took no time that could be held against lasR's.
     holds = len(done) == len(ours) and (not theirs or slowest <= min(theirs))
-    told = verdict("no more time than lasR's best", holds, "" if theirs else "there is no time of lasR")
+    told = verdict("no more time than lasR's best", holds, "" if beside_both else
+                   "there is no time of lasR on 16 CPUs and on 17")
     print(f"- The slowest run took {slowest:.1f} s, the whole process; {beside}{told}.")
     long = [e for e in ours if wall(e) >= ATTEMPT]
     print(f"- Attempts longer than IO-8 allows: {'not known' if long else 'none'}"

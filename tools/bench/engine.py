@@ -177,7 +177,7 @@ class Bench:
     """Runs processes, and writes what each gave to the log."""
 
     def __init__(self, arguments):
-        self.log = Path(arguments.log).open("a", encoding="utf-8")
+        self.log = Path(arguments.log).open("x", encoding="utf-8")
         self.data = Path(arguments.data).resolve()
         self.tiles = [str(self.data / name) for name in TILES]
         self.rounds, self.threads = arguments.rounds, arguments.threads
@@ -593,6 +593,10 @@ class Log:
         if not self.entries or self.cut and not cut:
             sys.exit("the log is cut: the script did not reach its end (--cut)")
         self.setup = self.entries[0]
+        if [e["part"] for e in self.entries].count("setup") != 1 or self.setup["part"] != "setup":
+            sys.exit("the log has not one beginning: one run was added to another")
+        if any(e["part"] == "done" for e in self.entries[:-1]):
+            sys.exit("the log goes on after its end")
         self.given_up = [e for e in self.entries if e["part"] == "given up"]
         # What both gave the same points for.
         self.same = {e["of"] for e in self.entries if e["part"] == "same"}
@@ -652,7 +656,8 @@ class Log:
         return "yes" if all(holds(median(values)) for values in lists) else "no"
 
     def below(self, of: str, part: str, runs: list, budget: float) -> str:
-        """Whether every process of a part stayed within the budget of QR-7."""
+        """Whether every process of a part stayed within the budget of QR-7: in as many
+        runs as QR-5 asks for, since QR-7 names no number."""
         if why := self.unjudged(of):
             return f"not judged: {why}"
         peaks = [peak(e) for e in runs]
@@ -662,7 +667,9 @@ class Log:
             return "not judged: a peak is not known"
         if self.cut or any(e["of"] == part for e in self.given_up):
             return "not judged: not every run was made"
-        return "yes"
+        if len(runs) < readers.LEAST:
+            return f"not judged: fewer than {readers.LEAST} runs, {len(runs)}"
+        return f"yes, in {len(runs)} runs"
 
 
 def wall(entry: dict) -> float:
@@ -673,6 +680,35 @@ def wall(entry: dict) -> float:
 def peak(entry: dict):
     """The highest resident memory in MiB, or None when it is not known."""
     return float(entry["fields"].get("peak_mib") or 0) or None
+
+
+def beside(log, of: str, theirs: list, ours: tuple) -> tuple:
+    """One of our runs beside the fastest of lasR's, which are keys with a name each:
+    its name, how much faster we are, whether we take no more time, the peak over its,
+    the same without what R takes before the run, and whether it is no more memory.
+    `theirs` has a key also for each run that should have been made."""
+    timed = []
+    for name, key in theirs:
+        counted = log.counted(key)
+        if counted:
+            timed.append((median(map(wall, counted)), name, key))
+    if not timed:
+        lacks = log.verdict(of, None, [])
+        return "-", [], lacks, [], [], lacks
+    _, name, best = min(timed)
+    speed = log.ratio(best, ours)
+    # One that was seldom or never timed may be the fastest.
+    counts = [[0] * len(log.counted(key)) for _, key in theirs]
+    time_verdict = log.verdict(of, lambda v: True, *counts)
+    if time_verdict == "yes":
+        time_verdict = log.verdict(of, lambda v: v >= 1, speed)
+    # Peaks count whatever disturbed the round.
+    pairs = [(peak(a), peak(b), float(b["fields"].get("before_mib", 0)))
+             for a, b in log.rounds(ours, best, all_of=True)]
+    if any(a is None or b is None or not before for a, b, before in pairs):
+        return name, speed, time_verdict, [], [], "not judged: a peak is not known"
+    whole, added = [a / b for a, b, _ in pairs], [a / max(b - before, 1) for a, b, before in pairs]
+    return name, speed, time_verdict, whole, added, log.verdict(of, lambda v: v <= 1, whole, added)
 
 
 def highest(runs: list) -> str:
@@ -697,6 +733,18 @@ def tell(log) -> None:
         print("**The points were not compared** with lasR's in this run.\n")
     for e in log.given_up:
         print(f"**The part `{e['of']}` was given up**, its rounds are not all here: {e['why'][:200]}\n")
+
+
+def tell_codecs(cells, cpu) -> None:
+    """How rasters are written, and what part of the CPU time of a run that is."""
+    print("`lasr` writes rasters as Deflate, level 6, and lasR as ZSTD, level 9; neither can write as "
+          "the other.")
+    if cells and "zstd_cpu_s" in cells:
+        times = [float(cells[f"{name}_cpu_s"]) for name in ("deflate", "zstd")]
+        part = "" if not cpu else f", {100 * times[0] / cpu:.2f} and {100 * times[1] / cpu:.2f} % of the " \
+                                  f"{cpu:.1f} s of a run of `lasr` on the fewest threads"
+        print(f"GDAL took {times[0]:.3f} and {times[1]:.3f} s of CPU to write the same cells so{part}.")
+    print()
 
 
 def spread(values: list, digits: int = 2) -> str:

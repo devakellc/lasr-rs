@@ -6,15 +6,17 @@
 #
 # First it looks at what the measurements need, and builds, so that what is missing is
 # said in the first minutes. Then come the PIECES, each into a directory of OUT with its
-# name. Each takes two and a half hours at most and stands for itself, so that a shorter
+# name. Each takes two hours at most and stands for itself, so that a shorter
 # gap in the work of the machine is of use too; those that PIECES names, or without it
-# the first five, which take some seven and three quarter hours:
+# the first seven, which take some ten hours:
 #
 # - engine: tools/bench/engine.sh, one tile, the four and the memory;
-# - raster: tools/bench/whole.sh, the raster of the four tiles beside lasR;
+# - raster: tools/bench/whole.sh, the raster of the four tiles beside lasR on 1 and 16
+#   threads, and raster8: the same on 8;
 # - remote: tools/bench/whole.sh, the memory of the raster and the remote queries;
 # - dtm: tools/bench/terrain.sh, the ground's surface, heights and canopy models;
 # - ground: tools/bench/terrain.sh, the classes of ground and noise;
+# - terrain: tools/bench/terrain.sh, the DTM and the heights of the four tiles in chunks;
 # - rest: the other parts of tools/bench/engine.sh, for its numbers;
 # - hosts: tools/bench/hosts.py, which needs no quiet machine.
 #
@@ -33,7 +35,7 @@ OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
-read -ra pieces <<<"${PIECES:-engine raster remote dtm ground}"
+read -ra pieces <<<"${PIECES:-engine raster raster8 remote dtm ground terrain}"
 
 missing() {
     echo "not begun: $1" >&2
@@ -41,7 +43,7 @@ missing() {
     exit 2
 }
 for one in "${pieces[@]}"; do
-    [[ " engine raster remote dtm ground rest hosts " == *" $one "* ]] || missing "no piece $one"
+    [[ " engine raster raster8 remote dtm ground terrain rest hosts " == *" $one "* ]] || missing "no piece $one"
 done
 [ -z "$(git status --porcelain)" ] || missing "commit first, a measurement of record names its commit"
 for tile in 502378 502379 503378 503379; do
@@ -71,11 +73,19 @@ cargo test --release -p lasr-io --lib --no-run
 
 status=0
 for one in "${pieces[@]}"; do
-    unset UNCHECKED NO_REPLAY
+    unset UNCHECKED NO_REPLAY THREADS
     echo "$one: begun at $(date -u -Is)"
     case $one in
     engine) script=engine parts="tile tiles memory" ;;
-    raster) script=whole parts="cells raster" ;;
+    raster)
+        # QR-6 needs one thread and 16 in the same round.
+        script=whole parts="cells raster"
+        export THREADS="1 16"
+        ;;
+    raster8)
+        script=whole parts="cells raster"
+        export THREADS=8
+        ;;
     remote)
         # The memory has a verdict only when the cells are lasR's; last, so that what
         # comes before is measured whatever they are.
@@ -84,6 +94,7 @@ for one in "${pieces[@]}"; do
         ;;
     dtm) script=terrain parts="dtm surfaces" ;;
     ground) script=terrain parts="ground noise" ;;
+    terrain) script=terrain parts="tiles" ;;
     rest)
         script=engine parts="most fine beyond small look"
         # The piece `engine` compares the points of the same program, and has the replay.

@@ -22,11 +22,13 @@ DONE = {"part": "done", "at": "now"}
 QUIET = {"steal_pct": 0.0, "foreign_cpus": 0.0}
 BUSY = {"steal_pct": 9.0, "foreign_cpus": 20.0}
 CELLS = {"part": "cells", "fields": {"same_place": "yes", "ours": "85253", "lasr": "85253",
-                                     "alone": "0", "differ": "0", "beyond_1_mm": "0", "most": "0.0"}}
+                                     "alone": "0", "differ": "0", "beyond_1_mm": "0", "most": "0.0",
+                                     "deflate_cpu_s": "0.12", "zstd_cpu_s": "0.16"}}
+POINTS = {"part": "points", "fields": {"same_points": "yes", "ours_points": "195851148"}}
 
 
 def ran(part: str, who: str, case: str, threads: int, n: int, wall: float, **more) -> dict:
-    what = {key: more.pop(key) for key in ("strategy", "file") if key in more}
+    what = {key: more.pop(key) for key in ("strategy", "file", "way") if key in more}
     fields = {"wall_s": wall, "cpu_s": wall * threads, "peak_mib": 1000} | more
     return {"part": part, "who": who, "case": case, "threads": threads, "round": n, "fields": fields,
             "watch": QUIET} | what
@@ -40,8 +42,10 @@ def of_engine() -> list:
 
 
 def of_whole() -> list:
-    runs = [CELLS]
+    runs = [CELLS, POINTS]
     for n in range(1, 8):
+        runs.append(ran("raster", "lasr-rs", "written", 1, n, 32.0))
+        runs.append(ran("raster", "lasr-rs", "written", 16, n, 2.5))
         for threads, ours, loop in ((1, 16.0, 16.0), (16, 1.25, 1.0)):
             runs.append(ran("raster", "loop", "compute", threads, n, loop))
             runs.append(ran("raster", "lasr-rs", "raster", threads, n, ours))
@@ -49,22 +53,23 @@ def of_whole() -> list:
                 if threads > 1 or who == "lasr":
                     runs.append(ran("raster", who, "raster-raster", threads, n, wall, strategy="nested",
                                     peak_mib=1500, before_mib=200))
-    runs += [ran("memory", "lasr-rs", "raster", 16, n, 2.0) for n in range(1, 4)]
+    runs += [ran("memory", "lasr-rs", case, 16, n, 2.0) for n in range(1, 6) for case in ("raster", "written")]
     for n in range(1, 6):
         counts = {"requests": 800, "retries": 1, "throttled": 0, "bytes": 1}
         runs.append(ran("remote", "lasr-rs", "defaults", 16, n, 30.0, status=0, kept=58_636_837,
                         io={"metadata": counts, "points": counts}))
-        runs.append(ran("remote", "lasr", "concurrent_files", 16, n, 150.0, status=0, npoints="58636837"))
+        runs.append(ran("remote", "lasr-spare" if n % 2 else "lasr", "concurrent_files", 16, n, 150.0, status=0, npoints="58636837"))
     return [SETUP, *runs, DONE]
 
 
 def of_terrain() -> list:
-    runs = [CELLS | {"part": "alike", "case": "dtm"}]
+    runs = [CELLS | {"part": "alike", "case": "dtm", "way": way} for way in ("one", "chunks")]
     for n in range(1, 8):
-        for threads in (1, 8):
+        for threads, way in ((1, "one"), (8, "one"), (8, "chunks")):
             for who, wall in (("lasr", 3.0), ("lasr-spare", 2.5), ("lasr-rs", 2.0)):
                 if threads > 1 or who != "lasr-spare":
-                    runs.append(ran("dtm", who, "dtm", threads, n, wall, file="tile"))
+                    peaks = {"peak_mib": 900} if who == "lasr-rs" else {"peak_mib": 1500, "before_mib": 200}
+                    runs.append(ran("dtm", who, "dtm", threads, n, wall, file="tile", way=way, **peaks))
     return [SETUP, *runs, DONE]
 
 
@@ -101,7 +106,7 @@ class Tables(unittest.TestCase):
 
     def test_a_whole_log_of_the_engine(self):
         self.assertEqual(self.tile(of_engine()), "yes")
-        self.assertEqual(self.budget(of_engine()), "yes")
+        self.assertEqual(self.budget(of_engine()), "yes, in 7 runs")
 
     def test_lasr_on_one_cpu_more_decides_too(self):
         entries = of_engine()
@@ -138,6 +143,18 @@ class Tables(unittest.TestCase):
         text = self.shown(engine, entries, ("memory",))
         self.assertIn("| 9000 |", text)
         self.assertEqual(self.budget(entries), "no")
+
+    def test_too_few_runs_for_the_memory(self):
+        entries = [e for e in of_engine() if e["part"] != "memory" or e["round"] < 5]
+        self.assertEqual(self.budget(entries), "not judged: fewer than 5 runs, 4")
+        next(e for e in entries if e["part"] == "memory")["fields"]["peak_mib"] = 9000
+        self.assertEqual(self.budget(entries), "no")
+
+    def test_a_log_that_was_added_to(self):
+        once = of_engine()
+        for entries in (once + once, once + once[1:], once[:-1] + once, once[1:]):
+            with self.assertRaises(SystemExit):
+                self.shown(engine, entries, (), cut=True)
 
     def test_a_peak_that_is_not_known(self):
         entries = of_engine()
@@ -178,7 +195,42 @@ class Tables(unittest.TestCase):
     def test_a_whole_log_of_the_program(self):
         self.assertEqual(self.raster(of_whole()), ("yes", "yes"))
         self.assertEqual(self.scaling(of_whole()), "yes")
-        self.assertEqual(self.memory(of_whole()), "yes")
+        self.assertEqual(self.memory(of_whole()), "yes, in 5 runs")
+        self.assertIn("0.75 and 1.00 % of the 16.0 s", self.shown(whole, of_whole(), ("raster",)))
+
+    def test_the_points_that_were_written(self):
+        """What writes points has a verdict only when they are those of the tiles."""
+        def written(entries: list) -> tuple:
+            text = self.shown(whole, entries, ("scaling", "memory"))
+            return (self.rows(text, "| the raster and the points | 16")[0],
+                    self.rows(text, "| written | 16")[0])
+
+        self.assertEqual(written(of_whole()), ("yes", "yes, in 5 runs"))
+        without = [e for e in of_whole() if e["part"] != "points"]
+        other = copy(of_whole())
+        next(e for e in other if e["part"] == "points")["fields"]["same_points"] = "no"
+        for entries, why in ((without, "were not compared"), (other, "not those of the tiles")):
+            for verdict in written(entries):
+                self.assertIn(why, verdict)
+            # The raster alone has nothing to do with them.
+            self.assertEqual((self.scaling(entries), self.memory(entries)), ("yes", "yes, in 5 runs"))
+
+    def test_rasters_without_cells(self):
+        entries = copy(of_whole())
+        entries[1]["fields"] |= {"ours": "0", "lasr": "0"}
+        for verdict in (*self.raster(entries), self.scaling(entries), self.memory(entries)):
+            self.assertEqual(verdict, "not judged: the rasters have no cells")
+
+    def test_no_run_of_lasr_on_one_cpu_more(self):
+        entries = [e for e in of_whole() if e.get("who") != "lasr-spare"]
+        self.assertIn("fewer than 5 rounds", self.raster(entries)[0])
+        self.assertIn("no time of lasR on 16 CPUs and on 17", self.remote(entries)[2])
+        # One strategy without it is enough.
+        entries = of_whole()
+        entries[-1:-1] = [ran("raster", "lasr", "raster-raster", 16, n, 9.0, strategy="other") for n in range(1, 8)]
+        self.assertIn("fewer than 5 rounds", self.raster(entries)[0])
+        entries = [e for e in of_terrain() if e.get("who") != "lasr-spare"]
+        self.assertIn("fewer than 5 rounds", self.dtm(entries, 8))
 
     def test_cells_that_are_not_those_of_lasr(self):
         for field, value in (("differ", "41000"), ("alone", "1"), ("same_place", "no")):
@@ -263,7 +315,7 @@ class Tables(unittest.TestCase):
 
     def test_an_incomplete_run_of_lasr(self):
         entries = of_whole()
-        theirs = [e for e in entries if e["part"] == "remote" and e["who"] == "lasr"]
+        theirs = [e for e in entries if e["part"] == "remote" and e["who"] != "lasr-rs"]
         theirs[0]["fields"] |= {"npoints": "1000", "wall_s": 3.0}
         theirs[1]["fields"] |= {"status": 1, "wall_s": 2.0}
         text = self.shown(whole, entries, ("remote",))
@@ -284,21 +336,31 @@ class Tables(unittest.TestCase):
 
     # The terrain: the exit of phase 3.
 
-    def dtm(self, entries: list, threads: int) -> str:
-        return self.rows(self.shown(terrain, entries, ("dtm",)), f"| dtm | tile | {threads}")[0]
+    def dtm(self, entries: list, threads: int, way="one chunk") -> str:
+        return self.exit(entries, threads, way)[4]
+
+    def exit(self, entries: list, threads: int, way="one chunk") -> list:
+        text = self.shown(terrain, entries, ("dtm",)).split("**The exit")[1]
+        line = next(line for line in text.splitlines() if line.startswith(f"| {way} | {threads} |"))
+        return line.strip("| ").split(" | ")
 
     def test_a_whole_log_of_terrain(self):
-        self.assertEqual([self.dtm(of_terrain(), threads) for threads in (1, 8)], ["yes"] * 2)
+        for threads, way in ((1, "one chunk"), (8, "one chunk"), (8, "chunks")):
+            row = self.exit(of_terrain(), threads, way)
+            self.assertEqual((row[4], row[7]), ("yes", "yes"))
 
     def test_a_dtm_that_is_not_that_of_lasr(self):
         for field, value, holds in (("beyond_1_mm", "17", True), ("beyond_1_mm", "18", False),
-                                    ("alone", "18", False), ("most", "0.2", False),
-                                    ("same_place", "no", False)):
+                                    ("alone", "18", False), ("most", "0.2", False), ("most", "nan", False),
+                                    ("same_place", "no", False), ("ours", "0", False), ("lasr", "0", False)):
             entries = copy(of_terrain())
             entries[1]["fields"][field] = value
-            verdict = self.dtm(entries, 1)
-            self.assertEqual(verdict, "yes" if holds else verdict)
-            self.assertEqual(verdict.startswith("not judged"), not holds)
+            row = self.exit(entries, 1)
+            for verdict in (row[4], row[7]):
+                self.assertEqual(verdict, "yes" if holds else verdict)
+                self.assertEqual(verdict.startswith("not judged"), not holds)
+            # The run in chunks has cells of its own.
+            self.assertEqual(self.dtm(entries, 8, "chunks"), "yes")
         entries = [e for e in of_terrain() if e["part"] != "alike"]
         self.assertIn("were not compared", self.dtm(entries, 1))
 
@@ -310,12 +372,27 @@ class Tables(unittest.TestCase):
         entries[1]["case"] = "pit_fill"
         self.assertIn("**not known**", self.shown(terrain, entries, ("alike",)))
 
-    def test_a_dtm_beside_lasr_on_one_cpu_more(self):
+    def test_the_fastest_way_of_lasr_decides_for_the_dtm(self):
+        for who in ("lasr", "lasr-spare"):
+            entries = of_terrain()
+            for e in entries:
+                if e.get("who") == who and e["way"] == "chunks":
+                    e["fields"]["wall_s"] = 1.0
+            self.assertEqual([self.dtm(entries, 1), self.dtm(entries, 8), self.dtm(entries, 8, "chunks")],
+                             ["yes", "no", "no"])
+        entries = [e for e in of_terrain() if e.get("who") == "lasr-rs" or e.get("way") != "chunks"
+                   or e["part"] == "alike"]
+        self.assertIn("fewer than 5 rounds", self.dtm(entries, 8))
+
+    def test_the_peak_of_the_dtm(self):
         entries = of_terrain()
         for e in entries:
-            if e.get("who") == "lasr-spare":
-                e["fields"]["wall_s"] = 1.0
-        self.assertEqual([self.dtm(entries, threads) for threads in (1, 8)], ["yes", "no"])
+            if e.get("who") == "lasr-rs":
+                e["fields"]["peak_mib"] = 1400
+        self.assertEqual(self.exit(entries, 1)[7], "no")
+        for e in entries:
+            e.get("fields", {}).pop("before_mib", None)
+        self.assertIn("a peak is not known", self.exit(entries, 1)[7])
 
     def test_every_second_round_runs_backwards(self):
         for n, order in ((1, [0, 1, 2]), (2, [2, 1, 0])):
