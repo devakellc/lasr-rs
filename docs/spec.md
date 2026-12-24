@@ -4674,7 +4674,7 @@ for the filters of cells, whose needs are in their own requirements.
 | `load_raster` | 0 | | raster, one band |
 | `load_matrix` | 0 | | matrix |
 | `focal`, `pit_fill` | by their windows | a raster | raster |
-| `spikefree` | 2 m | | raster, one band |
+| `spikefree` | 20 m | | raster, one band |
 | `classify_with_sor` | 10 m | | none |
 | `classify_with_ipf` | `radius` | | none |
 | `classify_with_ivf` | the larger of `res_x` and `res_y` | | none |
@@ -4775,11 +4775,12 @@ for the filters of cells, whose needs are in their own requirements.
 - **ST-16.** `spikefree`. The surface is that of AL-9, over the points of the
   chunk that pass the filter, those of its buffer included: the highest point of
   each cell of a coarse grid goes in first, as in lasR, and then all from the
-  highest to the lowest, in `f64`, equal heights by X and then Y (D286); lasR
-  compares them in `f32`, which fails for some files (V340), and leaves the
-  order of equal ones to its library. Cells are sampled at their centres. A
-  `freeze_distance` of 0 adapts it to the density, as in lasR. Where the coarse
-  cells begin is OQ-302.
+  highest to the lowest, in `f64`, those of one height by a number that mixes X
+  and Y (D308); lasR compares them in `f32`, which fails for some files (V340),
+  and leaves the order of equal ones to its library. Cells are sampled at their
+  centres. A `freeze_distance` of 0 adapts it to the density, as in lasR. The
+  coarse cells begin at the corner of the box of the whole run, in every chunk
+  (D306). The buffer need is 20 m, not lasR's 2 (D307).
 - **ST-17.** `classify_with_sor`, `_ipf` and `_ivf`. The neighbours are the points
   that pass the filter, and only these get the class (EN-29, V301). The mean and
   the deviation of `sor` are those of a chunk with its buffer, as in lasR
@@ -4876,21 +4877,26 @@ The stages are parts of phase 3.
   at places or at the centres of the cells of a grid. First goes in the highest
   point of each square cell of 20 × `freeze_distance`, at most 10 and 10 when
   `freeze_distance` is 0, in the unit of the coordinates. Then all points go in
-  from the highest to the lowest, of equal ones the one with the smaller X, then
-  Y, first, so that the surface is a function of the set of points. The first
-  ones go in mixed, and so do many points of one height when none of them
-  freezes a triangle, which gives the same surface and keeps flat ground from
-  taking a time that grows far faster than its points (AL-7). A point whose
-  triangle has no side longer than `freeze_distance` and three corners at least
+  from the highest to the lowest, and points of one height by a number that
+  mixes X and Y, the least first (D308): SplitMix64 of X · 2³² + Y, both as
+  stored, as 32 bits, mirrored where the scale is below 0. No two places have
+  one number, so that X, Y and the place in the cloud decide nothing more, and
+  the surface is a function of the set of points. The mix is a part of the
+  result and does not change. Points stored with another scale or offset have
+  other numbers, and those of one height another order, so that the chunks of a
+  run need one scale and one offset. The first ones go in by that number alone,
+  as any order gives the same triangles there. So neither flat ground nor a
+  slope goes in sorted by place where the points are far apart, which would take
+  a time that grows far faster than the points (AL-7). A point whose triangle
+  has no side longer than `freeze_distance` and three corners at least
   `height_buffer` above it freezes the triangle and is left out. Heights are
   compared in `f64`; both parameters are rounded to `f32`, as in lasR. With a
   `freeze_distance` of 0 the longest side is 1.96 × s + 1.42, where s is 1/√d
   for a density d of the points in the cell of 5 by 5 around the point, and 10
   where d is below 0.05, as in lasR. Both kinds of cells begin at a corner that
-  the caller gives, or at that of all its points (OQ-302). The points go in on
-  one thread; sorting them, looking whether points of one height freeze a
-  triangle and filling the cells use all. At most 284 bytes are held for each
-  point (EN-13), those of AL-8 included.
+  the caller gives, or at that of all its points (D306). The points go in on one
+  thread; sorting them and filling the cells use all. At most 284 bytes are held
+  for each point (EN-13), those of AL-8 included.
 
 ## 9. Command line
 
@@ -5547,7 +5553,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V318 | The random amounts of V296 bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
 | V321 | A point on the side of a frozen triangle splits it when the triangle beyond, which is not frozen, is the one that was found: `delaunayInsertion` asks the found triangle alone. One half stays frozen, the other is open to points again (set `side` of `tests/golden/delaunay/frozen.txt`, computed by lasR's code in the reference image) | The point is refused (AL-7, OQ-279) | A frozen triangle is there at the end, and which triangle was found decides nothing |
 | V322 | `classify_with_ptd` leaves out, in each pass, the points whose cell of 1 unit had no change in the pass before, also when the present pass has already changed it, so that the size of the cells is a part of the result: with cells of 5 units in place of 1, 5 of some 72,700 ground points differ (the first 300,000 points of a benchmark tile, `res` 20, lasR's code compiled with either size) | A point is left out only when nothing changed since it was looked at (AL-8) | The cells are there for speed |
-| V323 | `spikefree` sorts by Z in single precision and `classify_with_ptd` by Z, both with `std::sort`, which leaves the order of equal heights open. The same points in another order in the file give another surface: 25 of 6,938 cells differ, by up to 12.6 m (the first 300,000 points of a benchmark tile, 1 m cells, `freeze_distance` 2, lasR's code compiled alone) | An order without ties (AL-7, OQ-281) | EN-40 |
+| V323 | `spikefree` sorts by Z in single precision and `classify_with_ptd` by Z, both with `std::sort`, which leaves the order of equal heights open. The same points in another order in the file give another surface: 25 of 6,938 cells differ, by up to 12.6 m (the first 300,000 points of a benchmark tile, 1 m cells, `freeze_distance` 2, lasR's code compiled alone) | An order without ties (AL-7, AL-9, D308) | EN-40 |
 | V324 | The outer square of the incremental triangulation has its corners 10⁸ units from the middle of the box of the points | At the ends of the numbers that can be stored (AL-6, OQ-280). Slivers along the hull are missing in both, but not the same ones | Every test is on whole numbers, and the box decides nothing |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
@@ -5757,10 +5763,10 @@ they stay cheap:
 | OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a). Answered on 2026-12-24 (D283): (a) | Answered; the warning with the stages |
 | OQ-279 | A point on the side between a frozen triangle and one that is not (AL-7). Options: (a) it is refused, as in the frozen triangle, as built; (b) it splits both, as lasR does when it finds the other triangle first (V321), and both halves of the frozen one stay frozen; (c) as lasR, whichever is found first. With (a) the point is lost for the triangle beyond too, which for points of a survey is rare and for gridded ones is not. Recommendation: (a). Answered on 2026-12-24 (D284): (a) | Answered; built |
 | OQ-280 | The outer square of the incremental triangulation (AL-6). Options: (a) at the ends of the numbers that can be stored, as built: the triangles depend on the points alone, but a cloud whose X and Y are both stored as numbers near ±2³¹ loses more slivers along its hull, and a point on the last step is refused, which the stage reports; (b) around the box of the points, as lasR: the box is a part of the result, and points in the whole range of the numbers do not fit; (c) corners at infinity, which loses no sliver, with a test of its own for every triangle along the hull. Recommendation: (a). Answered on 2026-12-24 (D285): (a) | Answered; built |
-| OQ-281 | The order of points at one height, where the order decides the result: `classify_with_ptd` and `spikefree` (AL-7). lasR leaves it open (V323). Options: (a) by the place in the cloud, so that the order of the points in the file is a part of the result, and that of the files of a chunk; (b) by X, then Y, then the place in the cloud: the surface is a function of the set of points, for one more comparison between equal heights. Recommendation: (b). Answered on 2026-12-24 (D286): (b) for `spikefree`, (a) in lasR's order for `classify_with_ptd` | Answered |
+| OQ-281 | The order of points at one height, where the order decides the result: `classify_with_ptd` and `spikefree` (AL-7). lasR leaves it open (V323). Options: (a) by the place in the cloud, so that the order of the points in the file is a part of the result, and that of the files of a chunk; (b) by X, then Y, then the place in the cloud: the surface is a function of the set of points, for one more comparison between equal heights. Recommendation: (b). Answered on 2026-12-24 (D286): (b) for `spikefree`, (a) in lasR's order for `classify_with_ptd`; for `spikefree` changed by D308 | Answered |
 | OQ-302 | Where the cells of `spikefree` begin (AL-9, V339). Options: (a) at the corner of the box of each chunk, as lasR: with a `freeze_distance` of 0 a tenth of the cells changes with the cut of the run; (b) at multiples of their size: the same in every chunk, but no longer lasR's surface, even in one chunk; (c) at the corner of the box of the whole run, which the stage gives to every chunk: lasR's surface in one chunk, and the same in several. The kernel takes the corner, and without one does (a). Recommendation: (c). Answered on 2026-12-24 (D306): (c) | Answered; the kernel takes the corner, the stage is P3b-6's |
 | OQ-303 | The need of `spikefree` for points around a chunk, 2 m in lasR. In chunks of 100 m, of 327,184 cells of 0.5 m of `Topography.las`, 17,814 differ from the whole by more than 1 mm with a buffer of 2 m, 866 of them by more than 1 m; 10,915 and 141 with 5; 1,407 and 142 with 20; none with 160. Which cells are sure cannot be told as for a triangulation (AL-3), since what froze depends on points farther away. Options: (a) 2 m, as lasR; (b) 20 m, as `triangulate`; (c) 2 m and a warning in runs of several chunks. Recommendation: (b). Answered on 2026-12-24 (D307): (b) | Answered; to be built by P3b-6 |
-| OQ-304 | How points of one height are ordered in `spikefree`, once more (D286). By X and then Y the surface is one of the set of points, but flat ground goes in as a sweep, whose time grows far faster than the points. The kernel puts such points in mixed where that cannot show, but not when one of them freezes a triangle, as water beside a canopy has it: then 1,000,000 points of one height, 100 to the square metre, take 22 s in place of 4. Options: (a) as decided and built; (b) by a number that mixes X and Y, the same for the same place: also a function of the set of points, without the special case, and 1.8 to 2.9 s for every such raster that was tried. On the square of `docs/benchmarks.md` 717 cells of 160,000 then differ from lasR in place of 732. Recommendation: (b). Answered on 2026-12-24 (D308): (b) | Answered; to be built by P3b-3b |
+| OQ-304 | How points of one height are ordered in `spikefree`, once more (D286). By X and then Y the surface is one of the set of points, but flat ground goes in as a sweep, whose time grows far faster than the points. The kernel puts such points in mixed where that cannot show, but not when one of them freezes a triangle, as water beside a canopy has it: then 1,000,000 points of one height, 100 to the square metre, take 22 s in place of 4. Options: (a) as decided and built; (b) by a number that mixes X and Y, the same for the same place: also a function of the set of points, without the special case, and 1.8 to 2.9 s for every such raster that was tried. On the square of `docs/benchmarks.md` 717 cells of 160,000 then differ from lasR in place of 732. Recommendation: (b). Answered on 2026-12-24 (D308): (b) | Answered; built |
 
 ## 15. References
 
@@ -7626,8 +7632,8 @@ P3b-2, the triangulation to which points are added one by one (2026-12-24), in
 
 P3b-3b, the kernel of `spikefree` (2026-12-24), in `lasr_algo::spikefree`:
 
-- New: AL-9; V339 to V341; OQ-302 to OQ-304.
-- ST-16 says that equal heights go in by X and then Y (D286).
+- New: AL-9; V339 to V341; OQ-302 to OQ-304, answered by D306 to D308.
+- ST-16 follows D306 to D308, and the table before ST-10 has the need of D307.
 
 P2a-7a, what `write_las` writes, before it is a stage of the engine
 (2026-12-24), in `lasr_engine::write_las`:

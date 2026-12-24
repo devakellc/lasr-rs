@@ -14,14 +14,26 @@
 //! # The order of the points
 //!
 //! The order decides the result. First goes the highest point of each cell of a
-//! coarse grid, then every point from the highest to the lowest; of equal heights
-//! the one with the smaller X, then the smaller Y, is the higher (OQ-281). Two
-//! points that are alike in all three numbers are the same for the surface. The
-//! surface is therefore a function of the set of points: neither their order nor
-//! the number of threads is in it. Points of one height are put in mixed all the
-//! same where that gives the same surface, since flat ground in the order of X takes
-//! a time that grows far faster than the points. lasR leaves the order of equal heights open
-//! (V323).
+//! coarse grid, then every point from the highest to the lowest. Points of one
+//! height go by a number that mixes X and Y, the least first (D308): SplitMix64 of
+//! X · 2³² + Y, both as they are stored, as 32 bits, and mirrored where the scale is
+//! below 0 ([`Plane::site`]). No two
+//! places have one number, so that points that tie are alike in X, Y and Z, and the
+//! same for the surface. The surface is therefore a function of the set of points:
+//! neither their order nor the number of threads is in it. lasR leaves the order of
+//! equal heights open (V323).
+//!
+//! **The mix is a part of the result and does not change.** Stored with another
+//! scale or offset, the same points have other numbers: points of one height then
+//! go in in another order, and the surface can differ as one of lasR's does when
+//! the points are shuffled. The chunks of a run must therefore all have the scale and
+//! offset of the run.
+//!
+//! By X and then Y flat ground would be a sweep, which takes a time that grows far
+//! faster than the points ([`incremental`](crate::delaunay::incremental)). For the
+//! same reason the first points go in by their mixed numbers alone, whatever their
+//! heights: a slope from the highest down is a sweep too, and as nothing is frozen
+//! yet, any order gives the same triangles.
 //!
 //! # Threads
 //!
@@ -120,20 +132,25 @@ impl Squares {
     }
 }
 
-/// A point as one number, which orders the points: the highest first, then by X
-/// and Y.
+/// A point as one number, which orders the points: the highest first, then by the
+/// mixed number of its place.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Key(u128);
 
 impl Key {
-    fn new([x, y]: Site, z: i32) -> Self {
-        let up = |v: i32| u128::from((v as u32) ^ (1 << 31));
-        Self(up(!z) << 64 | up(x) << 32 | up(y))
+    fn new(site: Site, z: i32) -> Self {
+        let up = (!z) as u32 ^ (1 << 31);
+        Self(u128::from(up) << 64 | u128::from(mix(site)))
+    }
+
+    #[inline]
+    fn mixed(self) -> u64 {
+        self.0 as u64
     }
 
     #[inline]
     fn site(self) -> Site {
-        [self.0 >> 32, self.0].map(|v| (v as u32 ^ (1 << 31)) as i32)
+        unmix(self.mixed())
     }
 
     #[inline]
@@ -142,20 +159,25 @@ impl Key {
     }
 }
 
-/// The points of one height from which on it is asked whether they can go in mixed.
-const MANY: usize = 1024;
+/// SplitMix64 (Steele, Lea and Flood 2014) of a place, a permutation of the numbers
+/// of 64 bits. A part of the result: it does not change.
+#[inline]
+fn mix([x, y]: Site) -> u64 {
+    let v = u64::from(x as u32) << 32 | u64::from(y as u32);
+    let v = v.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    let v = (v ^ v >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    let v = (v ^ v >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+    v ^ v >> 31
+}
 
-/// The numbers below `len`, each once, in an order in which every part of it is
-/// spread over all of them. Points sorted by place that go in one beside the other
-/// take far longer ([`incremental`](crate::delaunay::incremental)).
-fn mixed(len: usize) -> impl Iterator<Item = usize> {
-    // Steps of the golden section around a circle of 2^bits, which an odd step
-    // goes through once.
-    let size = len.next_power_of_two() as u64;
-    let step = (size as f64 * 0.618_033_988_749_895) as u64 | 1;
-    (0..size)
-        .map(move |k| (k.wrapping_mul(step) & (size - 1)) as usize)
-        .filter(move |&k| k < len)
+/// The place of a mixed number.
+#[inline]
+fn unmix(v: u64) -> Site {
+    // The factors are the inverses of those above modulo 2^64.
+    let v = (v ^ v >> 31 ^ v >> 62).wrapping_mul(0x3196_42b2_d24d_8ec3);
+    let v = (v ^ v >> 27 ^ v >> 54).wrapping_mul(0x96de_1b17_3f11_9089);
+    let v = (v ^ v >> 30 ^ v >> 60).wrapping_sub(0x9e37_79b9_7f4a_7c15);
+    [(v >> 32) as i32, v as i32]
 }
 
 /// What freezes a triangle.
@@ -272,12 +294,13 @@ impl Surface {
         let mut seen = HashSet::new();
         let mut first = |p: &Key| seen.insert(coarse.cell(plane.coordinates(p.site())));
         // Less than 2^30 points.
-        let first: Vec<u32> = (0..points.len() as u32)
+        let mut first: Vec<u32> = (0..points.len() as u32)
             .filter(|&k| first(&points[k as usize]))
             .collect();
         drop(seen);
-        for k in mixed(first.len()) {
-            let point = points[first[k] as usize];
+        first.par_sort_unstable_by_key(|&k| points[k as usize].mixed());
+        for &k in &first {
+            let point = points[k as usize];
             // None is frozen yet, so that any order gives the same triangles. A
             // point at the end of the numbers is counted below.
             if let Insertion::New(_) = surface.tin.insert(point.site()) {
@@ -291,32 +314,10 @@ impl Surface {
             Reach::adaptive(&plane, corner, north, &points)
         };
         let rule = Rule { reach, buffer };
-        for level in points.chunk_by(|a, b| a.z() == b.z()) {
-            let height = height(level[0].z());
-            if level.len() >= MANY && !surface.any_freezes(level, height, &rule) {
-                for k in mixed(level.len()) {
-                    surface.take(level[k].site(), height, &rule);
-                }
-            } else {
-                for point in level {
-                    surface.take(point.site(), height, &rule);
-                }
-            }
+        for point in &points {
+            surface.take(point.site(), height(point.z()), &rule);
         }
         Ok(surface)
-    }
-
-    /// Whether one of the points of a height would freeze its triangle now. When
-    /// none would, none will when they are inserted, in whatever order: every new
-    /// triangle has one of them as a corner, which is not above the others. All of
-    /// them go in then but those in triangles that are frozen already, and around
-    /// these there is one triangulation of the points.
-    fn any_freezes(&self, level: &[Key], height: f64, rule: &Rule) -> bool {
-        level.par_iter().with_min_len(256).any(|point| {
-            let site = point.site();
-            let triangle = self.tin.locate(site);
-            triangle.is_some_and(|t| !self.tin.is_frozen(t) && self.freezes(t, site, height, rule))
-        })
     }
 
     /// Whether a point freezes the triangle that holds it.
@@ -511,7 +512,7 @@ mod tests {
     /// The rules once more, step by step, on lists alone.
     fn plain(points: &[[i32; 3]], parameters: Parameters) -> Surface {
         let mut order = points.to_vec();
-        order.sort_by_key(|&[x, y, z]| (-z, x, y));
+        order.sort_by_key(|&[x, y, z]| (-z, mix([x, y]), x, y));
         let floor = |v: i32| f64::from(v) * CENTIMETRES;
         let low = [0, 1].map(|k| floor(points.iter().map(|p| p[k]).min().unwrap()).floor());
         let high = floor(points.iter().map(|p| p[1]).max().unwrap());
@@ -599,8 +600,7 @@ mod tests {
         }
     }
 
-    /// Frozen triangles, and then many points of one height around them, which go in
-    /// mixed.
+    /// Frozen triangles, and then many points of one height around them.
     #[test]
     fn many_points_of_one_height_give_the_surface_of_the_rules() {
         let mut random = Random(12);
@@ -611,7 +611,7 @@ mod tests {
             let mut points = random.cloud(200, 1500, step, 1);
             points.iter_mut().for_each(|p| p[2] = 1000);
             for z in [500, 490, 100] {
-                let level = random.cloud(MANY + 700, 1500, step, 1);
+                let level = random.cloud(1700, 1500, step, 1);
                 points.extend(level.iter().map(|p| [p[0], p[1], z]));
             }
             let parameters = parameters(1.3, 0.5);
@@ -631,36 +631,72 @@ mod tests {
         assert!(most > 20, "{most} frozen");
     }
 
+    /// The mix is a part of the result: these numbers stay as they are. The first is
+    /// the first of SplitMix64 from the seed 0, and all are worked out apart.
     #[test]
-    fn mixed_numbers_are_spread_and_come_once() {
-        for len in [0, 1, 2, 3, 7, 64, 1000, 1025, 4095] {
-            let mut all: Vec<usize> = mixed(len).collect();
-            for part in [len / 16, len / 3] {
-                let mut first = all[..part].to_vec();
-                first.extend([0, len]);
-                first.sort_unstable();
-                let widest = first.windows(2).map(|w| w[1] - w[0]).max().unwrap();
-                assert!(
-                    part == 0 || widest <= 10 * len / part,
-                    "{widest} of {len}, {part}"
-                );
+    fn the_mixed_number_of_a_place_does_not_change() {
+        for (site, number) in [
+            ([0, 0], 0xe220_a839_7b1d_cdaf),
+            ([0, 1], 0x910a_2dec_8902_5cc1),
+            ([1, 0], 0xc42c_5a1a_a382_0138),
+            ([-1, -1], 0xe4d9_7177_1b65_2c20),
+            ([48126000, -1234567], 0x63c1_12aa_f675_08f1),
+            ([-2147483648, 2147483647], 0x1939_1b55_6c95_9740),
+        ] {
+            assert_eq!(mix(site), number, "{site:?}");
+        }
+        let mut random = Random(2);
+        let ends = [i32::MIN, -1, 0, 1, i32::MAX];
+        let mut sites: Vec<Site> = ends.iter().flat_map(|&x| ends.map(|y| [x, y])).collect();
+        sites.extend((0..1000).map(|_| [random.below(i32::MAX), -random.below(i32::MAX)]));
+        for site in sites {
+            for z in ends {
+                let key = Key::new(site, z);
+                assert_eq!((key.site(), key.z()), (site, z));
+                assert!(z == i32::MAX || Key::new([7, 7], z + 1) < key);
             }
-            all.sort_unstable();
-            assert!(all.into_iter().eq(0..len));
         }
     }
 
-    /// Flat ground on a grid, `step` hundredths apart, in time.
-    fn flat(side: i32, step: i32, seconds: u64) {
+    /// Two points of one height between three high ones, of which the first of the
+    /// two leaves no triangle whole for the other.
+    #[test]
+    fn of_equal_heights_the_least_mixed_number_goes_in_first() {
+        let mut firsts = [0; 2];
+        for at in 0..40 {
+            let (a, b) = ([10 + at, 20], [20, 12 + at]);
+            let points = [
+                [0, 0, 1000],
+                [0, 100, 1000],
+                [100, 0, 1000],
+                [a[0], a[1], 900],
+                [b[0], b[1], 900],
+            ];
+            // The sides are too long to freeze.
+            let made = surface(&points, parameters(1.4, 0.5));
+            let first = if mix(a) < mix(b) { a } else { b };
+            firsts[usize::from(first == b)] += 1;
+            assert_eq!(made.tin.site(OUTER + 3), first);
+        }
+        assert!(firsts.iter().all(|&n| n > 5), "{firsts:?}");
+    }
+
+    /// A grid, `step` hundredths apart, in time: flat, or with a `slope` that makes
+    /// each point higher than the one before.
+    fn flat(side: i32, step: i32, slope: i32, seconds: u64) {
         let points: Vec<_> = (0..side * side)
-            .map(|k| [k / side * step, k % side * step, 70])
+            .map(|k| [k / side * step, k % side * step, 70 + k * slope])
             .collect();
         let start = std::time::Instant::now();
         let made = surface(&points, parameters(1.0, 0.5));
         let time = start.elapsed();
         assert_eq!(made.heights.len(), points.len() + 4);
         let middle = f64::from(side * step) * 0.004_321;
-        assert_eq!(made.at(middle, middle), Some(70.0 * CENTIMETRES));
+        let at = made.at(middle, middle).unwrap();
+        let height = 0.7 + middle / f64::from(step) * f64::from((side + 1) * slope);
+        // A place is known to 1/65536 of a step.
+        let near = 1e-9 + 0.01 * f64::from((side + 1) * slope) / 65536.0;
+        assert!((at - height).abs() < near, "{at}, not {height}");
         assert!(
             time.as_secs() < seconds,
             "{side} by {side}, {step} apart: {time:?}"
@@ -670,16 +706,18 @@ mod tests {
     #[test]
     fn flat_ground_ends() {
         for step in [1, 100, 1000] {
-            flat(80, step, 60);
+            flat(80, step, 0, 60);
+            flat(80, step, 1, 60);
         }
     }
 
-    /// In the order of X and Y alone, none of the first and the last ends in time.
+    /// Flat, and a slope, which its heights sort by place.
     #[test]
     #[ignore = "takes a minute, or many without optimization"]
     fn a_million_points_of_flat_ground_end() {
         for step in [1, 10, 100, 1000] {
-            flat(1000, step, 60);
+            flat(1000, step, 0, 60);
+            flat(1000, step, 1, 60);
         }
     }
 

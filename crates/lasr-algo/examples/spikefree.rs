@@ -2,11 +2,12 @@
 //!
 //! ```text
 //! spikefree LAS RES FREEZE_DISTANCE HEIGHT_BUFFER [OUT]
-//! spikefree flat SIDE STEP FREEZE_DISTANCE
+//! spikefree flat SIDE STEP FREEZE_DISTANCE [SLOPE]
 //! spikefree LAS RES FREEZE_DISTANCE HEIGHT_BUFFER chunks SIZE BUFFER [own]
 //! ```
 //!
-//! `flat` is a grid of SIDE by SIDE points of one height, STEP steps of 0.01 apart.
+//! `flat` is a grid of SIDE by SIDE points of one height, STEP steps of 0.01 apart, or SLOPE
+//! steps of Z higher with each point, along Y and then X.
 //! With `chunks`, the cells of chunks of SIZE with the points up to BUFFER beside
 //! them are compared with those of the whole. With `own` the cells of the density
 //! begin at the corner of each chunk, as in lasR.
@@ -24,12 +25,13 @@ fn main() {
     let number = |k: usize| args[k].parse::<f64>().expect("a number");
     if args[1] == "flat" {
         let (side, step) = (number(2) as i32, number(3) as i32);
+        let slope = args.get(5).map_or(0, |_| number(5) as i32);
         let columns = [
             (0..side * side)
                 .map(|k| k / side * step)
                 .collect::<Vec<_>>(),
             (0..side * side).map(|k| k % side * step).collect(),
-            vec![0; (side * side) as usize],
+            (0..side * side).map(|k| k * slope).collect(),
         ];
         let parameters = Parameters {
             freeze_distance: number(4),

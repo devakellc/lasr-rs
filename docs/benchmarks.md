@@ -3395,22 +3395,22 @@ only:
 |---|---|---|---|---|
 | `Topography.las`, the first point of each height | 326,920 | 0 | | |
 | `Topography.las` | 326,940 | 0 | 0 | |
-| `MixedConifer.las` | 32,375 | 25 | 18 | 0 |
-| Square | 160,000 | 732 | 337 | 1, 0 |
+| `MixedConifer.las` | 32,375 | 31 | 18 | 0 |
+| Square | 160,000 | 721 | 337 | 1, 0 |
 
 - "Distinct heights": points of one height are moved apart by less than a step
-  of Z, in the order of AL-9, so that lasR has the same order. What is left are
-  points on one circle and points on a side. They go when X and Y get random
-  digits below their step: 6 bits, and 12 bits for the 0.
+  of Z, so that there is one order for both programs. What is left are points on
+  one circle and points on a side. They go when X and Y get random digits below
+  their step: 6 bits, and 12 bits for the 0.
 - lasR given the points of the square in other orders changes up to 458 cells of
   its own (P3-0).
-- With a `freeze_distance` of 2: 0, 112 (`height_buffer` 0.3) and 876. With one
-  of 0 and cells of 1 m: 10 of 81,776 on `Topography.las` and 26 of 8,099 on
+- With a `freeze_distance` of 2: 0, 178 (`height_buffer` 0.3) and 865. With one
+  of 0 and cells of 1 m: 15 of 81,776 on `Topography.las` and 39 of 8,099 on
   `MixedConifer.las`; with distinct heights 0 and 3.
 
-The square takes 2.6 to 3.0 s of CPU time, and lasR's pipeline 16.0 to 16.3,
+The square takes 2.3 to 2.6 s of CPU time, and lasR's pipeline 16.0 to 16.3,
 three runs of each. The machine had a load of 100 to 240 on 36 CPUs, so that
-times on the clock say little: 3.9 to 7.0 s and 16.3 to 16.6. The peak is 158 MB
+times on the clock say little: 2.5 to 3.2 s and 16.3 to 16.6. The peak is 158 MB
 with the file and its columns, about 66 MB, and 286 MB for lasR's process.
 
 - Sorting takes about 0.1 s and the cells 0.15; the rest is finding the
@@ -3420,21 +3420,27 @@ with the file and its columns, about 66 MB, and 286 MB for lasR's process.
   the same rounds: at 40 points for each square metre most triangles have
   changed when their point comes. Threads gain where chunks run side by side.
 
-A raster of 1,000,000 points of one height, seconds on the clock, one run each
-at a load of about 160. "Mixed" is AL-9 as built, "one triangle" has three
-points of a canopy whose triangle one of the points freezes, so that the order
-of X and Y is kept, and "hash" is option (b) of OQ-304.
+Rasters of 1,000,000 points, seconds on the clock, one run each at a load of
+about 160. "Flat" has one height, and on the slope each point is higher than the
+one before, by Y and then X. "X, then Y" is the order that D308 replaced.
 
-| Step | X, then Y | Mixed | One triangle | Hash |
-|---|---|---|---|---|
-| 0.01 m | not run | 6.7 | not run | not run |
-| 0.1 m | more than 25 | 3.9 | 22.3 | 1.8 |
-| 0.16 m | not run | 10.1 | 10.9 | 2.6 |
-| 1 m | 3.0 | 3.9 | 6.7 | 2.9 |
-| 10 m | not run | 6.0 | not run | not run |
+| Step | Flat | Flat, X, then Y | Slope |
+|---|---|---|---|
+| 0.01 m | 3.9 | not run | not run |
+| 0.1 m | 3.8 | more than 25 | 9.6 |
+| 0.16 m | 3.3 | not run | 6.9 |
+| 1 m | 3.6 | 3.0 | not run |
+| 10 m | 4.6 | not run | not run |
 
-With 360,000 points, 0.01 and 10 m apart, the order of X and Y took 15.0 and
-18.5 s, and mixed 2.6 and 2.7.
+- 360,000 points 10 m apart: 1.8 s on the slope, and 21.9 when the highest points
+  of the cells go in by their heights instead of their mixed numbers.
+- On the slope the points within a cell of 10 m still go in side by side, since
+  their heights order them. That is a part of the algorithm.
+
+The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
+cells, as the most that the resident set held less the columns: 156 bytes for each
+point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 says 284
+at most.
 
 `Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
 more than 1 mm and 1 m apart, and that have data in one only:
