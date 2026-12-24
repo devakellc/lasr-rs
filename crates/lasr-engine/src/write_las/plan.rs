@@ -714,11 +714,16 @@ impl<'c> LasOutputs<'c> {
             let share = CopcMemory::of(budget, is_merged);
             if is_merged {
                 let most = copc.expected.map(|expected| expected.points);
-                run = run.saturating_add(copc.memory(share, most));
+                let (coming, sampling) = copc.memory(share, most);
+                // The rest is done after the last chunk, whose memory is free then.
+                let after = sampling.saturating_add(copc.encoding_memory(threads));
+                run = run.saturating_add(coming);
+                run = run.saturating_add(after.saturating_sub(budget / 2));
             } else {
-                chunk = copc.memory(share, Some(waiting.most));
+                let (coming, sampling) = copc.memory(share, Some(waiting.most));
+                chunk = coming.saturating_add(sampling);
+                run = run.saturating_add(copc.encoding_memory(threads));
             }
-            run = run.saturating_add(copc.encoding_memory(threads));
         }
         LasMemory {
             run,

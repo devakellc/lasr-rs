@@ -81,6 +81,9 @@ fn one(case: usize) {
         start.elapsed(),
         gave.warnings,
     );
+    // The chunks have a part of the budget, also beside a COPC file of the run.
+    let alone = |warning: &String| warning.contains("0 bytes for chunks");
+    assert!(!gave.warnings.iter().any(alone), "{:?}", gave.warnings);
     assert!(
         peak as f64 <= budget as f64 * (1.0 + BEYOND),
         "{peak} of {budget}"

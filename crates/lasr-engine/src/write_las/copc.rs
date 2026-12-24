@@ -122,10 +122,11 @@ impl CopcFile {
         Some(stored)
     }
 
-    /// What the file takes beside what encodes its nodes: the points that wait,
-    /// the depths that are sampled first and the blocks that fill, and what samples
-    /// the rest. `most` is the most points it may have, if that is known.
-    pub(super) fn memory(&self, share: CopcMemory, most: Option<u64>) -> u64 {
+    /// What the file takes while its points come: those that wait, the depths that are
+    /// sampled first and the blocks that fill; and what sampling the rest takes beside
+    /// that, once they have come. `most` is the most points it may have, if that is
+    /// known.
+    pub(super) fn memory(&self, share: CopcMemory, most: Option<u64>) -> (u64, u64) {
         let record = u64::from(self.plan.las().record_length());
         let all = most.map_or(u64::MAX, |most| {
             let sampling = Tree::sampling_memory(most);
@@ -133,7 +134,7 @@ impl CopcFile {
         });
         if all <= share.waiting.min(share.sampling) {
             // No pass is needed.
-            return all.saturating_mul(2);
+            return (all, all);
         }
         let (tree, bounds) = match (self.guess(), self.expected) {
             (Some(tree), Some(expected)) => (tree, expected.bounds),
@@ -144,10 +145,10 @@ impl CopcFile {
             }
         };
         let filling = 8u64.pow(DEPTHS) * BLOCK as u64;
-        (share.waiting)
-            .saturating_add(share.sampling)
+        let coming = (share.waiting)
             .saturating_add(Pass::memory(&tree, DEPTHS, bounds))
-            .saturating_add(filling)
+            .saturating_add(filling);
+        (coming, share.sampling)
     }
 
     /// What encoding nodes takes on so many threads: for each the records of a node

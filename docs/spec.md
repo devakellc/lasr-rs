@@ -3782,9 +3782,11 @@ needs no native code (section 12, V5).
 - **IO-66.** The writer's memory is part of the budget of the run (EN-22,
   EN-23): an eighth of it for the points that wait and three for those that are
   sampled together, a quarter of that for a file of a chunk, with a floor of
-  16 MiB each, and beside them what the threads encode. Points beyond it go to
-  a scratch file beside the output, without a name where the system allows
-  that; the disk needed is about the uncompressed size of the points.
+  16 MiB each, and beside them what the threads encode. A file of the run is
+  sampled and encoded after the last chunk: this counts against the chunks only
+  as far as it is more than half the budget. Points beyond the memory go to a
+  scratch file beside the output, without a name where the system allows that;
+  the disk needed is about the uncompressed size of the points.
 - **IO-67.** The level of detail does not depend on the order of the input.
   For the same points in file order, sorted by GPS time, and shuffled, each
   with a tight budget: the cumulative point count per depth agrees within

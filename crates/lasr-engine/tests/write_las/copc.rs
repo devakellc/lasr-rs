@@ -202,3 +202,32 @@ fn large_fixtures_benchmark_a_copc_file_is_whole() {
     assert!(expected.0 > 40_000_000);
     assert_eq!(found, expected);
 }
+
+/// What samples and encodes the nodes of a file of the run comes after the chunks, whose
+/// memory is free by then: they keep a good part of the budget.
+#[test]
+fn chunks_have_memory_beside_a_file_of_the_run() {
+    let dir = Dir::new();
+    let files = two(&dir);
+    let mut document = document(&files, &dir.text("all.copc.laz"));
+    // Behind a matrix no header says where the points are: the most memory is counted.
+    let matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    let stages = document["pipeline"].as_array_mut().unwrap();
+    let moved = json!({"algoname": "transform_with", "connect": "m"});
+    stages.insert(2, moved);
+    stages.insert(
+        2,
+        json!({"algoname": "load_matrix", "uid": "m", "matrix": matrix}),
+    );
+    super::run::planned(&document, |_, _, outputs| {
+        let stage = outputs.stages().next().unwrap();
+        for (threads, gib) in [(1, 1), (8, 2), (32, 4)] {
+            let budget = gib << 30;
+            let memory = outputs.memory(stage, threads, budget);
+            assert!(memory.run < budget / 2, "{threads}, {gib}: {memory:?}");
+            assert_eq!(memory.chunk, 0);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
