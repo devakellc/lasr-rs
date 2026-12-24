@@ -27,6 +27,7 @@ tests/golden/
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
+  noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory

@@ -170,6 +170,11 @@ impl<'a, const D: usize> Points<'a, D> {
         self.mask.map_or(self.columns[0].len(), Mask::count)
     }
 
+    /// How many points the cloud has, those that do not count included.
+    pub fn cloud_len(&self) -> usize {
+        self.columns[0].len()
+    }
+
     fn item(&self, point: usize) -> Item<D> {
         Item {
             at: self.columns.map(|column| column[point]),
@@ -284,7 +289,9 @@ impl<const D: usize> Space<D> {
     fn squared_radius(&self, radius: f64) -> f64 {
         if radius > 0.0 {
             let steps = whole(radius / self.unit);
-            steps * steps
+            // What is at the position is within any radius, also one whose
+            // square is too small for a number.
+            (steps * steps).max(f64::MIN_POSITIVE)
         } else {
             0.0
         }

@@ -19,7 +19,8 @@
 //! is.
 //!
 //! The spatial indexes of phase 3 are in [`index`]: a k-d tree, a partition of
-//! the plane and the points of each cell (SX-1 to SX-6).
+//! the plane and the points of each cell (SX-1 to SX-6). The points of noise
+//! are found by [`sor`] and [`ipf`] (FX-23, FX-24).
 
 #![forbid(unsafe_code)]
 
@@ -28,11 +29,13 @@ pub mod counts;
 mod error;
 pub mod filter;
 pub mod index;
+pub mod ipf;
 pub mod mask;
 pub mod metric;
 mod number;
 pub mod operand;
 pub mod removal;
+pub mod sor;
 
 pub use attributes::{AttributeError, Change, Descriptors};
 pub use counts::{Bins, Counts, core_points};

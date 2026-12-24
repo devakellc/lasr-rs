@@ -20,6 +20,10 @@ const LEAF: usize = 16;
 /// several threads.
 const PARALLEL: usize = if cfg!(test) { 64 } else { 1 << 14 };
 
+/// The most results of `for_each_point` that are held before they are in their
+/// places.
+const AT_ONCE: usize = if cfg!(test) { 1 << 8 } else { 1 << 20 };
+
 /// The most neighbours that are kept in order while they are searched for.
 const SORTED: usize = 48;
 
@@ -253,9 +257,6 @@ impl<const D: usize> KdTree<D> {
         T: Copy + Default + Send,
         F: Fn(&At<D>, u32, &mut Vec<Neighbour>) -> T + Sync,
     {
-        // Values are found for some points at a time, so that they take little
-        // memory before they are in their places.
-        const AT_ONCE: usize = if cfg!(test) { 1 << 8 } else { 1 << 20 };
         const BLOCK: usize = if cfg!(test) { 1 << 5 } else { 1 << 10 };
         let mut values = vec![T::default(); AT_ONCE.min(self.len())];
         for items in self.items.chunks(AT_ONCE) {
@@ -270,6 +271,14 @@ impl<const D: usize> KdTree<D> {
                 out[item.id as usize] = *value;
             }
         }
+    }
+
+    /// The memory that [`for_each_point`](Self::for_each_point) takes with a tree
+    /// of `points` points and results of `size` bytes, without the buffers of the
+    /// threads.
+    pub const fn bytes_for_each(points: usize, size: usize) -> u64 {
+        let held = if points < AT_ONCE { points } else { AT_ONCE };
+        held as u64 * size as u64
     }
 
     fn neighbour(&self, squared: f64, point: u32) -> Neighbour {
