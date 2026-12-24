@@ -112,7 +112,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-323 cases: 309 made by lasR and 14 hand-written; 310 have golden files, 13
+334 cases: 320 made by lasR and 14 hand-written; 321 have golden files, 13
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -158,6 +158,12 @@ check an error or a crash.
   `pit_fill_*` and `spikefree_*`, the last also on points of distinct heights;
   `filter_grid_*`, the three `sampling_*`, `sort_spatial` and the five
   `classify_*`, some with a filter or in chunks.
+- Whole pipelines of those stages as users of lasR write them (`user_*`),
+  after its README, tutorials and command line, over two tiles of 80 by 80 m
+  that are in the repository (`tests/data/terrain`): noise, surface and terrain
+  model; ground found and then modelled; heights normalised and written, in plots
+  of an inventory too; a canopy model filled and smoothed; all products in one
+  run. The random sampling and the trees of the originals are left out.
 - The stages of phase 4, on one thread, their vectors as GeoJSON.
   `local_maximum` on points and on a raster (`tops_*`), with a table of
   windows, of an attribute, with a filter, above every height, in chunks and on

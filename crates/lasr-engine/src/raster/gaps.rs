@@ -3,7 +3,7 @@
 
 use lasr_core::Error;
 
-use super::cells::{Block, MergedCells};
+use super::cells::{Beyond, Block, MergedCells};
 use crate::plan::{Boxes, Chunks};
 
 /// By how many cells on each side the blocks have to grow so that together they hold
@@ -124,13 +124,13 @@ pub struct Regions {
 }
 
 impl Regions {
-    /// Those of these chunks.
+    /// Those of these chunks, where the raster has these beyond their aligned regions.
     ///
     /// # Errors
     ///
     /// Those of [`Grid::aligned`](lasr_core::Grid::aligned).
-    pub fn new(merged: &MergedCells, chunks: &Chunks) -> Result<Self, Error> {
-        let blocks = merged.written(chunks)?;
+    pub fn new(merged: &MergedCells, chunks: &Chunks, beyond: Beyond) -> Result<Self, Error> {
+        let blocks = merged.written(chunks, beyond)?;
         let edges = |b: &Block| [b.cols.start, b.rows.start, b.cols.end, b.rows.end].map(f64::from);
         Ok(Self {
             boxes: Boxes::new(blocks.iter().map(edges)),

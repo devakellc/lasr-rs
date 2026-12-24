@@ -1214,9 +1214,12 @@ mod tests {
 
         let files = OutputFiles::new(false, Some("tmp".into())).unwrap();
         let home: Arc<Path> = dir.as_path().into();
-        let made = files.starting_in(&home).scratch(&output).unwrap();
+        let files = files.starting_in(&home);
+        let made = files.scratch(&output).unwrap();
         assert_eq!(made.dir, "tmp");
-        fs::remove_dir(dir.join("tmp")).unwrap();
+        assert!(dir.join("tmp").is_dir());
+        // Nothing was written, and so the directory goes too.
+        drop(files);
 
         let mut scratch = ScratchFile {
             file: OpenOptions::new().write(true).open("/dev/full").unwrap(),

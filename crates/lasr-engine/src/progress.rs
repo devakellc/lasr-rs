@@ -17,6 +17,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use crate::output::{LineFile, OutputError, OutputPath};
+use crate::plan::is_raised;
 use crate::printable;
 use crate::report::without_secrets;
 
@@ -290,6 +291,8 @@ pub struct Processing {
     pub is_streaming: bool,
     /// The buffer of the run (EN-15).
     pub buffer: f64,
+    /// The buffer that the user asked for, 0 for none.
+    pub asked: f64,
     /// The threads of the pool.
     pub threads: NonZeroUsize,
     /// The memory budget in bytes (EN-22).
@@ -328,12 +331,18 @@ impl LogFile {
     /// A file that cannot be written.
     pub fn create(file: &OutputPath, run: &Processing) -> Result<Self, OutputError> {
         let file = LineFile::create(file)?;
+        let buffer = match is_raised(run.asked, run.buffer) {
+            true => {
+                let (width, asked) = (run.buffer, run.asked);
+                format!("{width}, not the {asked} asked for: the stages need more")
+            }
+            false => format!("{:.1}", run.buffer),
+        };
         file.add(&format!(
-            "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {:.1}\n  \
+            "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {buffer}\n  \
              Threads: {}\n  Memory: {:.1} GiB\n  Chunks: {}\n\n",
             run.reads_points,
             run.is_streaming,
-            run.buffer,
             run.threads,
             run.memory as f64 / f64::from(1 << 30),
             run.chunks

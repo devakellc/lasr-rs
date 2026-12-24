@@ -106,6 +106,8 @@ jobs:
       - run: tools/reference/run.sh corpus --check
       # The first point of each height of Topography.las (ST-16).
       - run: tools/reference/run.sh heights --check
+      # Two tiles of it, for the pipelines of users (user_* of the corpus).
+      - run: tools/reference/run.sh terrain --check
       - run: tools/reference/run.sh run
       - run: tools/reference/run.sh cells --check
       - run: tools/reference/run.sh golden --check

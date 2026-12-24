@@ -1,13 +1,14 @@
 //! `focal` and `pit_fill` (ST-21, ST-22): the raster of an earlier stage of the chunk with
 //! its cells filtered, of which `rasterize` writes the cells.
 
-use std::ops::Range;
+use std::ops::{Add, Range};
 
 use lasr_algo::cells::Cells;
 use lasr_algo::focal::{Function, Window, focal};
 use lasr_algo::pit_fill::{self, pit_fill};
 use lasr_core::{Cell, NODATA, RasterView};
 
+use super::interpolate::Unsure;
 use crate::describe::{PIT_FILL_CELL, SURFACE_BUFFER, cells_around};
 use crate::engine::Setup;
 use crate::pipeline::Operation;
@@ -29,6 +30,8 @@ pub(super) struct Filtered {
     res: f64,
     reach: f64,
     is_of_triangles: bool,
+    /// How many cells beside the region of a chunk it writes (D356).
+    beside: u32,
 }
 
 enum Filter {
@@ -81,6 +84,7 @@ impl Filtered {
             res,
             reach,
             is_of_triangles,
+            beside: plan.cells_beyond(index),
         }))
     }
 
@@ -101,6 +105,10 @@ impl Filtered {
     /// Whether its cells come from a triangulation.
     pub(super) fn is_of_triangles(&self) -> bool {
         self.is_of_triangles
+    }
+
+    pub(super) fn beside(&self) -> u32 {
+        self.beside
     }
 
     /// Which cells it makes of complete cells of this raster alone.
@@ -129,7 +137,11 @@ impl Filtered {
     ) -> Result<u64, lasr_core::Error> {
         const CELL: u64 = size_of::<f32>() as u64;
         // The results, the patch of the chunk and what later stages take.
-        let of_window = 3 * CELL * self.names.len() as u64;
+        let mut of_window = 3 * CELL * self.names.len() as u64;
+        if self.is_of_triangles {
+            // What says which cells are sure, and the sums for it.
+            of_window += CELL + 2;
+        }
         let (of_window, of_margin, more) = match &self.filter {
             Filter::Focal(..) => (of_window, 0, 0),
             Filter::PitFill(parameters) => {
@@ -270,8 +282,8 @@ pub(super) struct Sure {
     size: [u32; 2],
     around: u32,
     /// How many cells that are not complete lie above and to the left of each corner of
-    /// the cells of the window, row by row.
-    lacking: Vec<u64>,
+    /// the cells of the window, row by row. The sums wrap, and their differences do not.
+    lacking: Vec<u32>,
 }
 
 impl Sure {
@@ -285,9 +297,9 @@ impl Sure {
         for (at, row) in block.rows.clone().enumerate() {
             let mut of_row = 0;
             for (left, col) in block.cols.clone().enumerate() {
-                of_row += u64::from(!raster.is_complete(Cell { row, col }));
-                let above = lacking[at * across + left + 1];
-                lacking[(at + 1) * across + left + 1] = above + of_row;
+                of_row += u32::from(!raster.is_complete(Cell { row, col }));
+                let above: u32 = lacking[at * across + left + 1];
+                lacking[(at + 1) * across + left + 1] = above.wrapping_add(of_row);
             }
         }
         Self {
@@ -312,7 +324,8 @@ impl Sure {
         };
         let across = self.block.cols.len() + 1;
         let to = |row: usize, col: usize| self.lacking[row * across + col];
-        to(bottom, right) + to(top, left) == to(top, right) + to(bottom, left)
+        let within = to(bottom, right).wrapping_add(to(top, left));
+        within == to(top, right).wrapping_add(to(bottom, left))
     }
 }
 
@@ -323,13 +336,43 @@ pub(super) struct Image {
 }
 
 impl Image {
-    /// Those of the cells that a chunk writes. Its raster may be another than that of
-    /// the window, over cells of the same lines, which are found by their centres.
+    /// How many of the cells that the chunk writes were made of cells that are not
+    /// complete.
+    pub(super) fn unsure(
+        &self,
+        raster: &dyn RasterView,
+        sure: &Sure,
+        cells: &ChunkCells,
+        writes: &dyn Fn(Cell) -> bool,
+    ) -> Unsure {
+        let written =
+            (cells.block().cells()).filter(|&cell| cells.rank(cell).is_some() && writes(cell));
+        let unsure = written.filter_map(|cell| {
+            let [x, y] = cells.grid().centre(cell);
+            let there = raster.cell(x, y);
+            if there.is_some_and(|there| sure.has(there)) {
+                return None;
+            }
+            let own = there.filter(|there| self.block.contains(*there));
+            let value = own.map_or(NODATA, |there| {
+                let row = (there.row - self.block.rows.start) as usize;
+                let col = (there.col - self.block.cols.start) as usize;
+                self.bands[0][row * self.block.cols.len() + col]
+            });
+            Some(Unsure::of(value))
+        });
+        unsure.fold(Unsure::default(), Unsure::add)
+    }
+
+    /// Those of the cells that a chunk writes, by its place and by `writes`. Its raster
+    /// may be another than that of the window, over cells of the same lines, which are
+    /// found by their centres.
     pub(super) fn patch(
         &self,
         raster: &dyn RasterView,
         layout: &Layout,
         cells: &ChunkCells,
+        writes: &dyn Fn(Cell) -> bool,
     ) -> Patch {
         let block = cells.block();
         let mut patch = Patch::of_block(layout, block.clone());
@@ -367,6 +410,9 @@ impl Image {
                 let (Some(_), Some(slot)) = (cells.rank(cell), patch.slot(cell)) else {
                     continue;
                 };
+                if !writes(cell) {
+                    continue;
+                }
                 let at = before + (there - own.cols.start) as usize;
                 for (band, values) in self.bands.iter().enumerate() {
                     patch.add(band, slot, values[at]);
@@ -453,6 +499,7 @@ mod tests {
             res: 1.0,
             reach: 0.0,
             is_of_triangles: false,
+            beside: 0,
         }
     }
 
@@ -519,7 +566,7 @@ mod tests {
             (none, 0..=0),
         ] {
             let image = focal_of(1.0).of(&file, &|| Ok(())).unwrap();
-            let patch = image.patch(&file, &layout, &cells);
+            let patch = image.patch(&file, &layout, &cells, &|_| true);
             let mut found = 0;
             let mut expected = Vec::new();
             for cell in cells.block().cells() {

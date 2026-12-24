@@ -73,6 +73,7 @@ impl<'t, 'c> Telling<'t, 'c> {
             reads_points: plan.mode() != Mode::NoPoints,
             is_streaming: plan.mode() == Mode::Streaming,
             buffer: plan.chunks().buffer().width(),
+            asked: plan.pipeline().catalog().buffer,
             threads: settings.pool.threads(),
             memory: settings.budget,
             chunks,

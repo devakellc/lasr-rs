@@ -121,6 +121,12 @@ impl Buffer {
     }
 }
 
+/// Whether a run has more buffer than the user asked for, 0 for none, by more than the
+/// rounding of a sum.
+pub(crate) fn is_raised(asked: f64, width: f64) -> bool {
+    asked > 0.0 && width - asked > 1e-9 * width
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
