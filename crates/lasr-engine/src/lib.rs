@@ -8,8 +8,8 @@
 //! of lasR's JSON; [`describe`] says what each stage needs of a run (6.5);
 //! [`plan`] cuts a run into chunks, [`reads`] says what each will read, and what
 //! is wrong with a run before it reads, and [`runner`] runs them; [`summarise`]
-//! makes the result of that stage from the parts of the chunks, and [`result`]
-//! writes what a run returns; [`output`] names, writes and removes its files;
+//! makes the result of that stage from the parts of the chunks, [`raster`] merges
+//! the cells of the chunks, and [`result`] writes what a run returns; [`output`] names, writes and removes its files;
 //! [`progress`] and [`report`] say what it did; [`platform`] asks the operating
 //! system. For the command line, [`prepare`] makes the plan of a run from its
 //! options, [`listing`] prints it, and [`ending`] gives the exit status.
@@ -31,6 +31,7 @@ pub mod plan;
 pub mod prepare;
 mod printable;
 pub mod progress;
+pub mod raster;
 pub mod reads;
 pub mod report;
 pub mod result;
