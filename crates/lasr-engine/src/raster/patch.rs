@@ -98,7 +98,9 @@ impl Patch {
     ///
     /// # Panics
     ///
-    /// When the block has more cells than memory has addresses.
+    /// When the block has more cells than memory has addresses. A block that is
+    /// larger than the memory there is ends the program:
+    /// [`bytes_of_block`](Self::bytes_of_block) tells before.
     pub fn of_block(layout: &Layout, block: Block) -> Self {
         let cells = usize::try_from(block.len()).expect("a block of cells fits in memory");
         Self::new(layout, Place::Block(block), cells)
@@ -180,6 +182,13 @@ impl Patch {
                 *to = rule.reduce(*to, from);
             }
         }
+    }
+
+    /// The memory of a patch [`of_block`](Self::of_block), in bytes, before it is
+    /// made.
+    pub fn bytes_of_block(layout: &Layout, block: &Block) -> u64 {
+        let cell = 4 * layout.bands().len() as u64;
+        block.len().saturating_mul(cell)
     }
 
     /// The memory it takes, in bytes.

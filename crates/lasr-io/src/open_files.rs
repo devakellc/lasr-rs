@@ -42,6 +42,14 @@ pub const MAX_OPEN_FILES: usize = 96;
 /// The open files of the process.
 pub(crate) static OPEN_FILES: OpenFiles = OpenFiles::new(MAX_OPEN_FILES);
 
+/// How many local files are open for reading together at most, when the system gave
+/// no more than that: fewer than [`MAX_OPEN_FILES`], so that a run which reads more
+/// opens them again and again. `None` when it refused none since no
+/// [`LocalFile`](crate::LocalFile) was held.
+pub fn open_files_lowered() -> Option<usize> {
+    lock(&OPEN_FILES.state).lowered
+}
+
 /// Files that share a number of descriptors.
 pub(crate) struct OpenFiles {
     /// `State::most` as long as the system refuses nothing.
@@ -60,6 +68,9 @@ pub(crate) struct OpenFiles {
 struct State {
     /// The most `places`: fewer than at first once the system refused one.
     most: usize,
+    /// `most` after the last refusal, until files are held anew: to be told once the
+    /// files that met it are closed.
+    lowered: Option<usize>,
     /// The files that are held, whether they are open or not, and those that
     /// are being opened for the first time.
     held: usize,
@@ -114,6 +125,7 @@ impl OpenFiles {
             queued: AtomicUsize::new(0),
             state: Mutex::new(State {
                 most,
+                lowered: None,
                 held: 0,
                 open: Vec::new(),
                 places: 0,
@@ -282,6 +294,7 @@ impl<'p> Place<'p> {
         state.places -= 1;
         let others = state.places.max(self.among - 1);
         state.most = state.most.min(others).max(1);
+        state.lowered = Some(state.most);
         state.tell();
         std::mem::forget(self);
         state.places > 0
@@ -330,7 +343,12 @@ struct Held(&'static OpenFiles);
 
 impl Held {
     fn new(files: &'static OpenFiles) -> Self {
-        lock(&files.state).held += 1;
+        let mut state = lock(&files.state);
+        if state.held == 0 {
+            state.lowered = None;
+        }
+        state.held += 1;
+        drop(state);
         Self(files)
     }
 }

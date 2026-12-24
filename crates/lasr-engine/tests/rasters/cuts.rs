@@ -289,3 +289,125 @@ fn the_files_of_chunks_and_what_they_share() {
     let of_chunk = cells.of(&chunk).unwrap();
     assert!(of_chunk.block().is_empty());
 }
+
+/// A core point of a circle can fall in the row south of its aligned region: a
+/// metric that streams counts it, and the block has room for it, but a circle
+/// writes no value of another metric there (DM-30).
+#[test]
+fn the_southmost_point_of_a_circle() {
+    let queries = [
+        Query::Circle {
+            x: 20.0,
+            y: 20.0,
+            radius: 5.0,
+        },
+        Query::Rectangle(BoundingBox::new(2.0, 2.0, 8.0, 8.0).unwrap()),
+    ];
+    let declared = declared(&[[0.0, 0.0, 40.0, 40.0]]);
+    let sources = [source(&[[20.0, 15.0, 3.0], [20.0, 16.5, 4.0]])];
+    let cutting = Cutting {
+        queries: &queries,
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(declared, &cutting).unwrap();
+    let cells = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+    let cells = cells.of(&chunks.get(0).unwrap()).unwrap();
+    let cell = cells.cell(20.0, 15.0).unwrap();
+    assert!(cells.block().contains(cell));
+    assert_eq!(cells.rank(cell), None);
+    for (method, value) in [("count", 1.0), ("z_mean", NODATA)] {
+        let raster = Raster::new(1.0, 1.0, &[method]);
+        let store = merged(&chunks, &sources, &raster, &How::default());
+        assert_eq!(at(&store, 0, 20.0, 15.0), value, "{method}");
+    }
+}
+
+/// A cell that lies on the circle of the mask exactly is written (DM-31).
+#[test]
+fn the_mask_leaves_the_cells_on_its_line() {
+    let queries = [Query::Circle {
+        x: 20.0,
+        y: 20.0,
+        radius: 4.9,
+    }];
+    let cutting = Cutting {
+        queries: &queries,
+        buffer: Buffer::new(1.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(declared(&[[0.0, 0.0, 40.0, 40.0]]), &cutting).unwrap();
+    let cells = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+    let cells = cells.of(&chunks.get(0).unwrap()).unwrap();
+    assert_eq!(cells.grid().ncols(), 10);
+    // 3, 4 and 5 from the middle.
+    assert_eq!(cells.rank(Cell { row: 1, col: 2 }), Some(Rank::Core));
+    assert_eq!(cells.rank(Cell { row: 0, col: 5 }), Some(Rank::Core));
+    assert_eq!(cells.rank(Cell { row: 0, col: 4 }), None);
+}
+
+/// The grid of a run with queries holds all of them, whichever comes first
+/// (DM-27).
+#[test]
+fn the_grid_holds_every_query() {
+    let square = |x: f64, y: f64| {
+        let square = BoundingBox::new(x, y, x + 2.25, y + 2.25).unwrap();
+        Query::Rectangle(square)
+    };
+    let mut queries = [square(5.5, 20.5), square(12.5, 3.5), square(30.5, 14.5)];
+    for _ in 0..3 {
+        queries.rotate_left(1);
+        let cutting = Cutting {
+            queries: &queries,
+            ..Cutting::default()
+        };
+        let chunks = Chunks::new(declared(&[[0.0, 0.0, 40.0, 40.0]]), &cutting).unwrap();
+        let cells = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+        let grid = cells.grid();
+        let found = [grid.xmin(), grid.ymin(), grid.xmax(), grid.ymax()];
+        assert_eq!(found, [5.0, 3.0, 33.0, 23.0]);
+    }
+}
+
+/// A point beyond the raster by less than the last bits of an edge is in it, on
+/// each side (V287), and one that lies further out is in no cell.
+#[test]
+fn only_points_on_an_edge_are_put_in_the_raster() {
+    let chunks = Chunks::new(declared(&[[0.5, 0.5, 9.5, 9.5]]), &Cutting::default()).unwrap();
+    let cells = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+    let cells = cells.of(&chunks.get(0).unwrap()).unwrap();
+    let cell = |x: f64, y: f64| cells.cell(x, y).map(|cell| (cell.row, cell.col));
+    for (by, holds) in [(0.0, true), (1e-9, true), (1e-5, false), (0.3, false)] {
+        let at = |cell| if holds { Some(cell) } else { None };
+        assert_eq!(cell(-by, 5.5), at((4, 0)), "west by {by}");
+        assert_eq!(cell(10.0 + by, 5.5), at((4, 9)), "east by {by}");
+        assert_eq!(cell(5.5, -by), at((9, 5)), "south by {by}");
+        assert_eq!(cell(5.5, 10.0 + by), at((0, 5)), "north by {by}");
+    }
+}
+
+/// The row south of a file is written also when its east edge is the one that
+/// the arithmetic of the grid leaves outside.
+#[test]
+fn a_south_edge_beside_an_outer_edge_that_is_rounded() {
+    let east = -20_857.7;
+    let sources = [
+        source(&[[-20_859.05, 10.2, 7.0], [east, 12.0, 1.0]]),
+        source(&[[-20_863.0, 5.0, 2.0]]),
+    ];
+    let edge = sources[0][0].scaling[0].coordinate(sources[0][0].x[1]);
+    let south = sources[0][0].scaling[1].coordinate(sources[0][0].y[0]);
+    let boxes = [
+        [-20_860.0, south, edge, 12.0],
+        [-20_863.0, 5.0, -20_862.0, 6.0],
+    ];
+    let raster = Raster::new(0.1, 0.1, &["z_mean"]);
+    let chunks = Chunks::new(declared(&boxes), &Cutting::default()).unwrap();
+    let store = merged(&chunks, &sources, &raster, &How::default());
+    assert!(edge > store.grid().xmax());
+    assert_eq!(at(&store, 0, -20_859.05, south), 7.0);
+    // South of the aligned region of the file.
+    let cells = MergedCells::new(&chunks, 0.1, 0.1, true).unwrap();
+    let cells = cells.of(&chunks.get(0).unwrap()).unwrap();
+    let cell = cells.cell(-20_859.05, south).unwrap();
+    assert_eq!(cells.rank(cell), Some(Rank::Edge));
+}

@@ -272,6 +272,75 @@ fn a_copy_keeps_every_record() {
     assert!(refused.contains("write a LAS file"), "{refused}");
 }
 
+/// Of an attribute that a stage wrote, a copy says no minimum, maximum and
+/// no-data value any more; it keeps those of the others.
+#[test]
+fn a_copy_forgets_the_range_of_changed_values() {
+    let count = 6_000;
+    for in_extended in [false, true] {
+        let mut all = descriptors(count);
+        // One without bytes, which makes no attribute.
+        let mut none = descriptor(count);
+        none[2] = 0;
+        none[3] = 0;
+        all.insert(1, none);
+        let data = if in_extended {
+            // The first alone are read of a record that is too long.
+            file(
+                count,
+                &[],
+                &[
+                    record(true, all[..100].concat().as_slice()),
+                    record(true, all[100..].concat().as_slice()),
+                ],
+            )
+        } else {
+            file(count, &records(&all, 341), &[])
+        };
+        let input = Input::of(open(data.clone()), &Selection::all());
+        let names = [2, 5_000].map(|at| {
+            extra(input.cloud.schema())
+                .get(at)
+                .map(|a| a.name().to_owned())
+        });
+        let names: Vec<String> = names.into_iter().flatten().collect();
+        let content = |changed| {
+            LasPlan::new(
+                &LAS,
+                &LasContent {
+                    location: &Location::Local("out.las".into()),
+                    schema: input.cloud.schema(),
+                    crs: None,
+                    header: &input.header,
+                    source: Some(Arc::clone(input.file.source())),
+                    extended_source: true,
+                    single_source: true,
+                    timed_sources: &timed(&input.file),
+                    most_points: None,
+                    changed,
+                },
+            )
+            .unwrap()
+        };
+        let same = write(&content(&[]), &input.cloud);
+        let other = write(&content(&names), &input.cloud);
+        assert_eq!(same.len(), other.len());
+        let differ: Vec<usize> = (0..same.len()).filter(|&i| same[i] != other[i]).collect();
+        // The options and the 72 bytes of each.
+        assert_eq!(differ.len(), 73 * names.len(), "{in_extended}");
+        for own in differ.chunks(73) {
+            assert_eq!(other[own[0]], same[own[0]] & !7);
+            assert_eq!(own[1] - own[0], 37);
+            assert!(own[1..].iter().all(|&i| other[i] == 0));
+            let name = String::from_utf8_lossy(&other[own[0] + 1..own[0] + 33]);
+            assert!(
+                names.iter().any(|n| name.trim_end_matches('\0') == n),
+                "{name}"
+            );
+        }
+    }
+}
+
 /// The points of `input` with these attributes in the place of its extra
 /// bytes, every value 0.
 fn changed(input: &Input, attributes: Vec<Attribute>) -> Input {
@@ -496,6 +565,8 @@ fn merged_files_keep_the_bytes_and_drop_the_names() {
                 extended_source: true,
                 single_source: false,
                 timed_sources: &timed(&one.file),
+                most_points: None,
+                changed: &[],
             },
         )
         .unwrap();

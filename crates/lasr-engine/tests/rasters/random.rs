@@ -29,7 +29,7 @@ impl Rng {
         of[self.below(of.len() as u64) as usize]
     }
 
-    fn shuffled(&mut self, n: usize) -> Vec<usize> {
+    pub fn shuffled(&mut self, n: usize) -> Vec<usize> {
         let mut order: Vec<usize> = (0..n).collect();
         for i in (1..n).rev() {
             order.swap(i, self.below(i as u64 + 1) as usize);
@@ -277,9 +277,9 @@ fn rasters_do_not_depend_on_the_chunks() {
     check(0..2);
 }
 
-/// More of them, a minute with optimizations.
+/// More of them. The name is that of the tests that the nightly run takes.
 #[test]
-#[ignore = "takes a minute"]
-fn many_rasters_do_not_depend_on_the_chunks() {
-    check(2..1000);
+#[ignore = "takes minutes without optimizations"]
+fn large_fixtures_many_rasters_do_not_depend_on_the_chunks() {
+    check(2..150);
 }

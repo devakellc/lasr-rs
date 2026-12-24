@@ -73,6 +73,7 @@ use std::thread;
 use std::time::Duration;
 
 pub use self::error::Error;
+pub(crate) use self::error::note_places;
 pub use self::memory::{UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
@@ -81,7 +82,8 @@ pub use self::spill::Spill;
 use crate::platform::Signal;
 
 use self::memory::Peak;
-use self::pool::{caught, on_pool};
+pub(crate) use self::pool::caught;
+use self::pool::on_pool;
 use self::stop::{Place, Stop};
 
 /// How often a thread is asked for again when the system refuses one and no
@@ -99,7 +101,8 @@ pub struct Runner<'a> {
     pub pool: &'a Pool,
     /// The memory for chunks: the budget less what is reserved (EN-23, see
     /// [`chunk_memory`]). The estimates of the chunks that run at once never
-    /// exceed it together, but for one that exceeds it alone (EN-25).
+    /// exceed it together, but for one that exceeds it alone (EN-25), and for what
+    /// chunks turn out to need while they run ([`Chunk::needs`]).
     pub memory: u64,
     /// The most chunks that run at once, whatever memory there is: two for
     /// each thread of the pool, so that some wait for their data while others
@@ -128,6 +131,17 @@ pub struct Runner<'a> {
     /// its work, and may take its time: other chunks go on. What it is told is
     /// not in [`Outcome::warnings`].
     pub warn: &'a (dyn Fn(Warning) + Sync),
+    /// Asked just before a chunk starts, with its place and the estimate that is
+    /// known: what it is to count with by then, since the chunks before it may
+    /// have shown that the estimate is wrong (EN-24). It is called on the thread
+    /// that starts chunks, again whenever a chunk that waits for memory may fit,
+    /// and must not wait. When it panics, the estimate stays.
+    pub revise: &'a (dyn Fn(usize, u64) -> u64 + Sync),
+    /// Told of each chunk that ended, by its place, while the run goes on: that its
+    /// work was done, or its error in a run that [keeps going](Self::keep_going). It
+    /// is called on the thread of the chunk, and not for a chunk that was stopped,
+    /// nor for the one whose error ends the run.
+    pub ended: &'a (dyn Fn(usize, Result<(), &Error>) + Sync),
     /// How often the thread that started a run looks for a signal, and at the
     /// memory, when nothing else happens.
     look: Duration,
@@ -149,6 +163,8 @@ impl<'a> Runner<'a> {
             interrupted: &|| None,
             release: &|| {},
             warn: &|_| {},
+            revise: &|_, known| known,
+            ended: &|_, _| {},
             look: Duration::from_millis(50),
         }
     }
@@ -287,7 +303,16 @@ impl<'a> Runner<'a> {
                                     None => work(chunk),
                                 }
                             };
-                            match shared.coordinate(index, work) {
+                            let result = shared.coordinate(index, work);
+                            if let Some(result) = &result {
+                                let told =
+                                    caught(|| (self.ended)(index, result.as_ref().map(drop)));
+                                if let Err(error) = told {
+                                    let step = u64::MAX;
+                                    shared.fail(Place { chunk: index, step }, error);
+                                }
+                            }
+                            match result {
                                 Some(Ok(result)) => lock(results)[index] = Some(result),
                                 Some(Err(error)) => lock(failed).push((index, error)),
                                 None => {}
@@ -393,24 +418,13 @@ impl<'a> Runner<'a> {
             while next < count && !shared.stop.is_set() {
                 if known.is_none() {
                     known = estimate(next);
-                    if let Some(estimate) = known.filter(|&bytes| bytes > self.memory) {
-                        if large.is_empty() {
-                            let warning = Warning::ChunkTooLarge {
-                                chunk: next,
-                                estimate,
-                                memory: self.memory,
-                                cut: self.cut,
-                            };
-                            shared.tell_with(next, warning);
-                        }
-                        large.push((next, estimate));
-                    }
                 }
                 // The chunks that run go on while it is not known.
                 let Some(bytes) = known else { break };
                 if running.len() >= most {
                     break;
                 }
+                let bytes = caught(|| (self.revise)(next, bytes)).unwrap_or(bytes);
                 let sum = running
                     .values()
                     .map(|&bytes| u128::from(bytes))
@@ -418,6 +432,19 @@ impl<'a> Runner<'a> {
                 let fits = sum + u128::from(bytes) <= u128::from(self.memory);
                 if !fits && !running.is_empty() {
                     break;
+                }
+                // Once, also when its thread is refused and asked for again.
+                if bytes > self.memory && large.last().is_none_or(|&(last, _)| last != next) {
+                    if large.is_empty() {
+                        let warning = Warning::ChunkTooLarge {
+                            chunk: next,
+                            estimate: bytes,
+                            memory: self.memory,
+                            cut: self.cut,
+                        };
+                        shared.tell_with(next, warning);
+                    }
+                    large.push((next, bytes));
                 }
                 running.insert(next, bytes);
                 match spawn(next) {
@@ -712,6 +739,15 @@ impl Chunk<'_> {
         seed(self.shared.seed, index, piece, batch)
     }
 
+    /// It turned out to need more memory than its estimate: it counts with so many
+    /// bytes from now on, never with fewer than before, and the chunks after it
+    /// start when there is room beside that (EN-24). It does not wait itself.
+    pub fn needs(&self, bytes: u64) {
+        if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
+            *own = bytes.max(*own);
+        }
+    }
+
     /// Whether it is to stop. A long job asks this from time to time, on any
     /// thread, and gives [`Error::Stopped`].
     pub fn is_stopped(&self) -> bool {
@@ -764,12 +800,29 @@ impl Chunk<'_> {
     /// thread of the pool, which would wait.
     pub fn in_order<B: Send, T: Send>(
         &self,
+        next: impl FnMut() -> Result<Option<B>, Error>,
+        job: impl Fn(usize, B) -> Result<T, Error> + Sync,
+        take: impl FnMut(usize, T) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.in_order_within(self.batches(), next, job, take)
+    }
+
+    /// As [`in_order`](Self::in_order), with at most `most` batches at once, one at
+    /// least, and no more than [`batches`](Self::batches): for batches that together
+    /// would need more memory than there is.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`in_order`](Self::in_order).
+    pub fn in_order_within<B: Send, T: Send>(
+        &self,
+        most: usize,
         mut next: impl FnMut() -> Result<Option<B>, Error>,
         job: impl Fn(usize, B) -> Result<T, Error> + Sync,
         mut take: impl FnMut(usize, T) -> Result<(), Error>,
     ) -> Result<(), Error> {
         Self::may_wait()?;
-        let most = self.batches();
+        let most = most.clamp(1, self.batches());
         let over = AtomicBool::new(false);
         let (over, job) = (&over, &job);
         let (sender, receiver) = mpsc::channel();

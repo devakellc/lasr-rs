@@ -302,6 +302,26 @@ fn a_full_disk_ends_the_store() {
     );
 }
 
+/// A thread that panics while it writes a tile leaves a part of its cells there:
+/// the store has failed for all.
+#[test]
+fn a_panic_ends_the_store() {
+    let chunks = chunks(&[[0.5, 0.5, 9.5, 9.5]]);
+    let (grid, cells) = cells(&chunks);
+    let store = Store::in_memory(Layout::new(grid, RULES).unwrap());
+    let cell = Cell { row: 1, col: 1 };
+    give(&store, &cells[0], cell, &[1.0]).unwrap();
+    std::thread::scope(|scope| {
+        let panics = scope.spawn(|| store.panic_in(cell));
+        assert!(panics.join().is_err());
+    });
+    let error = give(&store, &cells[0], cell, &[1.0]).unwrap_err();
+    assert!(error.to_string().contains("panicked"), "{error}");
+    let mut tile = vec![0.0; TILE_CELLS];
+    let read = store.read_tile(0, Tile { row: 0, col: 0 }, &mut tile);
+    assert!(read.is_err());
+}
+
 #[test]
 fn what_a_store_takes() {
     let grid = |side: f64| cells(&chunks(&[[0.5, 0.5, side, side]])).0;
@@ -328,6 +348,12 @@ fn what_a_store_takes() {
         cols: 5..10,
     };
     assert_eq!(Patch::of_block(&layout, block.clone()).bytes(), 4 * 50 * 4);
+    assert_eq!(Patch::bytes_of_block(&layout, &block), 4 * 50 * 4);
+    let huge = Block {
+        rows: 0..u32::MAX,
+        cols: 0..u32::MAX,
+    };
+    assert_eq!(Patch::bytes_of_block(&layout, &huge), u64::MAX);
     let one = vec![Cell { row: 1, col: 1 }; 7];
     assert_eq!(Patch::of_cells(&layout, one).bytes(), 8 + 4 * 4);
     // Shares of the work of a batch.

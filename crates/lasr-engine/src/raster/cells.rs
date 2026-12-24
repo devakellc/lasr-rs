@@ -146,9 +146,15 @@ impl MergedCells {
     /// Those of [`Grid::aligned`] for its core region.
     pub fn of(&self, chunk: &Chunk) -> Result<ChunkCells, Error> {
         let grid = self.grid;
-        let mut parts = Parts::default();
+        let (mut parts, mut hull) = (Parts::default(), Block::default());
         if let Some(core) = chunk.core().bounds() {
-            parts = self.parts(chunk, &core, matches!(chunk.core(), Core::Disc { .. }))?;
+            parts = self.parts(chunk, &core)?;
+            hull = parts.hull();
+            if matches!(chunk.core(), Core::Disc { .. }) {
+                // Its points can fall in these, which it writes only where a
+                // metric streams.
+                parts.closed = Block::default();
+            }
         }
         Ok(ChunkCells {
             place: chunk.place(),
@@ -157,7 +163,7 @@ impl MergedCells {
             margin: 0,
             half: self.half,
             query: chunk.query().map(|query| region(&query)),
-            hull: parts.hull(),
+            hull,
             parts,
             ranked: self.independent,
             mask: Mask::of(chunk, self.buffer, &grid)?,
@@ -168,15 +174,12 @@ impl MergedCells {
     /// rectangle (EN-12) needs no more: it has no part that a window reaches, and
     /// the cells of the two others are among those of the rectangle, since no
     /// edge that lies further in is aligned, or put in a cell, further out.
-    fn parts(&self, chunk: &Chunk, core: &BoundingBox, is_disc: bool) -> Result<Parts, Error> {
+    fn parts(&self, chunk: &Chunk, core: &BoundingBox) -> Result<Parts, Error> {
         let grid = &self.grid;
         let mut parts = Parts {
             aligned: block_of(grid, &Grid::aligned(core, grid.resolution())?),
             ..Parts::default()
         };
-        if is_disc {
-            return Ok(parts);
-        }
         // Rows and columns never fall towards the south and the east, so the
         // points of the closed box are in the cells between those of its corners.
         let corner = |x: f64, y: f64| {
@@ -298,9 +301,13 @@ impl ChunkCells {
         self.place
     }
 
-    /// A block that holds every cell that [`rank`](Self::rank) accepts, and few
-    /// others: what a chunk needs room for. Empty for a chunk whose core region
-    /// is.
+    /// What a chunk needs room for: a block that holds every cell that
+    /// [`rank`](Self::rank) accepts and those of all points in the closed box of
+    /// the core region, and few others. Empty for a chunk whose core region is.
+    ///
+    /// A core point outside the box that its source declares (DM-24) can lie
+    /// beside it, in a cell of the raster that a metric that streams counts it
+    /// in: only a [`Patch::of_cells`](super::Patch::of_cells) has that cell.
     pub fn block(&self) -> &Block {
         &self.hull
     }

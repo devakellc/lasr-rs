@@ -8,6 +8,7 @@
 //!   raster of a run in one chunk;
 //! - `random`: points, chunks, resolutions and windows made at random: a run in
 //!   many chunks gives the raster of a run in one;
+//! - `model`: the same against the rules of 4.5 written out;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
 
@@ -20,4 +21,5 @@ mod golden;
 mod corpus;
 mod cuts;
 mod engine;
+mod model;
 mod random;

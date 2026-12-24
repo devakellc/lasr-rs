@@ -62,6 +62,16 @@ pub trait Commit<P>: Send {
     fn end_chunk(&mut self, chunk: usize, complete: bool) -> Result<(), Error>;
 }
 
+impl<P, C: Commit<P> + ?Sized> Commit<P> for &mut C {
+    fn piece(&mut self, chunk: usize, piece: P) -> Result<(), Error> {
+        (**self).piece(chunk, piece)
+    }
+
+    fn end_chunk(&mut self, chunk: usize, complete: bool) -> Result<(), Error> {
+        (**self).end_chunk(chunk, complete)
+    }
+}
+
 /// The memory for the pieces of an output that wait, when nobody gives
 /// another. It is reserved from the budget (EN-23).
 pub const WAITING_MEMORY: u64 = 64 << 20;
@@ -92,7 +102,7 @@ pub struct OrderedSink<'a, P> {
 
 struct State<'a, P> {
     /// What writes: `None` while a thread writes with it, and after it failed.
-    commit: Option<&'a mut dyn Commit<P>>,
+    commit: Option<Box<dyn Commit<P> + 'a>>,
     /// No piece is written any more: a write failed, or the run ends before the
     /// next one.
     over: bool,
@@ -165,6 +175,12 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
     /// quarter of the memory is for the places of the pieces in the file, when
     /// there is one.
     pub fn new(commit: &'a mut dyn Commit<P>, memory: u64, spill: Option<Spill>) -> Self {
+        Self::owning(Box::new(commit), memory, spill)
+    }
+
+    /// As [`new`](Self::new), for one that keeps what writes: a caller that needs
+    /// something of it after the run shares that with it.
+    pub fn owning(commit: Box<dyn Commit<P> + 'a>, memory: u64, spill: Option<Spill>) -> Self {
         Self {
             memory,
             spill,
@@ -291,7 +307,7 @@ impl<'a, P: Piece> OrderedSink<'a, P> {
             if state.over {
                 return Ok(());
             }
-            let Some(commit) = state.commit.take() else {
+            let Some(mut commit) = state.commit.take() else {
                 return Ok(());
             };
             let Some(next) = state.next() else {

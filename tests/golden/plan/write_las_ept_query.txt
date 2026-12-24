@@ -1,6 +1,6 @@
 mode         streaming, in batches of points
 threads      1
-memory       4.0 GiB, of which 2.9 GiB for chunks
+memory       4.0 GiB, of which 2.7 GiB for chunks
 buffer       0
 sources      1
 chunks       1

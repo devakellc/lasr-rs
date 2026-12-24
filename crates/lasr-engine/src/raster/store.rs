@@ -286,8 +286,10 @@ impl Store {
         self.lock().peak
     }
 
-    /// Adds what a chunk gives to the cells, in one patch or in several, in any
-    /// order. Of the cells of the patch only those count that the chunk writes:
+    /// Adds what a chunk gives to the cells, in one patch or in several. The
+    /// chunks may come in any order, and so may the patches of one, but for two
+    /// that both have a value for a cell of a band of [`Merge::First`]: the one
+    /// that comes first stays, so a chunk gives such a cell once. Of the cells of the patch only those count that the chunk writes:
     /// by [`ChunkCells::rank`] for a band of [`Merge::First`], and for the others
     /// all that the mask of a circle does not blank.
     ///
@@ -368,6 +370,18 @@ impl Store {
             false
         });
         Ok(())
+    }
+
+    /// Panics while this thread has the tile of a cell.
+    #[cfg(test)]
+    pub(super) fn panic_in(&self, cell: lasr_core::Cell) {
+        let tile = Tile {
+            row: cell.row / TILE_SIZE,
+            col: cell.col / TILE_SIZE,
+        };
+        let empty = self.layout.bands[0].1.empty();
+        let _taken = self.take((0, tile), empty, 0, false);
+        panic!("a panic of the test");
     }
 
     /// A panic of another thread leaves the state whole: nothing in it is

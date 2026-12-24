@@ -12,6 +12,10 @@ use lasr_core::{PointCloud, Scaling};
 /// usual case; else the stored X and Y of each point, 8 bytes
 /// ([`bytes_per_point`](Self::bytes_per_point)), beside the cloud.
 ///
+/// Every batch of a chunk announces all sources of the chunk, also those that it
+/// has no point of: whether anything is kept depends on them, and batches that
+/// differ in it cannot be joined.
+///
 /// It goes along with the points: what adds some calls [`push`](Self::push),
 /// what joins batches [`append`](Self::append), and before
 /// [`compact`](lasr_algo::removal::compact) takes the marked ones out of the
@@ -77,7 +81,8 @@ impl SourcePlaces {
     ///
     /// # Panics
     ///
-    /// When it is that of another chunk.
+    /// When it is that of another chunk, or announced other sources than this
+    /// one, so that only one of the two keeps the places.
     pub fn append(&mut self, other: &Self) {
         assert!(self.chunk == other.chunk, "the places of another chunk");
         match (&mut self.kept, &other.kept) {
@@ -90,7 +95,7 @@ impl SourcePlaces {
                     kept.run_to(before + end, scaling);
                 }
             }
-            _ => panic!("the places of another chunk"),
+            _ => panic!("batches that announced different sources"),
         }
     }
 
