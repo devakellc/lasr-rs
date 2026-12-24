@@ -282,15 +282,19 @@ fn damaged_keys_give_way_to_their_code() {
         assert_eq!(tags[1].is_some(), copied, "{keys_of:?}");
         assert!(tags[0].is_some() && aux.is_none() && warning.is_none());
     }
-    // A compound CRS in the place of a vertical one.
-    let other = [&[1, 1, 0, 3], entries, &[4096, 0, 1, 7415]].concat();
-    for crs in [
-        Crs::from_geokeys(keys(&other)),
-        Crs::from_codes(Some(26917), Some(7415)),
-    ] {
-        let (tags, _, warning) = written(&crs);
-        assert_eq!(tags, [by_code.clone(), None, None]);
-        assert!(warning.unwrap().contains("EPSG:7415 is no vertical CRS"));
+    // A compound CRS in the place of a vertical one, and a projected one whose
+    // code lies between those of GeoTIFF 1.0.
+    for code in [7415, 5107] {
+        let other = [&[1, 1, 0, 3], entries, &[4096, 0, 1, code]].concat();
+        for crs in [
+            Crs::from_geokeys(keys(&other)),
+            Crs::from_codes(Some(26917), Some(code.into())),
+        ] {
+            let (tags, _, warning) = written(&crs);
+            assert_eq!(tags, [by_code.clone(), None, None]);
+            let warning = warning.unwrap();
+            assert!(warning.contains(&format!("EPSG:{code} is no vertical CRS")));
+        }
     }
     // A text ends at its first NUL for GDAL, which reads no key beyond.
     for (text, start, count, copied) in [
@@ -336,9 +340,6 @@ fn the_revision_of_copied_keys_says_that_they_have_a_vertical_code() {
         ([1, 0], vec![code(1)], [1, 1]),
         ([1, 0], vec![code(11000)], [1, 1]),
         ([1, 0], vec![code(5100)], [1, 1]),
-        // Between those of GeoTIFF 1.0, and unknown to it.
-        ([1, 0], vec![code(5107)], [1, 1]),
-        ([1, 0], vec![code(5108)], [1, 1]),
         // As late or later.
         ([1, 1], vec![code(5703)], [1, 1]),
         ([1, 2], vec![code(5703)], [1, 2]),
@@ -353,6 +354,8 @@ fn the_revision_of_copied_keys_says_that_they_have_a_vertical_code() {
         // The codes of GeoTIFF 1.0, which GDAL reads with revision 1.0 alone.
         ([1, 0], vec![code(5101)], [1, 0]),
         ([1, 0], vec![code(5103)], [1, 0]),
+        // EPSG has projected CRS of these.
+        ([1, 0], vec![code(5105)], [1, 0]),
         ([1, 0], vec![code(5106)], [1, 0]),
         ([1, 0], vec![code(5109)], [1, 0]),
         ([1, 0], vec![code(5112)], [1, 0]),

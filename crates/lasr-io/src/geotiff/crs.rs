@@ -7,7 +7,7 @@ use lasr_core::crs::{
 };
 use lasr_core::record::Record;
 
-use super::{aux_xml_path, xml};
+use super::{aux_xml_path, vertical, xml};
 use crate::location::Location;
 
 /// `GTRasterTypeGeoKey`: 1 when the tie point is a corner of a cell, 2 when it
@@ -27,16 +27,18 @@ pub(super) struct Keys {
 /// revision of the keys is 1.1. Not the codes of GeoTIFF 1.0, among them 5103
 /// for NAVD88, which are no EPSG codes of a vertical CRS: with revision 1.0
 /// GDAL replaces them (5703) when it is asked for the vertical part, with 1.1
-/// it finds nothing. They are 5101 to 5106, 5109 to 5112 and 5171.
+/// it finds nothing.
 fn is_vertical_code(code: u16) -> bool {
-    (1..USER_DEFINED).contains(&code) && !matches!(code, 5101..=5106 | 5109..=5112 | 5171)
+    (1..USER_DEFINED).contains(&code) && vertical::of_geotiff_1_0(code).is_none()
 }
 
 /// Whether EPSG gives this code to a CRS that is not vertical: in key 4096 it
 /// costs the whole CRS in GDAL, which reads one that EPSG does not know as an
-/// unknown vertical CRS.
-fn is_another_crs(vertical: u32) -> bool {
-    epsg::lookup(vertical).is_some_and(|entry| entry.kind != CrsKind::Vertical)
+/// unknown vertical CRS. Some codes of GeoTIFF 1.0 are such CRS in EPSG, and
+/// GDAL reads them there as the vertical ones.
+fn is_another_crs(code: u32) -> bool {
+    let old = u16::try_from(code).is_ok_and(|c| vertical::of_geotiff_1_0(c).is_some());
+    !old && epsg::lookup(code).is_some_and(|entry| entry.kind != CrsKind::Vertical)
 }
 
 /// Whether GDAL finds the code of the horizontal part in keys with this

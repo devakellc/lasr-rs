@@ -44,10 +44,16 @@ const GEOTIFF_1_0: &[(u16, u16)] = &[
     (5171, 5773),
 ];
 
+/// The code of EPSG for one of the codes of GeoTIFF 1.0.
+pub(super) fn of_geotiff_1_0(code: u16) -> Option<u16> {
+    let found = GEOTIFF_1_0.iter().find(|(old, _)| *old == code);
+    found.map(|&(_, today)| today)
+}
+
 /// The code of EPSG for the vertical CRS that `code` means, when GDAL knows it.
 pub(super) fn epsg(code: u32) -> Option<u16> {
     let code = u16::try_from(code).ok()?;
-    if let Some(&(_, today)) = GEOTIFF_1_0.iter().find(|(old, _)| *old == code) {
+    if let Some(today) = of_geotiff_1_0(code) {
         return Some(today);
     }
     let known = EPSG.iter().any(|&[a, b]| (a..=b).contains(&code));

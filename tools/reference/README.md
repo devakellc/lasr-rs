@@ -248,6 +248,10 @@ GDAL read with what was written. `cargo test -p lasr-io --lib --test geotiff --
 --ignored write_the_geotiff_files` writes them again. It needs no run of the
 corpus and takes about 20 seconds.
 
+It records as well which codes of EPSG are vertical CRS for GDAL, and which
+codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
+the writer against them.
+
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,
 COPC and LAS 1.5 files and the LAZ files in small chunks; the other files
