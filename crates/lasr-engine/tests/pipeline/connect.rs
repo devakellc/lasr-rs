@@ -93,6 +93,77 @@ fn a_connection_that_cannot_be_is_refused() {
     }
 }
 
+/// EN-1, ST-32: each of the two connections of a stage is told by its key.
+#[test]
+fn each_of_two_connections_is_checked() {
+    let trees = |uid: &str| json!({"algoname": "local_maximum", "ws": 3, "uid": uid});
+    let grow = |more: Value| {
+        let mut stage = json!({"algoname": "region_growing"});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        stage
+    };
+    let both = |first: &str, second: &str| grow(json!({"connect1": first, "connect2": second}));
+    let name = "'region_growing': ";
+    for (stages, expected) in [
+        (
+            vec![raster("r"), grow(json!({"connect1": "r"}))],
+            "`connect2`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
+            vec![trees("t"), grow(json!({"connect2": "t"}))],
+            "`connect1`, the `uid` of an earlier stage that makes a raster, is missing",
+        ),
+        (
+            vec![raster("r"), trees("t"), both("x", "t")],
+            "`connect1` names 'x', and no stage has this `uid`",
+        ),
+        (
+            vec![raster("r"), trees("t"), both("r", "x")],
+            "`connect2` names 'x', and no stage has this `uid`",
+        ),
+        (
+            vec![raster("r"), both("r", "t"), trees("t")],
+            "`connect2` names stage 4, 'local_maximum', which comes after it",
+        ),
+        (
+            vec![trees("t"), both("r", "t"), raster("r")],
+            "`connect1` names stage 4, 'rasterize', which comes after it",
+        ),
+        (
+            vec![raster("r"), trees("t"), both("t", "r")],
+            "`connect1` names stage 3, 'local_maximum', which makes trees, and it takes a raster",
+        ),
+        (
+            vec![raster("r"), trees("t"), both("r", "r")],
+            "`connect2` names stage 2, 'rasterize', which makes a raster, and it takes trees",
+        ),
+        (
+            vec![
+                raster("r"),
+                matrix("m"),
+                transform("m"),
+                trees("t"),
+                both("r", "t"),
+            ],
+            "`connect1` names stage 2, 'rasterize', whose raster has the coordinates that the \
+             points had before stage 4, 'transform_with' moved them by a matrix",
+        ),
+    ] {
+        let message = refusal(&after_reader(&stages));
+        assert!(
+            message.contains(name) && message.ends_with(expected),
+            "{message}\nnot\n{expected}"
+        );
+    }
+    // Two connections to one kind of stage each, in either order.
+    let connected = piped(&[trees("t"), raster("r"), both("r", "t")]);
+    let named = |key| connected.connection(3, key);
+    assert_eq!(named(ConnectKey::Connect1), Some(2));
+    assert_eq!(named(ConnectKey::Connect2), Some(1));
+    assert_eq!(named(ConnectKey::Connect), None);
+}
+
 /// A stage made by the library is checked like one of a document.
 #[test]
 fn a_pipeline_of_the_library_is_checked_too() {
