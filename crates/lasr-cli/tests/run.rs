@@ -1050,7 +1050,9 @@ fn a_signal_ends_a_run_that_triangulates() {
 
 /// A disk that is full in the middle of the file of a chunk, which a limit on the size of
 /// a file plays: the run ends with its error, not by the signal of the limit (D434), says
-/// which file it was and leaves nothing of it.
+/// which file it was and leaves nothing of it, but what had that name before. The files of
+/// other chunks are whole or not there: how far these are when the run ends is up to the
+/// machine.
 #[cfg(unix)]
 #[test]
 fn a_disk_that_is_full_during_a_run() {
@@ -1072,27 +1074,44 @@ fn a_disk_that_is_full_during_a_run() {
         let files: Vec<&Path> = sources.iter().map(PathBuf::as_path).collect();
         let output = in_json(&scratch.0.join(name));
         let file = scratch.pipeline(&files, &stage.replace("OUTPUT", &output));
+        let arguments = ["run", &file, "--threads=1"];
+        let [first, refused, last] = ["a", "b", "c"].map(|chunk| name.replace('*', chunk));
+        let (status, _, error) = ran(&mut lasr(&arguments));
+        assert_eq!(status, Some(0), "{error}");
+        let whole = [&first, &last].map(|name| (name, fs::read(scratch.0.join(name)).unwrap()));
+        for (name, _) in &whole {
+            fs::remove_file(scratch.0.join(name)).unwrap();
+        }
+        fs::write(scratch.0.join(&refused), "of before").unwrap();
         // 64 blocks of 512 or 1,024 bytes: more than the files of the first and the last
         // chunk need, and less than that of the one between them.
         let script = r#"ulimit -f 64; exec "$0" "$@""#;
         let program = env!("CARGO_BIN_EXE_lasr");
         let mut shell = Command::new("sh");
-        let options = ["run", &file, "--threads=1"];
         set(
             &mut shell,
-            &[&["-c", script, program], &options[..]].concat(),
+            &[&["-c", script, program], &arguments[..]].concat(),
         );
         let (status, out, error) = ran(&mut shell);
         assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
-        let refused = name.replace('*', "b");
         let told = error.lines().find(|line| line.starts_with("error: "));
         let told = told.unwrap_or_else(|| panic!("{error}"));
         for part in ["chunk 1, b: ", &refused, "os error"] {
             assert!(told.contains(part), "{part}: {told}");
         }
-        let first = name.replace('*', "a");
-        let names = ["a.las", "b.las", "c.las", "p.json", &first].map(String::from);
-        assert_eq!(scratch.names(), BTreeSet::from(names), "{told}");
+        let left = fs::read(scratch.0.join(&refused)).unwrap();
+        assert_eq!(left, b"of before", "{told}");
+        let mut names = scratch.names();
+        for (name, whole) in &whole {
+            if names.remove(*name) {
+                assert!(
+                    fs::read(scratch.0.join(name)).unwrap() == *whole,
+                    "{name}: {told}"
+                );
+            }
+        }
+        let others = ["a.las", "b.las", "c.las", "p.json", &refused].map(String::from);
+        assert_eq!(names, BTreeSet::from(others), "{told}");
     }
 }
 
