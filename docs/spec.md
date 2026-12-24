@@ -586,7 +586,8 @@ A point cloud holds the points of one chunk as one column per attribute.
   source gives it. It is found before a point is read, in every run, where the
   headers leave no doubt: a source of which a chunk, or the merged file, reads
   every point, and whose declared box lies wholly outside what the scale and
-  offset can hold. A box that the scale and offset of its own source cannot hold
+  offset can hold. The whole run is refused then, also with `--keep-going`
+  (EN-10). A box that the scale and offset of its own source cannot hold
   says nothing, and with `head` or a flag that goes by the record number a point
   may be dropped before it is converted: then the points decide. That error names
   the source that gives the scale too, and says to name one of a coarser scale

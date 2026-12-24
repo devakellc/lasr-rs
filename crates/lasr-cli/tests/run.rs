@@ -23,8 +23,8 @@ use serde_json::Value;
 const NOT_YET: &str = "does not run this stage yet";
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (86, 15);
-const LEAST_LARGE: (usize, usize) = (60, 8);
+const LEAST: (usize, usize) = (101, 21);
+const LEAST_LARGE: (usize, usize) = (63, 8);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 7] = [

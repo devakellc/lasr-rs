@@ -625,6 +625,45 @@ fn a_wrong_box_does_not_make_a_source_far() {
     }
 }
 
+/// What says nothing of the points refuses nothing: a box that lies beyond by no more
+/// than its decimals, a file without points, and points that `head` drops before they
+/// are converted.
+#[test]
+fn a_source_that_is_far_by_its_header_alone() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("fine.las"), placed(1e-7, [0.0; 3])).unwrap();
+    let files = ["fine.las", "far.las"].map(|n| dir.text(n));
+    // The points of the first end at 214.7483647.
+    let mut near = placed(0.01, [100.0, 0.0, 0.0]);
+    for edge in [179, 187] {
+        near[edge..edge + 8].copy_from_slice(&214.7485f64.to_le_bytes());
+    }
+    let far = placed(0.01, [500.0, 0.0, 0.0]);
+    let mut empty = far.clone();
+    let points = u32::from_le_bytes(far[96..100].try_into().unwrap()) as usize;
+    empty.truncate(points);
+    // The count, and those by return.
+    empty[107..131].fill(0);
+    for (second, head, count) in [(near, false, 100), (empty, false, 50), (far, true, 50)] {
+        std::fs::write(&files[1], second).unwrap();
+        // By file, where each would have a chunk, `head` counts for each.
+        for (output, chunk) in [("a.las", 10_000), ("*_a.las", 10_000), ("a.las", 0)] {
+            if head && chunk == 0 {
+                continue;
+            }
+            let out = Dir::new();
+            let stages = json!([{"algoname": "write_las", "output": output}]);
+            let mut document = document(&files, &stages, &out);
+            document["pipeline"][0]["chunk"] = json!(chunk);
+            if head {
+                document["pipeline"][1]["filter"] = json!(["head 50"]);
+            }
+            let done = run(&document, How::default()).unwrap();
+            assert_eq!((done.error, done.points), (None, vec![count]), "{output}");
+        }
+    }
+}
+
 /// A chunk that reads a part of a source is not refused for the whole, whose box says
 /// nothing of the part.
 #[test]

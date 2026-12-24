@@ -256,3 +256,18 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         Ok(Some(StageResult::WriteLas(sum.files)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A source that can no longer be read is told as one, whether the file or the
+    /// points of the chunk need it.
+    #[test]
+    fn an_error_of_a_source_is_no_error_of_the_stage() {
+        let gone = || lasr_io::Location::parse("").unwrap_err();
+        assert!(matches!(of_chunk(gone().into()), Error::Io(_)));
+        let read = WriteError::Read(ReadError::Source(gone()));
+        assert!(matches!(of_chunk(read), Error::Io(_)));
+    }
+}

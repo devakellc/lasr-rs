@@ -168,7 +168,8 @@ impl<'p> Fit<'p> {
     /// chunk may read one of them whole.
     pub(super) fn end(&self) -> Result<(), ReadError> {
         match &self.merged {
-            Some(stage) if self.is_certain && self.all_points => {
+            // No source was noted where some points may be dropped.
+            Some(stage) if self.all_points => {
                 let with = || ReadWith::File(stage.clone());
                 self.sources(self.read.iter().copied(), self.first, with)
             }
@@ -188,7 +189,8 @@ impl<'p> Fit<'p> {
             return Ok(());
         };
         for source in read.map(|index| &all[index]) {
-            if source.scaling() == Some(to) || source.point_count().is_none_or(|n| n == 0) {
+            // Each has a point: the catalog leaves out those without (IO-44).
+            if source.scaling() == Some(to) {
                 continue;
             }
             let b = source.bounds();
