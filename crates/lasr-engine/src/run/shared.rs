@@ -15,8 +15,9 @@
 //! cursor takes many jobs, given by the coordinator of the chunk that claimed it,
 //! which may itself wait for its turn in an output: only later chunks wait for it,
 //! and an earlier one, for which it may be waiting, reads the piece by itself, as
-//! it does when a later chunk still waits for the network. The bytes of a remote piece come to
-//! the first chunk that needs it, and only later ones wait for that.
+//! it does when a later chunk still waits for the network. The bytes of a remote
+//! piece of a plain file come to the first chunk that needs it, and only later ones
+//! wait for that.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -89,6 +90,14 @@ impl State {
         self.held -= self.waiting.remove(&(place, unit)).unwrap_or(0);
         if let Some(piece) = self.pieces.get_mut(&unit) {
             piece.ready.remove(&place);
+        }
+    }
+
+    /// Forgets a piece that no chunk needs any more.
+    fn tidy(&mut self, unit: usize) {
+        let is_over = |p: &Piece| p.without.is_empty() && p.ready.is_empty() && p.claimed.is_none();
+        if self.pieces.get(&unit).is_some_and(is_over) {
+            self.pieces.remove(&unit);
         }
     }
 
@@ -217,15 +226,13 @@ impl Shared {
             if let Some((_, targets)) = &mut piece.claimed {
                 targets.remove(&place);
             }
-            if piece.without.is_empty() && piece.ready.is_empty() && piece.claimed.is_none() {
-                state.pieces.remove(&unit);
-            }
         }
+        state.tidy(unit);
         drop(state);
         self.changed.notify_all();
     }
 
-    /// Whether a chunk still needs a piece of these.
+    /// Whether no chunk needs a piece any more, and nothing waits.
     #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         let state = self.state();
@@ -351,6 +358,7 @@ impl Drop for Claim<'_> {
                 state.forget(place, self.unit);
             }
         }
+        state.tidy(self.unit);
         drop(state);
         self.shared.changed.notify_all();
     }

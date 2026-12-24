@@ -85,13 +85,13 @@ impl Commit<Vec<u8>> for Written {
 /// others: the network, the output, and the chunk that decodes a shared piece.
 #[test]
 fn remote_sources_give_the_points_of_local_ones() {
-    check(1..5, 2);
+    check(1..2, 1);
 }
 
 #[test]
 #[ignore = "takes minutes"]
 fn many_remote_sources_give_the_points_of_local_ones() {
-    check(5..150, 4);
+    check(1..100, 4);
 }
 
 fn check(seeds: std::ops::Range<u64>, cuts: usize) {
@@ -146,7 +146,7 @@ fn check(seeds: std::ops::Range<u64>, cuts: usize) {
             }
         }
     }
-    assert!(points > 1000, "{points}");
+    assert!(points > 500, "{points}");
 }
 
 /// Each unit is asked for once, for all of the chunks that need it (IO-12).

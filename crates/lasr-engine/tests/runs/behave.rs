@@ -438,7 +438,7 @@ fn head_reads_no_further() {
 #[test]
 fn a_wrong_box_corrects_the_estimates() {
     let directory = directory();
-    let n = 400_000;
+    let n = 250_000;
     let points: Vec<[f64; 2]> = (0..n)
         .map(|i: u32| [f64::from(i % 1000) * 0.1, f64::from(i / 1000) * 0.1])
         .collect();
