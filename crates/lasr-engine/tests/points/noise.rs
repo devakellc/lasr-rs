@@ -440,7 +440,17 @@ fn large_fixtures_the_classes_are_those_of_lasr() {
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_a_run_ends_in_the_middle_of_a_chunk() {
     let mut all = case("classify_ipf");
-    for stage in [sor(20_000, 6.0), ipf(1000.0, 60_000)] {
+    // Eight points in each place, by copies of the file.
+    let folder = std::env::temp_dir().join(format!("lasr-rs-noise-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let copies = (0..8).map(|i| folder.join(format!("{i}.las")));
+    let copies: Vec<_> = copies.collect();
+    for copy in &copies {
+        std::fs::copy(all[0]["files"][0].as_str().unwrap(), copy).unwrap();
+    }
+    all[0]["files"] = json!(copies);
+    all[0]["chunk"] = json!(ONE);
+    for stage in [sor(20_000, 6.0), ipf(150.0, 1 << 40)] {
         all[2] = stage.clone();
         let mut all = all.clone();
         all.insert(2, json!({"algoname": "nothing", "loop": true}));
@@ -457,4 +467,5 @@ fn large_fixtures_a_run_ends_in_the_middle_of_a_chunk() {
         println!("{stage}: {after:?}");
         assert!(after < Duration::from_secs(20), "{stage}: {after:?}");
     }
+    std::fs::remove_dir_all(folder).unwrap();
 }

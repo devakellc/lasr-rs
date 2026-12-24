@@ -539,12 +539,12 @@ fn stages_that_find_noise() {
     let scratch = Scratch::new();
     let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
     let stages = r#", {"algoname": "classify_with_sor", "k": 8, "m": 1, "class": 30},
-        {"algoname": "classify_with_ipf", "radius": 9.7, "n": 2, "class": 31},
+        {"algoname": "classify_with_ipf", "radius": 14.5, "n": 0, "class": 31},
         {"algoname": "summarise"}"#;
     let file = scratch.pipeline(&[&west, &east], stages);
     let (status, plan, error) = run(&["plan", &file, "--json"]);
     assert_eq!(status, Some(0), "{error}");
-    assert!(plan.contains(r#""buffer": 19.7"#), "{plan}");
+    assert!(plan.contains(r#""buffer": 24.5"#), "{plan}");
     assert_eq!(error.matches("square root").count(), 1, "{error}");
     let (status, printed, error) = run(&["run", &file, "--no-progress"]);
     assert_eq!(status, Some(0), "{error}");

@@ -46,6 +46,14 @@ fn the_work_takes_the_memory_that_it_says() {
         let space = Points::new([&c[0], &c[1], &c[2]], [Scaling::IDENTITY; 3], None).unwrap();
         let plane = Points::new([&c[0], &c[1]], [Scaling::IDENTITY; 2], None).unwrap();
         check("tree", KdTree::<3>::bytes(POINTS), || KdTree::new(&space));
+        // More neighbours than are looked for, while the search goes on.
+        let tree = KdTree::<3>::new(&space);
+        let said = KdTree::<3>::bytes_to_search(POINTS, 3000);
+        check("search", said, || {
+            let mut found = Vec::new();
+            tree.k_nearest(&tree.at_stored([0; 3]), 3000, &mut found);
+            found
+        });
         check("partition", Partition::bytes_to_build(POINTS), || {
             Partition::new(&plane)
         });
@@ -63,11 +71,11 @@ fn the_work_takes_the_memory_that_it_says() {
         });
 
         // Few points that count, in a large cloud: the results of all are there.
-        let few = 600;
+        let few = 1500;
         let some = lasr_algo::Mask::from_fn(POINTS, |point| point < few);
         let axes = [&c[0][..], &c[1], &c[2]];
         let some = Points::new(axes, [Scaling::IDENTITY; 3], Some(&some)).unwrap();
-        for k in [8, 200, usize::MAX] {
+        for k in [8, 500, usize::MAX] {
             let said = mask + sor::bytes(POINTS, few, k, THREADS);
             check("sor of few", said, || sor::outliers(&some, k, 6.0));
         }
