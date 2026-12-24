@@ -11,7 +11,8 @@ glibc later than GLIBC, on Windows no runtime of Visual C++, which not every mac
 has. The archive, `lasr-<version>-<system>.tar.gz` or `.zip`, holds one directory of
 that name with the program, its license, the changelog, the notices of what it holds,
 which it prints itself, and those of the standard library of Rust, which come with the
-toolchain. The same files give the same bytes.
+toolchain. The changelog names the documents by their addresses at the tag of the version. The
+same files give the same bytes.
 """
 
 import gzip
@@ -82,6 +83,14 @@ def try_out(program, number):
     return notices.replace("\r\n", "\n")
 
 
+def changelog(number):
+    """The changelog, whose links to files of the repository lead to the tag."""
+    text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    at = f"https://github.com/devakellc/lasr-rs/blob/v{number}/"
+    text = re.sub(r"\]\((?!https?:)([^)#]+)", lambda link: f"]({at}{link[1]}", text)
+    return text.encode("utf-8")
+
+
 def look_into(program):
     """What it asks of the system, told and held against what the README says."""
     data = program.read_bytes()
@@ -131,7 +140,7 @@ def main():
     files = [
         (f"lasr{suffix}", program.read_bytes(), True),
         ("LICENSE", (ROOT / "LICENSE").read_bytes(), False),
-        ("CHANGELOG.md", (ROOT / "CHANGELOG.md").read_bytes(), False),
+        ("CHANGELOG.md", changelog(number), False),
         ("THIRD-PARTY-NOTICES.txt", notices.encode("utf-8"), False),
         (
             "RUST-LIBRARY-NOTICES.html",

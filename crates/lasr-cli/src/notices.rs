@@ -71,8 +71,9 @@ fn text_of(binary: &str) -> String {
     let crates = held_by(crates, binary);
     let mut out = format!(
         "lasr-rs {} is free software under the GNU General Public License, version 3,\n\
-         without any warranty. Its source code and the text of the license are at\n\
-         {}.\n\n\
+         without any warranty. The source code of this version and the text of the\n\
+         license are at\n\
+         {}/tree/v{}\n\n\
          It holds the crates below, each under its own license, and the standard\n\
          library of Rust, which is under MIT or Apache-2.0 at your choice, with parts\n\
          under other licenses that https://www.rust-lang.org/policies/licenses names.\n\
@@ -80,6 +81,7 @@ fn text_of(binary: &str) -> String {
          the end says.\n\n",
         lasr_engine::VERSION,
         env!("CARGO_PKG_REPOSITORY"),
+        lasr_engine::VERSION,
     );
     for held in &crates {
         out += &format!("{}: {}\n    {}\n", held.name, held.license, held.source);

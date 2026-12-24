@@ -112,8 +112,15 @@ jobs:
       - run: gh run download "$GITHUB_RUN_ID" --name release --dir release
       - name: The tag is the version of the program
         run: ls release | grep --fixed-strings --line-regexp "lasr-${TAG#v}-linux-x86_64.tar.gz"
+      # The archives of a release that is there, a draft too, are not replaced: whoever
+      # looked at them would not know. To make it again, delete the draft first.
       - name: Make the draft
         run: |
+          found=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep --fixed-strings --line-regexp --quiet -- "$TAG" <<< "$found"; then
+            echo "::error::there is a release or a draft for $TAG: delete the draft first"
+            exit 1
+          fi
           gh release create "$TAG" --draft --verify-tag --title "lasr-rs ${TAG#v}" \
             --notes "What this version has is in CHANGELOG.md, which every archive holds." \
             release/*

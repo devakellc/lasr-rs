@@ -26,7 +26,8 @@ notice. It leaves the list of "Stages of lasR that are not here". A test
 `pipeline`, in a directory with the files that it names at its top, and fails
 when one gives an error or a warning. A block that is an array is what the
 example before it gives, compared whole. The test also fails when a stage that
-runs has no section, or none with an example. -->
+runs has no section with an example of its own, and when the keys or the
+defaults of its table are not those of the code. -->
 
 ## A first pipeline
 
@@ -96,8 +97,8 @@ A source is one of these:
 - a `.las` or `.laz` file, COPC files (`.copc.laz`) included;
 - a directory, whose `.las` and `.laz` files are read, not those of its
   subdirectories;
-- a `.vpc` file, a virtual point cloud;
-- the `ept.json` of an Entwine dataset (EPT), which must be the only source.
+- a `.vpc` file, a virtual point cloud, which must be the only source;
+- the `ept.json` of an Entwine dataset (EPT), which must be the only source too.
 
 A path is relative to the directory in which `lasr` is started. All but a
 directory may be on a server: `https://…`, `http://…`, or `s3://bucket/key`,
@@ -121,7 +122,7 @@ nothing is reprojected.
 ```
 
 Without a `build_catalog`, `files`, `buffer` and `independent_files` may stand
-in `processing`.
+in `processing`, but not `chunk`.
 
 ## Chunks and the buffer
 
@@ -206,16 +207,24 @@ of LAStools, and `head n` keeps the first `n` points of each chunk:
 
 | Flag | Keeps |
 |---|---|
-| `-keep_first`, `-keep_last`, `-keep_single` | first, last or single returns |
-| `-keep_class 2 9`, `-drop_class 7` | points by class, 0 to 31 |
-| `-keep_return 1 2`, `-drop_return 1` | points by return number |
-| `-keep_z 2 10`, `-drop_z_below 2`, `-drop_z_above 10` | points by height |
-| `-keep_intensity 10 200`, `-keep_intensity_above 100` | points by intensity |
-| `-keep_scan_angle -15 15` | points by scan angle |
-| `-keep_point_source 12`, `-drop_point_source 12` | points by flight line |
+| `-keep_first` | return number 1, or 0 |
+| `-keep_last` | a return number that is the number of returns, or above it |
+| `-keep_single` | points of pulses with one return |
+| `-keep_class 2 9` | these classes, each from 0 to 31 |
+| `-drop_class 7` | all but these classes, those above 31 too |
+| `-keep_return 1 2` | these return numbers, each from 0 to 15 |
+| `-drop_return 1` | all but these return numbers |
+| `-keep_z 2 10` | 2 ≤ Z < 10 |
+| `-drop_z_below 2` | Z ≥ 2 |
+| `-drop_z_above 10` | Z < 10: a point at 10 is dropped |
+| `-keep_intensity 10 200` | 10 ≤ intensity ≤ 200 |
+| `-keep_intensity_above 100` | intensity > 100 |
+| `-keep_scan_angle -15 15` | -15 ≤ scan angle ≤ 15, in degrees; the two in either order |
+| `-keep_point_source 12 14` | points of these sources, by `PointSourceID` |
+| `-drop_point_source 12` | all but those of these sources |
 | `-drop_withheld`, `-drop_overlap` | points without the flag |
-| `-keep_every_nth 10` | every tenth record of a source |
-| `-depth 3` | of a COPC file or an EPT dataset, the levels 0 to 3 of its octree, a thinned cloud that is quick to read |
+| `-keep_every_nth 10` | the records 10, 20, 30 and so on of a source, counted from 1 |
+| `-depth 3` | of a COPC file or an EPT dataset, the levels 0 to 3 of its octree, 3 included: a thinned cloud that is quick to read |
 
 ```json
 {
@@ -328,7 +337,7 @@ Sets an attribute to one value, for the points that meet the filter or for all.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `attribute` | required | Its name; not `X`, `Y` or `Z` |
+| `attribute` | required | Its full name, such as `Intensity`: a short one, such as `i`, is refused. Not `X`, `Y` or `Z` |
 | `value` | 0 | The value, rounded and limited to what the type of the attribute holds |
 | `filter` | none | The points to change |
 
@@ -395,7 +404,7 @@ written `remove_attributes` by lasR, with the same key.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `keep` | required | An array of names |
+| `keep` | required | An array of full names. A short one, such as `i`, keeps nothing, without a word |
 
 It needs a reader before it.
 
@@ -441,8 +450,8 @@ the same stage. Of these keys it takes one:
 
 | Key | Default | Meaning |
 |---|---|---|
-| `name` | none | The name of one attribute |
-| `names` | none | An array of names |
+| `name` | none | The full name of one attribute. A short one, such as `i`, is that of none, and nothing is removed |
+| `names` | none | An array of such names |
 | `keep` | none | An array of the names to keep, as for [`keep_attributes`](#keep_attributes) |
 
 It needs a reader before it. The coordinates cannot be removed. An attribute
@@ -520,6 +529,19 @@ is not even read when it stands before the reader.
     {"algoname": "build_catalog", "files": "tiles/", "chunk": 25},
     {"algoname": "stop_if", "condition": "outside_bbox",
      "xmin": 1010, "ymin": 2010, "xmax": 1040, "ymax": 2040},
+    {"algoname": "reader"},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+The first two chunks, 0 and 1, are skipped with an `index` of 3:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 25},
+    {"algoname": "stop_if", "condition": "chunk_id_below", "index": 3},
     {"algoname": "reader"},
     {"algoname": "summarise"}
   ]
@@ -700,7 +722,8 @@ text of `info` go to standard error.
 
 | Member | Holds |
 |---|---|
-| `outcome`, `error` | `completed`, `failed` or `interrupted`, and why |
+| `outcome` | `completed`; `incomplete`, when a chunk failed in a run with `--keep-going`; `failed`; or `interrupted`, by a signal |
+| `error` | Why it failed, else `null` |
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
 | `memory`, `threads`, `seconds` | The budget and the peak in bytes, the threads, the time |

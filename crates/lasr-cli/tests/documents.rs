@@ -23,8 +23,14 @@ fn document(name: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// The blocks of code in a text, each with its language.
+/// The blocks of code in a text, each with its language. One that is indented, or that
+/// `~~~` opens, would be passed over.
 fn blocks(text: &str) -> Vec<(&str, &str)> {
+    let other = |line: &&str| {
+        let start = line.trim_start_matches([' ', '\t', '>', '-', '*']);
+        start.starts_with("~~~") || start.starts_with("```") && !line.starts_with("```")
+    };
+    assert_eq!(text.lines().find(other), None, "a block that no test sees");
     let mut parts = text.split("\n```");
     parts.next();
     let mut found = Vec::new();
@@ -108,6 +114,30 @@ fn stages(pipeline: &Value) -> impl Iterator<Item = &str> {
         .map(|stage| stage["algoname"].as_str().unwrap())
 }
 
+/// What stands under a heading, up to the next of the same level or a higher one.
+fn section<'a>(text: &'a str, heading: &str) -> &'a str {
+    let line = format!("\n{heading}\n");
+    let mut parts = text.split(&line);
+    let found = parts
+        .nth(1)
+        .unwrap_or_else(|| panic!("no section {heading}"));
+    let level = heading.split(' ').next().unwrap().len();
+    let ends = (2..=level).filter_map(|level| found.find(&format!("\n{} ", "#".repeat(level))));
+    &found[..ends.min().unwrap_or(found.len())]
+}
+
+/// The pipelines of a section that have a stage of this name.
+fn examples(section: &str, name: &str) -> Vec<Value> {
+    let json = blocks(section)
+        .into_iter()
+        .filter(|(language, _)| *language == "json");
+    let values = json.map(|(_, block)| serde_json::from_str::<Value>(block).unwrap());
+    let pipelines = values.filter(Value::is_object);
+    pipelines
+        .filter(|value| stages(value).any(|stage| stage == name))
+        .collect()
+}
+
 #[test]
 fn every_example_runs() {
     let files = Files::new();
@@ -175,13 +205,6 @@ fn every_stage_has_its_place() {
     let text = document("docs/pipelines.md");
     let absent = text.split("\n## Stages of lasR that are not here\n").nth(1);
     let absent = absent.unwrap().split("\n## ").next().unwrap();
-    let examples: Vec<Value> = blocks(&text)
-        .iter()
-        .filter(|(language, _)| *language == "json")
-        .map(|(_, block)| serde_json::from_str(block).unwrap())
-        .filter(Value::is_object)
-        .collect();
-    let shown: BTreeSet<&str> = examples.iter().flat_map(stages).collect();
     let files = Files::new();
     let mut count = 0;
     for name in names {
@@ -194,21 +217,136 @@ fn every_stage_has_its_place() {
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
         let runs = !refused.iter().any(|text| error.contains(text));
-        assert_eq!(
-            shown.contains(name),
-            runs,
-            "{name}: an example, or none: {error}"
-        );
         let quoted = format!("`{name}`");
         if runs {
-            assert!(text.contains(&quoted), "{name}");
             // Two names of one stage share a section, and the catalog has one of its own.
-            let has_section = text.contains(&format!("\n### {quoted}\n"));
-            let shares = ["build_catalog", "remove_attributes"].contains(&name);
-            assert!(has_section != shares, "{name}");
+            let of = match name {
+                "build_catalog" => "## The sources",
+                "remove_attributes" => "### `remove_attribute`",
+                _ => &format!("### {quoted}"),
+            };
+            assert!(
+                !examples(section(&text, of), name).is_empty(),
+                "{name}: no example"
+            );
         } else {
-            assert!(absent.contains(&quoted), "{name} is in no list");
+            assert!(absent.contains(&quoted), "{name} is in no list: {error}");
         }
     }
     assert!(count > 30, "{count} stages");
+}
+
+/// The texts in backticks.
+fn ticks(text: &str) -> Vec<&str> {
+    text.split('`').skip(1).step_by(2).collect()
+}
+
+/// The keys that a section describes are those that the code reads, a key that is
+/// `required` is, and a default gives the pipeline that the stage without the key is.
+///
+/// What it does not see: whether a sentence is right, a default that is told in words
+/// (`none`, `what the points need`), and the tables of the options of `lasr`, of the
+/// result and of the report.
+#[test]
+fn every_key_and_default_is_that_of_the_code() {
+    use lasr_engine::pipeline::read;
+
+    let specification = document("docs/spec.md");
+    let part = |from: &str, to: &str| {
+        let part = specification.split(from).nth(1).unwrap();
+        part.split(to).next().unwrap().to_owned()
+    };
+    // Every key that there is: a test of lasr-engine holds these tables to the code.
+    let tables = part("\n## Appendix B.", "\nValue shapes.") + &part("- **EN-6.**", "- **EN-7.**");
+    let is_key = |word: &&str| word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    let every: BTreeSet<&str> = ticks(&tables).into_iter().filter(is_key).collect();
+    // Those of every stage are described once, for all.
+    let common = ["algoname", "uid", "filter", "output"];
+    // Read to be refused or without effect, or for what only R writes.
+    let refused = |name: &str, key: &str| match name {
+        "keep_attributes" => ["name", "names"].contains(&key),
+        "build_catalog" => key == "type",
+        "processing" => key == "chunk",
+        _ => false,
+    };
+
+    let text = document("docs/pipelines.md");
+    let mut headings = vec![("## The sources".to_owned(), "build_catalog")];
+    headings.push(("## Processing".to_owned(), "processing"));
+    let of_stages = section(&text, "## The stages");
+    for line in of_stages.lines().filter(|line| line.starts_with("### ")) {
+        headings.push((line.to_owned(), ticks(line)[0]));
+    }
+    let mut defaults = 0;
+    for (heading, name) in &headings {
+        let section = section(&text, heading);
+        // The examples, each with the way to the object that has the keys.
+        let mut found: Vec<(Value, String)> = Vec::new();
+        for example in match *name {
+            "processing" => examples(section, "reader"),
+            name => examples(section, name),
+        } {
+            let at = match stages(&example).position(|stage| stage == *name) {
+                Some(stage) => format!("/pipeline/{stage}"),
+                None => "/processing".to_owned(),
+            };
+            found.push((example, at));
+        }
+        let with = |(example, at): &(Value, String), key: &str, value: Option<Value>| {
+            let mut example = example.clone();
+            let object = example.pointer_mut(at).unwrap().as_object_mut().unwrap();
+            match value {
+                Some(value) => object.insert(key.to_owned(), value),
+                None => object.remove(key),
+            };
+            read(example.to_string().as_bytes())
+        };
+
+        let mut described = BTreeSet::new();
+        let table = section.split("\n| Key | Default | Meaning |\n").nth(1);
+        let rows = table.unwrap_or_default().lines().skip(1);
+        for row in rows.take_while(|line| line.starts_with('|')) {
+            let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+            let (keys, default) = (ticks(cells[1]), cells[2]);
+            described.extend(keys.iter().copied());
+            let values: Vec<&str> = default.split(", ").map(|v| v.trim_matches('`')).collect();
+            for (i, key) in keys.into_iter().enumerate() {
+                let what = format!("{name}: `{key}`, {default}");
+                if default.starts_with("required") {
+                    let has = |(e, at): &&(Value, String)| !e.pointer(at).unwrap()[key].is_null();
+                    let example = found.iter().find(has);
+                    let example = example.unwrap_or_else(|| panic!("{what}: in no example"));
+                    // These two are missed when the run is planned, not when the document
+                    // is read.
+                    let later = [("build_catalog", "files"), ("write_las", "output")];
+                    if !later.contains(&(*name, key)) {
+                        assert!(with(example, key, None).is_err(), "{what}");
+                    }
+                } else if default != "none" && !default.contains(' ') || values.len() > 1 {
+                    let value = values[i.min(values.len() - 1)];
+                    let value = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
+                    // `set_crs` with neither a code nor a WKT is refused, either way.
+                    let read =
+                        |value| format!("{:?}", with(&found[0], key, value).map(|d| d.pipeline));
+                    assert_eq!(read(Some(value)), read(None), "{what}");
+                    defaults += 1;
+                }
+            }
+        }
+        for key in &every {
+            // An object is a value of no key: it is refused, or passed over with a
+            // warning, which is another one for a key that is not known.
+            let is_read = found.iter().any(|e| match with(e, key, Some(json!({}))) {
+                Ok(read) => !read
+                    .warnings
+                    .iter()
+                    .any(|w| w.to_string().contains("is unknown")),
+                Err(_) => true,
+            });
+            if !common.contains(key) && !refused(name, key) {
+                assert_eq!(described.contains(key), is_read, "{name}: `{key}`");
+            }
+        }
+    }
+    assert!(headings.len() > 15 && defaults > 15, "{defaults} defaults");
 }
