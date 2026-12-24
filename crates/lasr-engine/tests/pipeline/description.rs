@@ -100,7 +100,7 @@ fn the_traits_are_those_of_the_specification() {
 #[test]
 fn which_stages_lead_in_a_loaded_run() {
     let some = json!({"filter": ["Z > 1"]});
-    let table: [(&str, Value, bool); 45] = [
+    let table: [(&str, Value, bool); 46] = [
         ("info", json!({}), true),
         ("set_crs", json!({}), true),
         ("stop_if", json!({}), true),
@@ -146,6 +146,7 @@ fn which_stages_lead_in_a_loaded_run() {
         ("svd", json!({}), false),
         ("local_maximum", json!({}), false),
         ("region_growing", json!({}), false),
+        ("neighborhood_metrics", json!({}), false),
         // It reads no point: the box of a chunk is known.
         ("hulls", json!({}), true),
         // No stage after it.
@@ -596,6 +597,49 @@ fn stages_that_find_shapes() {
     // Without features nothing is done.
     let none = form("svd", json!({"k": 8}));
     assert!(none.streams() && none.buffer.is_none());
+}
+
+/// ST-36: the metrics of the points around trees.
+#[test]
+fn a_stage_that_measures_around_trees() {
+    let of = |more: Value| {
+        let mut stage = json!({"algoname": "neighborhood_metrics", "connect": "t",
+            "metrics": ["z_mean", "i_max", "count"]});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        let pipeline = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": "a.las"},
+            {"algoname": "reader"},
+            {"algoname": "local_maximum", "ws": 5, "uid": "t"},
+            stage,
+        ]});
+        describe(&read(&pipeline).unwrap().pipeline).pop().unwrap()
+    };
+    let radius = BufferNeed {
+        cell: 2.5,
+        ..BufferNeed::of(2.5)
+    };
+    for (more, need) in [
+        (json!({"k": 8}), BufferNeed::of_metres(10.0)),
+        (json!({"r": 2.5}), radius),
+        (json!({"k": 8, "r": 2.5}), radius),
+    ] {
+        let mut more = more;
+        let found = of(more.clone());
+        assert_eq!((found.buffer, found.needs_order), (Some(need), true));
+        assert_eq!(found.loads, Some(Loads::Neighbours));
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+        assert_eq!(found.attributes.reads, names(&["X", "Y", "Z", "Intensity"]));
+        assert!(found.attributes.writes.is_empty() && found.attributes.adds.is_empty());
+        assert!((17.0..19.0).contains(&found.memory.per_point));
+        more["filter"] = json!(["UserData > 1"]);
+        more["output"] = json!("*_a.geojson");
+        let found = of(more);
+        let reads = names(&["X", "Y", "Z", "Intensity", "UserData"]);
+        assert_eq!(found.attributes.reads, reads);
+        assert_eq!(found.result_key, Some("neighborhood_metrics"));
+        assert!(found.keeps_chunks.is_some());
+    }
 }
 
 /// ST-31: what `local_maximum` reads, writes and needs, among points and among cells.

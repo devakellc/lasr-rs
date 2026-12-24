@@ -191,6 +191,14 @@ pub(super) const LINKS: &[(&str, Links)] = {
                 ..makes(Raster)
             },
         ),
+        (
+            "neighborhood_metrics",
+            Links {
+                takes: &[connect(&[Trees])],
+                alone: false,
+                ..NONE
+            },
+        ),
     ]
 };
 

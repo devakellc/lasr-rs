@@ -835,6 +835,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
             | Operation::Svd { .. }
+            | Operation::NeighborhoodMetrics { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
             | Operation::ClassifyWithPtd { .. } => false,

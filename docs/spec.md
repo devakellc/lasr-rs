@@ -6287,9 +6287,17 @@ vectors (DM-34, IO-61).
     that lasR looks as far as the square root of the number (D288).
 - **ST-36.** `neighborhood_metrics`. The metrics (7.3) of the neighbours of each
   tree that the chunk owns, of the points that pass the filter, chosen as in
-  ST-35 and under its need and warning. A feature is the point of the tree with
-  its number (lasR's have none), and a real attribute for each metric, missing
-  when there is none; `count` is then 0 (V395).
+  ST-35 and under its need and warning, which counts trees. A feature is the
+  point of the tree with its number (lasR's have none), and a real attribute for
+  each metric, missing when there is none; `count` is then 0 (V395). A metric
+  that the values do not define, for which a raster has no data (FX-11), is
+  missing too.
+  - The values of the neighbours are taken in the order of the points, so that a
+    metric has the same bits however the run is cut. `r` is the distance (D288),
+    and one other than 1 warns as in ST-35.
+  - `metrics` with no name is an error at plan time, and so is a name that is
+    there twice: a feature cannot have two attributes of one name. Without an
+    `output` the stage does nothing.
 
 ## 9. Command line
 
@@ -9859,3 +9867,8 @@ P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
   D389 and answers OQ-347), and the warning of ST-11 counts where triangles can
   be missing.
 - New: D389, D407, OQ-347.
+
+P4c-5, the stage `neighborhood_metrics` (2026-12-24):
+
+- ST-36 says in which order the values are taken, and what is an error: no
+  metric, and one that is named twice.

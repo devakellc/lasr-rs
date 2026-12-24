@@ -478,11 +478,41 @@ impl MetricSet {
         mask: &Mask,
         sample: &mut Sample,
     ) -> Vec<Option<f32>> {
-        let count = Some(mask.count() as f32);
-        let mut results = vec![count; self.metrics.len()];
+        self.of_samples(mask.count(), sample, |operand, sample| {
+            sample.extend(cloud, operand, mask);
+        })
+    }
+
+    /// As [`evaluate`](Self::evaluate), for these points of the cloud, in their order.
+    ///
+    /// # Panics
+    ///
+    /// When the cloud has no such point.
+    pub fn evaluate_points(
+        &self,
+        cloud: &PointCloud,
+        points: impl ExactSizeIterator<Item = u32> + Clone,
+        sample: &mut Sample,
+    ) -> Vec<Option<f32>> {
+        self.of_samples(points.len(), sample, |operand, sample| {
+            let values = operand.of(cloud);
+            for point in points.clone() {
+                sample.push(values.point(point as usize));
+            }
+        })
+    }
+
+    /// The metrics of `count` points, whose values of an attribute `extend` gives.
+    fn of_samples(
+        &self,
+        count: usize,
+        sample: &mut Sample,
+        extend: impl Fn(&Operand, &mut Sample),
+    ) -> Vec<Option<f32>> {
+        let mut results = vec![Some(count as f32); self.metrics.len()];
         for group in &self.groups {
             sample.clear();
-            sample.extend(cloud, &self.metrics[group[0]].operand, mask);
+            extend(&self.metrics[group[0]].operand, sample);
             for &i in group {
                 results[i] = sample.evaluate(self.metrics[i].function);
             }
@@ -816,6 +846,11 @@ mod tests {
         let mask = Mask::from_fn(n, |i| i % 500 == 1);
         let expected = [500.5, 2501.0, 6.0, 0.5, -749.5, 1.5, 0.0, 6.0, 6.0, 2501.0];
         assert_eq!(set.evaluate(&cloud, &mask, &mut sample), expected.map(Some));
+        let points = (0..6u32).map(|i| i * 500 + 1);
+        let found = set.evaluate_points(&cloud, points, &mut sample);
+        assert_eq!(found, expected.map(Some));
+        let found = set.evaluate_points(&cloud, [].into_iter(), &mut sample);
+        assert_eq!(found, set.without_points());
         let none = Mask::from_fn(n, |_| false);
         let empty = set.evaluate(&cloud, &none, &mut sample);
         for (name, value) in names.iter().zip(empty) {

@@ -697,6 +697,11 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             n: count(object, "n", 0, "points from 0")?,
             class: class(object, 18)?,
         },
+        "neighborhood_metrics" => Operation::NeighborhoodMetrics {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            metrics: object.metrics("metrics")?.unwrap_or_default(),
+        },
         "local_maximum" => Operation::LocalMaximum {
             tops: Tops {
                 min_height: object.number("min_height")?.unwrap_or(2.0),

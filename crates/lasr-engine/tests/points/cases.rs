@@ -328,17 +328,14 @@ pub const NOISE: [&str; 4] = [
 ];
 
 /// The cases of `svd`, which `shape` compares.
-pub const SHAPES: [&str; 5] = [
+pub const SHAPES: [&str; 6] = [
     "svd_both",
+    "svd_chunks",
     "svd_few",
     "svd_letters",
     "svd_nearest",
     "svd_sphere",
 ];
-
-/// A case that is not compared: lasR has no neighbours from the next chunk (V394). Chunks
-/// are compared with one chunk instead, by `large_fixtures_many_chunks_give_the_shapes_of_one`.
-const WITHOUT_BUFFER: [&str; 1] = ["svd_chunks"];
 
 /// Every case of these stages alone is in one list above.
 #[test]
@@ -383,7 +380,6 @@ fn every_case_of_point_stages_is_named() {
     named.extend(CLOTH);
     named.extend(NOISE);
     named.extend(SHAPES);
-    named.extend(WITHOUT_BUFFER);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);

@@ -35,12 +35,8 @@ pub(super) fn features<'p>(
     always_up: bool,
 ) -> Option<impl Execute + use<'p>> {
     let near = Near::of(k, r).ok().flatten()?;
-    let plan = setup.plan();
     // No chunk has more points than the run, when that is known.
-    let points = plan.catalog().point_count().unwrap_or(u64::MAX);
-    // A radius is the need of the stage. A file that is asked to be alone has no points
-    // beyond its edge.
-    let is_open = matches!(near, Near::Nearest(_)) && !plan.pipeline().catalog().independent_files;
+    let points = setup.plan().catalog().point_count().unwrap_or(u64::MAX);
     Some(Shapes {
         pipeline: plan.pipeline(),
         index: setup.index(),
@@ -48,9 +44,7 @@ pub(super) fn features<'p>(
         features,
         always_up,
         points: usize::try_from(points).unwrap_or(usize::MAX),
-        all: is_open.then(|| plan.chunks().bounds()),
-        moved: setup.moved(),
-        buffer: plan.chunks().buffer().width(),
+        beyond: Beyond::new(setup, near),
     })
 }
 
@@ -62,6 +56,12 @@ struct Shapes<'p> {
     always_up: bool,
     /// The most points of a chunk.
     points: usize,
+    beyond: Beyond,
+}
+
+/// What tells the places whose nearest neighbours may lie beyond what their chunk read
+/// (ST-35).
+pub(super) struct Beyond {
     /// The box of the catalog, beyond which there is no point; `None` when what lies
     /// beyond a chunk does not matter.
     all: Option<BoundingBox>,
@@ -70,8 +70,51 @@ struct Shapes<'p> {
     buffer: f64,
 }
 
+impl Beyond {
+    pub(super) fn new(setup: &Setup<'_, '_>, near: Near) -> Self {
+        let plan = setup.plan();
+        // A radius is the need of the stage. A file that is asked to be alone has no
+        // points beyond its edge.
+        let is_open =
+            matches!(near, Near::Nearest(_)) && !plan.pipeline().catalog().independent_files;
+        Self {
+            all: is_open.then(|| plan.chunks().bounds()),
+            moved: setup.moved(),
+            buffer: plan.chunks().buffer().width(),
+        }
+    }
+
+    /// What the chunk knows; `None` when nothing is to be said of it.
+    pub(super) fn known(&self, chunk: &plan::Chunk) -> Option<Known> {
+        let back = match &self.moved {
+            None => None,
+            // One without a way back leaves nothing to say.
+            Some(matrix) => Some(matrix.inverse()?),
+        };
+        Some(Known {
+            region: chunk.kept()?,
+            all: self.all?,
+            back,
+        })
+    }
+
+    /// Says once for the run how many of these there are, by the names of one and of
+    /// several.
+    pub(super) fn warn(&self, run: &StageRun<'_>, count: u64, [one, several]: [&str; 2]) {
+        if count > 0 {
+            let what = if count == 1 { one } else { several };
+            run.warn(format!(
+                "{}: {count} {what} may have nearer neighbours than those that were found, \
+                 beyond the {} around the chunk that are read; a larger `buffer` finds them",
+                run.name(),
+                self.buffer,
+            ));
+        }
+    }
+}
+
 /// What a chunk knows of the points around it.
-struct Known {
+pub(super) struct Known {
     /// Where it has all points.
     region: Region,
     /// Where there are points at all.
@@ -83,7 +126,7 @@ struct Known {
 impl Known {
     /// Whether every point within `distance` of a place is known. A corner of the square
     /// around it can be unknown where the disc is not: only beside a round region.
-    fn holds(&self, place: [f64; 3], distance: f64) -> bool {
+    pub(super) fn holds(&self, place: [f64; 3], distance: f64) -> bool {
         let [x, y, _] = match &self.back {
             None => place,
             Some(back) if back.keeps_distances() || distance == f64::INFINITY => back.point(place),
@@ -111,19 +154,6 @@ impl Known {
 }
 
 impl Shapes<'_> {
-    fn known(&self, chunk: &plan::Chunk) -> Option<Known> {
-        let back = match &self.moved {
-            None => None,
-            // One without a way back leaves nothing to say.
-            Some(matrix) => Some(matrix.inverse()?),
-        };
-        Some(Known {
-            region: chunk.kept()?,
-            all: self.all?,
-            back,
-        })
-    }
-
     /// Finds the features with places for `N` of them, and writes them to their columns.
     /// Returns how many points may have nearer neighbours than those that were found.
     fn write<const N: usize>(
@@ -138,7 +168,7 @@ impl Shapes<'_> {
         let stage = &self.pipeline.stages()[self.index];
         let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
-        let known = self.known(chunk.plan());
+        let known = self.beyond.known(chunk.plan());
         let open = AtomicU64::new(0);
         let values = {
             let points = Neighbours::of(cloud, matched.as_ref()).map_err(failed)?;
@@ -244,15 +274,7 @@ impl Execute for Shapes<'_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut u64) -> Result<(), Error> {
-        if *sum > 0 {
-            let points = if *sum == 1 { "point" } else { "points" };
-            run.warn(format!(
-                "{}: {sum} {points} may have nearer neighbours than those that were found, beyond \
-                 the {} around the chunk that are read; a larger `buffer` finds them",
-                run.name(),
-                self.buffer,
-            ));
-        }
+        self.beyond.warn(run, *sum, ["point", "points"]);
         Ok(())
     }
 
@@ -340,9 +362,11 @@ mod tests {
             features: Features::parse("s").unwrap(),
             always_up: false,
             points,
-            all: None,
-            moved: None,
-            buffer: 0.0,
+            beyond: Beyond {
+                all: None,
+                moved: None,
+                buffer: 0.0,
+            },
         };
         for (k, points) in [(9, 1000), (1_000_000_000, 5000), (300, 20)] {
             let one = of(k, points).needs(1);

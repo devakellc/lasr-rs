@@ -47,7 +47,14 @@ const REFUSED: [&str; 8] = [
 
 /// The cases whose files agree with lasR's within a tolerance and not to the byte, which
 /// the tests of the engine compare (`points::shape`).
-const WITHIN: [&str; 4] = ["svd_few", "svd_letters", "svd_nearest", "svd_sphere"];
+const WITHIN: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
 
 fn repository() -> PathBuf {
     // Not made canonical, which on Windows takes no `/` any more.

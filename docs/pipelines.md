@@ -893,6 +893,50 @@ crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
 and `filter` with `connect` is an error, where lasR filters the cells by X, Y
 and Z.
 
+### `neighborhood_metrics`
+
+Computes metrics of the points around each tree that a `local_maximum` found,
+and writes them as points with an attribute for each metric.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that finds the trees |
+| `metrics` | required | The metrics, those of [`rasterize`](#rasterize), such as `z_mean` or `count`; none of them twice |
+| `k` | 0 | How many of the nearest points count; 0 for all within `r` |
+| `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
+| `filter` | none | The points that count |
+| `output` | none | The file, `.geojson` or `.json`; with a `*` one for each chunk. Without it the stage does nothing |
+
+It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
+nearest `k` of those within `r`. The distance is that in space from the place of
+the tree, the top itself. The `id` of a feature is the number of its tree, the
+`id` that it has in the file of the tops.
+
+A tree without a point near it has a `count` of 0 and no value for the other
+metrics. So has a metric that its points do not define, such as the deviation of
+one point.
+
+It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
+there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
+warning counts the trees; a larger `buffer` helps.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "local_maximum", "uid": "trees", "ws": 5, "min_height": 3},
+    {"algoname": "neighborhood_metrics", "connect": "trees", "k": 20,
+     "metrics": ["z_mean", "z_sd", "i_mean"], "output": "around.geojson"}
+  ]
+}
+```
+
+Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
+square root, features have numbers, a tree at the edge of a chunk has its
+neighbours, and one without any has a `count` of 0, where lasR writes -9999 for
+all metrics.
+
 ### `nothing`
 
 Does nothing with the points, for measuring how long a read takes.
@@ -1867,7 +1911,6 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `transform_with` a triangulation | planned, phase 3 |
-| `neighborhood_metrics` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |

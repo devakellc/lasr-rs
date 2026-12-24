@@ -635,6 +635,7 @@ fn sides(
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
         | Operation::Svd { .. }
+        | Operation::NeighborhoodMetrics { .. }
         | Operation::SamplingVoxel { .. }
         | Operation::SamplingPixel { .. }
         | Operation::SamplingPoisson { .. }
@@ -1108,6 +1109,19 @@ impl Description {
                     d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
                 }
             }
+            Operation::NeighborhoodMetrics { r, metrics, .. } => {
+                let attributes = metrics.set().attributes();
+                let names = attributes.iter().map(String::as_str);
+                d.attributes.reads = filtered(&XYZ.into_iter().chain(names).collect::<Vec<_>>());
+                d.result_key = (files != Files::None).then_some("neighborhood_metrics");
+                d.loads = Some(Loads::Neighbours);
+                d.buffer = Some(of_neighbours(*r));
+                // Of equally near points the first are the neighbours, and the values are
+                // added in the order of the points.
+                d.needs_order = true;
+                // The trees and their features count when they are known.
+                d.memory.per_point += MASK + for_each(|n| shape::bytes(n, n, 0));
+            }
             // Without features it does nothing.
             Operation::Svd { features, .. } if features.is_empty() => {}
             Operation::Svd { k, r, features, .. } => {
@@ -1121,15 +1135,7 @@ impl Description {
                     filtered(&names)
                 };
                 d.loads = Some(Loads::Neighbours);
-                d.buffer = Some(if *r > 0.0 {
-                    BufferNeed {
-                        // As that of `classify_with_ipf`.
-                        cell: *r,
-                        ..BufferNeed::of(*r)
-                    }
-                } else {
-                    BufferNeed::of_metres(NEAREST_BUFFER)
-                });
+                d.buffer = Some(of_neighbours(*r));
                 // Of equally near points the first are the neighbours. The sums of all
                 // within a radius are exact in any order.
                 d.needs_order = *k > 0;
@@ -1176,6 +1182,20 @@ impl Description {
 const RGB: [&str; 3] = ["R", "G", "B"];
 
 const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// The buffer of the neighbours of ST-35: those within `r`, or the nearest at any distance
+/// where it is 0.
+fn of_neighbours(r: f64) -> BufferNeed {
+    if r > 0.0 {
+        BufferNeed {
+            // As that of `classify_with_ipf`.
+            cell: r,
+            ..BufferNeed::of(r)
+        }
+    } else {
+        BufferNeed::of_metres(NEAREST_BUFFER)
+    }
+}
 
 /// Says of a stage that what it does to a point goes by those up to `reach` around it,
 /// in voxels, cells or distances of the size `cell` (FX-17 to FX-21). Of equal points
