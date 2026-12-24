@@ -94,15 +94,12 @@ pub(super) fn planned(
         .collect();
     for ((index, source), lax) in plan.catalog.sources().iter().enumerate().zip(&paths) {
         let location = source.location();
-        match source.kind() {
-            Some(SourceKind::Copc | SourceKind::Ept) => {
-                let reason = format!(
-                    "{location} has an octree, which every reader uses instead of an index of \
+        if let Some(SourceKind::Copc | SourceKind::Ept) = source.kind() {
+            let reason = format!(
+                "{location} has an octree, which every reader uses instead of an index of \
                      this kind: leave it out of the files, or the stage out of the pipeline"
-                );
-                return Err(refused(reason));
-            }
-            _ => {}
+            );
+            return Err(refused(reason));
         }
         let (Location::Local(path), Some(lax)) = (location, lax) else {
             let reason = format!("{location} is remote, and an index is written to a disk alone");
