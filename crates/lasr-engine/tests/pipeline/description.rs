@@ -1,6 +1,8 @@
 //! What each stage says of itself (6.5), against the table of 8.1 and the
 //! rules of EN-11, EN-12, FX-13 and FX-15.
 
+use lasr_core::attribute::canonical;
+use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
     BufferNeed, Description, Files, KeepsChunks, Loads, Names, Product, describe,
 };
@@ -208,7 +210,7 @@ fn what_each_stage_does_to_the_attributes() {
     }
 }
 
-/// EN-12, and OQ-171 for `head n` and `info`.
+/// EN-12, and OQ-171 for `head n`, `info` and the buffers in a merged file.
 #[test]
 fn what_prevents_the_split_of_a_chunk() {
     let file = Some(KeepsChunks::FilePerChunk);
@@ -224,7 +226,7 @@ fn what_prevents_the_split_of_a_chunk() {
             json!({"filter": ["head 5"]}),
             Some(KeepsChunks::Head),
         ),
-        ("info", json!({}), Some(KeepsChunks::TextPerChunk)),
+        ("info", json!({}), None),
         ("summarise", json!({}), None),
         (
             "summarise",
@@ -236,6 +238,16 @@ fn what_prevents_the_split_of_a_chunk() {
         ("filter", json!({}), None),
         ("write_las", json!({"output": "a.las"}), None),
         ("write_las", json!({"output": "*.las"}), file),
+        (
+            "write_las",
+            json!({"output": "a.las", "keep_buffer": true}),
+            Some(KeepsChunks::BufferOfChunk),
+        ),
+        (
+            "write_las",
+            json!({"output": "*.las", "keep_buffer": true}),
+            file,
+        ),
         ("write_las", json!({"output": "a_{XMIN}.laz"}), file),
         ("write_las", json!({"output": "a_{xmin}.laz"}), None),
         ("rasterize", json!({}), None),
@@ -318,12 +330,48 @@ fn what_depends_on_the_order_of_the_points() {
 #[test]
 fn the_memory_grows_with_what_a_stage_holds() {
     let memory = |name, more| form(name, more).memory;
-    assert_eq!(memory("set_crs", json!({})).per_point, 0.0);
-    // An `int`, and three `u16`.
-    assert_eq!(memory("add_attribute", json!({})).per_point, 4.0);
-    assert_eq!(memory("add_rgb", json!({})).per_point, 6.0);
-    let counted = memory("summarise", json!({})).per_point;
-    assert!(memory("summarise", json!({"metrics": ["z_p95"]})).per_point >= counted + 16.0);
+    let filter = json!({"filter": ["Z > 1"]});
+    // Bytes for each point: a filter has one bit, `add_attribute` an `int`,
+    // `add_rgb` three `u16`, metrics two `f64`, a raster that cannot stream the
+    // cell and the place of the point too.
+    for (name, more, per_point, compacts) in [
+        ("reader", json!({}), 0.0, true),
+        ("reader", filter.clone(), 0.125, true),
+        ("filter", json!({}), 0.0, true),
+        ("filter", filter.clone(), 0.125, true),
+        ("info", json!({}), 0.0, false),
+        ("nothing", json!({"read": true}), 0.0, false),
+        ("set_crs", json!({}), 0.0, false),
+        ("stop_if", json!({}), 0.0, false),
+        ("edit_attribute", json!({}), 0.0, false),
+        ("edit_attribute", filter.clone(), 0.125, false),
+        ("add_attribute", json!({}), 4.0, false),
+        ("add_rgb", json!({}), 6.0, false),
+        ("remove_attribute", json!({}), 0.0, false),
+        ("remove_attributes", json!({}), 0.0, false),
+        ("keep_attributes", json!({}), 0.0, false),
+        ("remove_rgb", json!({}), 0.0, false),
+        ("summarise", json!({}), 0.0, false),
+        ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
+        ("rasterize", json!({"method": ["max"]}), 0.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("write_las", filter.clone(), 0.125, false),
+    ] {
+        let found = memory(name, more.clone());
+        assert_eq!(
+            (found.per_point, found.compacts),
+            (per_point, compacts),
+            "{name} {more}"
+        );
+    }
+    // The widest column, and the flags twice.
+    let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
+    let deleted = memory("filter", filter);
+    assert_eq!(deleted.for_schema(&schema), 6.125);
+    schema.push(canonical::GPS_TIME).unwrap();
+    schema.push(canonical::INTENSITY).unwrap();
+    assert_eq!(deleted.for_schema(&schema), 10.125);
+    assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
     let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
     assert_eq!(raster(1).per_area, 8.0);
     assert_eq!(raster(2).per_area, 2.0);

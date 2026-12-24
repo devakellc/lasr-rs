@@ -266,6 +266,10 @@ mod tests {
 
     #[test]
     fn the_counts_are_those_of_the_core_points_for_any_number_of_threads() {
+        let pools = [1, 2, 8].map(|threads| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            pool.build().unwrap()
+        });
         for n in [0, 1, BLOCK, BLOCK + 1, WORK, 2 * WORK + 77] {
             let cloud = cloud(n);
             let core = core_points(&cloud);
@@ -276,11 +280,14 @@ mod tests {
             let sparse = Mask::from_fn(n, |i| i % (3 * BLOCK) == 5);
             for mask in [&core, &sparse, &Mask::all(n)] {
                 let expected = by_hand(&cloud, mask);
-                for threads in [1, 2, 8] {
-                    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
-                    let pool = pool.build().unwrap();
+                for pool in &pools {
                     let found = pool.install(|| Counts::of(&cloud, mask, BINS));
-                    assert_eq!(found, expected, "{n} points, {threads} threads");
+                    assert_eq!(
+                        found,
+                        expected,
+                        "{n} points, {} threads",
+                        pool.current_num_threads()
+                    );
                 }
             }
         }

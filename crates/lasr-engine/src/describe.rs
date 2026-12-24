@@ -16,7 +16,7 @@ use std::path::Path;
 use lasr_algo::counts::COUNTED;
 use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
-use lasr_core::{Attribute, StorageType};
+use lasr_core::{Attribute, Schema, StorageType};
 
 use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
 
@@ -199,8 +199,9 @@ pub enum KeepsChunks {
     FilePerChunk,
     /// It returns one value for each chunk.
     ValuePerChunk,
-    /// It prints one text for each chunk (OQ-171).
-    TextPerChunk,
+    /// It writes the points of the buffer of each chunk to one file: those of
+    /// the buffers of the pieces would be written more than once.
+    BufferOfChunk,
     /// It tests the index or the box of the chunk.
     StopIf,
     /// It keeps the first points of each chunk (FX-16, OQ-171).
@@ -213,9 +214,26 @@ pub enum KeepsChunks {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Memory {
     /// For each point, the columns that it adds included.
+    /// [`for_schema`](Self::for_schema) adds what goes by the schema.
     pub per_point: f64,
+    /// Whether it removes points: the columns are then written anew, one after
+    /// the other (DM-10).
+    pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates.
     pub per_area: f64,
+}
+
+impl Memory {
+    /// The bytes for each point of a cloud of this schema, that of the points
+    /// where the stage is. To compact it takes a second copy of the widest
+    /// column, and two of the flags.
+    pub fn for_schema(&self, schema: &Schema) -> f64 {
+        if !self.compacts {
+            return self.per_point;
+        }
+        let widths = schema.attributes().iter().map(|a| width(a.storage()));
+        self.per_point + FLAGS + widths.fold(0.0, f64::max)
+    }
 }
 
 /// The descriptions of the stages of a pipeline, in order.
@@ -225,6 +243,10 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
+
+/// The flags of a point, as they were and as they are written anew
+/// (`lasr_algo::compact`).
+const FLAGS: f64 = 2.0;
 
 /// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
 const SAMPLE: f64 = 16.0;
@@ -267,6 +289,8 @@ impl Description {
         match operation {
             Operation::Reader(_) => {
                 d.reads_points = true;
+                // Of its filter, or of its region.
+                d.memory.compacts = true;
                 // The owner of a point goes by X and Y (DM-23).
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y]);
                 if let Some(filter) = filter.of_reader() {
@@ -277,8 +301,9 @@ impl Description {
                 }
             }
             Operation::Info => {
+                // It describes the source: one text serves the pieces of a
+                // chunk (OQ-171).
                 d.product = Product::Text;
-                d.keeps_chunks = Some(KeepsChunks::TextPerChunk);
             }
             Operation::Summarise { metrics, .. } => {
                 d.product = Product::Summary;
@@ -292,7 +317,10 @@ impl Description {
                     d.needs_order = sums(metrics.set());
                 }
             }
-            Operation::DeletePoints => d.attributes.reads = filtered(&[]),
+            Operation::DeletePoints => {
+                d.attributes.reads = filtered(&[]);
+                d.memory.compacts = true;
+            }
             Operation::EditAttribute { attribute, .. } => {
                 d.attributes.writes = set([attribute]);
                 d.attributes.reads = if filter.is_empty() {
@@ -345,12 +373,13 @@ impl Description {
                 }
                 d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
             }
-            Operation::WriteLas { .. } => {
+            Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);
                 d.result_key = Some("write_las");
                 // Every attribute that is there is written.
                 d.attributes.reads = Names::AllBut(BTreeSet::new());
                 d.needs_order = true;
+                d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
             }
         }
         let added = d.attributes.adds.iter();

@@ -219,7 +219,7 @@ impl fmt::Display for Error {
                 write!(
                     f,
                     "EPSG code {code} is not in the EPSG table of lasr-rs, which has no vertical \
-                     CRS: give the WKT of the CRS alone"
+                     CRS: give the WKT of the CRS"
                 )
             }
             Self::DescriptorWidth { width, size } => write!(

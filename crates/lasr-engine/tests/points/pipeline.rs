@@ -49,8 +49,8 @@ pub struct Run {
     /// The element of each stage that has one in the result, `null` for a
     /// `write_las`, which writes nothing here.
     pub results: Vec<Value>,
-    /// The points of each chunk after the last stage.
-    pub clouds: Vec<PointCloud>,
+    /// The points that reach the `write_las` of the pipeline, by chunk.
+    pub written: Vec<PointCloud>,
 }
 
 /// The JSON of a case, written by lasR or by hand.
@@ -192,10 +192,12 @@ impl Pipeline {
             let needed = |file: &LasFile| self.needed(file.schema());
             let streamed = self.run_on(&files, &needed, &crs, true)?;
             assert_eq!(streamed.results, loaded.results, "{}: streamed", self.id);
+            same_points(&streamed.written, &loaded.written, &self.id);
         } else {
             let needed = |file: &LasFile| self.needed(file.schema());
             let pruned = self.run_on(&files, &needed, &crs, false)?;
             assert_eq!(pruned.results, loaded.results, "{}: pruned", self.id);
+            same_points(&pruned.written, &loaded.written, &self.id);
         }
         Ok(loaded)
     }
@@ -277,10 +279,11 @@ impl Pipeline {
         let selected: Vec<Selected> = files.iter().map(|f| f.select(&select(f))).collect();
         let summaries: Vec<Option<Summarise>> = self.stages().map(Summarise::of).collect();
         let mut parts: Vec<Vec<ChunkSummary>> = vec![Vec::new(); summaries.len()];
-        let mut clouds = Vec::new();
+        let mut written = Vec::new();
         for chunk in self.chunks(files) {
             let mut counts = vec![Counts::default(); summaries.len()];
             let mut batches = Vec::new();
+            let mut to_write = Vec::new();
             self.batches(&chunk, files, &selected, &mut |mut batch| {
                 if !streams {
                     batches.push(batch);
@@ -289,11 +292,13 @@ impl Pipeline {
                 for (s, stage) in self.stages().enumerate() {
                     match &summaries[s] {
                         Some(summarise) => counts[s].add(&summarise.batch(&batch)),
+                        None if writes(stage) => to_write.push(batch.clone()),
                         None => apply(stage, &mut batch),
                     }
                 }
             })?;
             if streams {
+                written.extend(joined(to_write));
                 for (s, counts) in counts.into_iter().enumerate() {
                     if let Some(summarise) = &summaries[s] {
                         parts[s].push(summarise.counted(counts, chunk.area));
@@ -314,10 +319,10 @@ impl Pipeline {
                     Some(summarise) => {
                         parts[s].push(summarise.chunk(&cloud, chunk.area, &mut sample));
                     }
+                    None if writes(stage) => written.push(cloud.clone()),
                     None => apply(stage, &mut cloud),
                 }
             }
-            clouds.push(cloud);
         }
         let mut results = Vec::new();
         for (((stage, summarise), parts), crs) in self.stages().zip(&summaries).zip(parts).zip(crs)
@@ -327,11 +332,11 @@ impl Pipeline {
                 let text = to_json(&[StageResult::Summary(summary)]);
                 let result: Value = serde_json::from_str(&text).unwrap();
                 results.push(result[0]["summary"].clone());
-            } else if matches!(stage.operation(), Operation::WriteLas { .. }) {
+            } else if writes(stage) {
                 results.push(Value::Null);
             }
         }
-        Ok(Run { results, clouds })
+        Ok(Run { results, written })
     }
 
     /// The points of a chunk that the reader keeps, by batches: those of the
@@ -429,6 +434,18 @@ impl Pipeline {
                 }
             })
             .collect()
+    }
+}
+
+/// Whether a stage is a `write_las`, of which no pipeline here has two.
+fn writes(stage: &Stage) -> bool {
+    matches!(stage.operation(), Operation::WriteLas { .. })
+}
+
+fn same_points(found: &[PointCloud], expected: &[PointCloud], id: &str) {
+    assert_eq!(found.len(), expected.len(), "{id}: chunks");
+    for (found, expected) in found.iter().zip(expected) {
+        assert!(found == expected, "{id}: other points");
     }
 }
 

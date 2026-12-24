@@ -905,8 +905,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   another code, or carries none and is a CRS of another kind than that of the
   code. lasR uses the code and ignores the WKT (V57). A WKT that cannot be
   parsed, or is longer than is parsed (D75), is an error at plan time too, as
-  lasR fails on one that GDAL cannot import, and so is a code outside the table
-  beside a WKT (OQ-172).
+  lasR fails on one that GDAL cannot import. A code beside a WKT need not be in
+  the table: it is the one reported, with the same warning when the root of the
+  WKT carries another (OQ-172).
 - **DM-38.** A writer that needs a WKT string (a LAS file of format 6 or more,
   a COPC file) when none is known MUST fail before reading with a message
   that says so and asks for `set_crs` with WKT. No WKT is known for a CRS
@@ -3326,7 +3327,15 @@ Before reading any point the planner decides what to read and how.
     tests the index of the chunk and whose `outside_bbox` tests its box,
     both of which a split would change, so that the files and values the
     user sees are those of lasR;
+  - when the reader has `head n`, which keeps the first points of each chunk
+    (FX-16);
+  - when a `write_las` with `keep_buffer` writes one file for the run: the
+    points of the buffers of the pieces, along the cuts, would be written more
+    than once;
   - for circle queries and for plain LAS or LAZ files, where EN-25 applies.
+
+  An `info` does not prevent it: its text describes the source and needs no
+  point, and is printed once for the pieces of a chunk (ST-2).
 
   lasR's `parallel-ept-acquisition` branch does the same for EPT (V12).
 - **EN-13.** For every chunk the planner lists the read units of the core
@@ -3903,7 +3912,8 @@ is an execution detail and does not change results.
   circle as its inscribed circle (V45, `hw_reader_circles_and_rectangles`).
   Its filter follows EN-29 and 7.2. `reader_las` is an old name of
   `reader`.
-- **ST-2.** `info`. Prints, per chunk, a description of the source in the
+- **ST-2.** `info`. Prints, per chunk, once for the pieces of one that the
+  automatic split cuts (EN-12), a description of the source in the
   layout of lasR's: the lines `Source`, `Size`, `Extent`, `Points`, `Area`,
   `Density` and `Coord. ref.`, then the schema, one line per attribute with
   its name, type and description. The values are this engine's: the CRS line
@@ -4591,7 +4601,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
 | V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
-| V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`) | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
+| V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
+| V232 | An `add_rgb` that finds some of `R`, `G`, `B` and not all damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`. With the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -4730,8 +4741,8 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
-| OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. EN-12 names neither. Options: (a) both prevent the split, as built; (b) `head n` alone does, and the engine prints the text once for the pieces of a chunk; (c) neither. Recommendation: (a): the points and the texts are then those of lasR, as EN-12 wants for files and values, and a pipeline with `info` over a large octree source is rare | Before P2a-3b |
-| OQ-172 | What `set_crs` does with a WKT that cannot be parsed, or that is longer than is read, and with a code outside the EPSG table that comes with a WKT. DM-37 names neither. lasR fails on a WKT that GDAL cannot import, and on such a code before it looks at the WKT. Options: (a) errors at plan time, as built; (b) the text is taken as it is, with a warning, as the WKT of a file is, and the code is reported as given. Recommendation: (a): a text typed into a pipeline can be corrected, one in a file cannot | Before P2a-6b |
+| OQ-171 | What else keeps a chunk from being cut by the automatic split (EN-12). `head n` keeps the first n points of each chunk (FX-16) and `info` prints a text for each (ST-2): cut into 4, a by-file chunk of a COPC file would keep 4n points and print 4 texts. A `write_las` with `keep_buffer` to one file for the run writes the points of the buffer of each chunk: cut, the points along the inner cuts would be written more than once. EN-12 named none of the three. Options: (a) all three prevent the split; (b) `head n` and the merged file with buffers do, and the text of `info` is printed once for the pieces of a chunk, as built: it describes the source and needs no point, and a diagnostic stage must not make a large octree load whole; (c) none does. Recommendation: (b) | Before P2a-3b |
+| OQ-172 | What `set_crs` does with a WKT that cannot be parsed, or that is longer than is parsed, and what with a code outside the EPSG table that comes with a WKT. DM-37 named neither. They are two questions. The WKT: lasR fails on one that GDAL cannot import. Options: (a) an error at plan time, as built; (b) the text is taken as it is, with a warning, as the WKT of a file is. Recommendation: (a): a text typed into a pipeline can be corrected, one in a file cannot. The code: lasR takes any code of PROJ's database and ignores the WKT (V57): it runs with 9473 and with 5713 beside a WKT, and fails with 999999 (run in the reference image). Options: (a) an error, as for the code alone; (b) the code is accepted and is the one reported, with a warning when the root of the WKT carries another, as built. Recommendation: (b): the WKT is the CRS, and the table, which lacks many valid codes, has nothing to add to it | Before P2a-6b |
 | OQ-173 | What a stage does with a name that the points lack when the source has extra-bytes descriptors that were not read (D166, more than are read). The plan asks for an error where a condition, a metric or a stage names one. `add_attribute`, `remove_attribute(s)` and `keep_attributes` accept an unknown name otherwise. Options: (a) an error for all of them, as built: an attribute would be there twice, stay, or be lost without a word; (b) an error only where a value is read or written, a warning for the others. Recommendation: (a): such a file is damaged or made to do harm, and the message names the cause | Before P2a-6b |
 
 ## 15. References
@@ -6416,14 +6427,14 @@ EN-46).
 P2a-6a: what a stage says of itself, and what the point stages do to one point
 cloud (2026-12-24):
 
-- DM-37 says which WKT and which codes `set_crs` refuses, and when it warns of
-  a WKT without a code of its own. OQ-172 asks about the two refusals.
+- DM-37 says which WKT `set_crs` refuses, that a code beside a WKT need not be
+  in the table, and when it warns of a WKT without a code of its own (OQ-172).
 - DM-6 says when naming an attribute that is not there is an error (D166), and
   OQ-173 asks how far that goes.
 - ST-4 says what sets a flag and that opaque bytes cannot be edited, ST-5 that
   an alias is refused whatever the points have (V231), and ST-7 that `add_rgb`
-  adds the missing ones of the three.
-- OQ-171 asks whether `head n` and `info` prevent the automatic split (EN-12),
-  as built.
+  adds the missing ones of the three (V232).
+- EN-12 names two more things that prevent the automatic split, `head n` and a
+  merged file with buffers, and ST-2 says how often `info` prints (OQ-171).
 - The corpus names V17 for the two flags that lasR clears with `Withheld` in
   `remove_attributes`, which its header had left out.

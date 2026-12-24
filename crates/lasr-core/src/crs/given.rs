@@ -48,15 +48,15 @@ impl Crs {
     ///
     /// # Errors
     ///
-    /// [`Error::EpsgNotInTable`] for a code that the EPSG table lacks, also
-    /// beside a WKT, and the errors of [`parse_wkt`] for a WKT that cannot be
-    /// read: lasR fails on both, and nobody has read this one from a file that
-    /// must be processed as it is.
+    /// [`Error::EpsgNotInTable`] for a code alone that the EPSG table lacks, and
+    /// the errors of [`parse_wkt`] for a WKT that cannot be read: nobody has
+    /// read this one from a file that must be processed as it is. A code beside
+    /// a WKT need not be in the table, which has nothing to add to the WKT.
     pub fn given(code: Option<u32>, wkt: Option<&str>) -> Result<Option<Given>, Error> {
         let code = code.filter(|&code| code != 0);
         let wkt = wkt.filter(|wkt| !wkt.is_empty());
-        let kind = code.map(epsg::require).transpose()?.map(|entry| entry.kind);
         let Some(wkt) = wkt else {
+            code.map(epsg::require).transpose()?;
             return Ok(code.map(|code| Given {
                 crs: Self::from_codes(Some(code), None),
                 disagreement: None,
@@ -70,13 +70,17 @@ impl Crs {
             let root = info.code;
             let differs = match root {
                 Some(root) => root != given,
-                None => info.kind.is_some() && info.kind != kind,
+                // The kind of a code that the table lacks is not known.
+                None => epsg::lookup(given)
+                    .is_some_and(|entry| info.kind.is_some_and(|kind| kind != entry.kind)),
             };
             disagreement = differs.then_some(CodeDisagreement { given, root });
             info.code = code;
             // Of a CRS in one part, which is then of this code.
-            if !matches!(info.kind, Some(CrsKind::Compound | CrsKind::Vertical)) {
-                info.horizontal = code;
+            match info.kind {
+                Some(CrsKind::Compound) => {}
+                Some(CrsKind::Vertical) => info.vertical = code,
+                _ => info.horizontal = code,
             }
         }
         Ok(Some(Given { crs, disagreement }))
@@ -113,9 +117,38 @@ mod tests {
                 text.contains(&code.to_string()) && text.contains("WKT"),
                 "{text}"
             );
-            // The WKT does not make it a code of the table.
-            assert_eq!(Crs::given(Some(code), Some(table(26917))), Err(error));
         }
+    }
+
+    #[test]
+    fn a_code_beside_a_wkt_need_not_be_in_the_table() {
+        let wkt = |root: &str| {
+            format!(
+                r#"GEOGCS["a",DATUM["b",SPHEROID["c",6378137,298.257]],PRIMEM["Greenwich",0],UNIT["degree",0.0174532925199433]{root}]"#
+            )
+        };
+        let with_root = wkt(r#",AUTHORITY["EPSG","10481"]"#);
+        for (code, wkt, root) in [
+            (10481, &with_root, None),
+            (9473, &with_root, Some(10481)),
+            // Nothing says that the two differ.
+            (9473, &wkt(""), None),
+        ] {
+            assert!(epsg::lookup(code).is_none(), "{code}");
+            let found = given(Some(code), Some(wkt));
+            assert_eq!(found.crs.info().code, Some(code));
+            assert_eq!(found.crs.wkt(), Some(wkt.as_bytes()));
+            let expected = root.map(|root| CodeDisagreement {
+                given: code,
+                root: Some(root),
+            });
+            assert_eq!(found.disagreement, expected);
+        }
+        let vertical = r#"VERT_CS["b",VERT_DATUM["c",2005],UNIT["metre",1]]"#;
+        let found = given(Some(5713), Some(vertical));
+        let info = found.crs.info();
+        assert_eq!((info.code, info.vertical), (Some(5713), Some(5713)));
+        assert_eq!(info.horizontal, None);
     }
 
     #[test]

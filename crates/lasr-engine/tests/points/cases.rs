@@ -14,7 +14,7 @@ use super::golden::{Case, Manifest};
 use super::pipeline::{Pipeline, filter, stages};
 
 /// The cases that read files of the repository.
-const HERE: [(&str, &[&str]); 42] = [
+const HERE: [(&str, &[&str]); 45] = [
     ("defect_count_smaller_than_file", &[]),
     ("defect_counts_legacy_larger", &[]),
     ("defect_counts_legacy_larger_laz", &[]),
@@ -48,6 +48,8 @@ const HERE: [(&str, &[&str]); 42] = [
     ("set_crs_epsg", &[]),
     ("set_crs_wkt", &[]),
     ("summarise_copc", &[]),
+    ("summarise_copc_buffer", &[]),
+    ("summarise_copc_chunks", &[]),
     ("summarise_example_las", &[]),
     ("summarise_extrabytes_conditions", &["V154", "V29", "V46"]),
     ("summarise_formats", &["V29"]),
@@ -55,6 +57,7 @@ const HERE: [(&str, &[&str]); 42] = [
     ("summarise_metrics_one_point", &[]),
     ("summarise_metrics_synthetic", &["V15", "V26", "V44"]),
     ("summarise_negative", &[]),
+    ("summarise_stale_bounds_chunks", &["V28"]),
     ("summarise_twice", &[]),
     ("write_las_extra_bytes", &["V41"]),
 ];
@@ -173,7 +176,6 @@ const WAITING: [(&str, &[&str]); 5] = [
             "summarise_overlapping_files",
             "summarise_scales_chunks",
             "summarise_scales_y_chunks",
-            "summarise_stale_bounds_chunks",
             "summarise_strays_chunks",
         ],
     ),
@@ -185,8 +187,6 @@ const WAITING: [(&str, &[&str]); 5] = [
             "reader_head_ept",
             "summarise_bcts_directory",
             "summarise_bcts_vpc",
-            "summarise_copc_buffer",
-            "summarise_copc_chunks",
             "summarise_edges_vpc",
             "summarise_ept",
             "summarise_ept_buffer",
@@ -404,7 +404,7 @@ fn the_points_are_those_that_lasr_writes() {
     for (id, deviations) in WRITTEN {
         let case = Manifest::load().case(id);
         let run = Pipeline::load(id).unwrap().try_run().unwrap();
-        let [cloud] = &run.clouds[..] else {
+        let [cloud] = &run.written[..] else {
             panic!("{id}: one chunk")
         };
         let file = case.files.iter().find(|file| file.ends_with(".las"));

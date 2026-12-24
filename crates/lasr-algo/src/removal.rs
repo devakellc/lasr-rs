@@ -12,8 +12,9 @@ use rayon::prelude::*;
 use crate::filter::StageFilter;
 use crate::mask::Mask;
 
-/// The points of a block of work.
-pub(crate) const WORK: usize = 1 << 16;
+/// The points of a block of work. The unit tests take smaller ones, so that
+/// clouds of several blocks cost them little.
+pub(crate) const WORK: usize = if cfg!(test) { 1 << 12 } else { 1 << 16 };
 
 /// Marks the points that `filter` matches, every point when it has no
 /// condition: the stage `filter`, lasR's `delete_points` (EN-29).
@@ -222,17 +223,24 @@ mod tests {
             |i| (i / WORK).is_multiple_of(2),
             |i| i == 0,
         ];
+        let pools = [1, 2, 8].map(|threads| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            pool.build().unwrap()
+        });
         for n in lengths {
             for goes in goes {
                 let stay: Vec<usize> = (0..n).filter(|&i| !goes(i)).collect();
                 let expected = picked(&cloud(n), &stay);
-                for threads in [1, 2, 8] {
-                    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+                for pool in &pools {
                     let mut found = cloud(n);
                     mark_removed(&mut found, &Mask::from_fn(n, goes));
-                    let removed = pool.build().unwrap().install(|| compact(&mut found));
+                    let removed = pool.install(|| compact(&mut found));
                     assert_eq!(removed, Ok(n - stay.len()));
-                    assert!(found == expected, "{n} points, {threads} threads");
+                    assert!(
+                        found == expected,
+                        "{n} points, {} threads",
+                        pool.current_num_threads()
+                    );
                 }
             }
         }

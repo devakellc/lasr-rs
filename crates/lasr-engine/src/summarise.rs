@@ -193,6 +193,28 @@ mod tests {
         assert!(Summarise::of(&stages::info().unwrap()).is_none());
     }
 
+    /// DM-6: what the filter, the counts and the metrics each read as 0.
+    #[test]
+    fn what_is_not_there_is_warned_of() {
+        let stage = stage(&["u_max", "z_max"], &["PointSourceID > 0"]);
+        let summarise = Summarise::of(&stage).unwrap();
+        let mut unread: Vec<String> = summarise
+            .unread(cloud(&[1]).schema())
+            .into_iter()
+            .map(|unread| unread.attribute)
+            .collect();
+        unread.sort_unstable();
+        let expected = [
+            "Classification",
+            "Intensity",
+            "PointSourceID",
+            "Synthetic",
+            "UserData",
+            "Withheld",
+        ];
+        assert_eq!(unread, expected);
+    }
+
     #[test]
     fn metrics_are_in_the_order_of_the_chunks_and_counts_in_any() {
         // One name twice is one array (D115).

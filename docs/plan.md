@@ -1093,7 +1093,14 @@ What P2a-6a leaves to the parts that build on it:
   stages, with `Descriptors::SomeLeft` for a source that gave
   `ExtraBytesNotRead` (D166), `reads_as_0` over what filters and metrics do not
   find, and `Crs::given` over each `set_crs` (DM-37), whose
-  `CodeDisagreement` is a warning to print.
+  `CodeDisagreement` is a warning to print. `Description::keeps_chunks` says
+  what prevents the split; `info` does not, and the plan has to tell which
+  pieces come from one chunk, so that its text is printed once (EN-12, ST-2).
+  The memory of a stage is `Memory::for_schema` of the schema at its place, not
+  `per_point` alone: a stage that removes points, the reader included, takes a
+  second copy of the widest column and two of the flags while it compacts. A
+  reader that compacts each batch before it is assembled needs that for the
+  batches in flight alone.
 - P2a-4f. `Description::streams` says whether a stage can go batch by batch.
   Its functions are the same for a batch and for a chunk.
 - P2a-5b. A stage marks points with `delete_points` or `mark_removed`, and
@@ -1105,6 +1112,9 @@ What P2a-6a leaves to the parts that build on it:
   their own, and `WAITING` of its `cases.rs` names each case that this engine
   cannot run and the part that it waits for: when the engine runs them all, the
   small one goes.
+- P2a-6b. `info` reads no attribute by its description, so that a run may have
+  pruned them all, but it prints the schema: it takes that of the source, not
+  that of the points it gets. It prints one text for the pieces of a chunk.
 - P2a-7. `Change` says which attributes a stage wrote, whether it did so for
   every point (the kind of GPS time of a file still holds for the others), and
   which are gone.
