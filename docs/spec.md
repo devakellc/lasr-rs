@@ -5581,20 +5581,21 @@ own requirements, and where the table names another.
   but no triangulation (V336); in a hole that `max_edge` leaves it has no value.
   Points that are not sure (ST-11) are counted in a warning; with a raster, a
   point that takes the nearest cell is sure when the circle around it through
-  the centre of that cell is covered by the cells that the chunk has, those
-  beyond the raster of the run not counted. For that circle the largest block of
-  complete cells counts, for a value of the cells around the point each cell by
-  itself, so that in a query that is a circle more points can be counted than
-  need be, and none too few. A chunk without any ground point gives no value. A
-  point without a value is deleted by `-` and `+` and left as it is by `=`, as
-  in lasR, and the number deleted is a warning, which for a chunk without any
-  ground point also names the chunk. `bilinear` interpolates between the centres
-  of four cells, its weights divided by the sum of those of the cells that have
-  a value, and the result rounded to `f32`, as in lasR; without it the value is
-  that of the point's own cell. A point beside the raster by up to half a cell
-  still lies between cells at its rim. An infinity in a cell counts between the
-  centres, and a point whose value is not finite takes that of the nearest cell
-  that is, as in lasR.
+  the centre of that cell holds the centre of no cell that the chunk lacks;
+  beyond the raster of the run there is none, beyond the box of a query there
+  can be. For that circle the largest block of complete cells counts, for a
+  value of the cells around the point each cell by itself, so that in a query
+  that is a circle more points can be counted than need be, and none too few. A
+  chunk without any ground point gives no value. A point without a value is
+  deleted by `-` and `+` and left as it is by `=`, as in lasR, and the number
+  deleted is a warning, which for a chunk without any ground point also names
+  the chunk. `bilinear` interpolates between the centres of four cells, its
+  weights divided by the sum of those of the cells that have a value, and the
+  result rounded to `f32`, as in lasR; without it the value is that of the
+  point's own cell. A point beside the raster by up to half a cell still lies
+  between cells at its rim. An infinity in a cell counts between the centres,
+  and a point whose value is not finite takes that of the nearest cell that is,
+  as in lasR.
   `Z` is the only coordinate that it changes, so ownership (DM-21) does not
   move. A point whose cell lies outside the raster of its chunk, as one outside
   the declared box can (DM-24), is like one in a cell without data; of a raster

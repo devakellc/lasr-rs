@@ -273,6 +273,28 @@ fn a_complete_cell_outside_of_the_block_is_sure() {
     assert!(!at(&raster, false, 1.5, 0.5).1);
 }
 
+/// The nearest cell is sure as long as every incomplete one has its centre farther away,
+/// although the circle through the nearest centre crosses into it; as near is not enough.
+#[test]
+fn a_nearer_centre_must_be_unknown_to_leave_a_point_unsure() {
+    let mut raster = whole([1, 4], vec![1.0, NODATA, NODATA, NODATA]);
+    raster.complete = [0..1, 0..3];
+    // From 1.9 the centre at 0.5 is 1.4 away, the line at 3 is 1.1, the centre behind it 1.6.
+    for (x, is_sure) in [(1.4, true), (1.9, true), (2.0, false), (2.1, false)] {
+        let found = Lookup::new(&raster, false).at(x, 0.5);
+        assert_eq!((found.value, found.is_sure), (Some(1.0), is_sure), "{x}");
+    }
+    let mut raster = whole([4, 1], vec![1.0, NODATA, NODATA, NODATA]);
+    raster.complete = [0..3, 0..1];
+    for (y, is_sure) in [(2.6, true), (2.1, true), (2.0, false), (1.9, false)] {
+        assert_eq!(
+            Lookup::new(&raster, false).at(0.5, y).is_sure,
+            is_sure,
+            "{y}"
+        );
+    }
+}
+
 /// D287: of cells equally near, the one of the smaller x, then of the smaller y.
 #[test]
 fn of_equally_near_cells_the_first_in_x_then_y_counts() {
