@@ -870,13 +870,11 @@ seven parts need only what phase 1 left.
 What P2a-8b leaves to the parts after it. `run` in `crates/lasr-cli/src/run.rs`
 gives the order of a run and why:
 
-- P2a-6b and P2a-7b. `crates/lasr-cli/tests/run.rs` runs the corpus through the
+- P2a-7b. `crates/lasr-cli/tests/run.rs` runs the corpus through the
   program, and leaves out a case that is refused with `does not run this stage
   yet`. A new stage brings its cases in: raise `LEAST` and `LEAST_LARGE` there,
   and name the stage in the README. It compares the result alone, and that the
   files that it lists are there; what they hold is for the tests of the engine.
-- P2a-6b. The text of `info` reaches `tell_of_run`, which prints it on standard
-  error with what acts on a terminal escaped, line by line.
 - P2a-7b, with the last stage. `lasr plan` does not make the stages
   (`Engine::new`), since those that are not built are refused there and a plan of
   them is of use. Once all are built it should, so that it refuses what
