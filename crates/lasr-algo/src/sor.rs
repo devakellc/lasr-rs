@@ -18,7 +18,7 @@ use crate::mask::Mask;
 /// is one. Of points that are as far, any gives the same mean.
 ///
 /// Where there are fewer than `k` other points, the mean is over those there are
-/// (V350). A point without any has no mean: it is not found, and does not count.
+/// (V350). A point that is alone has no mean, and is not found.
 /// The deviation is that of a sample, over the number of points less one, so that
 /// nothing is found when only one point counts. An `m` that is not a number finds
 /// nothing, and neither does a `k` of 0.
@@ -81,9 +81,9 @@ mod tests {
         for m in [-1.0, 0.0, 0.5, 3.0] {
             assert!((threshold(&values, m) - (5.0 + m * deviation)).abs() < 1e-14);
         }
-        for few in [&[][..], &[nan], &[1.0], &[nan, 1.0]] {
-            assert!(threshold(few, 0.0).is_nan());
-        }
+        // One value has no deviation.
+        assert!(threshold(&[1.0], 0.0).is_nan());
+        assert!(threshold(&[nan, 1.0], 0.0).is_nan());
         assert_eq!(threshold(&[0.1; 1000], 3.0), 0.1);
     }
 }

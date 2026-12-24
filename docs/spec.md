@@ -4509,6 +4509,28 @@ The stages of phase 3 and later ask them what is near a point or inside a shape:
   whose points are in a few of its cells is a tree in their place. What a query
   finds still takes its time.
 
+### 7.6 Noise
+
+The stages `classify_with_sor` and `classify_with_ipf` give a class to the points
+that `lasr_algo::sor` and `lasr_algo::ipf` find. The neighbours are the points
+that match the filter, and only these are found (V301, V307). A point is no
+neighbour of itself, and another at its place is one. Neither result depends on
+the number of threads (EN-40). Both use the k-d tree of SX-1.
+
+- **FX-23.** `classify_with_sor` takes the mean distance of each point to its
+  `k` nearest neighbours in space, and finds the points whose mean is above that
+  of all means by more than `m` of their deviations, that of a sample. The mean
+  and the deviation are those of a chunk with its buffer, added up in the order
+  of the points (D254). `m` is used as given, with its decimals (V349, OQ-311).
+  Where there are fewer than `k` others the mean is over those there are, and a
+  point that is alone is not found (V350, OQ-312). A `k` below 2 is an error of
+  the stage, as in lasR. Beside the points it takes at most 34 bytes for each.
+- **FX-24.** `classify_with_ipf` finds the points that have at most `n`
+  neighbours nearer than `radius`, in the unit of the coordinates (D288); one at
+  the radius itself is outside (D290). A radius that is not above 0 is an error,
+  as in lasR. With a buffer of `radius` the result does not depend on how a run
+  is cut. Beside the points it takes at most 20 bytes for each.
+
 ## 8. Stage catalogue
 
 The phase is the one of the plan in which the stage is delivered. Parameters
@@ -5310,6 +5332,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V306 | Distances are computed on coordinates, whose rounding decides whether a point at the radius itself is inside, and which of several at the same distance is nearer: around 10 million points of a benchmark tile, in steps of 0.01, nanoflann finds 5,098 more points within 1 m than are nearer than 1.00 m, and in space the order of ties is that of the tree | Distances are computed on the stored integers (SX-2), and ties are in the order of the points (SX-4) | The result depends on no offset and no order of work |
 | V307 | `knn` with a filter looks for more points until `k` match, but goes on counting from those of the search before: it returns fewer than `k`. `classify_with_sor` with `k` 8, `m` 0 and the filter `Z > 112`, which 41 of the 113 points of `edges/tiles/west.las` match, classes none, where 50 are beyond the mean. When no point matches it doubles what it asks for until the memory is gone: the process was ended at 6 GB (run in the reference image) | The `k` nearest of the points that match, all when they are fewer (SX-1) | Defect |
 | V308 | A point is in a triangle when it is within 0.00014 m of an edge (`EPSILON`, 2e-8, against the square of the distance, `Shape.cpp`) | Decided without rounding on stored integers, edges included (SX-2) | Two triangles that share an edge leave nothing between them, so that no tolerance is needed; with steps from 0.001 a point off an edge by less is rare |
+| V349 | `classify_with_sor` reads `m` as a whole number: on the 113 points of `edges/tiles/west.las` with `k` 8, `m` 0.5 and 0.99 classify the 45 points of 0, and 1.5 the 17 of 1 (run in the reference image). Its builder takes a whole number too | `m` as given (FX-23, D291) | A number that is written is used; the pipelines of lasR's builders give the same |
+| V350 | `classify_with_sor` with `k` as large as the number of points or larger classifies none, without a word: of 113 points `k` 112 finds 17, and 113 and 500 none (run in the reference image). The search returns nothing, and the mean of all is not a number | The mean over the neighbours there are (FX-23, D292) | A chunk of few points is not left out silently |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5501,6 +5525,8 @@ they stay cheap:
 | OQ-259 | The radius of `classify_with_ipf`, and of the other stages that look for neighbours within one. lasR looks as far as its square root (V305). Options: (a) the radius that the user gives, as lasR documents it: other points are classed than by lasR, but for a radius of 1, its default; (b) the square root, as lasR does. Recommendation: (a). The index takes a true radius, and a stage can give it either. Answered on 2026-12-24 (D288): (a) | Answered; the index built, the warning with the stages |
 | OQ-260 | On which numbers distances between points are computed. Options: (a) on the stored integers, in steps of the finest scale: exact for the scales that files have, the same wherever the cloud lies, and ties are ties; a distance differs from lasR's in its last digits, by up to some 10⁻⁹ m; as built; (b) on coordinates in `f64`, as lasR: the same digits, and rounding decides ties and what is at a radius (V306). Recommendation: (a). Answered on 2026-12-24 (D289): (a) | Answered; built |
 | OQ-261 | Whether a point at the radius itself is within it. Options: (a) no, as lasR's circle and nanoflann have it, as built; with SX-2 this holds exactly, where lasR's rounding lets some in; (b) yes, as lasR's class `Sphere`, which no search uses, and as its boxes and triangles. Recommendation: (a). Answered on 2026-12-24 (D290): (a) | Answered; built |
+| OQ-311 | An `m` of `classify_with_sor` that is no whole number, which lasR cuts (V349). Options: (a) use it as given; (b) cut it, as lasR; (c) refuse it. Recommendation: (a): lasR's builders write whole numbers, for which all are the same. Answered on 2026-12-24 (D291): (a) | Answered; built in the kernel, the stage has to read it so |
+| OQ-312 | A point of `classify_with_sor` with fewer than `k` neighbours (V350). Options: (a) the mean over those there are, and a point that has none is left out; (b) nothing is classified, as in lasR. Recommendation: (a). Answered on 2026-12-24 (D292): (a) | Answered; built |
 
 ## 15. References
 
@@ -7433,3 +7459,12 @@ P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
   of its distances, the neighbours that it loses with a filter, and its tolerance
   around triangles.
 - New: OQ-259 to OQ-261.
+
+P3c-2, the kernels of noise (2026-12-24), `lasr_algo::sor` and `lasr_algo::ipf`:
+
+- Section 7.6 is new, FX-23 and FX-24. The stages are not built.
+- lasR on one thread finds the same points without exception, 34 results on five
+  clouds (`tests/golden/noise`), when its radius is the square of ours.
+- V349 and V350 are new: lasR cuts `m`, and finds nothing where `k` is not below
+  the number of points.
+- New: OQ-311 and OQ-312, answered by D291 and D292.

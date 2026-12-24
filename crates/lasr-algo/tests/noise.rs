@@ -178,6 +178,10 @@ fn sor_finds_what_a_loop_over_all_pairs_finds() {
         let [with, without] =
             [Some(&all), None].map(|mask| sor::outliers(&cloud.points(mask), 8, 1.0));
         assert_eq!(with, without);
+        // Means that are all the same: none is above the others.
+        if ["two", "one place"].contains(&name) {
+            assert_eq!(sor::outliers(&cloud.points(None), 8, 0.0).count(), 0);
+        }
         assert_eq!(sor::outliers(&cloud.points(None), 0, -9.0).count(), 0);
         assert_eq!(sor::outliers(&cloud.points(None), 8, f64::NAN).count(), 0);
     }

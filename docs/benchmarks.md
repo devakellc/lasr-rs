@@ -3353,3 +3353,25 @@ g++ -O2 -std=c++17 -fopenmp -I <lasR>/src/vendor \
 
 `xyz.bin` holds the first 12 bytes of each record, X, Y and Z, of the tile
 decompressed. Without a file the program makes scan lines by a formula.
+
+## P3c-2: the points of noise
+
+Measured on 2026-12-24 on 200 by 200 m of the first benchmark tile, 1,832,772
+points in an uncompressed file, with 4 threads on the same 4 logical CPUs, twice
+each, one side after the other, on the machine of P3a-1 at a load of 77 to 86.
+For lasR: the time of a pipeline of the reader and the stage, less that of
+one of the reader alone (0.11 s). Seconds.
+
+| | lasr-rs | lasR |
+|---|---|---|
+| `classify_with_sor`, `k` 8, `m` 6 | 0.94, 1.19 | 3.13, 3.33 |
+| `classify_with_ipf`, `radius` 1, `n` 6 | 0.57, 0.40 | 4.88, 5.20 |
+
+- Both find 2,788 points with `classify_with_sor`. With `classify_with_ipf`
+  lasr-rs finds 30,925 and lasR 30,924.
+- At most 30 bytes a point for `sor` and 19 for `ipf`, the index included.
+- A loop over all points takes 26 ms for one of them, or 13 hours for all.
+
+```sh
+RAYON_NUM_THREADS=4 cargo run --release -p lasr-algo --example noise_speed -- t.las
+```
