@@ -931,20 +931,15 @@ What P2a-7a and P2a-7b leave to the parts that build on them. The code is
 `crates/lasr-engine/src/write_las/`, and its stage
 `crates/lasr-engine/src/engine/stages/write_las.rs`:
 
-- P2a-4h, memory. `Needs::chunk` is one number for every chunk of the run. For a
-  `write_las` it is what waits to be encoded, up to one run of 50,000 points for
-  each thread and one more, though a small chunk has fewer points: 32 threads
-  and chunks of 100 m of a benchmark tile took 10.2 s within 2 GiB, of which the
-  process took 749 MiB, and 6.8 s within 16 GiB. The bound of a chunk is known
-  when its units are listed (`run/window.rs`, `admit`), not when the stages are
-  asked. `Needs` would have to give the bytes for each point beside the most for
-  a chunk, and the engine to count the smaller of that and of the points in the
-  units of the chunk. Until then a small budget runs the chunks one after the
-  other whatever their size: 32 threads and 256 MiB take 54 MiB for each chunk of
-  a file of 170,000 points, of 100 m as of 10 m. A plain file without an index
-  has no better bound that is sure, since each of its chunks reads all of it. The
-  warning of a chunk that is too large names fewer threads, not smaller chunks,
-  where the stages alone take more than there is.
+- Memory. P2a-4j lets a stage say what it takes for each point and the most of
+  it (`Needs::point` and `at_most`), beside what goes by no size
+  (`Needs::chunk`): the engine counts the points that the chunk decodes. What
+  the threads take to encode a run each still goes by whole runs and is taken
+  off for the run (`Needs::run`): with 32 threads that is all of a budget of
+  256 MiB for a LAZ file. A plain file without an index
+  gains nothing, since each of its chunks lists all of it. The warning of a chunk
+  that is too large names fewer threads, not smaller chunks, where the most that
+  the stages take is more than there is.
 - P2b-1 and P2b-2. `on_engine` in
   `crates/lasr-engine/tests/write_las/engine.rs` runs a pipeline on the engine in
   either mode, with a stage of the test in the place of `nothing`, which can
@@ -1288,7 +1283,7 @@ first stage starts (2.2).
 | P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_sor_filter` and `hw_classify_ipf_filter` (V301) |
 | P3c-3a | The kernel of `classify_with_csf` | ST-18 | The classes of lasR on one thread, without exception, for every thread count, on the three clouds of P3-0. The gain of the wavefront is measured against one thread |
 | P3c-3b | The kernel of `classify_with_ptd` | ST-19 | The tolerance of the exit for `classify_with_ptd`; the same for every thread count. Points at one height are taken in lasR's order: with the points of the square in another order lasR itself changes 1 ground point in 27 |
-| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_ptd_parameters`, `classify_csf_chunks` |
+| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_ptd_parameters`, `classify_csf_chunks`. The stage `classify_with_ptd` meets its part (2026-12-24): in its three cases 1, 1 and 0 of some 13,700 points are ground or outliers in one only (D320), and on three whole clouds 2, 2 and 11 (`ptd_large.txt`) |
 | P3c-4 | The leading stages of a loaded pipeline that need one point at a time run while batches are decoded | EN-26, EN-28 | Points that they delete never reach the chunk and cost no memory of it (EN-13); results and ordinals (EN-21) are those of the pipeline without it |
 | P3-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
 
@@ -1388,11 +1383,18 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   here, even against lasR on the same points, one at each place: 37 of 160,000
   cells differ, by up to 13.5 m, where four points lie on one circle.
 - Ground classification: `classify_with_csf` equal to lasR on one thread in
-  every point; `classify_with_ptd` in all but 1 of 1,000, and of the points that
-  either makes outliers (class 7) at most 1 in 100, or two where that is fewer,
-  are so in one only. lasR finds 1,023 on `Topography.las`, 60 on
-  `MixedConifer.las` and 7 on the square, too few for the first limit to see.
-  The first seed (V335) is named and does not count.
+  every point; of `classify_with_ptd` at most 1 point in 1,000 is ground or an
+  outlier (class 7) in one only (D320). The first seed (V335) is named and does
+  not count. Which of these points are outliers is compared one by one only on
+  points of which none lies on a side of a triangle
+  (`tests/golden/delaunay/ptd.txt`), and there every one must be lasR's: 315 of
+  the 20,000 points of `ptd_jittered.txt`, where a `distance` of 1.9, a
+  `spacing` of 0.3, an `angle` or a `res` that is off, or another limit for
+  outliers shows. This is weaker than what P3-0 had set, that of the points that
+  either makes outliers at most 1 in 100 are so in one only: lasR's choice
+  follows the order of its lists (V344), and lasR built with another compiler is
+  as far from itself, so that no program but its own can meet it. Of 1,269
+  outliers on `Topography.las` 540 are so in one only.
 - The DTM pipeline takes no more wall time than lasR on a benchmark tile, with 1
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.

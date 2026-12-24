@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use lasr_engine::reads::{Mode, WindowLimits};
-use lasr_engine::run::RunSettings;
+use lasr_engine::run::{Beside, RunSettings};
 use serde_json::{Value, json};
 
 use super::bytes;
@@ -298,7 +298,7 @@ fn check(seed: u64, cuts: usize) {
                                 units: 1 + r.below(100) as usize,
                                 sources: 1 + r.below(3) as usize,
                             },
-                            beside: 0,
+                            beside: Beside::default(),
                         };
                         // With little of it chunks wait for others, or run alone.
                         let memory = r.one(&[1, 6 << 20, 1 << 34]);
