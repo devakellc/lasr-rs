@@ -2,9 +2,15 @@
 
 The reference of the JSON file that `lasr run` and `lasr plan` read, for
 somebody who writes it by hand. It is the format that lasR writes, so a pipeline
-that was saved from R or Python runs as it is, as far as its stages are built.
+that was [saved from R or Python](#from-r-or-python) runs as it is, as far as its
+stages are built.
+
+Each example runs as it stands on two small tiles in `tiles/`, `west.las` and
+`east.las`, or on `forest.copc.laz`. The tiles have few points, far apart, so
+lengths such as a `res` of 10 are for them and no advice for your data.
 
 - [A first pipeline](#a-first-pipeline)
+- [From R or Python](#from-r-or-python)
 - [The file](#the-file)
 - [The sources](#the-sources): `build_catalog`
 - [Chunks and the buffer](#chunks-and-the-buffer)
@@ -12,6 +18,7 @@ that was saved from R or Python runs as it is, as far as its stages are built.
 - [Filters](#filters)
 - [Metrics](#metrics)
 - [The stages](#the-stages)
+- [From points to a terrain model](#from-points-to-a-terrain-model)
 - [Running a pipeline](#running-a-pipeline): options, memory, result, report,
   exit status
 - [Stages of lasR that are not here](#stages-of-lasr-that-are-not-here)
@@ -46,6 +53,46 @@ Saved as `pipeline.json`, `lasr plan pipeline.json` says what would be read, and
 `lasr run pipeline.json` runs it: every LAS and LAZ file of the directory
 `tiles` is read on 4 threads, points of class 7 (noise) are left out, and the
 counts of the others go to standard output as JSON.
+
+## From R or Python
+
+lasR writes this JSON for each run. In R its own function for that, which is not
+part of its documented interface, writes it without a run:
+
+```text
+pipeline <- reader() + classify_with_sor() + delete_noise() + dtm(1, ofile = "dtm.tif")
+json <- lasR:::.APIOPERATIONS$generate_json(pipeline, "tiles/",
+                                            list(ncores = 4, chunk = 500))
+file.copy(json, "pipeline.json")
+```
+
+In Python, `pipeline.set_files(["tiles/"])` and
+`pipeline.write_json("pipeline.json")` do the same.
+
+- Name every file that you want. The functions of lasR put a file without a name
+  into the temporary directory of R, and that path is then in the JSON.
+- The result is JSON with the names of the files, where `exec()` gives R objects.
+- A default in this reference is that of a key that the JSON does not have. The
+  functions of lasR write every key, some with another value: `classify_with_sor()`
+  writes a `k` of 8 and an `m` of 6, `classify_with_ptd()` a `res` of 10 and a
+  `distance` of 2, and `spikefree()` a `res` of 0.5 and a `freeze_distance` of 1.
+
+Most stages have the name of their function. These have not:
+
+| In lasR | Here |
+|---|---|
+| `exec(on =, with =)` | [`build_catalog`](#the-sources) and [`processing`](#processing) |
+| `reader_las()`, `reader_circles()`, `reader_rectangles()` | [`reader`](#reader) |
+| `reader(depth = 3)` | `"-depth 3"` in the `filter` of the reader |
+| `keep_first()`, `keep_ground()`, `drop_noise()` and such | [Conditions](#filters): `ReturnNumber == 1`, `Classification == 2`, `Classification %out% 7 18` |
+| `delete_points()`, `delete_noise()`, `delete_ground()` | [`filter`](#filter) |
+| `filter_with_grid()` | [`filter_grid`](#filter_grid) |
+| `add_extrabytes()` | [`add_attribute`](#add_attribute) |
+| `sort_points()` | [`sort`](#sort) |
+| `stop_if_outside()` | [`stop_if`](#stop_if) |
+| `dtm()` | [`triangulate`](#triangulate) and [`rasterize`](#rasterize) with `connect` |
+| `dsm()`, `chm()` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm()`, of the first returns |
+| `normalize()`, `hag()` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
 
 ## The file
 
@@ -137,19 +184,22 @@ The points are processed in chunks, several at once. A chunk is, in this order:
 
 Between squares, and between sources, each point belongs to exactly one chunk,
 also on an edge that two share. Queries that touch or overlap can share points,
-which then count in each of them. A chunk without `chunk` or queries that is too
-large for a COPC file or an EPT dataset is cut further along its octree, unless
-a stage gives something for each chunk. The result is the same, but for the few
-stages that judge a chunk as a whole, `classify_with_csf`, `classify_with_ptd`,
-`classify_with_sor` and `spikefree`: a warning names them then, and with `chunk`
-nothing is cut. `sampling_poisson` can keep a few other points at the new edges.
+which then count in each of them.
+
+A COPC file or an EPT dataset with very many points is cut further, along its
+octree, when `chunk` is 0 and no stage gives something for each chunk. The
+result is the same, but for the few stages that judge a chunk as a whole,
+`classify_with_csf`, `classify_with_ptd`, `classify_with_sor` and `spikefree`: a
+warning names them then, and with `chunk` nothing is cut. `sampling_poisson` can
+keep a few other points at the new edges.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
 and are never counted or written unless asked for. A stage that needs more
 buffer than `buffer` gets it by itself, which `lasr plan` and the `log_file` say
 when `buffer` is not 0. So `buffer` is for `write_las` with
-`keep_buffer` and for the rare case that a stage asks for more in a warning.
+`keep_buffer`, and for when a warning asks for a larger one, as those of a raster
+of a [`triangulate`](#triangulate) do.
 With `independent_files` there is none, and results have seams.
 
 ## Processing
@@ -209,6 +259,8 @@ them:
 - One condition holds one comparison: write `["Z >= 2", "Z < 10"]`, not
   `"2 <= Z < 10"`.
 - An attribute that the points do not have counts as 0, with a warning.
+- There is no "or" between conditions, but `%in%` for several values of one
+  attribute.
 
 On the `reader` alone, a string that starts with `-` holds flags in the manner
 of LAStools, and `head n` keeps the first `n` points of each chunk:
@@ -233,6 +285,9 @@ of LAStools, and `head n` keeps the first `n` points of each chunk:
 | `-drop_withheld`, `-drop_overlap` | points without the flag |
 | `-keep_every_nth 10` | the records 10, 20, 30 and so on of a source, counted from 1 |
 | `-depth 3` | of a COPC file or an EPT dataset, the levels 0 to 3 of its octree, 3 included: a thinned cloud that is quick to read |
+
+Other flags are errors, `-drop_duplicates` among them, which the
+`drop_duplicates()` of lasR writes.
 
 ```json
 {
@@ -368,10 +423,9 @@ of 40 m gave 246,685 points of ground in place of 250,094 with a
 `cloth_resolution` of 0.5, but 94,930 in place of 182,118 with 1. Try the size
 of the chunks on a piece of the data first.
 
-Leave noise far below the ground
-out by the filter, after a stage for noise has found it: one such point holds
-the cloth up around it, and a few can leave next to no ground, however many the
-steps.
+Leave noise far below the ground out by the filter, after a stage for noise has
+found it: one such point holds the cloth up around it, and a few can leave next
+to no ground, however many the steps.
 
 Two warnings say that ground is missing, each with what helps:
 
@@ -640,9 +694,10 @@ multiples of their size, and the new raster has the cells where the sources are.
 }
 ```
 
-Behind a `transform_with` a matrix the raster covers the whole box around each
-part that was moved: beside a query that was turned it goes on as far as the
-buffer. The same holds for `spikefree` and `pit_fill`.
+After a [`transform_with`](#transform_with) has moved the points by a matrix, the
+raster covers the whole box around each chunk that was moved: beside a query that
+was turned it goes on as far as the buffer. The same holds for `spikefree` and
+`pit_fill`.
 
 Unlike lasR: near the edge the cells beyond the raster of the run are never
 used, and a small `size` is a circle too, where lasR gives the raster back
@@ -745,10 +800,10 @@ A file that does not meet the points, that has no such band, or that is turned
 is an error before anything is read. Nothing is converted: when the file is
 known to have another CRS than the points, a warning says so.
 
-A compressed file is unpacked in strips or tiles, which are kept for the next
-chunks. When an eighth of the memory has no room for those that are needed again,
-a warning names the `--memory` that has. Least memory takes a file in tiles, or
-one with chunks along its rows.
+A compressed file is unpacked in strips or tiles, and those that later chunks
+need again are kept, in an eighth of the memory at most. When they do not fit, a
+warning names the `--memory` that is enough. A file in tiles needs the least, and
+so do chunks that follow the rows of a file in strips.
 
 The first of these pipelines makes a raster, and the second loads it:
 
@@ -853,7 +908,7 @@ metric, such as the highest `Z`; or, with `connect`, it takes the values of a
 | `connect` | none | The `uid` of the `triangulate` whose values the cells take |
 | `window` | that of `res` | The side of the square around the centre of a cell whose points count for it. One larger than `res` smooths and fills gaps |
 | `default_value` | none | The value of a cell that has points, all of which the `filter` leaves out |
-| `output` | none | The file, `.tif`, `.tiff` or `.vrt` |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt`. Without it no file is made, and the raster is for later stages alone |
 | `filter` | none | The points that count |
 
 It needs a reader before it, and reads by itself the buffer that its cells need.
@@ -1200,13 +1255,14 @@ is not even read when it stands before the reader.
 }
 ```
 
-The first two chunks, 0 and 1, are skipped with an `index` of 3:
+Of the two chunks here, one for each tile, the first is skipped with an `index`
+of 2:
 
 ```json
 {
   "pipeline": [
-    {"algoname": "build_catalog", "files": "tiles/", "chunk": 25},
-    {"algoname": "stop_if", "condition": "chunk_id_below", "index": 3},
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "stop_if", "condition": "chunk_id_below", "index": 2},
     {"algoname": "reader"},
     {"algoname": "summarise"}
   ]
@@ -1325,7 +1381,7 @@ that makes or reads a raster, such as `rasterize`, can follow only in a run of
 one chunk.
 
 This makes a model of the ground and takes it from the heights, without writing
-the model. One chunk takes all points, as these tiles are far apart:
+the model. One chunk takes all points, as those of these tiles are far apart:
 
 ```json
 {
@@ -1445,7 +1501,9 @@ Writes the points to LAS or LAZ files, by the extension of the name.
 It needs a reader before it.
 
 - With a `*` in the name each chunk gets its own file, and the name of the chunk
-  replaces the `*`. So does `{CHUNKNAME}`; `{XMIN}`, `{YMIN}`, `{XMAX}`,
+  replaces the `*`: that of its file, such as `west`, and for squares and queries
+  with the number of the chunk behind it, such as `west_3`. `{CHUNKNAME}` does the
+  same; `{XMIN}`, `{YMIN}`, `{XMAX}`,
   `{YMAX}`, `{XCENTER}` and `{YCENTER}` stand for the coordinates of the chunk,
   rounded. A chunk without points to write makes no file.
 - Without any of these all chunks go to one file, in their order.
@@ -1497,8 +1555,9 @@ points makes no file, and points of the buffer are written only with
 ## From points to a terrain model
 
 The stages above in one pipeline: noise is found and deleted, the ground is
-found, and two rasters of 1 m are made, the terrain model from the ground and
-the surface model from the highest points.
+found, and three rasters of 1 m are made: the terrain model from the ground, the
+surface model from the highest points, and the canopy height model from their
+heights above the terrain.
 
 ```json
 {
@@ -1511,9 +1570,11 @@ the surface model from the highest points.
     {"algoname": "classify_with_csf", "cloth_resolution": 1},
     {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
      "use_attribute": "Z", "filter": "Classification %in% 2 9"},
-    {"algoname": "rasterize", "connect": "ground", "res": 1,
+    {"algoname": "rasterize", "uid": "terrain", "connect": "ground", "res": 1,
      "output": "dtm.tif"},
-    {"algoname": "rasterize", "res": 1, "method": "max", "output": "dsm.tif"}
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "dsm.tif"},
+    {"algoname": "transform_with", "connect": "terrain"},
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "chm.tif"}
   ]
 }
 ```
@@ -1530,15 +1591,20 @@ the surface model from the highest points.
 - The second `rasterize` sees every point that is left. Points of high noise that
   the file already had, class 7, would be in it: a `filter` of
   `"Classification != 7"` on the reader leaves them out from the start.
-- Both rasters have the same cells. Subtract the first from the second in a GIS
-  or with `gdal_calc.py` for the heights of trees and buildings, a canopy height
-  model.
+- [`transform_with`](#transform_with) takes the terrain model from the height of
+  every point, for all stages after it, so that the last `rasterize` gives heights
+  above the ground. A [`write_las`](#write_las) or a [`summarise`](#summarise)
+  there gets such heights too. The `normalize()` of lasR takes the heights from
+  the triangles and not from a raster of them, which is not here
+  [yet](#stages-of-lasr-that-are-not-here): the values differ a little, most
+  where the ground bends sharply.
+- The `chunk` of 1000 puts both small tiles into one chunk. For tiles as they are
+  delivered leave it out: each file is then a chunk, and the buffer is read by
+  itself. Where a warning counts cells or points that are not sure, give a larger
+  `buffer`.
 
-To subtract the ground from the points themselves instead, and so to write
-normalised points or metrics of heights, takes `transform_with` a triangulation,
-which is [planned](#stages-of-lasr-that-are-not-here). A surface model of first
-returns has pits where the first return came from below the top of a crown:
-[`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them, and
+A surface model has pits where the first return came from below the top of a
+crown. [`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them, and
 [`spikefree`](#spikefree) makes one without them.
 
 ## Running a pipeline
@@ -1550,7 +1616,8 @@ lasr run pipeline.json [options]
 
 `lasr plan` makes every check of a run and prints its chunks, the attributes
 that are decoded, and estimates of points, bytes and memory. It reads no point
-and writes no file. Both take these options:
+and writes no file. `lasr info tiles/` prints what the headers of the sources
+say. `run` and `plan` take these options:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -1615,7 +1682,8 @@ for them; a second one, half a second later or more, ends the program at once.
 ## Stages of lasR that are not here
 
 A pipeline with one of these is refused before anything is read, with a message
-that names the stage.
+that names the stage. The phases are steps of the [plan](plan.md): each comes with
+a later version.
 
 | Stages | State |
 |---|---|
