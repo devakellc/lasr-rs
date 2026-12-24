@@ -7,8 +7,8 @@
 //!
 //! An overview is made of the image before it, so all of them are made before the
 //! first tile is written. They wait compressed, in memory up to a limit and then in a
-//! scratch file. The cells that they are made of pass through memory in strips of
-//! [`STRIP`] tiles of the overview, so that no more is held of a wide raster.
+//! scratch file. The cells that they are made of pass through memory in strips of some
+//! tiles of the overview, so that no more is held of a wide raster ([`Working`]).
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
@@ -25,14 +25,14 @@ use rayon::ThreadPool;
 
 use super::directory::Directory;
 use super::overview::{Axis, Block, resample, sizes};
-use super::tile::{Slot, unpacked};
+use super::tile::{MOST_BYTES, Slot, unpacked};
 use super::{GeoTiffPlan, GeoTiffSummary, MOST, Resampling, Writer, in_order, refused};
 use crate::error::Error;
 use crate::location::Location;
 use crate::warning::Warning;
 
-/// The columns of tiles of an overview that are made together: wider, more cells are
-/// held; narrower, more are read twice.
+/// The most columns of tiles of an overview that are made together: wider, more cells
+/// are held; narrower, more are read twice.
 const STRIP: u32 = 8;
 /// The rows of a tile that are made at once.
 const ROWS: u32 = 128;
@@ -54,6 +54,37 @@ pub trait Scratch {
     ///
     /// Those of the file.
     fn read_exact_at(&self, bytes: &mut [u8], at: u64) -> io::Result<()>;
+}
+
+/// How [`CogPlan::write`] works. The bytes of the file are the same with any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Working {
+    /// How many tiles of the raster are read and not written yet, at most.
+    pub tiles: usize,
+    /// How many tiles of an overview are made at once.
+    pub of_overview: usize,
+    /// How many columns of them are made together.
+    pub strip: u32,
+    /// The bytes of the overviews that wait in memory; the others go to a scratch file.
+    pub keep: u64,
+}
+
+impl Working {
+    /// That with so many tiles at once, however much memory they take
+    /// ([`CogPlan::memory`]).
+    pub fn new(at_once: usize, keep: u64) -> Self {
+        Self {
+            tiles: at_once.max(1),
+            // One more than the threads, when there are twice as many slots as these.
+            of_overview: if at_once < 2 {
+                1
+            } else {
+                at_once.div_ceil(2) + 1
+            },
+            strip: STRIP,
+            keep,
+        }
+    }
 }
 
 /// Everything about a Cloud Optimized GeoTIFF that does not depend on its cells.
@@ -89,12 +120,12 @@ impl Image {
 
     /// The tile that is made at a place: band after band, strip after strip, row after
     /// row.
-    fn place(&self, place: u64) -> (usize, Tile) {
+    fn place(&self, place: u64, strip: u32) -> (usize, Tile) {
         let [rows, cols] = self.tiles().map(u64::from);
         let in_band = place % self.tiles_of_band();
-        let of_strip = rows * u64::from(STRIP);
-        let first = in_band / of_strip * u64::from(STRIP);
-        let width = (cols - first).min(STRIP.into());
+        let of_strip = rows * u64::from(strip);
+        let first = in_band / of_strip * u64::from(strip);
+        let width = (cols - first).min(strip.into());
         let in_strip = in_band % of_strip;
         let tile = Tile {
             row: (in_strip / width) as u32,
@@ -173,39 +204,87 @@ impl CogPlan {
         self.overviews.len()
     }
 
-    /// The tiles of an overview that are in work at once, each with a slot.
-    fn overviews_at_once(at_once: usize) -> usize {
-        // One more than the threads, when there are twice as many slots as these.
-        at_once.div_ceil(2) + 1
+    /// The most bytes that [`write`](Self::write) holds when it works so, `keep`
+    /// included, but for what the output and the source of the cells hold.
+    pub fn memory(&self, working: Working) -> u64 {
+        let kept: u64 = self.overviews.iter().map(Image::count).sum();
+        let waiting = working.keep.min(kept * Slot::BYTES);
+        let of_raster = self.raster.memory(working.tiles);
+        of_raster.max(self.making(working.of_overview, working.strip)) + waiting + self.places()
     }
 
-    /// The most bytes that [`write`](Self::write) holds with `at_once` tiles at once,
-    /// `keep` included, but for what the output and the source of the cells hold.
-    pub fn memory(&self, at_once: usize, keep: u64) -> u64 {
-        let of_raster = self.raster.memory(at_once);
+    /// The bytes that say where the tiles of the overviews are.
+    fn places(&self) -> u64 {
+        let kept: u64 = self.overviews.iter().map(Image::count).sum();
+        kept * (size_of::<Kept>() as u64)
+    }
+
+    /// The bytes held while an overview is made, but for those that wait.
+    fn making(&self, at_once: usize, strip: u32) -> u64 {
         let Some(first) = self.overviews.first() else {
-            return of_raster;
+            return 0;
         };
-        let count = |image: &Image| image.count();
-        let kept: u64 = self.overviews.iter().map(count).sum();
-        // The tiles of a strip that a row of the overview is made of, and those that
-        // are still in work, of the rows before it or of another strip.
-        let at_once = Self::overviews_at_once(at_once) as u64;
-        let width = u64::from(first.tiles()[1].min(STRIP));
-        let rows = 8 + 2 * at_once.div_ceil(width);
-        let cols = u64::from(self.raster.grid.tile_cols().min(2 * STRIP + 2));
-        let cells = (rows * cols).min(self.raster.tiles) * RAW;
-        let works = at_once.min(count(first)) * Work::BYTES;
+        let works = (at_once as u64).min(first.count()) * Work::BYTES;
         // Of the raster, its slots are not there yet, but its tables are counted.
-        let making = cells + works + self.raster.tables_memory();
-        of_raster.max(making) + keep.min(kept * Slot::BYTES) + kept * (size_of::<Kept>() as u64)
+        self.parts(at_once, strip) * RAW + works + self.raster.tables_memory()
+    }
+
+    /// The most tiles that those of an overview are made of at once: those of a strip
+    /// that a row of it needs, four rows, and those that are still in work, of the rows
+    /// before it or of other strips.
+    fn parts(&self, at_once: usize, strip: u32) -> u64 {
+        let Some(first) = self.overviews.first() else {
+            return 0;
+        };
+        let grid = &self.raster.grid;
+        let width = u64::from(first.tiles()[1].min(strip));
+        let before = (at_once as u64 - 1).div_ceil(width);
+        let rows = if at_once == 1 { 4 } else { 8 + 2 * before };
+        // A low raster has no more in a strip.
+        let rows = rows.min(u64::from(grid.tile_rows()) * (before + 2));
+        let cols = u64::from(grid.tile_cols().min(2 * strip + 2));
+        // Those at the edge of two strips are read for each.
+        let is_one = first.tiles()[1] <= strip;
+        (rows * cols).min(self.raster.tiles * if is_one { 1 } else { 2 })
+    }
+
+    /// The quickest way to work that holds no more than `room` bytes
+    /// ([`memory`](Self::memory)), with `at_once` tiles at once at most, of which twice the
+    /// threads keep all of them at work; where there is none, the one that holds least.
+    pub fn within(&self, at_once: usize, room: u64) -> Working {
+        let most = Working::new(at_once, 0);
+        let left = room.saturating_sub(self.places());
+        // Narrower strips read more twice; fewer tiles at once leave threads idle.
+        let ways = (1..=most.of_overview).rev();
+        let mut ways = ways.flat_map(|n| [STRIP, 4, 2, 1].map(|strip| (n, strip)));
+        let fits = ways.find(|&(n, strip)| self.making(n, strip) <= left);
+        let (of_overview, strip) = fits.unwrap_or((1, 1));
+        let working = Working {
+            tiles: self.raster.within(at_once, left),
+            of_overview,
+            strip,
+            keep: 0,
+        };
+        let rest = room.saturating_sub(self.memory(working));
+        Working {
+            keep: rest.min(room / 2),
+            ..working
+        }
+    }
+
+    /// The most bytes that the overviews take in the scratch file, when it is needed at
+    /// all: with so much that waits in memory.
+    pub fn scratch(&self, keep: u64) -> u64 {
+        let kept: u64 = self.overviews.iter().map(Image::count).sum();
+        let all = kept * MOST_BYTES as u64;
+        if all <= keep { 0 } else { all }
     }
 
     /// Writes the file, from the start of `out`, as [`GeoTiffPlan::write`] does, with
-    /// the same bytes for every pool, `at_once` and `keep`. Every tile is written, also
+    /// the same bytes for every pool and [`Working`]. Every tile is written, also
     /// one without data.
     ///
-    /// The overviews wait in memory up to `keep` bytes, and then in what `scratch`
+    /// The overviews wait in memory up to [`Working::keep`] bytes, and then in what `scratch`
     /// makes, which is called once at most.
     ///
     /// # Errors
@@ -215,24 +294,22 @@ impl CogPlan {
         &self,
         cells: &dyn ReadTiles,
         pool: impl Into<Option<&'p ThreadPool>>,
-        at_once: usize,
-        keep: u64,
+        working: Working,
         scratch: &mut MakeScratch<'_>,
         out: W,
     ) -> Result<(W, GeoTiffSummary), Error> {
         self.raster.check(cells)?;
-        let (pool, at_once) = (pool.into(), at_once.max(1));
+        let pool = pool.into();
         let write = || -> io::Result<(W, GeoTiffSummary)> {
             let waiting = Waiting {
-                room: Cell::new(keep),
+                room: Cell::new(working.keep),
                 scratch: RefCell::new(scratch),
                 file: OnceCell::new(),
                 end: Cell::new(0),
             };
-            let of_overviews = Self::overviews_at_once(at_once);
             let mut made: Vec<Vec<Kept>> = Vec::with_capacity(self.overviews.len());
             for index in 0..self.overviews.len() {
-                let overview = self.make(index, cells, &made, (pool, of_overviews), &waiting)?;
+                let overview = self.make(index, cells, &made, (pool, working), &waiting)?;
                 made.push(overview);
             }
             let mut empty = Slot::default();
@@ -250,9 +327,10 @@ impl CogPlan {
                 }
             }
             writer.begin(0);
-            self.raster.compress(cells, pool, at_once, &mut |tile| {
-                writer.write(if tile.is_empty() { empty } else { tile })
-            })?;
+            self.raster
+                .compress(cells, pool, working.tiles.max(1), &mut |tile| {
+                    writer.write(if tile.is_empty() { empty } else { tile })
+                })?;
             writer.finish(&self.raster.directory)
         };
         write().map_err(|error| Error::Output {
@@ -267,10 +345,11 @@ impl CogPlan {
         index: usize,
         cells: &dyn ReadTiles,
         made: &[Vec<Kept>],
-        (pool, at_once): (Option<&ThreadPool>, usize),
+        (pool, working): (Option<&ThreadPool>, Working),
         waiting: &Waiting<'_>,
     ) -> io::Result<Vec<Kept>> {
         let image = self.overviews[index];
+        let (at_once, columns) = (working.of_overview.max(1), working.strip.max(1));
         let before = index.checked_sub(1).map(|i| (self.overviews[i], &made[i]));
         let grid = &self.raster.grid;
         let from = before.map_or([grid.nrows(), grid.ncols()], |(image, _)| image.size);
@@ -281,7 +360,7 @@ impl CogPlan {
         let mut parts: BTreeMap<(u32, u32), Option<Arc<Part>>> = BTreeMap::new();
         let mut strip = None;
         let start = |place: u64, _: &mut Work| {
-            let (band, tile) = image.place(place);
+            let (band, tile) = image.place(place, columns);
             let extent = |i: usize, at: u32| {
                 let start = at * TILE_SIZE;
                 start..image.size[i].min(start.saturating_add(TILE_SIZE))
@@ -289,7 +368,7 @@ impl CogPlan {
             let to = [extent(0, tile.row), extent(1, tile.col)];
             let needed = [axes[0].needed(&to[0]), axes[1].needed(&to[1])];
             let of_tiles = needed.map(|r| r.start / TILE_SIZE..r.end.div_ceil(TILE_SIZE));
-            let of_strip = Some((band, tile.col / STRIP));
+            let of_strip = Some((band, tile.col / columns));
             if strip != of_strip {
                 strip = of_strip;
                 parts.clear();
@@ -323,7 +402,7 @@ impl CogPlan {
             if let Some(work) = work
                 && std::mem::replace(&mut work.made, Ok(false))?
             {
-                let (band, tile) = image.place(place);
+                let (band, tile) = image.place(place, columns);
                 tiles[image.index(band, tile)] = waiting.keep(work.slot.compressed())?;
             }
             Ok(())
@@ -517,7 +596,7 @@ mod tests {
             bands: 2,
         };
         assert_eq!(image.count(), 108);
-        let all: Vec<_> = (0..image.count()).map(|p| image.place(p)).collect();
+        let all: Vec<_> = (0..image.count()).map(|p| image.place(p, 8)).collect();
         let at = |band, row, col| (band, Tile { row, col });
         assert_eq!(all[8], at(0, 1, 0));
         assert_eq!(all[24], at(0, 0, 8));
@@ -526,5 +605,121 @@ mod tests {
         let mut places: Vec<_> = all.iter().map(|&(b, tile)| image.index(b, tile)).collect();
         places.sort_unstable();
         assert!(places.into_iter().eq(0..108));
+    }
+
+    /// What a run holds goes by [`CogPlan::parts`]: it follows the tiles in the order in
+    /// which they are made, whatever the shape of the raster.
+    #[test]
+    fn no_more_tiles_are_held_than_counted() {
+        let bbox = |rows: u32, cols: u32| {
+            let [y, x] = [rows, cols].map(|n| f64::from(n) * f64::from(TILE_SIZE) - 0.5);
+            lasr_core::BoundingBox::new(0.5, 0.5, x, y).unwrap()
+        };
+        let mut closest = 0.0_f64;
+        for ([rows, cols], bands) in [
+            ([40, 40], 1),
+            ([2, 100], 1),
+            ([4, 60], 1),
+            ([100, 2], 1),
+            ([1, 90], 2),
+            ([2, 18], 9),
+            ([3, 3], 9),
+            ([21, 35], 2),
+        ] {
+            let grid = Grid::aligned(&bbox(rows, cols), 1.0).unwrap();
+            let names = (0..bands).map(|b| b.to_string());
+            let location = Location::Local("a.tif".into());
+            let plan = CogPlan::new(&location, &grid, names, None, Resampling::Cubic).unwrap();
+            for at_once in [1, 2, 3, 5, 9, 17, 33] {
+                for strip in [1, 2, 4, 8] {
+                    let bound = plan.parts(at_once, strip);
+                    let mut before = Image {
+                        size: [grid.nrows(), grid.ncols()],
+                        bands,
+                    };
+                    let mut most = 0;
+                    for image in &plan.overviews {
+                        most = most.max(held(*image, before, at_once, strip));
+                        before = *image;
+                    }
+                    let what = format!("{rows} {cols} {bands}: {at_once} {strip}");
+                    assert!(most <= bound, "{what}: {most} of {bound}");
+                    closest = closest.max(most as f64 / bound as f64);
+                }
+            }
+        }
+        assert!(closest > 0.9, "{closest}");
+    }
+
+    /// The most tiles that those in work and the map of the current strip hold.
+    fn held(image: Image, before: Image, at_once: usize, strip: u32) -> u64 {
+        let axis = |i: usize| Axis::new(Resampling::Cubic, before.size[i], image.size[i]);
+        let axes = [axis(0), axis(1)];
+        // By the number of the strip, for each reads its own.
+        let mut works: std::collections::VecDeque<Vec<_>> = Default::default();
+        let mut map = std::collections::BTreeSet::new();
+        let (mut number, mut last, mut most) = (0, None, 0);
+        for place in 0..image.count() {
+            let (band, tile) = image.place(place, strip);
+            let needed = [(0, tile.row), (1, tile.col)].map(|(i, at)| {
+                let start = at * TILE_SIZE;
+                let end = image.size[i].min(start + TILE_SIZE);
+                let cells = axes[i].needed(&(start..end));
+                cells.start / TILE_SIZE..cells.end.div_ceil(TILE_SIZE)
+            });
+            if last != Some((band, tile.col / strip)) {
+                last = Some((band, tile.col / strip));
+                number += 1;
+                map.clear();
+            }
+            map.retain(|&(_, row, _)| row >= needed[0].start);
+            let rows = needed[0].clone();
+            let work: Vec<_> = rows
+                .flat_map(|row| needed[1].clone().map(move |col| (number, row, col)))
+                .collect();
+            map.extend(work.iter().copied());
+            works.push_back(work);
+            if works.len() > at_once {
+                works.pop_front();
+            }
+            let mut all = map.clone();
+            all.extend(works.iter().flatten().copied());
+            most = most.max(all.len() as u64);
+        }
+        most
+    }
+
+    #[test]
+    fn the_work_fits_the_room() {
+        let bbox = lasr_core::BoundingBox::new(0.5, 0.5, 20479.5, 20479.5).unwrap();
+        let grid = Grid::aligned(&bbox, 1.0).unwrap();
+        let location = Location::Local("a.tif".into());
+        let plan = CogPlan::new(&location, &grid, ["a"], None, Resampling::Cubic).unwrap();
+        let most = plan.within(32, u64::MAX);
+        assert_eq!(
+            most,
+            Working {
+                keep: most.keep,
+                ..Working::new(32, 0)
+            }
+        );
+        assert_eq!(plan.scratch(most.keep), 0);
+        // The least that it takes, some 24 MiB.
+        let least = plan.memory(plan.within(32, 0));
+        assert!(least < 26 << 20, "{least}");
+        let mut threads = std::collections::BTreeSet::new();
+        let mut strips = std::collections::BTreeSet::new();
+        for room in (least..600 << 20).step_by(5 << 20) {
+            let working = plan.within(32, room);
+            assert!(plan.memory(working) <= room, "{room}: {working:?}");
+            assert!(working.keep <= room / 2);
+            threads.insert(working.of_overview);
+            strips.insert(working.strip);
+        }
+        assert!(
+            threads.len() > 8 && strips.len() == 4,
+            "{threads:?} {strips:?}"
+        );
+        assert!(plan.scratch(0) > 500 << 20);
     }
 }

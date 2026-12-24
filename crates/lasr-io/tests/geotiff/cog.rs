@@ -12,7 +12,7 @@
 use std::sync::Mutex;
 
 use lasr_core::raster::TILE_SIZE;
-use lasr_io::geotiff::{CogPlan, Resampling, Scratch};
+use lasr_io::geotiff::{CogPlan, Resampling, Scratch, Working};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -191,6 +191,10 @@ fn plan_of(made: &Made) -> CogPlan {
 
 /// The file, and how often a scratch file was made.
 fn write_cog(made: &Made, pool: &ThreadPool, at_once: usize, keep: u64) -> (Vec<u8>, u32) {
+    write_so(made, pool, Working::new(at_once, keep))
+}
+
+fn write_so(made: &Made, pool: &ThreadPool, working: Working) -> (Vec<u8>, u32) {
     let mut scratches = 0;
     let mut scratch = || {
         scratches += 1;
@@ -198,7 +202,7 @@ fn write_cog(made: &Made, pool: &ThreadPool, at_once: usize, keep: u64) -> (Vec<
     };
     let out = Cursor::new(Vec::new());
     let plan = plan_of(made);
-    let written = plan.write(&*made.raster, pool, at_once, keep, &mut scratch, out);
+    let written = plan.write(&*made.raster, pool, working, &mut scratch, out);
     let (out, summary) = written.unwrap();
     assert_eq!(summary.omitted, 0);
     assert_eq!(summary.bytes, out.get_ref().len() as u64);
@@ -302,6 +306,15 @@ fn a_cog_is_the_same_whatever_it_is_made_with() {
         assert_eq!(scratches, 1);
         assert!(again == bytes, "{threads} {at_once} {keep}");
     }
+    let wide = Made::of("a", rough(300, 4700, &["a"]), None, Resampling::Cubic);
+    let (bytes, _) = write_cog(&wide, pool(), 4, u64::MAX);
+    for strip in [1, 2, 3, 8] {
+        let working = Working {
+            strip,
+            ..Working::new(3, u64::MAX)
+        };
+        assert!(write_so(&wide, pool(), working).0 == bytes, "{strip}");
+    }
 }
 
 /// Our own reader takes the first image, as every reader does.
@@ -345,7 +358,7 @@ fn a_scratch_file_that_fails_ends_the_write() {
     let made = Made::of("a", rough(1100, 2, &["a"]), None, Resampling::Average);
     let write = |scratch: &mut dyn FnMut() -> io::Result<Box<dyn Scratch>>| {
         let out = Cursor::new(Vec::new());
-        let written = plan_of(&made).write(&*made.raster, pool(), 2, 0, scratch, out);
+        let written = plan_of(&made).write(&*made.raster, pool(), Working::new(2, 0), scratch, out);
         written.unwrap_err().to_string()
     };
     assert!(write(&mut || Err(io::Error::other("no directory"))).contains("no directory"));
@@ -364,7 +377,7 @@ fn a_cog_of_other_cells_or_too_many_tiles_is_refused() {
     let other = rough(3, 3, &["b"]);
     let mut none = || Err(io::Error::other("no scratch"));
     let out = Cursor::new(Vec::new());
-    let written = plan_of(&one).write(&other, pool(), 1, 0, &mut none, out);
+    let written = plan_of(&one).write(&other, pool(), Working::new(1, 0), &mut none, out);
     assert!(written.is_err());
     // The raster alone has fewer tiles than GDAL counts, with its overviews more.
     let side = 40_000 * TILE_SIZE;

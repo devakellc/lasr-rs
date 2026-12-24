@@ -12,7 +12,7 @@ use std::os::unix::fs::FileExt;
 use lasr_core::raster::{ReadTiles, Tile};
 use lasr_core::{BoundingBox, Grid};
 use lasr_io::Location;
-use lasr_io::geotiff::{CogPlan, Resampling, Scratch};
+use lasr_io::geotiff::{CogPlan, Resampling, Scratch, Working};
 
 fn peak() -> u64 {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
@@ -100,13 +100,15 @@ fn a_cog_holds_rows_of_tiles_and_not_the_raster() {
         Ok(Box::new(Disk(file)) as Box<dyn Scratch>)
     };
     let before = peak();
-    let written = plan.write(&cells, &pool.unwrap(), 2, 0, &mut scratch, Nowhere(0));
+    // Two tiles of an overview at once.
+    let working = Working::new(2, 0);
+    let written = plan.write(&cells, &pool.unwrap(), working, &mut scratch, Nowhere(0));
     let grown = peak() - before;
     let written = written.unwrap().1;
     // 60 of the raster, 15, 8, 4, 2 and 1 of the overviews.
     assert_eq!(written.tiles, 60 + 15 + 8 + 4 + 2 + 1);
     // The stacks of the threads and the allocator take a little more.
-    let most = plan.memory(2, 0) + (1 << 20);
+    let most = plan.memory(working) + (1 << 20);
     assert!(most < written.bytes * 3 / 4);
     assert!(grown < most, "{grown} bytes: {most}");
 }

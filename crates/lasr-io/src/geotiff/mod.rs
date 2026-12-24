@@ -48,7 +48,7 @@ use lasr_core::grid::Grid;
 use lasr_core::raster::{ReadTiles, TILE_SIZE, Tile};
 use rayon::ThreadPool;
 
-pub use self::cog::{CogPlan, Scratch};
+pub use self::cog::{CogPlan, Scratch, Working};
 pub use self::overview::Resampling;
 pub use self::read::{GeoTiff, Placement, aux_xml_crs};
 pub use self::vrt::VrtPlan;
@@ -182,6 +182,13 @@ impl GeoTiffPlan {
         // No more are made than there are tiles.
         let slots = (at_once.max(1) as u64).min(self.tiles);
         slots * Slot::BYTES + self.tables_memory()
+    }
+
+    /// How many tiles at once stay within `room` bytes ([`memory`](Self::memory)): no
+    /// more than `at_once`, and one at least.
+    pub fn within(&self, at_once: usize, room: u64) -> usize {
+        let slots = room.saturating_sub(self.tables_memory()) / Slot::BYTES;
+        at_once.min(slots as usize).max(1)
     }
 
     /// The bytes of the tables and the directory.
