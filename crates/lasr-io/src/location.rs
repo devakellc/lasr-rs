@@ -106,7 +106,14 @@ impl Location {
     /// without what could be a signature or a password (IO-4).
     pub fn shown_if_absent(&self) -> String {
         match self {
-            Self::Local(path) => redact(&path.to_string_lossy()),
+            Self::Local(path) => {
+                let text = path.to_string_lossy();
+                // The `?` with which Windows starts a full path starts no query.
+                match text.strip_prefix(VERBATIM) {
+                    Some(rest) => format!("{VERBATIM}{}", redact(rest)),
+                    None => redact(&text),
+                }
+            }
             other => other.to_string(),
         }
     }
@@ -677,6 +684,9 @@ fn vsi_prefix(text: &str) -> Option<&str> {
     }
 }
 
+/// What a full path starts with that Windows gives (`canonicalize`).
+const VERBATIM: &str = r"\\?\";
+
 /// Why the name of an object of S3 in another file is refused (D153).
 const QUESTION_MARK: &str = "the name holds a '?', which may start the signature of a URL pasted \
                              by mistake, so that what follows is not shown: list a signed URL as \
@@ -832,6 +842,9 @@ mod tests {
             ("tiles/a%40b.las", "tiles/a%40b.las"),
             ("host/a.las?X-Amz-Signature=SECRET", "host/a.las"),
             ("user:SECRET@host/a.las", "host/a.las"),
+            // As Windows gives a full path.
+            (r"\\?\C:\tiles\a.las", r"\\?\C:\tiles\a.las"),
+            (r"\\?\C:\a.las?X-Amz-Signature=SECRET", r"\\?\C:\a.las"),
         ] {
             let location = Location::Local(PathBuf::from(path));
             assert_eq!(location.shown_if_absent(), shown);

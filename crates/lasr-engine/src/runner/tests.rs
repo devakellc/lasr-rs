@@ -248,7 +248,8 @@ fn no_more_chunks_run_than_are_allowed() {
         let (now, highest) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let outcome = runner.run(&[u64::MAX / 100; 40], &[], |_| {
             highest.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
-            thread::yield_now();
+            // Time for another to start, if one may.
+            thread::sleep(Duration::from_millis(2));
             now.fetch_sub(1, SeqCst);
             Ok(())
         });
@@ -550,6 +551,20 @@ fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
     });
 }
 
+fn start<'r>(
+    count: usize,
+    estimate: &'r mut dyn FnMut(usize) -> Option<u64>,
+    large: &'r mut Vec<(usize, u64)>,
+    peak: &'r mut Peak,
+) -> Start<'r> {
+    Start {
+        count,
+        estimate,
+        large,
+        peak,
+    }
+}
+
 /// The system refuses a thread while others run: the run goes on, and asks again
 /// when one ended. It ends when nothing runs and it gives none for a while.
 #[test]
@@ -565,6 +580,7 @@ fn a_run_asks_again_for_a_thread() {
             stop: Stop::new(),
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
+            untold: Mutex::new(BTreeMap::new()),
         };
         let none = || Err(std::io::Error::other("no thread left"));
         let started = Mutex::new(Vec::new());
@@ -575,47 +591,60 @@ fn a_run_asks_again_for_a_thread() {
         // Refused once, for chunk 2: chunks 2 to 5 run at once all the same.
         let refused = AtomicBool::new(false);
         let (both, four) = (Barrier::new(2), Barrier::new(4));
-        let warning = thread::scope(|scope| {
-            runner.start(&shared, &[1; 9], &mut Peak::start(), |index| {
-                if index == 2 && !refused.swap(true, SeqCst) {
-                    both.wait();
-                    return none();
-                }
-                started.lock().unwrap().push(index);
-                let (shared, both, four) = (&shared, &both, &four);
-                scope.spawn(move || {
-                    let _ended = Ended { shared, index };
-                    match index {
-                        0 => drop(both.wait()),
-                        2..6 => drop(four.wait()),
-                        _ => {}
+        thread::scope(|scope| {
+            runner.start(
+                &shared,
+                start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                |index| {
+                    if index == 2 && !refused.swap(true, SeqCst) {
+                        both.wait();
+                        return none();
                     }
-                });
-                Ok(())
-            })
+                    started.lock().unwrap().push(index);
+                    let (shared, both, four) = (&shared, &both, &four);
+                    scope.spawn(move || {
+                        let _ended = Ended { shared, index };
+                        match index {
+                            0 => drop(both.wait()),
+                            2..6 => drop(four.wait()),
+                            _ => {}
+                        }
+                    });
+                    Ok(())
+                },
+            )
         });
         assert!(!shared.stop.is_set());
-        let Some(Warning::ThreadsRefused { running }) = &warning else {
-            panic!("{warning:?}");
+        // For chunk 2 to tell.
+        let told = std::mem::take(&mut *lock(&shared.untold));
+        let told: Vec<_> = told.into_iter().collect();
+        let [(2, warnings)] = &told[..] else {
+            panic!("{told:?}");
         };
-        assert!((1..=2).contains(running));
+        let [Warning::ThreadsRefused { running: 1..=2 }] = warnings[..] else {
+            panic!("{warnings:?}");
+        };
         assert_eq!(started.into_inner().unwrap(), (0..9).collect::<Vec<_>>());
 
         // The thread of a chunk that ended is still there for a moment.
         let runner = Runner::new(&pool, 1);
         let (asked, given) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let warning = thread::scope(|scope| {
-            runner.start(&shared, &[1; 41], &mut Peak::start(), |index| {
-                if index > 0 && asked.fetch_add(1, SeqCst) % 4 < 3 {
-                    return none();
-                }
-                given.fetch_add(1, SeqCst);
-                let shared = &shared;
-                scope.spawn(move || drop(Ended { shared, index }));
-                Ok(())
-            })
+        thread::scope(|scope| {
+            runner.start(
+                &shared,
+                start(41, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                |index| {
+                    if index > 0 && asked.fetch_add(1, SeqCst) % 4 < 3 {
+                        return none();
+                    }
+                    given.fetch_add(1, SeqCst);
+                    let shared = &shared;
+                    scope.spawn(move || drop(Ended { shared, index }));
+                    Ok(())
+                },
+            )
         });
-        assert!(!shared.stop.is_set() && warning.is_none());
+        assert!(!shared.stop.is_set() && lock(&shared.untold).is_empty());
         assert_eq!(given.into_inner(), 41);
 
         // Never again after chunk 0; then not even once.
@@ -628,23 +657,32 @@ fn a_run_asks_again_for_a_thread() {
             stop: Stop::new(),
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
+            untold: Mutex::new(BTreeMap::new()),
         };
         thread::scope(|scope| {
-            runner.start(&ended, &[1; 9], &mut Peak::start(), |index| {
-                if index > 0 {
-                    return none();
-                }
-                let shared = &ended;
-                scope.spawn(move || drop(Ended { shared, index }));
-                Ok(())
-            })
+            runner.start(
+                &ended,
+                start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                |index| {
+                    if index > 0 {
+                        return none();
+                    }
+                    let shared = &ended;
+                    scope.spawn(move || drop(Ended { shared, index }));
+                    Ok(())
+                },
+            )
         });
         assert_eq!(ended.stop.into_first().unwrap().0.chunk, 1);
         let asked = AtomicUsize::new(0);
-        runner.start(&shared, &[1; 9], &mut Peak::start(), |_| {
-            asked.fetch_add(1, SeqCst);
-            none()
-        });
+        runner.start(
+            &shared,
+            start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+            |_| {
+                asked.fetch_add(1, SeqCst);
+                none()
+            },
+        );
         assert_eq!(asked.into_inner(), 1);
         let (place, error) = shared.stop.into_first().unwrap();
         assert_eq!(place.chunk, 0);
@@ -1133,6 +1171,264 @@ enum Fault {
     Refused(bool),
 }
 
+/// The estimate of chunk 1 waits for what chunk 0 does, on the pool and in an
+/// output, and for its end; that of chunk 2 is asked for only once chunk 1 was
+/// started, which one chunk at a time holds back.
+#[test]
+fn an_estimate_is_asked_for_while_chunks_run() {
+    ends(|| {
+        let pool = pool(1);
+        let mut log = Log::default();
+        let (ended, has_ended) = signal();
+        log.then = Some(("0.".into(), Box::new(move || ended.send(()).unwrap())));
+        let sink = OrderedSink::new(&mut log, 1 << 20, None);
+        let runner = Runner {
+            most: NonZeroUsize::MIN,
+            ..Runner::new(&pool, 100)
+        };
+        let asked = Mutex::new(Vec::new());
+        let (asked_2, is_asked_2) = signal();
+        let estimate = |of: &Asked<'_>| {
+            assert!(!on_pool() && !of.is_stopped());
+            asked.lock().unwrap().push(of.place());
+            match of.place() {
+                1 => wait(&has_ended),
+                2 => asked_2.send(()).unwrap(),
+                _ => {}
+            }
+            Ok(100)
+        };
+        let outcome = runner.run_asking(5, estimate, &[&sink], |chunk| {
+            if chunk.place() == 1 {
+                wait(&is_asked_2);
+                // It is known, and chunk 2 waits for its turn.
+                thread::sleep(Duration::from_millis(5));
+                assert_eq!(*asked.lock().unwrap(), [0, 1, 2]);
+            }
+            let piece = chunk.compute(|| b"x".to_vec())?;
+            chunk.push(&sink, piece)?;
+            Ok(chunk.place())
+        });
+        assert_eq!(error(&outcome), None);
+        assert_eq!(outcome.results, [0, 1, 2, 3, 4].map(Some));
+        assert_eq!(asked.into_inner().unwrap(), [0, 1, 2, 3, 4]);
+        // Without a chunk nothing is asked.
+        let none = |_: &Asked<'_>| -> Result<u64, Error> { panic!("asked") };
+        let outcome = runner.run_asking(0, none, &[], |_| Ok(()));
+        assert!(outcome.error.is_none() && outcome.results.is_empty());
+    });
+}
+
+/// Chunk 1 fails, or not, once the estimate of chunk 2 failed.
+#[test]
+fn an_error_of_an_estimate_is_one_of_its_chunk() {
+    ends(|| {
+        let pool = pool(1);
+        for (fails, panics) in [(true, false), (false, false), (false, true)] {
+            let (failed, has_failed) = signal();
+            let estimate = |of: &Asked<'_>| {
+                if of.place() < 2 {
+                    return Ok(1);
+                }
+                failed.send(()).unwrap();
+                assert!(!panics, "no estimate");
+                Err(stage("no estimate"))
+            };
+            let outcome = Runner::new(&pool, 9).run_asking(4, estimate, &[], |chunk| {
+                if chunk.place() == 1 {
+                    wait(&has_failed);
+                    if fails {
+                        return Err(stage("chunk 1"));
+                    }
+                }
+                Ok(())
+            });
+            let (chunk, text) = error(&outcome).unwrap();
+            assert_eq!(chunk, Some(if fails { 1 } else { 2 }));
+            assert!(text.ends_with(if fails { "chunk 1" } else { "no estimate" }));
+            assert_eq!(outcome.results[0], Some(()));
+            assert_eq!(outcome.results[1].is_some(), !fails);
+        }
+    });
+}
+
+#[test]
+fn a_run_that_keeps_going_goes_on_after_an_estimate_that_failed() {
+    ends(|| {
+        let pool = pool(2);
+        let runner = Runner {
+            keep_going: true,
+            ..Runner::new(&pool, 9)
+        };
+        for ends in [false, true] {
+            let mut log = Log::default();
+            let sink = OrderedSink::new(&mut log, 1 << 20, None);
+            let estimate = |of: &Asked<'_>| match of.place() {
+                1 => Err(stage("no estimate")),
+                2 => panic!("no estimate"),
+                4 if ends => Err(Error::Run("ends it".into())),
+                _ => Ok(1),
+            };
+            let outcome = runner.run_asking(6, estimate, &[&sink], |chunk| {
+                chunk.push(&sink, b"x".to_vec())
+            });
+            drop(sink);
+            let failed: Vec<usize> = outcome.failed.iter().map(|(chunk, _)| *chunk).collect();
+            assert_eq!(failed, [1, 2]);
+            let mut lines = vec!["0:x", "0.", "1!", "2!", "3:x", "3."];
+            if ends {
+                assert_eq!(error(&outcome).unwrap().0, Some(4));
+            } else {
+                assert_eq!(error(&outcome), None);
+                lines.extend(["4:x", "4.", "5:x", "5."]);
+            }
+            assert_eq!(log.lines, lines);
+        }
+    });
+}
+
+/// The estimate of chunk 1 waits for the release alone, as for a remote source,
+/// or asks whether to stop.
+#[test]
+fn a_run_that_ends_frees_the_question_for_an_estimate() {
+    ends(|| {
+        let pool = pool(1);
+        for (interrupts, asks) in [(true, false), (true, true), (false, false), (false, true)] {
+            let interrupted = OnceLock::new();
+            let (released, is_released) = signal();
+            let (waits, is_waiting) = signal();
+            let release = || released.send(()).unwrap();
+            let runner = Runner {
+                interrupted: &|| interrupted.get().copied(),
+                release: &release,
+                ..Runner::new(&pool, 9)
+            };
+            let estimate = |of: &Asked<'_>| {
+                if of.place() == 1 {
+                    waits.send(()).unwrap();
+                    if asks {
+                        loop {
+                            of.check()?;
+                            thread::yield_now();
+                        }
+                    }
+                    wait(&is_released);
+                    return Err(stage("cancelled"));
+                }
+                Ok(1)
+            };
+            let outcome = runner.run_asking(3, estimate, &[], |_| {
+                wait(&is_waiting);
+                if interrupts {
+                    interrupted.set(Signal::HangUp).unwrap();
+                    return Ok(());
+                }
+                Err(stage("chunk 0"))
+            });
+            let failure = outcome.error.unwrap();
+            if interrupts {
+                assert!(matches!(failure.error, Error::Interrupted(Signal::HangUp)));
+            } else {
+                assert_eq!(failure.chunk, Some(0));
+            }
+            // Once.
+            let released = is_released.lock().unwrap().try_iter().count();
+            assert_eq!(released, usize::from(asks));
+        }
+    });
+}
+
+/// The first before its work, which waits for it, the others at the end. While
+/// it is told, the estimate of the next is asked for and known.
+#[test]
+fn chunks_that_are_too_large_are_told() {
+    ends(|| {
+        let pool = pool(2);
+        let estimates = [5, 11, 10, 30, 20, 1];
+        for (fails, total) in [(9, Some((3, 30))), (2, None), (3, Some((2, 30)))] {
+            for asks in [false, true] {
+                let told = Mutex::new(Vec::new());
+                let (asked, was_asked) = signal();
+                let warn = |warning| {
+                    if asks {
+                        wait(&was_asked);
+                    }
+                    told.lock().unwrap().push(warning);
+                };
+                let runner = Runner {
+                    cut: true,
+                    warn: &warn,
+                    ..Runner::new(&pool, 10)
+                };
+                let first = [Warning::ChunkTooLarge {
+                    chunk: 1,
+                    estimate: 11,
+                    memory: 10,
+                    cut: true,
+                }];
+                let work = |chunk: &Chunk<'_>| {
+                    let place = chunk.place();
+                    if place > 0 {
+                        assert_eq!(*told.lock().unwrap(), first);
+                    }
+                    if place == fails {
+                        return Err(stage("fails"));
+                    }
+                    Ok(())
+                };
+                let outcome = if asks {
+                    let estimate = |of: &Asked<'_>| {
+                        if of.place() == 2 {
+                            asked.send(()).unwrap();
+                        }
+                        Ok(estimates[of.place()])
+                    };
+                    runner.run_asking(6, estimate, &[], work)
+                } else {
+                    runner.run(&estimates, &[], work)
+                };
+                let total = total.map(|(count, largest)| Warning::ChunksTooLarge {
+                    count,
+                    first: 1,
+                    largest,
+                    memory: 10,
+                });
+                assert_eq!(outcome.warnings, Vec::from_iter(total));
+                assert_eq!(
+                    error(&outcome).map(|e| e.0),
+                    (fails < 6).then_some(Some(fails))
+                );
+                assert_eq!(*told.lock().unwrap(), first);
+            }
+        }
+        let runner = Runner {
+            warn: &|warning| panic!("{warning}"),
+            ..Runner::new(&pool, 10)
+        };
+        let outcome = runner.run(&[10, 0], &[], |_| Ok(()));
+        assert!(outcome.error.is_none() && outcome.warnings.is_empty());
+    });
+}
+
+/// With hours between two looks of the thread that starts chunks, which waits
+/// for each estimate.
+#[test]
+fn a_chunk_starts_when_its_estimate_is_known() {
+    ends(|| {
+        let pool = pool(1);
+        let runner = Runner {
+            look: Duration::from_secs(36_000),
+            ..Runner::new(&pool, 1)
+        };
+        let estimate = |_: &Asked<'_>| {
+            thread::sleep(Duration::from_millis(2));
+            Ok(1)
+        };
+        let outcome = runner.run_asking(20, estimate, &[], |_| Ok(()));
+        assert_eq!(outcome.results, [Some(()); 20]);
+    });
+}
+
 /// Random runs against a model that is one loop: chunks and batches that end in
 /// any order, faults of every kind, interrupts, two outputs, any memory.
 fn random_runs(name: &'static str, numbers: std::ops::Range<u64>) {
@@ -1195,6 +1491,12 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
         batch.2 = 5000;
     }
     let estimates: Vec<u64> = plan.iter().map(|_| draw(120)).collect();
+    // Whether estimates are asked for, and which fail, or panic.
+    let asks = draw(2) == 0;
+    let unknown: Vec<Option<bool>> = plan
+        .iter()
+        .map(|_| (asks && faulty && draw(20) == 0).then(|| draw(2) == 0))
+        .collect();
 
     // The model: what one thread alone writes, and how it ends.
     let mut lines = [Vec::new(), Vec::new()];
@@ -1205,6 +1507,20 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
     let mut failed = Vec::new();
     for (c, chunk) in plan.iter().enumerate() {
         let mut complete = true;
+        let without = unknown[c].map(|panics| match panics {
+            true => ": the estimate panics".to_string(),
+            false => format!("no estimate {c}"),
+        });
+        let chunk = if without.is_some() { &[][..] } else { chunk };
+        if let Some(text) = without {
+            if keep_going {
+                complete = false;
+                failed.push((c, text));
+            } else if end.is_none() {
+                certain = Some([lines[0].len(), lines[1].len()]);
+                end = Some((c, text));
+            }
+        }
         for (b, &(fault, output, _)) in chunk.iter().enumerate() {
             let line = format!("{c}:{b}");
             let text = match fault {
@@ -1285,7 +1601,7 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
             _ => {}
         }
     };
-    let outcome = runner.run(&estimates, &[&sinks[0], &sinks[1]], |chunk| {
+    let work = |chunk: &Chunk<'_>| {
         let c = chunk.place();
         let estimate = estimates[c];
         {
@@ -1328,7 +1644,24 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
             },
         )?;
         Ok(c)
-    });
+    };
+    let both: [&dyn Ordered; 2] = [&sinks[0], &sinks[1]];
+    let outcome = if asks {
+        let mut asked = 0;
+        let estimate = |of: &Asked<'_>| {
+            pause();
+            assert_eq!(of.place(), asked);
+            asked += 1;
+            match unknown[of.place()] {
+                None => Ok(estimates[of.place()]),
+                Some(false) => Err(stage(format!("no estimate {}", of.place()))),
+                Some(true) => panic!("the estimate panics"),
+            }
+        };
+        runner.run_asking(estimates.len(), estimate, &both, work)
+    } else {
+        runner.run(&estimates, &both, work)
+    };
     let left = sinks.each_ref().map(|sink| (sink.spilled(), sink.held()));
     drop(sinks);
 

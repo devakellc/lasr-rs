@@ -1,5 +1,5 @@
 //! The memory of a run (EN-22 to EN-25, EN-28), and what the user is told
-//! before it starts.
+//! of it.
 
 use std::fmt;
 use std::num::NonZeroUsize;
@@ -28,19 +28,18 @@ pub fn chunk_memory(budget: u64, reserved: &[u64]) -> u64 {
         .fold(budget, |left, &bytes| left.saturating_sub(bytes))
 }
 
-/// The warning of EN-25, one for the run: the chunks whose estimates exceed
-/// `memory`, what is left for chunks, run alone. `cut` says whether the `chunk`
-/// option would make smaller ones, which the warning then suggests.
-pub fn too_large(estimates: &[u64], memory: u64, cut: bool) -> Option<Warning> {
-    let above = |&(_, &estimate): &(usize, &u64)| estimate > memory;
-    let mut large = estimates.iter().enumerate().filter(above);
-    let (first, _) = large.next()?;
+/// The totals of EN-25, of the chunks whose estimates exceed `memory`, what is
+/// left for chunks: their places, in order, and estimates. `None` when there is
+/// one at most, which was told before it started.
+pub(super) fn too_large(large: &[(usize, u64)], memory: u64) -> Option<Warning> {
+    let [(first, _), _, ..] = *large else {
+        return None;
+    };
     Some(Warning::ChunksTooLarge {
-        count: 1 + large.count(),
+        count: large.len(),
         first,
-        largest: *estimates.iter().max()?,
+        largest: large.iter().map(|&(_, estimate)| estimate).max()?,
         memory,
-        cut,
     })
 }
 
@@ -66,8 +65,19 @@ pub enum Warning {
     },
     /// The memory of the system cannot be told.
     MemoryUnknown,
-    /// Chunks are estimated above the memory that there is for them, and run
-    /// alone (EN-25).
+    /// The first chunk that is estimated above the memory that there is for
+    /// chunks is about to start, alone (EN-25).
+    ChunkTooLarge {
+        /// Its place in the order of the run.
+        chunk: usize,
+        /// Its estimate.
+        estimate: u64,
+        /// The memory for chunks.
+        memory: u64,
+        /// Whether the option `chunk` makes smaller ones.
+        cut: bool,
+    },
+    /// Several chunks were (EN-25), told at the end of the run.
     ChunksTooLarge {
         /// How many.
         count: usize,
@@ -77,8 +87,6 @@ pub enum Warning {
         largest: u64,
         /// The memory for chunks.
         memory: u64,
-        /// Whether the option `chunk` makes smaller ones.
-        cut: bool,
     },
 }
 
@@ -104,24 +112,17 @@ impl fmt::Display for Warning {
                  `--memory`",
                 Bytes(UNKNOWN_BUDGET)
             ),
-            Self::ChunksTooLarge {
-                count,
-                first,
-                largest,
+            Self::ChunkTooLarge {
+                chunk,
+                estimate,
                 memory,
                 cut,
             } => {
-                let (chunks, each) = if *count == 1 {
-                    (format!("chunk {first} needs"), "it")
-                } else {
-                    let first = format!("{count} chunks, the first of them chunk {first}, need");
-                    (first + " up to", "each")
-                };
                 write!(
                     f,
-                    "{chunks} {} of memory, and there are {} for chunks: {each} runs alone and may \
-                     exceed the budget",
-                    Bytes(*largest),
+                    "chunk {chunk} needs {} of memory, and there are {} for chunks: it runs alone \
+                     and may exceed the budget",
+                    Bytes(*estimate),
                     Bytes(*memory)
                 )?;
                 if *cut {
@@ -129,6 +130,18 @@ impl fmt::Display for Warning {
                 }
                 Ok(())
             }
+            Self::ChunksTooLarge {
+                count,
+                first,
+                largest,
+                memory,
+            } => write!(
+                f,
+                "{count} chunks, the first of them chunk {first}, needed up to {} of memory, and \
+                 there were {} for chunks: each ran alone and may have exceeded the budget",
+                Bytes(*largest),
+                Bytes(*memory)
+            ),
         }
     }
 }
@@ -203,20 +216,23 @@ mod tests {
 
     #[test]
     fn chunks_above_the_budget_are_told_once() {
-        assert_eq!(too_large(&[], 0, true), None);
-        assert_eq!(too_large(&[5, 10], 10, true), None);
-        let one = too_large(&[5 << 20, 11 << 20], 10 << 20, false).unwrap();
+        assert_eq!(too_large(&[], 0), None);
+        assert_eq!(too_large(&[(1, 11)], 10), None);
+        let one = |cut| Warning::ChunkTooLarge {
+            chunk: 1,
+            estimate: 11 << 20,
+            memory: 10 << 20,
+            cut,
+        };
+        let text = "chunk 1 needs 11.0 MiB of memory, and there are 10.0 MiB for chunks: it runs \
+                    alone and may exceed the budget";
+        assert_eq!(one(false).to_string(), text);
+        let advice = "; the `chunk` option makes smaller chunks";
+        assert_eq!(one(true).to_string(), format!("{text}{advice}"));
         assert_eq!(
-            one.to_string(),
-            "chunk 1 needs 11.0 MiB of memory, and there are 10.0 MiB for chunks: it runs alone \
-             and may exceed the budget"
-        );
-        let two = too_large(&[5, 11, 3 << 30, 1], 10, true).unwrap();
-        assert_eq!(
-            two.to_string(),
-            "2 chunks, the first of them chunk 1, need up to 3.0 GiB of memory, and there are 10 \
-             bytes for chunks: each runs alone and may exceed the budget; the `chunk` option makes \
-             smaller chunks"
+            too_large(&[(1, 11), (2, 3 << 30)], 10).unwrap().to_string(),
+            "2 chunks, the first of them chunk 1, needed up to 3.0 GiB of memory, and there were \
+             10 bytes for chunks: each ran alone and may have exceeded the budget"
         );
     }
 

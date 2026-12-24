@@ -956,8 +956,13 @@ mod tests {
                 }
                 "ignored" => {
                     say("ready");
-                    // The parent sends the signal, then closes the input.
-                    std::io::stdin().lines().for_each(drop);
+                    // The parent sends the signals, then closes the input. A
+                    // line of it says that one of them is to be noted before.
+                    for _ in std::io::stdin().lines() {
+                        while interrupt.signal().is_none() {
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                    }
                     std::process::exit(match interrupt.signal() {
                         None => 42,
                         Some(signal) => signal.exit_status().into(),
@@ -1024,6 +1029,14 @@ mod tests {
                 drop(self.child.stdin.take());
                 self.child.wait().unwrap()
             }
+
+            /// The signal that ended it. Its input stays open until then, which
+            /// `wait` alone would close: it could end by that before a signal
+            /// that was sent has reached it.
+            fn ended_by(mut self) -> Option<i32> {
+                let _input = self.child.stdin.take();
+                self.child.wait().unwrap().signal()
+            }
         }
 
         /// The signals: how `kill` names them, their numbers and the statuses.
@@ -1077,7 +1090,7 @@ mod tests {
                     playing.send("-HUP");
                     if interrupted {
                         playing.send("-INT");
-                        assert_eq!(playing.child.wait().unwrap().signal(), Some(2));
+                        assert_eq!(playing.ended_by(), Some(2));
                     } else {
                         assert_eq!(playing.end().code(), Some(status));
                     }
@@ -1100,6 +1113,7 @@ mod tests {
             for signal in ["-INT", "-TERM", "-INT", "-HUP"] {
                 playing.send(signal);
             }
+            writeln!(playing.child.stdin.as_ref().unwrap()).unwrap();
             assert_eq!(playing.end().code(), Some(143));
         }
 
