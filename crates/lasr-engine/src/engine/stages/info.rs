@@ -123,6 +123,7 @@ pub(super) struct Printed {
 impl Execute for Info<'_, '_> {
     type State = Option<Arc<Depths>>;
     type Part = ();
+    // 32 depths at most, of 16 bytes, which the chunks of a source share: `held` is 0.
     type Output = Option<Arc<Depths>>;
     type Sum = Printed;
 
