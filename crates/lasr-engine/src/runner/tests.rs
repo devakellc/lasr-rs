@@ -1723,3 +1723,82 @@ fn random_run(number: u64, pool: &Pool, directory: &Directory) -> usize {
         (found, expected) => panic!("run {number}: {found:?} {expected:?}"),
     }
 }
+
+/// What chunk 0 shows is counted for chunk 1, which waits for it, and for no
+/// chunk before.
+#[test]
+fn an_estimate_is_revised_until_its_chunk_starts() {
+    ends(|| {
+        let pool = pool(2);
+        let found = Mutex::new(0);
+        let largest = Mutex::new(Vec::new());
+        let revise = |place: usize, known: u64| {
+            assert!(place != 3, "no estimate");
+            known
+                + if place == 1 {
+                    *found.lock().unwrap()
+                } else {
+                    0
+                }
+        };
+        let warn = |warning| largest.lock().unwrap().push(warning);
+        let runner = Runner {
+            revise: &revise,
+            warn: &warn,
+            ..Runner::new(&pool, 10)
+        };
+        let outcome = runner.run(&[8, 4, 4, 4], &[], |chunk| {
+            if chunk.place() == 0 {
+                *found.lock().unwrap() = 20;
+            }
+            Ok(())
+        });
+        assert_eq!(error(&outcome), None);
+        // Told once, with what it was let in with.
+        let told = Warning::ChunkTooLarge {
+            chunk: 1,
+            estimate: 24,
+            memory: 10,
+            cut: false,
+        };
+        assert_eq!(largest.into_inner().unwrap(), [told]);
+    });
+}
+
+/// Chunk 0 grows before chunk 2 is asked for, which then waits for its end.
+#[test]
+fn a_chunk_that_needs_more_keeps_others_from_starting() {
+    ends(|| {
+        let pool = pool(2);
+        for grows in [false, true] {
+            let (grown, has_grown) = signal();
+            let ended = AtomicBool::new(false);
+            let (started, has_started) = signal();
+            let estimate = |of: &Asked<'_>| {
+                if of.place() == 1 {
+                    wait(&has_grown);
+                }
+                Ok(3)
+            };
+            let outcome = Runner::new(&pool, 10).run_asking(2, estimate, &[], |chunk| {
+                if chunk.place() == 1 {
+                    let is_ended = ended.load(Ordering::SeqCst);
+                    started.send(()).unwrap();
+                    return Ok(is_ended);
+                }
+                chunk.needs(if grows { 8 } else { 7 });
+                // Never less than before.
+                chunk.needs(1);
+                grown.send(()).unwrap();
+                if grows {
+                    thread::sleep(Duration::from_millis(20));
+                } else {
+                    wait(&has_started);
+                }
+                ended.store(true, Ordering::SeqCst);
+                Ok(false)
+            });
+            assert_eq!(outcome.results, [Some(false), Some(grows)]);
+        }
+    });
+}

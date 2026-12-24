@@ -286,6 +286,10 @@ with evidence; the step is named.
 | D237 | A `write_las` to one file for the run to which no chunk gives a point | A file of 0 points, with the header and the CRS, whatever the reason: a file of an earlier run does not stay under the name as if it were the result. But no file, and a warning, when it has no point and a chunk failed (EN-44): the points that are missing may be all there were, and an empty file would say that there are none. Answers OQ-199 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D238 | How the points of small chunks are compressed in one LAZ file | Each chunk of the run ends its own LAZ chunk, so that a chunk that fails can be taken back (D212) and every thread works alone. A run cut into very small chunks gives larger files, a quarter for chunks of 2,800 points, which the reference of the pipeline format is to say (P2b-4). Answers OQ-200 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D239 | Whether `write_las` takes a scale | No key for it: a source of a coarser scale named first, or one file for each source, does it, and lasR has none. To be looked at again when somebody asks, since stages that read coordinates and copies that are exact to the bit depend on the scale (DM-14). Answers OQ-201 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D240 | Chunks that start together before anything is known of a source with a wrong and possible box | Neither of the two options: the chunks that keep the points of a source are held back until its first units are decoded and compared with the declared box, all but the one that decodes them. A benchmark tile whose box is widened by 5 km to each side took 2,578 MiB within a budget of 1,024 MiB, without a warning, and 833 MiB with the right box; a budget that a wrong header can exceed so far is none (EN-13). It costs a run the first units of each source, not a whole chunk as (b). Answers OQ-191 with option (c) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D241 | Pieces of the neighbours that a run by file with a buffer decodes more than once | As it is, until P2a-4h has measured it: sharing them holds the strips of a catalog in memory for a long way, and a first look at every file costs all runs. Answers OQ-192 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D242 | How many chunks run at once | Two for each thread (D214), until P2a-4h has measured it on a quiet machine, together with the memory for shared points: the number of units decoded again depends on both. Answers OQ-193 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D243 | Remote pieces that are read in several batches | Their bytes are fetched again by each chunk that needs them and whose points have been let go: files without a usable chunk table, and pieces of more than 64 MiB. The bytes of all other pieces are kept for every chunk (IO-12). Such files are rare, `refetched` counts what they cost, and to keep their bytes needs a cursor that takes them from outside. To be looked at again when such files turn up. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -719,21 +723,22 @@ Ownership decides which chunk a point is a core point of.
   units whose points could enter the region by being converted (IO-34, IO-48)
   reads more than this needs, and loses nothing.
 - **DM-24.** A point of a source that lies outside the declared bounds of that
-  source (a stale header, or EPT bounds tighter than the data) is kept and
-  owned as DM-20 and DM-21 say. The run report counts such points per source.
-  Chunks are planned from declared boxes, so two things can still go wrong with
-  one (`summarise_strays_chunks`). By grid, it can have no owner: when it lies
-  in a square that no declared box touches, which is left out (DM-18), or in
-  one that is a chunk but does not read its file, whose declared box does not
-  touch the chunk's region. DM-23 asks for the units of such a file, and only
-  its data would say so. By query, a point in the shape of a query has no owner
-  either when the box of its file does not touch that of the query grown by the
-  buffer; one in no query, or of a source flagged `noprocess`, was not asked for
-  and does not count (OQ-145). And in a merged raster of metrics that do not stream,
+  source (a stale header, or EPT bounds tighter than the data) is kept and owned
+  as DM-20 and DM-21 say. The run report counts such points per source. Chunks
+  are planned from declared boxes, so two things can still go wrong with one
+  (`summarise_strays_chunks`). By grid, it can have no owner: when it lies in a
+  square that no declared box touches, which is left out (DM-18), or in one that
+  is a chunk but does not read its file, whose declared box does not touch the
+  chunk's region. DM-23 asks for the units of such a file, and only its data
+  would say so. By query, a point in the shape of a query has no owner either
+  when the box of its file does not touch that of the query grown by the buffer;
+  one in no query, or of a source flagged `noprocess`, was not asked for and
+  does not count (OQ-145). And in a merged raster of metrics that do not stream,
   its cell can be one that no chunk writes (DM-30, D144). The report counts the
-  points outside their box, and those of them without an owner, each point
-  once: the points of a read unit are counted when the run first decodes it. A
-  unit that no chunk reads is not counted.
+  points outside their box, by more than half a stored step, and those of them
+  without an owner, each point once: the points of a read unit are counted when
+  the run first decodes it. In a file with an index, of which chunks read other
+  parts, each record is counted once. A unit that no chunk reads is not counted.
 - **DM-25.** With a buffer of 0, a by-file chunk reads no other source. lasR
   reads every source whose box meets the box of the chunk, even with a buffer
   of 0, and counts their points inside that box (V13,
@@ -1494,20 +1499,25 @@ of tiles, 487 of the 1,592 tiles having more than one request
   withdrawn in the same way when that reader goes or no longer needs them.
 
   Point data is never kept but by the cache of read units (IO-12).
-- **IO-12.** A read unit that several chunks need is fetched once: its bytes
-  are kept until the last chunk that needs it, as the plan knows, has decoded
-  it. The bytes so kept are limited (default 256 MiB); beyond the limit the
-  units needed latest are dropped and fetched again when their turn comes. What
-  is dropped so is what no chunk decodes at that moment, the unit whose next
-  chunk comes last first. A unit that no chunk has decoded yet counts for IO-14,
-  and for this limit from then on. A unit is asked for in the place of the first
+- **IO-12.** A read unit that several chunks need is fetched once: its bytes are
+  kept until the last chunk that needs it, as the plan knows, has decoded it.
+  The bytes so kept are limited (default 256 MiB); beyond the limit the units
+  needed latest are dropped and fetched again when their turn comes. What is
+  dropped so is what no chunk decodes at that moment, the unit whose next chunk
+  comes last first. A unit that no chunk has decoded yet counts for IO-14, and
+  for this limit from then on. A unit is asked for in the place of the first
   chunk that needs it, with one request for those of a chunk that lie close
   (IO-10) and none for two chunks together; one that was dropped is asked for
-  again when the chunk that needs it starts, or the one before it. A unit that
-  cannot be read is not asked for again: each chunk that needs it is told the
-  same (IO-17). What only chunks need that are not read, or not to their end, is
-  not fetched. Units of local files are read by each chunk that needs them, and
-  not kept: the system does that.
+  again when the chunk that needs it starts, or the one before it, or, while the
+  points of that chunk wait for it (IO-50), only once they were let go and it
+  comes to the unit. A unit that cannot be read is not asked for again: each
+  chunk that needs it is told the same (IO-17). What only chunks need that are
+  not read, or not to their end, is not fetched. The bytes of local files are
+  not kept: the system does that. Nor are those of a piece that is read in
+  several batches, a LAZ file without a usable chunk table (IO-29) or records of
+  more than 64 MiB: they are fetched in each pass, which the count of IO-13
+  tells. When chunks cut their sources, by a grid, by queries or by themselves
+  (EN-12), a unit is also decoded once for all of them, as IO-50 says.
 - **IO-13.** The scheduler counts, per host and in total: requests, bytes
   received, connections opened, retries, read units fetched again after IO-12
   dropped them, throttling answers, attempts stopped by IO-14, and time waiting;
@@ -1533,7 +1543,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   a retry, and the request made again for it counts as a request, as its bytes
   do. A read unit fetched again is
   counted when the cache of read units of IO-12, which alone knows that it
-  dropped it, asks for it again and says so. Time waiting is the time requests
+  dropped it, asks for it again and says so, or when a chunk begins another
+  pass through a piece that is read in several batches. Time waiting is
+  the time requests
   spend in the scheduler without being in flight: queued for a place under the
   limit of IO-6, held back by the bytes not decoded yet (IO-14), or
   waiting out a back-off, summed over requests; a wait ends when the attempt it
@@ -1807,8 +1819,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   code is not read. The answer is not kept, so that a page is asked for again
   when it is read again, and nor are the other pages of its depth that were
   asked for with it, since the same may come for them. So it is after any error
-  of a page that ends the query, but for that of a hierarchy that is too large,
-  of which no page is read again (D159). The query waits for none of them: those
+  of a page that is of the run. Of a remote dataset the error of a page that is
+  of the unit, one that is not there, may not be read or is damaged, is kept for
+  the run without the page: each later query that needs the page is told the
+  same, and nothing is asked for again (IO-12). The other pages that were asked
+  for with it are read again when a query needs them. Of a hierarchy that is too
+  large no page is read again (D159). The query waits for none of them: those
   that arrived are forgotten, those not yet sent are withdrawn, and what those
   in flight bring goes to nobody, so that the next query is not given it (IO-11).
   Such an answer ends the search for the probe tile too, and the read of a tile
@@ -3347,7 +3363,15 @@ a neighbour, or the area of a query.
   1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
   those of chunks that are read together (IO-29).
 - **IO-50.** When several query chunks read the same plain file, the file is
-  decoded once and its points are routed to those chunks.
+  decoded once and its points are routed to those chunks. The same holds for
+  every unit that chunks of a grid, of queries or of a split share, an octree node
+  or tile too: the first chunk that comes to it decodes it, and picks the points
+  of the others with its own. What waits for the others is bounded, by 256 MiB or
+  an eighth of the budget, and reserved (EN-23): beyond it the points of the
+  chunks that come last go, and the unit is decoded again. No chunk waits for a
+  later one that may itself wait. Chunks by file do not share: each decodes its
+  neighbours for the buffer, and passes over their pieces once their boxes are
+  known (OQ-9, OQ-192).
 - **IO-51.** The engine never writes index files next to the inputs unless
   the pipeline contains `write_lax` (section 12, V4).
 
@@ -3798,13 +3822,26 @@ Before reading any point the planner decides what to read and how.
   chunks. What the first take is the sum of three settings, the limits of IO-11,
   IO-12 and IO-14, 1 GiB with the defaults
   (`SchedulerSettings::reserved_bytes`); with a budget of less than 2 GiB they
-  are smaller, so that they take half of it at most (`with_budget`, D222).
+  are smaller, so that they take half of it at most (`with_budget`, D222). The
+  points that wait for chunks of one window (IO-50) are reserved too, 256 MiB or
+  an eighth of the budget. This one is an estimate and not a bound: the lists of
+  the units, of which two windows take another eighth of the budget at most, and
+  the points that wait for a second window, which live beside those of the first
+  only while its last chunks run, are not taken off. Both at their most at once
+  are a quarter of the budget more; no run measured came near it, and to reserve
+  them would take that quarter from the chunks of every run.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
   the one before it was started, and no further ahead, since it may need the
   hierarchy of a remote source (EN-14). The other chunks run and end meanwhile.
-  An estimate that fails is an error of its chunk (EN-43, EN-44). At most two
+  An estimate that fails is an error of its chunk (EN-43, EN-44). It is made
+  again just before the chunk starts, with what was learned since: the boxes of
+  the pieces of a file (IO-49), and by how much a chunk of the same source kept
+  more points than it was estimated to, since a source can declare a box that is
+  wrong and possible. A running chunk that keeps more than it was let in with
+  counts with what it keeps, so that no other starts beside it; chunks that
+  already run are not stopped (OQ-191). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -3819,7 +3856,8 @@ Before reading any point the planner decides what to read and how.
   a chunk ended the run, the chunks after that one do not count; when a signal
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
-  assembled into one point cloud in unit order, then the stages run in order.
+  assembled into one point cloud in unit order, then the stages run in order. As
+  many units are in work at once as the memory for chunks allows, one at least.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -4040,19 +4078,24 @@ pub trait StreamingStage: Stage {
   output before the error are written, since the output may refuse one. No chunk
   is started any more, and those after the one that failed stop at their next
   check; once none before it runs, the I/O of the run is cancelled (5.2), which
-  ends what they wait for. Which of the later chunks completed, and left their
-  per-chunk files (EN-39), does depend on time. The error is reported once, with
-  its context. A panic in a job is reported as an internal error with its
-  location, which is that of another panic only when two of the same text come
-  in jobs that run at the same time and one was in a parallel loop, which hands
-  it to another thread; one of a thread that reads headers for the catalog, or
-  that opens an EPT dataset, names the file that was read: the `ept.json`, or
-  the tile when it came while a probe tile was opened. The message says that it
-  is a defect of lasr-rs to be reported. The catalog of a run ends with it, and
-  it is not taken for an error of that file, for which something could be left
-  out (EN-44); `lasr info` names the source and prints the others (D173, CL-4).
-  The thread goes on with the next file. The text of such a panic, and of one in
-  an attempt of a request (5.2), is repeated only when it is a literal of the
+  ends what they wait for. What a chunk fails by is what it needs itself,
+  whichever chunk decodes it: when one decodes a unit for others (IO-50) and
+  what the index names for it (IO-48) is sound, damage behind that is not its
+  error, but that of each chunk that needs it, so that with `--keep-going`
+  (EN-44) the same chunks fail for any number of threads. Which of the later
+  chunks completed, and left their per-chunk files (EN-39), does depend on time.
+  The error is reported once, with its context. A panic in a job is reported as
+  an internal error with its location, which is that of another panic only when
+  two of the same text come in jobs that run at the same time and one was in a
+  parallel loop, which hands it to another thread; one of a thread that reads
+  headers for the catalog, or that opens an EPT dataset, names the file that was
+  read: the `ept.json`, or the tile when it came while a probe tile was opened.
+  The message says that it is a defect of lasr-rs to be reported. The catalog of
+  a run ends with it, and it is not taken for an error of that file, for which
+  something could be left out (EN-44); `lasr info` names the source and prints
+  the others (D173, CL-4). The thread goes on with the next file. The text of
+  such a panic, and of one in an attempt of a request (5.2), is repeated only
+  when it is a literal of the
 
   code: one made as the program ran may hold a part of a location that no
   message shows (IO-4). The program prints on standard error the place of each
@@ -5332,6 +5375,9 @@ they stay cheap:
 | OQ-188 | How many local files are open at once (IO-5). A process may open 256 files on macOS and 1,024 on most Linux systems, connections and outputs included. Options: (a) 96, and no more than the system gave once it refused one, as built: it leaves 160 of the 256, 64 for the connections of IO-6 and 96 for the outputs, the spill files and the libraries; a chunk over 2,000 files opens files again, which made a read of 4 KiB take 6 µs in place of 2 on one thread; (b) a number from the limit that the process has, such as a quarter of it: more files stay open on Linux, and the limit has to be asked through `libc`, for which `lasr-io` has no place (QR-15), so the engine would give it; (c) the program raises its soft limit to the hard one when it starts, in the `platform` module, as some programs do: it helps the outputs and the connections too, which no number here bounds, but a process that uses the library must not have its limits changed for it, and programs that it starts inherit the limit. Recommended: (a), and (c) for the program alone, in P2a-8b. Answered on 2026-12-24 (D230): (a) | Answered; built; the limit of the program in P2a-8b |
 | OQ-189 | The number of a file on file systems that do not keep one. A file that is opened again must have the device and the number that it had (IO-5). Linux makes up the numbers of files on FAT and exFAT, and so do some network and user-space file systems, and may give a file another one once it has forgotten it: a sound file on such a disk would then be an error in a run over more than 96 files. This was not seen in a run, nor could it be tried here. Options: (a) an error, as built; (b) another number is accepted where the length, the time of modification and the time of creation, which Linux and macOS give for most file systems, are all the same: a file put in the place of another with all three the same would be read without a word, as on Windows now. Recommended: (a) until such an error is seen, then (b): the error ends the run and names the file, so no result is wrong. Answered on 2026-12-24 (D231): (a) | Answered; built |
 | OQ-190 | A local file that is written to while a run reads it. As first built it was noticed when the file was closed in between and opened again, so in runs over more than 96 files, and otherwise only when it shrank (IO-1, IO-5); the bytes read may then be of two states of the file. Options: (a) as first built; (b) every read asks the open file for its length and its time of modification after its bytes, one call of the system more for each, which made a read of 4 KiB take 1.5 µs in place of 0.8 on one thread and 3.5 in place of 2.2 on 32, one of 512 KiB on 32 threads no longer than it varies, and the headers of a catalog of 10,000 files 216 ms in place of 205; (c) they are asked when a file is closed for another and when its source is dropped: one call for each opening, but the error comes after the points were used, and a dropped source has nobody to tell. Built: (b), so that whether a change is noticed does not depend on how many files are open. Answered on 2026-12-24 (D232): (b) | Answered; built |
+| OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built. Answered on 2026-12-24 (D240): (c) | Answered; to be built by P2a-4i |
+| OQ-192 | A run by file with a buffer decodes the pieces of each neighbour once more, or several times, before their boxes are known: on the 4 benchmark tiles with 20 m, 402 million points are decoded for the 196 million that the tiles hold. Options: (a) as it is, and P2a-4h measures it; (b) such chunks share units too, which holds the strips in memory from the first chunk that decodes them to the last neighbour, a long way apart in a catalog of many files; (c) a first look at the X and Y of each file, for the boxes. Recommendation: (a), as built and as OQ-9 has it. Answered on 2026-12-24 (D241): (a) | Answered; built |
+| OQ-193 | How many chunks run at once (D214: two for each thread). Measured once each on a busy machine, 8 threads, the 4 benchmark tiles streaming by a grid of 250 m with 10 m of buffer: 33.4 s with 8 chunks, 25.8 s with 16, 21.0 s with 32. More chunks at once take the points that wait for them sooner, so that fewer units are decoded again: 7,200, 6,515 and 5,387. The peak rises from 392 to 438 MiB. Options: (a) two, until P2a-4h measures it on a quiet machine, with the memory for shared points beside it; (b) four now. Recommendation: (a), as built. Answered on 2026-12-24 (D242): (a) | Answered; built |
 | OQ-199 | What a `write_las` to one file for the run does when no chunk gives it a point. lasR writes a file of 0 points when the condition of the stage leaves none, and none when the reader keeps none (V254). Options: (a) a file of 0 points for both, as built: it has the header and the CRS, and a file of an earlier run does not stay under the name as if it were the result; (b) as lasR; (c) no file, as by chunk (V35), with a warning. Recommendation: (a). Answered on 2026-12-24 (D237): (a) | Answered; built |
 | OQ-200 | How the points of small chunks are compressed in one LAZ file. A run of points that is compressed on its own ends with its chunk, so that a run of the engine that fails a chunk can take it back (D212) and every thread works alone. The four `bcts` files, 2,834,350 points, take 12.35 MB from 4 chunks, 12.89 MB from 110 and 15.33 MB from 1,024, of 2,800 points each. Options: (a) as built; (b) the last points of a chunk wait for the first of the next: files as small as from large chunks, for a copy of those points and work under the lock of the output. Recommendation: (a), with a word in the manual that `chunk` costs size. Answered on 2026-12-24 (D238): (a) | Answered; built |
 | OQ-201 | How a user writes one file of sources whose first has a scale too fine for the others (DM-14). The error says to name a source of a coarser scale first, or to write one file per source: no key of `write_las` states a scale, and lasR has none. Options: (a) as built; (b) a key `scale` of `write_las`, and one for the offset, of which bit-exact copies and stages that read the coordinates would have to be thought through, since the points of a chunk are read in the scale (DM-14). Recommendation: (a) until somebody asks: another order does it. Answered on 2026-12-24 (D239): (a) | Answered; built |
@@ -7211,3 +7257,31 @@ P2a-7a, what `write_las` writes, before it is a stage of the engine
 - D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
   the last byte, that of the chunks that did not fail.
 - New: OQ-199 to OQ-201, answered by D237 to D239.
+
+P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
+
+- EN-24 says when an estimate is made again, and what a chunk counts that keeps
+  more than was estimated. EN-26 says how many units are in work at once. The
+  warning of EN-25 goes by the estimate at the start of the chunk, so that it can
+  depend on what the chunks before it have shown by then.
+- IO-12 and IO-50: units of every kind are decoded once for the chunks that share
+  them, not plain files alone, within a bound.
+- DM-24 counts a point beyond half a stored step outside its box, since a header
+  is often written with other roundings.
+- The unit of a file without a usable chunk table goes to the stages in batches
+  of 262,144 points, and the records of an uncompressed piece in batches of 64
+  MiB. The points do not depend on these numbers. What is drawn at random for a
+  batch does (EN-41).
+- A page of a remote EPT hierarchy that is damaged or not there is asked for once
+  in a run, as other metadata is (IO-11).
+- D223: a run stays within its budget by what the system reports, without a
+  setting of the allocator, unless a chunk is too large for it (EN-25). The
+  benchmark tiles by a grid of 250 m, loaded, with 8 threads, took 952 MiB of
+  1,024, 1,536 of 2,048 and 1,978 of 4,096. What glibc keeps is some 300 MiB of
+  that. With chunks that do not fit, a run took 798 MiB of 512, with the
+  warning. A test on one of the tiles holds four runs to 15 %.
+- QR-4 through the engine: the remote benchmark query, from its recording, in 1,
+  16 and 64 chunks with 20 m of buffer asked for each of its 1,592 tiles once
+  and decoded it once.
+- EN-43 says what a chunk fails by when it decodes for others.
+- New: OQ-191 to OQ-193, answered by D240 to D242.

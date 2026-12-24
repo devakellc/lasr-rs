@@ -34,6 +34,7 @@ pub mod progress;
 pub mod reads;
 pub mod report;
 pub mod result;
+pub mod run;
 pub mod runner;
 pub mod summarise;
 pub mod write_las;
