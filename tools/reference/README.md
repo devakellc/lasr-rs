@@ -310,7 +310,9 @@ writer still makes them, since the image has no Rust: with `--check` it reads
 the committed files again, and the guard on the writer is the test
 `other_programs_read_what_the_writer_wrote` of `lasr-io`, which compares its
 bytes with theirs. `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
-writes them again. It needs no run of the corpus and takes about 20 seconds.
+writes them again. The COPC files among them (`copc_*.copc.laz`, IO-65) are
+those of the test of that name in `--test copc`, which writes them again with
+the same command. It needs no run of the corpus and takes about 20 seconds.
 
 `geotiff` has GDAL read the files of `tests/golden/geotiff`, which tests of
 `lasr-io` wrote (spec IO-55, IO-56, IO-58), with `GTIFF_REPORT_COMPD_CS=YES`,

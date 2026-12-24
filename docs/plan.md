@@ -1443,16 +1443,17 @@ The structural assertions of IO-65, which the checker of P5a-1b makes of any
 file, from its bytes and not through our reader:
 
 1. The file is LAS 1.4 with a header of 375 bytes, point format 6, 7 or 8 with
-   the compression bit, and legacy counts of 0.
+   the compression bit, the bit of WKT in the global encoding, and legacy counts
+   of 0.
 2. The first variable-length record begins at byte 375, is `copc` 1 and holds
-   160 bytes, the last 88 of them 0; no other record of user `copc` but the
-   hierarchy, an extended record `copc` 1000, once.
+   160 bytes, the last 88 of them 0; there is no second one, and one extended
+   record `copc` 1000, the hierarchy, and no ordinary one.
 3. The LASzip record has the layered compressor, chunks of variable size and
    the items of the point format with its extra bytes.
 4. The cube has a finite centre and a finite half side above 0, and holds the
    bounds of the header; the spacing is finite and above 0.
-5. The root page lies in the hierarchy record and is a whole number of entries,
-   as every page; a page holds at most 4,096.
+5. The root page, as every page that a pointer names, lies in the hierarchy
+   record and is a whole number of entries, 1 to 4,096.
 6. A key is valid for its depth and has one entry that is no pointer; every node
    but the root has the entry of its parent.
 7. A pointer leads to a page of the record that holds the entry of its own key
@@ -1461,15 +1462,25 @@ file, from its bytes and not through our reader:
 8. An entry with points names one chunk of the chunk table, by place, size and
    number of points, and each chunk is named once; an entry without points has
    place and size 0.
-9. The chunks follow one another from the first point to the chunk table, which
-   the extended records follow, to the end of the file.
+9. The variable-length records end where the point data begins; the chunks
+   follow one another from there to the chunk table, which ends where the
+   extended records begin, and these end with the file.
 10. The points of the entries add up to the count of the header, and so do its
     counts by return.
 11. Each chunk decodes to its number of points; each point lies in the cube of
-    its node, sides included; the points of a node are in the order of IO-69.
+    its node, sides included, but for the rounding of `f64`.
 12. The bounds of the header are those of the points, to the bit, and the
     smallest and largest GPS time of the info record those of the times that
     are not 0, or 0 when there are none.
+13. The points of a node are in increasing order of GPS time, channel and return
+    number (IO-69).
+
+The checker is `crates/lasr-io/tests/copc_check`, which tests of other crates
+take in with `#[path]`. It is held itself against files of others: those of PDAL
+in formats 7 and 8 and with extra bytes meet every assertion, its largest all
+but 13, one that it wrote in another scale breaks 11 and 12, that of lasR breaks
+3 (V424), and each of the damaged files of `tests/golden/copc` breaks what was
+damaged.
 
 The nodes are those of lasR's writer when it has memory for all points; OQ-380
 says what differs when it has not. The time and the memory of the whole tile
