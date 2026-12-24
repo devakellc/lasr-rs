@@ -17,7 +17,7 @@ mod tests;
 use std::fmt;
 use std::num::NonZeroUsize;
 
-use crate::index::{KdTree, Points};
+use crate::index::{At, KdTree, Neighbour, Points};
 
 pub use features::{Features, UnknownFeature};
 
@@ -248,6 +248,27 @@ impl Near {
         })
     }
 
+    /// Puts the neighbours of a position into `found`, in no order that says anything for a
+    /// radius alone, else the nearest first. Gives how far the `k`-th is: `None` where
+    /// there are fewer than `k`, and without a `k`.
+    pub fn find(self, tree: &KdTree<3>, from: &At<3>, found: &mut Vec<Neighbour>) -> Option<f64> {
+        let k = match self {
+            Self::Within(radius) => {
+                tree.within(from, radius, found);
+                return None;
+            }
+            Self::Nearest(k) => {
+                tree.k_nearest(from, k.get(), found);
+                k
+            }
+            Self::NearestWithin(k, radius) => {
+                tree.k_nearest_within(from, k.get(), radius, found);
+                k
+            }
+        };
+        found.get(k.get() - 1).map(|neighbour| neighbour.distance)
+    }
+
     /// How many neighbours a search holds at once: none within a radius alone.
     const fn held(self) -> usize {
         match self {
@@ -325,24 +346,18 @@ where
                 i64::from(stored[axis]) - centre[axis]
             }));
         };
-        let k = match near {
+        let kth = match near {
             Near::Within(radius) => {
+                // Without memory for them.
                 tree.each_within(at, radius, &mut add);
                 None
             }
-            Near::Nearest(k) => {
-                tree.k_nearest(at, k.get(), found);
-                Some(k)
-            }
-            Near::NearestWithin(k, radius) => {
-                tree.k_nearest_within(at, k.get(), radius, found);
-                Some(k)
+            _ => {
+                let kth = near.find(&tree, at, found);
+                found.iter().for_each(|neighbour| add(neighbour.point));
+                kth
             }
         };
-        let kth = k.and_then(|k| {
-            found.iter().for_each(|neighbour| add(neighbour.point));
-            found.get(k.get() - 1).map(|neighbour| neighbour.distance)
-        });
         make(&Around {
             point,
             shape: sums.shape(scales),

@@ -2,6 +2,7 @@
 //! [`run::Stages`](crate::run::Stages) of the engine.
 
 use std::any::Any;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -10,9 +11,11 @@ use lasr_core::{PointCloud, RasterView};
 use super::contract::{OfRun, OfTrees, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
-use crate::output::OutputFiles;
+use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{ConnectKey, StageName};
-use crate::raster_file::{RasterWindow, Wider};
+use crate::platform::Signal;
+use crate::printable;
+use crate::raster_file::{PART, RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
 use crate::runner::{Error, OrderedSink, caught};
@@ -110,6 +113,20 @@ impl std::error::Error for InStage {
     }
 }
 
+/// Whether an error says that an output could not be created, written or given its name.
+pub(super) fn is_of_output(error: &Error) -> bool {
+    let of_io = |error: &lasr_io::Error| matches!(error, lasr_io::Error::Output { .. });
+    match error {
+        Error::Io(error) => of_io(error),
+        Error::Run(error) => {
+            let named = error.downcast_ref::<InStage>();
+            let error = named.map_or(error, |named| &named.error);
+            error.is::<OutputError>() || error.downcast_ref().is_some_and(of_io)
+        }
+        _ => false,
+    }
+}
+
 /// Names the stage in its error.
 pub(super) fn named(error: Error, stage: impl FnOnce() -> StageName) -> Error {
     let of = |error| -> Box<dyn std::error::Error + Send + Sync> {
@@ -123,6 +140,81 @@ pub(super) fn named(error: Error, stage: impl FnOnce() -> StageName) -> Error {
         Error::Run(error) => Error::Run(of(error)),
         // A defect ends the run, and is easier to find with the name.
         Error::Misused(_) => Error::Run(of(Box::new(error))),
+        error => error,
+    }
+}
+
+/// The names of files that one message says.
+const NAMED: usize = 5;
+
+/// An error after which some of the files that get their names together have them.
+#[derive(Debug)]
+struct PartlyNamed {
+    error: Box<dyn std::error::Error + Send + Sync>,
+    /// The first of those that have their names, and how many have them.
+    first: Vec<String>,
+    new: usize,
+    all: usize,
+}
+
+impl std::fmt::Display for PartlyNamed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            error,
+            first,
+            new,
+            all,
+        } = self;
+        write!(
+            f,
+            "{error}; {new} of {all} files are new, {}",
+            first.join(", ")
+        )?;
+        match new - first.len() {
+            0 => {}
+            more => write!(f, " and {more} more")?,
+        }
+        f.write_str(", and the others did not get their names")
+    }
+}
+
+impl std::error::Error for PartlyNamed {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.source()
+    }
+}
+
+/// Says in an error which of these files, that get their names together, have them.
+pub(super) fn partly_named<'o>(
+    error: Error,
+    files: &OutputFiles,
+    outputs: impl Iterator<Item = &'o OutputPath>,
+) -> Error {
+    let (mut first, mut new, mut all) = (Vec::new(), 0, 0);
+    for output in outputs {
+        let is_named = files.is_named(output);
+        all += usize::from(is_named || files.is_unnamed(output));
+        if is_named {
+            new += 1;
+            if first.len() < NAMED {
+                first.push(format!("'{}'", printable(output.name())));
+            }
+        }
+    }
+    if new == 0 {
+        return error;
+    }
+    let of = |error| -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(PartlyNamed {
+            error,
+            first,
+            new,
+            all,
+        })
+    };
+    match error {
+        Error::Stage(error) => Error::Stage(of(error)),
+        Error::Run(error) => Error::Run(of(error)),
         error => error,
     }
 }
@@ -143,7 +235,10 @@ fn wider<'c>(chunk: &StageChunk<'c>, points: &PointCloud) -> Result<Option<Wider
     let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
     match cells.is_empty() {
         true => Ok(None),
-        false => window.with(cells, runner).map(Some),
+        false => {
+            let needs = |bytes| runner.needs_more(bytes);
+            window.with(cells, PART, needs, || runner.check()).map(Some)
+        }
     }
 }
 
@@ -152,6 +247,7 @@ pub(super) struct Work<'e, 'c, 's> {
     pub(super) plan: &'e ReadPlan<'c>,
     pub(super) stages: &'e [Slot<'e>],
     pub(super) files: &'e OutputFiles,
+    pub(super) interrupted: &'e (dyn Fn() -> Option<Signal> + Sync),
     /// The products of the run.
     pub(super) of_run: &'e OfRun<'e>,
     pub(super) numbers: &'e OfTrees,
@@ -162,20 +258,22 @@ pub(super) struct Work<'e, 'c, 's> {
 
 /// A chunk while it runs.
 pub(super) struct Running<'e> {
-    /// Of a streaming run, for each stage that the chunk comes to.
+    /// Of the stages that began: those that get batches, and all once the chunk ended.
     states: Vec<Option<Box<dyn InChunk + 'e>>>,
-    /// The points of a loaded chunk, until its end.
+    /// The points of a loaded chunk that the leading stages left, until its end.
     points: Option<PointCloud>,
-    products: Products,
-    /// The points that were read.
+    /// The points of a loaded chunk that were read, which are told when all are there.
     read: u64,
+    /// Those that came together: what the leading stages left of them.
+    held: u64,
+    products: Products,
     warnings: Mutex<Vec<String>>,
     counted: Vec<Counted>,
 }
 
 /// What the stages made of the points of a loaded chunk, or of a batch.
 pub(super) enum Passed {
-    /// Nothing yet: the points of a loaded chunk.
+    /// Nothing yet: the points of a loaded chunk, as the leading stages left them.
     Points(Box<PointCloud>),
     Batch {
         /// The points that it had.
@@ -194,11 +292,11 @@ impl<'e> Work<'e, '_, '_> {
         self.plan.stopped_at(chunk.plan()).unwrap_or(all).min(all)
     }
 
-    /// The first stage that gets points: that after the reader.
-    fn first(&self) -> usize {
-        self.plan
-            .reader()
-            .map_or(self.stages.len(), |reader| reader + 1)
+    /// The stages that get the batches of a chunk, by their places. The first of the
+    /// others, if any, gets the points that these leave.
+    fn in_batches(&self, chunk: &RunningChunk<'_>) -> Range<usize> {
+        let Range { start, end } = self.plan.in_batches();
+        start..end.min(self.until(chunk))
     }
 
     /// Counts the points that the reader passed on.
@@ -214,6 +312,7 @@ impl<'e> Work<'e, '_, '_> {
         &'a self,
         running: &'a RunningChunk<'a>,
         stage: usize,
+        files: &'a OutputFiles,
         products: Option<&'a Products>,
         warnings: &'a Mutex<Vec<String>>,
         read: u64,
@@ -225,7 +324,7 @@ impl<'e> Work<'e, '_, '_> {
             wider: None,
             is_giving: true,
             outputs: self.plan.outputs(),
-            files: self.files,
+            files,
             pipeline: self.plan.pipeline(),
             products,
             of_run: self.of_run,
@@ -302,20 +401,69 @@ impl<'e> Work<'e, '_, '_> {
         Ok(part)
     }
 
-    /// The stages one after the other over a loaded chunk, or one without points.
+    /// The stages that get batches one after the other over one. They are not called
+    /// without a point.
+    fn batch(
+        &self,
+        chunk: &RunningChunk<'_>,
+        batch: u64,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Passed, Error> {
+        let read = points.len() as u64;
+        let mut parts = Vec::new();
+        let files = self.files.of_chunk(chunk.plan().place());
+        let mut counted = vec![Counted::default(); self.until(chunk)];
+        let warnings = Mutex::default();
+        for stage in self.in_batches(chunk) {
+            let of = StageChunk {
+                batch,
+                is_giving: false,
+                ..self.of(chunk, stage, &files, None, &warnings, 0)
+            };
+            let part = self.pass(&of, points, &mut counted[stage])?;
+            parts.extend(part.map(|part| (stage, part)));
+            if points.is_empty() {
+                break;
+            }
+        }
+        Ok(Passed::Batch {
+            read,
+            parts,
+            counted,
+            warnings: std::mem::take(&mut *lock(&warnings)),
+        })
+    }
+
+    /// The end of a chunk: the stages that got its batches end one after the other, and
+    /// then each of the others goes over what they left of it, from begin to end.
     fn whole(&self, chunk: &RunningChunk<'_>, running: &mut Running<'e>) -> Result<(), Error> {
+        if running.read > 0 {
+            self.telling.read(chunk.plan().place(), running.read);
+        }
         let mut points = running.points.take().map(Arc::new);
-        let first = self.first();
-        for stage in 0..self.until(chunk) {
+        let files = self.files.of_chunk(chunk.plan().place());
+        let first = self.in_batches(chunk).end;
+        for stage in 0..running.states.len() {
+            if let Some(state) = &mut running.states[stage] {
+                let (products, warnings) = (&running.products, &running.warnings);
+                let of = self.of(chunk, stage, &files, Some(products), warnings, running.held);
+                self.timed(stage, &mut running.counted[stage], || {
+                    state.end(&of)?;
+                    // Of those that lead a `load_raster` makes one, when it begins.
+                    self.has_given(stage, products)
+                })?;
+            }
+        }
+        for stage in running.states.len()..self.until(chunk) {
             let Running {
                 products,
-                read,
+                held,
                 warnings,
                 counted,
                 ..
             } = &mut *running;
             let (products, warnings, counted) = (&*products, &*warnings, &mut counted[stage]);
-            let of = self.of(chunk, stage, Some(products), warnings, *read);
+            let of = self.of(chunk, stage, &files, Some(products), warnings, *held);
             let mut state = match &self.stages[stage] {
                 Some(stage) => Some(self.timed(of.stage, counted, || stage.begin(&of))?),
                 None => None,
@@ -365,19 +513,29 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let mut running = Running {
             states: Vec::with_capacity(until),
             points: None,
-            products: (0..until).map(|_| OnceLock::new()).collect(),
             read: 0,
+            held: 0,
+            products: (0..until).map(|_| OnceLock::new()).collect(),
             warnings: Mutex::default(),
             counted: vec![Counted::default(); until],
         };
-        if self.plan.mode() != Mode::Streaming {
+        let in_batches = self.in_batches(chunk);
+        if in_batches.is_empty() {
             return Ok(running);
         }
-        for index in 0..until {
+        let files = self.files.of_chunk(chunk.plan().place());
+        for index in 0..in_batches.end {
             let state = match &self.stages[index] {
                 None => None,
                 Some(stage) => {
-                    let of = self.of(chunk, index, Some(&running.products), &running.warnings, 0);
+                    let of = self.of(
+                        chunk,
+                        index,
+                        &files,
+                        Some(&running.products),
+                        &running.warnings,
+                        0,
+                    );
                     let counted = &mut running.counted[index];
                     Some(self.timed(index, counted, || stage.begin(&of))?)
                 }
@@ -396,30 +554,22 @@ impl<'e> Stages for Work<'e, '_, '_> {
         if self.plan.mode() != Mode::Streaming {
             return Ok(Passed::Points(points.into()));
         }
-        let until = self.until(chunk);
-        let read = points.len() as u64;
-        let mut points = Arc::new(points);
-        let mut parts = Vec::new();
-        let mut counted = vec![Counted::default(); until];
-        let warnings = Mutex::default();
-        for (stage, counted) in counted.iter_mut().enumerate().skip(self.first()) {
-            let of = StageChunk {
-                batch,
-                is_giving: false,
-                ..self.of(chunk, stage, None, &warnings, 0)
-            };
-            let part = self.pass(&of, &mut points, counted)?;
-            parts.extend(part.map(|part| (stage, part)));
-            if points.is_empty() {
-                break;
-            }
+        self.batch(chunk, batch, &mut Arc::new(points))
+    }
+
+    fn lead(
+        &self,
+        chunk: &RunningChunk<'_>,
+        batch: u64,
+        points: PointCloud,
+    ) -> Result<(PointCloud, Option<Passed>), Error> {
+        if self.in_batches(chunk).is_empty() {
+            return Ok((points, None));
         }
-        Ok(Passed::Batch {
-            read,
-            parts,
-            counted,
-            warnings: std::mem::take(&mut *lock(&warnings)),
-        })
+        let mut points = Arc::new(points);
+        let part = self.batch(chunk, batch, &mut points)?;
+        // Copied when a stage kept them for its part.
+        Ok((Arc::unwrap_or_clone(points), Some(part)))
     }
 
     fn take(
@@ -428,13 +578,16 @@ impl<'e> Stages for Work<'e, '_, '_> {
         running: &mut Running<'e>,
         part: Passed,
     ) -> Result<(), Error> {
+        let files = self.files.of_chunk(chunk.plan().place());
         let (parts, counted, warnings) = match part {
             Passed::Points(points) => {
-                let read = points.len() as u64;
-                self.telling.read(chunk.plan().place(), read);
-                self.count_reader(running, read);
+                // Else they were counted as they came to the stages that lead.
+                if self.in_batches(chunk).is_empty() {
+                    running.read = points.len() as u64;
+                    self.count_reader(running, running.read);
+                }
                 // To the end, when what was read for them is gone.
-                running.read = read;
+                running.held = points.len() as u64;
                 running.points = Some(*points);
                 return Ok(());
             }
@@ -444,7 +597,10 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 counted,
                 warnings,
             } => {
-                self.telling.read(chunk.plan().place(), read);
+                match self.plan.mode() {
+                    Mode::Loaded => running.read += read,
+                    _ => self.telling.read(chunk.plan().place(), read),
+                }
                 self.count_reader(running, read);
                 (parts, counted, warnings)
             }
@@ -456,7 +612,14 @@ impl<'e> Stages for Work<'e, '_, '_> {
         for (stage, part) in parts {
             let state = running.states.get_mut(stage).and_then(Option::as_mut);
             let state = state.ok_or(Error::Misused("a stage gets points before it begins"))?;
-            let of = self.of(chunk, stage, Some(&running.products), &running.warnings, 0);
+            let of = self.of(
+                chunk,
+                stage,
+                &files,
+                Some(&running.products),
+                &running.warnings,
+                0,
+            );
             let counted = &mut running.counted[stage];
             self.timed(stage, counted, || state.take(&of, part))?;
         }
@@ -464,49 +627,52 @@ impl<'e> Stages for Work<'e, '_, '_> {
     }
 
     fn end(&self, chunk: &RunningChunk<'_>, mut running: Running<'e>) -> Result<(), Error> {
-        let is_streaming = self.plan.mode() == Mode::Streaming;
-        if !is_streaming {
-            self.whole(chunk, &mut running)?;
-        }
+        let files = self.files.of_chunk(chunk.plan().place());
+        self.whole(chunk, &mut running)?;
         let Running {
             mut states,
             products,
-            read,
+            held,
             warnings,
             mut counted,
             ..
         } = running;
-        // Every stage ends before the first file of the chunk gets its name (EN-37).
-        for is_commit in [false, true] {
-            if is_commit {
-                chunk.runner().check()?;
-            } else if !is_streaming {
-                continue;
+        let (place, outputs, until) = (chunk.plan().place(), self.plan.outputs(), states.len());
+        let of_stages = || (0..until).filter_map(|stage| outputs.of_chunk(stage, place));
+        // Every stage has ended, and all files of the chunk are on the disk, before the
+        // first gets its name (EN-37).
+        let check = || {
+            // The runner asks for a signal only now and then.
+            if let Some(signal) = (self.interrupted)() {
+                chunk.runner().interrupt(signal);
             }
-            for (stage, state) in states.iter_mut().enumerate() {
-                let Some(state) = state else { continue };
-                let of = self.of(chunk, stage, Some(&products), &warnings, read);
-                self.timed(stage, &mut counted[stage], || match is_commit {
-                    true => state.commit(&of),
-                    false => state.end(&of),
-                })?;
+            chunk.runner().check()
+        };
+        files.sync(&check, &|error, output| {
+            let mut stages = 0..until;
+            match stages.find(|&k| outputs.of_chunk(k, place) == Some(output)) {
+                Some(stage) => named(error, || name(self.plan.pipeline(), stage)),
+                None => error,
             }
+        })?;
+        for (stage, state) in states.iter_mut().enumerate() {
+            let Some(state) = state else { continue };
+            let of = self.of(chunk, stage, &files, Some(&products), &warnings, held);
+            self.timed(stage, &mut counted[stage], || state.commit(&of))
+                .map_err(|error| partly_named(error, self.files, of_stages()))?;
         }
         let owned = self.owned(&products)?;
         // Before the chunks that wait for the memory.
         drop(products);
         // Else the result would list a file that is not there.
-        let place = chunk.plan().place();
-        let outputs = self.plan.outputs();
-        let stages = 0..states.len();
-        let files = || (stages.clone()).filter_map(|stage| outputs.of_chunk(stage, place));
         // A stage with an ordered output gives the file its name there, in its turn.
         let has_sink = |stage: usize| {
             let stage = self.stages[stage].as_ref();
             stage.is_some_and(|stage| stage.sink().is_some())
         };
-        let own = stages.clone().filter(|&stage| !has_sink(stage));
-        let mut own = own.filter_map(|stage| outputs.of_chunk(stage, place));
+        let mut own = (0..until)
+            .filter(|&stage| !has_sink(stage))
+            .filter_map(|stage| outputs.of_chunk(stage, place));
         if own.any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
@@ -517,7 +683,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let merged = caught(|| {
             for (stage, state) in states.iter_mut().enumerate() {
                 let Some(state) = state else { continue };
-                let of = self.of(chunk, stage, None, &warnings, read);
+                let of = self.of(chunk, stage, &files, None, &warnings, held);
                 self.timed(stage, &mut counted[stage], || state.merge(&of))?;
             }
             Ok(())
@@ -539,7 +705,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let made = OfChunk::new(outputs, held, owned, counted, warnings);
         chunk.runner().push(self.joined, made)?;
         // Last: the entry of a chunk that fails names the files that it committed.
-        files().for_each(|file| self.files.settle(file));
+        of_stages().for_each(|file| self.files.settle(file));
         Ok(())
     }
 }

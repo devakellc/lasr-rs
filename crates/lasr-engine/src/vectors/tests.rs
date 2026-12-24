@@ -145,7 +145,7 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
         let each: Vec<_> = (0..CHUNKS)
             .map(|place| Some(Arc::new(file(&format!("{place}.geojson")))))
             .collect();
-        let turns = InTurn::new(files.shared(), trees());
+        let turns = InTurn::new(files.in_turn(), trees());
         let sink = ordered(Box::new(turns.clone()), MEMORY, &files, &all.path).unwrap();
         push_all(&sink, &each, &all.plan, can_repeat);
         drop(sink);
@@ -160,6 +160,32 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// What waits counts against the memory with its keys, and comes back from the file as it
+/// was.
+#[test]
+fn a_piece_holds_its_keys() {
+    use crate::runner::Piece as _;
+    let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
+    let name = OutputName::of_vectors("stage", "a.geojson").unwrap();
+    let path = Claims::new([]).unwrap().claim(&name, None).unwrap();
+    let plan = Plan::new(path.name(), &layer, false).unwrap();
+    let of = |keys: Vec<TreeKey>| Encoded {
+        features: plan.encode(&[]).unwrap(),
+        keys,
+        file: None,
+    };
+    let keys: Vec<_> = (0..1000)
+        .map(|i| TreeKey::of_point(f64::from(i), 0.5))
+        .collect();
+    let mut piece = of(keys.clone());
+    let more = keys.len() * size_of::<TreeKey>();
+    assert!(piece.held() >= of(Vec::new()).held() + more);
+    let bytes = piece.take_bytes();
+    assert!(piece.keys.is_empty());
+    piece.put_bytes(bytes);
+    assert!(piece.keys == keys);
 }
 
 #[test]
@@ -190,7 +216,7 @@ fn a_signal_stops_a_file_in_its_turn() {
         numbers: trees::Features::with(Owners::One),
         grown: Arc::default(),
     };
-    let mut turns = InTurn::new(files.shared(), trees);
+    let mut turns = InTurn::new(files.in_turn(), trees);
     let piece = Encoded {
         features,
         keys: Vec::new(),

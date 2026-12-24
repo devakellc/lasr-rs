@@ -7,10 +7,10 @@ use std::time::Instant;
 use lasr_io::MAX_OPEN_FILES;
 
 use super::Settings;
-use super::chunk::Counted;
+use super::chunk::{Counted, is_of_output};
 use super::contract::name;
 use super::telling::{Telling, begun, shown};
-use crate::output::{Leftovers, write_text};
+use crate::output::{Leftovers, OutputPath, write_text};
 use crate::reads::ReadPlan;
 use crate::report::{Outcome, RunReport, StageReport, Volume};
 use crate::result::{StageResult, to_json};
@@ -87,15 +87,22 @@ impl Ended {
         ended
     }
 
-    /// Takes the report, and writes it when it has a file.
-    fn reported(&mut self, mut report: RunReport, settings: &Settings<'_>, start: Instant) {
+    /// Takes the report, and writes it when it has a file, which it then gives.
+    fn reported<'s>(
+        &mut self,
+        mut report: RunReport,
+        settings: &Settings<'s>,
+        start: Instant,
+    ) -> Option<&'s OutputPath> {
         report.time = start.elapsed();
-        if let Some(file) = settings.report_file
-            && let Err(error) = write_text(file, &report.to_json())
-        {
-            self.unwritten.push(error.to_string());
-        }
+        report.syncing = settings.files.time_of_syncs();
+        let written = settings.report_file.filter(|file| {
+            let written = write_text(file, &report.to_json());
+            let written = written.map_err(|error| self.unwritten.push(error.to_string()));
+            written.is_ok()
+        });
         self.report = report;
+        written
     }
 }
 
@@ -189,6 +196,10 @@ impl<'t, 'c> Closing<'t, 'c> {
             }
             None => shown(&failure.error),
         });
+        let message = message.map(|message| match &error {
+            Some(failure) if is_of_output(&failure.error) => message + &self.files_there(),
+            _ => message,
+        });
         let mut ran = self.ran.take();
         let of_runner = ran.iter().flat_map(|ran| &ran.outcome.warnings);
         of_runner.for_each(|warning| telling.of_run(warning.to_string()));
@@ -224,22 +235,37 @@ impl<'t, 'c> Closing<'t, 'c> {
         let failed = ran
             .as_mut()
             .map(|ran| std::mem::take(&mut ran.outcome.failed));
+        let stages = 0..plan.pipeline().stages().len();
+        let files_of = |place| -> Vec<String> {
+            let files = (stages.clone()).filter_map(|stage| plan.outputs().of_chunk(stage, place));
+            let named = files.filter(|file| settings.files.is_named(file));
+            named.map(|file| file.name().to_owned()).collect()
+        };
         let failed = failed.into_iter().flatten().filter_map(|(place, error)| {
             let chunk = plan.chunks().get(place)?;
             Some(FailedChunk {
                 index: chunk.index(),
                 name: chunk.name().to_owned(),
                 error,
-                files: (0..plan.pipeline().stages().len())
-                    .filter_map(|stage| plan.outputs().of_chunk(stage, place))
-                    .filter(|file| settings.files.is_named(file))
-                    .map(|file| file.name().to_owned())
-                    .collect(),
+                files: files_of(place),
             })
         });
         let failed: Vec<FailedChunk> = failed.collect();
         for chunk in &failed {
             report.failed_chunk(chunk.index, &chunk.name, &chunk.error, &chunk.files);
+        }
+        if let Some(failure) = &error {
+            // What the run gave names to before it ended is there, and in no result.
+            let chunk = failure.chunk.and_then(|place| plan.chunks().get(place));
+            if let Some(chunk) = chunk {
+                let files = files_of(chunk.place());
+                if settings.keep_going || !files.is_empty() {
+                    report.failed_chunk(chunk.index(), chunk.name(), &failure.error, &files);
+                }
+            }
+            let files = stages.clone().flat_map(|k| plan.outputs().at_the_end(k));
+            let files = files.filter(|(_, file)| settings.files.is_named(file));
+            files.for_each(|(_, file)| report.new_file(file.name()));
         }
         let mut ended = Ended {
             results: self.results,
@@ -250,17 +276,54 @@ impl<'t, 'c> Closing<'t, 'c> {
             leftovers,
             unwritten: Vec::new(),
         };
-        if let Some(file) = settings.result_file.filter(|_| ended.error.is_none())
+        let mut result = settings.result_file.filter(|_| ended.error.is_none());
+        if let Some(file) = result
             && let Err(error) = write_text(file, &to_json(&ended.results))
         {
             let message = error.to_string();
             report.warning(&message);
             ended.unwritten.push(message);
+            result = None;
         }
-        ended.reported(report, settings, telling.start);
+        let of_names = |also| {
+            let failed = settings.files.sync_names(also).into_iter();
+            failed.map(|error| error.to_string()).collect::<Vec<_>>()
+        };
+        for message in of_names(result) {
+            report.warning(&message);
+            telling.of_run(message);
+        }
+        if let Some(file) = ended.reported(report, settings, telling.start) {
+            // Too late for the report.
+            of_names(Some(file))
+                .into_iter()
+                .for_each(|message| telling.of_run(message));
+        }
         // So that who waits for 100 finds every file (D207).
         telling.finish(ended.error.is_none() && ended.unwritten.is_empty());
         ended
+    }
+
+    /// The files of chunks that are there when the run ends because one could not be
+    /// written, for its message (D419); empty when it writes none.
+    fn files_there(&self) -> String {
+        let (plan, files) = (self.plan, self.settings.files);
+        let stages = 0..plan.pipeline().stages().len();
+        let places = plan.chunks().iter().map(|chunk| chunk.place());
+        let outputs = places.flat_map(|place| {
+            (stages.clone()).filter_map(move |stage| plan.outputs().of_chunk(stage, place))
+        });
+        let mut outputs = outputs.peekable();
+        if outputs.peek().is_none() {
+            return String::new();
+        }
+        // Those of the chunk that failed, and what was written in its turn.
+        let others = outputs.filter(|file| files.is_named(file)).count();
+        match files.of_chunks() + others {
+            0 => "; the run ends, and no file of a chunk is there".into(),
+            1 => "; the run ends, and one file of a chunk is there".into(),
+            count => format!("; the run ends, and {count} files of chunks are there"),
+        }
     }
 
     /// The numbers of the report.

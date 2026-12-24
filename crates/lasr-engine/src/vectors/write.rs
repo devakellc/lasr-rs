@@ -33,7 +33,7 @@ const VALUE_BYTES: u64 = 24;
 
 /// About the bytes that the encoded features of a point take while they are written: two
 /// triangles, each of four positions.
-const POINT_BYTES: u64 = 512;
+pub(crate) const POINT_BYTES: u64 = 512;
 
 /// Whether the features of a stage get numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,10 +84,9 @@ impl runner::Piece for Encoded {
     }
 }
 
-/// An error of a file, of its chunk alone when the file is that of a chunk: at an ordered
-/// output and in the calls for the run every error ends the run.
+/// An error of a file, that of a chunk too, which ends the run (D419).
 pub(super) fn of_file(error: OutputError) -> Error {
-    Error::Stage(Box::new(error))
+    Error::Run(Box::new(error))
 }
 
 /// A file that is whole and has only a temporary name.
@@ -625,7 +624,7 @@ impl VectorOutput {
                 open,
             } => {
                 let trees = trees.ok_or(Error::Misused("a vector output is prepared twice"))?;
-                let turns = InTurn::new(files.shared(), trees);
+                let turns = InTurn::new(files.in_turn(), trees);
                 let sink = ordered(Box::new(turns.clone()), WAITING_MEMORY, files, first)?;
                 *open = Some(Box::new((turns, sink)));
             }

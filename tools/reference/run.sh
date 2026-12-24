@@ -19,6 +19,10 @@
 #                                             indexes
 #   tools/reference/run.sh noise [--check]    tests/golden/noise: the points that
 #                                             lasR classifies as noise
+#   tools/reference/run.sh transform_with [--check]
+#                                             tests/golden/transform_with:
+#                                             rasters with holes and what lasR's
+#                                             transform_with stores with them
 #   tools/reference/run.sh shape [--check]    tests/golden/shape: what lasR's
 #                                             svd gives points
 #   tools/reference/run.sh tops [--check]     tests/golden/tops: the tops that
@@ -66,6 +70,7 @@
 # tests/golden/grid for grid, tests/golden/delaunay for delaunay,
 # tests/golden/raster_filters for filters, tests/golden/index for index,
 # tests/golden/noise for noise, tests/golden/shape for shape,
+# tests/golden/transform_with for transform_with,
 # tests/golden/tops for tops, tests/golden/inputs for inputs,
 # tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for copc,
 # tests/golden/info for info,
@@ -89,7 +94,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,61p' "$0" >&2
+    sed -n '2,65p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -108,6 +113,7 @@ case $step in
     filters) cmd="python3 tools/reference/raster_filter_cases.py"; writable=tests/golden/raster_filters ;;
     index) cmd="python3 tools/reference/index_cases.py"; writable=tests/golden/index ;;
     noise) cmd="python3 tools/reference/noise.py"; writable=tests/golden/noise ;;
+    transform_with) cmd="python3 tools/reference/transform_with.py"; writable=tests/golden/transform_with ;;
     shape) cmd="python3 tools/reference/shape.py"; writable=tests/golden/shape ;;
     tops) cmd="python3 tools/reference/tops.py"; writable=tests/golden/tops ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
@@ -124,6 +130,7 @@ case $step in
     outline) cmd="python3 tools/reference/outline.py"; writable=tests/golden/outline ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
+    terrain) cmd="python3 tools/fixtures/terrain.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac

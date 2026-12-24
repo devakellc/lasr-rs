@@ -5,6 +5,7 @@
 //! A case with a stage that this version does not have yet is refused with a
 //! message that says so, and is left out here; it joins once the stage is there.
 
+mod cases;
 mod features;
 mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
@@ -16,8 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
+#[cfg(unix)]
 use running::Running;
 use serde_json::Value;
 
@@ -29,8 +32,8 @@ const NOT_YET: [&str; 3] = [
 ];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (146, 21);
-const LEAST_LARGE: (usize, usize) = (113, 22);
+const LEAST: (usize, usize) = (153, 23);
+const LEAST_LARGE: (usize, usize) = (125, 24);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -46,7 +49,14 @@ const REFUSED: [&str; 8] = [
 
 /// The cases whose files agree with lasR's within a tolerance and not to the byte, which
 /// the tests of the engine compare (`points::shape`).
-const WITHIN: [&str; 4] = ["svd_few", "svd_letters", "svd_nearest", "svd_sphere"];
+const WITHIN: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
 
 fn repository() -> PathBuf {
     // Not made canonical, which on Windows takes no `/` any more.
@@ -353,32 +363,30 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
     let index = json(&repository().join("tests/corpus/index.json"));
     let manifest = json(&repository().join("tests/golden/manifest.json"));
     let cases = index["cases"].as_array().unwrap();
-    let next = AtomicUsize::new(0);
     let (done, compared) = (AtomicUsize::new(0), AtomicUsize::new(0));
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                while let Some(of) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    let file = repository().join(of["file"].as_str().unwrap());
-                    let mut text = fs::read_to_string(file).unwrap();
-                    if text.contains("@DATA@") != large.is_some() {
-                        continue;
-                    }
-                    if let Some(dir) = large {
-                        text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
-                    }
-                    let id = of["id"].as_str().unwrap();
-                    let of_manifest = manifest["cases"][id]["deviations"].as_array();
-                    let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
-                    let case = Case { id, of, deviations };
-                    if let Some(files) = case.runs(&text) {
-                        done.fetch_add(1, Ordering::Relaxed);
-                        compared.fetch_add(files, Ordering::Relaxed);
-                    }
-                }
-            });
+    let name = |of: &Value| of["id"].as_str().unwrap().to_owned();
+    cases::each(cases, threads, name, |of| {
+        let file = repository().join(of["file"].as_str().unwrap());
+        let mut text = fs::read_to_string(file).unwrap();
+        if text.contains("@DATA@") != large.is_some() {
+            return;
         }
+        if let Some(dir) = large {
+            text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
+        }
+        let id = of["id"].as_str().unwrap();
+        let of_manifest = manifest["cases"][id]["deviations"].as_array();
+        let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
+        let case = Case { id, of, deviations };
+        // Of a run that does not end only the first line is there.
+        println!("{id} starts");
+        let start = Instant::now();
+        if let Some(files) = case.runs(&text) {
+            done.fetch_add(1, Ordering::Relaxed);
+            compared.fetch_add(files, Ordering::Relaxed);
+        }
+        println!("{id} took {:.1?}", start.elapsed());
     });
     (done.into_inner(), compared.into_inner())
 }

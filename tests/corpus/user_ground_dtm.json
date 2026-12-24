@@ -1,0 +1,70 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 60.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/terrain/west.laz",
+        "@TESTDATA@/terrain/east.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "7b32828154a9"
+    },
+    {
+      "algoname": "reader",
+      "filter": [],
+      "output": "",
+      "uid": "bda96d5d83b7"
+    },
+    {
+      "algoname": "classify_with_ptd",
+      "angle": 30.0,
+      "class": 2,
+      "distance": 2.0,
+      "filter": [
+        "Classification %out% 7 18"
+      ],
+      "max_iter": 50,
+      "output": "",
+      "res": 10.0,
+      "spacing": 0.25,
+      "uid": "4efc9436d57b"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification %in% 2 9"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "fec0c15ffcd7",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "rasterize",
+      "connect": "fec0c15ffcd7",
+      "filter": [],
+      "output": "@OUT@/dtm.tif",
+      "res": 1.0,
+      "uid": "6ecc0666c687"
+    }
+  ],
+  "processing": {
+    "buffer": 60.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

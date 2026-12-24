@@ -25,6 +25,7 @@ without any tool (spec VF-1, VF-2).
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
 | [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
+| [transform_with.py](transform_with.py) | Makes rasters with holes and records what lasR's `transform_with` stores with them, into `tests/golden/transform_with` |
 | [noise.py](noise.py) | Records the points that lasR's `classify_with_sor` and `classify_with_ipf` classify, into `tests/golden/noise` |
 | [shape.py](shape.py) | Records what lasR's `svd` gives points, into `tests/golden/shape` |
 | [tops.py](tops.py) | Records the tops that lasR's `local_maximum` finds, into `tests/golden/tops` |
@@ -148,6 +149,8 @@ tools/reference/run.sh index             # tests/golden/index from lasR's indexe
 tools/reference/run.sh index --check     # fail if it would change
 tools/reference/run.sh noise             # tests/golden/noise from lasR's stages
 tools/reference/run.sh noise --check     # fail if a file would change
+tools/reference/run.sh transform_with    # tests/golden/transform_with
+tools/reference/run.sh transform_with --check  # fail if one would change
 tools/reference/run.sh shape             # tests/golden/shape from lasR's svd
 tools/reference/run.sh shape --check     # fail if a file would change
 tools/reference/run.sh tops              # tests/golden/tops from lasR's stage
@@ -166,10 +169,14 @@ tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
 tools/reference/run.sh heights           # tests/data/heights from Topography.las
 tools/reference/run.sh heights --check   # fail if it would change
+tools/reference/run.sh terrain           # tests/data/terrain from Topography.las
+tools/reference/run.sh terrain --check   # fail if it would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
+tools/reference/run.sh heights           # tests/data/heights from Topography.las
+tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh geotiff_read      # GDAL's rasters for our reader
 tools/reference/run.sh geotiff_read --check   # fail if they would change
 tools/reference/run.sh geojson           # what GDAL reads of our vectors
@@ -193,6 +200,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/csf` for `csf`, `tests/golden/delaunay` for `delaunay`,
 `tests/golden/raster_filters` for `filters`,
 `tests/golden/index` for `index`, `tests/golden/noise` for `noise`,
+`tests/golden/transform_with` for `transform_with`,
 `tests/golden/shape` for `shape`, `tests/golden/tops` for `tops`,
 `tests/golden/inputs` for `inputs`,
 `tests/golden/lax` for `lax`,
@@ -268,6 +276,11 @@ five clouds and writes which points they classify (spec FX-23, FX-24). Two of
 the clouds are lasR's large fixtures, of the data directory. It needs no run of
 the corpus.
 
+`transform_with` has GDAL write two rasters with cells without data, and runs
+lasR's `load_raster` and `transform_with` over them and the points of
+`tests/data/heights/topography.laz` (spec ST-13). It writes the digests of what
+lasR stores and of what numpy finds by looking at every cell, and the points
+where they differ. It needs neither the data directory nor a run of the corpus.
 `shape` runs lasR's `svd` on one thread on a small cloud and on
 `MixedConifer.las` of the data directory, and writes the attributes of points
 (spec FX-35). It needs no run of the corpus.

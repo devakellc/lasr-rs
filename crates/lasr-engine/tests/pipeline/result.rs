@@ -48,9 +48,24 @@ fn typed(element: &Value) -> StageResult {
     match key.as_str() {
         "write_las" => StageResult::WriteLas(files()),
         "rasterize" => StageResult::Rasterize(files()),
+        "spikefree" => StageResult::Spikefree(files()),
+        "focal" => StageResult::Focal(files()),
+        "pit_fill" => StageResult::PitFill(files()),
         "region_growing" => StageResult::RegionGrowing(files()),
         "local_maximum" => StageResult::Vectors {
             key: "local_maximum",
+            files: files(),
+        },
+        "hulls" => StageResult::Vectors {
+            key: "hulls",
+            files: files(),
+        },
+        "triangulate" => StageResult::Vectors {
+            key: "triangulate",
+            files: files(),
+        },
+        "neighborhood_metrics" => StageResult::Vectors {
+            key: "neighborhood_metrics",
             files: files(),
         },
         "summary" => {
@@ -151,11 +166,17 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
+                Operation::NeighborhoodMetrics { .. } if stage.output().is_some() => {
+                    Some("neighborhood_metrics")
+                }
                 Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. }
                     if stage.output().is_some() =>
                 {
                     Some("rasterize")
                 }
+                Operation::Spikefree { .. } if stage.output().is_some() => Some("spikefree"),
+                Operation::Focal { .. } if stage.output().is_some() => Some("focal"),
+                Operation::PitFill { .. } if stage.output().is_some() => Some("pit_fill"),
                 Operation::Triangulate { .. } if stage.output().is_some() => Some("triangulate"),
                 Operation::Hulls if stage.output().is_some() => Some("hulls"),
                 Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
@@ -176,6 +197,9 @@ fn results_without_values() {
     let nothing = [
         StageResult::WriteLas(Vec::new()),
         StageResult::Rasterize(Vec::new()),
+        StageResult::Spikefree(Vec::new()),
+        StageResult::Focal(Vec::new()),
+        StageResult::PitFill(Vec::new()),
     ];
     assert_eq!(to_json(&nothing), "[]\n");
 

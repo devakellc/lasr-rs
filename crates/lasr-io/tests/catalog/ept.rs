@@ -81,6 +81,7 @@ fn a_dataset_gives_what_lasr_records() {
         let source = only(&catalog);
         assert_eq!(source.location(), &Location::Local(path.clone()));
         assert_eq!(source.point_count(), Some(points));
+        assert!(!source.is_counted());
         assert_eq!(catalog.point_count(), Some(points));
         assert_eq!(summary["npoints"], points - outside);
         assert_eq!(bounds(source), golden::json(&path)["boundsConforming"]);

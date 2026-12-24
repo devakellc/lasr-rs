@@ -122,7 +122,7 @@ impl Patch {
     }
 
     /// The values of each band, in the order of its cells.
-    pub(super) fn into_values(self) -> impl Iterator<Item = Vec<f32>> {
+    pub(crate) fn into_values(self) -> impl Iterator<Item = Vec<f32>> {
         let of = |(rule, cells): (Merge, Vec<u32>)| {
             // In the same memory.
             cells.into_iter().map(|bits| rule.value(bits)).collect()

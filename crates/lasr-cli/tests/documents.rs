@@ -237,7 +237,9 @@ fn every_stage_has_its_place() {
             stages.splice(2..2, [raster, trees]);
         }
         fs::write(files.0.join("stage.json"), pipeline.to_string()).unwrap();
-        let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
+        // The plan makes the stages too, and says this of one that no run has; it reads no
+        // points, of which a stage may make much work.
+        let (_, _, error) = files.lasr(&["plan", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
         let runs = !refused.iter().any(|text| error.contains(text));
@@ -368,7 +370,9 @@ fn every_key_and_default_is_that_of_the_code() {
                         object[key].is_null() || with(example, key, None).is_ok() || alone(example)
                     });
                     // These need one of their keys, whichever.
-                    let is_one_of_some = ["remove_attribute", "set_crs", "svd"].contains(name);
+                    let is_one_of_some =
+                        ["neighborhood_metrics", "remove_attribute", "set_crs", "svd"]
+                            .contains(name);
                     assert!(
                         (is_optional || is_one_of_some) && !is_later,
                         "{what}: the stage is not read without it: say `required`, or, when it \

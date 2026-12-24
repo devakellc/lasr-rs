@@ -563,6 +563,22 @@ fn values_that_are_refused() {
             "`radius` must be a number above 0",
         ),
         (
+            json!({"algoname": "neighborhood_metrics", "connect": "t", "k": 3}),
+            "`metrics` must name at least one metric",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 3, "metrics": ["count", "z_max", "count"]}),
+            "`metrics` has 'count' twice, and a feature cannot have two attributes of one name",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "metrics": "count"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 1, "metrics": "count"}),
+            "`connect`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
             json!({"algoname": "svd", "features": "n"}),
             "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
         ),
@@ -724,6 +740,46 @@ fn values_that_are_refused() {
         (
             json!({"algoname": "rasterize", "res": 0, "method": "max"}),
             "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a"}),
+            "`size` is missing",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a", "size": -1}),
+            "`size` must be a number of 0 or more",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a", "size": 1, "fun": "mode"}),
+            "`fun` must be mean, median, sum, min or max, not 'mode'",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "lap_size": 0}),
+            "`lap_size` must be a number of cells of 1 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "med_size": 5_000_000_000_u64}),
+            "`med_size` must be a number of cells of 1 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "dil_radius": -1}),
+            "`dil_radius` must be a number of cells of 0 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "filter": "Z > 1"}),
+            "it takes no `filter`",
+        ),
+        (
+            json!({"algoname": "spikefree", "res": -1}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "spikefree", "freeze_distance": -0.5}),
+            "`freeze_distance` must be a number of 0 or more",
+        ),
+        (
+            json!({"algoname": "spikefree", "height_buffer": 0}),
+            "`height_buffer` must be a number above 0",
         ),
         (
             json!({"algoname": "rasterize", "res": 1, "method": "max", "default_value": 1e300}),

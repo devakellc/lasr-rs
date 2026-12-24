@@ -45,6 +45,8 @@ tests/golden/
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
   shape/<cloud>.txt        what lasR's svd gives points (shape.py)
   tops/<cloud>.txt         the tops that lasR's local_maximum finds (tops.py)
+  transform_with/          rasters with holes, and what lasR's transform_with
+                           stores with them (transform_with.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -272,7 +274,7 @@ GeoTIFF or VRT output becomes a header, `<name>.json`, and its cells,
 | `extent` | `[xmin, ymin, xmax, ymax]` |
 | `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data, and `sha256`, of the cells of the band as in `<name>.f32` |
 | `crs` | `epsg` when GDAL finds one; `wkt` as GDAL reads it, not comparable |
-| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the three larger rasters in its `CELLS_KEPT` |
+| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the four larger rasters in its `CELLS_KEPT` |
 | `driver`, `compression`, `source` | `GTiff` or `VRT`, the compression lasR used, the file name |
 
 `<name>.f32` holds `width × height × bands` little-endian 32-bit floats: band
@@ -300,7 +302,8 @@ no run gave one. `<name>.f32` holds the first run. A raster agrees when at least
 or are empty where a run left them empty; for a cell that is not listed the range
 is its one value. With `two_values` a cell must lie within 1 mm of the lowest or
 of the highest value: in `dtm_lattice` each diagonal of a square gives one, and
-none gives what lies between.
+none gives what lies between. `dtm_half_metre` has one such cell, in a rectangle
+of four points; for the rest of it the table below holds too.
 
 Another run gives other files, so the manifest keeps the SHA-256 of each file of
 such a case. `golden.py --check` compares the files with it and the cells with
@@ -317,17 +320,22 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 
 | Cases | May differ | None by more than |
 |---|---|---|
-| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
+| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` but for the 33 cells that its header names | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
 | `dtm_lattice`, `chm_tin_first` | 1 cell in 1,000 outside the ranges above | |
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |
 | `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
-| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
+| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise; of the second where cells lie more than 7 cells inside its query | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
 | `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
 | `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
 | `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
+
+`spikefree_adaptive` is compared twice, since lasr-rs reads the points of 20 m
+around a query and lasR those of 2 m (D307, D330): the raster of the stage, of
+whose cells at the edge of the query at most 150 may differ, and that of the
+kernel over lasR's points, by the tolerance of the table everywhere.
 
 The deviations of a case come on top. The classes that have a tolerance are kept
 point by point: `<cloud>.classes.u8` has a byte for each point, in the order of

@@ -15,12 +15,15 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::focal::Window;
+use lasr_algo::lookup::PER_CELL;
+use lasr_algo::spikefree::Surface;
 use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor, tops};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
 use crate::engine::Triangulation;
-use crate::pipeline::{ConnectKey, Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
+use crate::pipeline::{Metrics, Operation, Operator, Pipeline, PixelMethod, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +213,9 @@ pub enum Loads {
     Order,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
+    /// Every point of a chunk, from the highest to the lowest, is in one surface
+    /// (ST-16).
+    Surface,
     /// The points that are ground are found by a triangulation of all (ST-19).
     Densification,
 }
@@ -313,7 +319,8 @@ pub enum OnePerChunk {
     Cloth,
     /// A threshold, by the distances of all its points (FX-23).
     Threshold,
-    /// A triangulation, whose cells begin at the box of its points (ST-19).
+    /// A triangulation, whose cells begin at the box of its points (ST-19), or in which
+    /// the points beyond the buffer do not take part (ST-16).
     Triangulation,
 }
 
@@ -339,12 +346,16 @@ pub struct Memory {
     /// written anew, one after the other (DM-10).
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates: the
-    /// raster of a chunk that has a file of its own.
+    /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
+    /// cells in.
     pub per_area: f64,
+    /// For each unit of area of the raster that it takes from an earlier stage, which has
+    /// the cells of the buffer too.
+    pub taken_per_area: f64,
     /// The cloth that it lays over the core region and the buffer (ST-18).
     pub cloth: Option<csf::Parameters>,
-    /// For each unit of area, the raster that it gives to later stages, which stays
-    /// until the chunk ends.
+    /// For each unit of area, that of the buffer included, the raster that it gives to
+    /// later stages, which stays until the chunk ends.
     pub product_per_area: f64,
     /// For each unit of area, and for each point that the chunk keeps: the cells
     /// that a chunk holds for a merged raster until it has ended, which take the
@@ -384,7 +395,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     describe_with(pipeline, |_| None)
 }
 
-/// As [`describe`], for a pipeline of which `cell_of` gives the size of the cells in the
+/// As [`describe`], for a pipeline of which `cell_of` gives the sides of the cells in the
 /// file of the `load_raster` at a place.
 ///
 /// # Panics
@@ -392,7 +403,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 /// When it does not, for one whose raster a stage takes.
 pub fn describe_with(
     pipeline: &Pipeline,
-    cell_of: impl Fn(usize) -> Option<f64>,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
 ) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
     let mut all: Vec<Description> = all
@@ -440,7 +451,7 @@ pub fn describe_with(
             if let (true, Operation::RasterizeTriangulation { res }) =
                 (pipeline.is_taken(index), stage.operation())
             {
-                description.memory.product_per_area = CELL / (res * res);
+                description.memory.product_per_area = (CELL + SURE) / (res * res);
                 description.memory.per_area += SURE / (res * res);
             }
             if let (true, Operation::RegionGrowing { .. }) =
@@ -450,12 +461,44 @@ pub fn describe_with(
                 description.memory.product_per_area = CELL / (res * res);
                 description.keeps_chunks.get_or_insert(KeepsChunks::Taken);
             }
+            if let (true, Operation::Spikefree { res, .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                description.memory.product_per_area = CELL / (res * res);
+            }
+            if let Some(res) = cell(pipeline, index, &cell_of)
+                && let Some(around) = cells_around(stage.operation(), res)
+            {
+                let bands = pipeline.band_count(index);
+                of_cells(&mut description, res, around, bands);
+                let maker = &pipeline.stages()[pipeline.maker(index)];
+                let is_of_triangles =
+                    matches!(maker.operation(), Operation::RasterizeTriangulation { .. });
+                let sure = if is_of_triangles { SURE } else { 0.0 };
+                if is_of_triangles {
+                    description.memory.per_area += (SURE_AROUND + SURE) / (res * res);
+                }
+                if pipeline.is_taken(index) {
+                    let values = CELL * bands as f64 + sure;
+                    description.memory.product_per_area = values / (res * res);
+                }
+            }
             if let (Operation::TransformWith { .. }, &[(_, maker)]) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
                 }
+                let sides = sides(pipeline, maker, &cell_of);
+                if let (Some([width, height]), Operation::TransformWith { operator, .. }) =
+                    (sides, stage.operation())
+                {
+                    // The new values beside the old, and where the nearest cell is found.
+                    description.memory.per_point += STORED;
+                    description.memory.taken_per_area = PER_CELL / (width * height);
+                    description.memory.compacts = *operator != Operator::Set;
+                }
+                // One cell more, of which the longer side counts.
                 description.buffer = cell(pipeline, maker, &cell_of).map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
@@ -472,22 +515,104 @@ pub fn describe_with(
     all
 }
 
-/// The size of the cells of the raster that a stage makes, `None` when it makes none.
-///
-/// Every operation is named, so that one that is new and makes a raster cannot be
-/// forgotten here: whoever takes its raster would read no buffer, without an error.
+/// Whether a stage leaves no point the GPS time of its source: it gives every one another,
+/// or removes them.
+pub(crate) fn replaces_gps_times(stage: &Stage, attributes: &Attributes) -> bool {
+    let gps = canonical::GPS_TIME;
+    // With `=` a point without a value keeps what it has; the others delete it (ST-13).
+    let keeps_some = matches!(
+        stage.operation(),
+        Operation::TransformWith {
+            operator: Operator::Set,
+            ..
+        }
+    );
+    let is_all = !keeps_some && stage.filter().is_empty();
+    attributes.removes.contains(gps.name()) || (is_all && attributes.writes.contains(gps.name()))
+}
+
+/// The bytes that `pit_fill` needs for each cell beside its result: the cells it is
+/// given and those with infinities taken out, those filled, and two marks.
+pub(crate) const PIT_FILL_CELL: u64 = 14;
+
+/// How many cells around a cell a filter of the cells of a raster takes, at most; `None`
+/// for another stage.
+pub(crate) fn cells_around(operation: &Operation, res: f64) -> Option<u32> {
+    match operation {
+        Operation::Focal { size, .. } => Window::new(*size, res).ok().map(|w| w.reach()),
+        Operation::PitFill { parameters } => Some(parameters.reach()),
+        _ => None,
+    }
+}
+
+/// By what the raster of a filter of cells can have values beyond the region of a chunk
+/// for the points in it (DM-30): the window of the `rasterize` that its cells come from,
+/// and the cells that this filter and those before it reach. A `spikefree` has no values
+/// there (D357), and counts as one without a window. A file has values everywhere: what is
+/// made of them is written in the regions alone, and nothing beyond them.
+pub(crate) fn beyond(pipeline: &Pipeline, stage: usize, res: f64) -> (f64, u32) {
+    let (mut at, mut of_points, mut all) = (Some(stage), res, 0_u32);
+    while let Some(stage) = at {
+        let operation = pipeline.stages()[stage].operation();
+        if let Operation::Rasterize { window, .. } = operation {
+            of_points = *window;
+        }
+        if let Operation::LoadRaster { .. } = operation {
+            return (res, 0);
+        }
+        all = all.saturating_add(cells_around(operation, res).unwrap_or_default());
+        at = pipeline.connection(stage, crate::pipeline::ConnectKey::Connect);
+    }
+    (of_points, all)
+}
+
+/// What a filter of the cells of a raster of resolution `res` needs, which takes the
+/// cells `around` each and makes these bands (ST-21, ST-22).
+fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
+    d.buffer = (around > 0).then(|| BufferNeed {
+        cell: res,
+        ..BufferNeed::of(f64::from(around) * res)
+    });
+    // The results, the patch of the chunk, and the raster that has a file; and what the
+    // filter works in, for a band after the other.
+    let copies = match d.product {
+        Product::Raster(Files::PerChunk) => 3.0,
+        _ => 2.0,
+    };
+    let per_cell = copies * CELL * bands as f64 + PIT_FILL_CELL as f64;
+    d.memory.per_area = per_cell / (res * res);
+}
+
+/// The size of the cells of the raster that a stage makes, the longer side: how far beyond
+/// itself a stage needs points or cells that asks for one cell more. `None` when the stage
+/// makes none.
 pub(crate) fn cell(
     pipeline: &Pipeline,
     stage: usize,
-    cell_of: &dyn Fn(usize) -> Option<f64>,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
 ) -> Option<f64> {
+    sides(pipeline, stage, cell_of).map(|[width, height]| width.max(height))
+}
+
+/// The sides of the cells of the raster that a stage makes, `None` when it makes none.
+///
+/// Every operation is named, so that one that is new and makes a raster cannot be
+/// forgotten here: whoever takes its raster would read no buffer, without an error.
+fn sides(
+    pipeline: &Pipeline,
+    stage: usize,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
     let operation = pipeline.stages()[stage].operation();
-    let cell = match operation {
-        Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => Some(*res),
-        Operation::LoadRaster { .. } => cell_of(stage),
-        Operation::RegionGrowing { .. } => {
-            let from = pipeline.connection(stage, ConnectKey::Connect1)?;
-            cell(pipeline, from, cell_of)
+    let maker = pipeline.maker(stage);
+    let cell = match pipeline.stages()[maker].operation() {
+        Operation::Rasterize { res, .. }
+        | Operation::RasterizeTriangulation { res }
+        | Operation::Spikefree { res, .. } => Some([*res; 2]),
+        Operation::LoadRaster { .. } => cell_of(maker),
+        // Of the raster that they take, whose stage is the one looked at.
+        Operation::Focal { .. } | Operation::PitFill { .. } | Operation::RegionGrowing { .. } => {
+            None
         }
         // None of these makes a raster.
         Operation::Reader(_)
@@ -510,6 +635,7 @@ pub(crate) fn cell(
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
         | Operation::Svd { .. }
+        | Operation::NeighborhoodMetrics { .. }
         | Operation::SamplingVoxel { .. }
         | Operation::SamplingPixel { .. }
         | Operation::SamplingPoisson { .. }
@@ -528,8 +654,8 @@ pub(crate) fn cell(
 
 /// Which triangles a chunk owns, a byte for each of the two triangles of a point; and
 /// their numbers, for the stage that writes them.
-const OWN: f64 = 2.0;
-const NUMBERS: f64 = 2.0 * 4.0;
+pub(crate) const OWN: f64 = 2.0;
+pub(crate) const NUMBERS: f64 = 2.0 * 4.0;
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
@@ -554,6 +680,10 @@ const SAMPLE: f64 = 16.0;
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
 
+/// The new value of a point for `transform_with`, 8 bytes at most, and 8 for the place of
+/// one without a value, which goes. With `=` none goes, and an `i32` that takes the scale
+/// of Z has its 4 bytes and the 4 that it had before.
+const STORED: f64 = 16.0;
 /// A value of a point.
 const VALUE: f64 = 8.0;
 
@@ -586,12 +716,27 @@ pub(crate) static RECORDED: [Attribute; 5] = [
 /// Whether the value of a cell is sure.
 const SURE: f64 = 1.0;
 
+/// What a filter of cells needs for each cell to tell which it makes of sure ones.
+const SURE_AROUND: f64 = 4.0;
+
 /// The row and the column of a cell of a `raster::Patch` that has not all cells of
 /// a block.
 const CELL_OF_PATCH: f64 = 8.0;
 
 /// The cell of a point with the value that it gives to a metric that streams.
 const PLACED: f64 = 12.0;
+
+/// A stored coordinate.
+const COORDINATE: f64 = 4.0;
+
+/// How far around a chunk a `spikefree` reads points, in metres (D307).
+pub(crate) const SURFACE_BUFFER: f64 = 20.0;
+
+/// What a `spikefree` holds for each point (AL-9).
+fn of_surface() -> f64 {
+    const MANY: u64 = 1 << 20;
+    (Surface::memory(MANY) as f64 / MANY as f64).ceil()
+}
 
 /// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10), and of `svd` for the
 /// nearest neighbours at any distance (D367).
@@ -601,8 +746,7 @@ impl Description {
     /// That of a stage.
     pub fn of(stage: &Stage) -> Self {
         let operation = stage.operation();
-        let is_raster = operation.makes_raster();
-        let files = Files::of(stage.output(), is_raster);
+        let files = Files::of(stage.output(), operation.makes_raster());
         let filter = stage.filter();
         let mut description = Self {
             name: operation.algoname(),
@@ -800,14 +944,14 @@ impl Description {
                 d.loads = Some(Loads::Connection);
                 d.buffer = Some(BufferNeed::of(*max_cr));
             }
-            // Its window is counted by the plan, which has the file.
-            Operation::LoadRaster { .. } => {
-                d.product = Product::Raster(Files::None);
-            }
             Operation::Hulls => {
                 let files = Files::of(stage.output(), false);
                 d.product = Product::Vectors(files);
                 d.result_key = (files != Files::None).then_some("hulls");
+            }
+            // Its window is counted by the plan, which has the file.
+            Operation::LoadRaster { .. } => {
+                d.product = Product::Raster(Files::None);
             }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;
@@ -816,8 +960,30 @@ impl Description {
                 // Those of a raster or a triangulation; `describe` knows of a matrix.
                 let written = store_in.as_deref().unwrap_or(canonical::Z);
                 // A point without a value keeps what it has (ST-13).
-                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = Names::these(coordinates.into_iter().chain([written]));
                 d.attributes.writes = set([written]);
+            }
+            Operation::Spikefree { res, .. } => {
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("spikefree");
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
+                d.loads = Some(Loads::Surface);
+                d.one_per_chunk = Some(OnePerChunk::Triangulation);
+                d.buffer = Some(BufferNeed::of_metres(SURFACE_BUFFER));
+                // With the coordinates in the scale of the run.
+                d.memory.per_point += of_surface() + 3.0 * COORDINATE;
+                // The heights, the patch of the chunk and the raster that has a file.
+                let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
+                // And whether a cell is in the region of a chunk.
+                d.memory.per_area = (copies * CELL + 1.0) / (res * res);
+            }
+            Operation::Focal { .. } | Operation::PitFill { .. } => {
+                // `describe` knows the raster that it takes.
+                d.product = Product::Raster(files);
+                let key = operation.algoname();
+                d.result_key = (files != Files::None).then_some(key);
+                d.loads = Some(Loads::Connection);
             }
             Operation::ClassifyWithPtd { parameters, .. } => {
                 let class = canonical::CLASSIFICATION;
@@ -943,6 +1109,19 @@ impl Description {
                     d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
                 }
             }
+            Operation::NeighborhoodMetrics { r, metrics, .. } => {
+                let attributes = metrics.set().attributes();
+                let names = attributes.iter().map(String::as_str);
+                d.attributes.reads = filtered(&XYZ.into_iter().chain(names).collect::<Vec<_>>());
+                d.result_key = (files != Files::None).then_some("neighborhood_metrics");
+                d.loads = Some(Loads::Neighbours);
+                d.buffer = Some(of_neighbours(*r));
+                // Of equally near points the first are the neighbours, and the values are
+                // added in the order of the points.
+                d.needs_order = true;
+                // The trees and their features count when they are known.
+                d.memory.per_point += MASK + for_each(|n| shape::bytes(n, n, 0));
+            }
             // Without features it does nothing.
             Operation::Svd { features, .. } if features.is_empty() => {}
             Operation::Svd { k, r, features, .. } => {
@@ -956,15 +1135,7 @@ impl Description {
                     filtered(&names)
                 };
                 d.loads = Some(Loads::Neighbours);
-                d.buffer = Some(if *r > 0.0 {
-                    BufferNeed {
-                        // As that of `classify_with_ipf`.
-                        cell: *r,
-                        ..BufferNeed::of(*r)
-                    }
-                } else {
-                    BufferNeed::of_metres(NEAREST_BUFFER)
-                });
+                d.buffer = Some(of_neighbours(*r));
                 // Of equally near points the first are the neighbours. The sums of all
                 // within a radius are exact in any order.
                 d.needs_order = *k > 0;
@@ -985,11 +1156,46 @@ impl Description {
     pub fn streams(&self) -> bool {
         self.loads.is_none()
     }
+
+    /// Whether it can lead (EN-26): in a loaded run, take the batches of a chunk while
+    /// they are decoded, before the points come together. Those that stream can,
+    /// but for the ones that make something whose bytes go by the order or by the size
+    /// of what they are given, a file or a raster: these get the chunk. So does one that
+    /// keeps something for each point: a chunk may count with the points that come
+    /// together alone (EN-24). A `load_raster` can too, whose raster has nothing to do with
+    /// the points; what takes that raster gets the chunk.
+    ///
+    /// Which of them do lead is up to the plan
+    /// ([`ReadPlan::in_batches`](crate::reads::ReadPlan::in_batches)).
+    ///
+    /// For the author of a stage: `points` of one that leads is called for each batch, so
+    /// that a warning given there comes once for each. Give it at the end of the chunk.
+    pub fn can_lead(&self) -> bool {
+        let is_file = matches!(self.product, Product::Raster(_) | Product::Points(_));
+        let keeps_points = self.memory.product_per_point > 0.0;
+        // Its raster comes from a file alone, before the points.
+        let is_of_file = self.name == "load_raster";
+        is_of_file || self.streams() && !self.needs_order && !is_file && !keeps_points
+    }
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];
 
 const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// The buffer of the neighbours of ST-35: those within `r`, or the nearest at any distance
+/// where it is 0.
+fn of_neighbours(r: f64) -> BufferNeed {
+    if r > 0.0 {
+        BufferNeed {
+            // As that of `classify_with_ipf`.
+            cell: r,
+            ..BufferNeed::of(r)
+        }
+    } else {
+        BufferNeed::of_metres(NEAREST_BUFFER)
+    }
+}
 
 /// Says of a stage that what it does to a point goes by those up to `reach` around it,
 /// in voxels, cells or distances of the size `cell` (FX-17 to FX-21). Of equal points

@@ -201,9 +201,9 @@ const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streami
 /// the tests of the engine, compares it.
 const TEXT: [&str; 1] = ["info_example"];
 
-/// The cases that wait for the engine, by what they wait for.
-/// The cases that only write point clouds: `tests/write_las` compares the files.
-const FILES_ALONE: [&str; 27] = [
+/// The cases that only write point clouds: `tests/write_las` compares the files, and
+/// `the_corpus_gives_what_lasr_gives` of `lasr-cli` those of `user_denoise`.
+const FILES_ALONE: [&str; 28] = [
     "crs_wkt_and_geotiff_pdrf6",
     "extrabytes_all_types_write",
     "extrabytes_datatype0_write",
@@ -212,6 +212,7 @@ const FILES_ALONE: [&str; 27] = [
     "formats_write_laz",
     "hw_defaults_write_las",
     "set_crs_geokeys_source",
+    "user_denoise",
     "write_las_buffer_only_chunk",
     "write_las_copc_query",
     "write_las_drop_buffer",
@@ -327,17 +328,14 @@ pub const NOISE: [&str; 4] = [
 ];
 
 /// The cases of `svd`, which `shape` compares.
-pub const SHAPES: [&str; 5] = [
+pub const SHAPES: [&str; 6] = [
     "svd_both",
+    "svd_chunks",
     "svd_few",
     "svd_letters",
     "svd_nearest",
     "svd_sphere",
 ];
-
-/// A case that is not compared: lasR has no neighbours from the next chunk (V394). Chunks
-/// are compared with one chunk instead, by `large_fixtures_many_chunks_give_the_shapes_of_one`.
-const WITHOUT_BUFFER: [&str; 1] = ["svd_chunks"];
 
 /// Every case of these stages alone is in one list above.
 #[test]
@@ -382,7 +380,6 @@ fn every_case_of_point_stages_is_named() {
     named.extend(CLOTH);
     named.extend(NOISE);
     named.extend(SHAPES);
-    named.extend(WITHOUT_BUFFER);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);

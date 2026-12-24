@@ -1,5 +1,5 @@
-//! `rasterize` through `lasr run`: the cases of the corpus, against the cells that
-//! lasR wrote, for several settings of a run, and a disk that is full.
+//! `rasterize`, `spikefree`, `focal` and `pit_fill` through `lasr run`: the cases of the
+//! corpus, against the cells that lasR wrote, for several settings of a run, and a disk that is full.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -8,8 +8,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::Value;
 
+mod cases;
 #[path = "../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
+
+#[path = "../../lasr-io/tests/golden/sha256.rs"]
+mod sha256;
 
 use tiff::{Tiff, Vrt};
 
@@ -69,17 +73,26 @@ fn document(id: &str, dir: &Scratch, out: &Scratch, change: impl Fn(String) -> S
     path
 }
 
+/// One cell in how many may differ from that of lasR, by the rules of
+/// `tests/golden/README.md`: none of a `rasterize`, whose deviations are named.
+fn one_in(id: &str) -> Option<usize> {
+    match id {
+        "spikefree_mixed" | "spikefree_adaptive" => Some(200),
+        _ => id.starts_with("spikefree_").then_some(10_000),
+    }
+}
+
+/// How many cells within the edge of the query of `spikefree_adaptive` the points count
+/// that lasR does not read, whose buffer is 2 m and not 20 (D307, D330), and how many
+/// cells may differ there: 145 did when this was written.
+const AT_THE_EDGE: (i64, usize) = (7, 150);
+
 /// Compares the cells of a file with those of lasR, but for those that a deviation
 /// names: the tests of `lasr-engine` say what these are.
 fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<u8>>) {
     let bytes = &files[name];
     let golden = repository().join("tests/golden").join(id);
     let header = json(&golden.join(format!("{name}.json")));
-    let cells = std::fs::read(golden.join(header["cells"].as_str().unwrap())).unwrap();
-    let cells: Vec<f32> = cells
-        .chunks(4)
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-        .collect();
     let (ncols, nrows, bands) = if name.ends_with(".vrt") {
         let vrt = Vrt::parse(std::str::from_utf8(bytes).unwrap());
         // One for each chunk, in order, all of them written.
@@ -110,14 +123,43 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
     assert_eq!([ncols, nrows], [of("width"), of("height")], "{id}");
     assert_eq!(header["bands"].as_array().unwrap().len(), bands.len());
     let named = manifest["cases"][id]["deviations"].as_array().unwrap();
+    let Some(cells) = header["cells"].as_str() else {
+        // Of a large raster there are the digests of the bands alone.
+        assert!(named.is_empty(), "{id}");
+        for (band, expected) in bands.iter().zip(header["bands"].as_array().unwrap()) {
+            let band: Vec<u8> = band.iter().flat_map(|v: &f32| v.to_le_bytes()).collect();
+            let digest = sha256::hex(&sha256::sha256(&band));
+            assert_eq!(digest, expected["sha256"].as_str().unwrap(), "{id} {name}");
+        }
+        return;
+    };
+    let cells = std::fs::read(golden.join(cells)).unwrap();
+    let cells: Vec<f32> = cells
+        .chunks(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
     for (band, golden) in cells.chunks(ncols * nrows).enumerate() {
         let of = header["bands"][band]["name"].as_str().unwrap();
         let field = format!("{name}#band:{of}");
         let skipped = named.iter().filter_map(|d| d["cells"][&field].as_array());
         let skipped: Vec<_> = skipped.flatten().collect();
+        let (mut others, mut at_the_edge) = (0, 0);
         for (i, (&ours, &lasr)) in bands[band].iter().zip(golden).enumerate() {
             let near = (ours - lasr).abs() <= 1e-5 * lasr.abs();
             if near {
+                continue;
+            }
+            if one_in(id).is_some() {
+                // The first row and the last column lie beyond the query of this case.
+                let [row, col, nrows, ncols] =
+                    [i / ncols, i % ncols, nrows, ncols].map(|n| n as i64);
+                let sides = [row - 1, nrows - 1 - row, col, ncols - 2 - col];
+                let is_at = sides.iter().any(|&cells| cells < AT_THE_EDGE.0);
+                if id == "spikefree_adaptive" && is_at {
+                    at_the_edge += 1;
+                } else {
+                    others += 1;
+                }
                 continue;
             }
             let at = serde_json::json!([i / ncols, i % ncols]);
@@ -125,6 +167,19 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
                 skipped.contains(&&at),
                 "{id} {field} {at}: {ours}, lasR {lasr}"
             );
+        }
+        if let Some(share) = one_in(id) {
+            println!(
+                "{id}: {others} of {} cells, {at_the_edge} at the edge",
+                golden.len()
+            );
+            assert!(
+                at_the_edge <= AT_THE_EDGE.1,
+                "{id}: {at_the_edge} at the edge"
+            );
+            let most = (golden.len() / share).max(1);
+            assert!(others <= most, "{id}: {others} cells, {most} may");
+            assert!(golden.iter().any(|&v| v != -9999.0), "{id}");
         }
     }
 }
@@ -168,32 +223,25 @@ fn cases(large: bool) -> Vec<String> {
         text.contains("@DATA@") == large
     });
     let ids = cases.map(|case| case["id"].as_str().unwrap().to_owned());
-    ids.filter(|id| id.starts_with("rasterize_")).collect()
+    let stages = ["rasterize_", "spikefree_", "focal_", "pit_fill_"];
+    ids.filter(|id| stages.iter().any(|of| id.starts_with(of)))
+        .collect()
 }
 
 /// What a user can give as `--memory` at least.
 const LITTLE: &str = "1M";
 
 /// All in a few threads: a run starts a program.
-fn all(cases: &[String]) {
+fn check(all: &[String]) {
     let manifest = json(&repository().join("tests/golden/manifest.json"));
-    let next = AtomicU32::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                while let Some(id) = cases.get(next.fetch_add(1, Ordering::Relaxed) as usize) {
-                    is_as_lasr(id, &manifest);
-                }
-            });
-        }
-    });
+    cases::each(all, 4, String::clone, |id| is_as_lasr(id, &manifest));
 }
 
 #[test]
 fn the_rasters_of_the_corpus_are_those_of_lasr() {
     let cases = cases(false);
     assert!(cases.len() >= 20, "{cases:?}");
-    all(&cases);
+    check(&cases);
 }
 
 #[test]
@@ -201,7 +249,7 @@ fn the_rasters_of_the_corpus_are_those_of_lasr() {
 fn large_fixtures_the_rasters_of_the_corpus_are_those_of_lasr() {
     let cases = cases(true);
     assert!(cases.len() >= 15, "{cases:?}");
-    all(&cases);
+    check(&cases);
 }
 
 /// A disk that is full, as far as a program without rights can play one: no file may
@@ -261,10 +309,10 @@ fn a_vrt_has_more_files_than_a_process_may_have_open() {
         let file = document("rasterize_cell_lines_per_chunk", &dir, &out, |text| {
             let mut document: Value = serde_json::from_str(&text).unwrap();
             let stages = document["pipeline"].as_array_mut().unwrap();
-            stages[0]["chunk"] = 5.into();
+            stages[0]["chunk"] = 7.into();
             let raster = stages.last_mut().unwrap();
             raster["output"] = out.0.join("a.vrt").to_str().unwrap().into();
-            document["processing"]["chunk"] = 5.into();
+            document["processing"]["chunk"] = 7.into();
             document.to_string()
         });
         std::fs::write(out.0.join("a.vrt"), "before").unwrap();

@@ -21,6 +21,8 @@
 use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
+use lasr_algo::focal::Function;
+use lasr_algo::pit_fill::Parameters;
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
     self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
@@ -49,39 +51,10 @@ pub const REFUSED: &[&str] = &[
     "summarise_metrics_name_tail",
 ];
 
-/// The cases of the phases of terrain and of trees, by the stages that they wait
-/// for and the packages of `docs/plan.md` that bring them. Reading one says that a
-/// stage is planned for phase 3 or 4; a package that adds a stage takes its cases
-/// out.
-pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`focal`, `pit_fill` and `spikefree` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "crowns_pit_fill",
-            "focal_functions",
-            "focal_small_cells",
-            "focal_window",
-            "pit_fill_chm",
-            "pit_fill_chunks",
-            "pit_fill_parameters",
-            "pit_fill_topography",
-            "spikefree_adaptive",
-            "spikefree_distinct",
-            "spikefree_filter",
-            "spikefree_height_buffer",
-            "spikefree_mixed",
-        ],
-    ),
-    (
-        "`neighborhood_metrics` (P4c-5)",
-        &[
-            "neighborhood_nearest",
-            "neighborhood_none",
-            "neighborhood_sphere",
-        ],
-    ),
-];
+/// The cases of the stages that are not here yet, by the stages that they wait for and
+/// the packages of `docs/plan.md` that bring them. Reading one says that a stage is
+/// planned; a package that adds a stage takes its cases out.
+pub const WAITING: &[(&str, &[&str])] = &[];
 
 /// Whether reading this case of the corpus gives an error.
 pub fn refused(case: &str) -> bool {
@@ -297,13 +270,19 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
+            | Operation::Focal { .. }
+            | Operation::PitFill { .. }
             | Operation::TransformWith { .. }
             | Operation::Hulls
             | Operation::RegionGrowing { .. }
     );
     if matches!(
         stage.operation(),
-        Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
+        Operation::RasterizeTriangulation { .. }
+            | Operation::TransformWith { .. }
+            | Operation::Focal { .. }
+            | Operation::PitFill { .. }
+            | Operation::NeighborhoodMetrics { .. }
     ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
@@ -333,6 +312,7 @@ fn check(stage: &Stage, element: &Value) {
     let metrics = match stage.operation() {
         Operation::Summarise { metrics, .. } => Some(metrics),
         Operation::Rasterize { method, .. } => Some(method),
+        Operation::NeighborhoodMetrics { metrics, .. } => Some(metrics),
         _ => None,
     };
     if let Some(metrics) = metrics {
@@ -425,6 +405,13 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
+        Operation::NeighborhoodMetrics { k, r, metrics } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            assert_eq!(metrics.names(), texts("metrics"));
+            assert!(!metrics.is_empty());
+        }
         Operation::LocalMaximum {
             tops,
             attribute,
@@ -479,6 +466,31 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(method.names(), texts("method"));
             let expected = element["default_value"].as_f64().map(|v| v as f32);
             assert_eq!(*default_value, expected);
+        }
+        Operation::Spikefree {
+            res,
+            freeze_distance,
+            height_buffer,
+        } => {
+            assert_eq!(*res, number("res", 1.0));
+            assert_eq!(*freeze_distance, number("freeze_distance", 0.5));
+            assert_eq!(*height_buffer, number("height_buffer", 0.5));
+        }
+        Operation::Focal { size, function } => {
+            assert_eq!(Some(*size), element["size"].as_f64());
+            let name = element["fun"].as_str().unwrap_or("mean");
+            assert_eq!(Some(*function), Function::from_name(name));
+        }
+        Operation::PitFill { parameters } => {
+            let cells = |key, default| number(key, default) as u32;
+            let expected = Parameters::new(
+                cells("lap_size", 3.0),
+                number("thr_lap", 0.1) as f32,
+                number("thr_spk", -0.1) as f32,
+                cells("med_size", 3.0),
+                cells("dil_radius", 0.0),
+            );
+            assert_eq!(Ok(*parameters), expected);
         }
         Operation::WriteLas {
             keep_buffer,

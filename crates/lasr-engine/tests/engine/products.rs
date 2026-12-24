@@ -477,8 +477,10 @@ fn what_a_product_holds_leaves_room_for_fewer_chunks() {
 #[test]
 fn a_product_beyond_the_estimate_counts_in_the_need_of_its_chunk() {
     let input = Input::new(&tiles(), &json!({}), &of_chunk());
-    // Cells of 10 m of 4 bytes, over 100 by 100.01 m.
-    let known = 400;
+    // Cells of 10 m of 4 bytes, over 100 by 100.01 m and the buffer.
+    let buffer = input.plan().chunks().buffer().width();
+    assert_eq!(buffer, 20.0);
+    let known = 784;
     for (held, more) in [(0, 0), (known, 0), (known + 1, 1), (known + 5000, 5000)] {
         let alive = Alive::default();
         let maker = |call: &'static str, chunk: &StageChunk<'_>| {

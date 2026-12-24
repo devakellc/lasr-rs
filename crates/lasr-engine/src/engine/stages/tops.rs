@@ -341,7 +341,7 @@ struct Raster<'p> {
     cells: Of,
     /// The width and the height of a cell.
     size: [f64; 2],
-    /// The chunks around a chunk, when there are several.
+    /// The chunks around a chunk that share its trees, when there are several.
     neighbours: Option<Neighbours>,
     chunks: &'p plan::Chunks,
     moved: Option<Matrix>,
@@ -355,6 +355,8 @@ enum Of {
         /// Whether they have the values of a triangulation, of which one chunk writes each
         /// (ST-12), and not those of points (DM-32).
         is_interpolated: bool,
+        /// How many cells beside its region a chunk may write, for a filter of cells.
+        beside: Option<u32>,
     },
     /// Those of a file, which no chunk writes.
     File,
@@ -370,31 +372,42 @@ impl<'p> Raster<'p> {
             // Nothing moves the points between the two (OQ-321).
             let moved = moved_before(setup)?;
             let cells = MergedCells::behind(plan.chunks(), moved, res, window, independent)?;
-            let cells = Box::new(cells);
+            // As the stage itself has them.
+            let (cells, beside) = match pipeline.stages()[maker].operation() {
+                Operation::Focal { .. } | Operation::PitFill { .. } => {
+                    let beside = plan.cells_beyond(maker);
+                    (cells.reaching(beside, plan.chunks())?, Some(beside))
+                }
+                _ => (cells, None),
+            };
             let of = Of::Run {
-                cells,
+                cells: Box::new(cells),
                 is_interpolated,
+                beside,
             };
             Ok((of, [res; 2]))
         };
         let (cells, size) = match pipeline.stages()[maker].operation() {
             Operation::Rasterize { res, window, .. } => of_run(*res, *window, false)?,
             Operation::RasterizeTriangulation { res } => of_run(*res, *res, true)?,
+            Operation::Spikefree { res, .. } => of_run(*res, *res, false)?,
+            Operation::Focal { .. } | Operation::PitFill { .. } => {
+                let res = plan.cell(maker).ok_or("its cells are not known")?;
+                let first = pipeline.stages()[pipeline.maker(maker)].operation();
+                let is_interpolated = matches!(first, Operation::RasterizeTriangulation { .. });
+                of_run(res, res, is_interpolated)?
+            }
             Operation::LoadRaster { .. } => {
                 let file = plan.raster(maker).ok_or("its raster was not opened")?;
                 let placement = file.grid().placement();
                 (Of::File, [placement.width, placement.height])
             }
-            // A raster made of another has the cells of that one.
-            _ => match pipeline.connection(maker, ConnectKey::Connect) {
-                Some(from) => return Self::new(setup, from),
-                None => return Err("the cells of its raster are not known".into()),
-            },
+            _ => return Err("the cells of its raster are not known".into()),
         };
         Ok(Self {
             cells,
             size,
-            neighbours: Neighbours::new(plan.chunks()),
+            neighbours: Neighbours::of_trees(plan.chunks(), pipeline.catalog().independent_files),
             chunks: plan.chunks(),
             moved: setup.moved(),
         })
@@ -447,10 +460,15 @@ impl<'p> Raster<'p> {
             Of::Run {
                 cells,
                 is_interpolated,
+                beside,
             } => {
-                let others = others.map(|all| all.of(chunk, self.chunks, cells));
+                let others = others.map(|all| all.of(chunk, self.chunks, cells, *beside));
                 Owner::Writer {
-                    writer: Box::new(Writer::new(cells.of(chunk).map_err(failed)?, chunk)),
+                    writer: Box::new(Writer::new(
+                        cells.of(chunk).map_err(failed)?,
+                        chunk,
+                        beside.is_some(),
+                    )),
                     others: others.transpose()?.unwrap_or_default(),
                     is_interpolated: *is_interpolated,
                     moved: self.moved,
@@ -471,7 +489,8 @@ impl<'p> Raster<'p> {
     }
 }
 
-/// Which cells are those of a chunk: each is one chunk's.
+/// Which cells are those of a chunk: each is one chunk's, or one of each query and of
+/// each file that is run alone.
 enum Owner {
     /// The first that writes a cell has it.
     Writer {
@@ -700,13 +719,14 @@ mod tests {
     use crate::plan::{Buffer, Chunks, Cutting, Source};
 
     /// However a run is cut, each cell that a chunk can write, and each cell of a file that
-    /// a core region touches, is one chunk's, and no other cell is anybody's.
+    /// a core region touches, is one chunk's, of a query or of a file that is run alone one
+    /// of each, and no other cell is anybody's.
     #[test]
     fn each_cell_has_one_owner() {
         let mut r = Random::new(5);
         let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
         // The cells that several could have.
-        let mut shared = [0_i32; 3];
+        let (mut shared, mut apart) = ([0_i32; 3], 0);
         for round in 0..if cfg!(miri) { 4 } else { 96 } {
             let area = |r: &mut Random| {
                 let [x, y, w, h] = [40.0, 40.0, 25.0, 25.0].map(|most| most * r.unit());
@@ -731,7 +751,7 @@ mod tests {
                 _ => Vec::new(),
             };
             let cutting = Cutting {
-                chunk: if round % 4 == 2 { 7.3 } else { 0.0 },
+                chunk: if round % 4 == 2 { 11.3 } else { 0.0 },
                 queries: &queries,
                 noprocess: None,
                 buffer: Buffer::new(2.0, []).unwrap(),
@@ -740,14 +760,17 @@ mod tests {
                 continue;
             };
             let kind = round / 4 % 3;
+            // By file, each alone or with the others.
+            let independent = round % 8 == 7;
             let (cells, size) = match kind {
                 // The windows of points reach other chunks.
                 0 | 1 => {
                     let (res, window) = [(1.0, 1.0), (1.5, 9.0)][kind];
-                    let cells = MergedCells::new(&chunks, res, window, round % 8 == 7);
+                    let cells = MergedCells::new(&chunks, res, window, independent);
                     let of = Of::Run {
                         cells: Box::new(cells.unwrap()),
                         is_interpolated: false,
+                        beside: None,
                     };
                     (of, [res; 2])
                 }
@@ -756,26 +779,27 @@ mod tests {
             let raster = Raster {
                 cells,
                 size,
-                neighbours: Neighbours::new(&chunks),
+                neighbours: Neighbours::of_trees(&chunks, independent),
                 chunks: &chunks,
                 moved: None,
             };
             let owners = chunks.iter().map(|chunk| raster.owner(&chunk).unwrap());
             let owners: Vec<Owner> = owners.collect();
+            let indices: Vec<usize> = chunks.iter().map(|chunk| chunk.index()).collect();
             // Every cell far around all chunks.
             let origin = match &raster.cells {
                 Of::Run { cells, .. } => [cells.grid().xmin(), cells.grid().ymax()],
                 Of::File => [0.4, 64.3],
             };
             let around =
-                |at: f64, size: f64| ((at - 50.0) / size) as i32..((at + 50.0) / size) as i32;
+                |at: f64, size: f64| ((at - 40.0) / size) as i32..((at + 40.0) / size) as i32;
             for col in around(30.0 - origin[0], size[0]) {
                 for row in around(origin[1] - 30.0, size[1]) {
                     let centre = [
                         origin[0] + (f64::from(col) + 0.5) * size[0],
                         origin[1] - (f64::from(row) + 0.5) * size[1],
                     ];
-                    let can = owners.iter().filter(|owner| match owner {
+                    let can = |owner: &Owner| match owner {
                         Owner::Writer { writer, .. } => {
                             let cells = writer.cells();
                             let cell = cells.cell(centre[0], centre[1]);
@@ -784,15 +808,28 @@ mod tests {
                         Owner::Nearest { core, half, .. } => {
                             beside(&core.1, centre, *half).is_some()
                         }
-                    });
-                    let can = can.count();
-                    let have = owners.iter().filter(|owner| owner.has(centre)).count();
-                    assert_eq!(have, can.min(1), "{round}: {centre:?}, {can} can");
-                    shared[kind] += i32::from(can > 1);
+                    };
+                    let which = |is: &dyn Fn(&Owner) -> bool| -> Vec<usize> {
+                        let all = indices.iter().zip(&owners);
+                        all.filter(|(_, owner)| is(owner))
+                            .map(|(of, _)| *of)
+                            .collect()
+                    };
+                    let (can, have) = (which(&can), which(&|owner| owner.has(centre)));
+                    if independent || !queries.is_empty() {
+                        assert_eq!(have, can, "{round}: {centre:?}");
+                        apart += i32::from(can.len() > 1);
+                    } else {
+                        assert_eq!(have.len(), can.len().min(1), "{round}: {centre:?}, {can:?}");
+                        shared[kind] += i32::from(can.len() > 1);
+                    }
                 }
             }
         }
-        assert!(cfg!(miri) || shared.iter().all(|&n| n > 200), "{shared:?}");
+        assert!(
+            cfg!(miri) || shared.iter().all(|&n| n > 200) && apart > 200,
+            "{shared:?} {apart}"
+        );
     }
 
     /// The centre decides, and where none holds it the first that touches the cell.

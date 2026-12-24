@@ -20,7 +20,7 @@ use super::supply::{Item, Supply, Work};
 use super::times::TileTimes;
 use super::window::{Indexed, Listed, WindowRun};
 use super::{Run, RunningChunk, Stages, error_of, lock, of_cloud};
-use crate::plan;
+use crate::plan::{self, Owners};
 use crate::reads::{FilePiece, Mode, Plain, ReadUnit, Reader, SchemaOfChunk, StoredBox, UnitId};
 use crate::runner::{self, Error, caught};
 
@@ -77,6 +77,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             plan: &chunk,
             points: None,
             keeps_places: false,
+            keeps_owners: false,
             spare: 0,
             times: AtomicU8::new(0),
             laid: 0,
@@ -98,13 +99,15 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         let schema = &of_chunk.schema;
         running.points = Some((Arc::clone(schema.schema()), of_chunk.first));
         running.keeps_places = self.plan.keeps_places(&chunk, &of_chunk);
+        running.keeps_owners = self.plan.keeps_owners(&chunk);
         let sources = self.sources(&window, &chunk, &of_chunk, &units)?;
         let mut state = self.stages.begin(&running)?;
         let supply = Supply::new(self, &window, runner, &sources, &units);
         if self.plan.mode() == Mode::Streaming {
             self.stream(&running, supply, &sources, admission.most, &mut state)?;
         } else {
-            let points = self.load(&running, supply, &sources, (&listed, admission), schema)?;
+            let on = (&listed, admission);
+            let points = self.load(&running, supply, &sources, on, schema, &mut state)?;
             running.spare = admission.for_units;
             if !points.is_empty() {
                 let part = runner.compute(|| self.stages.points(&running, 0, points))??;
@@ -117,7 +120,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
 
     /// The sources that a chunk reads units of, by their places among its sources.
     fn sources<'s>(
-        &self,
+        &'s self,
         window: &WindowRun,
         chunk: &plan::Chunk,
         of_chunk: &'s SchemaOfChunk,
@@ -128,6 +131,8 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         read.dedup();
         let conversions = &of_chunk.schema.sources()[of_chunk.before..];
         let keeps_places = self.plan.keeps_places(chunk, of_chunk);
+        let keeps_owners = self.plan.keeps_owners(chunk);
+        let owners = keeps_owners.then(|| Arc::new(Owners::new(self.plan.chunks(), chunk)));
         let all = chunk.sources().iter().zip(conversions).enumerate();
         all.map(|(ordinal, (of, conversion))| {
             if read.binary_search(&of.index).is_err() {
@@ -158,6 +163,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 selected: selected.map(Arc::new),
                 indexed: indexed.map(Arc::new),
                 keeps_places,
+                owners: owners.clone(),
                 is_stripped: !of.core && conversion.drops(),
                 open,
             }))
@@ -472,9 +478,9 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         self.batches(running, supply, sources, most, then, take)
     }
 
-    /// All points of a chunk, in reading order (EN-26); for a stage that goes by the
-    /// points around a point, in the order of the catalog, so that chunks that share a
-    /// voxel or a cell keep the same of several equal points (D345).
+    /// All points of a chunk that the leading stages leave, in reading order (EN-26); for
+    /// a stage that goes by the points around a point, in the order of the catalog, so that
+    /// chunks that share a voxel or a cell keep the same of several equal points (D345).
     fn load(
         &self,
         running: &RunningChunk<'_>,
@@ -482,14 +488,16 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         sources: &[Option<Source<'_, '_>>],
         (listed, admission): (&Listed, Admission),
         schema: &ChunkSchema,
+        state: &mut S::State,
     ) -> Result<PointCloud, Error> {
         let mut parts = Vec::new();
         let estimate = &listed.estimate;
         let (mut all, mut of_source) = (0.0, vec![0.0; sources.len()]);
-        let take = |source: usize, points: PointCloud| {
-            let count = points.len() as f64;
-            all += count;
-            of_source[source] += count;
+        let take = |source: usize, (read, points, part): (usize, PointCloud, Option<S::Part>)| {
+            // What the box of a source says is of its points, and not of what the
+            // stages leave of them; what the chunk holds is that.
+            of_source[source] += read as f64;
+            all += points.len() as f64;
             if let Some(kept) = listed.kept.get(source)
                 && of_source[source] > kept.points
             {
@@ -501,18 +509,32 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let memory = admission.estimate.saturating_add(more.ceil() as u64);
                 running.runner.needs(memory);
             }
-            parts.push((source, points));
-            Ok(())
+            // An empty one would change nothing but the memory: it may hold what its points
+            // took.
+            if !points.is_empty() {
+                parts.push((source, points));
+            }
+            match part {
+                Some(part) => self.stages.take(running, state, part),
+                None => Ok(()),
+            }
         };
-        let then = |_, points| Ok(points);
+        let then = |number, points: PointCloud| {
+            let read = points.len();
+            let (points, part) = self.stages.lead(running, number, points)?;
+            Ok((read, points, part))
+        };
         self.batches(running, supply, sources, admission.most, then, take)?;
         if self.plan.goes_by_neighbours() {
             // A chunk by file reads its own file first.
             let of_chunk = running.plan.sources();
             parts.sort_by_key(|&(source, _)| of_chunk[source].index);
         }
-        let parts = parts.into_iter().map(|(_, points)| points).collect();
-        let joined = running.runner.compute(|| join(schema.schema(), parts))?;
+        let parts: Vec<PointCloud> = parts.into_iter().map(|(_, points)| points).collect();
+        // With the attributes that the stages added, and without those they removed.
+        let left = parts.first().map(|part| part.schema().clone());
+        let schema = left.as_ref().unwrap_or(schema.schema());
+        let joined = running.runner.compute(|| join(schema, parts))?;
         joined.map_err(of_cloud)
     }
 }

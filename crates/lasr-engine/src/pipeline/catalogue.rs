@@ -55,8 +55,6 @@ pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "focal" | "pit_fill" | "spikefree" => Unsupported::Planned(3),
-        "neighborhood_metrics" => Unsupported::Planned(4),
         "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),

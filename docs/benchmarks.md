@@ -4011,6 +4011,179 @@ target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
 target/release/examples/spikefree flat 1000 10 1
 ```
 
+These are the figures of the kernel, a cell being that of the chunk with its
+centre. The stage writes 1,466 and 153 with 20 m, and 281 with data in the run of
+one chunk only, none in the other only: the row of cells beside a line between
+chunks is written by both, and the earlier one's stay (DM-32). Its rasters are
+those of `lasr run` with this pipeline and a `chunk` of 0 and of 100, compared
+cell by cell after `gdal_translate -of ENVI`:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "Topography.las", "chunk": 100},
+    {"algoname": "reader"},
+    {"algoname": "spikefree", "res": 0.5, "freeze_distance": 1,
+     "height_buffer": 0.5, "output": "chunks.tif"}
+  ]
+}
+```
+
+### Why cells of a dense strip differ
+
+On a strip of a benchmark tile more cells differ from lasR than the lines of the
+exit of phase 3 allow on its own clouds (D418). Each of them was followed to its
+cause, on 2026-12-24, with `lasr run` of b9026c13. The strip is the first
+1,000,000 points of the tile 502378, 715 by 27.5 m; `spikefree` had its 300 m in
+the middle, 425,858 points, with the parameters above and cells of 0.5 m. Of
+33,000 cells with data 181 differ by more than 10⁻⁵ relative and 185 by more than
+1 mm, by up to 25.1 m.
+
+For this a program ran a copy of lasR's classes of `spikefree` and of the
+incremental triangulation outside of lasR. It is not in the repository, since it
+holds lasR's code. It reads the points as the stage does and gives the raster of
+the reference image in every cell. (Compiled by GCC with `-O1` or without
+optimisation; with `-O2` the copy, not lasR's unchanged code, gives other values
+in 93 cells, probably because `orient2d` reads Y through a pointer to X.) Four
+of its rules can be exchanged for those of lasr-rs, and with all four it gives
+the raster of lasr-rs in every cell. So nothing is left without a cause. The
+cells of the 185 that each exchange changes, made in this order:
+
+| Exchanged for the rule of lasr-rs | Cells | Fact |
+|---|---|---|
+| The order of points of one height, among the first points of the cells too | 106 | V323 |
+| The coordinates: the stored whole numbers in place of rounded ones | 18 | V470 |
+| Points on a side: which triangle is asked, and a frozen one beyond | 55 | V341, V369, V321 |
+| Four points on one circle | 3 | AL-1, D281 |
+| More than one of them | 3 | |
+
+Another order of the exchanges shifts these counts, as one choice changes the
+triangles that later points meet. That the four together explain all 185 does
+not depend on it. The largest difference is one of the order of heights.
+
+- lasR given the same points in three other orders: its four rasters differ from
+  each other in 105 to 135 cells for each pair, and the three from that of the
+  file in 207 cells together. 100 of the 185 are among these. Of the other 85, 52
+  go by points on a side, 18 by the rounding, 12 by the order and 3 by a circle.
+  The raster of lasr-rs is the same for all four orders.
+- With the first point of each height only, 8,390 points, no order is open: 5 of
+  32,673 cells differ, by up to 2.8 m. Two points on a side, which one of the
+  two triangles leaves out and the other takes in, make all five. In the stored
+  numbers they are X 50288099, Y 437897774, Z 157288 and X 50274281, Y
+  437898405, Z 156230. Without these two no cell differs.
+
+The DTM of 1 m of the ground of the whole strip, 285,636 points of the classes 2
+and 9, has 20,040 cells with data. Three runs of lasR differ from lasr-rs in 7,
+8 and 8 of them by more than 1 mm, by at most 7 mm, and from each other in 1 to
+3; other runs give other numbers, such as 6. In all nine cells the value of
+lasr-rs is that of a Delaunay triangle that holds the centre, computed with
+whole numbers from all ground points.
+
+| Row, column | lasr-rs, m | lasR, three runs, m | Cause |
+|---|---|---|---|
+| 8, 301 | 1529.1815 | 1529.1865, 1529.1865, 1529.1815 | Four points on one circle, V296 |
+| 8, 353 | 1525.7053 | 1525.7012 in all | The same |
+| 23, 483 | 1554.5942 | 1554.5942, 1554.5942, 1554.6003 | The same |
+| 24, 660 | 1599.6433 | 1599.6366 in all | The same |
+| 26, 50 | 1539.9287 | 1539.9287, 1539.9342, 1539.9342 | The same |
+| 27, 106 | 1534.1781 | 1534.1730 in all | The plane of a triangle 0.12 mm beside the centre, V329 |
+| 27, 203 | 1540.9199 | 1540.9246 in all | The same, 0.11 mm |
+| 27, 256 | 1542.9802 | 1542.9818 in all | The same, 0.11 mm |
+| 27, 713 | 1609.3213 | 1609.3149 in all | The same, 0.07 mm |
+
+Rows and columns count from 0. In the five cells with a circle the value of lasR
+is that of the other cut of the four points. The last four lie in the row at the
+cut, where the ground points along it make long, flat triangles.
+
+To get the numbers again but for the table of causes, in an empty directory and
+with `lasr` of this repository on the path. `strips.py`:
+
+```python
+import json, random, struct
+
+data = open("square.las", "rb").read()
+start, = struct.unpack_from("<I", data, 96)
+size, = struct.unpack_from("<H", data, 105)
+count, = struct.unpack_from("<Q", data, 247)
+ends = range(start + size, start + size * count + 1, size)
+points = [data[end - size:end] for end in ends]
+first = {}
+for point in points:
+    first.setdefault(point[8:12], point)
+orders = {"square": points, "first": list(first.values())}
+for seed in 1, 2, 3:
+    orders[f"shuffle{seed}"] = points[:]
+    random.Random(seed).shuffle(orders[f"shuffle{seed}"])
+for name, some in orders.items():
+    header = bytearray(data[:start])
+    struct.pack_into("<QIQ", header, 235, 0, 0, len(some))
+    with open(f"{name}.las", "wb") as file:
+        file.write(header + b"".join(some))
+
+spikefree = [{"algoname": "spikefree", "res": 0.5, "freeze_distance": 1.0,
+              "height_buffer": 0.5, "filter": [""]}]
+dtm = [{"algoname": "triangulate", "filter": ["Classification %in% 2 9"],
+        "max_edge": 0.0, "use_attribute": "Z", "output": ""},
+       {"algoname": "rasterize", "connect": "2", "res": 1.0, "filter": []}]
+cases = [(name, name, spikefree) for name in orders]
+cases += [(f"dtm{run}", "strip", dtm) for run in (1, 2, 3)]
+for who in "ours", "lasr":
+    for name, cloud, last in cases:
+        stages = [{"algoname": "build_catalog", "files": [f"{cloud}.las"],
+                   "buffer": 0.0, "chunk": 0.0, "filter": [],
+                   "independent_files": False, "output": ""},
+                  {"algoname": "reader", "filter": [""], "output": ""},
+                  *last[:-1], last[-1] | {"output": f"{who}_{name}.tif"}]
+        stages = [{"uid": str(i)} | stage for i, stage in enumerate(stages)]
+        processing = {"ncores": [1, 0], "strategy": "sequential",
+                      "buffer": 0.0, "chunk": 0.0, "progress": False}
+        with open(f"{who}_{name}.json", "w") as file:
+            json.dump({"pipeline": stages, "processing": processing}, file)
+```
+
+`compare.py`, which prints for each pair the cells that differ by more than 1 mm,
+those by more than 10⁻⁵ relative and the largest difference; then the 207 and the
+100:
+
+```python
+from osgeo import gdal
+
+
+def away(one, other):
+    a, b = (gdal.Open(f"{name}.tif").ReadAsArray().astype("f8")
+            for name in (one, other))
+    d = abs(a - b)
+    print(one, other, (d > 1e-3).sum(), (d > 1e-5 * abs(b)).sum(), d.max())
+    return d > 1e-3
+
+
+orders = ["square", "shuffle1", "shuffle2", "shuffle3"]
+for name in *orders, "first", "dtm1", "dtm2", "dtm3":
+    ours = away(f"ours_{name}", f"lasr_{name}")
+    differ = ours if name == "square" else differ
+own = [away(f"lasr_{one}", f"lasr_{other}")
+       for i, one in enumerate(orders) for other in orders[i + 1:]]
+moved = own[0] | own[1] | own[2]
+print(moved.sum(), (moved & differ).sum())
+for name in orders[1:]:
+    away("ours_square", f"ours_{name}")
+```
+
+```sh
+in_image() {
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -w /work \
+        -v "$PWD:/work" -v "$LASR_RS_DATA/benchmark:/in:ro" \
+        lasr-rs-reference:c16f7aa9 "$@"
+}
+in_image las2las -i /in/USGS_LPC_CA_NorthCoastRanges_B23_502378.laz \
+    -stop_at_point 1000000 -o strip.las
+in_image las2las -i strip.las -keep_xy 502708 4378836 503008 4379136 -o square.las
+in_image python3 strips.py
+for case in ours_*.json; do lasr run "$case"; done
+in_image sh -c 'for case in lasr_*.json; do lasr-run "$case" -o result.json; done'
+in_image python3 compare.py
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
@@ -4273,6 +4446,148 @@ The tile, one run each, pinned to the same CPUs:
   shared theirs, which the wall times show and the CPU times less. This is not
   the measurement of the exit of phase 3.
 - With 8 threads the sweep of the triangulation is still one thread's work.
+- `Topography.las` in chunks of 100 m, `classify_with_sor` with its defaults before
+  the triangulation of the points that are not noise: 3,036 cells that are called
+  sure differ from the run in one chunk, beside 864 that the warning counts
+  (found by the review). The threshold is that of each chunk (D254), which a
+  warning says since.
+
+## Stages on the batches of a loaded run (P3c-4)
+
+What `delete_points` costs at the start of a loaded run, before and after EN-26
+let such stages work on each batch as it is decoded. One benchmark tile of
+45,243,335 points, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, as one chunk;
+`lasr run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
+2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
+CPU time are to be compared, and not the wall time.
+"Before" is commit a99f6cb5. The last stage of each is `summarise` with `z_p95`,
+which needs the whole chunk, but for the first row: a raster of `z_mean` and
+`z_p95` at 1 m, whose "before" is commit bdcbe49e, the first that has it.
+
+| Pipeline | Engine | Highest memory, MiB | CPU time, s | Wall time, s |
+|---|---|---|---|---|
+| `delete_points` of all but ground, `rasterize` | before | 1,229, 1,230 | 29.8, 29.8 | 20.3, 25.6 |
+| | after | 647, 650 | 28.6, 29.0 | 20.8, 21.5 |
+| `delete_points` of all but ground, 34 % stay | before | 1,623, 1,592 | 34.9, 34.8 | 39.2, 26.9 |
+| | after | 775, 776 | 34.0, 33.5 | 33.8, 20.0 |
+| the same as a filter of the reader | after | 771, 782 | 32.3, 33.1 | 8.8, 12.5 |
+| the same, and `write_las` at the end | before | 2,804, 2,803 | 44.6, 40.4 | 35.2, 15.2 |
+| | after | 1,180, 1,179 | 41.6, 37.7 | 21.4, 13.0 |
+| `delete_points` of a class that is not there | before | 2,140, 1,905 | 37.0, 36.3 | 32.4, 19.2 |
+| | after | 2,116, 1,991 | 36.4, 36.4 | 27.6, 23.1 |
+| `edit_attribute` of the ground points | before | 1,993, 2,288 | 34.4, 34.1 | 10.6, 10.6 |
+| | after | 2,069, 2,235 | 33.9, 34.2 | 10.6, 11.7 |
+
+- Points that go cost no more memory than those the reader drops: about half
+  of the memory went with two thirds of the points.
+- Where nothing is deleted, no cost is seen in the CPU time.
+- The results, and the files, are the same bytes before and after.
+- As many points and bytes are read as before: fewer are kept. No pipeline of the
+  corpus that runs so far gains by it. Of those that load their chunks one has a
+  stage that leads, `stop_if_chunk_id_below`, and it deletes nothing.
+
+Stages that add attributes led too at first, and took more memory for it. Since
+D376 stages lead only as far as one that can delete points. The same tile as one
+chunk, 8 threads, a budget of 12 GiB, `summarise` with `z_p95` at the end;
+highest memory in MiB. The first two columns are one run each of the review, the
+third two runs of the commit with D376 on the same day, one at a time.
+
+| Pipeline | No stage leads | All that can lead | D376 |
+|---|---|---|---|
+| `add_rgb`, the three set | 2,206 | 2,697 | 2,235, 2,232 |
+| one `double` added and set | 2,320 | 2,854 | 2,297, 2,268 |
+| four added and set | 3,247 | 4,411 | 3,303, 3,369 |
+| four added, not set | 1,948 | 4,588 | 1,905, 1,932 |
+| `delete_points` of all but ground, then four added and set | | | 1,246, 1,240 |
+
+The third row is 2 to 4 % above the one run without stages that lead, though
+nothing leads there: single runs differ by as much.
+
+## P3-2: the exit of phase 3 beside lasR
+
+`tools/bench/terrain.sh` runs each line of the exit but the time on both
+programs, lasR on one thread in the reference image, and prints this table. "The
+square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
+the machine of P3-0, with 034f55c0, in 4 minutes:
+
+```sh
+sg docker -c 'tools/bench/terrain.sh OUT'
+```
+
+| Line | Cloud | Cells or points | Differ | Largest | Allowed | Met |
+|---|---|---|---|---|---|---|
+| DTM of 1 m | Topography.las | 81,653 | 0, and 0 with data in one only | 6.1e-05 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | Topography.las | 326,151 | 0, and 1 with data in one only | 0.000549 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | MixedConifer.las | 8,085 | 0, and 0 with data in one only | 6.57e-06 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | MixedConifer.las | 32,270 | 1, and 0 with data in one only | 0.00635 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | The square | 40,000 | 2, and 0 with data in one only | 0.005 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | The square | 159,995 | 5, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| `max`, 2 m | Topography.las | 17,182 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 2 m | Topography.las | 15,717 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, 0.5 m | MixedConifer.las | 23,156 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 0.5 m | MixedConifer.las | 23,472 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, 0.5 m | The square | 159,619 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 0.5 m | The square | 157,750 | 0, and 0 with data in one only | 0 m | none | yes |
+| `spikefree` | Topography.las, the first point of each height | 326,920 | 0, and 0 with data in one only | 0 m | 1 in 10,000 | yes |
+| `spikefree` | Topography.las | 326,940 | 0, and 0 with data in one only | 0 m | 1 in 200 | yes |
+| `spikefree` | MixedConifer.las | 32,375 | 31, and 0 with data in one only | 13.5 m | 1 in 200 | yes |
+| `spikefree` | The square | 160,000 | 716, and 0 with data in one only | 26.7 m | 1 in 200 | yes |
+| First returns | Topography.las | 326,914 | 15 outside; of a further run of lasR 0 | 0.0658 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | Topography.las | 323,972 | 4 outside; of a further run of lasR 0 | 0.00232 m | 1 in 1,000 (*) | yes |
+| First returns | MixedConifer.las | 32,375 | 2 outside; of a further run of lasR 0 | 0.448 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | MixedConifer.las | 31,375 | 0 outside; of a further run of lasR 0 | 0.00034 m | 1 in 1,000 (*) | yes |
+| First returns | The square | 160,000 | 11 outside; of a further run of lasR 1 | 9.67 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | The square | 157,265 | 23 outside; of a further run of lasR 5 | 1.58 m | 1 in 1,000 (*) | yes |
+| `classify_with_csf` | Topography.las | 73,403 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_csf` | MixedConifer.las | 37,657 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_csf` | The square | 1,601,917 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_ptd` | Topography.las | 73,403 | 2; ground 542, outliers 540 |  | 1 in 1,000 | yes |
+| `classify_with_ptd` | MixedConifer.las | 37,657 | 2; ground 81, outliers 79 |  | 1 in 1,000 | yes |
+| `classify_with_ptd` | The square | 1,601,917 | 166; ground 174, outliers 8 |  | 1 in 1,000 | yes |
+
+(*) Outside the range of 20 runs of lasR, widened by 1 mm. These are evidence:
+the ten runs in the golden files of `chm_tin_first` decide that line (D413).
+
+- Normalised heights are not in the table: `transform_with` a triangulation was
+  not there yet (P3b-5).
+- `max` and `pit_fill` are two runs of lasR, the second on the file of the
+  first. In one pipeline lasR gives the points a buffer, and those on the
+  southern edge of the square, which is a line between cells, are then in no
+  cell (V21): 15 cells of `max` differ, and 106 after `pit_fill`.
+- Of `classify_with_ptd` the first number is what the exit counts, points that
+  are ground or an outlier in one only. Which of the two they are is in the
+  others (D320).
+
+### How far the ten runs decide the last line
+
+lasR ran 60 times on the square, one thread each. A range of so many of them,
+drawn 1,000 times, leaves these cells of 157,265 outside after `pit_fill`, where
+the exit allows 157: of lasr-rs, and of one more run of lasR.
+
+| Runs in the range | lasr-rs: median, 95 %, most | Over 157 | lasR: median, 95 %, most | Over 157 |
+|---|---|---|---|---|
+| 10 | 67, 125, 200 | 7 of 1,000 | 23, 82, 156 | 0 |
+| 15 | 40, 74, 124 | 0 | 4, 35, 78 | 0 |
+| 20 | 31, 52, 103 | 0 | 0, 18, 82 | 0 |
+| 30 | 23, 35, 50 | 0 | 0, 6, 22 | 0 |
+
+- lasR passes more clearly than lasr-rs. Before `pit_fill` 9 cells of 160,000
+  lie outside all 60 runs, and each has its reason: in one, 2 mm, lasR takes the
+  plane of a neighbouring triangle (V329); in eight, by up to 9.7 m, four first
+  returns lie exactly on one circle, so that both diagonals are right, and lasR
+  takes the one in every run and lasr-rs the other (QR-13).
+- That lasR does not waver there comes from its noise, which is below the last
+  bit of a Y of 4,378,500: on the same points moved to Y 0 it took both
+  diagonals in each of the eight within 20 runs, and moved to X 0 alone the same
+  one, but for one run in one cell (V296).
+- The rest is chance. In 1,021 cells lasR changes between values from run to
+  run, each about half of the time, and `pit_fill` spreads them to 5,881.
+- 100 more runs of lasR give more: with all 160, 16 of 1,000 draws of ten leave
+  more than 157 cells of lasr-rs outside, and 1 of lasR. Of 18 tens as they came
+  three did, with 162, 174 and 185, which is more than these draws expect.
+  Nothing else was different: one thread, the same points, the same raster of
+  lasr-rs, and runs that follow each other are no nearer to each other than
+  others.
 
 ## P4-0: trees and vectors
 
@@ -4400,7 +4715,8 @@ What `hulls` with `connect` and `triangulate` with `output` take beside the
 triangulation, counted by the allocator on 2026-12-24: 2,000 to 300,000 points,
 random, on a shaken lattice and in a strip of two rows, with `max_edge` from 0.8
 times the spacing up, just above it where most holes are, below 0 and 0.
-Coordinates had two decimals. A temporary test made them, which is not kept.
+Coordinates had two decimals. A small form is a test of `lasr-engine`,
+`outlines_take_what_is_counted`, which fails when less is counted than taken.
 
 | What | Measured at most | Counted |
 |---|---|---|
@@ -4414,4 +4730,4 @@ Coordinates had two decimals. A temporary test made them, which is not kept.
 The sides of an outline are up to 0.97 a point, most where `max_edge` is just
 above the spacing. No plan knows them: they are counted when the triangles are
 there. A side counts more than was measured since a coordinate can have 20
-characters.
+characters. A chunk that was planned at 304 MB so took 686 MB at its peak.

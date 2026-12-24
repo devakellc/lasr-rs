@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use lasr_core::{Cell, NODATA, RasterView};
 
-use super::{Block, ChunkCells, Layout, Patch};
+use super::{Block, ChunkCells, Complete, Layout, Patch};
 use crate::engine::Connectable;
 use crate::pipeline::ProductKind;
 
@@ -19,7 +19,7 @@ use crate::pipeline::ProductKind;
 pub struct RasterWindow {
     cells: ChunkCells,
     /// The cells that hold what a run of one chunk would give them.
-    complete: Block,
+    complete: Complete,
     /// Those of each band, at least one.
     values: Vec<Vec<f32>>,
 }
@@ -30,7 +30,12 @@ impl RasterWindow {
     /// ([`MergedCells::complete`](super::MergedCells::complete)), with the values of
     /// some patches. A cell that no patch has is one without data, as all are without
     /// a patch.
-    pub fn new(cells: &ChunkCells, complete: &Block, layout: &Layout, patches: Vec<Patch>) -> Self {
+    pub fn new(
+        cells: &ChunkCells,
+        complete: impl Into<Complete>,
+        layout: &Layout,
+        patches: Vec<Patch>,
+    ) -> Self {
         let block = cells.block();
         let mut patches = patches.into_iter();
         let all = match patches.next() {
@@ -50,7 +55,7 @@ impl RasterWindow {
         });
         Self {
             cells: cells.clone(),
-            complete: complete.clone(),
+            complete: complete.into(),
             values: all.into_values().collect(),
         }
     }
@@ -73,7 +78,7 @@ impl Connectable for RasterWindow {
 
     fn held(&self) -> usize {
         let values = self.values.iter().map(Vec::capacity);
-        size_of::<f32>() * values.sum::<usize>()
+        size_of::<f32>() * values.sum::<usize>() + self.complete.held()
     }
 
     fn raster(&self) -> Option<&dyn RasterView> {
@@ -115,7 +120,12 @@ impl RasterView for RasterWindow {
     }
 
     fn complete(&self) -> [Range<u32>; 2] {
-        [self.complete.rows.clone(), self.complete.cols.clone()]
+        let Block { rows, cols } = self.complete.block();
+        [rows.clone(), cols.clone()]
+    }
+
+    fn is_complete(&self, cell: Cell) -> bool {
+        self.complete.contains(cell)
     }
 
     fn copy_block(&self, band: usize, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
