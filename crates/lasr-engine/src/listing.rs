@@ -89,6 +89,9 @@ impl<'p, 'c> Listing<'p, 'c> {
                 reads.done(&chunk);
                 match listed {
                     Ok((_, mut estimate)) => {
+                        if settings.keep_going {
+                            estimate = estimate.gathering();
+                        }
                         estimate.memory = estimate.memory.saturating_add(outlook.beside);
                         totals.add(&estimate, place, outlook.chunk_memory);
                         estimates.push(Some(estimate));

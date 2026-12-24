@@ -5,6 +5,7 @@ mod attributes;
 mod delete;
 mod info;
 mod matrix;
+mod rasterize;
 mod summarise;
 mod write_las;
 
@@ -67,6 +68,7 @@ pub(super) struct Making<'c> {
     pub(super) warnings: Vec<String>,
     /// Whether the stages are made to look at the run alone: then one that is not
     /// built is a warning.
+    #[allow(dead_code, reason = "every stage of this version is built")]
     looks: bool,
 }
 
@@ -96,6 +98,14 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
+        Operation::Rasterize { .. } => {
+            let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
+            let stage = stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
+        }
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
         Operation::TransformWith { .. }
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
@@ -116,7 +126,7 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
-        Operation::TransformWith { .. } | Operation::Rasterize { .. } => {
+        Operation::TransformWith { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

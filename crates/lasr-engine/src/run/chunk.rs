@@ -76,6 +76,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             runner,
             plan: &chunk,
             points: None,
+            keeps_places: false,
             times: AtomicU8::new(0),
         };
         if !self.plan.reads(&chunk) {
@@ -93,6 +94,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         let of_chunk = self.plan.chunk_schema(&chunk).map_err(error_of)?;
         let schema = &of_chunk.schema;
         running.points = Some((Arc::clone(schema.schema()), of_chunk.first));
+        running.keeps_places = self.plan.keeps_places(&chunk, &of_chunk);
         let sources = self.sources(&window, &chunk, &of_chunk, &units)?;
         let mut state = self.stages.begin(&running)?;
         let supply = Supply::new(self, &window, runner, &sources, &units);
@@ -121,6 +123,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         read.sort_unstable();
         read.dedup();
         let conversions = &of_chunk.schema.sources()[of_chunk.before..];
+        let keeps_places = self.plan.keeps_places(chunk, of_chunk);
         let all = chunk.sources().iter().zip(conversions).enumerate();
         all.map(|(ordinal, (of, conversion))| {
             if read.binary_search(&of.index).is_err() {
@@ -150,6 +153,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 selection,
                 selected: selected.map(Arc::new),
                 indexed: indexed.map(Arc::new),
+                keeps_places,
                 is_stripped: !of.core && conversion.drops(),
                 open,
             }))

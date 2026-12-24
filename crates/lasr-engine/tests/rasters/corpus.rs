@@ -16,18 +16,19 @@ use super::engine::{How, Points, Raster, Source, cells_of, merged, of_file};
 use super::golden::{self, Case, Cells, Manifest};
 
 /// A run of a case.
-struct Run {
-    case: Case,
+pub struct Run {
+    pub case: Case,
     sources: Vec<Source>,
     /// Their stems and declared boxes.
     declared: Vec<plan::Source>,
-    chunks: Chunks,
+    pub chunks: Chunks,
     raster: Raster,
     buffer: Buffer,
     independent: bool,
 }
 
-fn document(id: &str) -> Pipeline {
+/// The document of a case, which writes to this directory.
+pub fn text(id: &str, out: &str) -> String {
     let path = golden::path(&format!("tests/corpus/{id}.json"));
     let mut text = std::fs::read_to_string(path).unwrap();
     // Without what Windows puts before a canonical path.
@@ -36,11 +37,17 @@ fn document(id: &str) -> Pipeline {
         let text = json!(path.strip_prefix(r"\\?\").unwrap_or(path)).to_string();
         text[1..text.len() - 1].to_owned()
     };
+    text = text.replace("@OUT@", &quoted(out.into()));
     text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
     if text.contains("@DATA@") {
         let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
         text = text.replace("@DATA@", &quoted(data.into()));
     }
+    text
+}
+
+fn document(id: &str) -> Pipeline {
+    let text = text(id, "out");
     pipeline::read(text.as_bytes()).unwrap().pipeline
 }
 
@@ -57,7 +64,7 @@ fn open(path: &std::path::Path, attributes: &[String]) -> (Points, plan::Source)
 }
 
 impl Run {
-    fn of(id: &str) -> Self {
+    pub fn of(id: &str) -> Self {
         let pipeline = document(id);
         let options = pipeline.catalog();
         let mut queries = &[][..];
@@ -119,7 +126,7 @@ impl Run {
 
     /// The raster in the chunks of the case, in two orders and by several
     /// threads, which give the same.
-    fn merged(&self) -> Store {
+    pub fn merged(&self) -> Store {
         let how = How {
             independent: self.independent,
             ..How::default()
@@ -149,24 +156,39 @@ impl Run {
     }
 }
 
+/// What a raster holds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// Columns and rows.
+    pub size: [u64; 2],
+    /// The west edge, the north edge and the resolution.
+    pub origin: [f64; 3],
+    /// The bands, by name, row by row.
+    pub bands: Vec<(String, Vec<f32>)>,
+}
+
+impl Image {
+    pub fn of(raster: &dyn ReadTiles) -> Self {
+        let grid = raster.grid();
+        let band = |band| (raster.band_name(band).to_owned(), cells_of(raster, band));
+        Self {
+            size: [u64::from(grid.ncols()), u64::from(grid.nrows())],
+            origin: [grid.xmin(), grid.ymax(), grid.resolution()],
+            bands: (0..raster.band_count()).map(band).collect(),
+        }
+    }
+}
+
 /// The cells and the grid of a raster that lasR wrote, but for the cells that a
 /// deviation names, whose number is given for each band.
-fn is_as_lasr(case: &Case, file: &str, found: &dyn ReadTiles) -> Vec<usize> {
+pub fn is_as_lasr(case: &Case, file: &str, found: &Image) -> Vec<usize> {
     let id = &case.id;
     let header = case.summary(file);
-    let grid = found.grid();
     let of = |key: &str| header[key].as_u64().unwrap();
-    assert_eq!(
-        [of("width"), of("height")],
-        [u64::from(grid.ncols()), u64::from(grid.nrows())],
-        "{id} {file}"
-    );
-    assert_eq!(
-        header["origin"],
-        json!([grid.xmin(), grid.ymax()]),
-        "{id} {file}"
-    );
-    assert_eq!(header["resolution"][0], json!(grid.resolution()));
+    let [west, north, res] = found.origin;
+    assert_eq!([of("width"), of("height")], found.size, "{id} {file}");
+    assert_eq!(header["origin"], json!([west, north]), "{id} {file}");
+    assert_eq!(header["resolution"][0], json!(res));
     let cells = case.dir.join(header["cells"].as_str().unwrap());
     let cells = std::fs::read(cells).unwrap();
     let cells: Vec<f32> = cells
@@ -174,23 +196,21 @@ fn is_as_lasr(case: &Case, file: &str, found: &dyn ReadTiles) -> Vec<usize> {
         .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         .collect();
     let bands: Vec<&Value> = header["bands"].as_array().unwrap().iter().collect();
-    assert_eq!(bands.len(), found.band_count(), "{id} {file}");
-    let per_band = cells.chunks(grid.ncells() as usize);
+    assert_eq!(bands.len(), found.bands.len(), "{id} {file}");
+    let per_band = cells.chunks((found.size[0] * found.size[1]) as usize);
     let mut skipped = Vec::new();
-    for (band, (golden, header)) in per_band.zip(bands).enumerate() {
+    for ((golden, header), (band, found)) in per_band.zip(bands).zip(&found.bands) {
         let name = header["name"].as_str().unwrap();
-        assert_eq!(name, found.band_name(band), "{id} {file}");
+        assert_eq!(name, band, "{id} {file}");
         let skips = match case.skipped_cells(file, name) {
             None => Vec::new(),
             Some(Cells::Some(cells)) => cells,
             Some(Cells::All) => panic!("{id} {file}: every cell differs"),
         };
         skipped.push(skips.len());
-        let exact = !["mean", "sd", "p95", "above340"]
-            .iter()
-            .any(|m| name.ends_with(m));
-        let ncols = u64::from(grid.ncols());
-        for (i, (&ours, &lasr)) in (0u64..).zip(cells_of(found, band).iter().zip(golden)) {
+        let exact = ["max", "min", "count"].iter().any(|m| name.ends_with(m));
+        let ncols = of("width");
+        for (i, (&ours, &lasr)) in (0u64..).zip(found.iter().zip(golden)) {
             let at = [i / ncols, i % ncols];
             if skips.contains(&at) {
                 continue;
@@ -213,7 +233,11 @@ fn is_as_lasr(case: &Case, file: &str, found: &dyn ReadTiles) -> Vec<usize> {
 fn agrees(id: &str, file: &str, skipped: &[usize]) {
     let run = Run::of(id);
     let store = run.merged();
-    assert_eq!(is_as_lasr(&run.case, file, &store), skipped, "{id}");
+    assert_eq!(
+        is_as_lasr(&run.case, file, &Image::of(&store)),
+        skipped,
+        "{id}"
+    );
     if run.chunks.iter().all(|chunk| chunk.query().is_none()) {
         super::engine::assert_same(&store, &run.in_one_chunk(), id);
     } else {
@@ -221,51 +245,75 @@ fn agrees(id: &str, file: &str, skipped: &[usize]) {
     }
 }
 
+/// A case, its raster, and the number of cells of each band that a deviation names.
+pub type Known = (&'static str, &'static str, &'static [usize]);
+
+/// Those over the files of the repository.
+pub const CASES: &[Known] = &[
+    ("rasterize_l_shape", "l_shape.tif", &[1]),
+    ("rasterize_l_shape_negative", "l_shape_negative.tif", &[2]),
+    (
+        "rasterize_l_shape_query_edge",
+        "l_shape_query_edge.tif",
+        &[0],
+    ),
+    ("rasterize_scales_chunks", "scales_count.tif", &[4]),
+    ("rasterize_cell_lines_1m", "cell_lines_1m.tif", &[0, 0]),
+    ("rasterize_cell_lines_7m", "cell_lines_7m.tif", &[4, 4]),
+    ("rasterize_cell_lines_grid", "cell_lines_grid.tif", &[10]),
+    ("rasterize_negative", "negative_1m.tif", &[0, 0]),
+    ("rasterize_window_whole", "window_whole.tif", &[0]),
+    ("rasterize_window_chunks", "window_chunks.tif", &[2]),
+    ("rasterize_l_shape_window", "l_shape_window.tif", &[13]),
+    (
+        "rasterize_l_shape_window_chunks",
+        "l_shape_window_chunks.tif",
+        &[22],
+    ),
+    (
+        "rasterize_l_shape_window_queries",
+        "l_shape_window_queries.tif",
+        &[0],
+    ),
+    (
+        "rasterize_l_shape_window_whole",
+        "l_shape_window_whole.tif",
+        &[0],
+    ),
+    (
+        "rasterize_l_shape_negative_window",
+        "l_shape_negative_window.tif",
+        &[14],
+    ),
+    (
+        "rasterize_l_shape_negative_window_whole",
+        "l_shape_negative_window_whole.tif",
+        &[0],
+    ),
+];
+
+/// Those over the files of `LASR_RS_DATA`.
+pub const LARGE_CASES: &[Known] = &[
+    ("rasterize_circles_buffer", "megaplot_circles.tif", &[0]),
+    ("rasterize_circles_buffer0", "megaplot_circles_b0.tif", &[0]),
+    ("rasterize_circle_edge", "megaplot_circle_edge.tif", &[0]),
+    (
+        "rasterize_circle_covering",
+        "megaplot_circle_covering.tif",
+        &[0],
+    ),
+    ("rasterize_bcts_max_1m", "bcts_max_1m.tif", &[16]),
+    ("rasterize_grid_chunks", "bcts_grid_7m.tif", &[0, 0]),
+    (
+        "rasterize_grid_chunks_streaming",
+        "bcts_grid_streaming.tif",
+        &[311, 592],
+    ),
+];
+
 #[test]
 fn merged_rasters_are_those_of_lasr() {
-    for (id, file, skipped) in [
-        ("rasterize_l_shape", "l_shape.tif", &[1][..]),
-        ("rasterize_l_shape_negative", "l_shape_negative.tif", &[2]),
-        (
-            "rasterize_l_shape_query_edge",
-            "l_shape_query_edge.tif",
-            &[0],
-        ),
-        ("rasterize_scales_chunks", "scales_count.tif", &[4]),
-        ("rasterize_cell_lines_1m", "cell_lines_1m.tif", &[0, 0]),
-        ("rasterize_cell_lines_7m", "cell_lines_7m.tif", &[4, 4]),
-        ("rasterize_cell_lines_grid", "cell_lines_grid.tif", &[10]),
-        ("rasterize_negative", "negative_1m.tif", &[0, 0]),
-        // With windows, which P2b-3 runs in the engine.
-        ("rasterize_window_whole", "window_whole.tif", &[0]),
-        ("rasterize_window_chunks", "window_chunks.tif", &[2]),
-        ("rasterize_l_shape_window", "l_shape_window.tif", &[13]),
-        (
-            "rasterize_l_shape_window_chunks",
-            "l_shape_window_chunks.tif",
-            &[22],
-        ),
-        (
-            "rasterize_l_shape_window_queries",
-            "l_shape_window_queries.tif",
-            &[0],
-        ),
-        (
-            "rasterize_l_shape_window_whole",
-            "l_shape_window_whole.tif",
-            &[0],
-        ),
-        (
-            "rasterize_l_shape_negative_window",
-            "l_shape_negative_window.tif",
-            &[14],
-        ),
-        (
-            "rasterize_l_shape_negative_window_whole",
-            "l_shape_negative_window_whole.tif",
-            &[0],
-        ),
-    ] {
+    for (id, file, skipped) in CASES {
         agrees(id, file, skipped);
     }
 }
@@ -273,23 +321,7 @@ fn merged_rasters_are_those_of_lasr() {
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_merged_rasters_are_those_of_lasr() {
-    for (id, file, skipped) in [
-        ("rasterize_circles_buffer", "megaplot_circles.tif", &[0][..]),
-        ("rasterize_circles_buffer0", "megaplot_circles_b0.tif", &[0]),
-        ("rasterize_circle_edge", "megaplot_circle_edge.tif", &[0]),
-        (
-            "rasterize_circle_covering",
-            "megaplot_circle_covering.tif",
-            &[0],
-        ),
-        ("rasterize_bcts_max_1m", "bcts_max_1m.tif", &[16]),
-        ("rasterize_grid_chunks", "bcts_grid_7m.tif", &[0, 0]),
-        (
-            "rasterize_grid_chunks_streaming",
-            "bcts_grid_streaming.tif",
-            &[311, 592],
-        ),
-    ] {
+    for (id, file, skipped) in LARGE_CASES {
         agrees(id, file, skipped);
     }
 }
@@ -303,7 +335,7 @@ fn files_agree(id: &str, file: impl Fn(&plan::Chunk) -> String) -> Vec<Store> {
     for chunk in run.chunks.iter() {
         let store = of_file(&chunk, run.buffer, &run.sources, &run.raster).unwrap();
         assert_eq!(grids.grid(&chunk).unwrap().as_ref(), Some(store.grid()));
-        let skipped = is_as_lasr(&run.case, &file(&chunk), &store);
+        let skipped = is_as_lasr(&run.case, &file(&chunk), &Image::of(&store));
         assert!(skipped.iter().all(|&n| n == 0));
         stores.push(store);
     }

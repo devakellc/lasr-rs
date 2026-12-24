@@ -157,6 +157,7 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    keeps_places: bool,
     /// What [`TileTimes`] holds.
     times: AtomicU8,
 }
@@ -188,6 +189,13 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// Whether its points hold the X and Y that their sources give
+    /// ([`PointCloud::source_places`]): a stage puts them in cells, and a source has
+    /// another scale or offset than the chunk.
+    pub fn keeps_places(&self) -> bool {
+        self.keeps_places
     }
 
     /// The encodings of the GPS times of the points of the chunk that came from
@@ -240,6 +248,9 @@ pub struct RunSettings {
     pub look_below: f64,
     /// The bytes that every chunk which reads needs beside its estimate (EN-24).
     pub beside: u64,
+    /// Whether a streaming chunk gathers its cells
+    /// ([`ChunkEstimate::gathered`](crate::reads::ChunkEstimate::gathered)).
+    pub gathers: bool,
 }
 
 impl Default for RunSettings {
@@ -251,6 +262,7 @@ impl Default for RunSettings {
             record_bytes: 64 << 20,
             look_below: 0.4,
             beside: 0,
+            gathers: false,
         }
     }
 }
