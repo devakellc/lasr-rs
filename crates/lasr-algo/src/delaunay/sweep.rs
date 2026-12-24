@@ -21,8 +21,7 @@
 //! - The triangles of a new point are gone through once around it. That needs no
 //!   stack: turning a side changes the triangle at hand, which is tested again,
 //!   and the next one, whose turn is still to come.
-//! - The hull is searched both ways from where the hash points, and the hash
-//!   grows with the hull.
+//! - The hull is searched both ways from where the hash points.
 
 use super::{NONE, Triangle, next, previous};
 use crate::plane::{Plane, Site, orient};
@@ -139,7 +138,6 @@ impl Sweep<'_> {
         for p in line {
             self.remember(p);
         }
-        self.widen(apex);
     }
 
     /// Whether `site` lies strictly beyond the side of the hull that leaves
@@ -191,7 +189,6 @@ impl Sweep<'_> {
 
         self.remember(point);
         self.remember(first);
-        self.widen(point);
     }
 
     /// A point of the hull whose side `site` sees.
@@ -296,20 +293,5 @@ impl Sweep<'_> {
     fn remember(&mut self, point: u32) {
         let key = self.key(self.site(point));
         self.hash[key] = point;
-    }
-
-    /// Makes the hash as large as the hull, on which `point` lies, once that is
-    /// twice as large.
-    fn widen(&mut self, point: u32) {
-        if self.hull <= 2 * self.hash.len() {
-            return;
-        }
-        self.hash = Vec::new();
-        self.hash = vec![NONE; self.hull];
-        let mut p = point;
-        for _ in 0..self.hull {
-            self.remember(p);
-            p = self.after[p as usize];
-        }
     }
 }
