@@ -117,6 +117,8 @@ pub(super) struct Listed {
 pub(super) struct WindowRun {
     places: Range<usize>,
     record_bytes: u64,
+    /// Of every chunk, beside its estimate.
+    beside: u64,
     units: Vec<WindowUnit>,
     /// What each chunk reads, until it does.
     chunks: Mutex<Vec<Option<Result<Listed, ReadError>>>>,
@@ -249,6 +251,7 @@ impl WindowRun {
             ahead: Units::new(reads, ahead),
             places,
             record_bytes: settings.record_bytes,
+            beside: settings.beside,
             units,
             numbers,
             shared,
@@ -350,7 +353,11 @@ impl WindowRun {
         } else {
             units.len()
         };
-        Admission::of(&listed.estimate, plan.mode(), count, batches, memory)
+        let estimate = &listed.estimate;
+        let memory = memory.saturating_sub(self.beside);
+        let mut admission = Admission::of(estimate, plan.mode(), count, batches, memory);
+        admission.estimate = admission.estimate.saturating_add(self.beside);
+        admission
     }
 
     /// What a chunk that runs reads, and what it was let in with.

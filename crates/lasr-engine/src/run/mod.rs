@@ -216,6 +216,8 @@ pub struct RunSettings {
     /// read together; one with longer records is read in several batches, on which
     /// it bears as [`cursor_points`](Self::cursor_points) does.
     pub record_bytes: u64,
+    /// The bytes that every chunk which reads needs beside its estimate (EN-24).
+    pub beside: u64,
 }
 
 impl Default for RunSettings {
@@ -225,6 +227,7 @@ impl Default for RunSettings {
             window: WindowLimits::default(),
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
+            beside: 0,
         }
     }
 }

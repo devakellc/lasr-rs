@@ -21,6 +21,7 @@
 pub mod platform;
 
 pub mod describe;
+pub mod engine;
 pub mod info;
 pub mod output;
 pub mod pipeline;
