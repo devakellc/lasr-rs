@@ -63,13 +63,9 @@ fn every_case_is_checked_and_all_that_fail_are_named() {
     let said = catch_unwind(AssertUnwindSafe(run)).unwrap_err();
     let said = said.downcast_ref::<String>().unwrap();
     assert_eq!(checked.into_inner(), 20);
+    let named = [1, 13, 19, 7].map(|case| format!("\ncase {case}: it is {case}"));
     assert!(
-        said.starts_with("4 of 20 cases failed:\ncase 1: it is 1"),
+        said.starts_with("4 of 20 cases failed:\n") && named.iter().all(|one| said.contains(one)),
         "{said}"
-    );
-    assert!(
-        ["case 13", "case 19", "case 7"]
-            .iter()
-            .all(|name| said.contains(name))
     );
 }
