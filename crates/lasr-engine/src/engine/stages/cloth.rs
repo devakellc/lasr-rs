@@ -37,7 +37,8 @@ pub(super) fn ground<'p>(
         make_room(chunk, cloud, &columns, &parameters);
         let [x, y, z] = &columns;
         let runner = chunk.runner();
-        let ground = csf::classify(x, y, z, &parameters, &|| runner.is_stopped());
+        let threads = runner.threads();
+        let ground = csf::classify(x, y, z, &parameters, threads, &|| runner.is_stopped());
         let ground = ground.map_err(|error| match error {
             csf::Error::Stopped => Error::Stopped,
             csf::Error::NotFinite { point } => {

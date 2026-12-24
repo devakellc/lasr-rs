@@ -3340,6 +3340,46 @@ compared.
 cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16
 ```
 
+### In chunks
+
+What a cloth of its own for each chunk of 100 m does to the classes, against one
+chunk, with the default parameters: how many points get another class, and in
+brackets how many of them lie more than 10 m from an edge. "Square" is 400 by
+400 m of the first benchmark tile, every fourth point, 1,957,907 of them;
+`Topography.las` has 73,403. lasR's buffer is 2.5 m. "One start and grid" is an
+experiment, whose changes to the kernel are not kept: every
+cloth starts at the height at which that of the one chunk does, and has its
+particles where that one has them (OQ-287).
+
+| Buffer, m | Points read, square | Square, as lasR | Square, one start and grid | `Topography.las`, as lasR | One start and grid |
+|---|---|---|---|---|---|
+| 0 | 1.00 | 33,224 (17,383) | 1,153 (15) | 3,414 (2,110) | 490 (48) |
+| 2.5 | 1.09 | 31,830 (16,594) | 273 (2) | 3,269 (2,069) | 281 (46) |
+| 5 | 1.18 | 30,997 (15,913) | 62 (1) | 3,316 (2,121) | 202 (37) |
+| 10 | 1.38 | 27,534 (14,647) | 53 (1) | 2,881 (1,827) | 67 (28) |
+| 20 | 1.82 | 23,245 (12,389) | 7 (0) | 2,825 (1,785) | 41 (25) |
+| 40 | 2.90 | 16,913 (9,563) | 0 (0) | 2,643 (1,657) | 6 (2) |
+
+- A wider buffer hardly helps while every cloth starts at the lowest point of its
+  own chunk. Of the points that change on the square with lasR's buffer 94 of
+  100 are ground in one chunk and not in many.
+- One start alone, on `Topography.las` with 2.5 m: 1,610; one grid alone: 2,946.
+- With a `cloth_resolution` of 1 m on `Topography.las` 5,659 points change with
+  lasR's buffer of 5 m and 4,078 with 40 m; more `iterations` change nothing.
+- `MixedConifer.las`, 37,657 points on nearly level ground, in chunks of 50 m: 9
+  with 2.5 m, and 2 with one start and grid.
+
+Four cloths side by side on a pool of 8 threads (`Topography.las`, a
+`cloth_resolution` of 0.25 m, 60 steps, a load of 47 to 97): 2.9 to 3.5 s with one
+thread each, and 1.9 to 4.9 s when each may use all, for some 1.5 times the CPU
+time (D322).
+
+```sh
+cargo run --release -p lasr-algo --example csf -- <file.las> chunks 100 2.5 10 40
+cargo run --release -p lasr-algo --example csf -- <file.las> \
+    resolution=0.25 iterations=60 cloths=4 most=1 8
+```
+
 ## P3a-1: the spatial indexes
 
 Measured on 2026-12-24 on the first 10 million points of the first benchmark

@@ -326,6 +326,43 @@ fn the_texts_of_info_are_no_result() {
     assert_eq!(*classes, serde_json::json!([[7, 225]]));
 }
 
+/// ST-18: `plan` names the buffer of five times the resolution, and `run` finds ground,
+/// the same on one thread and on more; what makes no sense is refused by both.
+#[test]
+fn a_cloth_finds_the_ground() {
+    let scratch = Scratch::new();
+    let file = data("synthetic/pdrf6/dataset.las");
+    let stages = |more: &str| {
+        format!(
+            r#", {{"algoname": "classify_with_csf", "class": 77{more}}},
+            {{"algoname": "summarise"}}"#
+        )
+    };
+    let pipeline = scratch.pipeline(&[&file], &stages(r#", "cloth_resolution": 0.75"#));
+    let (status, plan, error) = run(&["plan", &pipeline, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert!(plan.contains("3.75"), "{plan}");
+    let printed = ["1", "4"].map(|threads| {
+        let (status, printed, error) =
+            run(&["run", &pipeline, "--no-progress", "--threads", threads]);
+        assert_eq!(status, Some(0), "{error}");
+        printed
+    });
+    assert_eq!(printed[0], printed[1]);
+    let result: Value = serde_json::from_str(&printed[0]).unwrap();
+    let classes = result[0]["summary"]["npoints_per_class"].clone();
+    let ground = classes.as_array().unwrap().iter().find(|c| c[0] == 77);
+    assert!(ground.unwrap()[1].as_u64().unwrap() > 0, "{classes}");
+
+    let refused = scratch.pipeline(&[&file], &stages(r#", "time_step": 0"#));
+    for command in ["plan", "run"] {
+        let (status, printed, error) = run(&[command, &refused]);
+        assert_eq!((status, printed.as_str()), (Some(2), ""), "{error}");
+        let expected = "'classify_with_csf': `time_step` must be a number above 0";
+        assert!(error.contains(expected), "{error}");
+    }
+}
+
 /// A run that did all: the result alone on standard output, or in its file, and
 /// the report in its own.
 #[test]

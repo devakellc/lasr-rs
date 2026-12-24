@@ -111,7 +111,7 @@ fn model(cloud: &PointCloud, stage: &Value) -> Vec<u8> {
         y.push(at[1]);
         z.push(at[2]);
     }
-    let mut ground = csf::classify(&x, &y, &z, &parameters, &|| false)
+    let mut ground = csf::classify(&x, &y, &z, &parameters, NonZeroUsize::MIN, &|| false)
         .unwrap()
         .into_iter();
     let mut found = classes(cloud);
@@ -249,7 +249,8 @@ fn a_run_is_stopped_in_the_middle_of_a_cloth() {
                 Signal::Interrupt
             })
         };
-        let (ended, points) = run_with(ONE, &[stage.clone()], threads, &interrupted).unwrap();
+        let (ended, points) =
+            run_with(ONE, std::slice::from_ref(&stage), threads, &interrupted).unwrap();
         let ended_after = told.lock().unwrap().expect("it ended before").elapsed();
         assert!(points.is_empty());
         assert!(ended.message.is_some(), "it was not stopped");

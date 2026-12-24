@@ -9,6 +9,9 @@
 //! A word `smooth` among the arguments switches `slope_smooth` on, and those like
 //! `resolution=1` and `iterations=100` set `cloth_resolution` and `iterations`.
 //!
+//! With `cloths=4` that many cloths over the points lie side by side on the pool, each on
+//! `most=1` threads at most where that is said.
+//!
 //! With `chunks` and a size it tells instead how many points get another class when
 //! each square of that size has a cloth of its own, over the points within each of the
 //! buffers that follow:
@@ -100,6 +103,11 @@ fn main() -> std::io::Result<()> {
     if let Some(iterations) = of("iterations=") {
         parameters.iterations = iterations.parse().expect("a number");
     }
+    let count = |key: &str| of(key).map(|count| count.parse().expect("a number"));
+    let most = count("most=").map_or(NonZeroUsize::MAX, |most| {
+        NonZeroUsize::new(most).expect("above 0")
+    });
+    let cloths = count("cloths=").unwrap_or(1);
     let points = read(&path)?;
     if let Some(at) = arguments.iter().position(|a| a == "chunks") {
         let numbers = arguments[at + 1..].iter().filter_map(|a| a.parse().ok());
@@ -114,9 +122,15 @@ fn main() -> std::io::Result<()> {
         let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
         let pool = pool.build().expect("a pool of threads");
         let start = Instant::now();
-        let ground = pool
-            .install(|| classify(&x, &y, &z, &parameters, NonZeroUsize::MAX, &|| false))
-            .expect("the ground");
+        let one = || classify(&x, &y, &z, &parameters, most, &|| false).expect("the ground");
+        // As the chunks of the engine: each on a thread that waits for the pool.
+        let ground = std::thread::scope(|scope| {
+            let cloths: Vec<_> = (0..cloths)
+                .map(|_| scope.spawn(|| pool.install(one)))
+                .collect();
+            let mut grounds = cloths.into_iter().map(|cloth| cloth.join());
+            grounds.next_back().expect("a cloth").expect("the ground")
+        });
         println!(
             "{threads} threads: {:.3} s, {} of {} points are ground",
             start.elapsed().as_secs_f64(),
