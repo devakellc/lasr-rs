@@ -5,6 +5,7 @@ use lasr_core::attribute::canonical;
 use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
     BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe,
+    describe_with,
 };
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
@@ -450,7 +451,12 @@ fn the_memory_grows_with_what_a_stage_holds() {
     schema.push(canonical::INTENSITY).unwrap();
     assert_eq!(deleted.for_schema(&schema), 10.125);
     assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
-    let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
+    let raster = |res| {
+        memory(
+            "rasterize",
+            json!({"res": res, "method": ["max", "min"], "output": "a.tif"}),
+        )
+    };
     assert_eq!((raster(1).patch_per_area, raster(1).per_area), (8.0, 0.0));
     assert_eq!(
         (raster(2).patch_per_area, raster(2).patch_per_point),
@@ -468,7 +474,8 @@ fn the_stages_of_the_corpus_are_described() {
             continue;
         };
         let pipeline = document.pipeline;
-        let described = describe(&pipeline);
+        // The files of rasters are not there.
+        let described = describe_with(&pipeline, |_| Some(10.0));
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
         let all = pipeline.stages().iter().zip(&described);
         for (index, (stage, description)) in all.enumerate() {

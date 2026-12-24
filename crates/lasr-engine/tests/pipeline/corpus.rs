@@ -168,6 +168,10 @@ fn construct(json: &Value) -> Stage {
                 default,
             )
         }
+        "load_raster" => {
+            let band = take("band").as_u64().unwrap().try_into().unwrap();
+            stages::load_raster(string(take("file")), band)
+        }
         "load_matrix" => {
             let matrix = numbers(take("matrix")).try_into().unwrap();
             stages::load_matrix(matrix, boolean(take("check")))
@@ -273,9 +277,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and five of
+    // Every stage of phase 2 but the names that lasR's builders never write, and six of
     // phase 3.
-    assert_eq!(seen.len(), 20, "{seen:?}");
+    assert_eq!(seen.len(), 21, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.

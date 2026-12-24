@@ -345,7 +345,25 @@ impl Memory {
 }
 
 /// The descriptions of the stages of a pipeline, in order.
+///
+/// # Panics
+///
+/// When a stage takes the raster of a `load_raster`: only its file says how large the
+/// cells are ([`describe_with`]).
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
+    describe_with(pipeline, |_| None)
+}
+
+/// As [`describe`], for a pipeline of which `cell_of` gives the size of the cells in the
+/// file of the `load_raster` at a place.
+///
+/// # Panics
+///
+/// When it does not, for one whose raster a stage takes.
+pub fn describe_with(
+    pipeline: &Pipeline,
+    cell_of: impl Fn(usize) -> Option<f64>,
+) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
     let mut all: Vec<Description> = all
         .map(|(index, stage)| {
@@ -374,7 +392,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
                 }
-                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                description.buffer = cell(pipeline, maker, &cell_of).map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
                 });
@@ -394,10 +412,11 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64>) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
         Operation::Rasterize { res, .. } => Some(*res),
+        Operation::LoadRaster { .. } => cell_of(stage),
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -582,7 +601,9 @@ impl Description {
                     // The patch of the chunk and what it is merged into.
                     Files::PerChunk if d.loads.is_some() => d.memory.per_area = 2.0 * per_area,
                     Files::PerChunk => d.memory.per_area = per_area,
-                    Files::Merged | Files::None => {
+                    // One that no stage takes does no work.
+                    Files::None => {}
+                    Files::Merged => {
                         // The cells that the square around a point meets, but for
                         // those on a line.
                         let met = (window.max(*res) / res + 1.0).floor();
@@ -591,6 +612,10 @@ impl Description {
                         d.memory.patch_per_point = met * (CELL_OF_PATCH + values);
                     }
                 }
+            }
+            // Its window is counted by the plan, which has the file.
+            Operation::LoadRaster { .. } => {
+                d.product = Product::Raster(Files::None);
             }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;

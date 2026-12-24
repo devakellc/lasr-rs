@@ -1240,10 +1240,10 @@ What P2b-1b leaves to the parts that build on it:
   VRT do. `OutputFile::close` sends one to the disk and closes it, so that a run
   can have more of them than a process may have open. `Outputs::at_the_end` names
   them, and `Outputs::of_chunk` does not: a chunk may end without a name for them.
-- Phase 3. A `rasterize` gives later stages nothing yet: one without an output
-  does no work. The raster window of a chunk for them (EN-32) is the patch that
-  `points` makes, with `ChunkCells::block` around it; its type is to be written
-  with the first stage that is connected to one.
+- Phase 3, done by P3a-5. A `rasterize` that a later stage takes gives it a
+  `raster::RasterWindow` for each chunk. Any stage that makes a raster from
+  points or from cells can: `MergedCells::around` has the cells, `complete` those
+  that are sure, and `RasterWindow::new` takes patches of them.
 - Every stage that makes other points of those it gets, and does not only take
   some out or change attributes, gives them their places again
   (`PointCloud::set_source_places`), or says that a `rasterize` after it uses its
@@ -1337,6 +1337,18 @@ P3c-1a, P3c-3a and, once P3b-1 has its predicates, P3b-2. P3b-3b and P3c-3b foll
 them, and P3a-3 follows P2b-2. When the contract of stages is merged, P3a-2,
 P3c-1b, P3c-2 and P3c-4 can go side by side; the DTM waits for P3a-2 and is the
 longest way: P3b-1, P3a-2, P3b-4, P3b-5.
+
+What P3a-4 leaves to P3b-5, P3b-6 and P3a-3:
+
+- P3b-5 and P3b-6. The raster of a file is a product of the chunk,
+  `lasr_engine::raster_file::RasterWindow`. A stage reads it as a
+  `lasr_core::RasterView`, as it reads that of `rasterize`, and counts no memory
+  for it. D321 is in `RasterView::value`. A stage that makes a raster out of one
+  whose cells are beside the grid is refused by the plan, from the kind of its
+  product (D258).
+- P3b-5. The tests of `lasr-engine` have a stand-in for `transform_with` a raster,
+  without `bilinear`, which gives lasR's values in `load_raster_dtm`: the stage
+  replaces it.
 
 The corpus cases named above were made by P3-1. The tests of the engine list the
 cases that they expect, and name for each of these the package that it waits for.

@@ -45,7 +45,7 @@ impl Outlook {
 }
 
 /// How a run reads whose stages need so much, and the memory for its chunks: the
-/// budget without what the I/O layer takes, what waits at the outputs and for the
+/// budget without what the I/O layer takes, what raster files keep unpacked, what waits at the outputs and for the
 /// results of the stages, and the points that chunks share (EN-23, EN-31).
 pub(super) fn memory(plan: &ReadPlan<'_>, budget: u64, needs: Needs) -> (RunSettings, u64) {
     let mut reading = RunSettings::default().with_budget(budget);
@@ -54,6 +54,7 @@ pub(super) fn memory(plan: &ReadPlan<'_>, budget: u64, needs: Needs) -> (RunSett
         needs.run,
         reading.reserved_bytes(plan),
         plan.io_memory(),
+        plan.raster_stores(),
         join::memory(budget),
     ];
     (reading, runner::chunk_memory(budget, &reserved))
