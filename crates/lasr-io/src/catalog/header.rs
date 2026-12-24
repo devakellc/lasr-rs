@@ -649,12 +649,11 @@ fn has_lax(path: &Path) -> bool {
             .is_ok_and(|start| start == b"LASX")
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, not(miri)))]
 mod tests {
     use super::*;
 
     /// Two devices may each have a file of one number: both count.
-    #[cfg(all(unix, not(miri)))]
     #[test]
     fn a_file_is_its_device_and_its_number() {
         use std::os::unix::fs::MetadataExt;

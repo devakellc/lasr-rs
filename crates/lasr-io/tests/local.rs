@@ -177,29 +177,49 @@ fn a_loop_of_symbolic_links_ends_the_run() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A file that is cut while it is read gives an error of the run and no short
-/// bytes: it is there, and is not the file that was opened (IO-1, D162).
+/// A file that is cut, added to or written over since it was opened gives an
+/// error of the run at every read, also of bytes that are there still, and no
+/// bytes: it is not the file that was opened (IO-1, D162).
 #[test]
-fn a_file_that_shrinks_ends_the_run() {
-    let (path, bytes) = pattern_file("shrinks.bin", 1000);
-    let file = LocalFile::open(&path).unwrap();
-    let writer = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-    writer.set_len(400).unwrap();
-    assert_eq!(file.read(100..400).unwrap(), &bytes[100..400]);
-    // Where the read stopped is the end only when it began before it.
-    for (read, end) in [
-        (file.read(300..500), 400),
-        (file.read(600..700), 600),
-        (file.read_all(MOST), 400),
-    ] {
-        let error = read.unwrap_err();
-        assert!(error.concerns_run(), "{error}");
-        let text = error.to_string();
-        assert!(text.contains("changed while it was read"), "{text}");
-        let place = format!("now ends at or before byte {end}");
-        assert!(text.contains(&place), "{text}");
+fn a_file_that_changes_ends_the_run() {
+    use std::io::Write;
+    type Change = fn(&mut std::fs::File);
+    let changes: [(&str, Change); 3] = [
+        ("1000 bytes long and is now 400", |file| {
+            file.set_len(400).unwrap();
+        }),
+        ("1000 bytes long and is now 1001", |file| {
+            file.set_len(1001).unwrap();
+        }),
+        ("it was written to", |file| {
+            let modified = file.metadata().unwrap().modified().unwrap();
+            file.write_all(b"x").unwrap();
+            // Whatever the clock of the file system.
+            let later = modified + std::time::Duration::from_secs(10);
+            file.set_modified(later).unwrap();
+        }),
+    ];
+    for (says, change) in changes {
+        let (path, bytes) = pattern_file("changes.bin", 1000);
+        let file = LocalFile::open(&path).unwrap();
+        assert_eq!(file.read(100..400).unwrap(), &bytes[100..400]);
+        change(&mut std::fs::OpenOptions::new().write(true).open(&path).unwrap());
+        for read in [
+            file.read(100..400),
+            file.read(300..500),
+            file.read(600..700),
+            file.read_metadata(0..1),
+            file.read_all(MOST),
+        ] {
+            let error = read.unwrap_err();
+            assert!(error.concerns_run(), "{error}");
+            let text = error.to_string();
+            assert!(text.contains("changed while it was read"), "{text}");
+            assert!(text.contains(says), "{text}");
+        }
+        // Nothing is read of it.
+        assert!(file.read(1000..1100).unwrap().is_empty());
     }
-    assert!(file.read(1000..1100).unwrap().is_empty());
 }
 
 /// With no file descriptor left a file that is there cannot be opened: that is
@@ -240,7 +260,14 @@ fn open_in_a_process_without_descriptors() {
     drop(held);
     assert!(there.concerns_run(), "{there}");
     assert!(absent.is_not_found() && !absent.concerns_run(), "{absent}");
-    assert_eq!(open(path).unwrap().read_all(MOST).unwrap(), bytes);
+    // The lack is over, and did not lower the number of files that stay open.
+    let files: Vec<_> = (0..20).map(|_| open(path.clone()).unwrap()).collect();
+    if let Ok(links) = std::fs::read_dir("/proc/self/fd") {
+        let to = links.filter_map(|link| std::fs::read_link(link.unwrap().path()).ok());
+        let name = path.file_name();
+        assert_eq!(to.filter(|to| to.file_name() == name).count(), files.len());
+    }
+    assert_eq!(files[0].read_all(MOST).unwrap(), bytes);
     println!("found none left: {there}");
 }
 
