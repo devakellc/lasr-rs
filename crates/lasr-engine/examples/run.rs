@@ -3,11 +3,13 @@
 //!
 //! ```text
 //! cargo run --release -p lasr-engine --example run -- pipeline.json \
-//!     [threads=8] [budget=4096] [times=1] [most=16] [shared=256] [check=no]
+//!     [threads=8] [budget=4096] [times=1] [most=16] [shared=256] [look=0.4] \
+//!     [sources=128] [check=no]
 //! ```
 //!
 //! The budget is in MiB, `most` the most chunks that run at once, and `shared` the
-//! MiB for points that wait for chunks which have not come to them. The points go
+//! MiB for points that wait for chunks which have not come to them; `look` is
+//! `RunSettings::look_below`, and `sources` the most sources of a window. The points go
 //! to a stage that counts them, so that the time is that of the engine: `loaded` or
 //! `streaming` as the stages of the pipeline ask. With `check=yes` it also sums
 //! every attribute of every point by its place in the reading order: the number
@@ -171,6 +173,7 @@ fn cpu_seconds() -> f64 {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut path, mut threads, mut budget, mut times) = (None, 8, 4096, 1);
     let (mut most, mut shared, mut checks) = (None, None, false);
+    let (mut look, mut open) = (None, None);
     for argument in std::env::args().skip(1) {
         match argument.split_once('=') {
             Some(("threads", n)) => threads = n.parse()?,
@@ -178,6 +181,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(("times", n)) => times = n.parse()?,
             Some(("most", n)) => most = Some(n.parse()?),
             Some(("shared", n)) => shared = Some(n.parse::<u64>()?),
+            Some(("look", share)) => look = Some(share.parse()?),
+            Some(("sources", n)) => open = Some(n.parse()?),
             Some(("check", answer)) => checks = answer == "yes",
             _ => path = Some(argument),
         }
@@ -197,6 +202,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let planned = start.elapsed();
         let mut settings = RunSettings::default().with_budget(budget);
         settings.shared_bytes = shared.map_or(settings.shared_bytes, |mib| mib << 20);
+        settings.look_below = look.unwrap_or(settings.look_below);
+        settings.window.sources = open.unwrap_or(settings.window.sources);
         // Local files go through none of the buffers of the network.
         let mut all = catalog.sources().iter();
         let is_remote = all.any(|source| source.location().is_remote());
