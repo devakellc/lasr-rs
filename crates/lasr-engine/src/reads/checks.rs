@@ -176,8 +176,12 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
         if compares && reader.is_none() {
             reader = Some(index);
         }
+        // One that states the encoding says it of all its sources (D140).
         if let Operation::WriteLas {
-            keep_buffer, pdrf, ..
+            keep_buffer,
+            pdrf,
+            gps_time_type: None,
+            ..
         } = stage.operation()
             && pdrf
                 .and_then(PointFormat::new)

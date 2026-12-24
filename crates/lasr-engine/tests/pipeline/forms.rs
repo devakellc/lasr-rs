@@ -3,6 +3,7 @@
 
 use std::num::NonZeroUsize;
 
+use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{self, Operation, Pipeline, Stage};
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -322,6 +323,25 @@ fn forms_that_lasr_reads() {
     let version =
         |v: Value| after_reader(json!({"algoname": "write_las", "output": "a.las", "version": v}));
     assert_eq!(pipeline(&version(json!(2.0))), pipeline(&version(json!(2))));
+    let times = |v: Value| {
+        let mut stage = json!({"algoname": "write_las", "output": "a.las"});
+        if !v.is_null() {
+            stage["gps_time_type"] = v;
+        }
+        pipeline(&after_reader(stage)).stages()[1]
+            .operation()
+            .clone()
+    };
+    for (value, expected) in [
+        (json!("week"), Some(GpsTimeType::Week)),
+        (json!("adjusted"), Some(GpsTimeType::AdjustedStandard)),
+        (Value::Null, None),
+    ] {
+        let Operation::WriteLas { gps_time_type, .. } = times(value) else {
+            panic!("no write_las")
+        };
+        assert_eq!(gps_time_type, expected);
+    }
 
     // Of keys of one name the last counts.
     let text = after_reader(json!({"algoname": "summarise", "zwbin": 3})).to_string();
@@ -535,6 +555,14 @@ fn values_that_are_refused() {
         (
             json!({"algoname": "write_las", "output": "a.las", "pdrf": 255}),
             "`pdrf` must be a point format from 0 to 10",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a.las", "gps_time_type": "Week"}),
+            "`gps_time_type` must be `week` or `adjusted`, and is 'Week'",
+        ),
+        (
+            json!({"algoname": "write_las", "output": "a.las", "gps_time_type": 0}),
+            "`gps_time_type` must be a string, and is a number",
         ),
         (
             json!({"algoname": "write_las", "output": "a.las", "version": 2, "pdrf": 7}),

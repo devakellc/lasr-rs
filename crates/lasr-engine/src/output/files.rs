@@ -265,6 +265,11 @@ impl OutputFile {
         &self.output
     }
 
+    /// Cuts the file to its first `bytes` bytes.
+    pub(crate) fn cut(&mut self, bytes: u64) -> io::Result<()> {
+        self.file()?.set_len(bytes)
+    }
+
     /// Ends the file: what was written goes to the disk, and the file takes its
     /// name, in the place of a file that has it already, whose mode it takes on
     /// Unix, though not its owner nor its access lists. Waits for the disk: not for a thread of the pool (EN-19).

@@ -198,10 +198,14 @@ const REFUSED: [(&str, &str); 11] = [
 const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streaming"];
 
 /// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 2] = [
+const WAITING: [(&str, &[&str]); 3] = [
     ("the text of `info` (P2a-6b)", &["info_example"]),
     (
-        "files alone, of points that no stage changes (P2a-7)",
+        "files alone, of an EPT dataset (P2a-7b)",
+        &["write_las_ept_query", "write_las_ept_whole"],
+    ),
+    (
+        "files alone, which `tests/write_las` writes until the engine does (P2a-7b)",
         &[
             "crs_wkt_and_geotiff_pdrf6",
             "extrabytes_all_types_write",
@@ -214,8 +218,6 @@ const WAITING: [(&str, &[&str]); 2] = [
             "write_las_buffer_only_chunk",
             "write_las_copc_query",
             "write_las_drop_buffer",
-            "write_las_ept_query",
-            "write_las_ept_whole",
             "write_las_filter",
             "write_las_gps_adjusted_first",
             "write_las_gps_week_first",
