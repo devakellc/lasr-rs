@@ -1,0 +1,8 @@
+# cloud slope_smooth rigidness iterations class_threshold cloth_resolution time_step: particles, digest of their heights, ground points, digest of the classes
+Topography.las 0 1 500 0.5 0.5 0.65 330625 8fb1cc34e1dad4d2 21366 64a19a1ad5a0709f
+Topography.las 1 1 500 0.5 0.5 0.65 330625 35c60dd32b05146d 23224 70f8e03af72bc1e9
+Topography.las 1 3 500 0.5 1 0.65 83521 6cb2b37fc7ee4dde 16852 515bda70ed8f2cb5
+MixedConifer.las 0 1 500 0.5 0.5 0.65 33489 67d9d106c3396f98 8833 90467752d3dbb63c
+MixedConifer.las 1 1 500 0.5 0.5 0.65 33489 81bc16ff9cfeccc6 8908 74fab926bc79f0af
+MixedConifer.las 0 1 500 0.2 0.3 0.65 91809 42d0774f48afbc86 8227 eadbe60c65939766
+MixedConifer.las 1 2 500 0.5 0.5 1 33489 ca800fc4a838edf7 8966 69339e83aa5d7bdb

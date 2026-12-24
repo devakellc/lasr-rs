@@ -25,7 +25,7 @@ use lasr_algo::focal::Function;
 use lasr_algo::pit_fill::Parameters;
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+    self, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage, StopCondition,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -55,10 +55,6 @@ pub const REFUSED: &[&str] = &[
 /// planned for phase 3; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[
     (
-        "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
-        &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
-    ),
-    (
         "`triangulate`, and `rasterize` with `connect` (P3b-4)",
         &[
             "chm_tin_first",
@@ -84,36 +80,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "normalize_raster",
             "normalize_topography",
             "normalize_two_points",
-        ],
-    ),
-    (
-        "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
-        &[
-            "classify_ivf",
-            "classify_ivf_filter",
-            "filter_grid_filter",
-            "filter_grid_max",
-            "filter_grid_min",
-            "hw_sort_not_spatial",
-            "sampling_pixel_max",
-            "sampling_pixel_min",
-            "sampling_poisson",
-            "sampling_poisson_random",
-            "sampling_voxel",
-            "sampling_voxel_filter",
-            "sampling_voxel_random",
-            "sort_spatial",
-        ],
-    ),
-    (
-        "`classify_with_csf` and `classify_with_ptd` (P3c-3c)",
-        &[
-            "classify_csf",
-            "classify_csf_chunks",
-            "classify_csf_smooth",
-            "classify_ptd",
-            "classify_ptd_filter",
-            "classify_ptd_parameters",
         ],
     ),
 ];
@@ -328,6 +294,8 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::Sort { .. }
+            | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
@@ -503,6 +471,78 @@ fn check(stage: &Stage, element: &Value) {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
         }
+        Operation::SamplingVoxel { res, shuffle_size } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPixel {
+            res,
+            method,
+            use_attribute,
+            shuffle_size,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            let expected = match element["method"].as_str() {
+                None | Some("random") => PixelMethod::Random,
+                Some("min") => PixelMethod::Min,
+                Some("max") => PixelMethod::Max,
+                Some(other) => panic!("a method {other:?}"),
+            };
+            assert_eq!(*method, expected);
+            assert_eq!(
+                use_attribute,
+                element["use_attribute"].as_str().unwrap_or("Z")
+            );
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPoisson {
+            distance,
+            shuffle_size,
+        } => {
+            assert_eq!(*distance, number("distance", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::FilterGrid { res, operator } => {
+            assert_eq!(*res, number("res", 0.0));
+            let lowest = text("operator") == "min";
+            assert_eq!(*operator == Extreme::Lowest, lowest);
+        }
+        Operation::ClassifyWithIvf { res, n, class } => {
+            let all = number("res", 5.0);
+            assert_eq!(*res, ["res_x", "res_y", "res_z"].map(|k| number(k, all)));
+            assert_eq!(f64::from(*n), number("n", 6.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Sort { spatial } => {
+            assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));
+        }
+        Operation::LoadRaster { file, band } => {
+            assert_eq!(*file, Location::parse(text("file")).expect("a location"));
+            assert_eq!(f64::from(*band), number("band", 1.0));
+        }
+        Operation::ClassifyWithCsf { parameters, class } => {
+            let expected = [
+                ("class_threshold", 0.5),
+                ("cloth_resolution", 0.5),
+                ("time_step", 0.65),
+            ];
+            let expected = expected.map(|(key, default)| number(key, default) as f32);
+            let found = [
+                parameters.class_threshold,
+                parameters.cloth_resolution,
+                parameters.time_step,
+            ];
+            assert_eq!(found, expected);
+            assert!(found[0] >= 0.0 && found[1] > 0.0 && found[2] > 0.0);
+            for (key, default, found) in [
+                ("rigidness", 1.0, parameters.rigidness),
+                ("iterations", 500.0, parameters.iterations),
+                ("class", 2.0, u32::from(*class)),
+            ] {
+                assert_eq!(f64::from(found), number(key, default), "{key}");
+            }
+            assert_eq!(parameters.slope_smooth, boolean("slope_smooth"));
+        }
         Operation::ClassifyWithSor { k, m, class } => {
             assert_eq!(*k as f64, number("k", 10.0));
             assert_eq!(*m, number("m", 3.0));
@@ -537,6 +577,21 @@ fn check(stage: &Stage, element: &Value) {
                 store_in.as_deref().unwrap_or_default(),
                 text("store_in_attribute")
             );
+        }
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => {
+            let single = |key, default| f64::from(number(key, default) as f32);
+            assert_eq!(parameters.distance, single("distance", 1.0));
+            assert_eq!(parameters.angle, single("angle", 30.0));
+            assert_eq!(parameters.res, single("res", 50.0));
+            assert_eq!(parameters.spacing, single("spacing", 0.25));
+            assert_eq!(f64::from(parameters.max_iter), number("max_iter", 50.0));
+            let expected = element["buffer_size"].as_f64();
+            assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
+            assert_eq!(f64::from(*class), number("class", 2.0));
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

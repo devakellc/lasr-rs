@@ -767,6 +767,11 @@ impl Chunk<'_> {
         seed(self.shared.seed, index, piece, batch)
     }
 
+    /// The seed of the run, for what all chunks draw alike (D271).
+    pub fn seed_of_run(&self) -> u64 {
+        self.shared.seed
+    }
+
     /// It turned out to need more memory than its estimate: it counts with so many
     /// bytes from now on, never with fewer than before, and the chunks after it
     /// start when there is room beside that (EN-24). It does not wait itself.
@@ -786,6 +791,15 @@ impl Chunk<'_> {
     pub fn counted(&self) -> u64 {
         let running = lock(&self.shared.running);
         running.get(&self.place).copied().unwrap_or_default()
+    }
+
+    /// The threads of the pool for each chunk that runs just now, one at least: for a
+    /// job whose threads wait for each other, which is slower when several such jobs
+    /// share all of them (D322). What the job gives must not depend on it.
+    pub fn threads(&self) -> NonZeroUsize {
+        let running = lock(&self.shared.running).len().max(1);
+        let each = self.shared.pool.threads().get() / running;
+        NonZeroUsize::new(each).unwrap_or(NonZeroUsize::MIN)
     }
 
     /// It took so many bytes that no estimate knew of, beside all others.

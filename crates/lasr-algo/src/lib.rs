@@ -25,13 +25,14 @@
 //! [`isolated`] and [`sorting`] (FX-17 to FX-22). The spatial indexes of phase 3
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
-//! (FX-23, FX-24).
+//! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
 pub mod cells;
 pub mod counts;
+pub mod csf;
 pub mod delaunay;
 mod error;
 pub mod filter;
@@ -62,7 +63,7 @@ pub use mask::Mask;
 pub use matrix::{Matrix, MatrixError};
 pub use metric::{Function, Metric, MetricSet, Sample};
 pub use operand::{Operand, Unread, UnreadOnce};
-pub use voxels::{CellError, Coordinates};
+pub use voxels::{CellError, Coordinates, check_between};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

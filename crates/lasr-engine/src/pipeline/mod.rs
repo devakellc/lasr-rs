@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::{focal, pit_fill};
+use lasr_algo::{Operand, csf, focal, pit_fill, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -40,6 +40,13 @@ pub use texts::{Filter, Metrics};
 
 // What the filters and the metrics of a pipeline are parsed into.
 pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
+
+// The parameters of `classify_with_ptd`.
+pub use lasr_algo::ptd::Parameters as Densification;
+// Which point of a cell `filter_grid` keeps.
+pub use lasr_algo::sampling::Extreme;
+// The parameters of the cloth of `classify_with_csf`.
+pub use lasr_algo::csf::Parameters as Cloth;
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -325,6 +332,13 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `load_raster` (ST-15): reads a band of a GeoTIFF file.
+    LoadRaster {
+        /// The file.
+        file: Location,
+        /// The band, counted from 1.
+        band: u32,
+    },
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -364,6 +378,17 @@ pub enum Operation {
         /// What is a pit or a spike, and how it is filled.
         parameters: pit_fill::Parameters,
     },
+    /// `classify_with_ptd` (ST-19): a class for the ground points that the progressive
+    /// densification of a triangulation finds.
+    ClassifyWithPtd {
+        /// Those of the densification. The `buffer` is in metres (D253).
+        parameters: ptd::Parameters,
+        /// `buffer_size`, which counts in the place of that `buffer`, in the unit of the
+        /// coordinates.
+        ring: Option<f64>,
+        /// The class.
+        class: u8,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -375,6 +400,63 @@ pub enum Operation {
         /// Which encoding the GPS times are of, whatever the headers of the
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
+    },
+    /// `sampling_voxel` (FX-18): one point of each voxel.
+    SamplingVoxel {
+        /// The side of a voxel.
+        res: f64,
+        /// The order of the points: random above 0, else that of the cloud.
+        shuffle_size: i32,
+    },
+    /// `sampling_pixel` (FX-18, FX-19): one point of each cell.
+    SamplingPixel {
+        /// The side of a cell.
+        res: f64,
+        /// Which point stays.
+        method: PixelMethod,
+        /// The attribute whose value `min` and `max` compare.
+        use_attribute: String,
+        /// As that of `sampling_voxel`, for `random` alone.
+        shuffle_size: i32,
+    },
+    /// `sampling_poisson` (FX-20): no two points nearer than a distance.
+    SamplingPoisson {
+        /// The distance.
+        distance: f64,
+        /// As that of `sampling_voxel`.
+        shuffle_size: i32,
+    },
+    /// `filter_grid`, lasR's `filter_with_grid()` (FX-19): the highest or the lowest
+    /// point of each cell.
+    FilterGrid {
+        /// The side of a cell.
+        res: f64,
+        /// Which point stays.
+        operator: Extreme,
+    },
+    /// `classify_with_ivf` (FX-21): a class for the points of voxels with few others
+    /// around.
+    ClassifyWithIvf {
+        /// The sides of a voxel along X, Y and Z.
+        res: [f64; 3],
+        /// How many points in the 26 voxels around are enough.
+        n: u32,
+        /// The class.
+        class: u8,
+    },
+    /// `sort`, lasR's `sort_points()` (FX-22): the points in the order of cells of
+    /// 50 m, or as they are.
+    Sort {
+        /// Whether they are put in that order.
+        spatial: bool,
+    },
+    /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
+    /// simulation finds.
+    ClassifyWithCsf {
+        /// Those of the simulation.
+        parameters: csf::Parameters,
+        /// The class.
+        class: u8,
     },
     /// `classify_with_sor` (FX-23): a class for the points that are far from their
     /// neighbours.
@@ -396,6 +478,17 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+}
+
+/// Which point of a cell `sampling_pixel` keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelMethod {
+    /// Any: the first in the order of the stage.
+    Random,
+    /// The one with the lowest value.
+    Min,
+    /// The one with the highest value.
+    Max,
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -454,9 +547,18 @@ impl Operation {
             Self::Spikefree { .. } => "spikefree",
             Self::Focal { .. } => "focal",
             Self::PitFill { .. } => "pit_fill",
+            Self::LoadRaster { .. } => "load_raster",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithPtd { .. } => "classify_with_ptd",
+            Self::SamplingVoxel { .. } => "sampling_voxel",
+            Self::SamplingPixel { .. } => "sampling_pixel",
+            Self::SamplingPoisson { .. } => "sampling_poisson",
+            Self::FilterGrid { .. } => "filter_grid",
+            Self::ClassifyWithIvf { .. } => "classify_with_ivf",
+            Self::Sort { .. } => "sort",
+            Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
         }
@@ -478,6 +580,7 @@ impl Operation {
             | Self::StopIf(_)
             | Self::Focal { .. }
             | Self::PitFill { .. }
+            | Self::LoadRaster { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -499,6 +602,13 @@ impl Operation {
                 | Self::Rasterize { .. }
                 | Self::Spikefree { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithPtd { .. }
+                | Self::SamplingVoxel { .. }
+                | Self::SamplingPixel { .. }
+                | Self::SamplingPoisson { .. }
+                | Self::FilterGrid { .. }
+                | Self::ClassifyWithIvf { .. }
+                | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
         )
@@ -604,6 +714,7 @@ impl Operation {
                 }
                 Ok(())
             }
+            Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
             Self::LoadMatrix {
                 matrix,
                 check: true,
@@ -614,6 +725,55 @@ impl Operation {
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithPtd {
+                parameters, ring, ..
+            } => {
+                let parameters = ptd::Parameters {
+                    buffer: ring.unwrap_or(parameters.buffer),
+                    ..*parameters
+                };
+                parameters.check().map_err(|error| match error {
+                    ptd::Error::Parameter { name, needs, .. } => {
+                        format!("`{name}` must be {needs}")
+                    }
+                    error => error.to_string(),
+                })
+            }
+            Self::SamplingVoxel { res, .. } | Self::FilterGrid { res, .. } => positive("res", *res),
+            Self::SamplingPixel {
+                res,
+                method,
+                use_attribute,
+                ..
+            } => {
+                positive("res", *res)?;
+                // `random` does not read it.
+                if *method != PixelMethod::Random && Operand::parse(use_attribute).is_none() {
+                    return Err("`use_attribute` names no attribute".into());
+                }
+                Ok(())
+            }
+            Self::SamplingPoisson { distance, .. } => {
+                positive("distance", *distance)?;
+                // Squares are compared.
+                if !(distance * distance).is_normal() {
+                    return Err("`distance` is too small or too large to be compared".into());
+                }
+                Ok(())
+            }
+            Self::ClassifyWithIvf { res: [x, y, z], .. } => {
+                positive("res_x", *x)?;
+                positive("res_y", *y)?;
+                positive("res_z", *z)
+            }
+            Self::ClassifyWithCsf { parameters, .. } => {
+                parameters.check().map_err(|error| match error {
+                    csf::Error::Parameter { name, expected, .. } => {
+                        format!("`{name}` must be a number {expected}")
+                    }
+                    error => error.to_string(),
+                })
+            }
             Self::ClassifyWithSor { k, m, .. } => {
                 if *k < 2 {
                     Err("`k` must be a number of neighbours from 2".into())
@@ -629,9 +789,28 @@ impl Operation {
     }
 }
 
+/// A number in the precision in which lasR takes the parameters of some stages, so that
+/// it compares as there.
+fn as_single(value: f64) -> f64 {
+    f64::from(value as f32)
+}
+
+/// The parameters of a `classify_with_ptd` in that precision.
+fn single(of: &ptd::Parameters) -> ptd::Parameters {
+    ptd::Parameters {
+        distance: as_single(of.distance),
+        angle: as_single(of.angle),
+        res: as_single(of.res),
+        spacing: as_single(of.spacing),
+        buffer: as_single(of.buffer),
+        max_iter: of.max_iter,
+        outlier: of.outlier,
+    }
+}
+
 /// Whether this names a coordinate, which no stage edits or removes; the
 /// aliases of the other attributes are not read here (DM-5).
-fn is_coordinate(name: &str) -> bool {
+pub(crate) fn is_coordinate(name: &str) -> bool {
     matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
 }
 

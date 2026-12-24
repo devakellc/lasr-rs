@@ -3,11 +3,11 @@
 use lasr_core::crs::{
     Crs, CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOGRAPHIC_TYPE,
     GEOKEY_DIRECTORY, GeoKey, GeoKeyDirectory, LASF_PROJECTION, MAX_PARSED_WKT, MODEL_TYPE,
-    PROJECTED_CS_TYPE, USER_DEFINED, VERTICAL_CS_TYPE, epsg, parse_wkt,
+    PROJECTED_CS_TYPE, USER_DEFINED, VERTICAL_CS_TYPE, epsg, parse_wkt, vertical,
 };
 use lasr_core::record::Record;
 
-use super::{aux_xml_path, vertical, xml};
+use super::{aux_xml_path, xml};
 use crate::location::Location;
 
 /// `GTRasterTypeGeoKey`: 1 when the tie point is a corner of a cell, 2 when it

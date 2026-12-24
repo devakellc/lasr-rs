@@ -24,6 +24,7 @@
 
 mod cells;
 mod cloud;
+mod complete;
 mod gaps;
 mod patch;
 mod store;
@@ -34,6 +35,7 @@ mod window;
 pub(crate) use cells::grown;
 pub use cells::{Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
 pub use cloud::{Cloud, Metrics};
+pub use complete::Complete;
 pub use gaps::Regions;
 pub use patch::{Merge, Patch};
 pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store, store_memory};

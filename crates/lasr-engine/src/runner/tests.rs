@@ -244,6 +244,33 @@ fn chunks_start_in_order_and_within_the_memory() {
     });
 }
 
+/// D322: one that runs alone may use the whole pool, several share it, and each has one
+/// thread at least.
+#[test]
+fn chunks_that_run_at_once_share_the_threads() {
+    ends(|| {
+        // Of each estimate as many run at once as fit in 60.
+        let estimates = [60, 30, 30, 20, 20, 20, 10, 10, 10, 10, 10, 10];
+        let pool = pool(5);
+        let barriers = [1, 2, 3, 6].map(Barrier::new);
+        let outcome = Runner::new(&pool, 60).run(&estimates, &[], |chunk| {
+            let group = match estimates[chunk.place()] {
+                60 => 0,
+                30 => 1,
+                20 => 2,
+                _ => 3,
+            };
+            barriers[group].wait();
+            let threads = chunk.threads().get();
+            barriers[group].wait();
+            Ok(threads)
+        });
+        assert_eq!(error(&outcome), None);
+        let expected = [5, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+        assert_eq!(outcome.results, expected.map(Some));
+    });
+}
+
 #[test]
 fn no_more_chunks_run_than_are_allowed() {
     ends(|| {

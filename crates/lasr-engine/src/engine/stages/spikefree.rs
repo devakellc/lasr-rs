@@ -4,7 +4,7 @@ use std::fmt;
 
 use lasr_algo::spikefree::{self, Parameters, Surface};
 use lasr_algo::{Mask, StageFilter};
-use lasr_core::{BoundingBox, Crs, PointCloud, Scaling};
+use lasr_core::{BoundingBox, PointCloud, Scaling};
 
 use crate::describe::SURFACE_BUFFER;
 use crate::engine::{Setup, StageChunk};
@@ -56,11 +56,10 @@ impl fmt::Display for Beyond {
 impl std::error::Error for Beyond {}
 
 impl<'c> Spikefree<'c> {
-    /// `crs` is that of the points, which `moved` has moved.
+    /// For points that `moved` has moved.
     pub(super) fn new(
         setup: &Setup<'_, 'c>,
         parameters: Parameters,
-        crs: Option<&Crs>,
         moved: Option<&Moved>,
     ) -> Result<Self, lasr_core::Error> {
         let (plan, stage) = (setup.plan(), setup.index());
@@ -75,7 +74,7 @@ impl<'c> Spikefree<'c> {
             let scaling = source.scaling()?;
             Some((scaling, source.location().to_string()))
         });
-        let unit = plan.metres_of_unit(crs);
+        let unit = plan.metres_of_unit(setup.index());
         let mut run = plan.chunks().raster_bounds();
         if let Some(moved) = moved {
             run = moved.around(&run)?;

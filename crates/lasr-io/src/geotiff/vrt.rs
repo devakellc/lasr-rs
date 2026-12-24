@@ -4,11 +4,11 @@
 use std::io::{self, Write};
 
 use lasr_core::NODATA;
-use lasr_core::crs::{Crs, CrsSource, parse_wkt};
+use lasr_core::crs::{Crs, CrsSource, parse_wkt, vertical};
 use lasr_core::grid::Grid;
 use lasr_core::raster::TILE_SIZE;
 
-use super::{MOST, crs, refused, vertical, xml};
+use super::{MOST, crs, refused, xml};
 use crate::error::Error;
 use crate::location::Location;
 use crate::warning::{Warning, WarningKind};

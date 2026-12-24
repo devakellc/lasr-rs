@@ -11,16 +11,17 @@
 //! (GPL-3.0, THIRD_PARTY.md), but where the specification says otherwise.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
 use lasr_algo::focal::Window;
 use lasr_algo::spikefree::Surface;
-use lasr_algo::{Function, MetricSet, ipf, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
+use crate::pipeline::{Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -45,6 +46,9 @@ pub struct Description {
     pub loads: Option<Loads>,
     /// The buffer it needs; `None` for none (EN-15).
     pub buffer: Option<BufferNeed>,
+    /// Whether it measures lengths or angles in space, so that points with geographic
+    /// coordinates are refused at plan time (D343).
+    pub measures_space: bool,
     /// Whether what it makes depends on the order in which it gets the
     /// points, be it by the last bit of a sum (EN-21), so that the points of a
     /// chunk must come in reading order.
@@ -52,6 +56,10 @@ pub struct Description {
     /// Why a chunk must not be cut by the automatic split; `None` when it may
     /// be (EN-12).
     pub keeps_chunks: Option<KeepsChunks>,
+    /// What it has one of for each chunk, when its result depends on the extent of the
+    /// chunk, whatever the buffer; `None` when a buffer that is wide enough makes up
+    /// for it. The run warns when the automatic split cuts a chunk then (D333).
+    pub one_per_chunk: Option<OnePerChunk>,
     /// The memory it needs beside the cloud (EN-24).
     pub memory: Memory,
 }
@@ -182,13 +190,26 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
-    /// What becomes of a point goes by the others around it (FX-23, FX-24).
+    /// A cloth is laid on all points at once (ST-18).
+    Cloth,
+    /// What becomes of a point goes by the others of its voxel or cell, or of those
+    /// around it: these lie along the axes of the points that the stage gets (FX-17 to
+    /// FX-21). For a stage that needs cells or voxels whole: its `buffer` has their
+    /// diagonal in `by_query`, which is the need also behind a matrix that turns.
+    Cells,
+    /// What becomes of a point goes by the others up to a distance around it (FX-20,
+    /// FX-23, FX-24). For a stage whose need is that distance, which no matrix changes,
+    /// also when it finds its neighbours by voxels.
     Neighbours,
+    /// The points are put in another order (FX-22).
+    Order,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
     /// Every point of a chunk, from the highest to the lowest, is in one surface
     /// (ST-16).
     Surface,
+    /// The points that are ground are found by a triangulation of all (ST-19).
+    Densification,
 }
 
 /// The buffer that a stage needs for itself, in the unit of the coordinates but for
@@ -280,6 +301,28 @@ pub(crate) fn needs_one_chunk(
     Some((at, OneChunk::Buffer))
 }
 
+/// What a stage has one of for each chunk, on which its result depends (D333).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnePerChunk {
+    /// A cloth, which starts at the lowest point of the chunk (ST-18).
+    Cloth,
+    /// A threshold, by the distances of all its points (FX-23).
+    Threshold,
+    /// A triangulation, whose cells begin at the box of its points (ST-19), or in which
+    /// the points beyond the buffer do not take part (ST-16).
+    Triangulation,
+}
+
+impl fmt::Display for OnePerChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cloth => "a cloth",
+            Self::Threshold => "a threshold",
+            Self::Triangulation => "a triangulation",
+        })
+    }
+}
+
 /// An estimate of the memory that a stage needs for a chunk beside its cloud
 /// (EN-24), in bytes. The constants are those of the first build: OQ-7 is
 /// about them.
@@ -288,15 +331,17 @@ pub struct Memory {
     /// For each point, the columns that it adds included.
     /// [`for_schema`](Self::for_schema) adds what goes by the schema.
     pub per_point: f64,
-    /// Whether it removes points: the columns are then written anew, one after
-    /// the other (DM-10).
+    /// Whether it removes points, or puts them in another order: the columns are then
+    /// written anew, one after the other (DM-10).
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates: the
     /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
     /// cells in.
     pub per_area: f64,
-    /// For each unit of area, the raster that it gives to later stages, which stays
-    /// until the chunk ends.
+    /// The cloth that it lays over the core region and the buffer (ST-18).
+    pub cloth: Option<csf::Parameters>,
+    /// For each unit of area, that of the buffer included, the raster that it gives to
+    /// later stages, which stays until the chunk ends.
     pub product_per_area: f64,
     /// For each unit of area, and for each point that the chunk keeps: the cells
     /// that a chunk holds for a merged raster until it has ended, which take the
@@ -308,6 +353,9 @@ pub struct Memory {
     /// For each point, the product that it gives to later stages, which stays until
     /// the chunk ends: beside what every stage after it needs.
     pub product_per_point: f64,
+    /// The densification of the ground, whose memory goes by the points and by the cells
+    /// of its candidates (ST-19).
+    pub densification: Option<ptd::Parameters>,
 }
 
 impl Memory {
@@ -324,7 +372,25 @@ impl Memory {
 }
 
 /// The descriptions of the stages of a pipeline, in order.
+///
+/// # Panics
+///
+/// When a stage takes the raster of a `load_raster`: only its file says how large the
+/// cells are ([`describe_with`]).
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
+    describe_with(pipeline, |_| None)
+}
+
+/// As [`describe`], for a pipeline of which `cell_of` gives the size of the cells in the
+/// file of the `load_raster` at a place.
+///
+/// # Panics
+///
+/// When it does not, for one whose raster a stage takes.
+pub fn describe_with(
+    pipeline: &Pipeline,
+    cell_of: impl Fn(usize) -> Option<f64>,
+) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
     let mut all: Vec<Description> = all
         .map(|(index, stage)| {
@@ -352,7 +418,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
             {
                 description.memory.product_per_area = CELL / (res * res);
             }
-            if let Some(res) = cell(pipeline, index)
+            if let Some(res) = cell(pipeline, index, &cell_of)
                 && let Some(around) = cells_around(stage.operation(), res)
             {
                 let bands = pipeline.band_count(index);
@@ -368,7 +434,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
                 }
-                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                description.buffer = cell(pipeline, maker, &cell_of).map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
                 });
@@ -401,14 +467,17 @@ pub(crate) fn cells_around(operation: &Operation, res: f64) -> Option<u32> {
 /// By what the raster of a filter of cells can have values beyond the region of a chunk
 /// for the points in it (DM-30): the window of the `rasterize` that its cells come from,
 /// and the cells that this filter and those before it reach. A `spikefree` has no values
-/// there (D357), and counts as one without a window.
-pub(crate) fn beyond(pipeline: &Pipeline, stage: usize) -> (f64, u32) {
-    let res = cell(pipeline, stage).unwrap_or_default();
+/// there (D357), and counts as one without a window. A file has values everywhere: what is
+/// made of them is written in the regions alone, and nothing beyond them.
+pub(crate) fn beyond(pipeline: &Pipeline, stage: usize, res: f64) -> (f64, u32) {
     let (mut at, mut of_points, mut all) = (Some(stage), res, 0_u32);
     while let Some(stage) = at {
         let operation = pipeline.stages()[stage].operation();
         if let Operation::Rasterize { window, .. } = operation {
             of_points = *window;
+        }
+        if let Operation::LoadRaster { .. } = operation {
+            return (res, 0);
         }
         all = all.saturating_add(cells_around(operation, res).unwrap_or_default());
         at = pipeline.connection(stage);
@@ -437,10 +506,16 @@ fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-pub(crate) fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+pub(crate) fn cell(
+    pipeline: &Pipeline,
+    stage: usize,
+    cell_of: impl Fn(usize) -> Option<f64>,
+) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
-    let cell = match pipeline.stages()[pipeline.maker(stage)].operation() {
+    let maker = pipeline.maker(stage);
+    let cell = match pipeline.stages()[maker].operation() {
         Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. } => Some(*res),
+        Operation::LoadRaster { .. } => cell_of(maker),
         // Of the raster that they take, whose stage is the one looked at.
         Operation::Focal { .. } | Operation::PitFill { .. } => None,
         // None of these makes a raster.
@@ -459,8 +534,16 @@ pub(crate) fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
         | Operation::Nothing { .. }
         | Operation::LoadMatrix { .. }
         | Operation::TransformWith { .. }
+        | Operation::ClassifyWithPtd { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
+        | Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. }
+        | Operation::ClassifyWithIvf { .. }
+        | Operation::Sort { .. }
+        | Operation::ClassifyWithCsf { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
@@ -471,16 +554,38 @@ pub(crate) fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
 
+/// The masks of the points that get a class: all that match, those that lose theirs,
+/// the ground.
+const MASKS: f64 = 3.0;
+
 /// The flags of a point, as they were and as they are written anew
 /// (`lasr_algo::compact`).
 const FLAGS: f64 = 2.0;
 
+/// The class of a point as a number, beside the masks of those that match and those
+/// that get one.
+const CLASS: f64 = 8.0 + 2.0 * MASK;
+
+/// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
 /// The values of a metric, and the sorted ones (`lasr_algo::Sample`): the threads of a
 /// raster together hold those of no more points than there are.
 const SAMPLE: f64 = 16.0;
 
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
+
+/// A value of a point.
+const VALUE: f64 = 8.0;
+
+/// The points put together by their voxels or cells (FX-17), or an array of the cells
+/// that takes no more, and the point that each keeps.
+const GROUPED: f64 = 40.0;
+
+/// The neighbours of the voxels, when each point has one to itself (FX-17).
+const AROUND: f64 = 60.0;
+
+/// The coordinates of a point as numbers, and whether it is ground.
+const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
@@ -522,8 +627,10 @@ impl Description {
             attributes: Attributes::default(),
             loads: None,
             buffer: None,
+            measures_space: false,
             needs_order: false,
             keeps_chunks: None,
+            one_per_chunk: None,
             memory: Memory::default(),
         };
         let d = &mut description;
@@ -641,6 +748,10 @@ impl Description {
                     }
                 }
             }
+            // Its window is counted by the plan, which has the file.
+            Operation::LoadRaster { .. } => {
+                d.product = Product::Raster(Files::None);
+            }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;
             }
@@ -656,6 +767,7 @@ impl Description {
                 d.result_key = (files != Files::None).then_some("spikefree");
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
                 d.loads = Some(Loads::Surface);
+                d.one_per_chunk = Some(OnePerChunk::Triangulation);
                 d.buffer = Some(BufferNeed::of_metres(SURFACE_BUFFER));
                 // With the coordinates in the scale of the run.
                 d.memory.per_point += of_surface() + 3.0 * COORDINATE;
@@ -671,6 +783,22 @@ impl Description {
                 d.result_key = (files != Files::None).then_some(key);
                 d.loads = Some(Loads::Connection);
             }
+            Operation::ClassifyWithPtd { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that get none keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Densification);
+                d.one_per_chunk = Some(OnePerChunk::Triangulation);
+                // As in lasR (`LASRptd::need_buffer`), whatever its parameters.
+                d.buffer = Some(BufferNeed::of_metres(30.0));
+                d.measures_space = true;
+                // Of the lowest points of a cell the first counts.
+                d.needs_order = true;
+                d.memory.per_point += CLASS;
+                d.memory.densification = Some(*parameters);
+            }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);
                 d.result_key = Some("write_las");
@@ -678,6 +806,81 @@ impl Description {
                 d.attributes.reads = Names::AllBut(BTreeSet::new());
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
+            }
+            Operation::SamplingVoxel { res, .. } => {
+                // A random order is made of all three.
+                d.attributes.reads = filtered(&XYZ);
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::SamplingPixel {
+                res,
+                method,
+                use_attribute,
+                ..
+            } => {
+                d.attributes.reads = match (method, Operand::parse(use_attribute)) {
+                    (PixelMethod::Min | PixelMethod::Max, Some(value)) => {
+                        d.memory.per_point += VALUE;
+                        filtered(&[canonical::X, canonical::Y, value.name()])
+                    }
+                    _ => filtered(&XYZ),
+                };
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::SamplingPoisson {
+                distance,
+                shuffle_size,
+            } => {
+                d.attributes.reads = filtered(&XYZ);
+                // Whether a point stays depends on others at any distance, and in a
+                // random order hardly on those beyond this (D272).
+                let reach = if *shuffle_size > 0 { 5.0 } else { 1.0 };
+                goes_by_neighbours(d, reach * distance, *distance);
+                d.memory.per_point += AROUND;
+                d.memory.compacts = true;
+            }
+            Operation::FilterGrid { res, .. } => {
+                d.attributes.reads = filtered(&XYZ);
+                goes_by_cells(d, [*res; 2], *res);
+                d.memory.compacts = true;
+            }
+            Operation::ClassifyWithIvf { res, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not isolated keep theirs.
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
+                // The voxels around that of a point, whole.
+                goes_by_cells(d, [2.0 * res[0], 2.0 * res[1]], res[0].max(res[1]));
+                d.memory.per_point += AROUND;
+            }
+            Operation::Sort { spatial } => {
+                if *spatial {
+                    d.attributes.reads = filtered(&[canonical::X, canonical::Y]);
+                    d.loads = Some(Loads::Order);
+                    d.needs_order = true;
+                    d.memory.per_point += GROUPED;
+                    d.memory.compacts = true;
+                }
+            }
+            Operation::ClassifyWithCsf { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not ground keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Cloth);
+                d.one_per_chunk = Some(OnePerChunk::Cloth);
+                d.measures_space = true;
+                // As in lasR (`LASRcsf::need_buffer`), and no more: with other points
+                // the cloth is another one.
+                let width = 5.0 * f64::from(parameters.cloth_resolution);
+                d.buffer = Some(BufferNeed::of(width));
+                // The first of points equally near a particle is the ground there.
+                d.needs_order = true;
+                d.memory.per_point += CLOTHED + MASKS * MASK;
+                d.memory.cloth = Some(*parameters);
             }
             Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
                 let class = canonical::CLASSIFICATION;
@@ -697,6 +900,7 @@ impl Description {
                     d.memory.per_point += for_each(|n| ipf::bytes(n, n));
                 } else {
                     d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    d.one_per_chunk = Some(OnePerChunk::Threshold);
                     // The mean of all distances (D254).
                     d.needs_order = true;
                     // The buffers of the threads are in `Execute::needs`.
@@ -721,6 +925,30 @@ impl Description {
 const RGB: [&str; 3] = ["R", "G", "B"];
 
 const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// Says of a stage that what it does to a point goes by those up to `reach` around it,
+/// in voxels, cells or distances of the size `cell` (FX-17 to FX-21). Of equal points
+/// the first counts.
+fn goes_by_neighbours(d: &mut Description, reach: f64, cell: f64) {
+    d.loads = Some(Loads::Neighbours);
+    d.buffer = Some(BufferNeed {
+        cell,
+        ..BufferNeed::of(reach)
+    });
+    d.needs_order = true;
+    d.memory.per_point += GROUPED;
+}
+
+/// The same of a stage that goes by whole cells, which reach up to `x` and `y` from a
+/// point. A disc is grown by a distance, and beyond its edge a corner of a cell can be as
+/// far as the diagonal.
+fn goes_by_cells(d: &mut Description, [x, y]: [f64; 2], cell: f64) {
+    goes_by_neighbours(d, x.max(y), cell);
+    d.loads = Some(Loads::Cells);
+    if let Some(need) = &mut d.buffer {
+        need.by_query = x.hypot(y);
+    }
+}
 
 /// The bytes for each point of what `bytes` says of many points.
 fn for_each(bytes: impl Fn(usize) -> u64) -> f64 {

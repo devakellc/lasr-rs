@@ -115,7 +115,8 @@ impl Counts {
     }
 }
 
-/// The cells of a merged raster in the region of a chunk of the run, whichever.
+/// The cells of a merged raster without a window that a chunk of the run writes,
+/// whichever.
 pub struct Regions {
     blocks: Vec<Block>,
     /// The same, to look them up.
@@ -129,7 +130,7 @@ impl Regions {
     ///
     /// Those of [`Grid::aligned`](lasr_core::Grid::aligned).
     pub fn new(merged: &MergedCells, chunks: &Chunks) -> Result<Self, Error> {
-        let blocks = merged.regions(chunks)?;
+        let blocks = merged.written(chunks)?;
         let edges = |b: &Block| [b.cols.start, b.rows.start, b.cols.end, b.rows.end].map(f64::from);
         Ok(Self {
             boxes: Boxes::new(blocks.iter().map(edges)),

@@ -252,27 +252,32 @@ fn a_warning_comes_once() {
     assert!(done.warnings[0].contains("not written"));
 }
 
-/// Ten points with more extra-bytes descriptors than are read (D166), of a byte
-/// each, all with a minimum and a maximum.
+/// Ten points with more extra-bytes descriptors than are read (D166).
 fn with_many_descriptors() -> Vec<u8> {
+    let names: Vec<String> = (0..=MAX_DESCRIPTORS).map(|i| format!("a{i:05}")).collect();
+    with_descriptors(&names)
+}
+
+/// Ten points with extra bytes of these names, of a byte each, all with a minimum
+/// and a maximum.
+fn with_descriptors<N: AsRef<str>>(names: &[N]) -> Vec<u8> {
     const OF_A_RECORD: usize = 341;
-    let count = MAX_DESCRIPTORS + 1;
+    let count = names.len();
     let source = std::fs::read(data("synthetic/formats/las1.2_pdrf0.las")).unwrap();
     let short = |at: usize| usize::from(u16::from_le_bytes([source[at], source[at + 1]]));
     let (start, length) = (short(96), short(105));
     let mut records = Vec::new();
-    let all: Vec<usize> = (0..count).collect();
-    for some in all.chunks(OF_A_RECORD) {
+    for some in names.chunks(OF_A_RECORD) {
         let mut header = [0; 54];
         header[2..11].copy_from_slice(b"LASF_Spec");
         header[18] = 4;
         header[20..22].copy_from_slice(&(192 * some.len() as u16).to_le_bytes());
         records.extend(header);
-        for i in some {
+        for name in some {
             let mut descriptor = [0; 192];
             (descriptor[2], descriptor[3]) = (1, 0b110);
-            let name = format!("a{i:05}");
-            descriptor[4..10].copy_from_slice(name.as_bytes());
+            let name = name.as_ref().as_bytes();
+            descriptor[4..4 + name.len()].copy_from_slice(name);
             descriptor[88] = 200;
             records.extend(descriptor);
         }
@@ -314,6 +319,79 @@ fn a_changed_attribute_loses_its_range() {
         });
         assert_eq!(found, expected, "{file}");
     }
+}
+
+/// What the plan of a pipeline that writes a file warns of.
+fn told(files: &[String], stages: &Value, dir: &Dir) -> Result<Vec<String>, String> {
+    let mut stages = stages.clone();
+    let writer = json!({"algoname": "write_las", "output": "a.las"});
+    stages.as_array_mut().unwrap().push(writer);
+    planned(&document(files, &stages, dir), |_, reads, _| {
+        Ok(reads.warnings().iter().map(ToString::to_string).collect())
+    })
+}
+
+/// The hint for a name that extra bytes of a source have, and that they are not carried
+/// under, is the name that they are carried under, never the standard attribute that it
+/// is short for: with that the wrong one would be removed (ST-6, DM-3).
+#[test]
+fn a_name_that_extra_bytes_have_in_their_file() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("in.las"), with_descriptors(&["h", "class", "i"])).unwrap();
+    std::fs::write(dir.0.join("b.las"), with_descriptors(&["class"])).unwrap();
+    let one = [dir.text("in.las")];
+    let plain = data("synthetic/formats/las1.2_pdrf1.las");
+    for (stage, key) in [("remove_attributes", "names"), ("keep_attributes", "keep")] {
+        let of = |files: &[String], names: &[&str]| {
+            let told = told(files, &json!([{"algoname": stage, key: names}]), &dir).unwrap();
+            told.iter().find(|w| w.contains("have no")).cloned()
+        };
+        let found = of(&one, &["class", "i"]).unwrap();
+        let expected = "'class' (write 'extrabytes_1' if that is meant), 'i' (write \
+                        'extrabytes_2' if that is meant); they";
+        assert!(found.contains(expected), "{found}");
+        // What it says to write is right.
+        assert_eq!(of(&one, &["extrabytes_1", "extrabytes_2"]), None);
+        // Also when a source before it has none.
+        let found = of(&[plain.clone(), one[0].clone()], &["class"]).unwrap();
+        assert!(found.contains("(write 'extrabytes_1' if"), "{found}");
+        let found = of(&[one[0].clone(), dir.text("b.las")], &["class"]).unwrap();
+        let expected = "(write 'extrabytes_1' or 'extrabytes_0' if that is meant)";
+        assert!(found.contains(expected), "{found}");
+        // Named beside it, or gone before, it is no hint, and nor is another.
+        let found = of(&one, &["class", "extrabytes_1"]).unwrap();
+        assert!(found.contains("'class'; it is ignored"), "{found}");
+    }
+    let remove = |name: &str| json!({"algoname": "remove_attributes", "names": [name]});
+    let stages = json!([remove("extrabytes_1"), remove("class")]);
+    let found = told(&one, &stages, &dir).unwrap();
+    let last = found.last().unwrap();
+    assert!(last.contains("'class'; it is ignored"), "{found:?}");
+}
+
+/// A name that may be one of the descriptors that were not read is refused (D210), and
+/// one that can be none of them told (ST-6).
+#[test]
+fn a_name_that_may_not_have_been_read() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("in.las"), with_many_descriptors()).unwrap();
+    let of = |name: &str| {
+        let stage = json!({"algoname": "remove_attributes", "names": [name]});
+        told(&[dir.text("in.las")], &json!([stage]), &dir)
+    };
+    let error = of("foo").unwrap_err();
+    assert!(
+        error.contains("'foo'") && error.contains("left out"),
+        "{error}"
+    );
+    let told = of("NIR").unwrap();
+    assert!(
+        told.len() == 1 && told[0].contains("'NIR'; it is ignored"),
+        "{told:?}"
+    );
+    // One of the descriptors may have the name that is short for another attribute.
+    let told = of("i").unwrap();
+    assert!(told[0].contains("'i'; it is ignored"), "{told:?}");
 }
 
 /// The CRS is that of the first source (DM-39), also when a VPC does not say it
@@ -436,9 +514,12 @@ fn memory() {
     assert_eq!([second[0].run, second[1].run], [WAITING_MEMORY; 2]);
     assert_eq!([own[0].run, own[1].run], [0; 2]);
     // As columns and as a record: 1,000 points are all that there are.
-    let point = first[0].chunk / 1_000;
+    let point = first[0].point;
     assert!((2 * 20..2 * 60).contains(&point), "{point}");
-    assert_eq!(first[1].chunk, first[0].chunk);
+    assert_eq!(
+        first.map(|of| (of.point, of.at_most)),
+        [(point, 1_000 * point); 2]
+    );
 
     // One of which the catalog says that it has many.
     let many = 10_000_000;
@@ -453,7 +534,7 @@ fn memory() {
         {"algoname": "write_las", "output": dir.text("a.las")}]});
     planned(&document, |_, _, outputs| {
         let stage = outputs.stages().next().unwrap();
-        let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).chunk);
+        let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).at_most);
         assert_eq!((one, eight), (100_000 * point, 450_000 * point));
         assert_eq!(outputs.memory(stage + 1, 8), LasMemory::default());
         Ok(())

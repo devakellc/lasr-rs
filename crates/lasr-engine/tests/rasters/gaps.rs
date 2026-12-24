@@ -352,6 +352,11 @@ fn a_surface_has_no_values_between_files() {
 }
 
 fn check(seeds: std::ops::Range<u64>) {
+    let (with_gap, values) = check_these(seeds);
+    assert!(with_gap > 0 && values > 0, "{with_gap} {values}");
+}
+
+fn check_these(seeds: std::ops::Range<u64>) -> (usize, usize) {
     let (mut with_gap, mut values) = (0, 0);
     for seed in seeds {
         let mut r = Rng(seed);
@@ -402,7 +407,109 @@ fn check(seeds: std::ops::Range<u64>) {
         let plan = Input::of(&text);
         with_gap += usize::from(plan.plan().chunks().buffer().width() > alone + 0.5 * res);
     }
-    assert!(with_gap > 0 && values > 0, "{with_gap} {values}");
+    (with_gap, values)
+}
+
+/// The box of a region and the cells of the points on its lines leave a corner of the
+/// block around both: a filter writes the value that it has there too (DM-30).
+#[test]
+fn a_corner_beside_the_cells_of_a_region_is_written() {
+    check_these(137..138);
+}
+
+/// The raster of a file has values where no chunk is: a filter of it gives those of the
+/// whole file in the regions of the chunks, wherever the file begins and ends, and none
+/// between them.
+#[test]
+fn a_filter_of_a_file_has_values_in_the_regions_alone() {
+    let dir = Dir::new();
+    let files = written(&dir, &three_tiles());
+    let mut r = Rng(5);
+    // Farther than the tiles to the west, the north and the south, and less to the east.
+    let whole = Dir::new();
+    let ends = tile(&mut r, [90.0, 193.0, 165.0, 225.0], 9000);
+    let of_whole = written(&whole, &[ends]);
+    let base = |to: &Dir| {
+        json!([{"algoname": "rasterize", "res": 1, "method": "max",
+            "output": to.text("base.tif")}])
+    };
+    let made = run(&of_whole, &json!({}), &base, 1);
+    let file = whole.text("base.tif");
+    std::fs::write(&file, &made.files["base.tif"]).unwrap();
+    let raster = made.image("base.tif");
+    let place = |image: &Image, at: usize| {
+        let ncols = image.size[0] as usize;
+        let [col, row] = [at % ncols, at / ncols].map(|v| v as f64);
+        [image.origin[0] + col + 0.5, image.origin[1] - row - 0.5]
+    };
+    let value = |image: &Image, [x, y]: [f64; 2]| {
+        let [col, row] = [x - image.origin[0], image.origin[1] - y].map(f64::floor);
+        let is_in =
+            col >= 0.0 && row >= 0.0 && col < image.size[0] as f64 && row < image.size[1] as f64;
+        let at = is_in.then(|| row as usize * image.size[0] as usize + col as usize);
+        at.map_or(NODATA, |at| image.bands[0].1[at])
+    };
+    let expected = focal_of(&raster, 7.0, "mean");
+    let stages = |dir: &Dir| {
+        json!([
+            {"algoname": "load_raster", "uid": "r", "file": file},
+            {"algoname": "focal", "uid": "a", "connect": "r", "size": 7,
+                "output": dir.text("a.tif")},
+            {"algoname": "pit_fill", "uid": "b", "connect": "a", "output": dir.text("b.tif")},
+            {"algoname": "focal", "connect": "b", "size": 3, "fun": "max",
+                "output": dir.text("c.tif")},
+        ])
+    };
+    let one = run(&files, &json!({"chunk": 1e6}), &stages, 1);
+    // Squares go on where their files end: nothing lies between them here.
+    let is_by_file = |catalog: &Value| *catalog == json!({});
+    let mut before = None;
+    for (catalog, threads) in [
+        (json!({"chunk": 1e6}), 1),
+        (json!({}), 1),
+        (json!({}), 4),
+        (json!({"chunk": 9}), 4),
+    ] {
+        let found = run(&files, &catalog, &stages, threads);
+        for name in ["a.tif", "b.tif", "c.tif"] {
+            let (image, of_one) = (found.image(name), one.image(name));
+            assert_eq!((image.size, image.origin), (of_one.size, of_one.origin));
+            let (mut inside, mut between) = (0, 0);
+            for (at, found) in image.bands[0].1.iter().enumerate() {
+                let [x, y] = place(&image, at);
+                let of_file = match name {
+                    "a.tif" => value(&expected, [x, y]),
+                    _ => of_one.bands[0].1[at],
+                };
+                let is_between = [(121.0, 126.0), (147.0, 152.0)]
+                    .iter()
+                    .any(|&(a, b)| a < x && x < b);
+                if is_between && is_by_file(&catalog) {
+                    between += usize::from(of_file != NODATA);
+                    assert_eq!(*found, NODATA, "{name} {catalog} {x} {y}");
+                } else {
+                    inside += usize::from(of_file != NODATA);
+                    assert_eq!(
+                        found.to_bits(),
+                        of_file.to_bits(),
+                        "{name} {catalog} {x} {y}: {found} {of_file}"
+                    );
+                }
+            }
+            assert!(
+                inside > 1000 && (!is_by_file(&catalog) || between > 100),
+                "{inside} {between}"
+            );
+        }
+        if is_by_file(&catalog) {
+            let files = found.files;
+            assert!(before.is_none_or(|before| before == files));
+            before = Some(files);
+        }
+    }
+    // For the gaps nothing more is read than the filters take around a cell.
+    let width = Input::new(&files, &json!({}), &stages(&dir));
+    assert_eq!(width.plan().chunks().buffer().width(), 3.0 + 23.0 + 1.0);
 }
 
 #[test]

@@ -2,9 +2,13 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cells;
+mod cloth;
 mod delete;
+mod densify;
 mod filtered;
 mod info;
+mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
@@ -112,17 +116,18 @@ pub(super) fn made<'p, 'c: 'p>(
             })?;
             stage.and_then(some)
         }
+        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::LoadRaster { .. } => some(load_raster::Load::new(setup)),
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+        {
+            some(matrix::transform())
+        }
         Operation::WriteLas { .. } => {
             let Making {
                 files, warnings, ..
             } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
-        }
-        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
-        Operation::TransformWith { .. }
-            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
-        {
-            some(matrix::transform())
         }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))
@@ -132,6 +137,24 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => some(densify::ground(setup, *parameters, *ring, *class)),
+        // Without `spatial` it does nothing (ST-20).
+        Operation::Sort { spatial: false } => None,
+        Operation::Sort { spatial: true } => some(cells::sort(setup)?),
+        Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. } => some(cells::keep(setup)),
+        Operation::ClassifyWithIvf { res, n, class } => {
+            some(cells::isolated(setup, *res, *n, *class))
+        }
+        Operation::ClassifyWithCsf { parameters, class } => {
+            some(cloth::ground(setup, *parameters, *class))
+        }
         Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))

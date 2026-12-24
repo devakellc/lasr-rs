@@ -6,13 +6,14 @@ use std::ops::Range;
 use lasr_algo::cells::Cells;
 use lasr_algo::focal::{Function, Window, focal};
 use lasr_algo::pit_fill::{self, pit_fill};
-use lasr_core::{Cell, Crs, NODATA, RasterView};
+use lasr_core::{Cell, NODATA, RasterView};
 
-use crate::describe::{PIT_FILL_CELL, SURFACE_BUFFER, cell, cells_around};
+use crate::describe::{PIT_FILL_CELL, SURFACE_BUFFER, cells_around};
 use crate::engine::Setup;
-use crate::pipeline::{Operation, Pipeline};
+use crate::pipeline::Operation;
 use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch};
+use crate::reads::ReadPlan;
 use crate::result::StageResult;
 use crate::runner::Error;
 
@@ -34,15 +35,17 @@ enum Filter {
     PitFill(pit_fill::Parameters),
 }
 
-/// How far from a cell of the raster of a stage the points can lie by which it goes.
-fn reach(pipeline: &Pipeline, stage: usize, metres_of_unit: f64) -> f64 {
-    let res = cell(pipeline, stage).unwrap_or_default();
+/// How far from a cell of the raster of a stage the points can lie by which it goes: 0
+/// for that of a file.
+fn reach(plan: &ReadPlan<'_>, stage: usize) -> f64 {
+    let pipeline = plan.pipeline();
+    let res = plan.cell(stage).unwrap_or_default();
     let (mut at, mut all) = (Some(stage), 0.0);
     while let Some(stage) = at {
         let operation = pipeline.stages()[stage].operation();
         all += match operation {
             Operation::Rasterize { res, window, .. } => ((window - res) / 2.0).max(0.0),
-            Operation::Spikefree { .. } => SURFACE_BUFFER / metres_of_unit,
+            Operation::Spikefree { .. } => SURFACE_BUFFER / plan.metres_of_unit(stage),
             _ => f64::from(cells_around(operation, res).unwrap_or_default()) * res,
         };
         at = pipeline.connection(stage);
@@ -54,11 +57,10 @@ impl Filtered {
     /// `None` for a stage that filters no cells.
     pub(super) fn new(
         setup: &Setup<'_, '_>,
-        crs: Option<&Crs>,
     ) -> Result<Option<Self>, Box<dyn std::error::Error + Send + Sync>> {
         let (plan, index) = (setup.plan(), setup.index());
         let pipeline = plan.pipeline();
-        let Some(res) = cell(pipeline, index) else {
+        let Some(res) = plan.cell(index) else {
             return Ok(None);
         };
         let filter = match setup.stage().operation() {
@@ -72,7 +74,7 @@ impl Filtered {
             filter,
             names: pipeline.bands(index),
             res,
-            reach: reach(pipeline, index, plan.metres_of_unit(crs)),
+            reach: reach(plan, index),
         }))
     }
 

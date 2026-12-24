@@ -171,7 +171,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Operation::Rasterize { window, .. } => Some(*window),
             _ => None,
         };
-        let filtered = Filtered::new(setup, crs.as_ref())?;
+        let filtered = Filtered::new(setup)?;
         let res = match (stage.operation(), &filtered) {
             (Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. }, _) => *res,
             (_, Some(filtered)) => filtered.res(),
@@ -200,7 +200,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     height_buffer: *height_buffer,
                 };
                 let moved = moved.as_ref();
-                Makes::Surface(Spikefree::new(setup, parameters, crs.as_ref(), moved)?)
+                Makes::Surface(Spikefree::new(setup, parameters, moved)?)
             }
             _ => match filtered {
                 Some(filtered) => Makes::Filtered(filtered),
@@ -222,7 +222,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let independent = plan.pipeline().catalog().independent_files;
         let of_run = || {
             let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
-            cells.reaching(plan.cells_beyond(index), chunks)
+            match makes {
+                Makes::Filtered(_) => cells.reaching(plan.cells_beyond(index), chunks),
+                _ => Ok(cells),
+            }
         };
         let windows = match setup.is_taken() {
             true => {
@@ -400,10 +403,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         patches: Vec<Patch>,
     ) -> Result<RasterWindow, Error> {
         let cells = windows.around(chunk).map_err(of_grid)?;
-        let complete = windows.complete_from(chunk, self.makes.reach());
+        let complete = windows.complete(self.plan.chunks(), chunk, self.makes.reach());
         let complete = complete.map_err(of_grid)?;
         let layout = self.layout(&cells)?;
-        Ok(RasterWindow::new(&cells, &complete, &layout, patches))
+        Ok(RasterWindow::new(&cells, complete, &layout, patches))
     }
 
     /// What a filter makes of the raster that the stage takes.
@@ -952,7 +955,7 @@ impl Execute for Rasterize<'_, '_> {
             To::Nothing => Needs::default(),
             To::Run(merged) => Needs {
                 run: merged.layout.memory(self.limit),
-                chunk: 0,
+                ..Needs::default()
             },
             To::Chunks { largest, vrt, .. } => Needs {
                 // The names of the files that wait for the VRT.
@@ -960,6 +963,7 @@ impl Execute for Rasterize<'_, '_> {
                     .as_ref()
                     .map_or(0, |_| 1024 * self.plan.chunks().len() as u64),
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
+                ..Needs::default()
             },
         };
         Needs {
