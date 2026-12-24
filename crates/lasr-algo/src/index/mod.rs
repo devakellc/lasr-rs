@@ -289,7 +289,7 @@ impl<const D: usize> Space<D> {
     fn squared_radius(&self, radius: f64) -> f64 {
         if radius > 0.0 {
             let steps = whole(radius / self.unit);
-            // What is at the position is within any radius, also one whose
+            // What is at the position is within any radius, also within one whose
             // square is too small for a number.
             (steps * steps).max(f64::MIN_POSITIVE)
         } else {

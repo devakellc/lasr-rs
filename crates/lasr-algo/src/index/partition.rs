@@ -29,7 +29,7 @@ const BANDS: usize = 256;
 /// The points of a cloud in the plane, by where they are.
 ///
 /// Of the points of a shape `visit_…` gives the numbers one by one, in an order
-/// that depends on the points alone, until it is told to stop; `in_…` puts them
+/// that depends on the points and the shape alone, until it is told to stop; `in_…` puts them
 /// into a buffer in the order of their numbers.
 #[derive(Clone, Debug)]
 pub struct Partition {
@@ -117,7 +117,9 @@ impl Partition {
         let (Some((left, right)), Some((bottom, top))) = (x, y) else {
             return ControlFlow::Continue(());
         };
-        self.visit([left, bottom], [right, top], &mut |item| found(item.id))
+        self.visit([left, bottom], [right, top], &|_, _| false, &mut |item| {
+            found(item.id)
+        })
     }
 
     /// The points nearer to a position than `radius`. A point at the radius
@@ -133,12 +135,16 @@ impl Partition {
         if limit == 0.0 || !centre.is_somewhere() {
             return ControlFlow::Continue(());
         }
+        let grid = match &self.cells {
+            Cells::Grid(grid) => grid,
+            Cells::Tree(tree) => return tree.visit_circle(centre, limit, found),
+        };
         // A step more on each side than the circle, for the rounding of its own
         // edges. The conversions saturate.
         let reach = self.space.weights.map(|w| limit.sqrt() / w);
         let min = std::array::from_fn(|axis| (centre.0[axis] - reach[axis] - 1.0).floor() as i32);
         let max = std::array::from_fn(|axis| (centre.0[axis] + reach[axis] + 1.0).ceil() as i32);
-        self.visit(min, max, &mut |item| {
+        grid.visit(min, max, &mut |item| {
             if self.space.squared(centre, &item.at) < limit {
                 found(item.id)?;
             }
@@ -162,15 +168,29 @@ impl Partition {
         // The products of two differences below 2^31, and the difference of two
         // such products, fit in 64 bits.
         let small = (0..2).all(|axis| max[axis].checked_sub(min[axis]).is_some());
-        self.visit(min, max, &mut |item| {
-            let inside = if small {
-                in_triangle(corners, item.at, |a, b, c, d| (a * b).cmp(&(c * d)) as i32)
+        let sides = |p: [i32; 2]| {
+            if small {
+                sides(corners, p, |a, b, c, d| (a * b).cmp(&(c * d)) as i32)
             } else {
-                in_triangle(corners, item.at, |a, b, c, d| {
+                sides(corners, p, |a, b, c, d| {
                     (i128::from(a) * i128::from(b)).cmp(&(i128::from(c) * i128::from(d))) as i32
                 })
-            };
-            if inside {
+            }
+        };
+        // To which side of an edge its third corner is: the inside.
+        let way = sides(c)[0];
+        // Whether all of a box is beyond one of the edges.
+        let outside = |min: [i32; 2], max: [i32; 2]| {
+            let corners = [min, [min[0], max[1]], [max[0], min[1]], max].map(sides);
+            (0..3).any(|edge| {
+                let beyond = |side: i32| corners.iter().all(|sides| sides[edge] == side);
+                (way >= 0 && beyond(-1)) || (way <= 0 && beyond(1))
+            })
+        };
+        self.visit(min, max, &outside, &mut |item| {
+            // On no side of the edges, or on the same: whichever way the corners go.
+            let sides = sides(item.at);
+            if sides.iter().all(|&s| s >= 0) || sides.iter().all(|&s| s <= 0) {
                 found(item.id)?;
             }
             ControlFlow::Continue(())
@@ -193,16 +213,18 @@ impl Partition {
         collect(found, |push| self.visit_triangle(corners, push));
     }
 
-    /// Calls `f` for the points of a closed box of stored coordinates.
+    /// Calls `f` for the points of a closed box of stored coordinates. It may
+    /// leave out those of a part of it that is `outside` the shape.
     fn visit<B>(
         &self,
         min: [i32; 2],
         max: [i32; 2],
+        outside: &impl Fn([i32; 2], [i32; 2]) -> bool,
         f: &mut impl FnMut(&Item<2>) -> ControlFlow<B>,
     ) -> ControlFlow<B> {
         match &self.cells {
             Cells::Grid(grid) => grid.visit(min, max, f),
-            Cells::Tree(tree) => tree.visit_box(min, max, f),
+            Cells::Tree(tree) => tree.visit_box(min, max, outside, f),
         }
     }
 
@@ -236,23 +258,21 @@ fn collect(
     found.sort_unstable();
 }
 
-/// Whether a point of the box of a triangle is in the triangle. `turn` gives the
-/// sign of `a × b − c × d`.
+/// On which side of each edge of a triangle a point of its box is, 0 on the line.
+/// `turn` gives the sign of `a × b − c × d`.
 #[inline]
-fn in_triangle(
+fn sides(
     corners: [[i32; 2]; 3],
     p: [i32; 2],
     turn: impl Fn(i64, i64, i64, i64) -> i32,
-) -> bool {
+) -> [i32; 3] {
     let [px, py] = p.map(i64::from);
     let side = |from: [i32; 2], to: [i32; 2]| {
         let ([fx, fy], [tx, ty]) = (from.map(i64::from), to.map(i64::from));
         turn(tx - fx, py - fy, ty - fy, px - fx)
     };
     let [a, b, c] = corners;
-    let sides = [side(a, b), side(b, c), side(c, a)];
-    // On no side of the edges, or on the same: whichever way the corners go.
-    sides.iter().all(|&s| s >= 0) || sides.iter().all(|&s| s <= 0)
+    [side(a, b), side(b, c), side(c, a)]
 }
 
 /// The first and the last stored number whose coordinate is from `min` to `max`,

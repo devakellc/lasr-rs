@@ -4503,7 +4503,8 @@ The stages of phase 3 and later ask them what is near a point or inside a shape:
   a buffer that its caller keeps. The memory of an index grows with the number of
   points alone, whatever their box and the number of cells, and is known before
   it is built (EN-13): at most 14 bytes a point for a tree in the plane, 18 in
-  space, 18 for a partition, and 42 while a partition is built, 44 for groups.
+  space, 18 for a partition and 42 while it is built, and 32 for groups while they
+  are built.
 - **SX-6.** No cloud that a file can hold makes an index slow for its size alone:
   any number of points on one spot, on a line, or in groups far apart. A partition
   whose points are in a few of its cells is a tree in their place. What a query
@@ -5328,9 +5329,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
 | V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
 | V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both, but none, with a warning, when no chunk gives a point and one failed (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
-| V305 | A radius given to `query_sphere` and `rknn` (`PointCloud.cpp`) goes to nanoflann as it is, where it is the square of a radius: `classify_with_ipf` with `radius` 20 looks 4.47 m far and classes all 113 points of `edges/tiles/west.las` with `n` 2 as noise, where within 20 m none has so few neighbours (run in the reference image). `geometry_features` and the metrics of neighbourhoods use the same functions (read) | A radius is a radius (SX-1). The stages that take one: OQ-259 | Defect; right only for a radius of 1 |
+| V305 | A radius given to `query_sphere` and `rknn` (`PointCloud.cpp`) goes to nanoflann as it is, where it is the square of a radius: `classify_with_ipf` with `radius` 20 looks 4.47 m far and classes all 113 points of `edges/tiles/west.las` with `n` 2 as noise, where within 20 m none has so few neighbours, and `geometry_features` and `neighborhood_metrics` look as far as the root too (run in the reference image) | A radius is a radius (SX-1). The stages that take one: OQ-259 | Defect; right only for a radius of 1 |
 | V306 | Distances are computed on coordinates, whose rounding decides whether a point at the radius itself is inside, and which of several at the same distance is nearer: around 10 million points of a benchmark tile, in steps of 0.01, nanoflann finds 5,098 more points within 1 m than are nearer than 1.00 m, and in space the order of ties is that of the tree | Distances are computed on the stored integers (SX-2), and ties are in the order of the points (SX-4) | The result depends on no offset and no order of work |
-| V307 | `knn` with a filter looks for more points until `k` match, but goes on counting from those of the search before: it returns fewer than `k`. `classify_with_sor` with `k` 8, `m` 0 and the filter `Z > 112`, which 41 of the 113 points of `edges/tiles/west.las` match, classes none, where 50 are beyond the mean. When no point matches it doubles what it asks for until the memory is gone: the process was ended at 6 GB (run in the reference image) | The `k` nearest of the points that match, all when they are fewer (SX-1) | Defect |
+| V307 | `knn` with a filter looks for more points until `k` match, but goes on counting from those of the search before: it returns fewer than `k`. `classify_with_sor` with `k` 8, `m` 0 and the filter `Z > 112`, which 41 of the 113 points of `edges/tiles/west.las` match, classes none, where 19 of these 41 are beyond their mean. When no point matches it doubles what it asks for until the memory is gone: the process was ended at 6 GB (run in the reference image) | The `k` nearest of the points that match, all when they are fewer (SX-1) | Defect |
 | V308 | A point is in a triangle when it is within 0.00014 m of an edge (`EPSILON`, 2e-8, against the square of the distance, `Shape.cpp`) | Decided without rounding on stored integers, edges included (SX-2) | Two triangles that share an edge leave nothing between them, so that no tolerance is needed; with steps from 0.001 a point off an edge by less is rare |
 | V349 | `classify_with_sor` reads `m` as a whole number: on the 113 points of `edges/tiles/west.las` with `k` 8, `m` 0.5 and 0.99 classify the 45 points of 0, and 1.5 the 17 of 1 (run in the reference image). Its builder takes a whole number too | `m` as given (FX-23, D291) | A number that is written is used; the pipelines of lasR's builders give the same |
 | V350 | `classify_with_sor` with `k` as large as the number of points or larger classifies none, without a word: of 113 points `k` 112 finds 17, and 113 and 500 none (run in the reference image). The search returns nothing, and the mean of all is not a number | The mean over the neighbours there are (FX-23, D292) | A chunk of few points is not left out silently |
@@ -7458,7 +7459,11 @@ P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
 - V305 to V308 are new: the radius that lasR takes for its square, the rounding
   of its distances, the neighbours that it loses with a filter, and its tolerance
   around triangles.
-- New: OQ-259 to OQ-261.
+- New: OQ-259 to OQ-261, answered by D288 to D290.
+- After the review: a partition of crowded points, which is a tree, leaves out
+  what is in the box of a circle or a triangle and not in the shape (SX-6). Groups
+  take 32 bytes a point while they are built, not 48, and a test holds the memory
+  of building each index. A point is within any radius of itself.
 
 P3c-2, the kernels of noise (2026-12-24), `lasr_algo::sor` and `lasr_algo::ipf`:
 
