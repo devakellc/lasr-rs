@@ -17,11 +17,14 @@
 //! and both name attributes the same way ([`operand`], DM-5, DM-6). The
 //! engine gives them the text of a pipeline, which its model carries as it
 //! is.
+//!
+//! [`mod@csf`] finds ground points by a cloth simulation (ST-18).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
 pub mod counts;
+pub mod csf;
 mod error;
 pub mod filter;
 pub mod mask;

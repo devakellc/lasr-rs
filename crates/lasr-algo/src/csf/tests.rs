@@ -1,0 +1,566 @@
+//! The cloth against a plain translation of lasR's code that works on one
+//! particle after the other, on random and on nasty clouds and for several
+//! numbers of threads; and against lasR's own results (`tests/golden/csf`, made
+//! by `tools/reference/run.sh csf`).
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+/// A deterministic sequence (SplitMix64).
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn of<T: Copy>(&mut self, all: &[T]) -> T {
+        all[self.below(all.len())]
+    }
+
+    /// From 0 to below 1.
+    fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+}
+
+#[derive(Clone, Default)]
+struct Cloud {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    z: Vec<f64>,
+}
+
+impl Cloud {
+    fn new(points: &[[f64; 3]]) -> Self {
+        let axis = |axis: usize| points.iter().map(|p| p[axis]).collect();
+        Self {
+            x: axis(0),
+            y: axis(1),
+            z: axis(2),
+        }
+    }
+
+    fn points(&self) -> Points<'_> {
+        Points {
+            x: &self.x,
+            y: &self.y,
+            z: &self.z,
+        }
+    }
+
+    fn classify(&self, parameters: &Parameters) -> Result<Vec<bool>, Error> {
+        classify(&self.x, &self.y, &self.z, parameters)
+    }
+
+    /// The bits of the heights of the cloth.
+    fn drape(&self, parameters: &Parameters) -> Vec<u64> {
+        let cloth = Cloth::of(self.points(), parameters).unwrap();
+        bits(&drape(self.points(), &cloth, parameters).unwrap())
+    }
+}
+
+fn bits(values: &[f64]) -> Vec<u64> {
+    values.iter().map(|v| v.to_bits()).collect()
+}
+
+fn on_threads<T: Send>(threads: usize, run: impl FnOnce() -> T + Send) -> T {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+    pool.build().unwrap().install(run)
+}
+
+/// lasR's code as it stands: particles that hold their neighbours, moved one
+/// after the other.
+mod plain {
+    use super::*;
+
+    const NONE: f64 = -9_999_999_999.0;
+
+    #[derive(Clone)]
+    struct Particle {
+        position: f64,
+        last: f64,
+        movable: bool,
+        visited: bool,
+        place: usize,
+        own: f64,
+        distance: f64,
+        neighbours: Vec<usize>,
+    }
+
+    pub struct Plain {
+        particles: Vec<Particle>,
+        heights: Vec<f64>,
+        width: usize,
+        height: usize,
+    }
+
+    impl Plain {
+        pub fn new(points: Points<'_>, parameters: &Parameters) -> Self {
+            let step = f64::from(parameters.cloth_resolution);
+            let least = |v: &[f64]| v.iter().copied().fold(f64::INFINITY, f64::min);
+            let most = |v: &[f64]| v.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let side = |v: &[f64]| ((most(v) - least(v)) / step).floor() as usize + 4;
+            let (width, height) = (side(points.x), side(points.y));
+            let (x0, y0) = (least(points.x) - 2.0 * step, least(points.y) - 2.0 * step);
+            let start = -least(points.z) + 0.05;
+            let particle = Particle {
+                position: start,
+                last: start,
+                movable: true,
+                visited: false,
+                place: 0,
+                own: NONE,
+                distance: 9_999_999_999.0,
+                neighbours: Vec::new(),
+            };
+            let mut plain = Self {
+                particles: vec![particle; width * height],
+                heights: Vec::new(),
+                width,
+                height,
+            };
+            for away in [1, 2] {
+                for x in 0..width {
+                    for y in 0..height {
+                        let (right, above) = (x + away < width, y + away < height);
+                        if right {
+                            plain.join((x, y), (x + away, y));
+                        }
+                        if above {
+                            plain.join((x, y), (x, y + away));
+                        }
+                        if right && above {
+                            plain.join((x, y), (x + away, y + away));
+                            plain.join((x + away, y), (x, y + away));
+                        }
+                    }
+                }
+            }
+            for i in 0..points.x.len() {
+                let (dx, dy) = (points.x[i] - x0, points.y[i] - y0);
+                let (column, row) = ((dx / step + 0.5) as usize, (dy / step + 0.5) as usize);
+                let particle = &mut plain.particles[row * width + column];
+                let (dx, dy) = (
+                    points.x[i] - (x0 + column as f64 * step),
+                    points.y[i] - (y0 + row as f64 * step),
+                );
+                if dx * dx + dy * dy < particle.distance {
+                    particle.distance = dx * dx + dy * dy;
+                    particle.own = -points.z[i];
+                }
+            }
+            for i in 0..plain.particles.len() {
+                let height = if plain.particles[i].own > NONE {
+                    plain.particles[i].own
+                } else {
+                    plain.by_scanline(i)
+                };
+                plain.heights.push(height);
+            }
+            plain
+        }
+
+        fn join(&mut self, a: (usize, usize), b: (usize, usize)) {
+            let (a, b) = (a.1 * self.width + a.0, b.1 * self.width + b.0);
+            self.particles[a].neighbours.push(b);
+            self.particles[b].neighbours.push(a);
+        }
+
+        fn by_scanline(&mut self, i: usize) -> f64 {
+            let (x, y) = (i % self.width, i / self.width);
+            let own = |x: usize, y: usize| self.particles[y * self.width + x].own;
+            let row = (x + 1..self.width).chain((0..x).rev()).map(|x| own(x, y));
+            let column = (0..y).rev().chain(y + 1..self.height).map(|y| own(x, y));
+            let found = row.chain(column).find(|&h| h > NONE);
+            found.unwrap_or_else(|| self.by_neighbour(i))
+        }
+
+        fn by_neighbour(&mut self, i: usize) -> f64 {
+            self.particles[i].visited = true;
+            let mut queue = VecDeque::from(self.particles[i].neighbours.clone());
+            let mut back = Vec::new();
+            while let Some(at) = queue.pop_front() {
+                back.push(at);
+                if self.particles[at].own > NONE {
+                    for i in back.into_iter().chain(queue) {
+                        self.particles[i].visited = false;
+                    }
+                    return self.particles[at].own;
+                }
+                for next in self.particles[at].neighbours.clone() {
+                    if !self.particles[next].visited {
+                        self.particles[next].visited = true;
+                        queue.push_back(next);
+                    }
+                }
+            }
+            NONE
+        }
+
+        pub fn run(&mut self, parameters: &Parameters) -> Vec<u64> {
+            let time = f64::from(parameters.time_step);
+            let time = time * time;
+            for _ in 0..parameters.iterations {
+                let movement = self.step(-0.2 * time * time, parameters.rigidness as usize);
+                for (particle, &height) in self.particles.iter_mut().zip(&self.heights) {
+                    if particle.position < height && particle.movable {
+                        particle.position += height - particle.position;
+                        particle.movable = false;
+                    }
+                }
+                if movement != 0.0 && movement < 0.005 {
+                    break;
+                }
+            }
+            if parameters.slope_smooth {
+                self.smooth();
+            }
+            self.particles
+                .iter()
+                .map(|p| p.position.to_bits())
+                .collect()
+        }
+
+        fn step(&mut self, fall: f64, rigidness: usize) -> f64 {
+            const BOTH: [f64; 15] = [
+                0.0, 0.3, 0.42, 0.468, 0.4872, 0.4949, 0.498, 0.4992, 0.4997, 0.4999, 0.4999, 0.5,
+                0.5, 0.5, 0.5,
+            ];
+            const ONE: [f64; 15] = [
+                0.0, 0.3, 0.51, 0.657, 0.7599, 0.83193, 0.88235, 0.91765, 0.94235, 0.95965,
+                0.97175, 0.98023, 0.98616, 0.99031, 0.99322,
+            ];
+            for particle in self.particles.iter_mut().filter(|p| p.movable) {
+                let now = particle.position;
+                particle.position = now + (now - particle.last) * (1.0 - 0.01) + fall;
+                particle.last = now;
+            }
+            for i in 0..self.particles.len() {
+                for n in self.particles[i].neighbours.clone() {
+                    let correction = self.particles[n].position - self.particles[i].position;
+                    let both = self.particles[i].movable && self.particles[n].movable;
+                    let share = match (both, rigidness > 14) {
+                        (true, true) => 0.5,
+                        (false, true) => 1.0,
+                        (true, false) => BOTH[rigidness],
+                        (false, false) => ONE[rigidness],
+                    };
+                    if self.particles[i].movable {
+                        self.particles[i].position += correction * share;
+                    }
+                    if self.particles[n].movable {
+                        self.particles[n].position += -(correction * share);
+                    }
+                }
+            }
+            let movable = self.particles.iter().filter(|p| p.movable);
+            movable
+                .map(|p| (p.last - p.position).abs())
+                .fold(0.0, |a, b| if b > a { b } else { a })
+        }
+
+        fn beside(&self, i: usize) -> Vec<usize> {
+            let (x, y) = (i % self.width, i / self.width);
+            let mut beside = Vec::new();
+            if x > 0 {
+                beside.push(i - 1);
+            }
+            if x + 1 < self.width {
+                beside.push(i + 1);
+            }
+            if y > 0 {
+                beside.push(i - self.width);
+            }
+            if y + 1 < self.height {
+                beside.push(i + self.width);
+            }
+            beside
+        }
+
+        fn lay(&mut self, i: usize) {
+            if self.particles[i].movable {
+                self.particles[i].position += self.heights[i] - self.particles[i].position;
+                self.particles[i].movable = false;
+            }
+        }
+
+        fn smooth(&mut self) {
+            for i in 0..self.particles.len() {
+                // Column by column.
+                let i = (i % self.height) * self.width + i / self.height;
+                if !self.particles[i].movable || self.particles[i].visited {
+                    continue;
+                }
+                self.particles[i].visited = true;
+                let mut group = vec![i];
+                let mut lists: Vec<Vec<usize>> = Vec::new();
+                while lists.len() < group.len() {
+                    let mut list = Vec::new();
+                    for n in self.beside(group[lists.len()]) {
+                        if self.particles[n].movable {
+                            if !self.particles[n].visited {
+                                self.particles[n].visited = true;
+                                self.particles[n].place = group.len();
+                                group.push(n);
+                            }
+                            list.push(self.particles[n].place);
+                        }
+                    }
+                    lists.push(list);
+                }
+                if group.len() > 50 {
+                    self.smooth_group(&group, &lists);
+                }
+            }
+        }
+
+        fn smooth_group(&mut self, group: &[usize], lists: &[Vec<usize>]) {
+            let mut queue = VecDeque::new();
+            let mut visited = vec![false; group.len()];
+            for (place, &i) in group.iter().enumerate() {
+                for n in self.beside(i) {
+                    if !self.particles[n].movable
+                        && (self.heights[i] - self.heights[n]).abs() < 0.3
+                        && self.particles[i].position - self.heights[i] < 9999.0
+                    {
+                        self.lay(i);
+                        queue.push_back(place);
+                        visited[place] = true;
+                        break;
+                    }
+                }
+            }
+            while let Some(place) = queue.pop_front() {
+                let i = group[place];
+                for &next in &lists[place] {
+                    let n = group[next];
+                    if (self.heights[i] - self.heights[n]).abs() < 0.3
+                        && (self.particles[n].position - self.heights[n]).abs() < 9999.0
+                    {
+                        self.lay(n);
+                        if !visited[next] {
+                            visited[next] = true;
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Ground with a slope and a step, and things that stand on it.
+fn random_cloud(random: &mut Random) -> Cloud {
+    let (width, height) = (
+        random.of(&[0.0, 3.0, 12.0, 30.0]),
+        random.of(&[1.0, 9.0, 25.0]),
+    );
+    let slope = random.of(&[0.0, 0.1, 0.6]);
+    let step = random.of(&[0.0, 0.2, 4.0]);
+    let empty = random.of(&[0.0, 0.5]);
+    let count = random.of(&[1, 4, 30, 700]);
+    let offset = random.of(&[0.0, -31.0, 10_000_000.0]);
+    let mut points = Vec::new();
+    for _ in 0..count {
+        let (x, y) = (random.unit() * width, random.unit() * height);
+        // Two opposite corners alone, so that rows and columns are empty.
+        let corner = |v: f64, side: f64| (v / side - 0.5).abs() > 0.4 || side == 0.0;
+        let apart = (x < width / 2.0) == (y < height / 2.0);
+        if empty > 0.0 && !(corner(x, width) && corner(y, height) && apart) {
+            continue;
+        }
+        let ground = x * slope + if y > height / 2.0 { step } else { 0.0 };
+        let above = if random.below(3) == 0 {
+            random.unit() * 8.0
+        } else {
+            random.unit() * 0.1
+        };
+        let round = |v: f64| (v * 100.0).round() / 100.0;
+        points.push([
+            offset + round(x),
+            offset + round(y),
+            round(300.0 + ground + above),
+        ]);
+    }
+    points.push([offset, offset, 300.0]);
+    Cloud::new(&points)
+}
+
+fn random_parameters(random: &mut Random) -> Parameters {
+    Parameters {
+        slope_smooth: random.below(2) == 0,
+        class_threshold: random.of(&[0.5, 0.1]),
+        cloth_resolution: random.of(&[0.5, 0.7, 1.0, 2.5]),
+        rigidness: random.of(&[0, 1, 1, 2, 3, 14, 15]),
+        iterations: random.of(&[0, 1, 20, 60]),
+        time_step: random.of(&[0.65, 0.65, 1.5]),
+    }
+}
+
+#[test]
+fn the_cloth_is_that_of_one_particle_after_the_other() {
+    let mut random = Random(1);
+    let rounds = if cfg!(debug_assertions) { 60 } else { 2000 };
+    for round in 0..rounds {
+        let cloud = random_cloud(&mut random);
+        let parameters = random_parameters(&mut random);
+        let expected = plain::Plain::new(cloud.points(), &parameters).run(&parameters);
+        for threads in [1, random.of(&[2, 3, 8])] {
+            let found = on_threads(threads, || cloud.drape(&parameters));
+            assert!(
+                found == expected,
+                "round {round}, {threads} threads, {} points, {parameters:?}",
+                cloud.x.len()
+            );
+        }
+    }
+}
+
+/// One line of `tests/golden/csf/cases.txt`.
+struct Case {
+    cloud: String,
+    parameters: Parameters,
+    /// The particles, a digest of their heights, the ground points and a digest
+    /// of the classes.
+    expected: String,
+}
+
+fn cases(text: &str) -> Vec<Case> {
+    let case = |line: &str| {
+        let mut words = line.split(' ');
+        let mut next = || words.next().unwrap();
+        Case {
+            cloud: next().to_owned(),
+            parameters: Parameters {
+                slope_smooth: next() == "1",
+                rigidness: next().parse().unwrap(),
+                iterations: next().parse().unwrap(),
+                class_threshold: next().parse().unwrap(),
+                cloth_resolution: next().parse().unwrap(),
+                time_step: next().parse().unwrap(),
+            },
+            expected: words.collect::<Vec<_>>().join(" "),
+        }
+    };
+    text.lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(case)
+        .collect()
+}
+
+/// FNV-1a, a word at a time.
+fn digest(words: impl Iterator<Item = u64>) -> u64 {
+    words.fold(0xcbf2_9ce4_8422_2325, |state, word| {
+        (state ^ word).wrapping_mul(0x100_0000_01b3)
+    })
+}
+
+fn result(cloud: &Cloud, parameters: &Parameters) -> String {
+    let heights = cloud.drape(parameters);
+    let classes = cloud.classify(parameters).unwrap();
+    format!(
+        "{} {:016x} {} {:016x}",
+        heights.len(),
+        digest(heights.iter().copied()),
+        classes.iter().filter(|&&c| c).count(),
+        digest(classes.iter().map(|&c| c.into())),
+    )
+}
+
+/// The clouds that the script makes, one after another: the number of points
+/// (`i32`), the scale and three offsets (`f64`), and x, y, z of each (`i32`).
+fn made(bytes: &[u8]) -> Vec<Cloud> {
+    let (mut clouds, mut rest) = (Vec::new(), bytes);
+    let mut take = |n: usize| {
+        let (taken, left) = rest.split_at_checked(n)?;
+        rest = left;
+        Some(taken)
+    };
+    while let Some(count) = take(4) {
+        let count = i32::from_le_bytes(count.try_into().unwrap()) as usize;
+        let real = take(32).unwrap().chunks_exact(8);
+        let real: Vec<f64> = real
+            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        clouds.push(stored(
+            take(12 * count).unwrap(),
+            12,
+            [real[0]; 3],
+            [real[1], real[2], real[3]],
+        ));
+    }
+    clouds
+}
+
+/// The points of records that begin with x, y, z as `i32`.
+fn stored(records: &[u8], width: usize, scale: [f64; 3], offset: [f64; 3]) -> Cloud {
+    let axis = |axis: usize| {
+        let value = |record: &[u8]| {
+            let stored = record[4 * axis..4 * axis + 4].try_into().unwrap();
+            scale[axis] * f64::from(i32::from_le_bytes(stored)) + offset[axis]
+        };
+        records.chunks_exact(width).map(value).collect()
+    };
+    Cloud {
+        x: axis(0),
+        y: axis(1),
+        z: axis(2),
+    }
+}
+
+fn las(path: &Path) -> Cloud {
+    let bytes = std::fs::read(path).unwrap();
+    let real = |at: usize| f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    let start = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+    let width = u16::from_le_bytes([bytes[105], bytes[106]]).into();
+    let scale = [131, 139, 147].map(real);
+    stored(&bytes[start..], width, scale, [155, 163, 171].map(real))
+}
+
+fn golden() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/csf")
+}
+
+#[test]
+fn golden_files_of_lasr() {
+    let cases = cases(&std::fs::read_to_string(golden().join("cases.txt")).unwrap());
+    let clouds = made(&std::fs::read(golden().join("clouds.bin")).unwrap());
+    assert!(cases.len() > 20);
+    for case in cases {
+        let cloud = &clouds[case.cloud.parse::<usize>().unwrap()];
+        let found = on_threads(3, || result(cloud, &case.parameters));
+        assert_eq!(
+            found, case.expected,
+            "cloud {}, {:?}",
+            case.cloud, case.parameters
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn golden_files_of_lasr_large_fixtures() {
+    let data = PathBuf::from(std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA"));
+    let cases = cases(&std::fs::read_to_string(golden().join("large.txt")).unwrap());
+    assert!(cases.len() > 5);
+    for case in cases {
+        let cloud = las(&data.join("lasr").join(&case.cloud));
+        let found = on_threads(4, || result(&cloud, &case.parameters));
+        assert_eq!(
+            found, case.expected,
+            "{}, {:?}",
+            case.cloud, case.parameters
+        );
+    }
+}
