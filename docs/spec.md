@@ -1359,17 +1359,26 @@ of tiles, 487 of the 1,592 tiles having more than one request
   setting without it, or when a quarter more than the setting is there. What it
   brought is dropped, and it is asked for again in its old place when there is
   room, with the length that its answer gave reserved, or twice what had
-  arrived. Two are never stopped, so that each request ends: the one needed
-  first of those in flight, and one that a reader waits for. Ranges, whose
-  length is known, are never stopped, so that the nodes of COPC and the chunks
-  of LAZ files cost no request more. The rule of IO-6 is not told, and nothing
-  of it is a failure or a retry (IO-9). The most that can be there is then two
-  and a quarter times the setting, one object at its maximum and one for each
-  reader that waits, 1.25 GiB with the defaults and one reader, where it was 4
-  GiB. A hostile server that sends 64 bodies without end, of which 16 MiB are
-  read at most, makes a run hold 63 to 67 MiB under a setting of 32 MiB
-  (measured). What the allocator keeps of memory that was freed comes on top
-  (OQ-159).
+  arrived, so that none is asked for without end. Two are not stopped, so that
+  no reader waits for ever: one that a reader waits for, and, while nothing is
+  held, the one needed first of those in flight. Were that one exempt while
+  bytes are held too, a server that sends its bodies one after the other in the
+  order of need would get all of them in, each the first in its turn. Ranges,
+  whose length is known, are never stopped, so that the nodes of COPC and the
+  chunks of LAZ files cost no request more. The rule of IO-6 is not told, and
+  nothing of it is a failure or a retry (IO-9). What can be there at most is a
+  quarter more than the setting, what the requests in flight reserved then, the
+  setting at most, one object at its maximum, and for each reader that waits
+  what it waits for: 1.25 GiB with the defaults, tiles of 64 MiB and one reader.
+  When a reader waits for a range, that is the length of the range, up to
+  `max_unit_bytes` (EN-42) and not 64 MiB. The buffer of a body that arrives can
+  take twice what has arrived (EN-42), and what a reader keeps in hand while it
+  waits for more is its own. Measured with bodies sent in turn while nobody
+  reads: 703 MiB held and arrived with the defaults and 100 bodies of 64 MiB,
+  and 8 MiB with a setting of 8 MiB and 64 bodies of 4 MiB. With 64 bodies
+  without end that arrive together, of which 4 MiB are read at most, a run that
+  reads them takes 38 MiB resident under a setting of 8 MiB, when freed memory
+  goes back to the system; what the allocator keeps of it comes on top (OQ-159).
 - **IO-15.** Requests ask for no content encoding: they send
   `Accept-Encoding: identity`, and an answer with any value of any
   `Content-Encoding` header other than `identity`, or with a transfer coding
@@ -4762,8 +4771,8 @@ they stay cheap:
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
 | OQ-156 | The longest read unit that is asked for whole on the word of a table, when no engine gives a memory budget (`max_unit_bytes`, EN-42): `lasr-io` used as a library. Options: (a) 4 GiB, as built: neither a LAZ chunk nor a node of COPC can be longer, so that no sound file is refused; what arrives is still only what a server or a file really has; (b) 1 GiB, which protects a small machine and refuses a LAZ file of one large chunk; (c) no limit. Recommendation: (a) | Phase 2a |
 | OQ-157 | What a unit longer than the memory budget means for the run (EN-42). Options: (a) it ends the run, whatever `--allow-missing` and `--keep-going` say, as built: the file may be sound, and leaving the unit out would make the result depend on the memory of the machine; the user raises the budget; (b) it is a unit that cannot be read (IO-17), so that `--allow-missing` leaves it out with a warning, which lets a run over many files go past a damaged table. Recommendation: (a) | Phase 2a |
-| OQ-158 | What the I/O layer takes of a small memory budget (EN-23). Its three limits are 1 GiB together with the defaults, more than all of a budget of 1 GiB. Options: (a) at most half of the budget, a quarter for the bytes not decoded yet and an eighth for each cache, as built (`SchedulerSettings::with_budget`): a small budget reads less ahead and fetches more units again, never fails; (b) the defaults whatever the budget, chunks then running alone (EN-24); (c) shares that the engine chooses from the plan, which knows how much its chunks share. Recommendation: (a), and (c) if QR-4 shows a need | Phase 2a |
-| OQ-159 | Memory that the allocator of the system keeps after it was freed. With 64 bodies of up to 16 MiB arriving at once, a run held 63 to 67 MiB when each block went back to the system, and 880 MiB resident with glibc as it comes (one run, a debug build), whose threads each keep what they freed. The budget (EN-22) counts what lasr-rs holds, and the machine sees the second number. Options: (a) nothing now: P2a-4f measures a whole run against its budget and decides; (b) `lasr` sets the size from which glibc gives blocks back when it starts (`MALLOC_MMAP_THRESHOLD_`, or `mallopt`, which needs `unsafe`), on Linux alone; (c) another allocator, a dependency of native code. Recommendation: (a), then (b) if the measure shows it | P2a-4f |
+| OQ-158 | What the I/O layer takes of a small memory budget (EN-23). Its three limits are 1 GiB together with the defaults, more than all of a budget of 1 GiB. Options: (a) at most half of the budget, a quarter for the bytes not decoded yet and an eighth for each cache, as built (`SchedulerSettings::with_budget`): a small budget reads less ahead, fetches more units again, and never fails, but costs requests when tiles of uneven length are stopped (IO-14): 200 tiles of 1 MiB, some of 8 MiB, took 200 requests with 512 MiB for the bytes not decoded and 209 with 64 MiB, and 200 of 200 KiB, some of 4 MiB, 220 to 222 with 32 MiB; (b) the defaults whatever the budget, chunks then running alone (EN-24); (c) shares that the engine chooses from the plan, which knows how much its chunks share. Recommendation: (a), and (c) if QR-4 shows a need | Phase 2a |
+| OQ-159 | Memory that the allocator of the system keeps after it was freed. The threads of glibc each keep what they freed: with 64 bodies without end, of up to 16 MiB each, under a setting of 32 MiB, a run took 749 and 809 MiB resident with glibc as it comes, 68 MiB when blocks of 128 KiB go back to the system, 80 MiB when those of 4 MiB do, and 133 MiB with two arenas (debug builds). The budget of a run is meant for the memory of the process (EN-22, EN-28), and what lasr-rs counts is only a part of it. Options: (a) nothing now: P2a-4f measures a whole run, holds it to its budget by what the system reports and not by what is counted, and takes one of the others if that fails; (b) `lasr` sets the size from which glibc gives blocks back when it starts (`MALLOC_MMAP_THRESHOLD_`, or `mallopt`, which needs `unsafe`), on Linux alone; (c) `lasr` sets the number of arenas in the same way (`MALLOC_ARENA_MAX=2`, or its `mallopt`); (d) another allocator, a dependency of native code. Recommendation: (a), then (b) if the measure shows it | P2a-4f |
 
 ## 15. References
 

@@ -1085,7 +1085,10 @@ What P2a-4c leaves to the parts that build on it:
 - P2a-4b, the budget. The engine makes the settings of its `ByteSources` with
   `SchedulerSettings::with_budget(budget)` and takes `reserved_bytes()` off the
   budget first (EN-23). What a hostile server can make arrive beyond that is in
-  IO-14. The allocator keeps freed memory on top (OQ-159): P2a-4f measures it.
+  IO-14.
+- P2a-4f, the memory of the process. The allocator keeps freed memory on top of
+  what is counted (OQ-159). The budget is meant for the process (EN-22, EN-28),
+  so P2a-4f holds a run to it by what the system reports.
 - P2a-4e. `IoCounts` has `refetched`, for QR-4, and `stopped`, which the replay
   should show as 0.
 - P2a-5a. The report gets `Counts::stopped` too.
