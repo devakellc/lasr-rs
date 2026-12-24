@@ -304,6 +304,12 @@ impl Case<'_> {
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
+                    // P4b-2 brings the comparison of features, and takes this out.
+                    assert!(
+                        file.extension().is_none_or(|e| e != "geojson"),
+                        "{id}: nothing compares the features of {}",
+                        file.display()
+                    );
                     let is_cloud = file.extension().is_some_and(|e| e == "las" || e == "laz");
                     if is_cloud && self.of["expect"]["outcome"] == "ok" {
                         compared += usize::from(self.compare_points(file));

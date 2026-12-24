@@ -86,7 +86,14 @@ pub const WAITING: &[(&str, &[&str])] = &[
     ),
     (
         "`svd` (P4c-4)",
-        &["svd_few", "svd_letters", "svd_nearest", "svd_sphere"],
+        &[
+            "svd_both",
+            "svd_chunks",
+            "svd_few",
+            "svd_letters",
+            "svd_nearest",
+            "svd_sphere",
+        ],
     ),
     (
         "`neighborhood_metrics` (P4c-5)",

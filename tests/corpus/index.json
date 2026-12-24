@@ -526,6 +526,55 @@
       ]
     },
     {
+      "id": "crowns_files",
+      "file": "tests/corpus/crowns_files.json",
+      "handwritten": false,
+      "description": "local_maximum() and region_growing() with a file for each chunk of 50 m.",
+      "covers": "names with `*` for features and crowns (EN-34, ST-32)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V382"
+          ],
+          "touches": "numbers with gaps",
+          "fields": [
+            "tops_MixedConifer_0.geojson#ids",
+            "crowns_MixedConifer_0.tif",
+            "tops_MixedConifer_1.geojson#ids",
+            "crowns_MixedConifer_1.tif",
+            "tops_MixedConifer_2.geojson#ids",
+            "crowns_MixedConifer_2.tif",
+            "tops_MixedConifer_3.geojson#ids",
+            "crowns_MixedConifer_3.tif",
+            "tops_MixedConifer_4.geojson#ids",
+            "crowns_MixedConifer_4.tif",
+            "tops_MixedConifer_5.geojson#ids",
+            "crowns_MixedConifer_5.tif"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crowns_label",
+      "file": "tests/corpus/crowns_label.json",
+      "handwritten": false,
+      "description": "transform_with() that gives each point the number of the tree whose crown is over it, as the help of lasR shows.",
+      "covers": "transform_with the crowns (ST-32, D387)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "crowns_megaplot",
       "file": "tests/corpus/crowns_megaplot.json",
       "handwritten": false,
@@ -651,6 +700,40 @@
             "V388"
           ],
           "touches": "crowns with the number of another tree",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "crowns_tutorial",
+      "file": "tests/corpus/crowns_tutorial.json",
+      "handwritten": false,
+      "description": "The trees of the tutorial of lasR: tops and crowns on a pit-filled raster of a triangulation of the first returns.",
+      "covers": "local_maximum and region_growing on the raster of pit_fill (ST-31, ST-32)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "heights cut to 1/1000, by which one of 277 tops is the cell beside it",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the crown of that one, and thresholds from the cut heights",
           "fields": [
             "crowns.tif"
           ]
@@ -6409,6 +6492,66 @@
         "outcome": "ok"
       },
       "deviations": []
+    },
+    {
+      "id": "svd_both",
+      "file": "tests/corpus/svd_both.json",
+      "handwritten": false,
+      "description": "geometry_features() of the 10 nearest of the points within 1 m.",
+      "covers": "k and r of svd (ST-35)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V445"
+          ],
+          "touches": "fewer than three neighbours, and the sign of a direction (FX-35)",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:planarity",
+            "features.las#attribute:sphericity",
+            "features.las#attribute:inclination",
+            "features.las#attribute:normalX",
+            "features.las#attribute:normalY",
+            "features.las#attribute:normalZ"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "svd_chunks",
+      "file": "tests/corpus/svd_chunks.json",
+      "handwritten": false,
+      "description": "geometry_features() of points on both sides of the edges of chunks of 50 m, for which lasR has no buffer.",
+      "covers": "svd in chunks (ST-35)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V394"
+          ],
+          "touches": "neighbours in another chunk",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:anisotropy",
+            "features.las#attribute:inclination"
+          ]
+        }
+      ]
     },
     {
       "id": "svd_few",
