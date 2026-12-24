@@ -1306,6 +1306,34 @@ mod tests {
         }
     }
 
+    /// EN-17 and EN-23: a plan takes for the store of a raster what the run takes for it.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_plan_counts_the_store_of_a_raster_as_the_run_does() {
+        let output = std::env::temp_dir().join("a.tif");
+        let run = RunKind {
+            budget: 1 << 30,
+            keep_going: false,
+        };
+        let of = |res: f64| {
+            let mut stages = raster("max", &output);
+            stages[0]["res"] = res.into();
+            stages[0]["window"] = res.into();
+            let mut found = [0; 2];
+            planned(&stages, |plan| {
+                let setup = Setup::new(plan, 1);
+                let mut stage = Rasterize::new(&setup, &mut Vec::new()).unwrap().unwrap();
+                stage.told(run);
+                let outlook = crate::engine::Outlook::new(plan, run, 4).unwrap();
+                found = [stage.needs(4).run, outlook.chunk_memory];
+            });
+            found
+        };
+        let ([coarse, before], [fine, after]) = (of(5.0), of(0.02));
+        assert!(fine > 8 << 20, "{fine}");
+        assert_eq!(before - after, fine - coarse);
+    }
+
     /// EN-12 and EN-22: the store of a raster of the run, the writer of the rasters of
     /// chunks, and the names that wait for a VRT take memory.
     #[test]
