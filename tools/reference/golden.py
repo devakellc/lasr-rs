@@ -482,15 +482,20 @@ def ring_form(ring: list) -> list:
     return turned + turned[:1]
 
 
+def polygon_form(rings: list) -> list:
+    rings = [ring_form(r) for r in rings]
+    return rings[:1] + sorted(rings[1:])
+
+
 def geometry_form(geometry: dict) -> dict:
     """A geometry whose rings start at their smallest position and whose parts
-    are sorted: lasR starts a triangle at any corner. The rings of a polygon keep
-    their order, the outer one being the first."""
+    are sorted: lasR starts a triangle at any corner. The first ring
+    of a polygon stays the first, as the outer one, and the others are sorted."""
     kind, places = geometry["type"], geometry["coordinates"]
     if kind == "Polygon":
-        places = [ring_form(r) for r in places]
+        places = polygon_form(places)
     elif kind == "MultiPolygon":
-        places = sorted([ring_form(r) for r in polygon] for polygon in places)
+        places = sorted(polygon_form(polygon) for polygon in places)
     return {"type": kind, "coordinates": places}
 
 
@@ -507,6 +512,7 @@ def vector(path: Path, target: Path) -> list:
         for name, value in f["properties"].items():
             types.setdefault(name, set()).add(type(value).__name__)
     order = [f["id"] for f in features]
+    in_file = {id(f): i for i, f in enumerate(features)}
     features.sort(key=lambda f: json.dumps([f["geometry"]["coordinates"], f["id"]]))
     head = {
         "source": path.name,
@@ -517,6 +523,8 @@ def vector(path: Path, target: Path) -> list:
         "count": len(features),
         "ids_in_file_order": order,
     }
+    if len(set(order)) < len(order):  # The numbers do not tell the order.
+        head["places_in_file"] = [in_file[id(f)] for f in features]
     text = json.dumps(head, indent=1)[:-2] + ',\n "features": [\n'
     text += ",\n".join("  " + json.dumps(f, separators=(",", ":")) for f in features)
     out = target / (path.name + ".json")

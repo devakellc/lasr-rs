@@ -1,0 +1,22 @@
+[
+  {
+    "local_maximum": [
+      "@OUT@/tops_MixedConifer_0.geojson",
+      "@OUT@/tops_MixedConifer_1.geojson",
+      "@OUT@/tops_MixedConifer_2.geojson",
+      "@OUT@/tops_MixedConifer_3.geojson",
+      "@OUT@/tops_MixedConifer_4.geojson",
+      "@OUT@/tops_MixedConifer_5.geojson"
+    ]
+  },
+  {
+    "region_growing": [
+      "@OUT@/crowns_MixedConifer_0.tif",
+      "@OUT@/crowns_MixedConifer_1.tif",
+      "@OUT@/crowns_MixedConifer_2.tif",
+      "@OUT@/crowns_MixedConifer_3.tif",
+      "@OUT@/crowns_MixedConifer_4.tif",
+      "@OUT@/crowns_MixedConifer_5.tif"
+    ]
+  }
+]

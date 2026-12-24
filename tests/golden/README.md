@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 10.5 MB: 305 cases, of which 3.0 MB of raster cells, most of
+They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
 
@@ -64,10 +64,11 @@ tests/golden/
 
 A vector file is read as JSON, not by GDAL, which changes a number that two
 features share (V381). Its `features` are sorted by their coordinates and
-numbers; `ids_in_file_order` says how they came. A ring starts at its smallest
-position, in the direction that it had, and the parts of a multipolygon are
-sorted, since lasR starts a triangle at any corner. Coordinates and attributes are
-as written.
+numbers; `ids_in_file_order` says how they came, and where numbers are missing or
+come twice, `places_in_file` gives the place in the file of each feature, from 0.
+A ring starts at its smallest position, in the direction that it had, and the
+parts of a multipolygon and the rings of a polygon but the first are sorted, since
+lasR starts a triangle at any corner. Coordinates and attributes are as written.
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
 run in `tests/data`, or in the data directory for `large/`, with `/` between

@@ -20,6 +20,14 @@
   1,
   2
  ],
+ "places_in_file": [
+  0,
+  3,
+  1,
+  4,
+  2,
+  5
+ ],
  "features": [
   {"id":0,"properties":{},"geometry":{"type":"Point","coordinates":[339002.88899999997,5248000.515,975.589]}},
   {"id":0,"properties":{},"geometry":{"type":"Point","coordinates":[339002.88899999997,5248000.515,975.589]}},

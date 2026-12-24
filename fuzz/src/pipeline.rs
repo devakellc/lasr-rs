@@ -153,7 +153,10 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "crowns_parameters",
             "crowns_points",
             "crowns_raster",
+            "crowns_files",
+            "crowns_label",
             "crowns_raster_chunks",
+            "crowns_tutorial",
             "crowns_two_in_a_cell",
         ],
     ),
@@ -171,7 +174,14 @@ pub const WAITING: &[(&str, &[&str])] = &[
     ),
     (
         "`svd` (P4c-4)",
-        &["svd_few", "svd_letters", "svd_nearest", "svd_sphere"],
+        &[
+            "svd_both",
+            "svd_chunks",
+            "svd_few",
+            "svd_letters",
+            "svd_nearest",
+            "svd_sphere",
+        ],
     ),
     (
         "`neighborhood_metrics` (P4c-5)",
