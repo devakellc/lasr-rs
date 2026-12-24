@@ -12,7 +12,7 @@ use super::*;
 use crate::output::{Claims, OutputFiles, OutputName, ScratchFile};
 
 /// A directory of a test, removed at its end, or by [`ends`] when it hangs.
-pub(super) struct Directory(pub PathBuf);
+pub(crate) struct Directory(pub PathBuf);
 
 impl Directory {
     pub fn new(name: &str) -> Self {

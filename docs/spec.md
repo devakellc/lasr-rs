@@ -1054,9 +1054,10 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   the catalog: it names the first source, the first that differs, and counts
   those that differ. A CRS that a VPC does not declare is compared once its
   file was opened (IO-47). When it does not declare that of the first source, and
-  a stage uses it, the header of that file is read before the first point,
-  whether or not a chunk reads the file, for `info` also in a run without
-  points; one that cannot be read is an error (D293).
+  a stage uses it or has a need in metres to convert (ST-10), the header of that
+  file is read before the first point, whether or not a chunk reads the file, for
+  `info` also in a run without points; one that cannot be read is an error
+  (D293).
 - **DM-40.** The CRS module embeds a table of EPSG codes and their WKT, the
   `crs-definitions` crate (D19): 6,184 codes from 2000 to 32766. A code with
   a non-empty entry in the table gives its WKT and its kind, the root of
@@ -4731,10 +4732,14 @@ the filters of cells, whose needs are in their own requirements.
   so that a point on a cell line at the edge of a chunk can have its cell in the
   neighbour's window. The fixed needs, 20, 2, 10 and 30, are metres and are
   converted to the unit of the CRS, 65.6 feet for 20 m; a CRS without a known
-  unit counts as metres (D253). lasR takes the bare numbers. Needs that come
-  from a parameter are in the unit of the coordinates, as the parameter is. Of a
-  raster with several bands `focal` filters each, `transform_with` reads the
-  first, and `pit_fill` is an error at plan time, as in lasR but for the time.
+  unit counts as metres (D253). With a geographic CRS they become degrees of
+  longitude, for both axes: one is 111,320 m times the cosine of the latitude
+  farthest from the equator, 89 degrees at most, in the box of the sources, or of
+  the queries where those reach less far (D309). lasR takes the bare numbers.
+  Needs that come from a parameter are in the unit of the coordinates, as the
+  parameter is. Of a raster with several bands `focal` filters each,
+  `transform_with` reads the first, and `pit_fill` is an error at plan time, as
+  in lasR but for the time.
 - **ST-11.** `triangulate`. Triangulates the points that pass its filter, those
   of the buffer included, in x and y (QR-13). `max_edge` of 0 keeps every
   triangle, a positive one those whose longest edge is shorter, a negative one
@@ -7700,5 +7705,7 @@ P3a-2, products and connections, and points moved by a matrix (2026-12-24):
   `transform_with` a matrix can stream, and that a connected `rasterize` cannot.
 - EN-12 and ST-14: no chunk is split in a run where a stage after a matrix asks
   for one chunk.
+- ST-10 converts needs in metres to degrees, and DM-39 has the CRS that a VPC
+  does not declare read for them (D309).
 - New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
   product of the old coordinates.
