@@ -33,6 +33,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_algo::csf;
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Schema};
 use lasr_io::copc::MissingPages;
@@ -406,7 +407,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::RemoveAttributes(_)
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
-            | Operation::RemoveRgb => false,
+            | Operation::RemoveRgb
+            | Operation::ClassifyWithCsf { .. } => false,
         })
     }
 
@@ -864,6 +866,19 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The bytes of the cloth over a chunk and its buffer (ST-18).
+    fn cloth(&self, chunk: &Chunk, of: &csf::Parameters) -> u64 {
+        let core = chunk.frame();
+        let reach = self.chunks.buffer().reach();
+        let bounds = BoundingBox::new(
+            core.xmin() - reach,
+            core.ymin() - reach,
+            core.xmax() + reach,
+            core.ymax() + reach,
+        );
+        bounds.map_or(u64::MAX, |bounds| csf::memory(&bounds, of))
+    }
+
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
         let schema = self.chunk_schema(chunk)?.schema;
@@ -874,10 +889,13 @@ impl<'c> ReadPlan<'c> {
         let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
         let schemas = checks::schemas(self.pipeline, schema.schema());
         let mut per_area = 0.0;
+        let mut cloth = 0;
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         for (schema, d) in schemas.iter().zip(&self.descriptions).take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
             per_area += d.memory.per_area;
+            // It goes with its stage: they are never there together.
+            cloth = cloth.max(d.memory.cloth.map_or(0, |of| self.cloth(chunk, &of)));
         }
         let points = match self.mode {
             Mode::NoPoints => 0.0,
@@ -891,7 +909,7 @@ impl<'c> ReadPlan<'c> {
             0.0
         };
         let batch = points * per_point + decoding;
-        let memory = batch + cells;
+        let memory = batch + cells + cloth as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),

@@ -2,6 +2,7 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cloth;
 mod delete;
 mod info;
 mod summarise;
@@ -78,6 +79,9 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithCsf { parameters, class } => {
+            some(cloth::ground(setup, *parameters, *class))
+        }
         Operation::Rasterize { .. } | Operation::WriteLas { .. } => {
             return Err(Refused {
                 stage: setup.name(),

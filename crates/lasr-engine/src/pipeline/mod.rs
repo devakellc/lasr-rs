@@ -26,6 +26,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::csf;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -37,6 +38,9 @@ pub use texts::{Filter, Metrics};
 
 // What the filters and the metrics of a pipeline are parsed into.
 pub use lasr_algo::{MetricSet, ReaderFilter, StageFilter};
+
+// The parameters of the cloth of `classify_with_csf`.
+pub use lasr_algo::csf::Parameters as Cloth;
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -238,7 +242,8 @@ fn ends_with(name: &str, extension: &str) -> bool {
         && name[name.len() - extension.len()..].eq_ignore_ascii_case(extension)
 }
 
-/// What a stage does, with its parameters: the stages of phase 2 (section 8).
+/// What a stage does, with its parameters: the stages of phase 2 (section 8), and
+/// of phase 3 those that are built.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Operation {
@@ -318,6 +323,14 @@ pub enum Operation {
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
     },
+    /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
+    /// simulation finds.
+    ClassifyWithCsf {
+        /// Those of the simulation.
+        parameters: csf::Parameters,
+        /// The class.
+        class: u8,
+    },
 }
 
 /// The shape of one query of a reader (DM-22).
@@ -363,6 +376,7 @@ impl Operation {
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } => "rasterize",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithCsf { .. } => "classify_with_csf",
         }
     }
 
@@ -390,6 +404,7 @@ impl Operation {
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithCsf { .. }
         )
     }
 
@@ -471,6 +486,14 @@ impl Operation {
                 Ok(())
             }
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithCsf { parameters, .. } => {
+                parameters.check().map_err(|error| match error {
+                    csf::Error::Parameter { name, expected, .. } => {
+                        format!("`{name}` must be a number {expected}")
+                    }
+                    error => error.to_string(),
+                })
+            }
             _ => Ok(()),
         }
     }

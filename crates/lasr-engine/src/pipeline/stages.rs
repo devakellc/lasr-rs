@@ -29,7 +29,7 @@
 use lasr_core::{Attribute, BoundingBox};
 
 use super::json::{scaling, storage};
-use super::{Metrics, Operation, PipelineError, Query, Stage, StageName, StopCondition};
+use super::{Cloth, Metrics, Operation, PipelineError, Query, Stage, StageName, StopCondition};
 
 type Result = std::result::Result<Stage, PipelineError>;
 
@@ -341,6 +341,21 @@ pub fn write_las(
         gps_time_type: None,
     };
     Stage::new(operation, owned(filter), ofile)
+}
+
+/// Gives a class to the ground points that a cloth simulation finds (ST-18). The
+/// default of `Cloth` is that of lasR, whose class is 2.
+///
+/// # Errors
+///
+/// A `cloth_resolution` or a `time_step` that is not above 0, a `class_threshold`
+/// below 0.
+pub fn classify_with_csf(cloth: Cloth, classification: u8, filter: &[&str]) -> Result {
+    let operation = Operation::ClassifyWithCsf {
+        parameters: cloth,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
 }
 
 /// Does nothing but ask for points, for tests.

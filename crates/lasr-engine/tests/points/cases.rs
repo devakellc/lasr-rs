@@ -296,13 +296,17 @@ fn compare_value<'a>(
     }
 }
 
+/// The cases of `classify_with_csf`, which `cloth` compares.
+pub const CLOTH: [&str; 3] = ["classify_csf", "classify_csf_chunks", "classify_csf_smooth"];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 17] = [
+    const STAGES: [&str; 18] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
+        "classify_with_csf",
         "delete_points",
         "edit_attribute",
         "filter",
@@ -323,6 +327,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(ENGINE.iter().chain(&ENGINE_LARGE).map(|(id, _)| id));
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
+    named.extend(CLOTH);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));

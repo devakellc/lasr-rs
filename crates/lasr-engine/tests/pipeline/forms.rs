@@ -423,6 +423,38 @@ fn values_that_are_refused() {
             "`iwbin` must be a number above 0",
         ),
         (
+            json!({"algoname": "classify_with_csf", "cloth_resolution": 0}),
+            "`cloth_resolution` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "cloth_resolution": 1e-60}),
+            "`cloth_resolution` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "cloth_resolution": 1e60}),
+            "`cloth_resolution` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "time_step": -0.65}),
+            "`time_step` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "class_threshold": -1}),
+            "`class_threshold` must be a number from 0",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "rigidness": -1}),
+            "`rigidness` must be a whole number from 0 to 2147483647",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "iterations": 3000000000u32}),
+            "`iterations` must be a whole number from 0 to 2147483647",
+        ),
+        (
+            json!({"algoname": "classify_with_csf", "class": 256}),
+            "`class` must be a class from 0 to 255",
+        ),
+        (
             json!({"algoname": "edit_attribute", "value": 1}),
             "`attribute`, the name of the attribute to edit, is missing",
         ),

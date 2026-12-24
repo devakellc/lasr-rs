@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::csf;
 use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
@@ -177,10 +178,13 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
+    /// A cloth is laid on all points at once (ST-18).
+    Cloth,
 }
 
-/// The buffer that a `rasterize` needs (FX-15), in the unit of the
-/// coordinates.
+/// The buffer that a stage needs, in the unit of the coordinates: a `rasterize`
+/// (FX-15), for which the ways of cutting a run differ, or one that goes by the points
+/// around (8.3).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
@@ -188,7 +192,8 @@ pub struct BufferNeed {
     /// For chunks made by file, by grid or by a split of a file: the larger
     /// one when the raster is merged and a window reaches beyond a cell (D142).
     pub by_area: f64,
-    /// The size of the cells, of which the tolerance of EN-15 is a part.
+    /// The size of the cells, of which the tolerance of EN-15 is a part; 0 for a stage
+    /// that has none.
     pub cell: f64,
 }
 
@@ -221,6 +226,8 @@ pub struct Memory {
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates.
     pub per_area: f64,
+    /// The cloth that it lays over the core region and the buffer (ST-18).
+    pub cloth: Option<csf::Parameters>,
 }
 
 impl Memory {
@@ -244,6 +251,10 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
 
+/// The masks of the points that get a class: all that match, those that lose theirs,
+/// the ground.
+const MASKS: f64 = 3.0;
+
 /// The flags of a point, as they were and as they are written anew
 /// (`lasr_algo::compact`).
 const FLAGS: f64 = 2.0;
@@ -253,6 +264,9 @@ const SAMPLE: f64 = 16.0;
 
 /// The cell of a point and its place among those of the cell.
 const POINT_OF_CELL: f64 = 8.0;
+
+/// The coordinates of a point as numbers, and whether it is ground.
+const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
@@ -380,6 +394,26 @@ impl Description {
                 d.attributes.reads = Names::AllBut(BTreeSet::new());
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
+            }
+            Operation::ClassifyWithCsf { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not ground keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Cloth);
+                // As in lasR (`LASRcsf::need_buffer`), and no more: with other points
+                // the cloth is another one.
+                let width = 5.0 * f64::from(parameters.cloth_resolution);
+                d.buffer = Some(BufferNeed {
+                    by_query: width,
+                    by_area: width,
+                    cell: 0.0,
+                });
+                // The first of points equally near a particle is the ground there.
+                d.needs_order = true;
+                d.memory.per_point += CLOTHED + MASKS * MASK;
+                d.memory.cloth = Some(*parameters);
             }
         }
         let added = d.attributes.adds.iter();

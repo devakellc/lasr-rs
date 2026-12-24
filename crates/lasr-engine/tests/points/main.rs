@@ -10,6 +10,8 @@
 //! and by a grid over one file, in one thread); it goes when the stages have their
 //! place in the engine (P2a-5b; plan, section 6).
 //!
+//! - `cloth`: `classify_with_csf` (ST-18), against its kernel, in one chunk and in many,
+//!   and against lasR;
 //! - `cases`: every case of point stages: run, refused, or named with the part
 //!   of the engine that it waits for;
 //! - `deviating`: what the specification says of the fields that a deviation
@@ -25,6 +27,7 @@
 mod golden;
 
 mod cases;
+mod cloth;
 mod deviating;
 mod engine;
 mod pipeline;

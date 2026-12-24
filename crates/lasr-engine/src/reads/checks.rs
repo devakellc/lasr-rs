@@ -92,6 +92,11 @@ pub(crate) fn change(
         Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, descriptors),
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
+        // Of some of the points.
+        Operation::ClassifyWithCsf { .. } => {
+            let class = canonical::CLASSIFICATION;
+            attributes::plan_edit(schema, class.name(), false, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }

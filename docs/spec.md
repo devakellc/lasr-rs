@@ -4725,7 +4725,7 @@ this document says otherwise.
 | `pit_fill` | `pit_fill` | 3 | |
 | `spikefree` | `spikefree` | 3 | |
 | `classify_with_sor`, `classify_with_ipf`, `classify_with_ivf` | same | 3 | |
-| `classify_with_csf` | same | 3 | |
+| `classify_with_csf` | same | 3 | Built |
 | `classify_with_ptd` | same | 3 | |
 | `local_maximum` | `local_maximum`, `local_maximum_raster` | 4 | |
 | `region_growing` | `region_growing` | 4 | |
@@ -6224,7 +6224,7 @@ its stage's parameter needs (phase 3 onwards).
 | `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `classify_with_ipf`: `radius` | number |
-| `class`, `n`, `k`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
+| `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
 | `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |
 | `matrix` | array of numbers |
 

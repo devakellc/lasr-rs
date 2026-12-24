@@ -25,10 +25,10 @@ use super::pruning::{NAMES, Rng, condition, filter};
 use super::{engine, golden};
 
 /// A point: its flags and the bytes of its values, by the order of the attributes.
-type Row = Vec<u8>;
+pub type Row = Vec<u8>;
 
 /// The points of a cloud, those of the core and those of the buffer.
-fn rows(cloud: &PointCloud) -> [Vec<Row>; 2] {
+pub fn rows(cloud: &PointCloud) -> [Vec<Row>; 2] {
     let mut all: Vec<Row> = cloud.flags().iter().map(|f| vec![f & !ENGINE]).collect();
     for column in cloud.columns() {
         macro_rules! add {
@@ -59,7 +59,7 @@ fn rows(cloud: &PointCloud) -> [Vec<Row>; 2] {
 
 /// Keeps what comes to the place of a `write_las`: the clouds, in the order of the
 /// chunks.
-struct Keep<'t>(&'t Mutex<Vec<PointCloud>>);
+pub struct Keep<'t>(pub &'t Mutex<Vec<PointCloud>>);
 
 impl Execute for Keep<'_> {
     type State = Vec<Arc<PointCloud>>;

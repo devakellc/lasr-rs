@@ -302,6 +302,30 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
     }
 }
 
+/// 8.3 and 8.5: what `classify_with_csf` reads, the buffer that it needs, and the memory
+/// of its cloth.
+#[test]
+fn a_cloth_is_laid_on_the_chunk_and_its_buffer() {
+    let found = form(
+        "classify_with_csf",
+        json!({"cloth_resolution": 0.1, "filter": ["UserData > 1"]}),
+    );
+    assert_eq!(found.loads, Some(Loads::Cloth));
+    let reads = ["X", "Y", "Z", "Classification", "UserData"];
+    assert_eq!(found.attributes.reads, names(&reads));
+    let writes = found.attributes.writes.iter().map(String::as_str);
+    assert!(writes.eq(["Classification"]));
+    // As lasR computes it, in single precision, without the tolerance of cells.
+    let width = 5.0 * f64::from(0.1f32);
+    let buffer = found.buffer.unwrap();
+    assert_eq!(
+        (buffer.by_query, buffer.by_area, buffer.cell),
+        (width, width, 0.0)
+    );
+    assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    assert_eq!(found.memory.cloth.unwrap().cloth_resolution, 0.1);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -318,6 +342,7 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("classify_with_csf", json!({}), true),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -356,6 +381,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["max"]}), 0.0, false),
         ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
         ("write_las", filter.clone(), 0.125, false),
+        ("classify_with_csf", filter.clone(), 25.5, false),
     ] {
         let found = memory(name, more.clone());
         assert_eq!(

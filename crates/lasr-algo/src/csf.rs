@@ -101,7 +101,7 @@ impl Parameters {
         } else if !above(self.time_step) {
             refuse("time_step", self.time_step, "above 0")
         } else if !(threshold.is_finite() && threshold >= 0.0) {
-            refuse("class_threshold", threshold, "0 or more")
+            refuse("class_threshold", threshold, "from 0")
         } else {
             Ok(())
         }

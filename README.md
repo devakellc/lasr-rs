@@ -12,8 +12,8 @@ standard error and does not hide the others; the exit status is then 1.
 `lasr run` runs one of the stages that are built so far: the reader with its
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
-`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), and
-`summarise`, `info` and `nothing`. A pipeline with another stage is refused
+`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
+find the ground (`classify_with_csf`), and `summarise`, `info` and `nothing`. A pipeline with another stage is refused
 before anything is read.
 
 ```sh

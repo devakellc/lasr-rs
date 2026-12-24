@@ -3,10 +3,11 @@
 use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
-    CatalogOptions, Document, Operation, Options, Pipeline, Query, Stage, StopCondition, stages,
+    CatalogOptions, Cloth, Document, Operation, Options, Pipeline, Query, Stage, StopCondition,
+    stages,
 };
 use lasr_io::Location;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{cases, fuzz_pipeline, load, path, read};
 
@@ -168,6 +169,20 @@ fn construct(json: &Value) -> Stage {
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
         }
+        "classify_with_csf" => {
+            let mut single = |k| number(take(k)) as f32;
+            let cloth = Cloth {
+                class_threshold: single("class_threshold"),
+                cloth_resolution: single("cloth_resolution"),
+                time_step: single("time_step"),
+                iterations: take("iterations").as_u64().unwrap().try_into().unwrap(),
+                slope_smooth: boolean(take("slope_smooth")),
+                // lasR's never writes it.
+                rigidness: 1,
+            };
+            let class = take("class").as_u64().unwrap().try_into().unwrap();
+            stages::classify_with_csf(cloth, class, &filter)
+        }
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -229,8 +244,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write.
-    assert_eq!(seen.len(), 15, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, and
+    // `classify_with_csf`.
+    assert_eq!(seen.len(), 16, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
@@ -283,6 +299,31 @@ fn absent_keys_take_the_defaults_of_lasr() {
     assert_eq!(*every.operation(), Operation::DeletePoints);
     assert!(every.filter().is_empty());
     assert!(stages::delete_points(&[]).is_err());
+
+    // Those of phase 3 have no such case.
+    let of = |stage: Value| {
+        let document = json!({"pipeline": [{"algoname": "reader"}, stage],
+                              "processing": {"files": ["a.las"]}});
+        read(&document).unwrap().pipeline.stages()[1].clone()
+    };
+    let cloth = stages::classify_with_csf(Cloth::default(), 2, &[]).unwrap();
+    assert_eq!(
+        of(json!({"algoname": "classify_with_csf"})),
+        cloth.with_uid("stage-2")
+    );
+    let every = json!({"algoname": "classify_with_csf", "slope_smooth": true, "class": 7,
+                       "class_threshold": 0, "cloth_resolution": 0.1, "rigidness": 3,
+                       "iterations": 0, "time_step": 1e-3, "filter": "Z > 1"});
+    let cloth = Cloth {
+        slope_smooth: true,
+        class_threshold: 0.0,
+        cloth_resolution: 0.1,
+        rigidness: 3,
+        iterations: 0,
+        time_step: 1e-3,
+    };
+    let cloth = stages::classify_with_csf(cloth, 7, &["Z > 1"]).unwrap();
+    assert_eq!(of(every), cloth.with_uid("stage-2"));
 
     let both = handwritten("hw_reader_circles_and_rectangles").pipeline;
     let Operation::Reader(queries) = both.stages()[0].operation() else {
@@ -385,6 +426,17 @@ fn constructors_check_their_arguments() {
             "`window`",
         ),
         (stages::rasterize(1.0, 1.0, &[], &[], "", None), "`method`"),
+        (
+            stages::classify_with_csf(
+                Cloth {
+                    cloth_resolution: f32::NAN,
+                    ..Cloth::default()
+                },
+                2,
+                &[],
+            ),
+            "`cloth_resolution`",
+        ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),
