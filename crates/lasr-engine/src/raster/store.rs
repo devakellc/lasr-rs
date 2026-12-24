@@ -17,10 +17,17 @@ const TILE_BYTES: u64 = 4 * TILE_CELLS as u64;
 /// wrote its cells.
 pub const MIN_MEMORY: u64 = 2 * TILE_BYTES;
 
-/// The limit of the store of a run for each merged raster (IO-57): it is in
+/// The most that the store of a merged raster takes (IO-57): it is in
 /// memory when it needs no more, 8,192 × 16,384 cells of a metric that streams or
 /// half of them of another, and has a scratch file otherwise.
 pub const STORE_MEMORY: u64 = 256 << 20;
+
+/// The limit of the store of each of the merged rasters of a run (IO-57): a
+/// quarter of the budget for all of them, but no more than [`STORE_MEMORY`] and
+/// no less than [`MIN_MEMORY`] for one.
+pub fn store_memory(budget: u64, rasters: usize) -> u64 {
+    (budget / 4 / (rasters.max(1) as u64)).clamp(MIN_MEMORY, STORE_MEMORY)
+}
 
 /// The bytes that go to the scratch file, or come from it, at a time.
 const PIECE: usize = 1 << 16;

@@ -772,7 +772,9 @@ ymax' = round((ymax − r/2) / r) × r + r
   from it (lasR's `<`) and `floor(q)` otherwise. A point on a vertical cell
   line therefore falls in the cell east of it and a point on a horizontal line
   in the cell south of it. A point on the east or south outer edge of the
-  raster falls in the last column or row. With queries this holds only for a
+  raster falls in the last column or row, also when the rounding of DM-28 puts
+  the edge of the grid before it, by less than 1e-6 of a cell: lasR loses such a
+  point (V287, OQ-240). With queries this holds only for a
   point that lies in the chunk's query (DM-22), the whole one when it was
   split. A buffer point on that line belongs to the cell beyond the raster, as
   in lasR (`rasterize_l_shape_query_edge`). For a merged raster the edges are
@@ -837,7 +839,9 @@ ymax' = round((ymax − r/2) / r) × r + r
 - **DM-32.** Cells of a merged raster that several chunks write (DM-30):
   - for the metrics that stream (FX-13), each chunk contributes its core
     points only and the cell takes the maximum of the maxima, the minimum of
-    the minima, or the sum of the counts. No buffer is needed;
+    the minima, or the sum of the counts. No buffer is needed. Counts are
+    summed as whole numbers, up to 4,294,967,295, and rounded to `f32` when the
+    raster is written;
   - for the other metrics each chunk computes the cell from all the points it
     read, core and buffer, with the buffer of FX-15, which reaches every point
     of every cell a chunk writes. The chunks then agree on the points of a cell
@@ -3376,7 +3380,16 @@ file is decoded once per run even with buffers (OQ-9).
 - **IO-57.** A merged raster is assembled in a store of fixed geometry: in
   memory when small, else a scratch file beside the output. Chunks and
   batches merge their cells into it as they complete, with the rule of DM-32,
-  which does not depend on order. When all chunks are done, one pass
+  which does not depend on order, so that no chunk waits for an earlier one.
+  Where one value of several stays, the store keeps for a cell the chunk that
+  wrote it, 4 bytes more in the tiles that more than one chunk wrote. It
+  holds the tiles that have a value, each band apart, in memory up to a limit,
+  and moves those that were not used for longest to the scratch file and back.
+  The limit is 256 MiB for a raster, and a quarter of the memory budget for all
+  those of a run, but no less than 2 MiB for each (OQ-239); a raster that needs
+  no more has no scratch file. A scratch file that cannot be written or read
+  ends the run, for chunks may be in the raster in part. What a chunk that fails
+  has merged is not taken back (OQ-241). When all chunks are done, one pass
   compresses the tiles in parallel and writes them in tile order, so a raster
   is the same file whatever the number of threads. Tiles that hold only
   no-data are omitted (GDAL reads them as no-data).
@@ -3777,7 +3790,7 @@ Before reading any point the planner decides what to read and how.
   and `total_active_file`. A group without a limit does not count. When neither
   can be told the budget is 1 GiB, with a warning (D214).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
-  and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
+  and read-ahead of 5.2, the memory of each raster store (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
   chunks. What the first take is the sum of three settings, the limits of IO-11,
   IO-12 and IO-14, 1 GiB with the defaults
@@ -5133,6 +5146,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V287 | A point on the east or south edge of the box of a file can be in no cell: the edge of the grid (DM-28) is computed with `f64`, and at negative coordinates it can end before the box by the last bits, which makes the point lie outside. A point at x = −20857.7 with cells of 0.1, whose grid ends at −20857.700000000004, and one at x = −262143.9 with cells of 0.3 are missing from `max` and `count` (run in the reference image) | Such a point, less than 1e-6 of a cell beyond the edge, is on it (DM-29, OQ-240) | Defect: a point is lost, for a difference that `snap` forgives at every other cell line |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5312,6 +5326,9 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-239 | The memory of the store of a merged raster (IO-57), for which the specification has no number. Options: (a) 256 MiB at most for each raster, and a quarter of the budget for all those of a run, at least 2 MiB each, as built (`store_memory`): 8,192 × 8,192 cells of a metric that does not stream, or twice as many of `max`, `min` or `count`, need no scratch file with a budget of 1 GiB or more; (b) a share of the budget without the upper limit: fewer scratch files on large machines, and less for the chunks; (c) an option of the user. Recommendation: (a) | Phase 2b (P2b-3) |
+| OQ-240 | A point on the outer edge of a raster that the rounding of the grid leaves outside (V287). Options: (a) it is in the last row or column when it lies less than 1e-6 of a cell beyond the edge, as built: a chunked and an unchunked run agree and no point is lost, and such cells differ from lasR's; (b) as lasR: the point is in no cell. Recommendation: (a) | Phase 2b (P2b-3) |
+| OQ-241 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster (EN-44, IO-57). The store cannot take them back. Options: (a) the patches of a chunk that streams are gathered and merged once, when nothing of the chunk can fail any more, so that a failed chunk leaves nothing, as in the files of points; it takes the memory of the cells that the chunk wrote, 4 bytes for each and band; (b) batches are merged as they come, and the report names the chunk whose part of the raster is incomplete. The store takes both. Recommendation: (a) | Phase 2b (P2b-3) |
 
 ## 15. References
 
@@ -7161,3 +7178,12 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
 - EN-10 says that no check tells whether an output can be written, and EN-14 how
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
+
+P2b-1, rasters before `rasterize` is a stage (2026-12-24):
+
+- DM-29 puts a point on the outer edge of a raster in its last row or column also
+  where the rounding of DM-28 leaves it outside (V287).
+- DM-32 says that counts are summed as whole numbers.
+- IO-57 says what the store of a merged raster keeps, its limit of memory, and
+  what ends it. EN-23 counts that memory also when there is a scratch file.
+- New: V287, OQ-239 to OQ-241.

@@ -314,6 +314,10 @@ fn what_a_store_takes() {
     assert_eq!(bytes(512.5, &RULES[..1]), 4 * tile);
     assert_eq!(bytes(511.5, &RULES[3..]), 2 * tile);
     assert_eq!(bytes(511.5, &RULES[3..]), MIN_MEMORY);
+    let mib = |n: u64| n << 20;
+    assert_eq!(store_memory(mib(8192), 1), mib(256));
+    assert_eq!(store_memory(mib(1024), 4), mib(64));
+    assert_eq!(store_memory(mib(16), 9), MIN_MEMORY);
     let none: [(&str, Merge); 0] = [];
     assert!(Layout::new(grid(1.5), none).is_err());
     let layout = Layout::new(grid(511.5), RULES).unwrap();

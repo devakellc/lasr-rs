@@ -10,7 +10,7 @@ use crate::pipeline::Query;
 use crate::plan::{Buffer, Chunk, Chunks, Core};
 
 /// How far beyond an outer edge of a raster, in cells, a point is still on it:
-/// what `snap` allows at every other line (DM-29).
+/// what `snap` allows at every other line (DM-29, V287).
 const ON_THE_EDGE: f64 = 1e-6;
 
 /// A rectangle of cells of a grid.

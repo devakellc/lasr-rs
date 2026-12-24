@@ -32,4 +32,4 @@ mod tests;
 pub use cells::{Block, ChunkCells, FileCells, MergedCells, Rank};
 pub use patch::{Merge, Patch};
 pub use places::SourcePlaces;
-pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store};
+pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store, store_memory};
