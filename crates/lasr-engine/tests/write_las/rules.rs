@@ -630,7 +630,6 @@ fn a_wrong_box_does_not_make_a_source_far() {
 #[test]
 fn a_source_too_far_that_a_chunk_reads_in_part() {
     let dir = Dir::new();
-    std::fs::write(dir.0.join("fine.las"), placed(1e-7, [0.0; 3])).unwrap();
     // Its points are at Z 500 and more, and none is in the strip that is read.
     let far = placed(0.01, [0.0, 0.0, 500.0]);
     let cloud = open(&far);
@@ -642,6 +641,9 @@ fn a_source_too_far_that_a_chunk_reads_in_part() {
     let files = ["fine.las", "far.las"].map(|n| dir.text(n));
     let low = f64::from(gap[0]) * 0.01 + 0.005;
     let high = f64::from(gap[1]) * 0.01 - 0.005;
+    // The first source lies in the strip.
+    let within = placed(1e-7, [low + 0.001, 50.0, 0.0]);
+    std::fs::write(dir.0.join("fine.las"), within).unwrap();
     let own = json!([{"algoname": "write_las", "output": "*_a.las"}]);
     let mut document = document(&files, &own, &dir);
     for (axis, [from, to]) in [("x", [low, high]), ("y", [-1.0, 101.0])] {
@@ -649,7 +651,7 @@ fn a_source_too_far_that_a_chunk_reads_in_part() {
         document["pipeline"][1][format!("{axis}max")] = json!([to]);
     }
     let done = run(&document, How::default()).unwrap();
-    assert_eq!(done.error, None);
+    assert_eq!((done.error, done.points), (None, vec![50]));
 }
 
 /// As above for a run of many chunks, of which none reads the whole source, but
