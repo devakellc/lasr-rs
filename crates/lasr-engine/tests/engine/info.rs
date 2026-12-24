@@ -10,7 +10,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::golden;
-use super::made::{Input, data, no_files, pool, run, tiles};
+use super::made::{Dir, Input, data, no_files, pool, run, tiles};
 
 /// The texts that a run prints, in their order.
 fn texts(plan: &ReadPlan<'_>, threads: usize) -> Vec<String> {
@@ -71,7 +71,15 @@ fn attributes(text: &str) -> Vec<(&str, &str)> {
 /// engine (ST-2).
 #[test]
 fn the_text_is_that_of_lasr_but_for_what_is_named() {
-    let ours = one("lasr/Example.las", &just_info());
+    let case = std::fs::read_to_string(golden::path("tests/corpus/info_example.json"));
+    let folder = data("").replace('\\', "/");
+    let case = case
+        .unwrap()
+        .replace("@TESTDATA@", folder.trim_end_matches('/'));
+    let [ours] = &texts(&Input::of(case.as_bytes()).plan(), 2)[..] else {
+        panic!("one text")
+    };
+    assert_eq!(*ours, one("lasr/Example.las", &just_info()));
     let lasr = std::fs::read_to_string(golden::path("tests/golden/info_example/stdout.txt"));
     let lasr = lasr.unwrap();
     let head = |text: &str| -> Vec<String> {
@@ -80,7 +88,7 @@ fn the_text_is_that_of_lasr_but_for_what_is_named() {
             .take_while(|line| !line.contains("attributes |"));
         lines.map(|line| line.trim_end().to_owned()).collect()
     };
-    let (found, mut expected) = (head(&ours), head(&lasr));
+    let (found, mut expected) = (head(ours), head(&lasr));
     assert_eq!(expected[1], "Size         : 930.00 B");
     expected[1] = "Size         : 900.00 B".into();
     assert_eq!(found, expected);
@@ -95,7 +103,7 @@ fn the_text_is_that_of_lasr_but_for_what_is_named() {
     let id = id.unwrap();
     assert_eq!(id.1, "short");
     id.1 = "ushort";
-    assert_eq!(attributes(&ours), expected);
+    assert_eq!(attributes(ours), expected);
     assert!(ours.lines().all(|line| line == line.trim_end()));
 }
 
@@ -372,5 +380,62 @@ fn nothing_costs_nothing() {
         let points = if read || stream { all } else { 0 };
         let nothing = ended.report.stages.last().unwrap();
         assert_eq!((nothing.points_in, nothing.points_out), (points, points));
+    }
+}
+
+/// DM-39: the CRS is that of the first source, also where a VPC does not give it and
+/// the run reads others alone.
+#[test]
+fn the_crs_of_a_vpc_is_that_of_its_first_file() {
+    let mut vpc = golden::json(&golden::path("tests/data/synthetic/edges/tiles.vpc"));
+    let files = [
+        (
+            "lasr/Example.las",
+            [339002.0, 5247999.0, 339016.0, 5248002.0],
+        ),
+        (
+            "synthetic/crs/none.las",
+            [499990.0, 4399990.0, 500010.0, 4400010.0],
+        ),
+    ];
+    for (k, (file, [x0, y0, x1, y1])) in files.into_iter().enumerate() {
+        let feature = &mut vpc["features"][k];
+        feature["assets"]["data"]["href"] = json!(data(file));
+        feature["properties"]["proj:bbox"] = json!([x0, y0, 0.0, x1, y1, 1000.0]);
+    }
+    let folder = Dir::new();
+    let path = folder.text("two.vpc");
+    std::fs::write(&path, vpc.to_string()).unwrap();
+    let text = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [path]},
+        {"algoname": "reader", "xmin": [499990], "ymin": [4399990], "xmax": [500010],
+         "ymax": [4400010]},
+        {"algoname": "info"},
+    ]});
+    let input = Input::of(text.to_string().as_bytes());
+    let all = texts(&input.plan(), 1);
+    assert_eq!(all.len(), 1);
+    // What a VPC says of a file is what the catalog has of it, as in lasR.
+    assert!(header(&all[0], "Extent").starts_with("499990.00 "));
+    assert_eq!(header(&all[0], "Coord. ref."), "NAD83 / UTM zone 17N");
+}
+
+/// The depths are those of the source of each chunk.
+#[test]
+fn two_copc_files_have_their_own_depths() {
+    let files = [
+        "synthetic/pdrf6/dataset.copc.laz",
+        "synthetic/edges/scales/fine.copc.laz",
+    ];
+    let both = info(&files, &json!({}), &just_info());
+    let each = files.map(|file| one(file, &just_info()));
+    // The CRS is that of the first alone (DM-39).
+    let nodes = |text: &str| -> Vec<String> {
+        let lines = text.lines().filter(|line| line.starts_with("    Level"));
+        lines.map(str::to_owned).collect()
+    };
+    assert_ne!(nodes(&each[0]), nodes(&each[1]));
+    for (both, each) in both.iter().zip(&each) {
+        assert_eq!(nodes(both), nodes(each));
     }
 }

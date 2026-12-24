@@ -192,8 +192,12 @@ const REFUSED: [(&str, &str); 11] = [
 /// has no golden file, and `deviating` tests it.
 const NOT_IN_LASR: [&str; 1] = ["summarise_extrabytes_metrics"];
 
+/// What it gives is a text (V23): `the_text_is_that_of_lasr_but_for_what_is_named`, of
+/// the tests of the engine, compares it.
+const TEXT: [&str; 1] = ["info_example"];
+
 /// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 3] = [
+const WAITING: [(&str, &[&str]); 2] = [
     (
         "`stop_if` (P2a-5b)",
         &[
@@ -204,7 +208,6 @@ const WAITING: [(&str, &[&str]); 3] = [
             "stop_if_streaming_first_kept",
         ],
     ),
-    ("the text of `info` (P2a-6b)", &["info_example"]),
     (
         "files alone, of points that no stage changes (P2a-7)",
         &[
@@ -296,6 +299,17 @@ fn compare_value<'a>(
     }
 }
 
+/// The cases above that run, those of the repository or of the data directory.
+pub fn that_run(large: bool) -> Vec<&'static str> {
+    let ids = |list: &[(&'static str, &[&str])]| list.iter().map(|(id, _)| *id).collect();
+    let lists: [Vec<_>; 3] = if large {
+        [ids(&LARGE), ids(&ENGINE_LARGE), Vec::new()]
+    } else {
+        [ids(&HERE), ids(&ENGINE), ids(&WRITTEN)]
+    };
+    lists.concat()
+}
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
@@ -324,6 +338,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(NOT_IN_LASR);
+    named.extend(TEXT);
     named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));
     named.sort_unstable();
     let index = super::golden::json(&super::golden::path("tests/corpus/index.json"));
