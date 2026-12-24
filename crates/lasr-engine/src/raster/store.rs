@@ -276,6 +276,11 @@ impl Store {
         }
     }
 
+    /// Whether no chunk gave it a value.
+    pub fn is_empty(&self) -> bool {
+        self.lock().tiles.is_empty()
+    }
+
     /// What the raster is made of.
     pub fn layout(&self) -> &Layout {
         &self.layout

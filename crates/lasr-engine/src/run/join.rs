@@ -1,7 +1,7 @@
 //! The points of the units of a loaded chunk as one cloud, in their order
 //! (EN-26).
 
-use lasr_core::{Column, Error, PointCloud, Schema, Values};
+use lasr_core::{Column, Error, PointCloud, Schema, SourcePlaces, Values};
 use rayon::prelude::*;
 
 /// Puts one cloud after the other. All have the schema of the chunk, `schema`.
@@ -15,11 +15,15 @@ pub(super) fn join(schema: &Schema, mut parts: Vec<PointCloud>) -> Result<PointC
     }
     let mut flags = Vec::with_capacity(parts.len());
     let mut columns = Vec::with_capacity(parts.len());
+    let mut places = Vec::new();
     for part in parts {
         let parts = part.into_parts();
         flags.push(parts.flags);
+        places.extend(parts.places);
         columns.push(parts.columns.into_iter());
     }
+    // All of a chunk have them or none.
+    let places = (places.len() == flags.len()).then(|| SourcePlaces::joined(&places));
     let flags = concatenated(&flags.iter().map(Vec::as_slice).collect::<Vec<_>>());
     let mut joined = Vec::with_capacity(schema.attributes().len());
     for _ in schema.attributes() {
@@ -27,7 +31,9 @@ pub(super) fn join(schema: &Schema, mut parts: Vec<PointCloud>) -> Result<PointC
         let of_parts: Vec<Column> = columns.iter_mut().filter_map(Iterator::next).collect();
         joined.push(column(&of_parts)?);
     }
-    PointCloud::from_columns(schema.clone(), joined, flags)
+    let mut cloud = PointCloud::from_columns(schema.clone(), joined, flags)?;
+    cloud.set_source_places(places);
+    Ok(cloud)
 }
 
 /// The values of a column from those of its parts, which are of one type: a part

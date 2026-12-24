@@ -311,12 +311,21 @@ pub struct Memory {
     /// Whether it removes points: the columns are then written anew, one after
     /// the other (DM-10).
     pub compacts: bool,
-    /// For each unit of area, in the square of the unit of the coordinates: of
-    /// rasters, which are there until the chunk ends, those it gives to later stages
-    /// included.
+    /// For each unit of area, in the square of the unit of the coordinates: the
+    /// raster of a chunk that has a file of its own.
     pub per_area: f64,
     /// The cloth that it lays over the core region and the buffer (ST-18).
     pub cloth: Option<csf::Parameters>,
+    /// For each unit of area, the raster that it gives to later stages, which stays
+    /// until the chunk ends.
+    pub product_per_area: f64,
+    /// For each unit of area, and for each point that the chunk keeps: the cells
+    /// that a chunk holds for a merged raster until it has ended, which take the
+    /// smaller of the two. A chunk that streams holds them only in a run that keeps
+    /// going (D269).
+    pub patch_per_area: f64,
+    /// See [`patch_per_area`](Self::patch_per_area).
+    pub patch_per_point: f64,
     /// For each point, the product that it gives to later stages, which stays until
     /// the chunk ends: beside what every stage after it needs.
     pub product_per_point: f64,
@@ -352,6 +361,12 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                     let files = Files::of(stage.output(), true);
                     description.buffer = Some(buffer(*res, *window, files));
                 }
+            }
+            if let (true, Operation::Rasterize { res, method, .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                let values = CELL * method.names().len() as f64;
+                description.memory.product_per_area = values / (res * res);
             }
             if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
@@ -420,17 +435,25 @@ const MASKS: f64 = 3.0;
 /// (`lasr_algo::compact`).
 const FLAGS: f64 = 2.0;
 
-/// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
+/// The values of a metric, and the sorted ones (`lasr_algo::Sample`): the threads of a
+/// raster together hold those of no more points than there are.
 const SAMPLE: f64 = 16.0;
 
-/// The cell of a point and its place among those of the cell.
-const POINT_OF_CELL: f64 = 8.0;
+/// Where a point counts, once whatever the window, and its number among those of a cell.
+const POINT_OF_CELL: f64 = 20.0;
 
 /// The coordinates of a point as numbers, and whether it is ground.
 const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
+
+/// The row and the column of a cell of a `raster::Patch` that has not all cells of
+/// a block.
+const CELL_OF_PATCH: f64 = 8.0;
+
+/// The cell of a point with the value that it gives to a metric that streams.
+const PLACED: f64 = 12.0;
 
 /// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
 const SOR_BUFFER: f64 = 10.0;
@@ -545,12 +568,29 @@ impl Description {
                 } else {
                     None
                 };
+                let values = CELL * method.names().len() as f64;
                 if d.loads.is_some() {
                     d.buffer = Some(buffer(*res, *window, files));
                     d.memory.per_point += POINT_OF_CELL + SAMPLE;
                     d.needs_order = sums(method.set());
+                } else {
+                    // The patch of the batch.
+                    d.memory.per_point += PLACED + CELL_OF_PATCH + values;
                 }
-                d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
+                let per_area = values / (res * res);
+                match files {
+                    // The patch of the chunk and what it is merged into.
+                    Files::PerChunk if d.loads.is_some() => d.memory.per_area = 2.0 * per_area,
+                    Files::PerChunk => d.memory.per_area = per_area,
+                    Files::Merged | Files::None => {
+                        // The cells that the square around a point meets, but for
+                        // those on a line.
+                        let met = (window.max(*res) / res + 1.0).floor();
+                        let met = if *window > *res { met * met } else { 1.0 };
+                        d.memory.patch_per_area = per_area;
+                        d.memory.patch_per_point = met * (CELL_OF_PATCH + values);
+                    }
+                }
             }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;

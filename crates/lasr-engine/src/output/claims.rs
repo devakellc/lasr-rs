@@ -220,6 +220,37 @@ impl Claims {
         self.add(owner, path, None)
     }
 
+    /// Claims a file that goes with an output, whose name is that of the output with
+    /// `end` after it.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`claim`](Self::claim).
+    pub fn claim_beside(
+        &mut self,
+        owner: &str,
+        output: &OutputPath,
+        end: &str,
+    ) -> Result<OutputPath, OutputError> {
+        self.add(owner, Path::new(&format!("{}{end}", output.name)), None)
+    }
+
+    /// Whether a file is one that the run reads or writes, be it under another name.
+    /// One that cannot be looked at counts as one.
+    pub fn holds(&mut self, path: &Path) -> bool {
+        let Ok(target) = resolve(path) else {
+            return true;
+        };
+        if self.files.contains_key(&self.key(&target)) {
+            return true;
+        }
+        let Some(id) = file_id(&target) else {
+            return false;
+        };
+        let asked = Asked { owner: "", path };
+        self.check_id(asked, id, Holder::Input).is_err()
+    }
+
     fn add(
         &mut self,
         owner: &str,
