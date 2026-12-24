@@ -10,7 +10,7 @@ use rayon::prelude::*;
 
 use super::Triangulation;
 use crate::plan::{self, Boxes, Core};
-use crate::raster::{Block, ChunkCells, MergedCells};
+use crate::raster::{Block, ChunkCells, Complete, MergedCells};
 use crate::runner::Error;
 
 /// So many cells are looked up one after the other: a millisecond or less.
@@ -67,26 +67,14 @@ impl Interpolated {
     pub(super) fn unsure(&self) -> Unsure {
         let cells = self.values.par_iter().zip(&self.sure);
         let unsure = cells.filter(|(_, sure)| !**sure);
-        let of = |(value, _): (&f32, &bool)| match *value == NODATA {
-            true => Unsure {
-                valued: 0,
-                empty: 1,
-            },
-            false => Unsure {
-                valued: 1,
-                empty: 0,
-            },
-        };
-        unsure.map(of).reduce(Unsure::default, |a, b| a + b)
+        unsure
+            .map(|(value, _)| Unsure::of(*value))
+            .reduce(Unsure::default, |a, b| a + b)
     }
 
-    /// The largest block of these, which are those of `of`, whose cells are all sure.
-    pub(super) fn complete(&self, of: &Block) -> Block {
-        let across = of.cols.len();
-        let at = |cell: Cell| {
-            (cell.row - of.rows.start) as usize * across + (cell.col - of.cols.start) as usize
-        };
-        of.largest(|cell| self.sure[at(cell)])
+    /// The values, and which of the cells of this block, theirs, are complete.
+    pub(super) fn into_window(self, block: &Block) -> (Vec<f32>, Complete) {
+        (self.values, Complete::each(block.clone(), self.sure))
     }
 }
 
@@ -111,10 +99,19 @@ impl Add for Unsure {
 }
 
 impl Unsure {
-    /// What the run says of them, once, with the buffer that it had and the `max_edge` of
-    /// the triangles when a buffer larger than that says which cells have no value
-    /// (D359).
-    pub(super) fn warning(self, width: f64, max_edge: Option<f64>) -> Option<String> {
+    /// One cell that holds this.
+    pub(super) fn of(value: f32) -> Self {
+        let is_empty = value == NODATA;
+        Self {
+            valued: u64::from(!is_empty),
+            empty: u64::from(is_empty),
+        }
+    }
+
+    /// What the run says of them, once, by the stage that wrote them, with the buffer
+    /// that it had and the `max_edge` of the triangles when a buffer larger than that says
+    /// which cells have no value (D359).
+    pub(super) fn warning(self, stage: &str, width: f64, max_edge: Option<f64>) -> Option<String> {
         let Self { valued, empty } = self;
         let helps = match max_edge.filter(|&max_edge| max_edge >= width) {
             Some(max_edge) => {
@@ -137,7 +134,7 @@ impl Unsure {
                  read could change, and {empty} have none and could have one"
             ),
         };
-        Some(format!("{what}; {helps}"))
+        Some(format!("{stage}: {what}; {helps}"))
     }
 }
 
@@ -160,18 +157,21 @@ impl Neighbours {
         (chunks.len() > 1).then(|| Self(Boxes::new(chunks.iter().map(core))))
     }
 
-    /// The others that may have cells of a chunk, which writes `cells`.
+    /// The others that may have cells of a chunk, of which each may write so many beside
+    /// its region.
     pub(super) fn of(
         &self,
         chunk: &plan::Chunk,
         chunks: &plan::Chunks,
         merged: &MergedCells,
+        beside: Option<u32>,
     ) -> Result<Vec<Writer>, Error> {
         let Some(b) = chunk.core().bounds() else {
             return Ok(Vec::new());
         };
         // An aligned region is no more than two cells larger on each side.
-        let by = 4.0 * merged.grid().resolution();
+        let cells = 4.0 + 2.0 * f64::from(beside.unwrap_or_default());
+        let by = cells * merged.grid().resolution();
         let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
         let places = self.0.all(area).into_iter().map(|place| place as usize);
         let others = places.filter(|place| *place != chunk.place());
@@ -180,7 +180,7 @@ impl Neighbours {
             let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
             let cells = merged.of(&chunk);
             let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
-            Ok(Writer::new(cells, &chunk))
+            Ok(Writer::new(cells, &chunk, beside.is_some()))
         };
         others.map(writer).collect()
     }
@@ -190,12 +190,18 @@ impl Neighbours {
 pub(super) struct Writer {
     cells: ChunkCells,
     core: Core,
+    /// Whether it writes cells beside its region too, as a filter of cells does.
+    beside: bool,
 }
 
 impl Writer {
-    pub(super) fn new(cells: ChunkCells, chunk: &plan::Chunk) -> Self {
+    pub(super) fn new(cells: ChunkCells, chunk: &plan::Chunk, beside: bool) -> Self {
         let core = chunk.core();
-        Self { cells, core }
+        Self {
+            cells,
+            core,
+            beside,
+        }
     }
 
     pub(super) fn cells(&self) -> &ChunkCells {
@@ -204,9 +210,9 @@ impl Writer {
 
     /// Whether it can write a cell: those of its aligned core region that the mask of a
     /// circle leaves (DM-30, DM-31). The cells beside it that points on its edges bring
-    /// are for points alone.
+    /// are for points alone. A filter of cells writes all that it has.
     fn can(&self, cell: Cell) -> bool {
-        self.cells.is_aligned(cell) && self.cells.rank(cell).is_some()
+        (self.beside || self.cells.is_aligned(cell)) && self.cells.rank(cell).is_some()
     }
 
     /// How far a place is from the core region.
@@ -226,9 +232,17 @@ impl Writer {
     }
 
     /// Which of several has a cell, the lowest: one whose core region holds the centre,
-    /// and of these the first.
-    fn rank(&self, centre: [f64; 2]) -> (bool, usize) {
-        (self.away(centre) > 0.0, self.cells.place())
+    /// and of these the first. A cell beside all regions is that of the nearest filter,
+    /// which knows most around it.
+    fn is_before(&self, other: &Self, centre: [f64; 2]) -> bool {
+        let rank = |of: &Self| match of.away(centre) {
+            away if of.beside => away,
+            away => f64::from(u8::from(away > 0.0)),
+        };
+        let by_rank = rank(self).total_cmp(&rank(other));
+        by_rank
+            .then(self.cells.place().cmp(&other.cells.place()))
+            .is_lt()
     }
 }
 
@@ -265,8 +279,7 @@ impl<'a> Writes<'a> {
             let [x, y, _] = back.point([centre[0], centre[1], 0.0]);
             return self.of.away([x, y]) <= *half;
         }
-        let rank = self.of.rank(centre);
-        let is_before = |other: &Writer| other.rank(centre) < rank && other.can(cell);
+        let is_before = |other: &Writer| other.is_before(self.of, centre) && other.can(cell);
         !self.others.iter().any(is_before)
     }
 }
@@ -328,9 +341,9 @@ mod tests {
             let mut can = BTreeMap::new();
             let mut writes = Vec::new();
             for chunk in chunks.iter() {
-                let of = Writer::new(merged.of(&chunk).unwrap(), &chunk);
+                let of = Writer::new(merged.of(&chunk).unwrap(), &chunk, false);
                 let others = neighbours.as_ref();
-                let others = others.map(|all| all.of(&chunk, &chunks, &merged).unwrap());
+                let others = others.map(|all| all.of(&chunk, &chunks, &merged, None).unwrap());
                 let others = others.unwrap_or_default();
                 let has = Writes::new(&of, &others, None);
                 for cell in of.cells().block().cells() {
@@ -375,7 +388,7 @@ mod tests {
             Chunks::new(vec![source(0.3, 10.0 - 1e-7), source(12.3, 19.7)], &cutting).unwrap();
         let merged = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
         let grid = merged.grid();
-        let writer = |chunk| Writer::new(merged.of(&chunk).unwrap(), &chunk);
+        let writer = |chunk| Writer::new(merged.of(&chunk).unwrap(), &chunk, false);
         let writers: Vec<Writer> = chunks.iter().map(writer).collect();
         let (mut beside, mut written) = (0, BTreeMap::new());
         for (of, other) in [(0, 1), (1, 0)] {
@@ -397,11 +410,13 @@ mod tests {
 
     #[test]
     fn the_warning_says_what_can_change_first() {
-        let of = |valued, empty, max_edge| Unsure { valued, empty }.warning(20.0, max_edge);
+        let of = |valued, empty, max_edge| {
+            Unsure { valued, empty }.warning("stage 4, 'focal'", 20.0, max_edge)
+        };
         assert_eq!(of(0, 0, None), None);
         let both = of(5, 7, None).unwrap();
         assert!(
-            both.starts_with("5 cells of the raster have a value"),
+            both.starts_with("stage 4, 'focal': 5 cells of the raster have a value"),
             "{both}"
         );
         assert!(
@@ -409,7 +424,7 @@ mod tests {
         );
         let empty = of(0, 7, Some(10.0)).unwrap();
         assert!(
-            empty.starts_with("7 cells of the raster have no value"),
+            empty.starts_with("stage 4, 'focal': 7 cells of the raster have no value"),
             "{empty}"
         );
         assert!(
@@ -462,9 +477,6 @@ mod tests {
                 values: values.collect(),
                 sure: sure.clone(),
             };
-            let found = made.complete(&of);
-            assert_eq!(found.len(), u64::from(most), "{found:?}");
-            assert!(found.cells().all(|cell| is_sure(cell.row, cell.col)));
             let unsure = |has_value: bool| {
                 let cells = made.values.iter().zip(&sure);
                 let of = cells.filter(|&(&v, &s)| !s && (v != NODATA) == has_value);
@@ -472,6 +484,13 @@ mod tests {
             };
             let (valued, empty) = (unsure(true), unsure(false));
             assert_eq!(made.unsure(), Unsure { valued, empty });
+            let (_, complete) = made.into_window(&of);
+            let found = complete.block();
+            assert_eq!(found.len(), u64::from(most), "{found:?}");
+            assert!(found.cells().all(|cell| is_sure(cell.row, cell.col)));
+            // The others are known too, one by one.
+            let mut cells = of.cells();
+            assert!(cells.all(|c| complete.contains(c) == is_sure(c.row, c.col)));
         }
     }
 }

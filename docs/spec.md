@@ -5489,7 +5489,11 @@ own requirements, and where the table names another.
   counts first those with a value, which another could take the place of, and
   then those without, which could have one: where points are far apart most are
   of the second kind, and stay without. With a `max_edge` that the buffer does
-  not have it names a `buffer` larger than that (D359).
+  not have it names a `buffer` larger than that (D359). Of a raster (ST-12) and
+  those that filters make of it (ST-21, ST-22), the last that is written has the
+  warning, which names its stage and counts its cells, one that a filter made of
+  any cell that is not sure among them: also when the raster before it has no
+  file.
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no
@@ -5514,10 +5518,12 @@ own requirements, and where the table names another.
   For later stages (EN-32) the window has the value of every cell of the chunk
   with its buffer, the mask of a circle not applied; a cell in the region of no
   chunk has none there either, so that what `focal` makes of it does not depend
-  on the chunk that writes it (D354, D357). Its complete cells (DM-30) are the
-  largest block of cells that are all sure, and those of a `focal` or a
-  `pit_fill` that takes it, be it through another, have only such cells as far
-  around them as the filter goes: no distance says of what points a triangle is.
+  on the chunk that writes it (D354, D357). Its complete cells (DM-30) are those
+  that are sure, and those of a `focal` or a `pit_fill` that takes it, be it
+  through another, have only such cells as far around them as the filter goes: no
+  distance says of what points a triangle is. In a merged raster each cell of
+  such a filter has one chunk that writes and counts it, as above, and one that
+  lies beside all regions (D356) the nearest of them.
 - **ST-13.** `transform_with` a raster or a triangulation. `operator` is `-`,
   `+` or `=`. The value goes to Z, or to `store_in_attribute`, which `=` needs
   and which must be an attribute of type `i32` or `f64`, as in lasR. An `i32`
@@ -9296,3 +9302,6 @@ P3b-4, second part, `rasterize` with `connect` (2026-12-24):
 P3-2, the preparation of the exit of phase 3 (2026-12-24):
 
 - EN-15 says that a buffer which is raised is told. New: V370.
+- ST-11: which stage warns of cells that are not sure when filters take a raster
+  of a triangulation. ST-12: which of the chunks writes a cell of theirs, and
+  that each cell of a window says whether it is complete.

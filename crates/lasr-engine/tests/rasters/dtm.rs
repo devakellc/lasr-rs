@@ -757,17 +757,32 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
         (&whole[..], json!({"chunk": 20, "buffer": 1})),
         (&whole[..], json!({"chunk": 20})),
     ] {
-        for filter in [
-            json!({"algoname": "focal", "size": 7, "connect": "r", "uid": "f"}),
-            json!({"algoname": "pit_fill", "connect": "r", "uid": "f"}),
+        for (filter, writes_both) in [
+            (
+                json!({"algoname": "focal", "size": 7, "connect": "r", "uid": "f"}),
+                true,
+            ),
+            (
+                json!({"algoname": "focal", "size": 7, "connect": "r", "uid": "f"}),
+                false,
+            ),
+            (
+                json!({"algoname": "pit_fill", "connect": "r", "uid": "f"}),
+                false,
+            ),
         ] {
             let stages = |dir: &Dir| {
+                let of_raster = if writes_both {
+                    dir.text("r.tif")
+                } else {
+                    String::new()
+                };
                 let mut filter = filter.clone();
                 filter["output"] = dir.text("f.tif").into();
                 json!([
                     {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
                     {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
-                        "output": dir.text("r.tif")},
+                        "output": of_raster},
                     filter,
                 ])
             };
@@ -779,7 +794,7 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             let made = of(&catalog);
             let filtered = made.image("f.tif");
             let by_file = catalog == json!({});
-            if filter["algoname"] == "focal" {
+            if writes_both {
                 let expected = focal_of(&made.image("r.tif"), 7.0, "mean");
                 let (differ, _) = differences(&filtered, &expected);
                 // The chunks of a grid can differ in what they have beside their regions,
@@ -802,14 +817,32 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             // the buffer has all of the other file here. A cell of the run in chunks can
             // be wrong where another chunk is sure of it.
             let expected = if by_file { &filtered } else { &of_one };
+            // Of each cell what the chunk says that writes it: the one that is nearest.
+            let said: Mutex<BTreeMap<[i64; 2], (u64, usize, bool)>> = Mutex::default();
             let looked = Mutex::new([0_usize; 2]);
             let look = |chunk: &StageChunk<'_>| {
                 let raster = chunk.connected_raster().unwrap();
-                let [rows, cols] = raster.complete();
+                let [rows, cols] = [raster.rows(), raster.cols()];
                 let mut looked = looked.lock().unwrap();
-                looked[1] += raster.rows().len() * raster.cols().len();
+                looked[1] += rows.len() * cols.len();
+                let core = chunk.plan().frame();
                 for cell in rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col })) {
                     let [x, y] = raster.centre(cell);
+                    let beside = |v: f64, low: f64, high: f64| (low - v).max(v - high).max(0.0);
+                    let away = beside(x, core.xmin(), core.xmax()).hypot(beside(
+                        y,
+                        core.ymin(),
+                        core.ymax(),
+                    ));
+                    let is_complete = raster.is_complete(cell);
+                    let of = ((away * 1e6) as u64, chunk.plan().place(), is_complete);
+                    let place = [x, y].map(|v| (v * 8.0) as i64);
+                    let mut said = said.lock().unwrap();
+                    let first = said.entry(place).or_insert(of);
+                    *first = of.min(*first);
+                    if !is_complete {
+                        continue;
+                    }
                     looked[0] += 1;
                     let found = raster.value(0, cell).unwrap_or(NODATA);
                     assert_eq!(
@@ -833,7 +866,40 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             let ended = run(engine.unwrap(), &pool, &output, |_| {});
             assert_eq!(ended.message, None);
             let [complete, all] = looked.into_inner().unwrap();
-            println!("{filter} {catalog}: {complete} of {all} complete");
+            // Once for the run, by the last stage that writes, whose cells are counted.
+            let unsure = counted(&made);
+            let told: Vec<_> = made
+                .warnings
+                .iter()
+                .filter(|w| w.contains("could"))
+                .collect();
+            let name = format!("stage 5, '{}': ", filter["algoname"].as_str().unwrap());
+            assert!(told.iter().all(|w| w.starts_with(&name)), "{told:?}");
+            let said = said.into_inner().unwrap().into_iter();
+            let lacking = said.filter(|(_, (_, _, is_complete))| !is_complete);
+            let lacking: BTreeSet<[i64; 2]> = lacking.map(|(place, _)| place).collect();
+            // By file, a chunk sees cells between the files that no chunk writes.
+            if !by_file {
+                assert_eq!(lacking.len() as u64, unsure, "{filter} {catalog}");
+            }
+            let [west, north, res] = filtered.origin;
+            let cells = filtered.bands[0].1.iter().zip(&expected.bands[0].1);
+            let mut differ = 0;
+            for (at, (a, b)) in cells.enumerate() {
+                let across = filtered.size[0] as usize;
+                let x = west + ((at % across) as f64 + 0.5) * res;
+                let y = north - ((at / across) as f64 + 0.5) * res;
+                if a.to_bits() != b.to_bits() {
+                    differ += 1;
+                    let place = [x, y].map(|v| (v * 8.0) as i64);
+                    assert!(lacking.contains(&place), "{filter} {catalog}: {x} {y}");
+                }
+            }
+            assert!(differ <= unsure, "{filter} {catalog}: {differ}, {unsure}");
+            println!(
+                "{filter} {catalog}: {complete} of {all} complete, {unsure} not sure, {differ} \
+                 differ"
+            );
             seen = [seen[0] + complete, seen[1] + all - complete];
         }
     }
