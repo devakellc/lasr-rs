@@ -267,6 +267,13 @@ fn heights_and_a_canopy_model_in_one_pipeline() {
     let of = |names: &[&str], threads: usize| {
         let out = Dir::new();
         let mut document = document("user_products", &out);
+        // All points for each chunk: a canopy model of the heights asks for more of them,
+        // and so would change heights that are not sure.
+        for place in ["/pipeline/0/buffer", "/processing/buffer"] {
+            if let Some(place) = document.pointer_mut(place) {
+                *place = 1000.0.into();
+            }
+        }
         let stages = document["pipeline"].as_array_mut().unwrap();
         stages.truncate(2);
         assert_eq!(stages[1]["algoname"], "reader");
@@ -288,6 +295,7 @@ fn heights_and_a_canopy_model_in_one_pipeline() {
         };
         let gave = on_engine(&document, on).unwrap();
         assert_eq!(gave.ended.message, None);
+        assert_eq!(gave.warnings, [""; 0]);
         let names = out.names().into_iter();
         let files = names.map(|name| (name.clone(), out.read(&name)));
         files.collect::<BTreeMap<_, _>>()
