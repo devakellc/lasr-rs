@@ -146,7 +146,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (OQ-166), or one that lasr-rs does not support.
+    /// (D204), or one that lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,

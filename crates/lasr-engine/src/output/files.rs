@@ -263,7 +263,7 @@ impl OutputFile {
         };
         if let Some(file) = self.file.take() {
             // A network disk says only here that it is full, and without it a
-            // power cut could leave an empty file under the name (OQ-167).
+            // power cut could leave an empty file under the name (D205).
             synced(&file).map_err(|e| failed("write", e))?;
         }
         #[cfg(unix)]

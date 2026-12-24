@@ -239,6 +239,21 @@ with evidence; the step is named.
 | D190 | The box of a source whose VPC declares another than the header of its file | The VPC's stands, with the warning that IO-47 gives once the file is opened: it decides the chunks, the box of the catalog, the area and which sources a query or a buffer reads, as in lasR (V107), and the chunks of a run do not depend on whether the files were opened before planning. DM-24 keeps the points outside it, of the files and units that are read. A query that meets the box of the file and not that of the VPC never opens the file, as in lasR: it gives neither its points nor the warning. Looked at again when a VPC whose boxes are in degrees is met, where the rounding of lasR's writer matters. Answers OQ-53 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D191 | An index found wrong while points are read | The run ends with an error that names the file, its index and the record, and says to delete the index or to write it again, also with the option to keep going (EN-44): chunks that finished through the index may have lost points, as with a misplaced node (D132, D161). OQ-44 recommended to drop the index and to read those chunks again where their results are not out yet. Per-chunk files go out as their chunks complete, so that the same run would then fail or not by the number of threads (EN-40), and for the other pipelines it would need a run that takes chunks back, for a case that deleting one file repairs. Answers OQ-44 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D192 | Which chunks count in the `area` of `summarise` | As lasR: every chunk that was set up, those without a core point included, but not those stopped by `stop_if` nor the sources flagged `noprocess`. The area is that of the regions processed, and the rows of the metrics are those of the same chunks (D25, ST-3). So a chunk that fails while the run keeps going counts too, since it has its row (EN-44). Answers OQ-15 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D193 | A source that gives a chunk only buffer points | It is held to the rules of DM-9 only for the attributes that something looks at in buffer points, the filter of the reader included, and for every one with `keep_buffer`; it does not decide the schema of the chunk, so that a neighbour takes no attribute from it. A point of the chunk's own that it gives after all and that does not fit fails that chunk, and with it the run, unless it keeps going (EN-43, EN-44). lasR takes the first file that meets the box with its buffer. Answers OQ-146 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D194 | An attribute that differs between sources and is not read | Not checked, since no result depends on it. A run that writes points reads, and so checks, every attribute that is alive where it writes; one that a stage removes before any use is not read (EN-11), so that removing it is a way out where it does not fit. Answers OQ-147 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D195 | The schema of the chunks of a run that writes a merged file | That of chunk 0, scale and offset included: every chunk is read in it, so that an attribute which chunk 0 has is not lost through a chunk whose first source lacks it, two types that do not fit stop the run (D179), and a value is rounded once. The other stages of the run then see the numbers of chunk 0. Answers OQ-148 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D196 | Undocumented extra bytes of type 0 without a name in one source, bytes without a descriptor in another | An error, as for every descriptor that only one of two sources has (D185). Answers OQ-149 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D197 | Names of extra bytes that are not UTF-8 | Compared as the reader gives them, with the bytes replaced that are not, so that two names that differ in them alone are one. Refusing them would stop runs over tiles that all have one Latin-1 name. Answers OQ-150 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D198 | The most chunks of a run | 1,000,000 by grid, or pieces of an automatic split: more is an error before anything is read, since such a number comes from a `chunk` in the wrong unit. Chunks by file and by query have no limit, being as many as the user gave. At 100 m the limit still covers 10,000 km². lasR has none and fills the memory. Answers OQ-141 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D199 | The index of a chunk when sources or queries make none | It keeps the number of its source or query, with gaps, as in lasR, so that `chunk_id_below` stops the same chunks (EN-47). Answers OQ-142 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D200 | A large rectangle query over several sources, one of them an octree | Split only when the declared box of one source alone touches the rectangle; else it is processed whole, within the budget (EN-25). Cutting along the octree of one source would decode nodes of the others several times. Looked at again if such queries turn out to be common. Answers OQ-143 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D201 | What identifies a piece of a chunk that was split | The pieces share the index of their chunk, outputs are ordered by the place in the order of all chunks and pieces, and the seed of `sampling_*` comes from the index and the number of the piece (EN-30, EN-41). So a split of one chunk changes neither the index nor the random numbers of a later one. Answers OQ-144 with option (c) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D202 | Points of a file with a stale header inside a query whose chunk does not read the file | They count among those without an owner in the run report, when their unit is read at all, as for chunks by grid (DM-24): the user asked for the region and does not get the point. Answers OQ-145 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D203 | A query that meets a source only through its buffer, outside the box of the catalog | Its core region is empty. Its coordinates in output names (EN-34) and the box that `outside_bbox` tests (EN-47) are those of the query, not clipped to the catalog, and it writes no raster file (EN-46). lasR takes a clipped box whose minimum is above its maximum, and ends the run with an error of GDAL at a raster. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D204 | An output of `write_las` that ends neither with `.las` nor with `.laz` | An error with the pipeline, before anything is read. LASlib writes text, other formats, or a LAS file under another name than the result gives (V226). `a.copc.las` is written as `a.las`, as lasR does. Answers OQ-166 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D205 | Whether an output is sent to the disk before it takes its name | Always, so that a power cut leaves no empty or cut file under a final name. It cost 11 to 44 ms more for each file of 100 kB, and nothing beyond the noise for files of 20 MB and more, when it was measured on 2026-12-24. Answers OQ-167 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D206 | A `.lax` index beside a file that an output replaces | It stays, with a warning that names it: it describes the points of the old file, but `a.las` and `a.laz` share `a.lax`, and a run deletes no file that it did not make. A later run of lasr-rs drops such an index with a warning or ends with an error (IO-48, D191); lasR uses it (V86). Answers OQ-168 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D207 | When `progress_file` reaches 100 | When the run has gone through its chunks and its files are committed, also with chunks that failed under `--keep-going`, which count as done, so that who waits for it does not wait for ever. A run that an error or an interrupt ends never reaches it (EN-48). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -396,20 +411,43 @@ A point cloud holds the points of one chunk as one column per attribute.
   writes back for a by-file chunk, and the records that are passed through,
   IO-23).
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
-  source for a by-file chunk, else the first in catalog order. A source that
-  lacks an attribute of that schema yields 0 for it. An attribute that only
-  other sources have is dropped, with one warning per attribute and run. A
-  built-in attribute that another source stores with another type, scale or
-  offset (`ScanAngle` as `i8` degrees in formats 0 to 5 and as `i16` steps of
-  0.006 degree in 6 to 10) is converted to the storage of the chunk's schema
-  when it is decoded, rounded to the nearest value, halves away from zero, as
-  IO-25 rounds a value written into a field; a value that does not fit is an
-  error that names the source, the attribute and the value. Attributes are the
-  same when they have the same name; an extra-bytes attribute with a generated
-  name (DM-3) is matched by the name that it has in its own file, the first of
-  that name with the first, and takes the name that the first source gives it;
-  one without a name of its own, and bytes that no descriptor covers, by their
-  place among the extra bytes (D125).
+  source for a by-file chunk, else the first in catalog order of those that
+  give it more than buffer points, by the boxes known before reading (D193); in
+  a run that writes a merged file, that of chunk 0 for every chunk (D195). It
+  is cut to the attributes that the run reads (EN-11), and what is not read is
+  not checked (D194). A source that lacks an attribute of that schema yields 0
+  for it. An attribute that only other sources have is dropped, with one
+  warning per attribute and run. A built-in attribute that another source
+  stores with another type, scale or offset (`ScanAngle` as `i8` degrees in
+  formats 0 to 5 and as `i16` steps of 0.006 degree in 6 to 10) is converted to
+  the storage of the chunk's schema when it is decoded, rounded to the nearest
+  value, halves away from zero, as IO-25 rounds a value written into a field; a
+  value that does not fit is an error that names the source, the attribute and
+  the value. Attributes are the same when they have the same name; an
+  extra-bytes attribute with a generated name (DM-3) is matched by the name
+  that it has in its own file, the first of that name with the first, and takes
+  the name that the first source gives it; one without a name of its own, and
+  bytes that no descriptor covers, by their place among the extra bytes (D125).
+
+  A source of which a chunk takes only buffer points cannot stop a run for an
+  attribute that nothing looks at (D193). These rules hold for it in the
+  attributes whose values of buffer points something uses: the filter and the
+  flags of the reader, which are tested on buffer points after the conversion,
+  the conditions of the stages, and what the stages read; and in every one when
+  buffer points are written (`keep_buffer`, IO-53). Another extra-bytes
+  attribute of it that does not fit reads as 0, with one warning per attribute
+  and run, and so does, without one, a value of a built-in attribute that does
+  not. When such a source gives the chunk a point of its own after all, outside
+  the box it declares (DM-24), what does not fit is the error that it is of any
+  other source.
+
+  A warning says whether points of a chunk lose the attribute or, by the boxes
+  known before reading, buffer points alone, and each of the two is given once
+  per attribute and run, so that the harmless one never hides the other. The
+  names of what a run reads are those of the first source: an attribute that
+  has a generated name in a later one, and no counterpart in the first, is
+  looked at only when the run reads every attribute that it does not remove
+  first, as it does for `write_las` (EN-11, D194).
 
   A typed extra-bytes attribute that another source stores with another type,
   scale or offset is converted only where the headers show that no value can
@@ -446,7 +484,11 @@ A point cloud holds the points of one chunk as one column per attribute.
   where the first source has none, which are not dropped as an attribute with a
   name of its own is. Where the later source has fewer, zeros follow, but only
   for bytes without a descriptor and for undocumented bytes (type 0), which
-  count as bytes without one.
+  count as bytes without one here; beside bytes without a descriptor they are
+  an error, as every descriptor that only one of two sources has (D196). So are
+  extra bytes without a name that have none at their place in the first source.
+  The scale and the offset of a descriptor are those of each of its elements,
+  one that is not set being 1 and 0; type 0 has none.
 
   The errors of extra bytes come before anything is written: the catalog has
   the header of every source. Of an EPT dataset it has that of the probe tile
@@ -471,9 +513,10 @@ A point cloud holds the points of one chunk as one column per attribute.
 
 - **DM-13.** `X`, `Y`, `Z` are stored as `i32` with one scale and one offset
   per axis for the whole chunk. The coordinate is `offset + scale × stored`.
-- **DM-14.** The scale and offset of a chunk are those of its first source
-  (DM-9). Points of a source with another scale or offset are converted when
-  decoded: `stored' = round((offset + scale × stored − offset') / scale')`,
+- **DM-14.** The scale and offset of a chunk are those of its first source, or
+  of chunk 0 in a run that writes a merged file (DM-9, D195). Points of a source
+  with another scale or offset are converted when decoded:
+  `stored' = round((offset + scale × stored − offset') / scale')`,
   halves away from zero. The conversion is exact when the scales are equal and
   the offsets differ by a multiple of the scale: the stored integer then moves
   by that multiple. The offsets are decimals that `f64` rounds (an offset of
@@ -530,7 +573,8 @@ The chunks of a run are made in one of three ways, as in lasR
 - **DM-17.** By file (default). One chunk per source, in catalog order
   (IO-43). The name is the file stem without `.copc`; for an EPT source it is
   `ept`. A source flagged `noprocess` makes no chunk and serves only as a
-  buffer for others.
+  buffer for others; the other chunks keep the index of their source, as in
+  lasR (OQ-142).
 - **DM-18.** By grid (`chunk` option greater than 0). The bounding box of the
   catalog is cut into squares of the given size, aligned as in DM-28. Squares
   are numbered row by row from the north-west corner; a square that
@@ -538,16 +582,21 @@ The chunks of a run are made in one of three ways, as in lasR
   intersects a source when the two boxes, the square's and the declared one,
   touch, edges included, as in lasR: a file whose edge lies on that of a square
   can have points that the square owns (DM-21, `summarise_l_shape_chunks`).
+  For some sizes that are not whole numbers lasR rounds the edges of the squares
+  and has other chunks along the lines (V201).
   Each square is clipped to the catalog box. The name is the stem of the file
-  that contains the centre of the square, or else of the first file that
-  intersects the square grown by the buffer, followed by `_<index>`.
-  `noprocess` is ignored, as in lasR.
+  that contains the centre of the square, or lies within 10⁻⁸ of it as in lasR,
+  or else of the first file that intersects the square grown by the buffer,
+  followed by `_<index>`. `noprocess` is ignored, as in lasR. A `chunk` that
+  makes more than 1,000,000 chunks is an error (EN-42, OQ-141).
 - **DM-19.** By query (reader with circles or rectangles). One chunk per
   query, in the order given, circles first when both kinds are present. A
   query meets a source when the bounding box of the query grown by the buffer
   of the run (EN-15) meets the box of the source, as in lasR
-  (`FileCollection::get_chunk_with_query`). A query that meets no source
-  keeps its index, makes no chunk, and produces a warning that names it. The
+  (`FileCollection::get_chunk_with_query`); that of a disc is taken larger by
+  the rounding of its edges, so that it holds every point that DM-22 accepts. A
+  query that meets no source keeps its index, makes no chunk, and produces a
+  warning that names it. The
   core region of a rectangle is the rectangle intersected with the catalog
   box. The core region of a circle is its disc, with its centre and radius,
   also when the circle crosses the catalog box, as in lasR since v0.23
@@ -559,8 +608,8 @@ The chunks of a run are made in one of three ways, as in lasR
   makes a chunk that holds buffer points only: its core region is empty
   when the box of the query lies outside the catalog box, and holds no
   source when it lies in a gap between sources; its area still counts in
-  `summarise` (ST-3). Names follow the rule of DM-18. Combining
-  `chunk` with queries is an error, as in lasR.
+  `summarise` (ST-3). Names follow the rule of DM-18, and `noprocess` is
+  ignored. Combining `chunk` with queries is an error, as in lasR.
 
 Ownership decides which chunk a point is a core point of.
 
@@ -629,7 +678,10 @@ Ownership decides which chunk a point is a core point of.
   in a square that no declared box touches, which is left out (DM-18), or in
   one that is a chunk but does not read its file, whose declared box does not
   touch the chunk's region. DM-23 asks for the units of such a file, and only
-  its data would say so. And in a merged raster of metrics that do not stream,
+  its data would say so. By query, a point in the shape of a query has no owner
+  either when the box of its file does not touch that of the query grown by the
+  buffer; one in no query, or of a source flagged `noprocess`, was not asked for
+  and does not count (OQ-145). And in a merged raster of metrics that do not stream,
   its cell can be one that no chunk writes (DM-30, D144). The report counts the
   points outside their box, and those of them without an owner, each point
   once: the points of a read unit are counted when the run first decodes it. A
@@ -750,10 +802,11 @@ ymax' = round((ymax − r/2) / r) × r + r
     read, core and buffer, with the buffer of FX-15, which reaches every point
     of every cell a chunk writes. The chunks then agree on the points of a cell
     (DM-29) and, but for the conversions named below, on its value. A value
-    wins over no-data, and between two values the chunk with the lower index
-    wins. With `independent_files` the chunks do not agree: a value from a
-    chunk's aligned core region wins over one from the cells of its closed box
-    (DM-30), which can hold a few points of its edge only; then the lower index
+    wins over no-data, and between two values the chunk that is earlier in
+    the order wins. With `independent_files` the chunks do not agree: a value
+    from a chunk's aligned core region wins over one from the cells of its
+    closed box
+    (DM-30), which can hold a few points of its edge only; then the earlier one
     wins.
 
   The result does not depend on the order of execution (V8). For chunks made by
@@ -2118,14 +2171,15 @@ proxy; and URLs with their query string at the trace level of its logs
   none for user-defined keys or no CRS (V25, V30). It never writes GeoTIFF
   keys of its own, and copies the source's whatever the format, also after
   `set_crs` (V31, V37, V52).
-- **IO-27.** Bounds and point counts in a written header are computed from
-  the points written. A merged file takes its scale, offset and schema from
-  chunk 0, the first chunk of the plan, whatever the chunk that writes
-  first; points of later chunks are converted (DM-14), a built-in attribute
-  that they store differently is converted to the field of the file with the
-  rounding of IO-25, an extra-bytes attribute only where no value can change,
-  and is otherwise an error before anything is written (DM-9, D179, D184, D185),
-  and attributes that chunk 0 lacks are dropped with a warning.
+- **IO-27.** Bounds and point counts in a written header are computed from the
+  points written. A merged file takes its scale, offset and schema from chunk
+  0, the first chunk of the plan, whatever the chunk that writes first. Every
+  chunk of such a run is read in that schema (D195), by the rules of DM-9: a
+  built-in attribute that a source stores differently is converted to the field
+  of the file with the rounding of IO-25, an extra-bytes attribute only where
+  no value can change, and is otherwise an error before anything is written
+  (D179, D184, D185), and attributes that chunk 0 lacks are dropped with a
+  warning.
 
   The GPS times of a file are of one encoding, which bit 0 of its global
   encoding names: GPS week time or adjusted standard GPS time. When a file
@@ -2615,11 +2669,11 @@ proxy; and URLs with their query string at the trace level of its logs
   can be short without it, when the tile that holds the point is one left out.
   Nodes selected for one scale are not read into one that moves the points
   farther. A tile whose points do not have the attributes of the probe tile, by
-  name, also that in the file (D125), order, storage, the type of opaque bytes
-  included, and, but for the coordinates, scale, is refused as a unit that
-  cannot be read (D90, V125); the scale and the offset that descriptors give
-  to opaque bytes, and whether there is a descriptor, are compared too once
-  P2a-4 builds DM-9 (D185). A tile gives the points it holds; a warning says
+  name, also that in the file (D125), order, storage, and, but for the
+  coordinates, scale, is refused as a unit that cannot be read (D90, V125). Of
+  opaque bytes the type, the scale and the offset that their descriptors give
+  are compared, and whether there is a descriptor (DM-9, D185).
+  A tile gives the points it holds; a warning says
   when the hierarchy counts others, and one when its GPS times are of the
   other type than the probe tile's, which are read as they are. The reader
   holds, for each tile a caller works on, its bytes, those of the chunks being
@@ -3029,7 +3083,7 @@ file is decoded once per run even with buffers (OQ-9).
 
 - **IO-52.** `write_las` writes LAS or LAZ according to the extension, `.las` or
   `.laz` in any case; an output with another is refused with the pipeline
-  (V226, OQ-166), and `a.copc.las` is written as `a.las`, as in lasR. With a
+  (V226, D204), and `a.copc.las` is written as `a.las`, as in lasR. With a
   plain output name all chunks go to one file, in chunk order (EN-38). With a
   name that contains `*` or a tag (EN-34) each chunk gets its own file.
 - **IO-53.** Points flagged `buffered` are never written unless `keep_buffer`
@@ -3311,7 +3365,11 @@ Before reading any point the planner decides what to read and how.
   to the core region they come from, become chunks named `<name>_<index>`,
   numbered from north to south and then from west to east by their
   north-west corner, with the ownership of DM-21. They take the place of the
-  chunk they come from in the order of chunks. The split target is a
+  chunk they come from in the order of chunks and share its index (OQ-144). Only
+  a line of the octree strictly inside the core region cuts it. A rectangle that
+  owns points of more than one source, by their declared boxes, stays whole
+  (OQ-143). The run fails when it would have more than 1,000,000 such chunks
+  (EN-42, OQ-141). The split target is a
   number of points, a setting with a fixed default (8 million, OQ-7): it does
   not depend on the machine, so the same pipeline gives the same chunks
   everywhere. Nothing is split:
@@ -3349,7 +3407,8 @@ Before reading any point the planner decides what to read and how.
   the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶ of the
   cell that asks for it when that is more: a point exactly at the end of the
   need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a cell.
-  The tolerance does not count in the cells of DM-30. With `independent_files`
+  The tolerance does not count in the cells of DM-30, nor in which chunks there
+  are and how they are named (DM-18, DM-19). With `independent_files`
   the buffer is 0, and the cells that chunks share may miss points.
 - **EN-16.** A pipeline whose stages can all stream is run in streaming mode
   (6.4). A pipeline that reads no points (only headers) reads none.
@@ -3384,7 +3443,7 @@ Before reading any point the planner decides what to read and how.
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
   chunks.
-- **EN-24.** Chunks are started in index order. A chunk is admitted when the
+- **EN-24.** Chunks are started in their order. A chunk is admitted when the
   sum of the memory estimates of the running chunks plus its own fits what
   EN-23 leaves, or when no chunk is running.
 - **EN-25.** A chunk whose estimate exceeds the budget runs alone, with a
@@ -3465,7 +3524,9 @@ pub trait StreamingStage: Stage {
   the stage `filter` (`delete_points`) deletes the points that match, and
   with no condition it deletes every point. Points are also removed by the
   `sampling_*` stages and by `filter_grid`.
-- **EN-30.** An ordered sink receives pieces keyed by chunk index and, in
+- **EN-30.** An ordered sink receives pieces keyed by the place of the chunk in
+  the order of chunks, which unlike its index (DM-17, EN-12) has no gaps and is
+  that of one chunk only, and, in
   streaming mode, by the index of the batch in its chunk. The engine commits
   pieces in key order. A piece that arrives early waits in its final encoded
   form, in memory up to a limit that is part of the budget (EN-23), then in a
@@ -3489,13 +3550,15 @@ pub trait StreamingStage: Stage {
   `*`, `{CHUNKNAME}`, `{XCENTER}`, `{YCENTER}`, `{XMIN}`, `{XMAX}`, `{YMIN}` or
   `{YMAX}` makes one file per chunk. Coordinates are those of the box of the
   core region of the chunk, that around the disc for a circle, rounded to the
-  nearest integer, halves away from zero, as lasR does (`std::llround`). A plain
-  name makes one merged file. The name of a chunk comes from that of a source,
-  which a VPC chooses: a tag in it is a part of the name (V227), and one that is
-  empty, holds a separator, or would make a directory of the output `.` or `..`
-  is an error, so that no file leaves the directory that the user gave. On
-  Windows so is a name that Windows does not have. An output is a local file: a
-  URL or a `/vsi…/` name is refused.
+  nearest integer, halves away from zero, as lasR does (`std::llround`); when the
+  core region is empty (DM-19), those of the box of the query, not clipped to the
+  catalog, where lasR takes a clipped box whose minimum is above its maximum
+  (D203). A plain name makes one merged file. The name of a chunk comes from that
+  of a source, which a VPC chooses: a tag in it is a part of the name (V227), and
+  one that is empty, holds a separator, or would make a directory of the output
+  `.` or `..` is an error, so that no file leaves the directory that the user
+  gave. On Windows so is a name that Windows does not have. An output is a local
+  file: a URL or a `/vsi…/` name is refused.
 - **EN-35.** The names of all output files are computed at plan time. Two
   outputs with the same name after expansion, and an output that is an input of
   the run once both paths are made canonical, fail the run before reading. lasR
@@ -3531,7 +3594,7 @@ pub trait StreamingStage: Stage {
 - **EN-37.** A file is written under a temporary name beside its final name
   and renamed when complete (committed). The temporary name is
   `<name>.<16 digits>.part`, created only if no file has it, so that two runs
-  never share one. Before it is renamed, the file is sent to the disk (OQ-167):
+  never share one. Before it is renamed, the file is sent to the disk (D205):
   on macOS with `F_FULLFSYNC`, or `fsync` where a share refuses that.
   Spill and scratch files are created beside the output they belong to, or in the
   directory given by the user, which is a local one under the rules of EN-34,
@@ -3558,8 +3621,10 @@ pub trait StreamingStage: Stage {
   outputs agree except in the last bits of metrics that call mathematical
   functions of the platform (`sd`, `skew`, `kurt`).
 - **EN-41.** Stages that draw random numbers (`sampling_*`) derive their seed
-  from a run seed, the chunk index and the batch index, never from time or
-  thread identity.
+  from a run seed, the index of the chunk, the number of the piece when the chunk
+  was split (EN-12), 0 when it was not, and the batch index, never from time or
+  thread identity. The place of a chunk in the order would do as well but for
+  this: it moves when an earlier chunk is split, and the index does not.
 
 ### 6.9 Errors, cancellation and skipped chunks
 
@@ -3626,12 +3691,16 @@ pub trait StreamingStage: Stage {
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
   per-chunk raster file is
   still written, all no-data, and listed in chunk order (lasR lists wrong
-  names, V34); no point cloud file is written for a chunk without core points
-  (lasR writes one of 0 points for a chunk of buffer points, V35); a merged
+  names, V34), but none for a chunk whose core region is empty (DM-19), since it
+  has no window: lasR ends the run there with an error of GDAL (D203); no
+  point cloud file is written for a chunk without core points (lasR writes one
+  of 0 points for a chunk of buffer points, V35); a merged
   raster covers the grid of DM-27 even when no chunk held a point.
 - **EN-47.** `stop_if` is decided at plan time, from the core box of the
   chunk (`outside_bbox`: the boxes do not meet, with strict comparisons) or
-  its index (`chunk_id_below`: the index is less than `index − 1`). The stages
+  its index (`chunk_id_below`: the index is less than `index − 1`). When
+  the core region is empty (DM-19), the box is that of the query, not clipped
+  (D203). The stages
   from `stop_if` on are skipped for such a chunk, and the chunk is not read
   when no earlier stage needs its points. A stopped chunk produces nothing in
   the skipped stages: no file, no entry in their results, no metric value;
@@ -3648,9 +3717,9 @@ pub trait StreamingStage: Stage {
   fetched. `progress_file` holds the percentage of the chunks done, a number
   from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the start.
   A chunk that failed counts as done (`--keep-going`), and 100 comes when the run
-  has gone through its chunks and its files are committed, also when some failed,
-  so that who waits for it does not wait for ever; a run that an error or an
-  interrupt ends never reaches it.
+  has gone through its chunks and its files are committed, also when some failed
+  (D207), so that who waits for it does not wait for ever; a run that an error or
+  an interrupt ends never reaches it.
   `log_file` holds the processing options and one line per chunk, and
   `profile_file` per-stage timings; their text is not specified
   (`processing_log_files` keeps lasR's for reference only). The three are written
@@ -4635,6 +4704,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
 | V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
+| V201 | The centre of each square of a run by grid is rounded to 0.0001 (`Grid::x_from_col`), and its edges are half a `chunk` from it. For a `chunk` that is not a whole number they can lie beside the lines of DM-28, so that a square that only touches a file along such a line is a chunk or not: on `edges/cell_lines.las` a `chunk` of 2.8 makes 650 chunks and one of 100/3 makes 9. Whole sizes from 1 to 1000 and 12.5 gave no difference | The lines of DM-28, one `f64` for the two squares that share it (DM-21): 676 and 12 chunks | For some sizes that are not whole, a run has more or fewer chunks than in lasR, and as they are numbered in order, the later ones have other names and indexes, which per-chunk files are named by and `chunk_id_below` tests. Those that differ hold at most points on a line |
 | V226 | The extension of the output of `write_las` picks one of the formats of LASlib, or none, and the result names a file that may not exist (run in the reference image on `Example.las`): `a.txt`, `a.xyz`, `a.tif` and `a.las.gz` hold text, `a.bin`, `a.qi` and `a.wrl` files of TerraSolid, QFIT and VRML, and `noext` and `o/` make LAS files named `noext.txt` and `o/.txt`. `a.copc.las` is written as `a.las`, but `b.COPC.LAS` under its name | Refused with the pipeline, but `a.copc.las`, as lasR (IO-52, OQ-166) | A name that is mistyped does not lose the points |
 | V227 | A tag is looked for again in the text put in for another: the file `odd{XMIN}{CHUNKNAME}.las`, read for the output `n_*.las`, gives `n_odd339003odd339003{CHUNKNAME}.las` (run in the reference image) | The name of the chunk is put in as it is (EN-34) | A file keeps its name |
 | V228 | Nothing says that two outputs are one file, or that an output is an input. Two stages that write `t.las`, also as `o/../o/t.las`, or `plain.las` and `*.las`, and two tiles `A/t.las` and `B/t.las` read for `*.las`, leave one file, listed twice, and the output `*.las` in the directory of the input `self.las` replaces it, 1,245 bytes by 2,429 (run in the reference image) | An error before reading (EN-35) | No file is lost without a word |
@@ -4778,9 +4848,19 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
-| OQ-166 | An output of `write_las` that ends neither with `.las` nor with `.laz`. LASlib goes by the extension and writes text, other formats, or a LAS file under another name than the result gives (V226). Options: (a) an error with the pipeline, before anything is read, as built; (b) as lasR, which needs a writer of text that nothing else asks for; (c) a LAS file under the name as given. `a.copc.las`, which no option of COPC makes, is written as `a.las`, as lasR does. Recommendation: (a) | Phase 2a |
-| OQ-167 | Whether an output is sent to the disk (`fsync`) before it takes its name (EN-37). Without it a power cut can leave an empty or cut file under the final name on some file systems, and some network disks say that they are full only then. Measured on 2026-12-24 on the development machine (ext4 on a cloud disk, other work running): 11 to 44 ms more for each file of 100 kB, and no difference beyond the noise for files of 20 MB and 1 GB. Options: (a) always, as built; (b) never; (c) a setting. Recommendation: (a): the coordinator of a chunk waits, not a thread of the pool | Phase 2a |
-| OQ-168 | A `.lax` index that lies beside an existing `a.las` or `a.laz` when the output of that name replaces the file. It describes the points of the old file: lasR and other LASlib programs then use it (V86), and lasr-rs drops it with a warning or ends a later run with an error (IO-48, D191). Options: (a) it is left, as lasR does, and as built; (b) it is left, with a warning that names it; (c) it is removed when the new file is committed, as IO-56 does with a stale `.aux.xml`. The old index is wrong unless the new file holds the same points in the same order, as after a rerun. But `a.las` and `a.laz` share `a.lax`, so that removing it could take the index of an input, and a run does not delete a file that it did not make. Recommendation: (b). P2a-7 would build it | Phase 2a (P2a-7) |
+| OQ-141 | The most chunks of a run (EN-42). A `chunk` in the wrong unit asks for any number of them: 0.5 m over 1 km² makes 4 million. lasR has no limit and fills the memory. Options: (a) as built: more than 1,000,000 chunks by grid, or pieces of an automatic split, is an error before anything is read, and chunks by file and by query have no limit, being as many as the user gave; (b) the same with a setting that raises it; (c) no limit, and the run ends when memory does. Recommendation: (a), which at 100 m still covers 10,000 km². Answered on 2026-12-24 (D198): (a) | Answered |
+| OQ-142 | The index of a chunk when sources flagged `noprocess` or queries that meet no source make none. DM-19 says that a query keeps its index; DM-17 said nothing. The index is what `chunk_id_below` tests (EN-47). Options: (a) as built: a chunk by file has the index of its source, with gaps, as in lasR; (b) consecutive numbers by file, which differ from lasR under `stop_if`. Recommendation: (a). Answered on 2026-12-24 (D199): (a) | Answered |
+| OQ-143 | A rectangle query over several sources, one or more of them octrees, that holds more points than the split target. EN-12 splits a rectangle "on an octree source". Options: (a) as built: it is split only when the declared box of one source alone touches the rectangle, and else processed whole, within the budget (EN-25); (b) it is cut along the octree of the first source, and the others are read for each piece by region, which for octrees that are not aligned decodes nodes several times. Recommendation: (a), and (b) if such queries turn out to be common. Answered on 2026-12-24 (D200): (a) | Answered |
+| OQ-144 | What identifies a piece of a chunk that was split, where the specification speaks of the chunk index. Options: (a) as first built: the pieces share the index of their chunk, so that a split renumbers nothing, and the order of outputs and the seed of `sampling_*` (EN-30, EN-41) go by the place in the order, which is unique; the seed of every later chunk then depends on the split target; (b) all chunks are numbered again after a split, so that the index and the seed of a later chunk depend on the split target; (c) as built now: the pieces share the index, outputs are ordered by the place, and the seed comes from the index and the number of the piece, which are unique together and do not move when an earlier chunk is split. Recommendation: (c). Answered on 2026-12-24 (D201): (c) | Answered |
+| OQ-145 | Points of a file with a stale header that lie in a query whose chunk does not read the file, since its declared box does not touch the query, or that made no chunk. DM-24 spoke only of chunks by grid. Options: (a) as built: such a point counts among those without an owner in the run report, when its unit is read at all; (b) only runs by grid count them. Recommendation: (a), since the user asked for the region and does not get the point. Answered on 2026-12-24 (D202): (a) | Answered |
+| OQ-146 | A source of which a chunk takes only buffer points (DM-9). As DM-9 was written, it could stop a run whose files are each written by themselves, for an attribute that no stage uses; and by grid the first source in catalog order that meets the buffer gave the chunk its schema and scale, so that a chunk could lose an attribute of its own points to a neighbour, and a larger buffer could change its values. lasR opens its reader on the first file that meets the box with its buffer (`FileCollection::get_chunk_with_query`, read, not run). Options: (a) every source counts alike, as it was written; (b) such a source is held to the rules only for the attributes that stages use of buffer points, which the filter of the reader counts among, all of them with `keep_buffer`, the rest reading as 0 with a warning; it decides the schema only when no source gives more; and if it gives a point of the chunk after all and does not fit, that chunk fails: those done before are whole, so that a run with `--keep-going` goes on (EN-44). Built: (b), which is recommended. Answered on 2026-12-24 (D193): (b) | Answered |
+| OQ-147 | An extra-bytes attribute that differs between the sources of a chunk and that the run does not read (EN-11), as in a `summarise` without metrics of it. D179 and D184 speak of merged files, which hold every attribute. Options: (a) it is not checked, since no result depends on it; (b) it is an error as in a merged file. Built: (a), which is recommended. Answered on 2026-12-24 (D194): (a) | Answered |
+| OQ-148 | A merged file of chunks that have different first sources. The points of a later chunk are converted to the schema of their chunk, then to that of chunk 0 (IO-27): an attribute that chunk 0 and a source of the later chunk have, and the first source of that chunk lacks, is lost on the way, with the warning of DM-9, also when the types of the two do not fit, where D179 demands a stop; coordinates and scan angles can be rounded twice. Options: (a) so, as IO-27 has it; (b) when a run writes a merged file, every chunk is read in the schema and scale of chunk 0, so that nothing is lost and all is rounded once, but the numbers that the other stages of the run see are then those of chunk 0 too. `ChunkSchema` serves both; P2a-4f and P2a-7 build one. Recommendation: (b). Answered on 2026-12-24 (D195): (b) | Answered; built by P2a-3b, P2a-4f and P2a-7 |
+| OQ-149 | Undocumented extra bytes without a name (type 0) in one source, and bytes that no descriptor covers at the same place in another. DM-9 says that undocumented bytes count as bytes without a descriptor, D185 that a descriptor which only one of two sources has is an error. Options: (a) an error; (b) they go together, since type 0 says nothing that could be read wrongly. Built: (a), the stricter, which is recommended: such files are rare, and the message says what differs. Answered on 2026-12-24 (D196): (a) | Answered |
+| OQ-150 | Names of typed extra-bytes attributes that are not UTF-8. The reader replaces the bytes that are not, so that two names which differ only in them are one for DM-9, and values of two fields could go into one. Options: (a) as built, since two such names of one type and scale in the files of one run are hardly met; (b) an attribute keeps the bytes of its name, and these are compared; (c) such a name is an error in a chunk of several sources, which would refuse tiles that all have one Latin-1 name. Recommendation: (a). Answered on 2026-12-24 (D197): (a) | Answered |
+| OQ-166 | An output of `write_las` that ends neither with `.las` nor with `.laz`. LASlib goes by the extension and writes text, other formats, or a LAS file under another name than the result gives (V226). Options: (a) an error with the pipeline, before anything is read, as built; (b) as lasR, which needs a writer of text that nothing else asks for; (c) a LAS file under the name as given. `a.copc.las`, which no option of COPC makes, is written as `a.las`, as lasR does. Recommendation: (a). Answered on 2026-12-24 (D204): (a) | Answered |
+| OQ-167 | Whether an output is sent to the disk (`fsync`) before it takes its name (EN-37). Without it a power cut can leave an empty or cut file under the final name on some file systems, and some network disks say that they are full only then. Measured on 2026-12-24 on the development machine (ext4 on a cloud disk, other work running): 11 to 44 ms more for each file of 100 kB, and no difference beyond the noise for files of 20 MB and 1 GB. Options: (a) always, as built; (b) never; (c) a setting. Recommendation: (a): the coordinator of a chunk waits, not a thread of the pool. Answered on 2026-12-24 (D205): (a) | Answered |
+| OQ-168 | A `.lax` index that lies beside an existing `a.las` or `a.laz` when the output of that name replaces the file. It describes the points of the old file: lasR and other LASlib programs then use it (V86), and lasr-rs drops it with a warning or ends a later run with an error (IO-48, D191). Options: (a) it is left, as lasR does, and as built; (b) it is left, with a warning that names it; (c) it is removed when the new file is committed, as IO-56 does with a stale `.aux.xml`. The old index is wrong unless the new file holds the same points in the same order, as after a rerun. But `a.las` and `a.laz` share `a.lax`, so that removing it could take the index of an input, and a run does not delete a file that it did not make. Recommendation: (b). P2a-7 would build it. Answered on 2026-12-24 (D206): (b) | Answered; built by P2a-7 |
 
 ## 15. References
 
@@ -6461,6 +6541,38 @@ that its packages need were answered: OQ-53
 the run, IO-48, EN-44) and OQ-15 (D192, the chunks that count in the area, ST-3,
 EN-46).
 
+P2a-4a, the schema of a chunk of several sources (2026-12-24):
+
+- `lasr_io::chunk_schema` builds DM-9 and the conversion of DM-14, from the
+  schemas of the catalog, and IO-40 compares what descriptors say of opaque
+  bytes (D185).
+- DM-9 says what holds for a source that only fills the buffer (D193, OQ-146)
+  and for attributes that are not read (D194, OQ-147), that extra bytes without
+  a name need a place in the first source, and which scales of a descriptor are
+  compared.
+- The chunks of a merged file are read in the schema of chunk 0 (D195, OQ-148).
+  D196 and D197 settle two rare cases of undocumented bytes and of names
+  (OQ-149, OQ-150).
+
+P2a-3a, the chunks and the owner of a point (2026-12-24):
+
+- DM-17 says which index a chunk by file has beside sources flagged `noprocess`
+  (OQ-142), DM-18 how near the centre of a square a file must be to name it, as
+  in lasR, and DM-19 that queries ignore `noprocess` too.
+- DM-18 and EN-12 have a limit of 1,000,000 chunks (OQ-141).
+- DM-24 speaks of queries, which can lose a point as a grid can (OQ-145).
+- EN-12 says which lines cut a chunk, what a rectangle over several sources does
+  (OQ-143) and which index the pieces have (OQ-144). EN-24, EN-30 and DM-32 go by
+  the place of a chunk in the order, since an index can be that of several
+  pieces, and EN-41 by the index and the number of the piece.
+- EN-15: its tolerance decides which points are kept, and not which chunks there
+  are.
+- From the review: V201, squares that lasR rounds; DM-19, the rounding of the box
+  of a disc, whose test accepted points of its rim that no chunk read; and one
+  rule for a query whose core region is empty, in EN-34, EN-46 and EN-47
+  (D203).
+- OQ-141 to OQ-145 are answered (D198 to D202).
+
 P2a-5a: output files, and the types of the report and the logs (2026-12-24):
 
 - EN-34 says what the name of a chunk may do in the name of a file, EN-35 which
@@ -6471,5 +6583,6 @@ P2a-5a: output files, and the types of the report and the logs (2026-12-24):
 - EN-48 says when the progress file is 100, also with chunks that failed, and
   what a log that fails does; EN-49 bounds the lists of the report, and adds
   the warnings and the partial outputs.
-- IO-52 refuses an output of `write_las` that is neither LAS nor LAZ (OQ-166).
-- New: V226 to V230, and OQ-166 to OQ-168.
+- IO-52 refuses an output of `write_las` that is neither LAS nor LAZ (D204).
+- New: V226 to V230. OQ-166 to OQ-168 are answered (D204 to D206), and D207
+  settles when the progress is 100.
