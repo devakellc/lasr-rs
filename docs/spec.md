@@ -403,6 +403,7 @@ with evidence; the step is named.
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D422 | The values of a triangulation when a stage between `triangulate` and the stage that takes it has changed them | A triangulation keeps the values that its points had where `triangulate` stands, so that a terrain model asked for after the normalisation is the terrain and not 0 everywhere, as in lasR (V403). Answers OQ-412 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D427 | A cell of the merged raster of a triangulation where queries overlap, and the chunk that writes it has no value | It takes the value of another chunk only if that chunk is sure of it; otherwise it is no data, and is counted in the warning if the chunk that writes it is not sure either. The count is that of the chunk that writes the cell, which does not know what the others gave: it may count a cell that another filled with a sure value, so too many, never too few. A value that is not sure could be wrong without a word, since the first can be sure that there is none (ST-12). Answers OQ-340 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -1006,7 +1007,8 @@ ymax' = round((ymax − r/2) / r) × r + r
     from a chunk's aligned core region wins over one from the cells of its
     closed box
     (DM-30), which can hold a few points of its edge only; then the earlier one
-    wins.
+    wins. Of a triangulation a chunk gives another's cell only a value that is
+    sure (ST-12).
 
   The result does not depend on the order of execution (V8). For chunks made by
   file, by grid or by an automatic split, of sources whose points lie in their
@@ -5548,14 +5550,21 @@ own requirements, and where the table names another.
   writes it and counts it. Aligned regions overlap where an edge of a chunk lies
   within a cell, and no point says whose the cell is: it is that of the first
   chunk, in the order of the catalog, whose core region holds its centre, and
-  otherwise that of the first that has it. Behind a matrix that keeps distances
-  a chunk, the only one then (D251), writes the cells that its core region
-  touches once they are taken back, not all of the box around it. In files
-  written per chunk every chunk writes and counts all of its own. A cell of a
-  merged raster that lies in the region of no chunk, as in a gap between the
-  files of a run by file, is no data, as in lasR, and is not counted: no buffer
-  would change it (D354). A run in one chunk can fill such a gap, with the
-  triangles that span it, and a run by file does not.
+  otherwise that of the first that has it. Where queries overlap, that chunk may
+  have no value and another, which read other points, one: the others give the
+  cell what they are sure of, so that a value wins over no-data here too
+  (DM-32). A value that is not sure they keep to themselves, since the chunk
+  that writes the cell can be sure that it has none; the count stays that of the
+  chunk that writes it, and so can be too high, never too low (D427). With
+  `independent_files` each file is sure of all its cells, and the cell has the
+  value of the first that has one. Behind a matrix that keeps distances a chunk,
+  the only one then (D251), writes the cells that its core region touches once
+  they are taken back, not all of the box around it. In files written per chunk
+  every chunk writes and counts all of its own. A cell of a merged raster that
+  lies in the region of no chunk, as in a gap between the files of a run by
+  file, is no data, as in lasR, and is not counted: no buffer would change it
+  (D354). A run in one chunk can fill such a gap, with the triangles that span
+  it, and a run by file does not.
 
   For later stages (EN-32) the window has the value of every cell of the chunk
   with its buffer, the mask of a circle not applied; a cell in the region of no
@@ -7002,6 +7011,7 @@ they stay cheap:
 | OQ-335 | Which cells `spikefree`, `focal` and `pit_fill` write behind a matrix. ST-14 writes a cell when a point of the core counts in it, for the box around the moved region also holds places beside it, where under a query points of the buffer lie. These stages give values to cells without a point, so that this rule would leave holes in what they fill. Options: (a) every cell of that box in which they have a value, so that beside a query that was turned the raster goes on as far as the buffer, as built; (b) the cells of the moved region alone, which needs a test of each centre against the shape; (c) the rule of ST-14, with its holes. Recommendation: (a). Answered on 2026-12-24 (D355): (a) | Answered; built |
 | OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Recommended: (b). Answered on 2026-12-24 (D336): (b) | Answered; built |
 | OQ-339 | A cell of the merged raster of a triangulation that lies in the region of no chunk (ST-12): in a run by file, the gaps between files that do not touch, of less than a cell or of kilometres. In one chunk a triangle can span the gap and give it a value. Options: (a) no data, as in lasR, not counted in the warning of ST-11, which names a `buffer` that would not help, as built; (b) no data, with a warning of its own that counts them; (c) the nearest chunk writes them, so that the raster is that of one chunk, at the price of long triangles over what was never flown. Recommended: (a). Answered on 2026-12-24 (D354): (a) | Answered; built |
+| OQ-340 | A cell of the merged raster of a triangulation where queries overlap (ST-12): the chunk that writes it has no value, and another has one that is not sure. DM-32 lets a value win over no-data, but the first can be sure that there is none, by `max_edge` or beyond the hull of all points, and no warning would name the cell. Options: (a) the cell has no data, and is counted if the first is not sure; (b) the value of the other, which can be wrong without a word; (c) the value where the first is not sure either, for which each chunk would have to know what the others are sure of.. Recommended: (a); a larger `buffer` makes both sure, and the warning says so. Answered on 2026-12-24 (D427): (a) | Answered; built |
 | OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
 | OQ-412 | The values of a triangulation when a stage between `triangulate` and the stage that takes it has changed them, such as `transform_with` with `-`. lasR reads them anew, so that a terrain model asked for after the normalisation is 0 everywhere (V403). Options: (a) those at the place of `triangulate`; (b) as lasR. Recommendation: (a): it gives the terrain model that whoever writes the stages in this order wants. For (b) the stages that take a triangulation would read the cloud again. Answered on 2026-12-24 (D422): (a) | Answered; built |
 
@@ -9417,6 +9427,8 @@ P3-2, the preparation of the exit of phase 3 (2026-12-24):
 - New: D413, and in V296 the ties that lasR decides in the same way each time.
 - ST-12 says which cells are in no region: those beyond an edge that lies on a line
   between cells are, though a point on it counts there.
+- ST-12: a cell of a merged raster of a triangulation has a value of another file
+  or query where the first has none. New: OQ-340, D427.
 - On cut dense strips every cell of `spikefree` and of the DTM that is not lasR's
   was followed to its cause: V470, D418, and V341 and V369 say that lasR's
   rounding decides too.
