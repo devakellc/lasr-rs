@@ -1429,16 +1429,22 @@ Writes the raster of an earlier stage as one Cloud Optimized GeoTIFF, a file wit
 smaller copies of the raster, its overviews, of which a viewer or a web map
 fetches only the parts that it shows.
 
+Use it for rasters that are read over a network, from a web server or S3, and for
+large ones that a viewer is to show whole without a wait. For a raster that stays
+on the disk and is read by GDAL, QGIS or R, the file that `rasterize` writes is
+enough: it has the same cells in the same tiles, takes a quarter less room or so,
+and is written sooner.
+
 | Key | Default | Meaning |
 |---|---|---|
-| `connect` | required | The `uid` of the stage that has the raster, a `rasterize` or a `load_raster` |
+| `connect` | required | The `uid` of the stage that has the raster: `rasterize`, `spikefree`, `focal`, `pit_fill` or `load_raster` |
 | `output` | required | The file, `.tif` or `.tiff`, one for the run: no `*` and no tag |
 | `resampling` | `bilinear` | How the overviews are made: `nearest`, `bilinear`, `cubic`, `cubicspline`, `lanczos`, `average` or `mode` |
 
 It needs that stage before it, and neither points nor a buffer. The other stage
 need not write a file: one without `output` is enough. Where it writes one for
 each chunk, the COG shows the whole raster all the same. Of a `load_raster` it
-writes what lies in the area of the run, and the cells of the file must lie on
+writes what lies in the area of the chunks, and the cells of the file must lie on
 multiples of their size, as those of `rasterize` do.
 
 Each overview has half the columns and rows of the one before it, until neither
@@ -1479,7 +1485,8 @@ lasr run pipeline.json [options]
 ```
 
 `lasr plan` makes every check of a run and prints its chunks, the attributes
-that are decoded, and estimates of points, bytes and memory. It reads no point
+that are decoded, and estimates of points, bytes and memory, and of the room that
+rasters take in scratch files on the disk while the run goes on. It reads no point
 and writes no file. Both take these options:
 
 | Option | Default | Meaning |

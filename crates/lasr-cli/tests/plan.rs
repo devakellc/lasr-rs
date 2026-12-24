@@ -468,7 +468,7 @@ fn every_option_is_taken_and_nothing_is_written() {
     // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
     // I/O layer, which local files do not use (EN-23). The rest is for what waits at
     // the file.
-    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920}"#;
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"scratch":0}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
@@ -674,6 +674,74 @@ fn a_run_takes_the_memory_that_its_plan_says() {
     assert!(found[1].0 > found[0].0, "{found:?}");
     assert!(found[2].1 < found[0].1, "{found:?}");
     assert!(found[3].0 > found[0].0, "{found:?}");
+}
+
+/// EN-17, EN-23: what the run takes when the chunks are gone, to write its rasters, and
+/// what they take on the disk are in the plan, and both follow the budget.
+#[test]
+fn a_plan_tells_what_the_rasters_take_at_the_end() {
+    let scratch = Scratch::new();
+    let raster = |res: f64, output: &str| {
+        format!(
+            r#", {{"algoname": "rasterize", "uid": "r", "res": {res}, "window": {res},
+            "method": ["max"], "output": "{output}"}}"#
+        )
+    };
+    let cog = r#", {"algoname": "write_cog", "connect": "r", "output": "never-made/c.tif"}"#;
+    let plan = |stages: &str, more: &[&str]| {
+        let file = scratch.write("p.json", pipeline(WEST, stages));
+        let budget = ["--memory", "100M", "--threads", "16"];
+        let (status, out, error) = run(&[&["plan", &file], &budget[..], more].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        out
+    };
+    for (stages, ends, spills) in [
+        (raster(1.0, "never-made/*_a.tif"), false, false),
+        (raster(1.0, "never-made/a.tif"), true, false),
+        (raster(1.0, "") + cog, true, false),
+        (raster(0.005, "never-made/a.tif"), true, true),
+        (raster(0.005, "") + cog, true, true),
+    ] {
+        let found: serde_json::Value = serde_json::from_str(&plan(&stages, &["--json"])).unwrap();
+        let memory = |name: &str| found["memory"][name].as_u64().unwrap();
+        assert_eq!(memory("ending") > 0, ends, "{stages}");
+        assert_eq!(memory("scratch") > 0, spills, "{stages}");
+        assert!(memory("ending") <= memory("chunks"), "{stages}");
+        let text = plan(&stages, &[]);
+        let told = |what: &str| text.contains(what);
+        assert_eq!(
+            told(" to write rasters, after the last chunk\n"),
+            ends,
+            "{text}"
+        );
+        assert_eq!(told(" on the disk at most\n"), spills, "{text}");
+    }
+}
+
+/// EN-22: the writing of a broad raster stays within a small budget, with many threads.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_cog_is_written_within_a_small_budget() {
+    let scratch = Scratch::new();
+    let at = |name: &str| scratch.0.join(name).to_str().unwrap().to_owned();
+    let (output, report) = (at("c.tif"), at("report.json"));
+    // 40,000 columns and 400 rows, of a strip of the file.
+    let text = format!(
+        r#"{{"pipeline": [{{"algoname": "build_catalog", "files": [{WEST}]}},
+        {{"algoname": "reader", "xmin": [1000], "ymin": [2050], "xmax": [1100],
+        "ymax": [2051]}},
+        {{"algoname": "rasterize", "uid": "r", "res": 0.0025, "window": 0.0025,
+        "method": ["max"]}},
+        {{"algoname": "write_cog", "connect": "r", "output": "{output}"}}]}}"#
+    );
+    let file = scratch.write("p.json", text);
+    let options = ["--memory", "100M", "--threads", "32", "--no-progress"];
+    let (status, _, error) = run(&[&["run", &file, "--report", &report], &options[..]].concat());
+    assert_eq!((status, error.as_str()), (Some(0), ""));
+    let report = fs::read_to_string(report).unwrap();
+    let report: serde_json::Value = serde_json::from_str(&report).unwrap();
+    let peak = report["memory"]["peak"].as_u64().unwrap();
+    eprintln!("PEAK {peak}"); assert!(peak < 110 << 20, "{peak}");
 }
 
 /// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,

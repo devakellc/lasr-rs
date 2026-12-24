@@ -405,6 +405,7 @@ with evidence; the step is named.
 | D381 | The COG of a run in which chunks failed or gave nothing | As a merged raster: no data and a warning for failed chunks (D319), a raster of no data for a run without a point (EN-46), no file when `stop_if` stopped every chunk (D317). Answers OQ-394 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D382 | The COG of a raster with one file per chunk or a VRT | The raster over the grid of the run, in which each cell comes from the chunk whose core holds it (IO-60, V419). Answers OQ-395 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D383 | A `noprocess` source beside files that `focal` and `pit_fill` filter | Its region counts as one where the cells that lie between files are sought (D356): the filters write nothing in it, and read no wider for it. A `rasterize` with a window keeps to D142 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D410 | The overviews of a raster with a side of one cell | Each is made from the one before it, as those of every other raster. Where a side stays at 1 from level to level (2,049 × 1, 2,049 × 3, 4,097 × 7), GDAL 3.8.4 goes back to the full raster, and cells differ from its own (IO-60, V422). Such rasters are lines | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3641,7 +3642,8 @@ decoded once per run even with buffers, saves little (OQ-9).
   ends the run, for chunks may be in the raster in part. What a chunk that fails
   has merged is not taken back, so a run with `--keep-going` merges a chunk only
   when nothing of it can fail any more (D269). When all chunks are done, one pass
-  compresses the tiles in parallel and writes them in tile order, so a raster
+  compresses the tiles in parallel, two for each thread at once or as many as the
+  memory that the chunks had allows, and writes them in tile order, so a raster
   is the same file whatever the number of threads. Tiles that hold only
   no-data are omitted (GDAL reads them as no-data).
 - **IO-58.** An output name ending in `.vrt` makes one GeoTIFF per chunk named
@@ -3774,8 +3776,9 @@ decoded once per run even with buffers, saves little (OQ-9).
     a cell has the value of the chunk whose core it lies in, whatever files the
     other stage writes (D382, V419). Several stages may take the same raster.
     Of a `load_raster` each chunk reads its window; what lies beyond the grid of
-    the run is left out, and cells that are not on the lines of that grid are an
-    error at plan time, as in D258.
+    the run is left out, what lies in the region of no chunk, as between files
+    that do not touch, has no data, and cells that are not on the lines of that
+    grid are an error at plan time, as in D258.
   - `output` is required and ends in `.tif` or `.tiff`. It takes no `*` and no
     tag, and is not the file of another stage. These, a `connect` to a stage
     without a raster and an unknown method are errors at plan time; a directory
@@ -3804,7 +3807,8 @@ decoded once per run even with buffers, saves little (OQ-9).
   written like the others (D379). It is a BigTIFF when the tiles of all images
   would pass 4 GiB if none of them compressed.
 
-  Overviews hold the values that GDAL 3.8.4 gives them, bit for bit:
+  Overviews hold the values that GDAL 3.8.4 gives them, bit for bit, unless a
+  side of the raster is so short that it stays at one cell (D410, V422):
   - each is made from the one before it, not from the full image, also with
     `nearest`;
   - a cell of an overview is centred on the part of the image before it that it
@@ -3820,13 +3824,18 @@ decoded once per run even with buffers, saves little (OQ-9).
   - a value less than 0.0047 from -9999 is no data too, but for `nearest`;
   - a result that is by chance the no-data value becomes the number next to it
     that GDAL takes, -9999.001;
-  - NaN is no data, except for `nearest`, which copies it (D380, V417).
+  - NaN is no data, except for `nearest`, which copies it (D380, V417). An
+    infinity is a value; a mean of infinities that is no number is no data, where
+    GDAL gives NaN.
 
   The bytes are the same for every number of threads and any memory limit. The
   overviews are made in strips of eight tiles, so that the writer holds some rows
   of tiles and not the raster. The compressed overviews, which come before the
-  full image in the file but are made from it, wait in the memory that the run
-  gives them and beyond it in a file in the directory of temporary files.
+  full image in the file but are made from it, wait in memory and beyond it in a
+  scratch file beside the output. The writer works in the memory that the chunks
+  had (EN-23): where that is little it makes fewer tiles at once, in strips of
+  four, two or one, and keeps less of the overviews, half of that memory at most.
+  The least it takes is some 25 MiB, beside the store of the raster.
 
 lasR writes ZSTD at level 9. Deflate is the default here because writing it
 needs no native code (section 12, V5).
@@ -4168,8 +4177,10 @@ Before reading any point the planner decides what to read and how.
   not run yet is a warning, where a run is refused. With `--json` it writes one
   JSON object, with a line for each chunk and each source:
   - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
-    and `memory`, with the `budget` and what is left of it for `chunks`
-    (EN-23), in bytes, both as the run has them;
+    and `memory`, in bytes, as the run has them (EN-23): the `budget`, what is
+    left of it for `chunks`, what `ending` the run takes at most, once the chunks
+    are gone, to write its rasters, and the most that their `scratch` files take
+    on the disk, 0 when there are none;
   - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
     sources whose headers were read, flags included; both empty when no point is
     read;
@@ -4275,6 +4286,10 @@ Before reading any point the planner decides what to read and how.
   budget has no room for that, the plan warns, with the budget that has (D350).
   A run with a remote raster takes the settings of the I/O layer off like one
   with a remote point cloud.
+  What a stage takes when the last chunk has ended, to write a raster of
+  the run (IO-57, IO-60), is not taken off the budget: it has what the chunks had,
+  one stage after the other, and fits its work to that. When the least that it can
+  work with is more, the plan and the run warn, and name the stage.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -6761,6 +6776,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V419 | With a source of one file per chunk, `write_cog` makes a mosaic of the files, in which the last file wins where two overlap (`writecog.cpp`; read) | The value of the chunk whose core holds the cell (IO-60, D382) | One rule for merged rasters and COGs |
 | V420 | A missing directory for the output of `write_cog` is an error after all chunks are done ("while finalizing"), and so is a missing `connect`, "Unitialized pointer to Stage" (run in the reference image) | The directory is made (EN-36), and a missing `connect` is an error at plan time (IO-60) | The work of a run is not lost |
 | V421 | A `.tif.ovr` beside a COG that is replaced stays (run in the reference image), and GDAL then shows the overviews of the older raster | Removed with the other files that IO-56 names | Defect |
+| V422 | Of a raster a side of which is 1 from one overview to the next, such as 2,049 × 1 or 4,097 × 7 cells, GDAL 3.8.4 makes the later overviews from the full raster (run) | From the overview before, as for every raster (IO-60, D410) | One rule; such rasters are lines |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -9418,4 +9434,7 @@ and the stage `write_cog`:
   bit for bit as GDAL 3.8.4 makes them, also next to no data, but for NaN.
 - EN-32: the raster of the run can be taken when the last chunk has ended. 8.3 has
   the row of `write_cog`, EN-9 its result.
-- New: V415 to V421, and OQ-390 to OQ-395, answered by D377 to D382.
+- EN-23 and IO-57: what is written when the last chunk has ended takes the memory
+  that the chunks had, and no more. EN-17: `lasr plan` tells it, and what the
+  scratch files of rasters take on the disk.
+- New: V415 to V422, D410, and OQ-390 to OQ-395, answered by D377 to D382.
