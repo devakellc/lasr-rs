@@ -59,11 +59,12 @@ mod strays;
 mod supply;
 #[cfg(test)]
 mod tests;
+mod times;
 mod window;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_algo::ReaderFilter;
@@ -79,6 +80,7 @@ use strays::Tally;
 use window::WindowRun;
 
 pub use strays::Strays;
+pub use times::TileTimes;
 
 /// What is done with the points of a run. It is shared by all chunks; what
 /// changes while a chunk runs is its [`State`](Self::State).
@@ -153,6 +155,8 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    /// What [`TileTimes`] holds.
+    times: AtomicU8,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -182,6 +186,14 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset. In [`Stages::take`] they are those of the points
+    /// that it was called for so far, and in [`Stages::end`] of all; in a streaming
+    /// run [`Stages::points`] cannot tell.
+    pub fn tile_times(&self) -> TileTimes {
+        TileTimes(self.times.load(Ordering::Relaxed))
     }
 
     /// The seed of what is drawn at random for a batch, by the number that
@@ -417,7 +429,9 @@ pub fn run<S: Stages>(
         .chunks()
         .iter()
         .next()
-        .is_some_and(|c| c.query().is_none());
+        .is_some_and(|c| c.query().is_none())
+        // What the stages take for each chunk does not shrink with it.
+        && settings.beside < runner.memory;
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),
@@ -469,7 +483,8 @@ impl<S: Stages> Run<'_, '_, S> {
                     sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
                     sum.kept += estimate.reads.kept;
                     sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
-                    sum.memory = sum.memory.max(estimate.memory);
+                    let memory = estimate.memory.saturating_add(self.settings.beside);
+                    sum.memory = sum.memory.max(memory);
                 }
                 Ok(admission.estimate)
             }

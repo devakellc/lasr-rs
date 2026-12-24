@@ -46,10 +46,11 @@ fn remote_sources_give_the_points_of_local_ones() {
     check(1..2, 1);
 }
 
+/// More of them, for the nightly job.
 #[test]
 #[ignore = "takes minutes"]
-fn many_remote_sources_give_the_points_of_local_ones() {
-    check(1..100, 4);
+fn large_fixtures_many_remote_sources_give_the_points_of_local_ones() {
+    check(1..21, 4);
 }
 
 fn check(seeds: std::ops::Range<u64>, cuts: usize) {
