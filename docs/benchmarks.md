@@ -3341,3 +3341,35 @@ compared. The memory is what the resident set grew by, without the input.
 cargo build --release -p lasr-algo --example delaunay
 RAYON_NUM_THREADS=1 taskset -c 9 target/release/examples/delaunay spread 10000000
 ```
+
+## The triangulation with frozen triangles (P3b-2)
+
+`lasr_algo::delaunay::incremental` beside lasR's incremental code
+(`tools/bench/incremental.cpp`, `v0.23`, compiled with `g++ -O2`), on 2026-12-24,
+one thread, both pinned to one and the same CPU and one after the other, three
+rounds. The machine was very busy (a load of 33 to 100 on 36 CPUs), and other
+measurements shared the CPU in some rounds, so the seconds are rough: compare the
+pairs, which stand in the order of the rounds. The memory is what the resident
+set grew by, without the input.
+
+| Points | lasr-rs, s | MB | lasR, s | MB |
+|---|---|---|---|---|
+| 1,000,000 ground points of a benchmark tile, the lowest first | 0.85, 0.90, 2.02 | 82 | 14.6, 12.7, 32.5 | 158 |
+| The same after a ring of points 30 m around them, as `classify_with_ptd` has it | 1.88, 1.96, 2.68 | 83 | 22.1, 21.3, 22.8 | 159 |
+| The first 1,000,000 points of the tile, the highest first, freezing as `spikefree` (2 m, 0.5 m) | 0.65, 1.75, 1.58 | 29 | 5.2, 11.2, 5.8 | 75 |
+| 1,000,000 at random, two for each square metre | 2.9, 6.3, 3.1 | 93 | 9.4, 21.5, 10.3 | 193 |
+
+- The triangles of the ground points are lasR's but for 414 of 1,999,774, all of
+  which have a fourth point on their circle.
+- lasR writes every triangle that it makes or turns into all cells of 1 m that its
+  box meets. Without the first points in each square of 10 m, which both programs
+  insert before all others, it did not end within 60 s on the ground points;
+  lasr-rs took 1.5 s.
+- One point 10,000 km away, among 1,000,000 at random, takes lasr-rs no longer than
+  without it (3.5 against 4.2 s).
+
+```sh
+cargo build --release -p lasr-algo --example incremental
+taskset -c 9 target/release/examples/incremental gen spread 1000000 spread.xyz
+taskset -c 9 target/release/examples/incremental insert spread.xyz
+```
