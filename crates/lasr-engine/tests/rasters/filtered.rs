@@ -39,7 +39,7 @@ pub fn focal_of(raster: &Image, size: f64, name: &str) -> Image {
 }
 
 /// With far more cells without data around the raster than the filter can look at.
-fn filled_of(raster: &Image, parameters: &Parameters) -> Image {
+pub fn filled_of(raster: &Image, parameters: &Parameters) -> Image {
     const MARGIN: usize = 80;
     each(raster, |cells, ncols, nrows| {
         let wide = ncols + 2 * MARGIN;

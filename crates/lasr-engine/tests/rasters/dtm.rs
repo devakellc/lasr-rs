@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+use lasr_algo::pit_fill::Parameters;
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun, Triangulation};
 use lasr_engine::output::OutputFiles;
@@ -13,7 +14,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::corpus::Image;
-use super::filtered::focal_of;
+use super::filtered::{filled_of, focal_of};
 use super::golden::Manifest;
 use super::made::{Dir, Input, data, pool, run, text};
 use super::runs::{FAR, Made, WAYS, Way, document, files_of, in_ways, made};
@@ -925,6 +926,71 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
     });
     let any = |at: usize| seen.iter().any(|of| of[at] > 0);
     assert!(any(0) && any(1), "{seen:?}");
+}
+
+/// D354: where the edge of a file lies on a line between cells, the cells beyond it are in
+/// the region of no chunk: a raster of a triangulation has none there, and a filter sees
+/// none, though a point on that edge counts there in a raster of points.
+#[test]
+fn a_filter_sees_no_cell_beyond_an_edge_on_a_cell_line() {
+    let from = Dir::new();
+    let tile = |name: &str, [west, south]: [i32; 2]| {
+        let mut points = Vec::new();
+        for i in 0..=20 {
+            for j in 0..=20 {
+                // On both edges, and between them off the lines.
+                let off = |k: i32| k * 100 + if (1..20).contains(&k) { 13 } else { 0 };
+                let z = (i * 37 + j * 91 + west / 100) % 23 * 40;
+                points.push([west + off(i), south + off(j), z]);
+            }
+        }
+        std::fs::write(from.0.join(name), las(&points)).unwrap();
+        from.text(name)
+    };
+    let files = [
+        tile("a.las", [0, 0]),
+        tile("b.las", [2600, 0]),
+        tile("c.las", [0, 2600]),
+        tile("d.las", [2600, 2600]),
+    ];
+    let focal = json!({"algoname": "focal", "size": 5, "connect": "r"});
+    let pit_fill = json!({"algoname": "pit_fill", "connect": "r"});
+    let of_triangles = json!([
+        {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+        {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r"},
+    ]);
+    let surface = json!([{"algoname": "spikefree", "res": 1, "uid": "r"}]);
+    // The first buffer has no point of another file. Of a surface that some of a file are
+    // read for, each chunk has another.
+    let cases = [
+        (&of_triangles, &focal, 1),
+        (&of_triangles, &focal, 8),
+        (&of_triangles, &focal, 100),
+        (&of_triangles, &pit_fill, 1),
+        (&of_triangles, &pit_fill, 100),
+        (&surface, &focal, 100),
+        (&surface, &pit_fill, 100),
+    ];
+    at_once(&cases, |&(before, filter, buffer)| {
+        let made = in_ways(&FAR, &|dir| {
+            let mut stages = before.as_array().unwrap().clone();
+            stages.last_mut().unwrap()["output"] = dir.text("r.tif").into();
+            stages.push(filter.clone());
+            stages.last_mut().unwrap()["output"] = dir.text("f.tif").into();
+            let catalog = json!({"buffer": buffer});
+            String::from_utf8(text(&files, &catalog, &json!(stages))).unwrap()
+        });
+        let raster = made.image("r.tif");
+        // Below the southern edge at 26, on which a point is in the row beneath it.
+        let has = [25.5, 26.5].map(|y| value_at(&raster, 10.5, y) != NODATA);
+        assert_eq!(has, [std::ptr::eq(before, &surface), true]);
+        let expected = match std::ptr::eq(filter, &focal) {
+            true => focal_of(&raster, 5.0, "mean"),
+            false => filled_of(&raster, &Parameters::default()),
+        };
+        let (differ, most) = differences(&made.image("f.tif"), &expected);
+        assert_eq!(differ, 0, "{before} {filter} {buffer}: by up to {most}");
+    });
 }
 
 /// ST-11: each raster that is written, and of which no other that is written is made, has

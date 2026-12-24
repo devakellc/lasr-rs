@@ -33,7 +33,7 @@ mod tests;
 mod window;
 
 pub(crate) use cells::grown;
-pub use cells::{Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
+pub use cells::{Beyond, Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
 pub use cloud::{Cloud, Metrics};
 pub use complete::Complete;
 pub use gaps::Regions;

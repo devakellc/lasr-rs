@@ -25,8 +25,8 @@ use crate::pipeline::Operation;
 use crate::plan;
 use crate::printable;
 use crate::raster::{
-    ChunkCells, Cloud, Complete, FileCells, Layout, Merge, MergedCells, Metrics, Moved, Patch,
-    RasterWindow, Regions, Store, store_memory,
+    Beyond, ChunkCells, Cloud, Complete, FileCells, Layout, Merge, MergedCells, Metrics, Moved,
+    Patch, RasterWindow, Regions, Store, store_memory,
 };
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
@@ -257,13 +257,14 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         };
         // What a surface or a triangulation has between files goes by the points that its
         // chunk has, and is not in the raster of the run either (D354, D357).
-        let regions = match &windows {
-            Some(windows)
-                if matches!(makes, Makes::Surface(_) | Makes::Triangles(_))
-                    && !chunks.by_query()
-                    && moved.is_none() =>
-            {
-                Some(Regions::new(windows, chunks)?)
+        let beyond = match &makes {
+            Makes::Surface(_) => Some(Beyond::Points),
+            Makes::Triangles(_) => Some(Beyond::Nothing),
+            Makes::Metrics(..) | Makes::Filtered(_) => None,
+        };
+        let regions = match (&windows, beyond) {
+            (Some(windows), Some(beyond)) if !chunks.by_query() && moved.is_none() => {
+                Some(Regions::new(windows, chunks, beyond)?)
             }
             _ => None,
         };
