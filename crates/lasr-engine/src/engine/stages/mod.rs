@@ -2,20 +2,27 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cells;
 mod cloth;
 mod delete;
+mod densify;
 mod info;
+mod interpolate;
+mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
 mod summarise;
+mod triangulate;
 mod write_las;
 
 use std::fmt;
 
+pub use triangulate::{Found, Lookup, Triangulation};
+
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
-use crate::pipeline::{Operation, ProductKind, StageName};
+use crate::pipeline::{ConnectKey, Operation, ProductKind, StageName};
 
 /// Why a stage refuses a run before a point is read (EN-10).
 #[derive(Debug)]
@@ -100,7 +107,11 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
-        Operation::Rasterize { .. } => {
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
+        Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
@@ -109,8 +120,10 @@ pub(super) fn made<'p, 'c: 'p>(
             stage.and_then(some)
         }
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::LoadRaster { .. } => some(load_raster::Load::new(setup)),
         Operation::TransformWith { .. }
-            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+            if setup.connection(ConnectKey::Connect).map(|from| from.kind)
+                == Some(ProductKind::Matrix) =>
         {
             some(matrix::transform())
         }
@@ -128,6 +141,21 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => some(densify::ground(setup, *parameters, *ring, *class)),
+        // Without `spatial` it does nothing (ST-20).
+        Operation::Sort { spatial: false } => None,
+        Operation::Sort { spatial: true } => some(cells::sort(setup)?),
+        Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. } => some(cells::keep(setup)),
+        Operation::ClassifyWithIvf { res, n, class } => {
+            some(cells::isolated(setup, *res, *n, *class))
+        }
         Operation::ClassifyWithCsf { parameters, class } => {
             some(cloth::ground(setup, *parameters, *class))
         }
@@ -135,7 +163,9 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
-        Operation::TransformWith { .. } => {
+        Operation::TransformWith { .. }
+        | Operation::LocalMaximum { .. }
+        | Operation::RegionGrowing { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

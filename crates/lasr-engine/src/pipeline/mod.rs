@@ -27,13 +27,13 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::csf;
+use lasr_algo::{Operand, csf, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
 pub use catalogue::Unsupported;
-pub use connect::{Links, ProductKind};
+pub use connect::{ConnectKey, Links, ProductKind, Takes};
 pub use error::{PipelineError, PipelineWarning, StageName};
 pub use json::{Document, read};
 pub use texts::{Filter, Metrics};
@@ -41,6 +41,10 @@ pub use texts::{Filter, Metrics};
 // What the filters and the metrics of a pipeline are parsed into.
 pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
 
+// The parameters of `classify_with_ptd`.
+pub use lasr_algo::ptd::Parameters as Densification;
+// Which point of a cell `filter_grid` keeps.
+pub use lasr_algo::sampling::Extreme;
 // The parameters of the cloth of `classify_with_csf`.
 pub use lasr_algo::csf::Parameters as Cloth;
 
@@ -141,7 +145,8 @@ pub struct Stage {
     uid: Option<Box<str>>,
     filter: Filter,
     output: Option<Box<str>>,
-    connect: Option<Box<str>>,
+    /// What its keys name, one of each at most, in their order.
+    connections: Vec<(ConnectKey, Box<str>)>,
     operation: Operation,
 }
 
@@ -154,7 +159,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), or one that lasr-rs does not support.
+    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -170,12 +175,21 @@ impl Stage {
         if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
             // Ignored, the filter would not leave the points it was meant to.
             let changes = match operation.needs_points() {
-                true if !matches!(operation, Operation::Nothing { .. }) => {
+                true if !matches!(operation, Operation::Nothing { .. })
+                    && !operation.makes_raster() =>
+                {
                     ", and would change every point"
                 }
                 _ => "",
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
+        }
+        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
+            return Err(PipelineError::Unsupported {
+                stage: StageName::new(None, operation.algoname()),
+                form: Some("with an `output`"),
+                support: catalogue::VECTORS,
+            });
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
@@ -198,7 +212,7 @@ impl Stage {
             uid: None,
             filter,
             output: Some(output).filter(|o| !o.is_empty()).map(Box::from),
-            connect: None,
+            connections: Vec::new(),
             operation,
         })
     }
@@ -214,14 +228,30 @@ impl Stage {
     /// The same stage, which takes the product of the earlier stage that has this
     /// identifier (`connect`, ST-10). [`Pipeline::new`] checks that there is one and
     /// that it makes what this one takes.
-    pub fn with_connect(mut self, uid: &str) -> Self {
-        self.connect = Some(uid).filter(|uid| !uid.is_empty()).map(Box::from);
+    pub fn with_connect(self, uid: &str) -> Self {
+        self.with_connection(ConnectKey::Connect, uid)
+    }
+
+    /// As [`with_connect`](Self::with_connect), by any key: a `region_growing` has two.
+    /// An empty identifier names none.
+    pub fn with_connection(mut self, key: ConnectKey, uid: &str) -> Self {
+        self.connections.retain(|(of, _)| *of != key);
+        if !uid.is_empty() {
+            self.connections.push((key, uid.into()));
+            self.connections.sort_by_key(|(key, _)| *key);
+        }
         self
     }
 
     /// The identifier that `connect` names; [`Pipeline::connection`] is the stage.
     pub fn connect(&self) -> Option<&str> {
-        self.connect.as_deref()
+        self.names(ConnectKey::Connect)
+    }
+
+    /// The identifier that a key names.
+    pub fn names(&self, key: ConnectKey) -> Option<&str> {
+        let found = self.connections.iter().find(|(of, _)| *of == key);
+        found.map(|(_, uid)| &**uid)
     }
 
     /// The identifier: always there in a [`Pipeline`], where several stages
@@ -328,6 +358,27 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `rasterize` with `connect` (ST-12): the values of a triangulation at the centres
+    /// of the cells.
+    RasterizeTriangulation {
+        /// The size of a cell.
+        res: f64,
+    },
+    /// `triangulate` (ST-11): makes the triangles of the points.
+    Triangulate {
+        /// Which triangles count: all for 0, for a number above 0 those whose longest
+        /// edge is shorter, and below 0 those where it is longer than its amount.
+        max_edge: f64,
+        /// The attribute whose values are interpolated in them, by its exact name.
+        attribute: String,
+    },
+    /// `load_raster` (ST-15): reads a band of a GeoTIFF file.
+    LoadRaster {
+        /// The file.
+        file: Location,
+        /// The band, counted from 1.
+        band: u32,
+    },
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -345,6 +396,17 @@ pub enum Operation {
         /// The attribute that takes the value in the place of Z.
         store_in: Option<String>,
     },
+    /// `classify_with_ptd` (ST-19): a class for the ground points that the progressive
+    /// densification of a triangulation finds.
+    ClassifyWithPtd {
+        /// Those of the densification. The `buffer` is in metres (D253).
+        parameters: ptd::Parameters,
+        /// `buffer_size`, which counts in the place of that `buffer`, in the unit of the
+        /// coordinates.
+        ring: Option<f64>,
+        /// The class.
+        class: u8,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -356,6 +418,55 @@ pub enum Operation {
         /// Which encoding the GPS times are of, whatever the headers of the
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
+    },
+    /// `sampling_voxel` (FX-18): one point of each voxel.
+    SamplingVoxel {
+        /// The side of a voxel.
+        res: f64,
+        /// The order of the points: random above 0, else that of the cloud.
+        shuffle_size: i32,
+    },
+    /// `sampling_pixel` (FX-18, FX-19): one point of each cell.
+    SamplingPixel {
+        /// The side of a cell.
+        res: f64,
+        /// Which point stays.
+        method: PixelMethod,
+        /// The attribute whose value `min` and `max` compare.
+        use_attribute: String,
+        /// As that of `sampling_voxel`, for `random` alone.
+        shuffle_size: i32,
+    },
+    /// `sampling_poisson` (FX-20): no two points nearer than a distance.
+    SamplingPoisson {
+        /// The distance.
+        distance: f64,
+        /// As that of `sampling_voxel`.
+        shuffle_size: i32,
+    },
+    /// `filter_grid`, lasR's `filter_with_grid()` (FX-19): the highest or the lowest
+    /// point of each cell.
+    FilterGrid {
+        /// The side of a cell.
+        res: f64,
+        /// Which point stays.
+        operator: Extreme,
+    },
+    /// `classify_with_ivf` (FX-21): a class for the points of voxels with few others
+    /// around.
+    ClassifyWithIvf {
+        /// The sides of a voxel along X, Y and Z.
+        res: [f64; 3],
+        /// How many points in the 26 voxels around are enough.
+        n: u32,
+        /// The class.
+        class: u8,
+    },
+    /// `sort`, lasR's `sort_points()` (FX-22): the points in the order of cells of
+    /// 50 m, or as they are.
+    Sort {
+        /// Whether they are put in that order.
+        spatial: bool,
     },
     /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
     /// simulation finds.
@@ -385,6 +496,36 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `local_maximum` (ST-31). Not run yet, and what else it has is not read.
+    LocalMaximum {
+        /// The diameter of the window.
+        ws: f64,
+        /// The least height of a tree.
+        min_height: f64,
+    },
+    /// `region_growing` (ST-32), whose raster is that of `connect1` and whose seeds are the
+    /// trees of `connect2`. Not run yet.
+    RegionGrowing {
+        /// The least height of a cell of a crown.
+        th_tree: f64,
+        /// The part of the height of the seed that a cell is above.
+        th_seed: f64,
+        /// The part of the mean of the crown that a cell is above.
+        th_cr: f64,
+        /// The largest diameter of a crown.
+        max_cr: f64,
+    },
+}
+
+/// Which point of a cell `sampling_pixel` keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PixelMethod {
+    /// Any: the first in the order of the stage.
+    Random,
+    /// The one with the lowest value.
+    Min,
+    /// The one with the highest value.
+    Max,
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -439,13 +580,24 @@ impl Operation {
             Self::SetCrs { .. } => "set_crs",
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
-            Self::Rasterize { .. } => "rasterize",
+            Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
+            Self::Triangulate { .. } => "triangulate",
+            Self::LoadRaster { .. } => "load_raster",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithPtd { .. } => "classify_with_ptd",
+            Self::SamplingVoxel { .. } => "sampling_voxel",
+            Self::SamplingPixel { .. } => "sampling_pixel",
+            Self::SamplingPoisson { .. } => "sampling_poisson",
+            Self::FilterGrid { .. } => "filter_grid",
+            Self::ClassifyWithIvf { .. } => "classify_with_ivf",
+            Self::Sort { .. } => "sort",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
+            Self::LocalMaximum { .. } => "local_maximum",
+            Self::RegionGrowing { .. } => "region_growing",
         }
     }
 
@@ -453,6 +605,11 @@ impl Operation {
     /// earlier ones (ST-10).
     pub fn links(&self) -> Links {
         connect::links(self.algoname())
+    }
+
+    /// Whether it makes a raster.
+    pub(crate) fn makes_raster(&self) -> bool {
+        self.links().makes == Some(ProductKind::Raster)
     }
 
     /// Whether it needs the points of a chunk, and so a reader before it
@@ -463,6 +620,7 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::LoadRaster { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -482,16 +640,28 @@ impl Operation {
                 | Self::DeletePoints
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
+                | Self::Triangulate { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithPtd { .. }
+                | Self::SamplingVoxel { .. }
+                | Self::SamplingPixel { .. }
+                | Self::SamplingPoisson { .. }
+                | Self::FilterGrid { .. }
+                | Self::ClassifyWithIvf { .. }
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
+                | Self::LocalMaximum { .. }
         )
     }
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+        self.makes_raster()
+            || matches!(
+                self,
+                Self::WriteLas { .. } | Self::LocalMaximum { .. } | Self::RegionGrowing { .. }
+            )
     }
 
     /// Checks the parameters alone.
@@ -566,6 +736,24 @@ impl Operation {
                 }
                 Ok(())
             }
+            Self::RasterizeTriangulation { res } => positive("res", *res),
+            Self::Triangulate {
+                max_edge,
+                attribute,
+            } => {
+                if !max_edge.is_finite() {
+                    Err("`max_edge` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute to interpolate, is \
+                         empty"
+                            .into(),
+                    )
+                } else {
+                    Ok(())
+                }
+            }
+            Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
             Self::LoadMatrix {
                 matrix,
                 check: true,
@@ -576,6 +764,47 @@ impl Operation {
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithPtd {
+                parameters, ring, ..
+            } => {
+                let parameters = ptd::Parameters {
+                    buffer: ring.unwrap_or(parameters.buffer),
+                    ..*parameters
+                };
+                parameters.check().map_err(|error| match error {
+                    ptd::Error::Parameter { name, needs, .. } => {
+                        format!("`{name}` must be {needs}")
+                    }
+                    error => error.to_string(),
+                })
+            }
+            Self::SamplingVoxel { res, .. } | Self::FilterGrid { res, .. } => positive("res", *res),
+            Self::SamplingPixel {
+                res,
+                method,
+                use_attribute,
+                ..
+            } => {
+                positive("res", *res)?;
+                // `random` does not read it.
+                if *method != PixelMethod::Random && Operand::parse(use_attribute).is_none() {
+                    return Err("`use_attribute` names no attribute".into());
+                }
+                Ok(())
+            }
+            Self::SamplingPoisson { distance, .. } => {
+                positive("distance", *distance)?;
+                // Squares are compared.
+                if !(distance * distance).is_normal() {
+                    return Err("`distance` is too small or too large to be compared".into());
+                }
+                Ok(())
+            }
+            Self::ClassifyWithIvf { res: [x, y, z], .. } => {
+                positive("res_x", *x)?;
+                positive("res_y", *y)?;
+                positive("res_z", *z)
+            }
             Self::ClassifyWithCsf { parameters, .. } => {
                 parameters.check().map_err(|error| match error {
                     csf::Error::Parameter { name, expected, .. } => {
@@ -594,8 +823,48 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
+            Self::LocalMaximum { ws, min_height } => {
+                positive("ws", *ws)?;
+                match min_height.is_finite() {
+                    true => Ok(()),
+                    false => Err("`min_height` must be a number".into()),
+                }
+            }
+            Self::RegionGrowing {
+                th_tree,
+                th_seed,
+                th_cr,
+                max_cr,
+            } => {
+                for (name, value) in [("th_tree", th_tree), ("th_seed", th_seed), ("th_cr", th_cr)]
+                {
+                    if !value.is_finite() {
+                        return Err(format!("`{name}` must be a number"));
+                    }
+                }
+                positive("max_cr", *max_cr)
+            }
             _ => Ok(()),
         }
+    }
+}
+
+/// A number in the precision in which lasR takes the parameters of some stages, so that
+/// it compares as there.
+fn as_single(value: f64) -> f64 {
+    f64::from(value as f32)
+}
+
+/// The parameters of a `classify_with_ptd` in that precision.
+fn single(of: &ptd::Parameters) -> ptd::Parameters {
+    ptd::Parameters {
+        distance: as_single(of.distance),
+        angle: as_single(of.angle),
+        res: as_single(of.res),
+        spacing: as_single(of.spacing),
+        buffer: as_single(of.buffer),
+        max_iter: of.max_iter,
+        outlier: of.outlier,
     }
 }
 
@@ -638,8 +907,8 @@ pub struct Pipeline {
     catalog: CatalogOptions,
     options: Options,
     stages: Vec<Stage>,
-    /// The place of the stage that each connects to.
-    connections: Vec<Option<usize>>,
+    /// The places of the stages that each connects to.
+    connections: Vec<connect::Connections>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
 }
@@ -732,16 +1001,23 @@ impl Pipeline {
         Some(StageName::new(place, stage.operation.algoname()))
     }
 
-    /// The place of the earlier stage whose product the stage at a place takes
+    /// The place of the earlier stage whose product the stage at a place takes by a key
     /// (ST-10).
-    pub fn connection(&self, index: usize) -> Option<usize> {
-        self.connections.get(index).copied().flatten()
+    pub fn connection(&self, index: usize, key: ConnectKey) -> Option<usize> {
+        let mut all = self.connections(index).iter();
+        all.find_map(|&(of, from)| (of == key).then_some(from))
+    }
+
+    /// All the earlier stages whose products the stage at a place takes, by their
+    /// places, each with its key, in the order of the keys.
+    pub fn connections(&self, index: usize) -> &[(ConnectKey, usize)] {
+        self.connections.get(index).map_or(&[], Vec::as_slice)
     }
 
     /// The matrix by which the stage at a place moves the points (ST-14); `None` for
     /// one that does not.
     pub fn moves_by(&self, index: usize) -> Option<&Matrix> {
-        match self.stages[self.connection(index)?].operation() {
+        match self.stages[self.connection(index, ConnectKey::Connect)?].operation() {
             Operation::LoadMatrix { matrix, .. } => Some(matrix),
             _ => None,
         }
@@ -768,7 +1044,8 @@ impl Pipeline {
         if !makes_raster(&index) {
             return Vec::new();
         }
-        if let Some(from) = self.connection(index).filter(makes_raster) {
+        let mut taken = self.connections(index).iter().map(|&(_, from)| from);
+        if let Some(from) = taken.find(makes_raster) {
             return self.bands(from);
         }
         match self.stages[index].operation() {
@@ -779,7 +1056,8 @@ impl Pipeline {
 
     /// Whether a later stage takes the product of the stage at a place.
     pub fn is_taken(&self, index: usize) -> bool {
-        self.connections.contains(&Some(index))
+        let mut taken = self.connections.iter().flatten();
+        taken.any(|&(_, from)| from == index)
     }
 
     /// The files and how they are cut into chunks.

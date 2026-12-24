@@ -1,0 +1,39 @@
+{
+ "source": "tops_MixedConifer_4.geojson",
+ "name": "layer",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::26912"
+  }
+ },
+ "geometries": [
+  "Point"
+ ],
+ "attributes": {},
+ "count": 10,
+ "ids_in_file_order": [
+  24,
+  68,
+  28,
+  69,
+  72,
+  73,
+  74,
+  75,
+  76,
+  45
+ ],
+ "features": [
+  {"id":24,"properties":{},"geometry":{"type":"Point","coordinates":[481262.58,3812942.77,24.12]}},
+  {"id":76,"properties":{},"geometry":{"type":"Point","coordinates":[481267.7,3812924.06,24.32]}},
+  {"id":75,"properties":{},"geometry":{"type":"Point","coordinates":[481275.88,3812923.69,20.39]}},
+  {"id":45,"properties":{},"geometry":{"type":"Point","coordinates":[481276.73,3812942.13,19.12]}},
+  {"id":74,"properties":{},"geometry":{"type":"Point","coordinates":[481279.9,3812929.98,19.53]}},
+  {"id":68,"properties":{},"geometry":{"type":"Point","coordinates":[481282.29000000004,3812939.6,20.12]}},
+  {"id":73,"properties":{},"geometry":{"type":"Point","coordinates":[481286.38,3812921.5100000002,20.24]}},
+  {"id":28,"properties":{},"geometry":{"type":"Point","coordinates":[481287.12,3812946.46,24.14]}},
+  {"id":69,"properties":{},"geometry":{"type":"Point","coordinates":[481293.35000000003,3812933.64,20.19]}},
+  {"id":72,"properties":{},"geometry":{"type":"Point","coordinates":[481296.93,3812939.33,21.35]}}
+ ]
+}

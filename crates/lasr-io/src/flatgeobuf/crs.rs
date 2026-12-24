@@ -6,9 +6,9 @@
 //! format has no form for a horizontal and a vertical code together but the WKT
 //! of both.
 
-use lasr_core::crs::{Crs, CrsKind, epsg};
+use lasr_core::crs::{Crs, CrsKind, epsg, vertical};
 
-use crate::geotiff::{crs_wkt, vertical_epsg, xml_text};
+use crate::geotiff::{crs_wkt, xml_text};
 
 /// What the header says of the CRS.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -32,7 +32,7 @@ pub(super) fn held(crs: Option<&Crs>) -> (Option<Held>, Option<String>) {
         Some(_) => info.code.filter(|_| !part),
         None => info
             .code
-            .or(info.vertical.and_then(vertical_epsg).map(u32::from)),
+            .or(info.vertical.and_then(vertical::epsg).map(u32::from)),
     };
     let known = |code: &u32| epsg::lookup(*code).is_some();
     if let Ok(Some(wkt)) = wkt {

@@ -5,17 +5,19 @@ use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use lasr_algo::Matrix;
+use lasr_algo::sampling::Order;
 use lasr_core::{Crs, PointCloud, RasterView, Schema};
 
 use crate::describe::Description;
 use crate::output::{OutputFiles, OutputPath};
-use crate::pipeline::{self, Operation, Pipeline, ProductKind, StageName};
+use crate::pipeline::{self, ConnectKey, Operation, Pipeline, ProductKind, StageName};
 use crate::plan;
 use crate::platform::Signal;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
-use crate::run::{RunningChunk, TileTimes};
+use crate::run::{Beside, RunningChunk, TileTimes};
 use crate::runner::{self, Error, Ordered, Pool};
+use crate::trees::{Numbers, Trees};
 
 /// How a stage does its work in a run.
 ///
@@ -96,12 +98,15 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// 2. Collect what it is made of in the parts and the state, and give it with
 ///    [`StageChunk::give`], at the latest in [`end`](Self::end), for *every* chunk: one
 ///    without points gives a product that is empty. The engine refuses a stage that
-///    forgets it. What takes long to compute goes to the pool.
+///    forgets it. What takes long to compute goes to the pool. The product holds
+///    nothing of the points but copies: a stage between the two may change them.
 /// 3. Say in [`Description::memory`] what the product takes for each point
 ///    ([`product_per_point`](crate::describe::Memory::product_per_point)) or for each
-///    unit of area. It stays until the chunk ends, and what it holds beyond that is
-///    added to the need of the chunk when it is given: later chunks wait for it, but
-///    the budget may be exceeded meanwhile.
+///    unit of area ([`product_per_area`](crate::describe::Memory::product_per_area)).
+///    It stays until the chunk ends, and what it holds beyond that is added to the need
+///    of the chunk when it is given: later chunks wait for it, but the budget may be
+///    exceeded meanwhile. The plan counts all points of a chunk, also
+///    when the filter of the stage lets few pass.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
 ///    That of the stage it reads from is added by the plan. A need of whole cells says
@@ -119,7 +124,10 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// what they are called is known before the run, also to the checks of the plan:
 /// [`Pipeline::bands`](pipeline::Pipeline::bands) of the stage that the connection names,
 /// or of the stage itself for those of the raster that it makes. A triangulation has one
-/// type for all makers, as a matrix has, and [`StageChunk::connected`] gives it. The
+/// type for all makers, [`Triangulation`](super::Triangulation), as a matrix has, and trees,
+/// [`Trees`], and [`StageChunk::connected`] gives it; [`Known`](crate::plan::Known) says
+/// what of the plane the chunk knows (ST-11). A stage names the [key](ConnectKey) by which
+/// it takes a product, since `region_growing` has two. The
 /// product of the run is there in every call, also in a streaming run; that of a chunk
 /// makes the run load its chunks ([`Loads::Connection`](crate::describe::Loads)), and
 /// is there from [`begin`](Self::begin) on. Both live longer than every state.
@@ -128,7 +136,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// use std::ops::Range;
 /// use lasr_core::{Cell, PointCloud, RasterView};
 /// use lasr_engine::engine::{Connectable, Execute, Points, StageChunk};
-/// use lasr_engine::pipeline::ProductKind;
+/// use lasr_engine::pipeline::{ConnectKey, ProductKind};
 ///
 /// /// The mean height of the points of a chunk, as a raster of one cell.
 /// struct OneCell(Option<f64>);
@@ -166,7 +174,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// /// A stage that takes it.
 /// fn take() -> impl Execute {
 ///     Points(|chunk: &StageChunk<'_>, points: &mut PointCloud| {
-///         let raster = chunk.connected_raster()?;
+///         let raster = chunk.connected_raster(ConnectKey::Connect)?;
 ///         // ...
 /// #       let _ = (raster.value(0, Cell { row: 0, col: 0 }), points);
 ///         Ok(())
@@ -216,6 +224,14 @@ pub trait Execute: Sync {
     /// in [`take`](Self::take) and [`end`](Self::end), and it writes them in the order
     /// of the chunks (EN-30).
     fn sink(&self) -> Option<&dyn Ordered> {
+        None
+    }
+
+    /// The key by which the stage takes trees whose [`Numbers`] it writes before they are
+    /// known: the engine then has the table of them for the run, which
+    /// [`StageChunk::numbers`] and [`StageRun::numbers`] give. A stage whose features get
+    /// their numbers when their turn comes needs none.
+    fn numbers(&self) -> Option<ConnectKey> {
         None
     }
 
@@ -381,16 +397,36 @@ pub struct Needs {
     /// what the product [holds](Connectable::held) counts, not their sum.
     pub run: u64,
     /// For each chunk that runs, whatever its size, added to its estimate (EN-24).
-    /// What goes by the points or the area is in [`Description::memory`].
+    /// What goes by the points that a chunk keeps or the area is in
+    /// [`Description::memory`].
     pub chunk: u64,
+    /// For each point that the units of a chunk hold, whether the chunk keeps it or
+    /// not: what a stage takes for a chunk of few points, up to
+    /// [`at_most`](Self::at_most).
+    pub point: u64,
+    /// The most that a chunk takes for its points, however many they are: those
+    /// that a stage holds at once.
+    pub at_most: u64,
 }
 
 impl Needs {
-    /// Those of two stages.
+    /// Those of two stages. For some numbers of points it is more than the two take,
+    /// and for none less.
     pub(super) fn and(self, other: Self) -> Self {
         Self {
             run: self.run.saturating_add(other.run),
             chunk: self.chunk.saturating_add(other.chunk),
+            point: self.point.saturating_add(other.point),
+            at_most: self.at_most.saturating_add(other.at_most),
+        }
+    }
+
+    /// What the chunks count of it.
+    pub(super) fn beside(self) -> Beside {
+        Beside {
+            chunk: self.chunk,
+            point: self.point,
+            at_most: self.at_most,
         }
     }
 }
@@ -483,9 +519,10 @@ impl<'p, 'c> Setup<'p, 'c> {
         &self.plan.pipeline().stages()[self.index]
     }
 
-    /// The stage whose product this one takes; `None` when it has no `connect`.
-    pub fn connection(&self) -> Option<Connection> {
-        connection(self.plan.pipeline(), self.index)
+    /// The stage whose product this one takes by a key, `connect` for all but
+    /// `region_growing`; `None` when it does not have the key.
+    pub fn connection(&self, key: ConnectKey) -> Option<Connection> {
+        connection(self.plan.pipeline(), self.index, key)
     }
 
     /// Whether a later stage takes the product of this one.
@@ -546,8 +583,8 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
-pub(super) fn connection(pipeline: &Pipeline, stage: usize) -> Option<Connection> {
-    let stage = pipeline.connection(stage)?;
+pub(super) fn connection(pipeline: &Pipeline, stage: usize, key: ConnectKey) -> Option<Connection> {
+    let stage = pipeline.connection(stage, key)?;
     let links = pipeline.stages()[stage].operation().links();
     Some(Connection {
         stage,
@@ -562,6 +599,24 @@ pub(super) type Products = Vec<OnceLock<Box<dyn Connectable>>>;
 /// The products of the run, by the places of the stages.
 pub(super) type OfRun<'p> = [Option<&'p dyn Connectable>];
 
+/// The numbers of the trees of the stages that make some, by the places of these stages:
+/// `None` where nobody [asks](Execute::numbers) for them.
+pub(super) type OfTrees = [Option<Numbers>];
+
+/// Those of the trees that a stage takes by a key.
+fn numbers<'n>(
+    pipeline: &Pipeline,
+    all: &'n OfTrees,
+    stage: usize,
+    key: ConnectKey,
+) -> Result<&'n Numbers, Error> {
+    let from = pipeline.connection(stage, key);
+    let numbers = from.and_then(|from| all.get(from)?.as_ref());
+    numbers.ok_or(Error::Misused(
+        "a stage takes the numbers of trees that it did not ask for",
+    ))
+}
+
 /// A chunk, as a stage sees it.
 #[derive(Clone, Copy)]
 pub struct StageChunk<'c> {
@@ -575,8 +630,12 @@ pub struct StageChunk<'c> {
     /// `None` where the products of the chunk are not made yet.
     pub(super) products: Option<&'c Products>,
     pub(super) of_run: &'c OfRun<'c>,
+    pub(super) numbers: &'c OfTrees,
     /// The bytes that the estimate of the chunk has for the product of the stage.
     pub(super) allowed: u64,
+    /// The raster file that the stage takes with the cells that its points need beside the
+    /// window of the chunk, once they are known.
+    pub(super) wider: Option<&'c dyn RasterView>,
     /// Whether the stage may give its product: not with the points.
     pub(super) is_giving: bool,
     pub(super) warnings: &'c Mutex<Vec<String>>,
@@ -587,6 +646,12 @@ impl<'c> StageChunk<'c> {
     /// that takes long asks [`check`](runner::Chunk::check) now and then.
     pub fn runner(&self) -> &'c runner::Chunk<'c> {
         self.running.runner()
+    }
+
+    /// The bytes that the estimate of the chunk has for what one stage lays over its
+    /// points: the largest cloth or triangulation of its stages.
+    pub(super) fn laid(&self) -> u64 {
+        self.running.laid()
     }
 
     /// The chunk of the plan: its name, its place, its core region.
@@ -631,6 +696,14 @@ impl<'c> StageChunk<'c> {
         self.running.seed(self.batch)
     }
 
+    /// The random order in which the stage looks at points, the same for every chunk
+    /// of the run (D271), so that two agree on a voxel that they share.
+    pub fn random_order(&self) -> Order {
+        // Pipelines are shorter than that.
+        let stage = u32::try_from(self.stage).unwrap_or(u32::MAX);
+        Order::of_stage(self.running.runner().seed_of_run(), stage)
+    }
+
     /// The file that the stage writes for this chunk, or for the run; `None` when it
     /// writes none.
     pub fn output(&self) -> Option<&'c OutputPath> {
@@ -650,7 +723,8 @@ impl<'c> StageChunk<'c> {
     ///
     /// # Errors
     ///
-    /// A second one, one of another kind than the stage makes for a chunk, a raster that
+    /// A second one, one of another kind than the stage makes for a chunk, trees that are
+    /// no [`Trees`], a raster that
     /// is none or has other bands than [`Pipeline::bands`](pipeline::Pipeline::bands)
     /// says, and one given from [`Execute::points`]: defects of the stage.
     pub fn give(&self, product: impl Connectable) -> Result<(), Error> {
@@ -676,6 +750,9 @@ impl<'c> StageChunk<'c> {
                 ));
             }
         }
+        if product.kind() == ProductKind::Trees && !(&product as &dyn Any).is::<Trees>() {
+            return Err(Error::Misused("a stage gives trees of a type of its own"));
+        }
         if !self.pipeline.is_taken(self.stage) {
             return Ok(());
         }
@@ -686,36 +763,59 @@ impl<'c> StageChunk<'c> {
         Ok(())
     }
 
-    /// The product that the stage takes, of this chunk or of the run: that of the stage
-    /// that its `connect` names ([`Setup::connection`]).
+    /// The product that the stage takes by a key, of this chunk or of the run: that of the
+    /// stage that the key names ([`Setup::connection`]).
     ///
     /// # Errors
     ///
-    /// The stage has no `connect`, asks before the product is there, or for another
+    /// The stage does not have the key, asks before the product is there, or for another
     /// type than its maker gave: a defect of lasr-rs.
-    pub fn connected<T: Connectable>(&self) -> Result<&'c T, Error> {
-        let product: &dyn Any = self.taken()?;
+    pub fn connected<T: Connectable>(&self, key: ConnectKey) -> Result<&'c T, Error> {
+        let product: &dyn Any = self.taken(key)?;
         product
             .downcast_ref()
             .ok_or(Error::Misused("a stage takes a product as another type"))
     }
 
-    /// The raster that the stage takes, whichever stage made it.
+    /// The raster that the stage takes by a key, whichever stage made it.
+    ///
+    /// Points can lie in the raster and beside the window, which goes by the boxes that
+    /// the headers declare: when one is too small (DM-24), and when a stage changed Z
+    /// before a matrix that tilts. For a stage that makes no raster itself, the engine
+    /// then reads more of a raster file (EN-33): in [`Execute::points`] and after it
+    /// [`RasterView::value`] knows of each point that the stage gets the cell that holds
+    /// it, and the four whose centres are around it, also beyond [`RasterView::rows`] and
+    /// [`RasterView::cols`]. So `None` for a cell of a file that a point is in, or is
+    /// next to, says that it has no data. Of a raster that a stage made in the chunk, a
+    /// cell beside the window is known to nobody.
     ///
     /// # Errors
     ///
-    /// The stage has no `connect`, asks before the product is there, or takes one of
+    /// The stage does not have the key, asks before the product is there, or takes one of
     /// another kind: a defect of lasr-rs.
-    pub fn connected_raster(&self) -> Result<&'c dyn RasterView, Error> {
-        let raster = self.taken()?.raster();
+    pub fn connected_raster(&self, key: ConnectKey) -> Result<&'c dyn RasterView, Error> {
+        // For a stage that takes one product alone.
+        if let Some(wider) = self.wider.filter(|_| key == ConnectKey::Connect) {
+            return Ok(wider);
+        }
+        let raster = self.taken(key)?.raster();
         raster.ok_or(Error::Misused(
             "a stage takes a product that is no raster as one",
         ))
     }
 
-    /// The product that the stage takes.
-    fn taken(&self) -> Result<&'c dyn Connectable, Error> {
-        let from = connection(self.pipeline, self.stage);
+    /// The numbers of the trees that the stage takes by this key ([`Execute::numbers`]).
+    ///
+    /// # Errors
+    ///
+    /// The stage does not say that it needs them: a defect of lasr-rs.
+    pub fn numbers(&self, key: ConnectKey) -> Result<&'c Numbers, Error> {
+        numbers(self.pipeline, self.numbers, self.stage, key)
+    }
+
+    /// The product that the stage takes by a key.
+    fn taken(&self, key: ConnectKey) -> Result<&'c dyn Connectable, Error> {
+        let from = connection(self.pipeline, self.stage, key);
         let from = from.ok_or(Error::Misused("a stage without `connect` takes a product"))?;
         let product = match from.of_run {
             true => self.of_run.get(from.stage).copied().flatten(),
@@ -762,6 +862,7 @@ pub enum Message<'m> {
 pub struct StageRun<'r> {
     pub(super) pipeline: &'r Pipeline,
     pub(super) stage: usize,
+    pub(super) numbers: &'r OfTrees,
     /// The CRS of the first source (DM-39).
     pub(super) crs: Option<&'r Crs>,
     pub(super) interrupted: &'r (dyn Fn() -> Option<Signal> + Sync),
@@ -771,6 +872,15 @@ pub struct StageRun<'r> {
 }
 
 impl<'r> StageRun<'r> {
+    /// The numbers of the trees that the stage takes by this key ([`Execute::numbers`]).
+    ///
+    /// # Errors
+    ///
+    /// The stage does not say that it needs them: a defect of lasr-rs.
+    pub fn numbers(&self, key: ConnectKey) -> Result<&'r Numbers, Error> {
+        numbers(self.pipeline, self.numbers, self.stage, key)
+    }
+
     /// The threads that compute. [`Execute::finish`] gives them what takes long;
     /// [`Execute::join`] nothing.
     pub fn pool(&self) -> &'r Pool {

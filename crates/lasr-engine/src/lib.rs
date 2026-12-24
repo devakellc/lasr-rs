@@ -33,12 +33,15 @@ pub mod prepare;
 mod printable;
 pub mod progress;
 pub mod raster;
+pub mod raster_file;
 pub mod reads;
 pub mod report;
 pub mod result;
 pub mod run;
 pub mod runner;
 pub mod summarise;
+pub mod trees;
+pub mod vectors;
 pub mod write_las;
 
 pub use describe::Description;

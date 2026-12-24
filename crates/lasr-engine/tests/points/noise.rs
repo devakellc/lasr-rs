@@ -252,15 +252,14 @@ fn check(rounds: usize, seed: u64) {
         };
         stage["filter"] = filters[r.below(3)].clone();
         for chunk in [ONE, cut] {
-            // The same chunks with the same buffer, and nothing done.
+            // The same chunks with the same buffer, and nothing done by a stage that has the
+            // points in the same order (D345).
             let done = run(&files(names, chunk), &[thin.clone(), stage.clone()], 3);
             let mut catalog = files(names, chunk);
             catalog["buffer"] = json!(done.buffer);
-            let plain = run(
-                &catalog,
-                &[thin.clone(), json!({"algoname": "nothing", "loop": true})],
-                1,
-            );
+            let mut idle = ipf(0.1, 0);
+            idle["filter"] = json!(["Z < -1000"]);
+            let plain = run(&catalog, &[thin.clone(), idle], 1);
             assert_eq!(done.points.len(), plain.points.len());
             assert!(done.points.len() > 1 || chunk == ONE);
             for (cloud, before) in done.points.iter().zip(&plain.points) {

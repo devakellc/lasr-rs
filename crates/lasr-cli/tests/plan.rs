@@ -491,6 +491,9 @@ fn refusals_of_plan_time() {
     let times = r#""synthetic/gps/adjusted.las", "synthetic/gps/week.las""#;
     let times = write("f.json", pipeline(times, later));
     let twice = write("e.json", pipeline(&format!("{WEST}, {WEST}"), SUMMARISE));
+    let ground = r#", {"algoname": "classify_with_ptd"}"#;
+    let degrees = r#""synthetic/crs/geotiff_geographic.las""#;
+    let degrees = write("g.json", pipeline(degrees, ground));
     let two = scratch.0.join("r.json").to_str().unwrap().to_owned();
     let directory = scratch.0.to_str().unwrap();
     for (arguments, part) in [
@@ -504,6 +507,7 @@ fn refusals_of_plan_time() {
         (&[&twice], "west.las"),
         // What a stage refuses, by the headers.
         (&[&times], "GPS times of two encodings"),
+        (&[&degrees], "geographic coordinates (EPSG:4269)"),
         (&[&good, "--report", &good], "it is an input of the run"),
         (&[&good, "--report", &two, "--result", &two], "--report"),
         (&[&good, "--result", directory], "it is a directory"),
@@ -711,6 +715,47 @@ fn a_plan_refuses_the_rasters_that_a_run_refuses() {
     }
 }
 
+/// EN-24: what `write_las` holds of a chunk goes by the points that the chunk decodes,
+/// so that a small budget runs small chunks side by side.
+#[test]
+fn what_a_stage_takes_goes_by_the_points_of_a_chunk() {
+    let scratch = Scratch::new();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let writer = format!(
+        r#", {{"algoname": "write_las", "output": "{}"}}"#,
+        path("*.las")
+    );
+    let plans = ["", &writer].map(|stage| {
+        let text = pipeline(
+            r#""lasr/ept-test-multi/ept.json""#,
+            &format!("{SUMMARISE}{stage}"),
+        );
+        let mut document: serde_json::Value = serde_json::from_str(&text).unwrap();
+        document["pipeline"][0]["chunk"] = serde_json::json!(100);
+        let file = scratch.write("p.json", document.to_string());
+        let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        serde_json::from_str::<serde_json::Value>(&plan).unwrap()
+    });
+    let estimates = |plan: &serde_json::Value, of: &str| -> Vec<u64> {
+        let chunks = plan["chunks"].as_array().unwrap().iter();
+        chunks.filter_map(|c| c["estimate"][of].as_u64()).collect()
+    };
+    let decoded = estimates(&plans[0], "points_decoded");
+    // Of the 73,403 points of the dataset.
+    let (least, most) = (
+        *decoded.iter().min().unwrap(),
+        *decoded.iter().max().unwrap(),
+    );
+    assert!(decoded.len() > 4 && 2 * least < most, "{decoded:?}");
+    let [without, with] = plans.each_ref().map(|plan| estimates(plan, "memory"));
+    for ((points, without), with) in decoded.iter().zip(without).zip(with) {
+        // A point as columns and as a record, and the attributes that are read for it.
+        let point = (with - without) / points;
+        assert!((2 * 20..2 * 100).contains(&point), "{point} of {points}");
+    }
+}
+
 /// Without `--memory` the budget is 60 % of what the machine has available (EN-22), as
 /// much or as little as that is. Others take and free memory between the plan and the
 /// looks at it here, so that half and twice as much will do, and another try.
@@ -868,4 +913,35 @@ fn a_closed_standard_output() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }
+}
+
+/// `lasr run` refuses a stage that is not built, and a plan of it is of use.
+#[test]
+fn a_stage_that_is_not_built_is_a_warning() {
+    let scratch = Scratch::new();
+    let west = data().join("synthetic/edges/tiles/west.las");
+    fs::copy(west, scratch.0.join("west.las")).unwrap();
+    let text = r#"{"pipeline": [
+        {"algoname": "build_catalog", "files": ["west.las"]},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
+        {"algoname": "transform_with", "connect": "r"}]}"#;
+    let file = scratch.write("pipeline.json", text);
+    let output = lasr(&scratch.0, &["plan", &file]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{error}");
+    assert!(error.contains("stage 4, 'transform_with': "), "{error}");
+    assert!(error.contains("does not run this stage yet"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
+    // What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.starts_with("mode         loaded"), "{printed}");
+    let taker = ",\n        {\"algoname\": \"transform_with\", \"connect\": \"r\"}";
+    assert!(text.contains(taker));
+    let alone = text
+        .replace(taker, "")
+        .replace("\"res\"", "\"output\": \"a.tif\", \"res\"");
+    let file = scratch.write("alone.json", alone);
+    let printed = String::from_utf8(lasr(&scratch.0, &["plan", &file]).stdout).unwrap();
+    assert!(printed.starts_with("mode         streaming"), "{printed}");
 }

@@ -1,0 +1,12 @@
+[
+  {
+    "local_maximum": [
+      "@OUT@/tops.geojson"
+    ]
+  },
+  {
+    "region_growing": [
+      "@OUT@/crowns_megaplot.tif"
+    ]
+  }
+]

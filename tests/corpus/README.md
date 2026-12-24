@@ -112,7 +112,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-286 cases: 272 made by lasR and 14 hand-written; 274 have golden files, 12
+323 cases: 309 made by lasR and 14 hand-written; 310 have golden files, 13
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -158,6 +158,13 @@ check an error or a crash.
   `pit_fill_*` and `spikefree_*`, the last also on points of distinct heights;
   `filter_grid_*`, the three `sampling_*`, `sort_spatial` and the five
   `classify_*`, some with a filter or in chunks.
+- The stages of phase 4, on one thread, their vectors as GeoJSON.
+  `local_maximum` on points and on a raster (`tops_*`), with a table of
+  windows, of an attribute, with a filter, above every height, in chunks and on
+  two copies of a file; `region_growing` (`crowns_*`) from both kinds of tops,
+  with other limits, with two seeds in a cell and in chunks; `hulls_*` with a
+  triangulation and without; `triangulate` with an output (`mesh_*`); `svd_*`;
+  and `neighborhood_*`, whose builder lasR does not export.
 - `write_las` to LAS and LAZ, merged and per chunk, with and without
   `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries.
 - The processing options (`processing_*`): the four strategies, `buffer`,

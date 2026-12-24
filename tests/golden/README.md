@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
+They take about 11 MB: 310 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB,
 `geojson/` 30 kB, `flatgeobuf/` 0.3 MB.
@@ -25,6 +25,7 @@ tests/golden/
   <case>/<name>.tif.ranges.json  the cells that lasR does not repeat, with the
                            lowest and highest value over several runs
   <case>/<name>.vrt        a VRT output, as written
+  <case>/<name>.geojson.json  a vector output: the head of the layer and its features
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
   <case>/<name>.las.classes.u8  the class of each point, a byte each, where a
@@ -35,8 +36,10 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/spikefree.txt   surfaces of lasR's spikefree
-  raster_filters/          what lasR's focal and pit_fill make of rasters
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
+  delaunay/ptd_large.txt   the same of three whole clouds
+  delaunay/ptd_jittered.txt  the same of 20,000 points, 315 of them outliers
+  raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
@@ -65,6 +68,14 @@ tests/golden/
   flatgeobuf/<name>.fgb    the same layers and a few more, in FlatGeobuf
   flatgeobuf/gdal.json     what GDAL reads from them (flatgeobuf.py)
 ```
+
+A vector file is read as JSON, not by GDAL, which changes a number that two
+features share (V381). Its `features` are sorted by their coordinates and
+numbers; `ids_in_file_order` says how they came, and where numbers are missing or
+come twice, `places_in_file` gives the place in the file of each feature, from 0.
+A ring starts at its smallest position, in the direction that it had, and the
+parts of a multipolygon and the rings of a polygon but the first are sorted, since
+lasR starts a triangle at any corner. Coordinates and attributes are as written.
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
 run in `tests/data`, or in the data directory for `large/`, with `/` between
@@ -151,6 +162,8 @@ has:
   - `<file>#order` for the order of the points: the sorted digests are
     compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
+  - `<file>#features` for which features a vector file has, `<file>#ids` for
+    their numbers, and `<file>#attribute:<name>` for one attribute of them;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
   from the north, of the cells that differ, or `"all"` when the raster
@@ -300,7 +313,7 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 | `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
 | `focal_*`, `pit_fill_*` | none | |
 | `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
-| `classify_ptd*` | the class of 1 point in 1,000, the first seed not counted (V335); and of the points that either puts in class 7, 1 in 100, or two where that is fewer, may be in it in one only | |
+| `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
 | `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
 | `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
 
@@ -445,7 +458,13 @@ of equal keys from the C++ library. The format is at the head of
 [ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
 `crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
 that of the first seed (V335), and those of
-`crates/lasr-algo/src/ptd/like_cpp.rs`.
+`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
+of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
+of the large fixtures beside it, by D320. `delaunay/ptd_jittered.txt` has those
+of 20,000 generated points in the same format: every class, that of each outlier
+too, must be lasR's. The points were chosen by lasR alone: those on which it
+finds the same when it leaves no cell out (V322).
 
 ## Filters of rasters
 

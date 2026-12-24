@@ -54,7 +54,11 @@ pub const WAYS: [Way; 4] = [
 pub fn image(bytes: &[u8]) -> Image {
     let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
     let tiff = Tiff::open(bytes.len() as u64, &read);
-    let text = tiff.text(42112);
+    // A band without a name, that of a triangulation, has no text.
+    let text = match tiff.tags.contains_key(&42112) {
+        true => tiff.text(42112),
+        false => "role=\"description\"><",
+    };
     let names = text.split("role=\"description\">").skip(1);
     let names: Vec<_> = names
         .map(|t| t[..t.find('<').unwrap()].to_owned())
@@ -105,7 +109,7 @@ impl Made {
     }
 }
 
-fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
+pub fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
     let names = dir.names().into_iter();
     let files = names.filter(|name| dir.0.join(name).is_file());
     files
@@ -146,7 +150,7 @@ fn in_two_ways(text: &dyn Fn(&Dir) -> String) -> Made {
 }
 
 /// The files that a document gives in each way, which are the same bytes.
-fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
+pub fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
     let mut first: Option<Made> = None;
     for &way in ways {
         let dir = Dir::new();
@@ -165,7 +169,7 @@ fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
 }
 
 /// The document of a case without the stages that this engine does not run yet.
-fn document(id: &str, dir: &Dir) -> String {
+pub fn document(id: &str, dir: &Dir) -> String {
     let text = corpus::text(id, dir.0.to_str().unwrap());
     let mut document: Value = serde_json::from_str(&text).unwrap();
     let stages = document["pipeline"].as_array_mut().unwrap();
@@ -318,6 +322,22 @@ fn the_places_of_the_sources_stay_with_the_points() {
         ];
         let changed = of(["coarse.las", "fine.las"], &changes);
         assert!(all.files == changed.files, "{method}");
+        // In another order, and with points that a stage on cells took out or classified.
+        let sort = json!({"algoname": "sort"});
+        assert!(all.files == of(["coarse.las", "fine.las"], std::slice::from_ref(&sort)).files);
+        let thinned = [
+            json!({"algoname": "sampling_voxel", "res": 1, "shuffle_size": 0}),
+            json!({"algoname": "classify_with_ivf"}),
+        ];
+        let thin = of(["coarse.las", "fine.las"], &thinned);
+        let sorted = of(
+            ["coarse.las", "fine.las"],
+            &[&thinned[..], &[sort]].concat(),
+        );
+        assert!(
+            thin.files == sorted.files && thin.files != all.files,
+            "{method}"
+        );
         let chunks = filtered(10.0, false);
         assert!(chunks == filtered(0.0, false), "{method}");
         assert!(chunks == filtered(10.0, true), "{method}");

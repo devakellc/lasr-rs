@@ -1,19 +1,22 @@
 //! The stages of a pipeline over one chunk, loaded or batch by batch: the
 //! [`run::Stages`](crate::run::Stages) of the engine.
 
+use std::any::Any;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, RasterView};
 
-use super::contract::{OfRun, Products, StageChunk, lock, name};
+use super::contract::{OfRun, OfTrees, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
 use crate::output::OutputFiles;
-use crate::pipeline::StageName;
+use crate::pipeline::{ConnectKey, StageName};
+use crate::raster_file::{RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
 use crate::runner::{Error, OrderedSink, caught};
+use crate::trees::{TreeKey, Trees};
 
 /// A stage that a run has; `None` for one that does nothing while it goes on: the
 /// reader, whose work the reading does, `stop_if` and `set_crs`.
@@ -57,9 +60,12 @@ pub(super) struct OfChunk {
     /// The output of each stage that the chunk came to, by its place; `None` for
     /// one that has nothing to do.
     pub(super) outputs: Vec<Option<Made>>,
+    /// The trees that it owns, in their order, by the place of the stage that found them:
+    /// of the stages whose trees get numbers.
+    pub(super) owned: Vec<(usize, Vec<TreeKey>)>,
     pub(super) counted: Vec<Counted>,
     pub(super) warnings: Vec<String>,
-    /// The bytes of the outputs, as the stages say, and of the warnings.
+    /// The bytes of the outputs, as the stages say, of the trees and of the warnings.
     pub(super) held: usize,
 }
 
@@ -99,6 +105,26 @@ pub(super) fn named(error: Error, stage: impl FnOnce() -> StageName) -> Error {
     }
 }
 
+/// The window of a raster file that a stage takes, with the cells that these points need
+/// beside it (EN-33); `None` when there are none. A stage that makes a raster out of it
+/// needs none for its points, and one that takes a raster by another key than `connect`
+/// reads none.
+fn wider<'c>(chunk: &StageChunk<'c>, points: &PointCloud) -> Result<Option<Wider<'c>>, Error> {
+    let operation = chunk.pipeline.stages()[chunk.stage].operation();
+    let is_looked_up = operation.links().makes.is_none();
+    let window = is_looked_up.then(|| chunk.connected::<RasterWindow>(ConnectKey::Connect).ok());
+    let Some(window) = window.flatten() else {
+        return Ok(None);
+    };
+    let runner = chunk.runner();
+    let cells = runner.compute(|| window.beside(points))?;
+    let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
+    match cells.is_empty() {
+        true => Ok(None),
+        false => window.with(cells, runner).map(Some),
+    }
+}
+
 /// The stages of a run, for its chunks.
 pub(super) struct Work<'e, 'c, 's> {
     pub(super) plan: &'e ReadPlan<'c>,
@@ -106,6 +132,7 @@ pub(super) struct Work<'e, 'c, 's> {
     pub(super) files: &'e OutputFiles,
     /// The products of the run.
     pub(super) of_run: &'e OfRun<'e>,
+    pub(super) numbers: &'e OfTrees,
     /// Takes what each chunk gives.
     pub(super) joined: &'e OrderedSink<'s, OfChunk>,
     pub(super) telling: &'e Telling<'e, 'c>,
@@ -173,12 +200,14 @@ impl<'e> Work<'e, '_, '_> {
             running,
             stage,
             batch: 0,
+            wider: None,
             is_giving: true,
             outputs: self.plan.outputs(),
             files: self.files,
             pipeline: self.plan.pipeline(),
             products,
             of_run: self.of_run,
+            numbers: self.numbers,
             allowed: self.plan.product_memory(stage, running.plan(), read),
             warnings,
         }
@@ -194,6 +223,24 @@ impl<'e> Work<'e, '_, '_> {
             true => Err(Error::Misused("a stage does not give its product")),
             false => Ok(()),
         }
+    }
+
+    /// The trees that a chunk owns, by the place of the stage that found them, where their
+    /// numbers are asked for.
+    fn owned(&self, products: &Products) -> Result<Vec<(usize, Vec<TreeKey>)>, Error> {
+        let mut all = Vec::new();
+        for (stage, slot) in products.iter().enumerate() {
+            if self.numbers[stage].is_none() {
+                continue;
+            }
+            let Some(product) = slot.get() else { continue };
+            let product: &dyn Any = &**product;
+            let trees: &Trees = product
+                .downcast_ref()
+                .ok_or(Error::Misused("the numbers of what are no trees"))?;
+            all.push((stage, trees.owned().map(|(_, tree)| tree.key).collect()));
+        }
+        Ok(all)
     }
 
     /// Runs a call of a stage: its error gets the name of the stage, and its time is
@@ -250,6 +297,14 @@ impl<'e> Work<'e, '_, '_> {
             let mut state = match &self.stages[stage] {
                 Some(stage) => Some(self.timed(of.stage, counted, || stage.begin(&of))?),
                 None => None,
+            };
+            let wider = match points.as_ref().filter(|_| stage >= first) {
+                Some(points) => self.timed(stage, counted, || wider(&of, points))?,
+                None => None,
+            };
+            let of = StageChunk {
+                wider: wider.as_ref().map(|wider| wider as &dyn RasterView),
+                ..of
             };
             if let Some(points) = points.as_mut().filter(|_| stage >= first) {
                 let runner = chunk.runner();
@@ -415,6 +470,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 })?;
             }
         }
+        let owned = self.owned(&products)?;
         // Before the chunks that wait for the memory.
         drop(products);
         // Else the result would list a file that is not there.
@@ -442,6 +498,8 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let warnings = std::mem::take(&mut *lock(&warnings));
         // Asked here, once: at the output it is asked for under a lock.
         let mut held = warnings.iter().map(String::capacity).sum::<usize>();
+        let keys = owned.iter().map(|(_, keys)| keys.capacity()).sum::<usize>();
+        held = held.saturating_add(keys * size_of::<TreeKey>());
         let mut outputs = Vec::with_capacity(states.len());
         for state in states {
             let output = caught(|| state.map(InChunk::output).transpose());
@@ -453,6 +511,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         }
         let made = OfChunk {
             outputs,
+            owned,
             counted,
             warnings,
             held,

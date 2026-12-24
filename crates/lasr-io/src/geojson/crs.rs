@@ -8,9 +8,7 @@
 //! that a file never names a code that is known to be none, and a file that
 //! names nothing is told.
 
-use lasr_core::crs::{Crs, CrsInfo, CrsKind};
-
-use crate::geotiff::vertical_epsg;
+use lasr_core::crs::{Crs, CrsInfo, CrsKind, vertical};
 
 /// What programs do with a file without the member.
 const TAKEN: &str = "GDAL and other programs take the coordinates of a GeoJSON file without a CRS \
@@ -21,9 +19,9 @@ pub(super) fn name(crs: Option<&Crs>) -> (Option<String>, Option<String>) {
     let Some(info) = crs.map(Crs::info) else {
         return (None, Some(format!("the points have no CRS: {TAKEN}")));
     };
-    let vertical = info.vertical.map(|code| vertical_epsg(code).ok_or(code));
+    let vertical_code = info.vertical.map(|code| vertical::epsg(code).ok_or(code));
     let Some(horizontal) = info.horizontal else {
-        return match vertical {
+        return match vertical_code {
             Some(Ok(code)) => {
                 let lost = format!(
                     "its CRS is a vertical one alone, EPSG:{code}: nothing says what X and Y are"
@@ -36,7 +34,7 @@ pub(super) fn name(crs: Option<&Crs>) -> (Option<String>, Option<String>) {
             }
         };
     };
-    match vertical {
+    match vertical_code {
         Some(Ok(vertical)) => {
             let name = format!("urn:ogc:def:crs,crs:EPSG::{horizontal},crs:EPSG::{vertical}");
             (Some(name), unknown(info))

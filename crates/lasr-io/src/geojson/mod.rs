@@ -46,7 +46,6 @@ const MOST_OF_GDAL: u64 = 200 << 20;
 
 /// The format of a vector output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum VectorFormat {
     /// GeoJSON, `.geojson`.
     GeoJson,
@@ -63,10 +62,19 @@ impl VectorFormat {
     /// Any other extension, or none.
     pub fn of(location: &Location) -> Result<Self, Error> {
         let name = match location {
-            Location::Local(path) => path.to_string_lossy().into_owned(),
-            other => other.to_string(),
+            Location::Local(path) => path.clone(),
+            other => other.to_string().into(),
         };
-        let extension = Path::new(&name)
+        Self::of_name(&name).map_err(|reason| refused(location, reason))
+    }
+
+    /// As [`of`](Self::of) the name of a local file, which can still have tags in it.
+    ///
+    /// # Errors
+    ///
+    /// Any other extension, or none: why, for a message that names the file.
+    pub fn of_name(name: &Path) -> Result<Self, String> {
+        let extension = name
             .extension()
             .map(|extension| extension.to_string_lossy().to_lowercase());
         let found = match extension.as_deref() {
@@ -75,9 +83,8 @@ impl VectorFormat {
             Some(other) => format!(".{other} is no format of vector outputs"),
             None => "its name has no extension, which says the format".into(),
         };
-        Err(refused(
-            location,
-            format!("{found}: write .geojson (GeoJSON) or .fgb (FlatGeobuf)"),
+        Err(format!(
+            "{found}: write .geojson (GeoJSON) or .fgb (FlatGeobuf)"
         ))
     }
 }

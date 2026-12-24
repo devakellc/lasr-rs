@@ -23,7 +23,8 @@ use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+    self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
+    StopCondition,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -48,45 +49,15 @@ pub const REFUSED: &[&str] = &[
     "summarise_metrics_name_tail",
 ];
 
-/// The cases of the terrain phase, by the stages that they wait for and the
-/// packages of `docs/plan.md` that bring them. Reading one says that a stage is
-/// planned for phase 3; a package that adds a stage takes its cases out.
+/// The cases of the phases of terrain and of trees, by the stages that they wait
+/// for and the packages of `docs/plan.md` that bring them. Reading one says that a
+/// stage is planned for phase 3 or 4; a package that adds a stage takes its cases
+/// out.
 pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
-        &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
-    ),
-    (
-        "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "dtm_attribute",
-            "dtm_chunks",
-            "dtm_collinear",
-            "dtm_lattice",
-            "dtm_max_edge",
-            "dtm_no_ground",
-            "dtm_topography",
-        ],
-    ),
-    (
-        "`transform_with` a raster or a triangulation (P3b-5)",
-        &[
-            "normalize_add",
-            "normalize_attribute",
-            "normalize_bcts_chunks",
-            "normalize_collinear",
-            "normalize_max_edge",
-            "normalize_no_ground",
-            "normalize_one_point",
-            "normalize_raster",
-            "normalize_topography",
-            "normalize_two_points",
-        ],
-    ),
     (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
+            "chm_tin_first",
             "focal_functions",
             "focal_small_cells",
             "focal_window",
@@ -102,30 +73,42 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`filter_grid`, `sampling_*`, `classify_with_ivf` and `sort` (P3c-1b)",
+        "a table of windows in `local_maximum` (P4c-1)",
+        &["tops_windows"],
+    ),
+    (
+        "`region_growing` whose raster gives points their tree (P4c-2); `crowns_pit_fill` `pit_fill` (P3b-6)",
+        &["crowns_label", "crowns_pit_fill"],
+    ),
+    (
+        "`hulls`, and `triangulate` with `output` (P4c-3); those that connect also `triangulate` (P3b-4)",
         &[
-            "classify_ivf",
-            "classify_ivf_filter",
-            "filter_grid_filter",
-            "filter_grid_max",
-            "filter_grid_min",
-            "hw_sort_not_spatial",
-            "sampling_pixel_max",
-            "sampling_pixel_min",
-            "sampling_poisson",
-            "sampling_poisson_random",
-            "sampling_voxel",
-            "sampling_voxel_filter",
-            "sampling_voxel_random",
-            "sort_spatial",
+            "hulls_chunks",
+            "hulls_files",
+            "hulls_parts",
+            "hulls_topography",
+            "mesh_chunks",
+            "mesh_none",
+            "mesh_topography",
         ],
     ),
     (
-        "`classify_with_ptd` (P3c-3c)",
+        "`svd` (P4c-4)",
         &[
-            "classify_ptd",
-            "classify_ptd_filter",
-            "classify_ptd_parameters",
+            "svd_both",
+            "svd_chunks",
+            "svd_few",
+            "svd_letters",
+            "svd_nearest",
+            "svd_sphere",
+        ],
+    ),
+    (
+        "`neighborhood_metrics` (P4c-5)",
+        &[
+            "neighborhood_nearest",
+            "neighborhood_none",
+            "neighborhood_sphere",
         ],
     ),
 ];
@@ -340,11 +323,24 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::Sort { .. }
+            | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
+            | Operation::RegionGrowing { .. }
     );
-    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+    if matches!(
+        stage.operation(),
+        Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
+    ) {
         assert_eq!(stage.connect(), Some(text("connect")));
+    } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
+        assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
+        assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
+    } else if matches!(stage.operation(), Operation::LocalMaximum { .. }) {
+        let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
+        assert_eq!(stage.connect(), named);
     } else {
         assert_eq!(stage.connect(), None);
     }
@@ -455,6 +451,25 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
+        Operation::LocalMaximum { ws, min_height } => {
+            assert_eq!(*ws, number("ws", 0.0));
+            assert_eq!(*min_height, number("min_height", 2.0));
+        }
+        Operation::RegionGrowing {
+            th_tree,
+            th_seed,
+            th_cr,
+            max_cr,
+        } => {
+            assert_eq!(*th_tree, number("th_tree", 2.0));
+            assert_eq!(*th_seed, number("th_seed", 0.45));
+            assert_eq!(*th_cr, number("th_cr", 0.55));
+            assert_eq!(*max_cr, number("max_cr", 20.0));
+        }
+        Operation::RasterizeTriangulation { res } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert!(stage.connect().is_some());
+        }
         Operation::Rasterize {
             res,
             window,
@@ -484,6 +499,62 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            assert_eq!(Some(*max_edge), element["max_edge"].as_f64());
+            assert_eq!(attribute, text("use_attribute"));
+        }
+        Operation::SamplingVoxel { res, shuffle_size } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPixel {
+            res,
+            method,
+            use_attribute,
+            shuffle_size,
+        } => {
+            assert_eq!(*res, number("res", 0.0));
+            let expected = match element["method"].as_str() {
+                None | Some("random") => PixelMethod::Random,
+                Some("min") => PixelMethod::Min,
+                Some("max") => PixelMethod::Max,
+                Some(other) => panic!("a method {other:?}"),
+            };
+            assert_eq!(*method, expected);
+            assert_eq!(
+                use_attribute,
+                element["use_attribute"].as_str().unwrap_or("Z")
+            );
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::SamplingPoisson {
+            distance,
+            shuffle_size,
+        } => {
+            assert_eq!(*distance, number("distance", 0.0));
+            assert_eq!(f64::from(*shuffle_size), number("shuffle_size", 1e4));
+        }
+        Operation::FilterGrid { res, operator } => {
+            assert_eq!(*res, number("res", 0.0));
+            let lowest = text("operator") == "min";
+            assert_eq!(*operator == Extreme::Lowest, lowest);
+        }
+        Operation::ClassifyWithIvf { res, n, class } => {
+            let all = number("res", 5.0);
+            assert_eq!(*res, ["res_x", "res_y", "res_z"].map(|k| number(k, all)));
+            assert_eq!(f64::from(*n), number("n", 6.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Sort { spatial } => {
+            assert_eq!(*spatial, element["spatial"].as_bool().unwrap_or(true));
+        }
+        Operation::LoadRaster { file, band } => {
+            assert_eq!(*file, Location::parse(text("file")).expect("a location"));
+            assert_eq!(f64::from(*band), number("band", 1.0));
         }
         Operation::ClassifyWithCsf { parameters, class } => {
             let expected = [
@@ -542,6 +613,21 @@ fn check(stage: &Stage, element: &Value) {
                 store_in.as_deref().unwrap_or_default(),
                 text("store_in_attribute")
             );
+        }
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => {
+            let single = |key, default| f64::from(number(key, default) as f32);
+            assert_eq!(parameters.distance, single("distance", 1.0));
+            assert_eq!(parameters.angle, single("angle", 30.0));
+            assert_eq!(parameters.res, single("res", 50.0));
+            assert_eq!(parameters.spacing, single("spacing", 0.25));
+            assert_eq!(f64::from(parameters.max_iter), number("max_iter", 50.0));
+            let expected = element["buffer_size"].as_f64();
+            assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
+            assert_eq!(f64::from(*class), number("class", 2.0));
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

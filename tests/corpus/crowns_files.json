@@ -1,0 +1,77 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 50.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "a29a2bc4fc07"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "14b2ad2c96c9"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "",
+      "res": 1.0,
+      "uid": "06f242776717",
+      "window": 1.0
+    },
+    {
+      "algoname": "local_maximum",
+      "filter": [
+        ""
+      ],
+      "min_height": 2.0,
+      "output": "@OUT@/tops_*.geojson",
+      "record_attributes": false,
+      "store_in_attribute": "",
+      "uid": "e6b750a681b4",
+      "use_attribute": "Z",
+      "ws": 10.0
+    },
+    {
+      "algoname": "region_growing",
+      "connect1": "06f242776717",
+      "connect2": "e6b750a681b4",
+      "filter": [],
+      "max_cr": 20.0,
+      "output": "@OUT@/crowns_*.tif",
+      "th_cr": 0.55,
+      "th_seed": 0.45,
+      "th_tree": 2.0,
+      "uid": "0f3f9cc5274e"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 50.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

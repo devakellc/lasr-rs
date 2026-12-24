@@ -39,8 +39,8 @@ impl Operand {
         })
     }
 
-    /// The value of the canonical attribute `name`.
-    pub(crate) fn canonical(name: &str) -> Self {
+    /// The value of the attribute of exactly this name, which is no alias (DM-5).
+    pub fn canonical(name: &str) -> Self {
         Self {
             name: name.to_owned(),
             absolute: false,

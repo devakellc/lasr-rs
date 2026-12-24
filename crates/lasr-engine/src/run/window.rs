@@ -12,7 +12,7 @@ use lasr_io::{BatchRead, Error, ReadKind, Units};
 use super::first::First;
 use super::memory::{Admission, Kept, Shortfalls, keeping};
 use super::shared::Shared;
-use super::{RunSettings, lock};
+use super::{Beside, RunSettings, lock};
 use crate::plan::{Chunk, ChunkSource};
 use crate::reads::{
     ChunkEstimate, Estimate, Extent, FilePiece, Mode, OpenSource, Plain, ReadError, ReadPlan,
@@ -122,7 +122,7 @@ pub(super) struct WindowRun {
     places: Range<usize>,
     record_bytes: u64,
     /// Of every chunk, beside its estimate.
-    beside: u64,
+    beside: Beside,
     units: Vec<WindowUnit>,
     /// What each chunk reads, until it ended.
     chunks: Mutex<Vec<Option<Result<Listed, ReadError>>>>,
@@ -424,9 +424,10 @@ impl WindowRun {
             units.len()
         };
         let estimate = &listed.estimate;
-        let memory = memory.saturating_sub(self.beside);
+        let beside = self.beside.of(estimate.reads.decoded);
+        let memory = memory.saturating_sub(beside);
         let mut admission = Admission::of(estimate, plan.mode(), count, batches, memory);
-        admission.estimate = admission.estimate.saturating_add(self.beside);
+        admission.estimate = admission.estimate.saturating_add(beside);
         admission
     }
 

@@ -31,13 +31,25 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
-/// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 5] = [
+/// The stages of the phases after 2 that are read.
+const OF_LATER: [&str; 17] = [
+    "load_raster",
     "classify_with_csf",
+    "classify_with_ptd",
     "load_matrix",
+    "local_maximum",
+    "rasterize",
+    "region_growing",
     "transform_with",
+    "triangulate",
     "classify_with_sor",
     "classify_with_ipf",
+    "classify_with_ivf",
+    "filter_grid",
+    "sampling_voxel",
+    "sampling_pixel",
+    "sampling_poisson",
+    "sort",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -53,10 +65,16 @@ pub(super) fn least(algoname: &str) -> Value {
         "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
         "rasterize" => json!({"res": 1, "method": "max"}),
         "write_las" => json!({"output": "a.las"}),
+        "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
+        "sampling_poisson" => json!({"distance": 1}),
+        "load_raster" => json!({"file": "a.tif"}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
         "transform_with" => json!({"connect": "m"}),
+        "local_maximum" => json!({"ws": 5}),
+        "region_growing" => json!({"connect1": "r", "connect2": "t"}),
+        "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -72,6 +90,20 @@ pub(super) fn with(stage: Value) -> Value {
             let mut matrix = least("load_matrix");
             matrix["uid"] = "m".into();
             document(json!([{"algoname": "reader"}, matrix, stage]))
+        }
+        "region_growing" => {
+            let of = |algoname, uid: &str| {
+                let mut stage = least(algoname);
+                stage["uid"] = uid.into();
+                stage
+            };
+            let (raster, trees) = (of("rasterize", "r"), of("local_maximum", "t"));
+            document(json!([{"algoname": "reader"}, raster, trees, stage]))
+        }
+        "rasterize" if stage.get("connect").is_some() => {
+            let mut triangulate = least("triangulate");
+            triangulate["uid"] = "t".into();
+            document(json!([{"algoname": "reader"}, triangulate, stage]))
         }
         _ => document(json!([{"algoname": "reader"}, stage])),
     }
@@ -89,7 +121,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         // The stage, and what of it the row is about.
         let (names, form) = match cell.split_once(" with ") {
             Some((names, _)) if names == "`rasterize`" => {
-                (ticks(names), json!({"connect": "uid", "res": 1}))
+                (ticks(names), json!({"connect": "t", "res": 1}))
             }
             Some((names, _)) => {
                 assert_eq!(cell, "`write_las` with `.copc.laz`");
@@ -101,8 +133,12 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" || OF_PHASE_3.contains(&name) {
-                if name != "build_catalog" {
+            if phase == "2" || OF_LATER.contains(&name) {
+                if cell == "`rasterize` with `connect`" {
+                    let mut stage = form.clone();
+                    stage["algoname"] = name.into();
+                    read(&with(stage)).unwrap_or_else(|e| panic!("{e}"));
+                } else if name != "build_catalog" {
                     read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
                 }
                 supported += 1;
@@ -132,33 +168,25 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 23, "the stages of phase 2 and five of phase 3");
-    assert_eq!(refused.len(), 26, "{refused:?}");
+    assert_eq!(
+        supported, 35,
+        "the stages of phase 2, fifteen of phase 3 and two of phase 4"
+    );
+    assert_eq!(refused.len(), 14, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "classify_with_ptd",
-        "classify_with_ivf",
-        "filter_grid",
         "focal",
         "hulls",
-        "load_raster",
-        "local_maximum",
         "neighborhood_metrics",
         "pit_fill",
-        "sampling_pixel",
-        "sampling_poisson",
-        "sampling_voxel",
         "spikefree",
-        "sort",
         "svd",
-        "triangulate",
         "write_cog",
         "write_vpc",
         "write_pcd",
         "write_lax",
-        "region_growing",
         "aggregate",
         "callback",
         "xptr",
@@ -171,13 +199,28 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
-        refused(json!({"algoname": "triangulate", "max_edge": 0})),
-        "stage 2, 'triangulate' is not supported yet: it is planned for phase 3 of lasr-rs"
+        refused(json!({"algoname": "focal", "size": 0})),
+        "stage 2, 'focal' is not supported yet: it is planned for phase 3 of lasr-rs"
     );
+    for (key, value) in [
+        ("window", json!(2)),
+        ("method", json!(["max"])),
+        ("default_value", json!(0)),
+        ("filter", json!(["Z > 1"])),
+    ] {
+        let mut stage = json!({"algoname": "rasterize", "connect": "t", "res": 1});
+        stage[key] = value;
+        let message = refused(stage);
+        assert!(message.starts_with("stage 3, 'rasterize': "), "{message}");
+        assert!(message.contains(&format!("`{key}`")), "{message}");
+        assert!(!message.contains("change every point"), "{message}");
+    }
+    let mut stage = least("triangulate");
+    stage["output"] = "a.gpkg".into();
     assert_eq!(
-        refused(json!({"algoname": "rasterize", "connect": "a", "res": 1})),
-        "stage 2, 'rasterize' with `connect` is not supported yet: it is planned for phase 3 of \
-         lasr-rs"
+        refused(stage),
+        "stage 2, 'triangulate' with an `output` is not supported yet: it is planned for phase 4 \
+         of lasr-rs"
     );
     for output in ["a.copc.laz", "*.COPC.LAZ"] {
         assert_eq!(
@@ -207,7 +250,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "sort"}]))).contains("phase 3"));
+    assert!(refusal(&document(json!([{"algoname": "focal"}]))).contains("phase 3"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are
@@ -253,13 +296,15 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !phase2.contains(&stage) && !OF_PHASE_3.contains(&stage) {
+            if !phase2.contains(&stage) && !OF_LATER.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();
             let mut keys: Vec<&str> = words
                 .filter(|w| w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
                 .filter(|w| !matches!(*w, "filter" | "connect" | "keep_attributes"))
+                // Not read yet.
+                .filter(|w| stage != "local_maximum" || matches!(*w, "ws" | "min_height"))
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
@@ -288,11 +333,12 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
                 let expected = expected.replace("2, 'transform", "3, 'transform");
+                let expected = expected.replace("2, 'region", "4, 'region");
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }
     }
-    assert!(checked > 80, "{checked}");
+    assert!(checked > 110, "{checked}");
 
     for row in rows(&text, "- **EN-6.**", "- **EN-7.**") {
         for key in ticks(row[0]) {

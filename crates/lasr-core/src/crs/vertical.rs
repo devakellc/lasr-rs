@@ -1,8 +1,10 @@
-//! The codes of vertical CRS that GDAL knows. In a text such as
-//! `EPSG:26917+5703` one that it does not know costs the whole CRS, so that a
-//! VRT names these alone (IO-58). `tools/reference/geotiff.py` writes what GDAL
-//! says of every code into `tests/golden/geotiff/gdal.json`, and a test
-//! compares the tables here with it.
+//! The codes of vertical CRS that GDAL knows, and the units of their heights. In a
+//! text such as `EPSG:26917+5703` one that it does not know costs the whole CRS, so
+//! that a VRT names these alone (IO-58). `tools/reference/geotiff.py` writes what GDAL
+//! says of every code into `tests/golden/geotiff/gdal.json`, and a test of `lasr-io`
+//! compares the codes here with it.
+
+use super::LinearUnit;
 
 /// The first and the last code of each row of codes that EPSG gives to
 /// vertical CRS, by the database of PROJ 9.4, that of the reference image.
@@ -44,14 +46,31 @@ const GEOTIFF_1_0: &[(u16, u16)] = &[
     (5171, 5773),
 ];
 
+/// Those of EPSG whose heights are not in metres: the first and the last code of each
+/// row, and the metres in the unit, by the same database (its tables `vertical_crs`,
+/// `axis` and `unit_of_measure`). Depths have the unit of their heights.
+const FEET: &[(u16, u16, &str, f64)] = &[
+    (5614, 5614, FOOT, 0.3048),
+    (5702, 5702, US_FOOT, 1200.0 / 3937.0),
+    (5754, 5754, "British foot (1936)", 0.304_800_749_1),
+    (6130, 6132, FOOT, 0.3048),
+    (6358, 6360, US_FOOT, 1200.0 / 3937.0),
+    (8050, 8051, FOOT, 0.3048),
+    (8052, 8053, US_FOOT, 1200.0 / 3937.0),
+    (8228, 8228, FOOT, 0.3048),
+    (8897, 8897, FOOT, 0.3048),
+];
+const FOOT: &str = "foot";
+const US_FOOT: &str = "US survey foot";
+
 /// The code of EPSG for one of the codes of GeoTIFF 1.0.
-pub(super) fn of_geotiff_1_0(code: u16) -> Option<u16> {
+pub fn of_geotiff_1_0(code: u16) -> Option<u16> {
     let found = GEOTIFF_1_0.iter().find(|(old, _)| *old == code);
     found.map(|&(_, today)| today)
 }
 
 /// The code of EPSG for the vertical CRS that `code` means, when GDAL knows it.
-pub(crate) fn epsg(code: u32) -> Option<u16> {
+pub fn epsg(code: u32) -> Option<u16> {
     let code = u16::try_from(code).ok()?;
     if let Some(today) = of_geotiff_1_0(code) {
         return Some(today);
@@ -60,24 +79,34 @@ pub(crate) fn epsg(code: u32) -> Option<u16> {
     known.then_some(code)
 }
 
+/// The unit of the heights of a vertical CRS by its code, `None` for a code that is not
+/// known (D342).
+pub(super) fn unit(code: u32) -> Option<LinearUnit> {
+    let code = epsg(code)?;
+    let feet = FEET.iter().find(|(a, b, ..)| (*a..=*b).contains(&code));
+    let (name, factor) = feet.map_or(("metre", 1.0), |&(_, _, name, factor)| (name, factor));
+    Some(LinearUnit {
+        name: name.to_owned(),
+        factor,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    #[cfg(not(miri))]
-    fn the_codes_are_those_that_gdal_knows() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../tests/golden/geotiff/gdal.json");
-        let found = std::fs::read(path).unwrap();
-        let found: serde_json::Value = serde_json::from_slice(&found).unwrap();
-        let vertical = &found["vertical_codes"];
-        assert_eq!(vertical["epsg"], serde_json::json!(EPSG));
-        assert_eq!(vertical["geotiff_1_0"], serde_json::json!(GEOTIFF_1_0));
-        assert_eq!(epsg(5103), Some(5703));
-        assert_eq!(epsg(5703), Some(5703));
-        for none in [0, 5001, 5030, 5107, 26917, 99_999, 65_536 + 5703] {
-            assert_eq!(epsg(none), None);
+    fn heights_are_in_metres_but_for_some_codes() {
+        for &(first, last, ..) in FEET {
+            assert!((first..=last).all(|code| epsg(code.into()) == Some(code)));
         }
+        let factor = |code| unit(code).map(|unit| unit.factor);
+        assert_eq!(factor(5703), Some(1.0));
+        assert_eq!(factor(6360), Some(1200.0 / 3937.0));
+        assert_eq!(factor(8228), Some(0.3048));
+        // Two of GeoTIFF 1.0: NGVD29 and NAVD88.
+        assert_eq!(factor(5102), Some(1200.0 / 3937.0));
+        assert_eq!(factor(5103), Some(1.0));
+        assert_eq!([factor(0), factor(5030), factor(26917)], [None; 3]);
     }
 }

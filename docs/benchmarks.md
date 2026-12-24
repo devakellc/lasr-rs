@@ -3676,6 +3676,73 @@ a `shuffle_size` of 0. The points kept are equal in number but for
 cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
 ```
 
+## P3c-1b: the stages on voxels and cells
+
+The whole benchmark tile `502378`, 45,243,335 points in one chunk, on
+2026-12-24, on the development machine (36 logical CPUs) while other builds
+loaded it: the load average was between 41 and 126 from row to row, so the times
+are rough, and only large differences mean something. For each row lasr-rs on one
+thread, lasR on one thread and lasr-rs on eight ran in turn, twice, and the
+smaller time counts. Both are the time of the stage alone, without the reader:
+that of lasr-rs from the report of the run, that of lasR from its profile. "First"
+is the order of the cloud, a `shuffle_size` of 0. The program is that of 67d842d.
+
+| Stage | lasr-rs, 1 thread | 8 threads | lasR, 1 thread | Points after it, lasr-rs |
+|---|---|---|---|---|
+| `sampling_voxel` 0.5 m, random | 19.81 s | 3.99 s | 24.96 s | 16,130,438 |
+| the same, first | 9.00 s | 2.99 s | 19.65 s | 16,130,438 |
+| `sampling_voxel` 2 m, random | 10.79 s | 1.70 s | 6.01 s | 1,418,622 |
+| `sampling_pixel` 0.5 m, random | 8.42 s | 1.86 s | 6.30 s | 3,997,869 |
+| `sampling_pixel` 0.5 m, `max` | 5.99 s | 1.13 s | 4.47 s | 3,997,869 |
+| `filter_grid` 0.5 m, `max` | 2.46 s | 0.93 s | 3.92 s | 3,997,869 |
+| `sampling_poisson` 2 m, random | 24.85 s | 4.21 s | 12.35 s | 649,470 |
+| the same, first | 18.51 s | 8.84 s | 7.52 s | 725,442 |
+| `classify_with_ivf` 1 m | 8.25 s | 1.41 s | 10.55 s | 45,243,335 |
+| `sort` | 5.17 s | 1.23 s | 10.66 s | 45,243,335 |
+
+- On one thread lasR is faster in `sampling_poisson`, in `sampling_voxel` at 2 m
+  and in `sampling_pixel`; lasr-rs in the others. The table below says why.
+- On eight threads lasr-rs is faster than lasR on one in every row but
+  `sampling_poisson` in the order of the cloud. lasR was not run on eight.
+- The run counted at most 1.9 GB of memory for the stages on cells, 2.2 for
+  `sampling_pixel` with `max`, 1.2 for `filter_grid`, 2.0 for `classify_with_ivf`
+  and 2.6 for `sampling_poisson`. The plan expects 2.7, 3.0, 2.7, 5.2 and 5.4.
+
+A run is a pipeline of the reader, the stage and `{"algoname": "nothing",
+"loop": true}`, which adds no time of its own:
+
+```sh
+lasr run pipeline.json --threads 1 --memory 20G --report report.json
+```
+
+Where the time goes on one thread, as user CPU time on one processor, lasr-rs and
+lasR in turn, the medians of three runs, on 2026-12-24 with a load of 60 to 180.
+The tile was an uncompressed LAS file. The time of lasR is that of a run less that
+of one without the stage. "Pieces" is the default `shuffle_size` of 10,000,
+"whole" the largest, 2,147,483,647; for lasr-rs both are the same random order.
+
+| Stage | lasr-rs | lasR, pieces | lasR, whole |
+|---|---|---|---|
+| `sampling_poisson` 2 m, random | 23.4 s | 9.9 s | 41.2 s |
+| `sampling_voxel` 2 m, random | 10.9 s | 4.9 s | 18.5 s |
+| `sampling_pixel` 0.5 m, random | 10.2 s | 6.9 s | 17.1 s |
+
+- lasR shuffles the points within pieces of the file, so that it goes through
+  them nearly in the order of the file, where neighbours are near in memory. In
+  an order that is random all over it takes more than lasr-rs. The kernels of
+  P3c-1a were most likely compared with that one: of the first 10,000,000 points
+  lasR's `sampling_poisson` takes 2.5 s in pieces and 8.1 s whole (one run), and
+  7.2 s are in the table there.
+- lasr-rs puts the points together by voxels first, 5 to 6 s in each row, and ranks
+  them in the order of the voxels, some 5 s more. `sampling_poisson` then decides
+  for 9 s: a voxel that has to wait for another is taken up again, 3 to 4 times
+  each, and gathers the points kept around it anew.
+- In the order of the cloud `sampling_poisson` took 16.5 s, 9 of them to decide,
+  where lasR takes 7.0. With fewer than four threads one thread now goes from point
+  to point, and no voxel waits: 9.6 s, in turn with the other two. From four
+  threads on the voxels side by side are as quick or quicker: 3.8 to 4.5 s against
+  5.3 to 6.1 on eight. The table above is of the time before.
+
 ## The triangulation (P3b-1)
 
 `lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
@@ -3769,6 +3836,7 @@ CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
 ```sh
 cargo build --release -p lasr-algo --example ptd
 RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
+target/release/examples/ptd Topography.bin 2 30 10 0.25 chunks 100 30
 ```
 
 How far the classes are from lasR's (D320, V344), by the review of the kernel on
@@ -3802,6 +3870,58 @@ against lasR's:
 - Neither surface is higher than the other on average. The two builds of lasR differ
   as much between them on `Megaplot.las` and `MixedConifer.las`, but not on
   `Topography.las`.
+
+### In chunks (P3c-3c)
+
+The classes of the clouds cut into squares, each classified with the points of a
+buffer around it, against those of the whole, with the parameters above: the
+points that are ground or outliers in one only, and those that are outliers in
+one only. The stage asks for 30 m. Whole, the clouds have 24,508, 7,649 and
+10,488 ground points and 975, 63 and 335 outliers.
+
+| Buffer, m | `Topography.las`, 100 m | 50 m | `MixedConifer.las`, 50 m | `Megaplot.las`, 100 m | 50 m |
+|---|---|---|---|---|---|
+| 0 | 359, 1,163 | 463, 1,269 | 33, 141 | 199, 448 | 285, 530 |
+| 5 | 182, 973 | 186, 1,020 | 20, 95 | 169, 450 | 185, 416 |
+| 10 | 183, 1,032 | 185, 1,039 | 31, 123 | 150, 395 | 165, 423 |
+| 20 | 181, 1,033 | 182, 1,051 | 14, 109 | 152, 389 | 153, 400 |
+| 30 | 183, 1,022 | 184, 1,033 | 30, 115 | 145, 415 | 127, 417 |
+| 40 | 181, 1,012 | 180, 983 | 9, 73 | 133, 414 | 134, 390 |
+| 80 | 141, 1,021 | 159, 1,048 | 0, 0 | 139, 417 | 123, 384 |
+
+- From 5 m on a wider buffer gains little, so what is left is not mainly at the
+  edges. The cells of `spacing` and of `res` start at the box of the points of
+  each chunk, and the numbers of the vertices, which seed the planes that find
+  outliers, are its own. lasR in the same chunks of 100 m differs from lasR on
+  the whole `Topography.las` in 183 points too (found by the review of the
+  stage), so that this belongs to the method. With 80 m every chunk of
+  `MixedConifer.las` holds the whole cloud.
+
+What the bare 0.75 of lasR does (OQ-307): the clouds with their steps read as
+feet, and `distance`, `res`, `spacing` and the ring converted.
+
+| Cloud | Metres: ground | Outliers | Feet: ground | Outliers |
+|---|---|---|---|---|
+| `Topography.las` | 24,508 | 975 | 15,639 | 9,832 |
+| `MixedConifer.las` | 7,649 | 63 | 7,057 | 708 |
+| `Megaplot.las` | 10,488 | 335 | 8,936 | 1,870 |
+
+With the 0.75 m of D342 the stage finds 24,445 and 1,026 in feet, 7,634 and 94,
+and 10,502 and 312: as in metres but for the cells, which begin at whole units.
+
+What `lasr plan` tells of a chunk of the benchmark tile 502378, 45,243,335
+points on 1 km², with `summarise` after the stage, and the points of the buffer
+counted:
+
+| Chunk | Points | `spacing` 0.25 | `spacing` 1 |
+|---|---|---|---|
+| The tile | 45,243,335 | 6.2 GiB | 2.1 GiB |
+| 500 m | 19,063,660 | 1.9 GiB | 919 MiB |
+| 250 m | 5,890,800 | 591 MiB | 285 MiB |
+
+`lasr run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB
+at most for the tile whole, and 59 s and 2.6 GiB in chunks of 500 m, one run
+each.
 
 ## `spikefree` (P3b-3b)
 
@@ -4118,3 +4238,101 @@ a row, with and without the store:
 - Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
   in C. Nothing was profiled. That is seconds for 100 million cells, and no
   reason for another dependency now; P2b-4 measures a whole run.
+
+## P3b-4: `triangulate` and `rasterize` with `connect`
+
+`lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
+2026-12-24, on the machine of P3-0, with the pipeline of `dtm_topography`: the
+ground points (`Classification %in% 2 9`) and rasters of 1 and 0.5 m, in one
+chunk. "Square" is that of P3-0, "tile" the whole tile 502378 of 45,243,335
+points.
+
+Cells that differ by more than 1 mm or have data in one only, and the largest
+difference (exit: 1 in 5,000, and 0.1 m):
+
+| Raster | Cells with data | Differ | Largest |
+|---|---|---|---|
+| 1 m, `Topography.las` | 81,653 | 0 | 0.1 mm |
+| 0.5 m, `Topography.las` | 326,151 | 1 | 0.5 mm |
+| 1 m, `MixedConifer.las` | 8,085 | 0 | 0.01 mm |
+| 0.5 m, `MixedConifer.las` | 32,270 | 0 | 0.02 mm |
+| 1 m, square | 40,401 | 4 | 18 mm |
+| 0.5 m, square | 160,801 | 7 | 4.2 mm |
+| 1 m, tile | 1,000,000 | 81 | 44 mm |
+
+The tile, one run each, pinned to the same CPUs:
+
+| | Wall, s | CPU, s | Most memory, MiB |
+|---|---|---|---|
+| lasr-rs, 1 CPU | 88.4 | 60.3 | 2,125 |
+| lasR, 1 CPU | 109.6 | 107.9 | 5,192 |
+| lasr-rs, 8 CPUs | 51.2 | 58.6 | 2,036 |
+| lasR, 8 CPUs | 61.4 | 109.8 | 5,199 |
+
+- The machine was not quiet: 98 to 210 programs wanted its 36 CPUs, and the runs
+  shared theirs, which the wall times show and the CPU times less. This is not
+  the measurement of the exit of phase 3.
+- With 8 threads the sweep of the triangulation is still one thread's work.
+
+## P4-0: trees and vectors
+
+What lasR's stages of phase 4 do, `spikes/trees/run.sh` in the reference image
+on 2026-12-24, on the machine of P3-0 under load: counts only, no times.
+Results: [p4-0-lasr.log](../spikes/results/p4-0-lasr.log). Runs with more than
+one thread give other counts each time. The largest that were seen stand here.
+
+Tops of `local_maximum` on points, `min_height` 2, on `Topography.las` 800, and
+how many others there are than in one chunk on one thread, which repeats itself:
+
+| Cloud, `ws` | Tops | 8 threads | Points in another order | Chunks of 37 and 50 m |
+|---|---|---|---|---|
+| `MixedConifer.las`, 3 | 297 | 1 | 3 to 5 | 0 |
+| `MixedConifer.las`, 5 | 177 | 1 | 1 to 3 | 0 |
+| `Megaplot.las`, 3 | 3,743 | 4 | 16 to 20 | 4 to 7 twice |
+| `Megaplot.las`, 5 | 1,007 | 2 | 3 to 5 | 2 twice |
+| `Topography.las`, 3 | 7,604 | 0 | 2 to 4 | 0 |
+| `Topography.las`, 5 | 2,390 | 0 | 2 to 4 | 0 |
+| Two `bcts` tiles, 5, above 330 | 2,234 | 13 | | |
+
+Tops by the rule of lasR and by that of FX-30. The second are always among the
+first:
+
+| `ws` | 2 | 3 | 5 | 10 |
+|---|---|---|---|---|
+| `MixedConifer.las`, points | 771, 765 | 297, 294 | 177, 175 | 70, 70 |
+| `Megaplot.las`, points | 10,171, 10,120 | 3,743, 3,708 | 1,007, 1,002 | 301, 300 |
+| `Topography.las`, points | | 7,604, 7,599 | 2,390, 2,388 | |
+| `MixedConifer.las`, highest Z at 1 m | | 258, 256 | 169, 169 | 75, 75 |
+| `Megaplot.las`, highest Z at 1 m | | 2,804, 2,771 | 954, 947 | 339, 337 |
+
+Crowns of `region_growing` at 1 m, seeds of points, cells that have another tree
+than in one chunk (OQ-354). Chunks of 50 m:
+
+| Cloud, `ws`, `max_cr` | Cells | Buffer 10, lasR's | 20 | 30 | 40 | 60 |
+|---|---|---|---|---|---|---|
+| `MixedConifer.las`, 5, 20 | 6,244 | 1 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 5, 20 | 35,951 | 4 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 5, 40 | 35,977 | 4 | 0 | 0 | 0 | 0 |
+| `MixedConifer.las`, 10, 40 | 6,071 | 44 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 10, 40 | 35,188 | 258 | 4 | 0 | 0 | 0 |
+| `Megaplot.las`, 10, 60 | 35,189 | 258 | 4 | 0 | 0 | 0 |
+
+- With 8 threads up to 33 cells of `MixedConifer.las` and 87 of `Megaplot.las`
+  have another tree, since the tops are others.
+- FX-33 in Python (`spikes/trees/i.py`), from lasR's tops of the raster, gives
+  lasR's crowns in every cell of both clouds; with both limits instead of the
+  lower one 118 of 6,236 and 975 of 35,886 cells differ. From the tops of FX-30
+  it gives the same on `MixedConifer.las`, and 205 other cells on
+  `Megaplot.las`.
+
+`svd` with `k` 10 on `MixedConifer.las`, points whose features differ from those
+of one chunk, chunks of 50 m: buffer 0 2,181 of 37,657, 1 m 323, 2 m 41, 5 m and
+more 1. That point has its tenth and eleventh neighbour equally far. The
+formulas of FX-35 in numpy give every one of the ten scalar features within 6 ×
+10⁻⁸ relative of lasR's, `f32`, and the normal and the inclination up to the
+sign, on the 37,641 points without such a tie.
+
+On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
+each of their crowns has cells whose centre is beyond the box of the file
+(V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
+4,383 by file and 4,514 in one chunk (V381).

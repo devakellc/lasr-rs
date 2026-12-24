@@ -65,7 +65,13 @@ fn planned_cases(large: bool) -> Vec<(String, String)> {
             let read = match pipeline::read(text.as_bytes()) {
                 Ok(read) => read,
                 // `WAITING` of `fuzz/src/pipeline.rs` names them, by package.
-                Err(error) if error.to_string().contains("is planned for phase 3") => continue,
+                Err(error)
+                    if ["is planned for phase 3", "is planned for phase 4"]
+                        .iter()
+                        .any(|planned| error.to_string().contains(planned)) =>
+                {
+                    continue;
+                }
                 Err(error) => {
                     refused.push((id, format!("not a pipeline: {error}")));
                     continue;
@@ -123,8 +129,10 @@ fn every_case_of_the_small_fixtures_is_planned() {
 fn large_fixtures_every_case_is_planned() {
     let refused = planned_cases(true);
     let ids: Vec<&str> = refused.iter().map(|(id, _)| id.as_str()).collect();
-    // Each is refused by the parser, for the forms that it does not take.
+    // One raster is beside the points; the parser refuses the others, for the forms
+    // that it does not take.
     let expected = [
+        "load_raster_outside",
         "processing_independent_files_query",
         "reader_flag_on_stage",
         "reader_head_on_stage",
