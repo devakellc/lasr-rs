@@ -3757,8 +3757,23 @@ decoded once per run even with buffers, saves little (OQ-9).
   is unpacked once, an error of it being that of all who wait, and the ones not
   used for longest go first. Chunks lie side by side, and a strip runs through
   all of them: kept with the strips that a row of chunks meets, each is unpacked
-  once, and else once for every chunk. Damage is an error that names the file
-  and the strip or tile.
+  once, and else once for every chunk.
+
+  Damage is an error that names the file and the strip or tile, as far as the
+  file can tell it. A compressed strip or tile is read to the end of its data,
+  also when that holds more than the cells, which some programs write: what is
+  beyond them is thrown away, at most as much as a whole strip or tile and
+  1 MiB. What each compression can tell:
+
+  - Deflate ends with a checksum of all its bytes, which is compared. A wrong
+    one, data without its end, or more of it than that is an error.
+  - A ZSTD frame can have a checksum, which is compared, and can say its length,
+    which has to be right. GDAL and lasR write no checksum: of such a frame
+    about a fifth of the changed bytes in the test give other cells unseen.
+  - LZW has no checksum: codes that cannot be are an error, and more than half of
+    the changed bytes give other cells. Data without the code that ends it is
+    read, as libtiff does.
+  - Cells that are not compressed, and the tags, have nothing that tells damage.
 
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
@@ -4261,9 +4276,10 @@ Before reading any point the planner decides what to read and how.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
   They come into the cloud as they are decoded: about a million points wait for
-  it at most, and those that come before their turn. The sources come in the reading order of FX-16, but in the order of the
-  catalog when a stage goes by the points around a point (FX-17 to FX-24, ST-19,
-  D345); `head n` counts in the reading order in either case.
+  it at most, and those that come before their turn. The sources come in the
+  reading order of FX-16, but in the order of the catalog when a stage goes by
+  the points around a point (FX-17 to FX-24, ST-19, D345); `head n` counts in
+  the reading order in either case.
   The stages at the start of the pipeline that can lead, up to the last of them
   that can delete points, do their work before that, on each batch as it is
   decoded, and only what they leave comes into the cloud: a point that
@@ -9222,6 +9238,8 @@ P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
 - EN-26, after the second look: the batches of a chunk come together as they are
   decoded, and no longer all at its end. A stage that leads and removes nothing
   took up to 9 % more memory than none; it takes the same now.
+- IO-59 says what each compression can tell of damage. A strip or tile whose data
+  holds more than its cells was read without a look at its checksum.
 
 P3c-1b, the stages on voxels and cells (2026-12-24):
 

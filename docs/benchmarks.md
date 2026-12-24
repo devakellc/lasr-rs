@@ -4368,7 +4368,7 @@ P3c-4, commit 8223bdfa.
 - What is still above the estimate is 58 to 67 MiB. The estimate of `lasr plan`
   is that of the chunk alone, with one unit at a time and without the decoders
   and the program itself.
-- The CPU time of the first pipeline did not grow, five runs of each in turn: 2.5
-  to 3.4 s before and 2.2 to 2.7 after from LAS with 8 threads, 21.9 to 22.0 and
-  21.3 to 21.6 from LAZ with 32. The wall times differed more from run to run
-  than between the two, since other jobs ran.
+- The CPU time of a `nothing` that has its chunk loaded did not grow, five runs
+  of each in turn: 2.5 to 3.4 s before and 2.2 to 2.7 after from LAS with 8
+  threads, 21.9 to 22.0 and 21.3 to 21.6 from LAZ with 32. The wall times
+  differed more from run to run than between the two, since other jobs ran.
