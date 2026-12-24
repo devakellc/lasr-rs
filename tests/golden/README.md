@@ -343,9 +343,10 @@ and the rule are at the head of
 must be the same, but for the 8 points.
 
 `delaunay/spikefree.txt` is made by the same step with lasR's own `spikefree`:
-five generated clouds of a canopy, 3,460 points, with a fixed `freeze_distance`
-and with 0, some of whose points a filter leaves out. No two points have one
-height, so that lasR leaves nothing open. The format is at the head of
+six generated clouds of a canopy, 3,768 points, with a fixed `freeze_distance`
+and with 0, some of whose points a filter leaves out. The last has points on the
+four sides of its box, which is one of whole cells. No two points have one height,
+so that lasR leaves nothing open. The format is at the head of
 [spikefree_cases.cpp](../../tools/reference/spikefree_cases.cpp). The tier 1 test
 is `crates/lasr-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
 relative, and the same cells without data.

@@ -57,7 +57,7 @@ fn read() -> Vec<Set> {
 #[test]
 fn every_cell_is_that_of_lasr() {
     let sets = read();
-    assert_eq!(sets.len(), 5);
+    assert_eq!(sets.len(), 6);
     let step = Scaling::new(0.001, 0.0).unwrap();
     for set in sets {
         let mut heights: Vec<i32> = set.columns[2].clone();
@@ -77,11 +77,13 @@ fn every_cell_is_that_of_lasr() {
             let values = columns[k].iter().map(|&v| step.coordinate(v));
             values.reduce(of).unwrap()
         };
+        // The cells of the file begin and end at the whole numbers around the points,
+        // where a grid of points on such a number would have one cell more.
         let bbox = BoundingBox::new(
-            end(0, f64::min),
-            end(1, f64::min),
-            end(0, f64::max),
-            end(1, f64::max),
+            end(0, f64::min).floor() + 0.5,
+            end(1, f64::min).floor() + 0.5,
+            end(0, f64::max).ceil() - 0.5,
+            end(1, f64::max).ceil() - 0.5,
         );
         let grid = Grid::aligned(&bbox.unwrap(), 1.0).unwrap();
         assert_eq!(grid.nrows() as usize, set.rows.len());

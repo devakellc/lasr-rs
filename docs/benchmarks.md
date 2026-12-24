@@ -3437,6 +3437,12 @@ one before, by Y and then X. "X, then Y" is the order that D308 replaced.
 - On the slope the points within a cell of 10 m still go in side by side, since
   their heights order them. That is a part of the algorithm. At 0.01 m all points
   are in one cell; 90,000 of them took 3.7 s.
+- Only a regular grid without noise is that slow. Generated banks, roofs and
+  walls of 1 to 2 million points, 10,000 to 20,000 to the square metre, took 0.7
+  to 5.5 s with some millimetres of noise. A roof on an exact grid of 1 cm took
+  40 to 46 s, and 6.6 with 0.1 mm of noise (measured by the review). lasR did not
+  finish 10 of 12 such clouds of 250,000 points in 60 s. So there is no finer
+  cell for this case and no error.
 
 The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
 cells, as the most that the resident set held less the columns: 156 bytes for each
@@ -3446,7 +3452,7 @@ at most.
 `Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
 more than 1 mm and 1 m apart, and that have data in one only:
 
-| Buffer, m | Distance 1 | Distance 0 | Distance 0, cells from the corner of each chunk (V339) | Data in one only |
+| Buffer, m | Distance 1 | Distance 0 | Distance 0, cells over the box of each chunk (V339) | Data in one only |
 |---|---|---|---|---|
 | 0 | 28,716, 5,029 | 35,621, 8,895 | 66,672, 23,935 | 2,746 |
 | 2 | 17,814, 866 | 19,748, 1,806 | | 536 |

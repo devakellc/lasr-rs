@@ -34,10 +34,14 @@
 //! heights: a slope from the highest down is a sweep too, and as nothing is frozen
 //! yet, any order gives the same triangles.
 //!
-//! What is left is a slope with very many points in one cell of the first pass,
-//! which their heights sort by place: at 10,000 points for each square metre, each
-//! with a height of its own, 90,000 points took 4 s and 1,000,000 more than 110. The
-//! order from the highest down is the algorithm, so that no rule for ties helps.
+//! What is left is a slope on a regular grid without noise, whose heights sort its
+//! points by place, with very many of them in one cell of the first pass: at 1 cm
+//! from point to point, 90,000 points took 4 s and 1,000,000 more than 110. The order
+//! from the highest down is the algorithm, so that no rule for ties helps. Noise
+//! does: a tenth of a millimetre brought such a roof from 40 s to 6.6, and
+//! banks, roofs and walls of 1 to 2 million points, as dense and with some
+//! millimetres of noise as a scanner gives them, take 0.7 to 5.5 s
+//! (`docs/benchmarks.md`).
 //!
 //! # Threads
 //!
@@ -51,7 +55,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use lasr_core::raster::NODATA;
-use lasr_core::{Grid, Scaling};
+use lasr_core::{BoundingBox, Grid, Scaling};
 use rayon::prelude::*;
 
 use crate::delaunay::incremental::{Incremental, Insertion, MAX_POINTS, OUTER, Triangle};
@@ -111,28 +115,37 @@ pub struct Surface {
     refused: usize,
 }
 
-/// Square cells from a south-west corner, as lasR lays them: columns from the first
-/// whole number at or before it, and rows down from as many whole cells above that
-/// as the points need.
+/// Square cells over a box, as lasR lays them: columns from the first whole number
+/// at or before its west edge, and rows down from as many whole cells above the
+/// whole number at or before its south edge as the box needs.
 #[derive(Clone, Copy)]
 struct Squares {
     west: f64,
     north: f64,
     size: f64,
+    /// The numbers of the last column and the last row.
+    last: [i64; 2],
 }
 
 impl Squares {
-    fn new([west, south]: [f64; 2], north: f64, size: f64) -> Self {
-        let south = south.floor();
+    fn new(bbox: &BoundingBox, size: f64) -> Self {
+        let (west, south) = (bbox.xmin().floor(), bbox.ymin().floor());
+        let columns = ((bbox.xmax() - west) / size).ceil();
+        let rows = ((bbox.ymax() - south) / size).ceil();
         Self {
-            west: west.floor(),
-            north: south + ((north - south) / size).ceil() * size,
+            west,
+            north: south + rows * size,
             size,
+            last: [columns, rows].map(|n| (n as i64 - 1).max(0)),
         }
     }
 
+    /// The column and the row of a place. One on a line between two cells is in that
+    /// east or south of it, and one on the outer edge in the last (D325), where the
+    /// last bits of an edge decide nothing.
     fn cell(&self, [x, y]: [f64; 2]) -> [i64; 2] {
-        [x - self.west, self.north - y].map(|d| (d / self.size).floor() as i64)
+        let [column, row] = [x - self.west, self.north - y].map(|d| (d / self.size).floor() as i64);
+        [column.clamp(0, self.last[0]), row.clamp(0, self.last[1])]
     }
 }
 
@@ -204,12 +217,14 @@ impl Surface {
     /// with the scales `scaling`, or over those that `mask` has. Without points it
     /// has no value anywhere.
     ///
-    /// `corner` is where the square cells begin in which the first points are
-    /// sought and the density is counted: at the whole numbers at or before it.
-    /// `None` is the south-west corner of the points of `columns`, those that
-    /// `mask` leaves out included, as in lasR. The chunks of a run must all give
-    /// one corner: with a freeze distance of 0, cells that begin elsewhere give
-    /// another surface.
+    /// `bbox` is the box of the run. Over it lie the square cells in which the first
+    /// points are sought and the density is counted: they begin at the whole numbers
+    /// at or before its south-west corner, and a point on its south or east edge
+    /// belongs to the last row or column (D325). `None` is the box of the points of
+    /// `columns`, those that `mask` leaves out included, as in lasR. The chunks of a
+    /// run must all give the box of the run, not their own: with a freeze distance of
+    /// 0, cells that lie elsewhere give another surface. A point outside the box
+    /// counts in the nearest cell.
     ///
     /// Both parameters are rounded to `f32`, as in lasR, which also takes a freeze
     /// distance whose square is 0 there for 0.
@@ -225,7 +240,7 @@ impl Surface {
         columns: [&[i32]; 3],
         scaling: [Scaling; 3],
         mask: Option<&Mask>,
-        corner: Option<[f64; 2]>,
+        bbox: Option<BoundingBox>,
         parameters: Parameters,
     ) -> Result<Self, Error> {
         let [x, y, z] = columns;
@@ -278,8 +293,10 @@ impl Surface {
                 if k == 0 { a.min(b) } else { a.max(b) }
             })
         });
-        let [[west, south], [_, north]] = bounds.map(|site| plane.coordinates(site));
-        let corner = corner.unwrap_or([west, south]);
+        let bbox = bbox.unwrap_or_else(|| {
+            let [low, high] = bounds.map(|site| plane.coordinates(site));
+            BoundingBox::new(low[0], low[1], high[0], high[1]).expect("ends in order")
+        });
 
         // So small a distance that its square is 0 counts as 0, as in lasR.
         let square = distance * distance;
@@ -294,7 +311,7 @@ impl Surface {
             heights: vec![f64::NAN; OUTER as usize],
             refused: 0,
         };
-        let coarse = Squares::new(corner, north, size);
+        let coarse = Squares::new(&bbox, size);
         let mut seen = HashSet::new();
         let mut first = |p: &Key| seen.insert(coarse.cell(plane.coordinates(p.site())));
         // Less than 2^30 points.
@@ -315,7 +332,7 @@ impl Surface {
         let reach = if square > 0.0 {
             Reach::Same(f64::from(square))
         } else {
-            Reach::adaptive(&plane, corner, north, &points)
+            Reach::adaptive(&plane, &bbox, &points)
         };
         let rule = Rule { reach, buffer };
         for point in &points {
@@ -417,8 +434,8 @@ impl Surface {
 impl Reach {
     /// lasR's rule for a freeze distance of 0: 1.96 times the spacing of the
     /// points in a cell of 5 by 5, and 1.42; a spacing of 10 for a single point.
-    fn adaptive(plane: &Plane, corner: [f64; 2], north: f64, points: &[Key]) -> Self {
-        let squares = Squares::new(corner, north, 5.0);
+    fn adaptive(plane: &Plane, bbox: &BoundingBox, points: &[Key]) -> Self {
+        let squares = Squares::new(bbox, 5.0);
         let mut counts: HashMap<[i64; 2], f64> = HashMap::new();
         for point in points {
             *counts
@@ -465,6 +482,10 @@ mod tests {
             freeze_distance,
             height_buffer,
         }
+    }
+
+    fn bbox(xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Option<BoundingBox> {
+        Some(BoundingBox::new(xmin, ymin, xmax, ymax).unwrap())
     }
 
     fn columns(points: &[[i32; 3]]) -> [Vec<i32>; 3] {
@@ -519,13 +540,21 @@ mod tests {
         order.sort_by_key(|&[x, y, z]| (-z, mix([x, y]), x, y));
         let floor = |v: i32| f64::from(v) * CENTIMETRES;
         let low = [0, 1].map(|k| floor(points.iter().map(|p| p[k]).min().unwrap()).floor());
-        let high = floor(points.iter().map(|p| p[1]).max().unwrap());
+        let high = [0, 1].map(|k| floor(points.iter().map(|p| p[k]).max().unwrap()));
         let cell = |p: &[i32; 3], size: f64| {
-            let north = low[1] + ((high - low[1]) / size).ceil() * size;
-            [
-                ((floor(p[0]) - low[0]) / size).floor() as i64,
-                ((north - floor(p[1])) / size).floor() as i64,
-            ]
+            let count = [0, 1].map(|k| ((high[k] - low[k]) / size).ceil());
+            let north = low[1] + count[1] * size;
+            let mut cell = [
+                ((floor(p[0]) - low[0]) / size).floor(),
+                ((north - floor(p[1])) / size).floor(),
+            ];
+            if floor(p[0]) == low[0] + count[0] * size {
+                cell[0] = count[0] - 1.0;
+            }
+            if floor(p[1]) == low[1] {
+                cell[1] = count[1] - 1.0;
+            }
+            cell.map(|v| v as i64)
         };
         let fixed = parameters.freeze_distance;
         let size = if fixed > 0.0 {
@@ -602,6 +631,63 @@ mod tests {
                 assert_eq!(values(&built, 15.0), values(&plain, 15.0));
             }
         }
+    }
+
+    /// Points on all four sides of a box of whole cells of 5 and of 10, few enough
+    /// that the density decides.
+    #[test]
+    fn points_on_the_outer_edges_are_in_the_last_cells() {
+        let mut random = Random(14);
+        let mut others = 0;
+        for distance in [0.0, 1.0, 3.0] {
+            for _ in 0..20 {
+                let mut points = random.cloud(150, 2001, 1, 100);
+                for k in 0..40 {
+                    let (along, z) = (random.below(2001), random.below(100) * 10);
+                    let edge = k / 2 % 2 * 2000;
+                    let place = if k % 2 == 0 {
+                        [along, edge]
+                    } else {
+                        [edge, along]
+                    };
+                    points.push([place[0], place[1], z]);
+                }
+                let parameters = parameters(distance, 0.55);
+                let (built, plain) = (surface(&points, parameters), plain(&points, parameters));
+                assert_eq!(built.heights.len(), plain.heights.len());
+                assert_eq!(values(&built, 20.0), values(&plain, 20.0));
+                // With a box that ends a little farther east and south the points on
+                // these edges have cells of their own.
+                let [x, y, z] = &columns(&points);
+                let wide = bbox(0.0, -5.0, 20.1, 20.0);
+                let apart = Surface::new([x, y, z], scales(), None, wide, parameters);
+                others += i32::from(values(&apart.unwrap(), 20.0) != values(&built, 20.0));
+            }
+        }
+        assert!(others > 10, "{others}");
+    }
+
+    #[test]
+    fn cells_lie_over_the_box_as_those_of_lasr() {
+        let of = |b: Option<BoundingBox>, size, at| Squares::new(&b.unwrap(), size).cell(at);
+        let whole = bbox(0.5, 0.25, 20.0, 10.0);
+        // From 0 and 0, with four columns and two rows.
+        for (at, cell) in [
+            ([0.5, 10.0], [0, 0]),
+            ([5.0, 5.0], [1, 1]),
+            ([4.99, 5.01], [0, 0]),
+            ([19.99, 0.25], [3, 1]),
+            ([20.0, 0.25], [3, 1]),
+            ([20.0, 0.0], [3, 1]),
+            ([-1e-16, 10.0], [0, 0]),
+        ] {
+            assert_eq!(of(whole, 5.0, at), cell, "{at:?}");
+        }
+        // An edge that is no line between cells changes nothing.
+        assert_eq!(of(bbox(0.0, 0.0, 20.01, 10.0), 5.0, [20.0, 0.0]), [4, 1]);
+        // The last bits, and a box without an area.
+        assert_eq!(of(whole, 5.0, [20.000_000_000_000_004, -1e-16]), [3, 1]);
+        assert_eq!(of(bbox(3.0, 4.0, 3.0, 4.0), 5.0, [3.0, 4.0]), [0, 0]);
     }
 
     /// Frozen triangles, and then many points of one height around them.
@@ -787,8 +873,8 @@ mod tests {
                 [line + 1, line + 1, 100],
             ];
             let [x, y, z] = &columns(&points);
-            let corner = Some([0.7, 0.2]);
-            let made = Surface::new([x, y, z], scales(), None, corner, parameters(distance, 0.5));
+            let run = bbox(0.7, 0.2, 60.0, 60.0);
+            let made = Surface::new([x, y, z], scales(), None, run, parameters(distance, 0.5));
             let at = f64::from(line + 1) * CENTIMETRES;
             made.unwrap().at(at, at).unwrap() < 5.0
         };
@@ -810,7 +896,8 @@ mod tests {
             points.extend((0..low).map(|k| [1100, 1100, 500 - k as i32]));
             let [x, y, z] = &columns(&points);
             let parameters = parameters(distance, 0.5);
-            let made = Surface::new([x, y, z], scales(), None, Some([0.0; 2]), parameters);
+            let run = bbox(0.0, 0.0, 20.0, 20.0);
+            let made = Surface::new([x, y, z], scales(), None, run, parameters);
             made.unwrap().at(11.0, 11.0).unwrap()
         };
         // Alone among 25: 21.02. Two: 1.96 * 3.54 + 1.42 = 8.35.
@@ -840,6 +927,43 @@ mod tests {
         }
     }
 
+    /// Centres between two steps of 0.0001, on a slope of 45 degrees.
+    #[test]
+    fn a_centre_is_rounded_to_a_ten_thousandth() {
+        let points = [[0, 0, 0], [100, 0, 100], [0, 100, 0], [100, 100, 100]];
+        let made = surface(&points, parameters(0.5, 0.5));
+        let res = 0.00027;
+        let grid = Grid::aligned(&bbox(0.0, 0.0, 0.01, 0.01).unwrap(), res).unwrap();
+        let columns = grid.ncols() as usize;
+        let mut cells = vec![0.0; grid.ncells() as usize];
+        made.fill(&grid, &mut cells);
+        let mut up = 0;
+        for (column, &cell) in cells[5 * columns..][..columns].iter().enumerate().skip(1) {
+            let steps = (grid.xmin() + (column as f64 + 0.5) * res) / 0.0001;
+            // As near to whole steps as a place in the triangulation is known.
+            let off = f64::from(cell) / 0.0001 - steps.round();
+            assert!(off.abs() < 0.01, "{steps}: {cell}");
+            up += i32::from(steps.round() > steps + 0.1);
+        }
+        assert!(up > 10, "{up}");
+    }
+
+    /// What the surface adds to its triangulation, for each point: a key of 16
+    /// bytes, up to three numbers of 8 for the height, and 88 for the cells.
+    #[test]
+    fn the_memory_counts_what_the_surface_adds() {
+        assert_eq!(size_of::<Key>(), 16);
+        for points in [0, 1, 1000, 1 << 29] {
+            let of_triangles = Incremental::memory(points);
+            assert_eq!(Surface::memory(points), of_triangles + 128 * points + 4096);
+        }
+        // No more triangles than there can be, but all of the keys.
+        let most = u64::from(MAX_POINTS);
+        assert_eq!(Surface::memory(most + 5) - Surface::memory(most), 5 * 128);
+        let each = Surface::memory(1_000_000) / 1_000_000;
+        assert!((233..=284).contains(&each), "{each}");
+    }
+
     #[test]
     fn of_points_at_one_place_the_highest_counts() {
         let points = [
@@ -856,23 +980,52 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_that_knows_the_corner_of_the_run_gives_its_surface() {
+    fn a_chunk_that_knows_the_box_of_the_run_gives_its_surface() {
         let mut random = Random(9);
-        let points = random.cloud(6000, 6000, 1, 3000);
-        let part: Vec<_> = points.iter().copied().filter(|p| p[0] >= 1730).collect();
+        let mut points = random.cloud(6000, 6000, 1, 3000);
+        // The edges of the chunk are a line of cells and one between two.
+        for edge in [0, 1730, 5000, 6000] {
+            points.extend((0..60).map(|k| [edge, k * 100 + 50, 1000 + k]));
+            points.extend((0..60).map(|k| [k * 100 + 50, edge, 1100 + k]));
+        }
+        let part: Vec<_> = points
+            .iter()
+            .copied()
+            .filter(|p| (1730..=5000).contains(&p[0]) && p[1] <= 5000)
+            .collect();
         let whole = surface(&points, parameters(0.0, 0.5));
         let [x, y, z] = &columns(&part);
-        let of = |corner| {
-            let part = Surface::new([x, y, z], scales(), None, corner, parameters(0.0, 0.5));
+        let of = |run| {
+            let part = Surface::new([x, y, z], scales(), None, run, parameters(0.0, 0.5));
             let part = part.unwrap();
             let places =
-                (0..900).map(|k| (45.0 + f64::from(k % 30) / 2.0, f64::from(k / 30) * 2.0));
+                (0..900).map(|k| (28.0 + f64::from(k % 30) / 3.0, f64::from(k / 30) * 1.3));
             places
                 .filter(|&(x, y)| part.at(x, y) != whole.at(x, y))
                 .count()
         };
-        assert_eq!(of(Some([0.0, 0.0])), 0);
+        assert_eq!(of(bbox(0.0, 0.0, 60.0, 60.0)), 0);
         assert!(of(None) > 50);
+    }
+
+    /// Without a box, the cells lie over all points, as in lasR.
+    #[test]
+    fn a_point_that_the_mask_leaves_out_counts_for_the_box() {
+        let mut points = Random(13).cloud(300, 2000, 1, 500);
+        points
+            .iter_mut()
+            .for_each(|p| (p[0], p[1]) = (p[0] + 700, p[1] + 700));
+        points.push([310, 420, 0]);
+        let mask = Mask::from_fn(points.len(), |p| p < 300);
+        let [x, y, z] = &columns(&points);
+        let of = |run| {
+            let made = Surface::new([x, y, z], scales(), Some(&mask), run, parameters(0.0, 0.5));
+            values(&made.unwrap(), 27.0)
+        };
+        let end = |v: &[i32]| f64::from(*v.iter().max().unwrap()) * CENTIMETRES;
+        let of_all = of(bbox(3.1, 4.2, end(x), end(y)));
+        assert!(of(None) == of_all);
+        assert!(of_all != of(bbox(7.0, 7.0, end(x), end(y))));
     }
 
     #[test]
@@ -882,16 +1035,10 @@ mod tests {
         let kept: Vec<_> = points.iter().copied().filter(|p| p[2] % 30 == 0).collect();
         let mask = Mask::from_fn(points.len(), |p| points[p][2] % 30 == 0);
         let [x, y, z] = &columns(&points);
-        let corner = Some([0.0, 0.0]);
-        let masked = Surface::new(
-            [x, y, z],
-            scales(),
-            Some(&mask),
-            corner,
-            parameters(1.0, 0.5),
-        );
+        let run = bbox(0.0, 0.0, 10.0, 10.0);
+        let masked = Surface::new([x, y, z], scales(), Some(&mask), run, parameters(1.0, 0.5));
         let [x, y, z] = &columns(&kept);
-        let alone = Surface::new([x, y, z], scales(), None, corner, parameters(1.0, 0.5));
+        let alone = Surface::new([x, y, z], scales(), None, run, parameters(1.0, 0.5));
         assert_eq!(
             values(&masked.unwrap(), 10.0),
             values(&alone.unwrap(), 10.0)
@@ -993,12 +1140,16 @@ mod tests {
                 }
             }
         }
-        // Cells that begin nowhere.
+        // Boxes that are not those of the points.
         let [x, y, z] = &columns(&clouds[4]);
-        for corner in [[f64::NAN; 2], [f64::INFINITY; 2], [-1e300, 1e300]] {
+        for run in [
+            bbox(0.0, 0.0, 0.0, 0.0),
+            bbox(1e300, -1e300, 1e300, -1e300),
+            bbox(-f64::MAX, -f64::MAX, f64::MAX, f64::MAX),
+        ] {
             for distance in [0.0, 1.0] {
                 let parameters = parameters(distance, 0.5);
-                Surface::new([x, y, z], scales(), None, Some(corner), parameters).unwrap();
+                Surface::new([x, y, z], scales(), None, run, parameters).unwrap();
             }
         }
         assert_eq!(Surface::memory(u64::MAX), u64::MAX);

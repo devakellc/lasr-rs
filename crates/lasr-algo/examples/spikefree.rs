@@ -10,7 +10,7 @@
 //! steps of Z higher with each point, along Y and then X.
 //! With `chunks`, the cells of chunks of SIZE with the points up to BUFFER beside
 //! them are compared with those of the whole. With `own` the cells of the density
-//! begin at the corner of each chunk, as in lasR.
+//! lie over the box of each chunk, as in lasR.
 //!
 //! LAS is an uncompressed file, OUT gets the cells as `f32`, row by row from the
 //! north. `RAYON_NUM_THREADS` sets the threads.
@@ -82,8 +82,8 @@ fn main() {
     );
     if args.get(5).is_some_and(|a| a == "chunks") {
         let (size, buffer) = (number(6), number(7));
-        // The corner of the whole, unless `own` follows.
-        let corner = args.get(8).is_none().then(|| [bbox.xmin(), bbox.ymin()]);
+        // The box of the whole, unless `own` follows.
+        let run = args.get(8).is_none().then_some(bbox);
         let at = |k: usize, p: usize| scaling[k].coordinate(columns[k][p]);
         let mut whole = vec![NODATA; cells.len()];
         let (west, south) = ((bbox.xmin() / size).floor(), (bbox.ymin() / size).floor());
@@ -101,7 +101,7 @@ fn main() {
                     .collect();
                 let part = [0, 1, 2].map(|k| kept.iter().map(|&p| columns[k][p]).collect());
                 let [a, b, c]: &[Vec<i32>; 3] = &part;
-                let surface = Surface::new([a, b, c], scaling, None, corner, parameters).unwrap();
+                let surface = Surface::new([a, b, c], scaling, None, run, parameters).unwrap();
                 for (k, cell) in whole.iter_mut().enumerate() {
                     let (row, column) = (k / grid.ncols() as usize, k % grid.ncols() as usize);
                     let cx = grid.xmin() + (column as f64 + 0.5) * grid.resolution();

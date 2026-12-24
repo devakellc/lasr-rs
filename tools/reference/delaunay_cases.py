@@ -124,6 +124,20 @@ def spikefree_sets():
     # The distance from the density, where it changes.
     yield "adaptive", "0", "0.5", (canopy(700, 20000, 2400, 800)
                                    + canopy(60, 20000, 22400, 800))
+    # Two points on each side of a box of whole cells of 5 and 10, which show that
+    # those of the south and the east side are in the last cells. More on one side
+    # would be on one line of the hull, where lasR's result is one of several.
+    numbers = random_numbers(46)
+    edges = canopy(300, 15000, 2000, 1000)
+    for k in range(8):
+        along, edge = 1 + next(numbers) % 14998, k // 2 % 2 * 15000
+        x, y = (along, edge) if k % 2 else (edge, along)
+        z = next(numbers) % 20000
+        while z in heights:
+            z += 1
+        heights.add(z)
+        edges.append((2000 + x, 1000 + y, z, 1))
+    yield "edges", "0", "0.5", edges
 
 
 def table(lasr: Path, program: str, sources: list, text: list) -> str:
