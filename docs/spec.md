@@ -371,6 +371,7 @@ with evidence; the step is named.
 | D323 | The buffer of a stage of cells behind a matrix that turns | A need of whole cells or voxels, as those of `sampling_voxel`, `sampling_pixel`, `filter_grid` and `classify_with_ivf` are, grows by √2 where the matrices before the stage turn the points by another angle than a multiple of 90 degrees. A turn keeps distances, as D251 has it, but the buffer lies along the axes of what is read and the cells across them: `Topography.las` turned by 45 degrees in 36 chunks with cells and a buffer of 5 m had 78 cells with core points that lacked points, and none with 7.07 m. The need of a stage says whether it is one of cells. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D324 | The area of `summarise` behind a matrix | The area of the core regions times the absolute determinant of the part of the matrices that maps x and y: a scale changes the area and the densities, a turn neither, and one that tilts gives the area as seen from above. The box around the turned region, which lasR takes, holds places that were never read (V359). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D325 | The points on the outer edges of the cells of `spikefree` | The kernel takes the box of the run, not its corner alone, and a point on the south or east edge belongs to the last row or column, as in lasR and in a raster of the run (V287). The edges of a chunk change nothing, so that the cut does not matter. In a cell of its own such a point looks like sparse cover and freezes large triangles: 4 of 14,400 cells differed, by up to 5.7 m, with 48 points on these edges. Adds to D306 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D326 | What the allocator of the system keeps of freed memory beside the budget | Nothing for now, in place of what D223 foresaw. With a budget of 4 GiB, 12 runs over the four benchmark tiles by a grid of 250 m peaked at 1,579 to 2,572 MiB, far below the limit of QR-7. What is kept beside the budget grows with the threads and little with the budget: 337 to 652 MiB with 8 and 16 threads and 1 GiB, 522 to 1,128 MiB with 4 GiB; so a run goes beyond a small budget with many threads, by up to a third of 1 GiB, and the specification and the README say so. Thresholds of 128 KiB hold the budget and cost 3 to 12 % of the CPU time, `malloc_trim` each 100 ms doubles the system time, and half as many arenas as threads lower the peak by about an eighth with 16 threads and by nothing certain with 8. The machine was under a load of 46 to 150: the arenas are measured again on a quiet one, and taken up if they cost no time Answers OQ-296 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D327 | A VRT after chunks failed with `--keep-going` | It lists the files of the other chunks, and a warning says which are missing. When no chunk has a file, no VRT is written and an earlier one stays. Answers OQ-318 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that a reader never finds a VRT that shows old and new files together. For that an older VRT of the same name is taken away before the first of the files that it may list is replaced: a run that is killed among the renames, or whose rename fails, then leaves no VRT, and in the second case the error says how many files are new. Where nothing was replaced yet, the older one is put back. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D329 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split | It is cut like others: with chunks of any kind the threshold is that of each, and a whole EPT dataset as one chunk may not fit in memory. The split target is a fixed number of points, so the classes are the same on every machine. The text on the stage for users says that the size of the chunks takes part in the threshold. Answers OQ-313 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -4130,7 +4131,7 @@ Before reading any point the planner decides what to read and how.
   estimates that fall short (EN-24) and by what EN-23 does not take off.
   With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
   MiB; in those where it was counted, what was allocated at once was within the
-  budget (OQ-296).
+  budget (D326).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the memory of each raster store (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
@@ -4177,7 +4178,10 @@ Before reading any point the planner decides what to read and how.
   in a file without an order, and for an octree, whose root has points
   everywhere. So a chunk waits when a wrong box could take the run beyond its
   budget, and only then (OQ-294); it holds nothing while it waits, and one alone
-  starts in any case. No warning follows from it (EN-25). At most two
+  starts in any case. What a stage holds beside the points of the chunk counts
+  too: what it takes for each point, for all points that the chunk decodes, up
+  to the most that it holds at once, as the points that `write_las` has waiting
+  to be encoded. No warning follows from it (EN-25). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -5984,8 +5988,8 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %. Baseline: not measured in
   phase 0; points held as columns of scaled `i32` take 32 bytes each with
-  every attribute of point format 6, against 44 with `f64` coordinates. It is
-  open whether glibc must be told to give freed blocks back for this (OQ-296).
+  every attribute of point format 6, against 44 with `f64` coordinates. glibc
+  is not told to give freed blocks back for this (D326).
 
 ### 10.2 Robustness and portability
 
@@ -6686,7 +6690,7 @@ they stay cheap:
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 | OQ-294 | D240 holds the chunks that keep the points of a source back until its first units are decoded, all but the one that decodes them. Whether also where there is room for all points that they decode. Options: (a) no: such a chunk cannot take the run beyond its budget, whatever the box, as built; 10,000 files of 1,000 points with a buffer, each a unit, took the same time as without the wait, 9 s on a busy machine, and one file or four by a grid too; (b) yes, to the letter: the same files took 72 s in place of 10, since each chunk waits for the units of the one before it, and by a grid 6.3 s in place of 3.5. Recommendation: (a). Answered on 2026-12-24 (D304): (a) | Answered; built |
 | OQ-295 | How a file is judged that is in no order, but whose units each lie in less than half of what the first eight cover together, with a box that is too wide: such units are taken for those of a sorted file, whose other units lie elsewhere, and the box shows to be wrong only after more of them, one of N when it is N times too large. Chunks that start until then count too low. Options: (a) as built: what was let in is let in, what comes after counts right, and a chunk that keeps more than it was let in with still keeps others out (EN-24); (b) also decode X and Y of a few units spread over the file before others start, which costs each large file some units more, and a remote one a round trip. Recommendation: (a), until such a file is met. Answered on 2026-12-24 (D305): (a) | Answered; built |
-| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer | Open |
+| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer. Answered on 2026-12-24 (D326): (a) | Answered; no code |
 | OQ-297 | NaN in a raster file whose no-data value is another number, or that has none (IO-59). lasR keeps the NaN, and a point there gets it as its value. Options: (a) it stays NaN, as in lasR, and as built; (b) it is no-data, so that a point there is treated as one outside the raster (D250). Recommendation: (a) for the reader, which gives what is in the file, and P3a-4 says what a stage does with a NaN. Answered on 2026-12-24 (D314): (a) | Answered; built |
 | OQ-298 | A valid cell of exactly −9999 in a file whose no-data value is another. In memory every raster marks no-data by −9999, so that the cell becomes no-data, silently, as in lasR. Options: (a) as built; (b) an error or a warning. Recommendation: (a): heights and other measures do not reach it. Answered on 2026-12-24 (D315): (a) | Answered; built |
 | OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a). Answered on 2026-12-24 (D316): (b) | Answered; built |
@@ -8853,9 +8857,15 @@ P2a-4i, chunks wait for the first units (2026-12-24):
   the declared box (D240, OQ-294, OQ-295).
 - IO-12: the bound of the bytes kept is that of the run, not of each window.
 - EN-22, QR-7: the budget is what the engine plans with. What the allocator of the
-  system keeps can take the process beyond it, and stays open (OQ-296): D223 holds
-  no longer that a run stays within its budget without a setting of the allocator.
-- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296. OQ-191 is built.
+  system keeps can take the process beyond it (D326): D223 holds no longer
+  that a run stays within its budget without a setting of the allocator.
+- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296, answered
+  by D326. OQ-191 is built.
+
+P2a-4j, what a stage takes for the points of a chunk (2026-12-24):
+
+- EN-24: it goes by the points that the chunk decodes, up to a most, and no longer
+  counts with the most for every chunk.
 
 P2b-1b, `rasterize` on the engine (2026-12-24):
 

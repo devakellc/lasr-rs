@@ -931,20 +931,15 @@ What P2a-7a and P2a-7b leave to the parts that build on them. The code is
 `crates/lasr-engine/src/write_las/`, and its stage
 `crates/lasr-engine/src/engine/stages/write_las.rs`:
 
-- P2a-4h, memory. `Needs::chunk` is one number for every chunk of the run. For a
-  `write_las` it is what waits to be encoded, up to one run of 50,000 points for
-  each thread and one more, though a small chunk has fewer points: 32 threads
-  and chunks of 100 m of a benchmark tile took 10.2 s within 2 GiB, of which the
-  process took 749 MiB, and 6.8 s within 16 GiB. The bound of a chunk is known
-  when its units are listed (`run/window.rs`, `admit`), not when the stages are
-  asked. `Needs` would have to give the bytes for each point beside the most for
-  a chunk, and the engine to count the smaller of that and of the points in the
-  units of the chunk. Until then a small budget runs the chunks one after the
-  other whatever their size: 32 threads and 256 MiB take 54 MiB for each chunk of
-  a file of 170,000 points, of 100 m as of 10 m. A plain file without an index
-  has no better bound that is sure, since each of its chunks reads all of it. The
-  warning of a chunk that is too large names fewer threads, not smaller chunks,
-  where the stages alone take more than there is.
+- Memory. P2a-4j lets a stage say what it takes for each point and the most of
+  it (`Needs::point` and `at_most`), beside what goes by no size
+  (`Needs::chunk`): the engine counts the points that the chunk decodes. What
+  the threads take to encode a run each still goes by whole runs and is taken
+  off for the run (`Needs::run`): with 32 threads that is all of a budget of
+  256 MiB for a LAZ file. A plain file without an index
+  gains nothing, since each of its chunks lists all of it. The warning of a chunk
+  that is too large names fewer threads, not smaller chunks, where the most that
+  the stages take is more than there is.
 - P2b-1 and P2b-2. `on_engine` in
   `crates/lasr-engine/tests/write_las/engine.rs` runs a pipeline on the engine in
   either mode, with a stage of the test in the place of `nothing`, which can

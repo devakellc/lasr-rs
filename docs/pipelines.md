@@ -76,8 +76,9 @@ these, all optional:
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
 - A key that a stage does not have gives a warning, so that a typing error is
-  seen. So does a key that has no effect where it is. A value that makes no
-  sense is an error, before anything is read.
+  seen. So do most keys that have no effect where they are; the sections below
+  name the others. A value that makes no sense is an error, before anything is
+  read.
 
 ## The sources
 
@@ -133,13 +134,14 @@ The points are processed in chunks, several at once. A chunk is, in this order:
   left out;
 - one source.
 
-Each point belongs to exactly one chunk, also on an edge that two share. A chunk
-without `chunk` or queries that is too large for a COPC file or an EPT dataset
-is cut further along its octree, unless a stage gives something for each chunk.
-The result is the same, but for the few stages that judge a chunk as a whole,
-`classify_with_csf` and `classify_with_sor`: a warning names them then, and with
-`chunk` nothing is cut. `sampling_poisson` can keep a few other points at the new
-edges.
+Between squares, and between sources, each point belongs to exactly one chunk,
+also on an edge that two share. Queries that touch or overlap can share points,
+which then count in each of them. A chunk without `chunk` or queries that is too
+large for a COPC file or an EPT dataset is cut further along its octree, unless
+a stage gives something for each chunk. The result is the same, but for the few
+stages that judge a chunk as a whole, `classify_with_csf` and
+`classify_with_sor`: a warning names them then, and with `chunk` nothing is cut.
+`sampling_poisson` can keep a few other points at the new edges.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
@@ -357,8 +359,14 @@ points with a classification. Points that have `class` already are set to 0
 first, and those of class 9, water, keep it. It reads a buffer of 5 times
 `cloth_resolution` by itself.
 
-Every chunk has a cloth of its own, which starts at its lowest point, so that a
-few classes differ when the chunks are others. Leave noise far below the ground
+Every chunk has a cloth of its own, which starts at its lowest point, so that
+classes differ when the chunks are others, as in lasR. How much depends on the
+cloth and the ground, and no warning tells it. On 120 m of a hilly tile, squares
+of 40 m gave 246,685 points of ground in place of 250,094 with a
+`cloth_resolution` of 0.5, but 94,930 in place of 182,118 with 1. Try the size
+of the chunks on a piece of the data first.
+
+Leave noise far below the ground
 out by the filter, after a stage for noise has found it: one such point holds
 the cloth up around it, and a few can leave next to no ground, however many the
 steps.
@@ -1092,8 +1100,9 @@ The last three are for the heights of a raster or a triangulation, by which it
 does not move points yet: `lasr run` refuses that.
 
 It needs a reader before it. The new coordinates are rounded to the step of the
-file. After a matrix that tilts, or that `check` of `load_matrix` let pass, no
-stage that looks at neighbours can follow, unless the run has one chunk.
+file. After any matrix, a stage that makes or reads a raster, such as
+`rasterize`, can follow only in a run of one chunk. So can a stage that looks at
+neighbours after a matrix that tilts, or that `check` of `load_matrix` let pass.
 
 This turns the points by 90 degrees around the origin and shifts them:
 

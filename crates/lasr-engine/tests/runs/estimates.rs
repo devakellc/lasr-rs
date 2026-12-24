@@ -125,13 +125,13 @@ fn chunks_wait_until_a_wrong_box_is_known() {
 #[test]
 fn chunks_start_once_the_first_units_agree_with_the_box() {
     let directory = directory();
-    let n = 200_000;
-    let path = file(&directory, &grid(n / 1000), [0.0, 0.0, 99.9, 19.9], true);
-    let of = |i: u32| [0.0, 5.0 * f64::from(i), 99.9, 5.0 * f64::from(i) + 4.95];
+    let n = 100_000;
+    let path = file(&directory, &grid(n / 1000), [0.0, 0.0, 99.9, 9.9], true);
+    let of = |i: u32| [0.0, 2.5 * f64::from(i), 99.9, 2.5 * f64::from(i) + 2.45];
     let few = [40.0, 1.0, 40.2, 1.2];
     let (least, per_point) = estimate(&rectangles(&path, &[few]).plan());
     // The second first chunk keeps the last five pieces alone.
-    let last = [0.0, 19.45, 99.9, 19.95];
+    let last = [0.0, 9.45, 99.9, 9.95];
     for (first, expected) in [(of(0), n), (last, n / 100 * 75 + 5000)] {
         let input = rectangles(&path, &[first, of(1), of(2), of(3)]);
         let plan = input.plan();
