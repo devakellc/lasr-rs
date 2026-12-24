@@ -161,18 +161,19 @@ impl File {
     }
 
     /// The bytes of strips and tiles, or some of them, `(place, length)` each, as
-    /// they arrive: all are asked for at once. Of those that are damaged, the error
-    /// of the first is given, whatever arrived first.
+    /// they arrive, or the error of one that was not read, which ends it. All are
+    /// asked for at once. Of those that are damaged, the error of the first is
+    /// given, whatever arrived first.
     pub(super) fn read_blocks(
         &self,
         ranges: &[(u64, u64)],
-        mut take: impl FnMut(usize, UnitBytes) -> Result<(), Error>,
+        mut take: impl FnMut(usize, Result<UnitBytes, Error>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let what = "a strip or tile";
         if ranges.len() == 1 {
             for &(at, len) in ranges {
                 let read = self.read_by(at, len, what, |range| self.source.read(range));
-                take(0, read?.into())?;
+                take(0, read.map(UnitBytes::from))?;
             }
             return Ok(());
         }
@@ -195,16 +196,18 @@ impl File {
                 // In the start of the file, which is held, or nowhere.
                 _ => {
                     let read = self.read_by(at, len, what, |_| Ok(Vec::new()));
-                    failed(i, read.and_then(|read| take(i, read.into())));
+                    failed(i, take(i, read.map(UnitBytes::from)));
                 }
             }
         }
         let mut batch = Batch::new(reads);
         while let Some((n, read)) = batch.next_unit() {
             let (i, at, len) = asked[n];
-            let read = read?;
-            let whole = self.whole(at, len, what, read.len());
-            failed(i, whole.and_then(|()| take(i, read)));
+            let read = match read {
+                Ok(read) => self.whole(at, len, what, read.len()).map(|()| read),
+                Err(e) => return take(i, Err(e)),
+            };
+            failed(i, take(i, read));
         }
         first.map_or(Ok(()), |(_, e)| Err(e))
     }

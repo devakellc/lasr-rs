@@ -415,10 +415,8 @@ impl Sample {
             Self::U64 => integers!(u64),
             Self::I64 => integers!(i64),
             Self::F32 => {
-                // It is written with the digits of an f64 or fewer.
-                let none = number
-                    .filter(|n| n.is_infinite() || (*n as f32).is_finite())
-                    .map(|n| n as f32);
+                // As GDAL: one beyond the numbers of an f32 is an infinity.
+                let none = number.map(|n| n as f32);
                 convert!(f32, |v: f32| none.is_some_and(|n| is_no_data!(v, n, f32))
                     || nan && v.is_nan());
             }

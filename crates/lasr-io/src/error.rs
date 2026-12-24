@@ -723,6 +723,36 @@ impl Error {
         }
     }
 
+    /// The same error once more, for another that waits for the same bytes of a
+    /// raster. `None` for the kinds that reading one does not give.
+    pub(crate) fn once_more(&self) -> Option<Self> {
+        Some(match self {
+            Self::File { path, range, error } => Self::File {
+                path: path.clone(),
+                range: range.clone(),
+                error: match error.raw_os_error() {
+                    Some(code) => io::Error::from_raw_os_error(code),
+                    None => io::Error::new(error.kind(), error.to_string()),
+                },
+            },
+            Self::InvalidRaster { location, reason } => Self::InvalidRaster {
+                location: location.clone(),
+                reason: reason.clone(),
+            },
+            Self::UnsupportedRaster { location, reason } => Self::UnsupportedRaster {
+                location: location.clone(),
+                reason: reason.clone(),
+            },
+            #[cfg(feature = "remote")]
+            Self::Request { .. }
+            | Self::Cancelled { .. }
+            | Self::SchedulerPanicked { .. }
+            | Self::S3Setup { .. }
+            | Self::S3Unsupported { .. } => crate::scheduler::same_error(self),
+            _ => return None,
+        })
+    }
+
     /// Whether the run has ended, by a cancel or by a panic of the I/O
     /// scheduler: the read was stopped, and every later remote read ends so
     /// too. Such an error says nothing of what was read. It holds for a read
