@@ -568,6 +568,18 @@ pub(crate) fn forget_metadata_range(source: &Arc<dyn ByteSource>, range: &Range<
     forget(source, Some(range));
 }
 
+/// Counts a unit of `source` that is fetched again, by who reads it in parts and
+/// not through [`Units`](crate::Units), which count by themselves (IO-13). One of a
+/// source that no server serves is not counted.
+pub fn count_refetched(source: &Arc<dyn ByteSource>) {
+    #[cfg(feature = "remote")]
+    if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
+        scheduler.refetched(&object);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = source;
+}
+
 fn forget(source: &Arc<dyn ByteSource>, range: Option<&Range<u64>>) {
     #[cfg(feature = "remote")]
     if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {

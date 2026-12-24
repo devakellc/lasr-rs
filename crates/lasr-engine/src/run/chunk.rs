@@ -10,6 +10,7 @@ use lasr_io::ChunkSchema;
 use lasr_io::copc::CopcFile;
 use lasr_io::las::Unit;
 
+use super::damage;
 use super::decode::{self, Raw, Source, Taken, keep};
 use super::join::join;
 use super::memory::Admission;
@@ -151,10 +152,9 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             Work::Failed(error) => return Err(error),
             Work::Ready(part) => part,
             work => {
-                let raw = match decode(window, source, work, claim.is_some()) {
-                    // The others find it themselves: the claim is not fulfilled.
-                    Err(_) if is_for_others => return Ok(Taken::NOTHING),
-                    raw => raw?,
+                let raw = decode(window, source, work, claim.is_some());
+                let Some(raw) = damage::of_batch(is_for_others, raw)? else {
+                    return Ok(Taken::NOTHING);
                 };
                 let Some(raw) = raw else {
                     // A tile that is left out, for the others too.
@@ -334,8 +334,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
 
 /// The points of a batch, as their source has them; `None` for a tile that is left
 /// out. `whole` asks for all points of a piece, not those of the index alone, for
-/// other chunks: when a piece is damaged behind all that the index names of it for
-/// this one, it gives those, as if no other needed it.
+/// other chunks, when they can be read ([`damage`]).
 fn decode(
     window: &WindowRun,
     source: &Source<'_, '_>,
@@ -370,23 +369,22 @@ fn decode(
                 };
                 Ok::<_, Error>(Raw::new(vec![records.clone()], points))
             };
-            if whole || indexed.is_none() {
-                match all() {
-                    Err(_) if indexed.is_some() => {}
-                    raw => return raw.map(Some),
-                }
-            }
-            let candidates = indexed.map(|i| i.read(file, records.start)).transpose()?;
-            match (indexed, candidates.flatten()) {
-                (Some(indexed), Some(read)) => {
-                    let of = &indexed.candidates;
-                    let points = file.decode_candidates(&read, &bytes, of, selected()?)?;
-                    Raw {
-                        is_whole: false,
-                        ..Raw::new(read.records().to_vec(), points)
-                    }
-                }
-                _ => all()?,
+            let own = || {
+                let candidates = indexed.map(|i| i.read(file, records.start)).transpose()?;
+                let Some((indexed, read)) = indexed.zip(candidates.flatten()) else {
+                    return all();
+                };
+                let of = &indexed.candidates;
+                let points = file.decode_candidates(&read, &bytes, of, selected()?)?;
+                Ok(Raw {
+                    is_whole: false,
+                    ..Raw::new(read.records().to_vec(), points)
+                })
+            };
+            if whole && indexed.is_some() {
+                damage::of_piece(all, own)?
+            } else {
+                own()?
             }
         }
         (Reader::Copc(file), Work::Bytes(unit, bytes)) => {

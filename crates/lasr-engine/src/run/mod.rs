@@ -49,6 +49,7 @@
 //! [`SourceConversion::convert`]: lasr_io::SourceConversion::convert
 
 mod chunk;
+mod damage;
 mod decode;
 mod join;
 mod memory;

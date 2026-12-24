@@ -1483,21 +1483,25 @@ of tiles, 487 of the 1,592 tiles having more than one request
   withdrawn in the same way when that reader goes or no longer needs them.
 
   Point data is never kept but by the cache of read units (IO-12).
-- **IO-12.** A read unit that several chunks need is fetched once: its bytes
-  are kept until the last chunk that needs it, as the plan knows, has decoded
-  it. The bytes so kept are limited (default 256 MiB); beyond the limit the
-  units needed latest are dropped and fetched again when their turn comes. What
-  is dropped so is what no chunk decodes at that moment, the unit whose next
-  chunk comes last first. A unit that no chunk has decoded yet counts for IO-14,
-  and for this limit from then on. A unit is asked for in the place of the first
+- **IO-12.** A read unit that several chunks need is fetched once: its bytes are
+  kept until the last chunk that needs it, as the plan knows, has decoded it.
+  The bytes so kept are limited (default 256 MiB); beyond the limit the units
+  needed latest are dropped and fetched again when their turn comes. What is
+  dropped so is what no chunk decodes at that moment, the unit whose next chunk
+  comes last first. A unit that no chunk has decoded yet counts for IO-14, and
+  for this limit from then on. A unit is asked for in the place of the first
   chunk that needs it, with one request for those of a chunk that lie close
   (IO-10) and none for two chunks together; one that was dropped is asked for
-  again when the chunk that needs it starts, or the one before it. A unit that
-  cannot be read is not asked for again: each chunk that needs it is told the
-  same (IO-17). What only chunks need that are not read, or not to their end, is
-  not fetched. The bytes of local files are not kept: the system does that. When
-  chunks cut their sources, by a grid, by queries or by themselves (EN-12), a unit
-  is also decoded once for all of them, as IO-50 says.
+  again when the chunk that needs it starts, or the one before it, or, while the
+  points of that chunk wait for it (IO-50), only once they were let go and it
+  comes to the unit. A unit that cannot be read is not asked for again: each
+  chunk that needs it is told the same (IO-17). What only chunks need that are
+  not read, or not to their end, is not fetched. The bytes of local files are
+  not kept: the system does that. Nor are those of a piece that is read in
+  several batches, a LAZ file without a usable chunk table (IO-29) or records of
+  more than 64 MiB: they are fetched in each pass, which the count of IO-13
+  tells. When chunks cut their sources, by a grid, by queries or by themselves
+  (EN-12), a unit is also decoded once for all of them, as IO-50 says.
 - **IO-13.** The scheduler counts, per host and in total: requests, bytes
   received, connections opened, retries, read units fetched again after IO-12
   dropped them, throttling answers, attempts stopped by IO-14, and time waiting;
@@ -1523,7 +1527,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   a retry, and the request made again for it counts as a request, as its bytes
   do. A read unit fetched again is
   counted when the cache of read units of IO-12, which alone knows that it
-  dropped it, asks for it again and says so. Time waiting is the time requests
+  dropped it, asks for it again and says so, or when a chunk begins another
+  pass through a piece that is read in several batches. Time waiting is
+  the time requests
   spend in the scheduler without being in flight: queued for a place under the
   limit of IO-6, held back by the bytes not decoded yet (IO-14), or
   waiting out a back-off, summed over requests; a wait ends when the attempt it

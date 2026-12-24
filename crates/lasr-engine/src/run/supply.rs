@@ -2,7 +2,7 @@
 //! by jobs. It runs on the coordinator of the chunk, which waits for the network
 //! and for other chunks (EN-19); what a cursor decodes it hands to the pool.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use lasr_io::ept::{EptDataset, EptNode, FetchedTile};
 use lasr_io::las::{Decoded, Unit, UnitCursor};
 use lasr_io::{Batch, BatchRead, ChunkUnits, UnitBytes};
 
+use super::damage;
 use super::decode::Source;
 use super::shared::{Claim, Part, Turn};
 use super::window::{self, WindowRun};
@@ -27,7 +28,7 @@ pub(super) struct Item<'w> {
     pub(super) work: Work<'w>,
     pub(super) claim: Option<Arc<Claim<'w>>>,
     /// Whether it lies behind all that the chunk needs of the unit, and is decoded
-    /// for others alone. What is wrong with it is theirs to find (EN-43).
+    /// for others alone ([`damage`]).
     pub(super) is_for_others: bool,
 }
 
@@ -78,10 +79,6 @@ pub(super) struct Supply<'w, 'r, 'c, S> {
     /// How many units of the source that is read came before, for an octree.
     before: (usize, u64),
     arrivals: Option<ChunkUnits>,
-    /// Units that came before their turn, by their number, and those that are not
-    /// wanted any more.
-    early: HashMap<usize, Result<UnitBytes, lasr_io::Error>>,
-    unwanted: HashSet<usize>,
     serial: Option<Serial<'w>>,
     ready: VecDeque<Item<'w>>,
 }
@@ -94,7 +91,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         sources: &'w [Option<Source<'w, 'c>>],
         units: Vec<usize>,
     ) -> Self {
-        let is_ahead = |&unit: &usize| window.number(unit, runner.place()).is_some();
+        let is_ahead = |&unit: &usize| window.number(unit).is_some();
         // Asked for even when all are local: it is what gives them up.
         let arrivals = units.iter().any(is_ahead);
         Self {
@@ -105,8 +102,6 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             units: units.into(),
             before: (usize::MAX, 0),
             arrivals: arrivals.then(|| window.arrivals(runner.place())),
-            early: HashMap::new(),
-            unwanted: HashSet::new(),
             serial: None,
             ready: VecDeque::new(),
         }
@@ -130,14 +125,11 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                     // The index has no candidate after, for nobody who waits.
                     continue;
                 }
-                match self.step(serial) {
+                let made = self.step(serial);
+                match damage::of_batch(is_for_others, made).map(Option::flatten) {
                     Ok(Some(item)) => return Ok(Some(item)),
                     Ok(None) => continue,
                     Err(Error::Stopped) => return Err(Error::Stopped),
-                    // The claim is given up, and each of the others comes to it if
-                    // it reads as far: which chunks fail does not depend on who
-                    // decodes for whom.
-                    Err(_) if is_for_others => continue,
                     Err(error) => return Ok(Some(Item::failed(source, id, error))),
                 }
             }
@@ -211,6 +203,9 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &of.unit)
             && window::is_serial(plain.file(), piece, self.run.settings.record_bytes)
         {
+            if self.window.is_read_again(unit) {
+                lasr_io::count_refetched(plain.file().source());
+            }
             self.serial = Some(serial(source, plain, piece, id, claim, self.run.settings)?);
             return Ok(None);
         }
@@ -270,28 +265,15 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         if self.window.is_shared(unit) {
             self.window.shared.leave(unit, place);
         }
-        if let Some(number) = self.window.number(unit, place)
-            && self.early.remove(&number).is_none()
-        {
-            self.unwanted.insert(number);
+        if let Some((number, arrivals)) = self.window.number(unit).zip(self.arrivals.as_mut()) {
+            arrivals.give_up(number);
         }
     }
 
-    /// The bytes of a unit that comes to this chunk; `None` for another.
+    /// The bytes of a unit that is fetched ahead; `None` for another.
     fn arrived(&mut self, unit: usize) -> Option<Result<UnitBytes, lasr_io::Error>> {
-        let number = self.window.number(unit, self.runner.place())?;
-        if let Some(bytes) = self.early.remove(&number) {
-            return Some(bytes);
-        }
-        for (other, bytes) in self.arrivals.as_mut()? {
-            if other == number {
-                return Some(bytes);
-            }
-            if !self.unwanted.remove(&other) {
-                self.early.insert(other, bytes);
-            }
-        }
-        None
+        let number = self.window.number(unit)?;
+        self.arrivals.as_mut()?.unit(number)
     }
 
     fn read(&self, read: BatchRead) -> Result<UnitBytes, lasr_io::Error> {
