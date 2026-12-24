@@ -6,15 +6,21 @@ mod cells;
 mod cloth;
 mod delete;
 mod densify;
+mod filtered;
 mod info;
+mod interpolate;
 mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
+mod spikefree;
 mod summarise;
+mod triangulate;
 mod write_las;
 
 use std::fmt;
+
+pub use triangulate::{Found, Lookup, Triangulation};
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
@@ -103,7 +109,18 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
-        Operation::Rasterize { .. } => {
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            making.warnings.extend(triangulate::by_chunk(setup));
+            some(triangulate::Triangulate::new(setup, *max_edge, attribute))
+        }
+        Operation::Rasterize { .. }
+        | Operation::RasterizeTriangulation { .. }
+        | Operation::Spikefree { .. }
+        | Operation::Focal { .. }
+        | Operation::PitFill { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),

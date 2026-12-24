@@ -546,6 +546,16 @@ fn a_stale_vpc_is_told() {
         let c = opened("geotiff_projected", json!({"pc:count": declared}));
         let expected = WarningKind::VpcCountDiffers { declared, held: 50 };
         assert_eq!(kinds(&told(&c)), [("a.las".into(), expected)]);
+        assert!(!c.sources()[0].is_counted());
+    }
+    // One that it leaves open is that of the file.
+    for open in [json!(null), json!(0)] {
+        let c = opened("geotiff_projected", json!({"pc:count": open}));
+        let source = &c.sources()[0];
+        assert_eq!(
+            (source.point_count(), source.is_counted()),
+            (Some(50), true)
+        );
     }
     let c = opened("geotiff_projected", json!({"proj:epsg": 26917}));
     assert_eq!(told(&c), []);

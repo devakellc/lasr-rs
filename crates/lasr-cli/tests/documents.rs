@@ -229,7 +229,9 @@ fn every_stage_has_its_place() {
         let catalog = json!({"algoname": "build_catalog", "files": "tiles"});
         let pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
         fs::write(files.0.join("stage.json"), pipeline.to_string()).unwrap();
-        let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
+        // The plan makes the stages too, and says this of one that no run has; it reads no
+        // points, of which a stage may make much work.
+        let (_, _, error) = files.lasr(&["plan", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
         let runs = !refused.iter().any(|text| error.contains(text));
@@ -286,8 +288,6 @@ fn every_key_and_default_is_that_of_the_code() {
     let refused = |name: &str, key: &str| match name {
         "keep_attributes" => ["name", "names"].contains(&key),
         "build_catalog" => key == "type",
-        // Until there is a triangulation.
-        "rasterize" => key == "connect",
         "processing" => key == "chunk",
         "write_las" => key == "experimental_writer",
         "classify_with_ptd" => key == "rotation",

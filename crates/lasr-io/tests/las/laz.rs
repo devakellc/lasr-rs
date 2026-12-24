@@ -424,9 +424,7 @@ fn the_bcts_tiles_of_the_large_fixtures_match_the_reference() {
     let data = std::env::var_os("LASR_RS_DATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| golden::path("data"));
-    let mut problems = Vec::new();
-    let mut clouds = Vec::new();
-    for n in 1..=4 {
+    let read = |n: u32| {
         let name = format!("bcts_{n}.laz");
         let las = open_path(&data.join("lasr").join("bcts").join(&name));
         assert!(las.units().unwrap().unwrap().len() >= 11);
@@ -434,9 +432,14 @@ fn the_bcts_tiles_of_the_large_fixtures_match_the_reference() {
         let summary = golden::json(&golden::path(&format!(
             "tests/golden/laz/large/lasr/bcts/{name}.json"
         )));
-        problems.extend(differences(&cloud, &summary["points"], &name, true));
-        clouds.push(cloud);
-    }
+        (differences(&cloud, &summary["points"], &name, true), cloud)
+    };
+    let (problems, clouds): (Vec<_>, Vec<_>) = std::thread::scope(|scope| {
+        let read = &read;
+        let all = [1, 2, 3, 4].map(|n| scope.spawn(move || read(n)));
+        all.map(|one| one.join().unwrap()).into_iter().unzip()
+    });
+    let problems = problems.concat();
     assert!(problems.is_empty(), "{}", problems.join("\n"));
     let summary = &golden::Manifest::load().case("summarise_bcts").result()[0]["summary"];
     let npoints: usize = clouds.iter().map(PointCloud::len).sum();

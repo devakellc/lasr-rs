@@ -13,6 +13,8 @@
 //!   raster reads the store tile by tile ([`lasr_core::ReadTiles`]).
 //! - [`Cloud`] makes patches of the points of a cloud, with the metrics of a
 //!   `rasterize` (FX-13 to FX-15).
+//! - [`RasterWindow`] is what a stage gives to the later ones of a chunk that connect
+//!   to it (EN-32).
 //!
 //! The windows, the mask of a circle and the grid of a run with queries are
 //! those of lasR at `c16f7aa9` (GPL-3.0; see `THIRD_PARTY.md`):
@@ -22,12 +24,19 @@
 
 mod cells;
 mod cloud;
+mod complete;
+mod gaps;
 mod patch;
 mod store;
 #[cfg(test)]
 mod tests;
+mod window;
 
-pub use cells::{Block, ChunkCells, FileCells, MergedCells, Rank};
+pub(crate) use cells::grown;
+pub use cells::{Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
 pub use cloud::{Cloud, Metrics};
+pub use complete::Complete;
+pub use gaps::Regions;
 pub use patch::{Merge, Patch};
 pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store, store_memory};
+pub use window::RasterWindow;

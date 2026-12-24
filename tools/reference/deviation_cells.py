@@ -54,6 +54,8 @@ TOPO = [DATA / "lasr" / "Topography.las"]
 CELL_LINES = [TESTDATA / "synthetic" / "edges" / "cell_lines.las"]
 SCALES = [TESTDATA / "synthetic" / "edges" / "scales" / n
           for n in ("coarse.las", "fine.las")]
+CONIFER = [DATA / "lasr" / "MixedConifer.las"]
+FOCAL_QUERY = (481280.0, 3812940.0, 481287.0, 3812947.0)
 WINDOW = [TESTDATA / "synthetic" / "edges" / "window.las"]
 L_SHAPE, L_SHAPE_NEGATIVE = (
     [TESTDATA / "synthetic" / "edges" / folder / f"{n}.las"
@@ -64,7 +66,8 @@ CHUNKED = ["V1", "V8", "V21"]
 WINDOWS = ["V21", "V161", "V162"]
 
 # case: (output file, inputs, {band: identifiers, [] when no cell may differ},
-# rule). Bands are those of the file, in order.
+# rule), or a list of them for a case of several files. Bands are those of the
+# file, in order.
 CASES = {
     "rasterize_bcts_max_1m": ("bcts_max_1m.tif", BCTS, {"max": ["V21"]}, "grid"),
     "rasterize_cell_lines_7m": (
@@ -146,22 +149,37 @@ CASES = {
     "rasterize_circle_covering": (
         "megaplot_circle_covering.tif", [DATA / "lasr" / "Megaplot.las"],
         {"z_mean": []}, ("circle", 684880.0, 5017890.0, 163.5, 10.0)),
-    # focal with max over a disc (ST-10).
-    "focal_small_cells": (
-        "size_03.tif", [DATA / "lasr" / "MixedConifer.las"], {"max": ["V295"]},
-        ("disc", 0.3)),
+    # The raster of a query, of its own points alone (DM-30), and focal with max
+    # over discs of its cells (ST-10).
+    "focal_small_cells": [
+        ("max.tif", CONIFER, {"max": ["V21", "V368"]}, ("core", FOCAL_QUERY)),
+        ("size_03.tif", CONIFER, {"max": ["V21", "V295"]},
+         ("disc", 0.3, FOCAL_QUERY)),
+        ("size_05.tif", CONIFER, {"max": ["V21"]}, ("disc", 0.5, FOCAL_QUERY))],
     # The raster of another case, in one chunk (ST-10).
     "pit_fill_chunks": (
         "filled.tif", [], {"max": ["V311"]}, ("case", "pit_fill_chm")),
 }
 
 
-def disc_max(gt, shape, pts: dict, size: float) -> np.ndarray:
+def of_query(pts: dict, q: tuple) -> np.ndarray:
+    """Which points lie in a rectangle, its edges included."""
+    x, y = pts["x"], pts["y"]
+    return (x >= q[0]) & (x <= q[2]) & (y >= q[1]) & (y <= q[3])
+
+
+def disc_max(gt, shape, pts: dict, size: float, query: tuple) -> np.ndarray:
     """The highest point within the cells of a disc around each cell, those
-    beyond the raster included, which lasR reads as its buffer."""
+    beyond the raster included, which lasR reads as its buffer. A point of the
+    query on the outer lines of the raster is in its last cells (DM-29)."""
     r = gt[1]
     k = math.ceil(size / 2 / r)
     h, w = shape
+    own, pts = of_query(pts, query), dict(pts)
+    on_east = own & (snap((pts["x"] - gt[0]) / r) == w)
+    on_south = own & (snap((gt[3] - pts["y"]) / r) == h)
+    pts["x"] = np.where(on_east, pts["x"] - r / 2, pts["x"])
+    pts["y"] = np.where(on_south, pts["y"] + r / 2, pts["y"])
     wide = (gt[0] - k * r, r, 0.0, gt[3] + k * r, 0.0, -r)
     (v,) = expected_grid(wide, (h + 2 * k, w + 2 * k), ["max"], pts)
     discs = [v[k + i:k + i + h, k + j:k + j + w] for i in range(-k, k + 1)
@@ -429,7 +447,11 @@ def case_cells(case_id: str, spec, runs: Path, scratch: Path) -> list:
     gt, gold = read_raster(out_dir / name)
     shape = gold[0].shape
     if rule[0] == "disc":
-        mine = [disc_max(gt, shape, points(inputs, scratch), rule[1])]
+        mine = [disc_max(gt, shape, points(inputs, scratch), rule[1], rule[2])]
+    elif rule[0] == "core":
+        pts = points(inputs, scratch)
+        own = of_query(pts, rule[1])
+        mine = expected_grid(gt, shape, list(bands), {k: v[own] for k, v in pts.items()})
     elif rule[0] == "case":
         mine = read_raster(runs / rule[1] / "out" / name)[1]
     elif rule == "vrt":
@@ -475,8 +497,10 @@ def main() -> int:
     runs = Path(args.runs)
     changed = []
     with tempfile.TemporaryDirectory() as tmp:
-        for case_id, spec in CASES.items():
-            entries = case_cells(case_id, spec, runs, Path(tmp))
+        for case_id, specs in CASES.items():
+            specs = specs if isinstance(specs, list) else [specs]
+            entries = [e for spec in specs
+                       for e in case_cells(case_id, spec, runs, Path(tmp))]
             path = CELLS / f"{case_id}.json"
             if not entries:
                 continue

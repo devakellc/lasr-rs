@@ -4011,6 +4011,24 @@ target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
 target/release/examples/spikefree flat 1000 10 1
 ```
 
+These are the figures of the kernel, a cell being that of the chunk with its
+centre. The stage writes 1,466 and 153 with 20 m, and 281 with data in the run of
+one chunk only, none in the other only: the row of cells beside a line between
+chunks is written by both, and the earlier one's stay (DM-32). Its rasters are
+those of `lasr run` with this pipeline and a `chunk` of 0 and of 100, compared
+cell by cell after `gdal_translate -of ENVI`:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "Topography.las", "chunk": 100},
+    {"algoname": "reader"},
+    {"algoname": "spikefree", "res": 0.5, "freeze_distance": 1,
+     "height_buffer": 0.5, "output": "chunks.tif"}
+  ]
+}
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
@@ -4266,3 +4284,94 @@ for each column.
 - With the scratch file in memory the wait for it is gone, and the run is hardly
   shorter. A thread that writes the scratch file is then not enough: the first
   pass over the points has to be shared too.
+
+## P3b-4: `triangulate` and `rasterize` with `connect`
+
+`lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
+2026-12-24, on the machine of P3-0, with the pipeline of `dtm_topography`: the
+ground points (`Classification %in% 2 9`) and rasters of 1 and 0.5 m, in one
+chunk. "Square" is that of P3-0, "tile" the whole tile 502378 of 45,243,335
+points.
+
+Cells that differ by more than 1 mm or have data in one only, and the largest
+difference (exit: 1 in 5,000, and 0.1 m):
+
+| Raster | Cells with data | Differ | Largest |
+|---|---|---|---|
+| 1 m, `Topography.las` | 81,653 | 0 | 0.1 mm |
+| 0.5 m, `Topography.las` | 326,151 | 1 | 0.5 mm |
+| 1 m, `MixedConifer.las` | 8,085 | 0 | 0.01 mm |
+| 0.5 m, `MixedConifer.las` | 32,270 | 0 | 0.02 mm |
+| 1 m, square | 40,401 | 4 | 18 mm |
+| 0.5 m, square | 160,801 | 7 | 4.2 mm |
+| 1 m, tile | 1,000,000 | 81 | 44 mm |
+
+The tile, one run each, pinned to the same CPUs:
+
+| | Wall, s | CPU, s | Most memory, MiB |
+|---|---|---|---|
+| lasr-rs, 1 CPU | 88.4 | 60.3 | 2,125 |
+| lasR, 1 CPU | 109.6 | 107.9 | 5,192 |
+| lasr-rs, 8 CPUs | 51.2 | 58.6 | 2,036 |
+| lasR, 8 CPUs | 61.4 | 109.8 | 5,199 |
+
+- The machine was not quiet: 98 to 210 programs wanted its 36 CPUs, and the runs
+  shared theirs, which the wall times show and the CPU times less. This is not
+  the measurement of the exit of phase 3.
+- With 8 threads the sweep of the triangulation is still one thread's work.
+- `Topography.las` in chunks of 100 m, `classify_with_sor` with its defaults before
+  the triangulation of the points that are not noise: 3,036 cells that are called
+  sure differ from the run in one chunk, beside 864 that the warning counts
+  (found by the review). The threshold is that of each chunk (D254), which a
+  warning says since.
+
+## Stages on the batches of a loaded run (P3c-4)
+
+What `delete_points` costs at the start of a loaded run, before and after EN-26
+let such stages work on each batch as it is decoded. One benchmark tile of
+45,243,335 points, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, as one chunk;
+`lasr run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
+2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
+CPU time are to be compared, and not the wall time.
+"Before" is commit a99f6cb5. The last stage of each is `summarise` with `z_p95`,
+which needs the whole chunk, but for the first row: a raster of `z_mean` and
+`z_p95` at 1 m, whose "before" is commit bdcbe49e, the first that has it.
+
+| Pipeline | Engine | Highest memory, MiB | CPU time, s | Wall time, s |
+|---|---|---|---|---|
+| `delete_points` of all but ground, `rasterize` | before | 1,229, 1,230 | 29.8, 29.8 | 20.3, 25.6 |
+| | after | 647, 650 | 28.6, 29.0 | 20.8, 21.5 |
+| `delete_points` of all but ground, 34 % stay | before | 1,623, 1,592 | 34.9, 34.8 | 39.2, 26.9 |
+| | after | 775, 776 | 34.0, 33.5 | 33.8, 20.0 |
+| the same as a filter of the reader | after | 771, 782 | 32.3, 33.1 | 8.8, 12.5 |
+| the same, and `write_las` at the end | before | 2,804, 2,803 | 44.6, 40.4 | 35.2, 15.2 |
+| | after | 1,180, 1,179 | 41.6, 37.7 | 21.4, 13.0 |
+| `delete_points` of a class that is not there | before | 2,140, 1,905 | 37.0, 36.3 | 32.4, 19.2 |
+| | after | 2,116, 1,991 | 36.4, 36.4 | 27.6, 23.1 |
+| `edit_attribute` of the ground points | before | 1,993, 2,288 | 34.4, 34.1 | 10.6, 10.6 |
+| | after | 2,069, 2,235 | 33.9, 34.2 | 10.6, 11.7 |
+
+- Points that go cost no more memory than those the reader drops: about half
+  of the memory went with two thirds of the points.
+- Where nothing is deleted, no cost is seen in the CPU time.
+- The results, and the files, are the same bytes before and after.
+- As many points and bytes are read as before: fewer are kept. No pipeline of the
+  corpus that runs so far gains by it. Of those that load their chunks one has a
+  stage that leads, `stop_if_chunk_id_below`, and it deletes nothing.
+
+Stages that add attributes led too at first, and took more memory for it. Since
+D376 stages lead only as far as one that can delete points. The same tile as one
+chunk, 8 threads, a budget of 12 GiB, `summarise` with `z_p95` at the end;
+highest memory in MiB. The first two columns are one run each of the review, the
+third two runs of the commit with D376 on the same day, one at a time.
+
+| Pipeline | No stage leads | All that can lead | D376 |
+|---|---|---|---|
+| `add_rgb`, the three set | 2,206 | 2,697 | 2,235, 2,232 |
+| one `double` added and set | 2,320 | 2,854 | 2,297, 2,268 |
+| four added and set | 3,247 | 4,411 | 3,303, 3,369 |
+| four added, not set | 1,948 | 4,588 | 1,905, 1,932 |
+| `delete_points` of all but ground, then four added and set | | | 1,246, 1,240 |
+
+The third row is 2 to 4 % above the one run without stages that lead, though
+nothing leads there: single runs differ by as much.

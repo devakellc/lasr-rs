@@ -156,6 +156,11 @@ pub struct Runner<'a> {
     look: Duration,
 }
 
+/// The most chunks that run at once on a pool with so many threads: two for each (D214).
+pub(crate) fn at_once(threads: NonZeroUsize) -> NonZeroUsize {
+    threads.saturating_mul(NonZeroUsize::MIN.saturating_add(1))
+}
+
 impl<'a> Runner<'a> {
     /// A runner on `pool` with `memory` bytes for the chunks, which stops at
     /// the first error and which nobody interrupts.
@@ -163,9 +168,7 @@ impl<'a> Runner<'a> {
         Self {
             pool,
             memory,
-            most: pool
-                .threads()
-                .saturating_mul(NonZeroUsize::MIN.saturating_add(1)),
+            most: at_once(pool.threads()),
             keep_going: false,
             seed: 0,
             cut: false,

@@ -10,8 +10,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::ptd;
-use lasr_algo::quote;
+use lasr_algo::{focal, pit_fill, ptd, quote};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
@@ -430,19 +429,32 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             r#loop: object.boolean("loop")?.unwrap_or(false),
         },
         "rasterize" => {
-            if object.take("connect").is_some() {
-                let form = Some("with `connect`");
-                return Err(Fault::Unsupported(form, catalogue::TRIANGULATION));
-            }
             let res = object.required("res", Object::number)?;
-            Operation::Rasterize {
-                res,
-                window: object.number("window")?.unwrap_or(res),
-                method: object.required("method", Object::metrics)?,
-                // Rounded as lasR rounds it.
-                default_value: object.number("default_value")?.map(|value| value as f32),
+            if object.members.contains_key("connect") {
+                for key in ["window", "method", "default_value"] {
+                    if object.take(key).is_some() {
+                        let reason = format!(
+                            "`{key}` has no meaning with `connect`: the values are those of the \
+                             triangulation at the centres of the cells"
+                        );
+                        return Err(reason.into());
+                    }
+                }
+                Operation::RasterizeTriangulation { res }
+            } else {
+                Operation::Rasterize {
+                    res,
+                    window: object.number("window")?.unwrap_or(res),
+                    method: object.required("method", Object::metrics)?,
+                    // Rounded as lasR rounds it.
+                    default_value: object.number("default_value")?.map(|value| value as f32),
+                }
             }
         }
+        "triangulate" => Operation::Triangulate {
+            max_edge: object.required("max_edge", Object::number)?,
+            attribute: object.required("use_attribute", Object::text)?,
+        },
         "load_raster" => {
             let file = object.required("file", Object::text)?;
             let file = Location::parse(&file)
@@ -483,6 +495,45 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             bilinear: object.boolean("bilinear")?.unwrap_or(true),
             store_in: (object.text("store_in_attribute")?).filter(|name| !name.is_empty()),
         },
+        // The defaults of the stage; those of lasR's function are 0.5, 1 and 0.5.
+        "spikefree" => Operation::Spikefree {
+            res: object.number("res")?.unwrap_or(1.0),
+            freeze_distance: object.number("freeze_distance")?.unwrap_or(0.5),
+            height_buffer: object.number("height_buffer")?.unwrap_or(0.5),
+        },
+        "focal" => {
+            let name = object.text("fun")?;
+            let name = name.as_deref().unwrap_or("mean");
+            Operation::Focal {
+                size: object.number("size")?.ok_or("`size` is missing")?,
+                function: focal::Function::from_name(name).ok_or_else(|| {
+                    format!(
+                        "`fun` must be mean, median, sum, min or max, not '{}'",
+                        quote(name)
+                    )
+                })?,
+            }
+        }
+        "pit_fill" => {
+            let mut cells = |key: &str, default, least: u32| -> Result<u32, String> {
+                let given = object
+                    .integer(key)?
+                    .map_or(Some(default), |v| v.try_into().ok());
+                given
+                    .filter(|v| *v >= least)
+                    .ok_or_else(|| format!("`{key}` must be a number of cells of {least} or more"))
+            };
+            let lap_size = cells("lap_size", 3, 1)?;
+            let med_size = cells("med_size", 3, 1)?;
+            let dil_radius = cells("dil_radius", 0, 0)?;
+            let thr_lap = object.number("thr_lap")?.map_or(0.1, |v| v as f32);
+            let thr_spk = object.number("thr_spk")?.map_or(-0.1, |v| v as f32);
+            let parameters =
+                pit_fill::Parameters::new(lap_size, thr_lap, thr_spk, med_size, dil_radius);
+            Operation::PitFill {
+                parameters: parameters.map_err(|error| error.to_string())?,
+            }
+        }
         "classify_with_ptd" => {
             // As `LASRptd::set_parameters` has them, not as the builder of lasR. That
             // reads a `rotation` too, and makes no use of it.

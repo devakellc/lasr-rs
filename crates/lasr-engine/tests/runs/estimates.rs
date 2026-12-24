@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use lasr_core::{PointCloud, SourcePlaces};
 use lasr_engine::reads::{Mode, ReadPlan};
-use lasr_engine::run::{RunSettings, run};
-use lasr_engine::runner::{Runner, Warning};
+use lasr_engine::run::{RunSettings, RunningChunk, Stages, run};
+use lasr_engine::runner::{Error, Runner, Warning};
 use serde_json::json;
 
 use super::behave::Do;
@@ -38,6 +39,48 @@ impl Begun {
         let wait = &self.changed;
         let waited = wait.wait_timeout_while(begun, within, |begun| !begun.contains(&chunk));
         waited.unwrap().0.contains(&chunk)
+    }
+}
+
+/// Stages of which the first, when it is told to, leads and deletes every point.
+struct Deletes<F> {
+    does: bool,
+    then: Do<F>,
+}
+
+impl<F: Fn(&str, usize, u64) -> Result<(), Error> + Sync> Stages for Deletes<F> {
+    type State = u64;
+    type Part = u64;
+    type Output = u64;
+
+    fn begin(&self, chunk: &RunningChunk<'_>) -> Result<u64, Error> {
+        self.then.begin(chunk)
+    }
+
+    fn points(&self, chunk: &RunningChunk<'_>, n: u64, points: PointCloud) -> Result<u64, Error> {
+        self.then.points(chunk, n, points)
+    }
+
+    fn lead(
+        &self,
+        chunk: &RunningChunk<'_>,
+        batch: u64,
+        points: PointCloud,
+    ) -> Result<(PointCloud, Option<u64>), Error> {
+        if !self.does {
+            return Ok((points, None));
+        }
+        (self.then.act)("lead", chunk.plan().place(), batch)?;
+        Ok((PointCloud::new(points.schema().clone(), 0), Some(0)))
+    }
+
+    fn take(&self, _: &RunningChunk<'_>, state: &mut u64, part: u64) -> Result<(), Error> {
+        *state += part;
+        Ok(())
+    }
+
+    fn end(&self, chunk: &RunningChunk<'_>, state: u64) -> Result<u64, Error> {
+        self.then.end(chunk, state)
     }
 }
 
@@ -220,9 +263,15 @@ fn cluster(directory: &Directory, n: u32) -> String {
 }
 const AROUND_CLUSTER: [f64; 4] = [8.0, 8.0, 13.0, 13.0];
 
-/// A chunk that keeps more than it was let in with counts with that while it runs.
+/// A chunk that keeps more than it was let in with counts with that while it runs, but
+/// not when a stage that leads left nothing of it.
 #[test]
 fn a_chunk_counts_with_what_it_keeps() {
+    counts_with_what_it_keeps(false);
+    counts_with_what_it_keeps(true);
+}
+
+fn counts_with_what_it_keeps(deletes: bool) {
     let directory = directory();
     // Too few to say how wrong the estimates of the file are.
     let n = 90_000;
@@ -242,6 +291,13 @@ fn a_chunk_counts_with_what_it_keeps() {
                 let wait = all.wait_timeout_while(has_all.lock().unwrap(), LIMIT, |has| !*has);
                 assert!(*wait.unwrap().0, "chunk 1 did not run beside chunk 0");
             }
+            // All were taken, and only now the first ends: the third would wait if this
+            // one counted with what was read.
+            ("end", 1) if deletes => {
+                *has_all.lock().unwrap() = true;
+                all.notify_all();
+                assert!(begun.has(2, LIMIT), "chunk 2 waits for chunk 1");
+            }
             ("points", 1) => {
                 *has_all.lock().unwrap() = true;
                 all.notify_all();
@@ -257,9 +313,51 @@ fn a_chunk_counts_with_what_it_keeps() {
     let points = f64::from(n) * per_point;
     let mut runner = Runner::new(&pool, 2 * memory + points as u64 / 2);
     runner.most = 2.try_into().unwrap();
-    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+    let does = deletes;
+    let stages = Deletes {
+        does,
+        then: Do { act },
+    };
+    let run = run(&plan, &runner, RunSettings::default(), &[], &stages);
     assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
-    assert_eq!(run.outcome.results, [Some(0), Some(u64::from(n)), Some(0)]);
+    let kept = if deletes { 0 } else { u64::from(n) };
+    assert_eq!(run.outcome.results, [Some(0), Some(kept), Some(0)]);
+}
+
+/// EN-41: a stage that leads gets each batch with its number, that of a streaming run.
+#[test]
+fn a_batch_has_its_number_where_stages_lead() {
+    let directory = directory();
+    let path = file(&directory, &grid(10), [0.0, 0.0, 100.0, 1.0], true);
+    let numbers = |streams: bool, step: &str| {
+        let files = [path.clone()];
+        let stages = stages(streams, false);
+        let input = Input::of(pipeline(&files, &json!({}), &json!({}), &stages));
+        let plan = input.plan();
+        assert_eq!(plan.mode() == Mode::Streaming, streams);
+        let all = Mutex::new(Vec::new());
+        let act = |at: &str, _: usize, batch: u64| {
+            if at == step {
+                all.lock().unwrap().push(batch);
+            }
+            Ok(())
+        };
+        let stages = Deletes {
+            does: !streams,
+            then: Do { act },
+        };
+        let pool = pool(2);
+        let runner = Runner::new(&pool, 1 << 30);
+        let run = run(&plan, &runner, RunSettings::default(), &[], &stages);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        let mut all = all.into_inner().unwrap();
+        all.sort_unstable();
+        all
+    };
+    let of_batches = numbers(true, "points");
+    assert!(of_batches.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(of_batches.len() > 1, "{of_batches:?}");
+    assert_eq!(numbers(false, "lead"), of_batches);
 }
 
 /// A chunk that runs counts with what it was let in with, corrected by the chunks
@@ -343,7 +441,8 @@ fn chunks_that_stream_do_not_wait_for_the_first_units() {
 
 /// The first chunk of which the run says that it is too large, of chunks that run one
 /// after the other, when `beyond` more points than estimated fit.
-fn too_large(input: &Input, beyond: f64) -> Option<usize> {
+/// `deletes`: a stage that leads deletes every point.
+fn too_large(input: &Input, beyond: f64, deletes: bool) -> Option<usize> {
     let plan = input.plan();
     let (memory, per_point) = estimate(&plan);
     let told = Mutex::new(None);
@@ -357,7 +456,11 @@ fn too_large(input: &Input, beyond: f64) -> Option<usize> {
     runner.most = 1.try_into().unwrap();
     runner.warn = &warn;
     let act = |_: &str, _: usize, _: u64| Ok(());
-    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+    let stages = Deletes {
+        does: deletes,
+        then: Do { act },
+    };
+    let run = run(&plan, &runner, RunSettings::default(), &[], &stages);
     assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
     told.into_inner().unwrap()
 }
@@ -370,7 +473,7 @@ fn estimates_follow_the_boxes_of_the_pieces() {
     for (width, expected) in [(100.0, None), (5000.0, Some(1))] {
         let declared = [-width, -width, width, width];
         let path = file(&directory, &grid(40), declared, false);
-        let found = too_large(&rectangles(&path, &everywhere), 20_000.0);
+        let found = too_large(&rectangles(&path, &everywhere), 20_000.0, false);
         assert_eq!(found, expected, "{width}");
     }
 }
@@ -382,9 +485,127 @@ fn estimates_follow_what_others_kept() {
     let directory = directory();
     for (n, expected) in [(90_000, None), (120_000, Some(2))] {
         let path = cluster(&directory, n);
-        let found = too_large(&rectangles(&path, &[AROUND_CLUSTER; 3]), 50_000.0);
-        assert_eq!(found, expected, "{n}");
+        // The points that were read tell of the source, whatever a stage left of them:
+        // how many it deletes of the next chunk is not known.
+        for deletes in [false, true] {
+            let input = rectangles(&path, &[AROUND_CLUSTER; 3]);
+            let found = too_large(&input, 50_000.0, deletes);
+            assert_eq!(found, expected, "{n}, {deletes}");
+        }
     }
+}
+
+/// EN-26, D376: the stages lead as far as the last that can delete points, before the
+/// first that adds an attribute.
+#[test]
+fn stages_lead_where_points_can_be_deleted() {
+    let directory = directory();
+    let path = file(&directory, &grid(1), [0.0, 0.0, 99.9, 0.0], false);
+    let delete = json!({"algoname": "filter", "filter": ["Z > 1"]});
+    let add = json!({"algoname": "add_attribute", "name": "more", "description": "x",
+        "data_type": "double"});
+    let remove = json!({"algoname": "remove_attributes", "names": ["Intensity"]});
+    let rgb = json!({"algoname": "add_rgb"});
+    let info = json!({"algoname": "info"});
+    let whole = json!({"algoname": "nothing", "read": true});
+    for (stages, expected) in [
+        (json!([whole]), 0),
+        (json!([remove, info, whole]), 0),
+        (json!([add, delete, whole]), 0),
+        (json!([rgb, delete, whole]), 0),
+        (json!([whole, delete]), 0),
+        (json!([delete, whole, delete]), 1),
+        (json!([delete, remove, info, whole]), 1),
+        (json!([remove, delete, info, delete, info, whole]), 4),
+        (json!([delete, rgb, delete, whole]), 1),
+    ] {
+        let files = [path.clone()];
+        let input = Input::of(pipeline(&files, &json!({}), &json!({}), &stages));
+        let plan = input.plan();
+        assert_eq!(plan.mode(), Mode::Loaded);
+        assert_eq!(plan.in_batches().len(), expected, "{stages}");
+    }
+}
+
+/// What the plan and the run take a chunk for when stages lead (EN-24, EN-26): all points
+/// that it keeps, as wide as these stages leave them, whatever they delete; and what
+/// the stages take themselves for the units in work alone.
+#[test]
+fn estimates_of_a_run_with_leading_stages() {
+    let directory = directory();
+    let path = file(&directory, &grid(40), [0.0, 0.0, 99.9, 3.9], false);
+    let of = |stages: serde_json::Value| {
+        let files = [path.clone()];
+        let input = Input::of(pipeline(&files, &json!({}), &json!({}), &stages));
+        let plan = input.plan();
+        assert_eq!(plan.mode(), Mode::Loaded);
+        let first = plan.chunks().get(0).unwrap();
+        plan.units(&first).unwrap().estimate
+    };
+    let whole = json!({"algoname": "nothing", "read": true});
+    let delete = json!({"algoname": "filter", "filter": ["Z > 1"]});
+    let add = |n: u32| {
+        json!({"algoname": "add_attribute", "name": format!("more{n}"), "description": "x",
+               "data_type": "double"})
+    };
+    let plain = of(json!([whole]));
+    let deleted = of(json!([delete, whole]));
+    assert_eq!(deleted.reads.kept, plain.reads.kept);
+    assert_eq!(deleted.per_point, plain.per_point);
+    // Of a unit: a bit for the filter, the flags twice and the widest column.
+    let [units, of_plain] = [&deleted, &plain].map(|e| e.decoding - e.reads.largest_bytes);
+    assert!(units > of_plain, "{units} {of_plain}");
+    assert_eq!(deleted.memory - plain.memory, units - of_plain);
+    // What adds an attribute leads no more, with what comes after it (D376): the units are
+    // as without it.
+    let added = of(json!([delete, add(1), delete, whole]));
+    let chunk = of(json!([whole, add(1), delete]));
+    assert_eq!(added.decoding, deleted.decoding);
+    assert_eq!(added.per_point, chunk.per_point);
+    // Behind a stage that needs the chunk, each stage has all of its points.
+    assert_eq!(chunk.decoding, plain.decoding);
+    assert!(chunk.per_point > plain.per_point);
+    // What was removed before does not come into the chunk.
+    let remove = json!({"algoname": "remove_attributes", "names": ["Intensity"]});
+    let reads = json!({"algoname": "filter", "filter": ["Intensity > 1"]});
+    let removed = of(json!([reads, remove, delete, whole]));
+    let kept = of(json!([reads, delete, whole]));
+    assert_eq!(removed.per_point, kept.per_point - 2.0);
+    assert_eq!(removed.decoding, kept.decoding);
+}
+
+/// The places that sources with scales of their own give stay with the points until the
+/// chunk ends, and are there of the units in work too (DM-29).
+#[test]
+fn the_places_of_the_sources_are_in_the_estimate() {
+    let of = |files: &[&str], last: serde_json::Value| {
+        let of = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/edges/scales"
+        );
+        let files = files.iter().map(|name| format!("{of}/{name}.las"));
+        let files: Vec<String> = files.collect();
+        let stages = json!([{"algoname": "filter", "filter": ["Z > 1"]}, last]);
+        let input = Input::of(pipeline(
+            &files,
+            &json!({"chunk": 1000}),
+            &json!({}),
+            &stages,
+        ));
+        let plan = input.plan();
+        assert_eq!((plan.mode(), plan.chunks().len()), (Mode::Loaded, 1));
+        plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate
+    };
+    let mean = json!({"algoname": "rasterize", "res": 5, "method": "z_mean", "output": "*.tif"});
+    let (one, both) = (of(&["fine"], mean.clone()), of(&["fine", "coarse"], mean));
+    let places = SourcePlaces::BYTES as f64;
+    assert_eq!(both.per_point, one.per_point + places);
+    let without = of(
+        &["fine", "coarse"],
+        json!({"algoname": "nothing", "read": true}),
+    );
+    let of_units = both.decoding - without.decoding;
+    assert_eq!(of_units as f64, both.reads.largest_points as f64 * places);
 }
 
 /// Runs a plan after `then`, with as many chunks that fail: the first file of the

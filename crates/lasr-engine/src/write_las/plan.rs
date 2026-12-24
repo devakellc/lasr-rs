@@ -17,6 +17,7 @@ use lasr_io::{
 };
 
 use super::copc::{CopcFile, CopcMemory, Expected, LEAST_MEMORY};
+use super::write::BUFFER;
 use super::{WriteError, WriteWarning};
 use crate::output::OutputPath;
 use crate::pipeline::{CopcOptions, Operation, Pipeline, Stage, StageName};
@@ -119,26 +120,30 @@ struct Kind {
 pub struct LasMemory {
     /// For the whole run, to take off the budget before the chunks (EN-23): the
     /// pieces of a merged file that wait ([`WAITING_MEMORY`], which its
-    /// [`OrderedSink`](crate::runner::OrderedSink) is given); and, with the first
+    /// [`OrderedSink`](crate::runner::OrderedSink) is given) and its buffer; and, with the first
     /// stage that writes, what the threads of the pool take to encode a run each,
     /// for any stage.
     pub run: u64,
+    /// For each chunk that runs: the buffer of its file, where it has one. No more
+    /// than the records that a chunk can give.
+    pub chunk: u64,
     /// For each point of a chunk that runs (EN-24): the point, which is gathered,
     /// and its record, which waits for the one before it; and what a COPC file of the
     /// chunk takes for it (IO-66).
     pub point: u64,
     /// The most that a chunk takes so: the points of as many runs as it encodes at
-    /// once ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than
-    /// those of all points of the sources of the chunk that has the most. With it the
-    /// most that a COPC file of the chunk takes.
+    /// once ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than for
+    /// all points of the sources of the chunk that has the most, where the files
+    /// themselves count them. With it the most that a COPC file of the chunk takes.
     pub at_most: u64,
 }
 
 /// What waits of the points of a chunk for one stage.
 #[derive(Clone, Debug, Default)]
 struct Waiting {
-    /// The bytes of a point and of its record.
+    /// The bytes of a point and of its record, and those of the record.
     bytes: u64,
+    record: u64,
     /// The points of a run.
     run: u64,
     /// The most points that a chunk can give.
@@ -443,11 +448,12 @@ impl<'c> LasOutputs<'c> {
         };
         let mut timed = false;
         for (_, result) in done {
-            let ((warnings, has_times), (encoding, waiting, run), file) = result?;
+            let ((warnings, has_times), (encoding, waiting, record, run), file) = result?;
             timed |= has_times;
             told.add(&name, warnings);
             self.encoding = self.encoding.max(encoding);
             held.bytes = held.bytes.max(waiting);
+            held.record = held.record.max(record);
             held.run = held.run.max(run);
             if let Some(file) = file {
                 held.copc = held.copc.or_else(|| file.copc.clone());
@@ -463,12 +469,13 @@ impl<'c> LasOutputs<'c> {
         Ok(())
     }
 
-    /// The most points that a chunk can have: all of its sources, as far as the
-    /// catalog counts them.
+    /// The most points that a chunk can have: all of its sources, where a header
+    /// counts them. A VPC can say too few.
     fn points_of(&self, chunk: &Chunk) -> u64 {
         let counts = chunk.sources().iter().map(|source| {
             let source = &self.catalog.sources()[source.index];
-            source.point_count().unwrap_or(u64::MAX)
+            let count = source.point_count().filter(|_| source.is_counted());
+            count.unwrap_or(u64::MAX)
         });
         counts.fold(0, u64::saturating_add)
     }
@@ -703,10 +710,15 @@ impl<'c> LasOutputs<'c> {
         if at == 0 {
             run = self.encoding.saturating_mul(threads);
         }
-        if self.merged.contains_key(&stage) {
-            run = run.saturating_add(WAITING_MEMORY);
-        }
         let runs = waiting.run.saturating_mul(threads.saturating_add(1));
+        let buffer = BUFFER as u64;
+        let mut chunk = 0;
+        if self.merged.contains_key(&stage) {
+            run = run.saturating_add(WAITING_MEMORY + buffer);
+        } else {
+            // What of the buffer was not written to takes no memory.
+            chunk = buffer.min(waiting.most.saturating_mul(waiting.record));
+        }
         let mut point = waiting.bytes;
         let mut at_most = runs.min(waiting.most).saturating_mul(waiting.bytes);
         if let Some(copc) = &waiting.copc {
@@ -729,6 +741,7 @@ impl<'c> LasOutputs<'c> {
         }
         LasMemory {
             run,
+            chunk,
             point,
             at_most,
         }
@@ -736,13 +749,14 @@ impl<'c> LasOutputs<'c> {
 }
 
 /// What encoding a run of a file takes, the bytes of a point that waits and of
-/// its record, and the points of a run.
-fn sizes(file: &LasFile<'_>, width: u64) -> (u64, u64, u64) {
+/// its record, those of the record, and the points of a run.
+fn sizes(file: &LasFile<'_>, width: u64) -> (u64, u64, u64, u64) {
     let run = file.plan.run_points() as u64;
     // The list of the points of a run that are taken, where not all are.
     let list = size_of::<usize>() as u64;
     let encoding = file.plan.encoding_memory() + run * (width + list);
-    (encoding, width + u64::from(file.plan.record_length()), run)
+    let record = u64::from(file.plan.record_length());
+    (encoding, width + record, record, run)
 }
 
 /// What a stage does to the attributes of points of this schema.

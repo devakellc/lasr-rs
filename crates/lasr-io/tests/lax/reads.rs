@@ -186,15 +186,7 @@ fn the_regions_of_the_fixtures() {
 #[ignore = "needs lasR's large fixtures (tools/data/fetch.py --group lasr)"]
 fn the_regions_of_the_large_fixtures() {
     let root = PathBuf::from(std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA"));
-    for path in [
-        "Megaplot.las",
-        "MixedConifer.las",
-        "Topography.las",
-        "bcts/bcts_1.laz",
-        "bcts/bcts_2.laz",
-        "bcts/bcts_3.laz",
-        "bcts/bcts_4.laz",
-    ] {
+    let regions = |path: &str| {
         let path = root.join("lasr").join(path);
         let name = path.file_stem().unwrap().to_str().unwrap();
         let file = open(&path);
@@ -203,7 +195,21 @@ fn the_regions_of_the_large_fixtures() {
         // The LAZ files hold up to 887,254 points, slow to filter unoptimised.
         let step = if file.is_compressed() { 6 } else { 1 };
         regions_of_the_table(name, &file, &index.unwrap(), step);
-    }
+    };
+    std::thread::scope(|scope| {
+        for path in [
+            "Megaplot.las",
+            "MixedConifer.las",
+            "Topography.las",
+            "bcts/bcts_1.laz",
+            "bcts/bcts_2.laz",
+            "bcts/bcts_3.laz",
+            "bcts/bcts_4.laz",
+        ] {
+            let regions = &regions;
+            scope.spawn(move || regions(path));
+        }
+    });
 }
 
 /// Files made at random: points in short runs that wander, many of them on
