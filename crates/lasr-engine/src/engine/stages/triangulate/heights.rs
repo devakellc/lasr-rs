@@ -3,6 +3,7 @@
 
 use lasr_algo::index::{self, KdTree, Points};
 use lasr_core::Scaling;
+use rayon::prelude::*;
 
 use super::{Lookup, Shape, Triangulation};
 
@@ -29,18 +30,28 @@ impl<'t> Heights<'t> {
     /// as they are sorted.
     pub(crate) const MAKING: f64 = 16.0;
 
-    /// Those of a triangulation.
+    /// Those of a triangulation, `None` when `stop` said so. It is asked between the steps,
+    /// of which none takes longer than a sort.
     ///
     /// # Errors
     ///
     /// Scales of X and Y between which there is no distance.
-    pub fn new(of: &'t Triangulation) -> Result<Self, index::Error> {
+    pub fn new(
+        of: &'t Triangulation,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Self>, index::Error> {
+        if stop() {
+            return Ok(None);
+        }
         let (plane, sites, values) = of.places();
         let mut all = Vec::with_capacity(sites.len());
         let with_value = (sites.iter().zip(values)).filter(|(_, value)| value.is_finite());
         all.extend(with_value.map(|(&site, &value)| (site, value)));
         // One for each place. The order of the sites is that of the coordinates.
-        all.sort_unstable_by_key(|(site, _)| *site);
+        all.par_sort_unstable_by_key(|(site, _)| *site);
+        if stop() {
+            return Ok(None);
+        }
         // The number that is stored, which a negative scale turns around.
         let stored = |&([x, y], _): &([i32; 2], f64)| match plane {
             Some(plane) => plane.site(x, y),
@@ -48,15 +59,18 @@ impl<'t> Heights<'t> {
         };
         let [x, y] = [0, 1].map(|axis| all.iter().map(|v| stored(v)[axis]).collect::<Vec<_>>());
         let scaling = plane.map_or([Scaling::IDENTITY; 2], |plane| plane.scalings());
-        let vertices = KdTree::new(&Points::new([&x, &y], scaling, None)?);
+        let points = Points::new([&x, &y], scaling, None)?;
+        let Some(vertices) = KdTree::new_unless(&points, stop) else {
+            return Ok(None);
+        };
         drop((x, y));
         let values = all.iter().map(|(_, value)| *value).collect();
-        Ok(Self {
+        Ok(Some(Self {
             of,
             vertices,
             values,
             scaling,
-        })
+        }))
     }
 
     /// Whether there is no value for any point.

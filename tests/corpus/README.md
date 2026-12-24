@@ -112,7 +112,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-286 cases: 272 made by lasR and 14 hand-written; 274 have golden files, 12
+297 cases: 283 made by lasR and 14 hand-written; 285 have golden files, 12
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -158,6 +158,12 @@ check an error or a crash.
   `pit_fill_*` and `spikefree_*`, the last also on points of distinct heights;
   `filter_grid_*`, the three `sampling_*`, `sort_spatial` and the five
   `classify_*`, some with a filter or in chunks.
+- Whole pipelines of those stages as users of lasR write them (`user_*`),
+  after its README, tutorials and command line, over two tiles of 80 by 80 m
+  that are in the repository (`tests/data/terrain`): noise, surface and terrain
+  model; ground found and then modelled; heights normalised and written, in plots
+  of an inventory too; a canopy model filled and smoothed; all products in one
+  run. The random sampling and the trees of the originals are left out.
 - `write_las` to LAS and LAZ, merged and per chunk, with and without
   `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries.
 - The processing options (`processing_*`): the four strategies, `buffer`,

@@ -61,7 +61,9 @@ const CASES: &[Case] = &[
 /// the file, and in `normalize_raster_nearest` with 5 m.
 ///
 /// V329: lasR interpolates in `f64` on whole coordinates, and in a triangle that a point lies
-/// just beside. Exact fractions give our value in the two cases (run once, outside the tests).
+/// just beside. At that point exact fractions give our height. The Z of the `bcts` tiles is
+/// lasR's by them: 20.5 steps, which round to 21, and the subtraction in `f64` leaves us
+/// 20.4999… (run once, outside the tests).
 const DIFFER: &[(&str, &str, usize, f64)] = &[
     ("load_raster_dtm", "between", 859, f64::INFINITY),
     ("normalize_raster", "Z", 5, 0.0033),

@@ -19,7 +19,10 @@ impl Source for OfTriangulation {
         _: &PointCloud,
     ) -> Result<Box<dyn Values + 'c>, Error> {
         let of: &Triangulation = chunk.connected()?;
-        let heights = Heights::new(of).map_err(|error| Error::Stage(Box::new(error)))?;
+        let runner = chunk.runner();
+        let heights = Heights::new(of, &|| runner.is_stopped());
+        let heights = heights.map_err(|error| Error::Stage(Box::new(error)))?;
+        let heights = heights.ok_or(Error::Stopped)?;
         Ok(Box::new(OfChunk { of, heights }))
     }
 

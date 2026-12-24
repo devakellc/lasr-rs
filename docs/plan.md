@@ -1373,7 +1373,8 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   cells in 1,000 lie within the range of ten runs of lasR, widened by 1 mm. Two
   of its own runs differ in up to 515 of 160,000 cells, by up to 26 m, and after
   `pit_fill` in 3,419. Its noise has no seed that could be set, so the number of
-  runs is fixed and the range is kept as a golden file. It can be met (P3-1,
+  runs is fixed and the range is kept as a golden file, that of `chm_tin_first`,
+  which decides (D413). It can be met (P3-1,
   `docs/benchmarks.md`): of lasR's own further runs at most 0.37 cells in 1,000
   lie outside, and of the triangulation of QR-13 with the highest point of each
   place (D249) 0.10, after `pit_fill` 0.50. The DTM's tolerance does not hold
@@ -1395,6 +1396,59 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
 - The DTM pipeline takes no more wall time than lasR on a benchmark tile, with 1
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.
+
+What holds each line, prepared on 2026-12-24 when every stage of the phase but
+`transform_with` a raster or a triangulation was in. The phase is not met yet:
+P3-2 goes through this list again when P3b-5 is merged. `tools/bench/terrain.sh`
+measures every line but the time beside lasR, on the three clouds, and says
+which hold; its numbers are in `docs/benchmarks.md`, P3-2. "Square" is the 200
+by 200 m of the tile, "the script" is that one, and "the corpus"
+`the_rasters_of_the_corpus_are_those_of_lasr` in `rasters.rs` of `lasr-cli`,
+with its large fixtures.
+
+| Line | Tests | Not held by a test |
+|---|---|---|
+| DTM | `the_cells_are_those_of_lasr` and its large fixtures in `rasters/dtm.rs` of `lasr-engine`: 2 m on `Topography.las`, whole and in chunks, 0.5 m on `MixedConifer.las`. `rasters/users.rs`: 1 m on two small tiles | `Topography.las` at 0.5 and 1 m and the square: the script |
+| Normalised heights | `points_as_lasr_wrote_them` and its large fixtures in `write_las/transform.rs`, the cases `normalize_*`. `rasters/users.rs` and `run.rs` of `lasr-cli`: `user_normalize_chm`, `user_normalize_write`, `user_csf_normalize`, `user_plots` and `user_products` | The square: the script |
+| Pit-free CHM | `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`, the kernels on rasters of lasR. The corpus: `pit_fill_topography`, of 2 m, and `pit_fill_chm`, of 1 m on `MixedConifer.las` | 0.5 m, on `MixedConifer.las` and on the square: the script |
+| `spikefree` | `every_cell_is_that_of_lasr` in `spikefree_golden.rs`, the kernel. The corpus: `spikefree_distinct` and `spikefree_mixed` | `Topography.las` and the square whole: the script |
+| CHM of first returns | `chm_tin_first` in `rasters/dtm.rs`, 0.5 m on 60 by 60 m of `MixedConifer.las` against the range of ten runs, before and after `pit_fill`: it decides (D413) | The three clouds whole, as evidence: the script |
+| `classify_with_csf` | `golden_files_of_lasr` and its large fixtures in `csf/tests.rs` of `lasr-algo`, the kernel; `large_fixtures_the_classes_are_those_of_lasr` in `points/cloth.rs`, the stage | The square: the script |
+| `classify_with_ptd` | `the_classes_are_those_of_lasr_where_no_point_lies_on_a_side` in `ptd_golden.rs`, the kernel; `points/densify.rs`, the stage | The square: the script |
+| Time of the DTM (QR-3, QR-6) | None, being a time | The piece `dtm` of `night.sh`, which has not run |
+
+Of VF-4, for the stages of this phase that run:
+
+- Equivalence: `every_kind_of_source_gives_the_same_terrain` in `rasters/users.rs`
+  makes the ground and the surface of one dataset as LAS, LAZ, COPC and EPT, which
+  are the same cells. A LAZ file with LAX is not among them.
+- Chunking: a terrain model in chunks is that of one chunk but for the cells that
+  a warning counts (`chunks_say_which_cells_they_do_not_know`, on a large fixture
+  too), and but for those behind a stage with a rule for each chunk, which another
+  warning names (`stages_that_decide_by_chunk_are_named`; D254, D256).
+- Determinism: those rasters are the same bytes with 1, 2, 3 and 8 threads.
+
+Whole pipelines as users of lasR write them, after its README, tutorials and
+command line, are the cases `user_*` of the corpus. Of ten, `user_chm_smooth`,
+`user_dsm_dtm`, `user_dtm_ground_only` and `user_ground_dtm` run, and every cell
+of their rasters is that of lasR, and `user_denoise`, whose files are.
+`rasters/users.rs` names the five that wait for P3b-5, and fails when one of them
+runs and is not held against lasR. Four cases give a buffer: without one lasR
+reads the largest that a stage needs and lasr-rs the sum (D339, V370), so that the
+threshold of noise is another, or the first points of the ground are.
+`user_ground_dtm` needs 51 m and had 50 at first: 1,586 of 12,714 cells differed,
+by up to 1.87 m, and none with 60.
+
+The gaps, beside the stages that are not there yet:
+
+- `night.sh` measures `dtm` over one tile in one chunk. No piece has a terrain
+  pipeline over the four tiles, whose chunks read a buffer of their neighbours,
+  nor one that writes normalised points, and the peak memory of `dtm` has no
+  verdict, though QR-3 asks for one.
+- QR-1 and QR-2 have nothing of their own in this phase; the piece `engine`
+  measures them.
+- `docs/pipelines.md` has a tested pipeline from points to a terrain and a surface
+  model. Normalised points join it with P3b-5.
 
 ## 9. Phase 4: trees and vectors
 

@@ -1,5 +1,7 @@
 //! What a [`Triangulation`] says of places, against one of all points.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use lasr_core::attribute::canonical;
 use lasr_core::column::ValuesMut;
 use lasr_core::{BoundingBox, Schema};
@@ -33,6 +35,10 @@ fn cloud(points: &[([i32; 3], u16)]) -> PointCloud {
 
 fn made(cloud: &PointCloud, attribute: &str, max_edge: f64, known: Known) -> Triangulation {
     Triangulation::new(cloud, None, attribute, max_edge, known, &|| false).unwrap()
+}
+
+fn heights_of(made: &Triangulation) -> Heights<'_> {
+    Heights::new(made, &|| false).unwrap().unwrap()
 }
 
 /// Points in the box from 0 to 100 by 100 m: some everywhere, some close together, some
@@ -78,13 +84,19 @@ fn turn(angle: f64, by: f64) -> Matrix {
 #[test]
 #[cfg_attr(miri, ignore = "many points")]
 fn what_is_sure_is_what_all_points_say() {
-    let mut r = Random::new(77);
     let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
     let whole = bounds([0.0, 0.0, 100.0, 100.0]);
-    let (mut sure, mut unsure, mut wrong) = ([0; 4], 0, 0);
-    let mut by_edge = 0;
-    let (mut sure_heights, mut unsure_heights, mut wrong_heights) = (0, 0, 0);
-    for round in 0..240 {
+    // Places as far around one as 1.
+    let around: Vec<[f64; 2]> = (0..128_u32)
+        .map(|k| {
+            let (s, c) = (f64::from(k % 32) / 32.0 * std::f64::consts::TAU).sin_cos();
+            [c, s].map(|v| v * f64::from(1 + k / 32) / 4.0)
+        })
+        .collect();
+    let of_round = |round: usize| {
+        let mut r = Random::new(77 + round as u64);
+        let (mut sure, mut unsure, mut wrong, mut by_edge) = ([0; 4], 0, 0, 0);
+        let (mut sure_heights, mut unsure_heights, mut wrong_heights) = (0, 0, 0);
         let all = points(&mut r);
         let disc = Query::Circle {
             x: r.unit() * 100.0,
@@ -121,8 +133,7 @@ fn what_is_sure_is_what_all_points_say() {
         let both = matrices.iter().copied().reduce(|a, b| a.then(&b));
         let everywhere = made(&moved(&all), "Intensity", max_edge, Known::everything());
         let mut expected = everywhere.lookup();
-        // The heights take longer: in some rounds, with every kind of chunk among them.
-        let of_all = (round % 5 < 2).then(|| Heights::new(&everywhere).unwrap());
+        let of_all = heights_of(&everywhere);
         for chunk in chunks.iter() {
             let region = chunk.kept().unwrap();
             let is_in = |(p, _): &([i32; 3], u16)| {
@@ -136,18 +147,16 @@ fn what_is_sure_is_what_all_points_say() {
             };
             // In some rounds an earlier stage took points out near the edge of the region,
             // for what it had not read, and left others there that should be gone (D344).
-            let judged = if round % 5 == 0 { 4.0 } else { 0.0 };
+            let judged = if round.is_multiple_of(5) { 4.0 } else { 0.0 };
             // Within reach of a place of the catalog that the chunk did not read.
             let is_near = |(p, _): &([i32; 3], u16)| {
-                let is_missing = |k: u32| {
-                    let (s, c) = (f64::from(k % 32) / 32.0 * std::f64::consts::TAU).sin_cos();
-                    let away = judged * f64::from(1 + k / 32) / 4.0;
-                    let x = f64::from(p[0]) * STEP + c * away;
-                    let y = f64::from(p[1]) * STEP + s * away;
+                let is_missing = |by: &[f64; 2]| {
+                    let x = f64::from(p[0]) * STEP + by[0] * judged;
+                    let y = f64::from(p[1]) * STEP + by[1] * judged;
                     let is_there = [x, y].iter().all(|v| (0.0..=100.0).contains(v));
                     is_there && !region.contains(x, y)
                 };
-                judged > 0.0 && (0..128).any(is_missing)
+                judged > 0.0 && around.iter().any(is_missing)
             };
             let read = all.iter().copied().filter(is_in);
             let mut read: Vec<_> = read
@@ -164,7 +173,7 @@ fn what_is_sure_is_what_all_points_say() {
             let known = Known::new(&chunks, &chunk, (both, &matrices), STEP, 0.0, judged);
             let made = made(&moved(&read), "Intensity", max_edge, known);
             let mut lookup = made.lookup();
-            let heights = of_all.as_ref().map(|_| Heights::new(&made).unwrap());
+            let of_chunk = heights_of(&made);
             let frame = chunk.frame();
             for _ in 0..80 {
                 // On a point, on a step, or anywhere, near the core.
@@ -185,20 +194,18 @@ fn what_is_sure_is_what_all_points_say() {
                 };
                 let to = |m: &Matrix| m.point([place[0], place[1], 0.0]);
                 let [x, y, _] = both.as_ref().map_or([place[0], place[1], 0.0], to);
-                if let (Some(of_all), Some(of_chunk)) = (&of_all, &heights) {
-                    // What `transform_with` gives a point there.
-                    let stored = [x, y].map(|v| (v / STEP).round() as i32);
-                    let scaling = [Scaling::new(STEP, 0.0).unwrap(); 2];
-                    let (height, is_sure) = of_chunk.at(&mut lookup, stored, scaling);
-                    let (of_all, all_sure) = of_all.at(&mut expected, stored, scaling);
-                    assert!(all_sure);
-                    if is_sure {
-                        assert_eq!(height, of_all, "{round}: {place:?}");
-                        sure_heights += 1;
-                    } else {
-                        wrong_heights += usize::from(height != of_all);
-                        unsure_heights += 1;
-                    }
+                // What `transform_with` gives a point there.
+                let stored = [x, y].map(|v| (v / STEP).round() as i32);
+                let scaling = [Scaling::new(STEP, 0.0).unwrap(); 2];
+                let (height, is_sure) = of_chunk.at(&mut lookup, stored, scaling);
+                let (right, all_sure) = of_all.at(&mut expected, stored, scaling);
+                assert!(all_sure);
+                if is_sure {
+                    assert_eq!(height, right, "{round}: {place:?}");
+                    sure_heights += 1;
+                } else {
+                    wrong_heights += usize::from(height != right);
+                    unsure_heights += 1;
                 }
                 let (found, right) = (lookup.find(x, y), expected.find(x, y));
                 assert!(right.is_sure && right.is_surely_outside == right.is_outside);
@@ -219,7 +226,40 @@ fn what_is_sure_is_what_all_points_say() {
                 }
             }
         }
-    }
+        [
+            sure[0],
+            sure[1],
+            sure[2],
+            sure[3],
+            unsure,
+            wrong,
+            by_edge,
+            sure_heights,
+            unsure_heights,
+            wrong_heights,
+        ]
+    };
+    let next = AtomicUsize::new(0);
+    let rounds = || {
+        let mut sum = [0; 10];
+        while let round @ 0..240 = next.fetch_add(1, Ordering::Relaxed) {
+            let of = of_round(round);
+            sum.iter_mut().zip(of).for_each(|(sum, of)| *sum += of);
+        }
+        sum
+    };
+    let sums = std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(rounds)).collect();
+        let of = threads.into_iter().map(|thread| match thread.join() {
+            Ok(sum) => sum,
+            Err(what) => std::panic::resume_unwind(what),
+        });
+        of.collect::<Vec<_>>()
+    });
+    let of = |at: usize| sums.iter().map(|sum| sum[at]).sum::<usize>();
+    let (sure, unsure, wrong, by_edge) = ([0, 1, 2, 3].map(of), of(4), of(5), of(6));
+    let (sure_heights, unsure_heights, wrong_heights) = (of(7), of(8), of(9));
     // With a value, without one in the hull, and beyond it; and those that are not sure
     // are often wrong indeed.
     assert!(
@@ -228,7 +268,7 @@ fn what_is_sure_is_what_all_points_say() {
     );
     assert!(wrong > 1000 && unsure < 8 * wrong, "{unsure} {wrong}");
     assert!(
-        sure_heights > 2000 && wrong_heights > 400 && unsure_heights < 8 * wrong_heights,
+        sure_heights > 5000 && wrong_heights > 1000 && unsure_heights < 8 * wrong_heights,
         "{sure_heights} {unsure_heights} {wrong_heights}"
     );
     // Without a value because `max_edge` reaches no farther than what was read.
@@ -503,7 +543,7 @@ fn outside_the_nearest_vertex_counts() {
         let scaling: [Scaling; 2] = [cloud.schema().coordinates()[0], y];
         let made = made(&cloud, "Z", 0.0, Known::everything());
         assert_eq!(made.has_triangles(), round % 4 == 3);
-        let heights = Heights::new(&made).unwrap();
+        let heights = heights_of(&made);
         assert!(!heights.is_empty());
         let mut lookup = made.lookup();
         // In steps, exact.
@@ -559,16 +599,101 @@ fn a_vertex_without_a_value_is_not_the_nearest() {
         };
         column.copy_from_slice(&times);
         let made = made(&cloud, "gpstime", 0.0, Known::everything());
-        let heights = Heights::new(&made).unwrap();
+        let heights = heights_of(&made);
         assert_eq!(heights.is_empty(), right.is_none());
         let found = heights.at(&mut made.lookup(), [-5, 0], scaling);
         assert_eq!(found, (right, true));
     }
     let empty = Triangulation::empty(0.0, Known::everything());
-    let heights = Heights::new(&empty).unwrap();
+    let heights = heights_of(&empty);
     assert!(heights.is_empty());
     assert_eq!(
         heights.at(&mut empty.lookup(), [0, 0], scaling),
         (None, true)
     );
+}
+
+/// ST-11: a point beside all triangles is not sure while a place nearer than the nearest
+/// vertex that the chunk read is one that it did not.
+#[test]
+fn a_nearer_vertex_that_was_not_read_makes_a_height_unsure() {
+    let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
+    let sources = [[0.0, 0.0, 50.0, 100.0], [50.0, 0.0, 100.0, 100.0]].map(|b| Source {
+        stem: "s".into(),
+        bounds: bounds(b),
+    });
+    let cutting = Cutting {
+        chunk: 0.0,
+        queries: &[],
+        noprocess: None,
+        buffer: Buffer::new(20.0, []).unwrap(),
+    };
+    let chunks = Chunks::new(sources.into(), &cutting).unwrap();
+    let chunk = chunks.iter().next().unwrap();
+    let read = [
+        ([700, 2800, 0], 1),
+        ([1250, 3600, 0], 1),
+        ([2000, 500, 0], 1),
+    ];
+    let mut all = read.to_vec();
+    all.push(([7100, 6000, 0], 9));
+    let scaling = [Scaling::new(STEP, 0.0).unwrap(); 2];
+    let at = |points: &[_], known| {
+        let made = made(&cloud(points), "Intensity", 0.0, known);
+        let mut lookup = made.lookup();
+        // Whatever was not read, no triangle can hold this place.
+        assert!(lookup.find(40.0, 90.0).is_surely_outside);
+        heights_of(&made).at(&mut lookup, [4000, 9000], scaling)
+    };
+    let known = Known::new(&chunks, &chunk, (None, &[]), STEP, 0.0, 0.0);
+    assert_eq!(at(&read, known), (Some(1.0), false));
+    assert_eq!(at(&all, Known::everything()), (Some(9.0), true));
+}
+
+/// A point exactly on the outline of the triangles lies in them: its value is that between
+/// the corners, not that of the nearest one.
+#[test]
+fn a_point_on_the_outline_is_within_it() {
+    let corners = [([0, 0, 0], 0), ([1000, 2000, 0], 10), ([2000, 0, 0], 20)];
+    let made = made(&cloud(&corners), "Intensity", 0.0, Known::everything());
+    let heights = heights_of(&made);
+    let scaling = [Scaling::new(STEP, 0.0).unwrap(); 2];
+    let mut lookup = made.lookup();
+    for (stored, right) in [
+        // On each side, one of them level, and at a corner.
+        ([500, 1000], 5.0),
+        ([1500, 1000], 15.0),
+        ([500, 0], 5.0),
+        ([1000, 2000], 10.0),
+        // A step beside a side the nearest corner counts.
+        ([500, -1], 0.0),
+    ] {
+        let found = heights.at(&mut lookup, stored, scaling);
+        assert_eq!(found, (Some(right), true), "{stored:?}");
+    }
+}
+
+/// EN-45: whoever asks for the heights can stop, at each question.
+#[test]
+fn heights_can_be_stopped() {
+    let made = made(
+        &cloud(&points(&mut Random::new(3))),
+        "Z",
+        0.0,
+        Known::everything(),
+    );
+    let asked = AtomicUsize::new(0);
+    let count = || asked.fetch_add(1, Ordering::Relaxed);
+    let ask = || {
+        count();
+        false
+    };
+    assert!(Heights::new(&made, &ask).unwrap().is_some());
+    let questions = asked.load(Ordering::Relaxed);
+    assert!(questions > 1);
+    for after in 0..questions {
+        asked.store(0, Ordering::Relaxed);
+        let stop = || count() >= after;
+        assert!(Heights::new(&made, &stop).unwrap().is_none(), "{after}");
+    }
 }

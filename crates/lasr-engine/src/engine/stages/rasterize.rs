@@ -25,8 +25,8 @@ use crate::pipeline::Operation;
 use crate::plan;
 use crate::printable;
 use crate::raster::{
-    ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Moved, Patch, RasterWindow,
-    Regions, Store, store_memory,
+    Beyond, ChunkCells, Cloud, Complete, FileCells, Layout, Merge, MergedCells, Metrics, Moved,
+    Patch, RasterWindow, Regions, Store, store_memory,
 };
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
@@ -43,6 +43,9 @@ pub(super) struct Rasterize<'p, 'c> {
     /// The largest edge of the triangles that count, where it says which cells have no
     /// value: above 0, and not behind stages that judge points.
     max_edge: Option<f64>,
+    /// The stage, where it says how many cells are not sure: it writes a raster of a
+    /// triangulation, or one made of that, and no later stage one made of its own.
+    says_unsure: Option<String>,
     keep_going: bool,
     /// The memory of the store of the run.
     limit: u64,
@@ -254,13 +257,14 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         };
         // What a surface or a triangulation has between files goes by the points that its
         // chunk has, and is not in the raster of the run either (D354, D357).
-        let regions = match &windows {
-            Some(windows)
-                if matches!(makes, Makes::Surface(_) | Makes::Triangles(_))
-                    && !chunks.by_query()
-                    && moved.is_none() =>
-            {
-                Some(Regions::new(windows, chunks)?)
+        let beyond = match &makes {
+            Makes::Surface(_) => Some(Beyond::Points),
+            Makes::Triangles(_) => Some(Beyond::Nothing),
+            Makes::Metrics(..) | Makes::Filtered(_) => None,
+        };
+        let regions = match (&windows, beyond) {
+            (Some(windows), Some(beyond)) if !chunks.by_query() && moved.is_none() => {
+                Some(Regions::new(windows, chunks, beyond)?)
             }
             _ => None,
         };
@@ -278,8 +282,15 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let mut claims = plan.claims();
                 claims.claim_beside(&owner, path, AUX)
             });
-            // Behind a matrix there is one chunk.
-            let is_shared = matches!(makes, Makes::Triangles(None));
+            // Behind a matrix there is one chunk. With `independent_files` a filter leaves
+            // to the ranks which chunk has a cell, and each is sure.
+            let is_shared = match &makes {
+                Makes::Triangles(moved) => moved.is_none(),
+                Makes::Filtered(filtered) => {
+                    filtered.is_of_triangles() && moved.is_none() && !independent
+                }
+                _ => false,
+            };
             To::Run(Box::new(Merged {
                 cells,
                 neighbours: is_shared.then(|| Neighbours::new(chunks)).flatten(),
@@ -357,7 +368,17 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
-        let made = plan.pipeline().connection(index);
+        let maker = plan.pipeline().maker(index);
+        let is_of_triangles = matches!(
+            plan.pipeline().stages()[maker].operation(),
+            Operation::RasterizeTriangulation { .. }
+        );
+        let is_last = stage.output().is_some() && !plan.pipeline().is_written_later(index);
+        let says = is_of_triangles && is_last;
+        let made = plan
+            .pipeline()
+            .connection(maker)
+            .filter(|_| is_of_triangles);
         let max_edge = made.and_then(|made| match plan.pipeline().stages()[made].operation() {
             // Behind stages that judge points a larger buffer does not say it.
             Operation::Triangulate { max_edge, .. } if plan.judged(made) == 0.0 => Some(*max_edge),
@@ -367,6 +388,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             plan,
             makes,
             max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
+            says_unsure: says.then(|| setup.name().to_string()),
             crs,
             keep_going: false,
             limit: 0,
@@ -438,6 +460,17 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         Ok(RasterWindow::new(&cells, complete, &layout, patches))
     }
 
+    /// The other chunks that may write cells of a chunk in the raster of the run, where
+    /// one alone is to write each.
+    fn others(&self, chunk: &plan::Chunk, beside: Option<u32>) -> Result<Vec<Writer>, Error> {
+        let To::Run(merged) = &self.to else {
+            return Ok(Vec::new());
+        };
+        let all = merged.neighbours.as_ref();
+        let others = all.map(|all| all.of(chunk, self.plan.chunks(), &merged.cells, beside));
+        Ok(others.transpose()?.unwrap_or_default())
+    }
+
     /// What the triangulation of a chunk gives to the cells that it writes, and to the
     /// window for later stages.
     fn interpolated(&self, chunk: &StageChunk<'_>, moved: Option<&Matrix>) -> Result<Part, Error> {
@@ -445,14 +478,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let check = || chunk.runner().check();
         let mut part = Part::default();
         if let Some(cells) = self.cells(chunk.plan())? {
-            let of_run = match &self.to {
-                To::Run(merged) => merged.neighbours.as_ref().map(|all| (all, &merged.cells)),
-                _ => None,
-            };
-            let others =
-                of_run.map(|(all, merged)| all.of(chunk.plan(), self.plan.chunks(), merged));
-            let others = others.transpose()?.unwrap_or_default();
-            let writer = Writer::new(cells, chunk.plan());
+            let others = self.others(chunk.plan(), None)?;
+            let writer = Writer::new(cells, chunk.plan(), false);
             let writes = Writes::new(&writer, &others, moved);
             let cells = writer.cells();
             let block = cells.block();
@@ -473,9 +500,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 is_in.as_ref().is_none_or(|is_in| is_in[at])
             };
             let of = Interpolated::new(made, cells.grid(), block, is_in, check)?;
-            let (complete, layout) = (of.complete(block), self.layout(&cells)?);
-            let patch = Patch::of_values(&layout, block.clone(), of.values);
-            let window = RasterWindow::new(&cells, &complete, &layout, vec![patch]);
+            let ((values, complete), layout) = (of.into_window(block), self.layout(&cells)?);
+            let patch = Patch::of_values(&layout, block.clone(), values);
+            let window = RasterWindow::new(&cells, complete, &layout, vec![patch]);
             part.window = Some(window);
         }
         Ok(part)
@@ -490,32 +517,42 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     ) -> Result<Part, Error> {
         let raster = chunk.connected_raster()?;
         let image = filtered.of(raster, &|| chunk.runner().check())?;
-        let patches = cells.map(|cells| -> Result<_, Error> {
-            Ok(vec![image.patch(raster, &self.layout(cells)?, cells)])
-        });
+        let sure = filtered.is_of_triangles().then(|| filtered.sure(raster));
+        let mut part = Part::default();
+        if let Some(cells) = cells {
+            let layout = self.layout(cells)?;
+            if let Some(sure) = &sure {
+                // One chunk has each cell, and says whether it is sure.
+                let others = self.others(chunk.plan(), Some(filtered.beside()))?;
+                let writer = Writer::new(cells.clone(), chunk.plan(), true);
+                let writes = Writes::new(&writer, &others, None);
+                let writes = |cell| writes.has(cell);
+                part.patches = vec![image.patch(raster, &layout, cells, &writes)];
+                if self.says_unsure.is_some() {
+                    part.unsure = image.unsure(raster, sure, cells, &writes);
+                }
+            } else {
+                part.patches = vec![image.patch(raster, &layout, cells, &|_| true)];
+            }
+        }
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
             let layout = self.layout(&cells)?;
-            let patch = image.patch(raster, &layout, &cells);
-            if !filtered.is_of_triangles() {
+            let patch = image.patch(raster, &layout, &cells, &|_| true);
+            let Some(sure) = &sure else {
                 return self.window(windows, chunk.plan(), vec![patch]);
-            }
+            };
             // The cells of a triangulation go by points that no distance tells: they say
             // themselves which are sure, and so do those made of them (ST-11).
-            let complete = windows.complete(self.plan.chunks(), chunk.plan(), filtered.reach());
-            let complete = complete.map_err(of_grid)?;
-            let sure = filtered.sure(raster);
-            let complete = cells.block().largest(|cell| {
+            let each = cells.block().cells().map(|cell| {
                 let [x, y] = cells.grid().centre(cell);
-                complete.contains(cell) && raster.cell(x, y).is_some_and(|cell| sure.has(cell))
+                raster.cell(x, y).is_some_and(|cell| sure.has(cell))
             });
-            Ok(RasterWindow::new(&cells, &complete, &layout, vec![patch]))
+            let complete = Complete::each(cells.block().clone(), each.collect());
+            Ok(RasterWindow::new(&cells, complete, &layout, vec![patch]))
         });
-        Ok(Part {
-            patches: patches.transpose()?.unwrap_or_default(),
-            window: window.transpose()?,
-            unsure: Unsure::default(),
-        })
+        part.window = window.transpose()?;
+        Ok(part)
     }
 
     /// Whether chunks add their cells to the raster of the run as they come: in a run
@@ -1262,7 +1299,9 @@ impl Execute for Rasterize<'_, '_> {
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         let width = self.plan.chunks().buffer().width();
-        if let Some(warning) = sum.unsure.warning(width, self.max_edge) {
+        let says = self.says_unsure.as_ref();
+        let warning = says.and_then(|stage| sum.unsure.warning(stage, width, self.max_edge));
+        if let Some(warning) = warning {
             run.warn(warning);
         }
         let merged = match &self.to {

@@ -159,6 +159,8 @@ tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
 tools/reference/run.sh heights           # tests/data/heights from Topography.las
 tools/reference/run.sh heights --check   # fail if it would change
+tools/reference/run.sh terrain           # tests/data/terrain from Topography.las
+tools/reference/run.sh terrain --check   # fail if it would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters

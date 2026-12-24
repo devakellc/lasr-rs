@@ -37,6 +37,7 @@ use boxes::{Edges, edges, grown, touch};
 use owner::Cell;
 use squares::{Lattice, Square};
 
+pub(crate) use buffer::is_raised;
 pub use buffer::{Buffer, Need, add_up};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};

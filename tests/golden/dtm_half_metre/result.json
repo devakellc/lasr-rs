@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/dtm_half_metre.tif"
+    ]
+  }
+]
