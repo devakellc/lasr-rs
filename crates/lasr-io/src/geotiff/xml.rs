@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 /// Adds `text` as the content of an element. GDAL's parser skips the spaces
-/// before a text but not a space given by its number, and gives lines ends as
-/// they are. A character that XML cannot hold becomes a space.
+/// before a text but not a space given by its number, and leaves the ends of
+/// lines as they are. A character that XML cannot hold becomes a space.
 pub(super) fn push(to: &mut String, text: &str) {
     let leading = text.len() - text.trim_start().len();
     for (i, c) in text.char_indices() {
