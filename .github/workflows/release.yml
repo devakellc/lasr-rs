@@ -1,0 +1,117 @@
+# The archives of a release (P2b-4a of the plan), for a tag `v*`. It ends in a
+# draft, which nobody but the owners sees: they read it and publish it by hand.
+#
+# By hand for a branch, which makes and tries the archives and no draft:
+#   gh workflow run release.yml --ref <branch>
+# Standard runners only, which cost nothing while the repository is public: larger
+# ones are billed.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest image of Linux: a program needs the glibc of the machine that
+          # links it, or a later one.
+          - { name: linux-x86_64, os: ubuntu-22.04 }
+          - { name: linux-aarch64, os: ubuntu-22.04-arm }
+          - { name: macos-aarch64, os: macos-latest }
+          # With the C runtime in the program, which not every machine has (QR-11).
+          - { name: windows-x86_64, os: windows-latest, rustflags: -C target-feature=+crt-static }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      # The oldest macOS that Rust supports on arm64, for the C code too.
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Nothing from a cache: a release is built from its sources alone.
+      - run: rustup toolchain install
+      - run: cargo build --release --locked --package lasr-cli
+      # Starts the program, looks into it and packs it.
+      - run: python3 tools/release/pack.py dist
+        env:
+          PYTHONUTF8: '1'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  checksums:
+    name: Checksums
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The artifacts of this run.
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" --pattern 'archive-*' --dir archives
+      - name: Name and check the archives
+        run: |
+          mkdir release
+          mv archives/*/* release/
+          cd release
+          [ "$(ls | wc -l)" = 4 ]
+          sha256sum -- * > ../SHA256SUMS
+          mv ../SHA256SUMS .
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  draft:
+    name: Draft release
+    if: ${{ github.ref_type == 'tag' }}
+    needs: checksums
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The one job that may write, and it makes a draft.
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" --name release --dir release
+      - name: The tag is the version of the program
+        run: ls release | grep --fixed-strings --line-regexp "lasr-${TAG#v}-linux-x86_64.tar.gz"
+      - name: Make the draft
+        run: |
+          gh release create "$TAG" --draft --verify-tag --title "lasr-rs ${TAG#v}" \
+            --notes "What this version has is in CHANGELOG.md, which every archive holds." \
+            release/*
