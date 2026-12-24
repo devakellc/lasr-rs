@@ -3550,7 +3550,37 @@ Before reading any point the planner decides what to read and how.
 - **EN-16.** A pipeline whose stages can all stream is run in streaming mode
   (6.4). A pipeline that reads no points (only headers) reads none.
 - **EN-17.** `lasr plan` prints the plan without executing it: chunks, buffer,
-  mode, attributes decoded, and the estimates of EN-13 in total.
+  mode, attributes decoded, and the estimates of EN-13 in total. It makes every
+  check of `lasr run` before the first point (EN-10), lists the units of every
+  chunk as a run does (EN-14), reads no point and writes no file. With `--json`
+  it writes one JSON object, with a line for each chunk and each source:
+  - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
+    and `memory`, with the `budget` and what is left of it for `chunks`
+    (EN-23), in bytes;
+  - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
+    sources whose headers were read, flags included; both empty when no point is
+    read;
+  - `sources`: `location`, `kind` and `point_count` of each, null when not known;
+  - `chunks`: for each its `index` and `name`; its `piece`, null when it was not
+    split (EN-12); the `bounds` of its core region, null when it is empty, and
+    its `circle`, null for a rectangle; the indices of the `sources` of its core
+    points and of the `buffer_sources` that give buffer points alone; `whole`,
+    why it was not split: `mode` (the memory does not depend on its size),
+    `stage`, `grid` (its size was given), `circle`, `sources` (it owns points of
+    several), `no_octree` or `fits`, and null for a piece; `stopped_at`, the
+    number of the `stop_if` stage that stops it (EN-46); `estimate`, with
+    `points_decoded`, `points_kept`, `bytes` read and `memory`, null when it
+    reads no point; and `error`, null unless it failed (EN-44);
+  - `kept_whole_by`: the stage for which no chunk was split, and why;
+  - `estimate`: the sums over the chunks, in which a unit counts for each chunk
+    that needs it; `bytes_once`, with a unit once among chunks that are listed
+    together; `largest_memory`, of a chunk; and `chunks_over_memory`, the number
+    of those that need more than there is for chunks, of which it warns.
+
+  Without `--json` it prints text for a person, with the first 20 chunks. The
+  layout of the text is not specified, and what an estimate comes to can change
+  from version to version. An error found while the units are listed is refused
+  as one of plan time, with `--keep-going` it is that of its chunk (OQ-207).
 
 ### 6.4 Scheduling and memory
 
@@ -4320,7 +4350,8 @@ is an execution detail and does not change results.
 
 ```text
 lasr run <pipeline.json> [options]    execute a pipeline, print the result
-lasr plan <pipeline.json> [options]   print the plan and its estimates
+lasr plan <pipeline.json> [options] [--json]
+                                      print the plan and its estimates (EN-17)
 lasr info <source>... [--json]        print headers and a catalog (CL-4)
 lasr version
 ```
@@ -4329,9 +4360,9 @@ Options common to `run` and `plan`:
 
 | Option | Meaning |
 |---|---|
-| `--threads N` | Size of the computation pool. Default: the thread count of EN-6, which is one thread when the pipeline has no `ncores` |
-| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB |
-| `--io-concurrency N` | Ceiling of the requests in flight |
+| `--threads N` | Size of the computation pool. Default: the thread count of EN-6, which is one thread when the pipeline has no `ncores`. As there, 0 is every thread available, and no more than these are used, here with a warning (OQ-205) |
+| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB; `1M` at least (OQ-208). Default: EN-22 |
+| `--io-concurrency N` | Ceiling of the requests in flight (IO-6), 1 to 1,024 (OQ-208). Default: 64 |
 | `--temp-dir DIR` | Directory for spill and scratch files instead of beside the outputs |
 | `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |
 | `--keep-going` | Continue after a failed chunk (EN-44) |
@@ -4340,27 +4371,36 @@ Options common to `run` and `plan`:
 | `--result FILE` | Write the result JSON to a file instead of standard output |
 | `--progress`, `--no-progress` | Override the pipeline's setting |
 
+The value of an option follows it, or is joined to it with `=`. One that starts
+with `-` must be joined, so that `--report --json` is refused and writes no file
+named `--json`. An option with a value is given once, and `--progress` not with
+`--no-progress`. The pipeline is a local file of 64 MiB at most, or a pipe, and
+not a URL. `lasr plan` checks the options that name files as `lasr run` does and
+writes none of them.
+
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
   is invalid, which includes every refusal at plan time (EN-10); 130, 143 or 129
-  when a signal stopped the run (EN-45). For `lasr run` and `lasr plan` a source
-  that is missing or cannot be read is found when the catalog is built, at plan
-  time, and gives 2. `lasr info` has no plan: it gives 1 when a source is
-  missing or cannot be read or the inputs make no catalog, and 2 only for what
-  is wrong in the command line itself, before any source is looked at (D101). A
-  result that cannot be written whole to standard output gives 1. A standard
-  output that was closed before the program started is the null device, on which
-  Rust opens it, and what is written there is written.
+  when a signal stopped the run (EN-45), which goes before the others. While a
+  run is planned a signal ends the program at once: nothing was written. For
+  `lasr run` and `lasr plan` a source that is missing or cannot be read is found
+  when the catalog is built, at plan time, and gives 2. `lasr info` has no plan:
+  it gives 1 when a source is missing or cannot be read or the inputs make no
+  catalog, and 2 only for what is wrong in the command line itself, before any
+  source is looked at (D101). A result that cannot be written whole to standard
+  output gives 1. A standard output that was closed before the program started
+  is the null device, on which Rust opens it, and what is written there is
+  written.
 - **CL-2.** Standard output carries what the command was asked for and nothing
   else: the result JSON of `lasr run`, the plan of `lasr plan`, the JSON or the
   text of `lasr info`, the text of `lasr version` and `lasr help` (D102).
   Progress, warnings, errors and the text of `info` stages go to standard
   error. Characters that act on a terminal, the controls and those that change
   the direction of text, are printed as escapes when they come from a file or
-  a name; in JSON as `\u009b`, which a parser reads as the character. An
-  argument that is refused is repeated only when it can be the name of a
-  command or an option, up to 20 letters and dashes: another may be a signed
-  URL (IO-4).
+  a name; in JSON as `\u009b`, which a parser reads as the character. The value
+  of an option that is refused is never repeated. Another argument that is
+  refused is repeated only when it can be the name of a command or an option, up
+  to 20 letters and dashes: another may be a signed URL (IO-4).
 - **CL-3.** `lasr version` prints the version of the program and the lasR
   commit whose JSON and behaviour it follows, with its tag, and whether
   network access is compiled in (AR-4).
@@ -5099,6 +5139,10 @@ they stay cheap:
 | OQ-177 | Which chunk decides the schema of a merged file when `stop_if` stops the first ones. D195 names chunk 0. Options: (a) the first chunk whose points are read, as built; (b) chunk 0 all the same: the file would take the attributes and the scale of a source of which it holds no point. Recommendation: (a) | Open |
 | OQ-178 | Whether an uncompressed LAS file is read in pieces whose boxes are kept, as IO-49 says for the chunks of a LAZ file. Options: (a) yes, by the million records, as built: 16 bytes for each piece, and later chunks leave out what lies beside them; (b) no: each chunk reads the whole file. Recommendation: (a) | Open |
 | OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) of local sources while the run is planned, whenever they have more points together than the limit, which costs no request; of remote ones while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk of every source while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
+| OQ-205 | What `--threads` says beyond the threads available. EN-6 caps what the pipeline asks for, in silence as lasR does, and lets the command line take precedence without saying whether it is capped. Options: (a) the rules of `ncores`: 0 is every thread available and no more than these are used, with a warning, since a user who typed the number should know, as built; (b) as many threads as asked, which only costs memory for work that is all computation. Recommendation: (a) | Open |
+| OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a) | Open |
+| OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a) | Open |
+| OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread, as built; (b) every number from 1. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -6909,3 +6953,14 @@ P2a-3b, read plans: what a run reads, decided before it reads points
   sequential unit, and EN-10 which errors come later.
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179.
+
+P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
+
+- EN-17 says what `lasr plan` does and gives the members of its JSON; `--json`
+  is in the usage of section 9 (OQ-206).
+- Section 9 says how values are given, which options exclude each other, the
+  defaults and limits of `--threads`, `--memory` and `--io-concurrency` (OQ-205,
+  OQ-208), and that the pipeline is a local file or a pipe.
+- CL-1: a signal goes before every other status, and ends the program at once
+  while a run is planned. CL-2: no value of an option is repeated.
+- New: OQ-205 to OQ-208.
