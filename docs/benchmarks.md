@@ -3323,6 +3323,9 @@ compared. The memory is what the resident set grew by, without the input.
 | 1,000,000 on a square grid | 0.89 to 1.83 | 65 | 1.28 to 2.08 | 136 |
 | 1,000,000 nearly on one circle | 3.7, 4.1 | 58 | 48 to 57 | 121 |
 
+- Three more pairs, measured while the load was highest, are not in the table:
+  2.58 against 3.48 s and 1.41 against 2.22 s for the ground points, and 67.9
+  against 85.8 s for those at random.
 - The points are numbered in the order in which they are added, so that the
   neighbours of a point are near it in memory. That is most of the difference
   for points that come at random.

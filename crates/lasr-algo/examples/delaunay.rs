@@ -7,8 +7,8 @@
 //! delaunay IN [OUT]       pairs of i32, X and Y, little-endian
 //! ```
 //!
-//! OUT takes the triangles as triples of u32, IN.xy of a KIND its points, for a
-//! comparison with another program. Run it pinned to one CPU
+//! OUT takes the triangles as triples of u32, and OUT.xy the points of a KIND, for
+//! a comparison with another program. Run it pinned to one CPU
 //! (`taskset -c 5`, `RAYON_NUM_THREADS=1`) beside what it is compared with.
 
 use std::time::Instant;
