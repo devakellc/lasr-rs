@@ -301,6 +301,14 @@ impl Connectable for Triangulation {
     }
 }
 
+/// What the run is told: one that was asked to stop has no defect of its own.
+fn of_run(error: delaunay::Error) -> Error {
+    match error {
+        delaunay::Error::Stopped => Error::Stopped,
+        error => Error::Stage(Box::new(error)),
+    }
+}
+
 /// The stage. It does nothing when no stage takes what it makes.
 pub(super) struct Triangulate<'p> {
     stage: &'p Stage,
@@ -373,10 +381,7 @@ impl Execute for Triangulate<'_> {
             known,
             &|| runner.is_stopped(),
         );
-        made.map(Some).map_err(|error| match error {
-            delaunay::Error::Stopped => Error::Stopped,
-            error => Error::Stage(Box::new(error)),
-        })
+        made.map(Some).map_err(of_run)
     }
 
     fn take(

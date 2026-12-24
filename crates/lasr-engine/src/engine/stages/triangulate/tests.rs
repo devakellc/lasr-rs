@@ -306,10 +306,39 @@ fn it_stops_and_refuses() {
     let cloud = cloud(&[([0, 0, 0], 0), ([300, 0, 300], 0), ([0, 400, 0], 0)]);
     let known = Known::everything;
     let stopped = Triangulation::new(&cloud, None, "Z", 0.0, known(), &|| true);
-    assert_eq!(stopped.unwrap_err(), delaunay::Error::Stopped);
+    let error = stopped.unwrap_err();
+    assert_eq!(error, delaunay::Error::Stopped);
+    assert!(matches!(of_run(error), Error::Stopped));
     let mut apart = cloud;
     let [x, _, z] = apart.schema().coordinates();
     apart.set_coordinates([x, Scaling::new(1e-12, 0.0).unwrap(), z]);
     let refused = Triangulation::new(&apart, None, "Z", 0.0, known(), &|| false);
-    assert!(refused.is_err());
+    assert!(matches!(of_run(refused.unwrap_err()), Error::Stage(_)));
+}
+
+/// An attribute can hold what is no number: there is no value then, and a corner
+/// without one takes it from no other triangle.
+#[test]
+fn a_value_that_is_no_number_is_none() {
+    let corners = [
+        ([0, 0, 0], 0),
+        ([0, 200, 0], 0),
+        ([200, 0, 0], 0),
+        ([200, 201, 0], 0),
+    ];
+    let mut cloud = cloud(&corners);
+    cloud.add_attribute(canonical::GPS_TIME).unwrap();
+    let ValuesMut::F64(column) = cloud.values_mut(4) else {
+        panic!("the time")
+    };
+    column.copy_from_slice(&[f64::NAN, 1.0, 1.0, 1.0]);
+    let made = made(&cloud, "gpstime", 0.0, Known::everything());
+    let mut lookup = made.lookup();
+    let of = |value| Found {
+        value,
+        is_sure: true,
+        is_outside: false,
+    };
+    assert_eq!(lookup.find(0.5, 0.5), of(None));
+    assert_eq!(lookup.find(1.5, 1.5), of(Some(1.0)));
 }
