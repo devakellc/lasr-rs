@@ -79,7 +79,7 @@ fn cases() -> [Case; 5] {
         of(&json!({}), circles, false, 1024),
         of(&small, json!({}), true, 512),
         // It took 835 to 1,166 MiB in 24 runs on a busy machine, of which what glibc
-        // keeps of freed blocks is a part that differs from run to run (OQ-296): the
+        // keeps of freed blocks is a part that differs from run to run (D326): the
         // limit is 18 % above the highest. When the chunks do not wait for the first
         // units it takes more than 2,500.
         Case {
