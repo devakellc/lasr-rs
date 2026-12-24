@@ -202,9 +202,12 @@ mod tests {
             .collect()
     }
 
+    /// The place, the size and the points of the entry of each key.
+    type Entries = BTreeMap<[i32; 4], (u64, i32, i32)>;
+
     /// Walks the pages from the root, and gives the nodes and the entries of
     /// each page. A key is below that of its page.
-    fn walk(made: &Pages, at: u64) -> (BTreeMap<[i32; 4], (u64, i32, i32)>, Vec<usize>) {
+    fn walk(made: &Pages, at: u64) -> (Entries, Vec<usize>) {
         let (mut nodes, mut sizes) = (BTreeMap::new(), Vec::new());
         let mut todo = vec![([0; 4], at, made.root as i32)];
         let mut seen = 0;

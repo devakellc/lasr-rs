@@ -289,3 +289,48 @@ impl<W: Write + Seek> LasWriter<W> {
             .map_err(|e| plan.io(e))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::location::Location;
+    use lasr_core::attribute::Scaling;
+    use lasr_core::cloud::Header;
+    use lasr_core::schema::Schema;
+
+    /// A node counts as many points as an entry of the hierarchy, and no
+    /// more.
+    #[test]
+    fn a_node_of_more_points_than_31_bits_count() {
+        let s = Scaling::new(0.01, 0.0).unwrap();
+        let schema = Schema::new(s, s, s);
+        let content = LasContent {
+            location: &Location::Local("big.copc.laz".into()),
+            schema: &schema,
+            crs: None,
+            header: &Header::default(),
+            source: None,
+            extended_source: false,
+            single_source: true,
+            timed_sources: &[],
+            most_points: None,
+            changed: &[],
+        };
+        let options = LasOptions {
+            compressed: true,
+            ..LasOptions::default()
+        };
+        let info = Record::new("copc", 1, false, vec![0; 160]);
+        let plan = LasPlan::of_copc(&options, &content, info).unwrap();
+        let records = plan.pack(&PointCloud::new(schema, 3), 0..3, None).unwrap();
+        for (before, sound) in [(MOST - 3, true), (MOST - 2, false)] {
+            let mut chunk = plan.chunk().unwrap();
+            // As if they had been added.
+            chunk.stats.points = before;
+            match chunk.add(&records) {
+                Ok(()) => assert!(sound && chunk.end().unwrap().points() == MOST),
+                Err(e) => assert!(!sound && e.to_string().contains("2147483648 points"), "{e}"),
+            }
+        }
+    }
+}
