@@ -934,7 +934,7 @@ fn hrefs_are_resolved_against_the_vpc() {
     let c = build(&[path]).unwrap();
     let mut expected: Vec<Location> = hrefs
         .iter()
-        .map(|(_, p)| Location::Local(p.clone()))
+        .map(|(_, p)| Location::local(p.clone()))
         .collect();
     expected.push(Location::parse(url).unwrap());
     expected.push(Location::parse("s3://bucket/f.laz").unwrap());
@@ -977,7 +977,7 @@ fn an_href_leaves_a_linked_directory_as_the_file_system_does() {
         panic!()
     };
     let real = |p: &PathBuf| p.canonicalize().unwrap();
-    assert_eq!(real(found), real(&right));
+    assert_eq!(real(&found.on_disk().into()), real(&right));
 }
 
 /// The files of a VPC are looked for before anything is read, and none is

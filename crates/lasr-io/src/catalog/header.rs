@@ -11,10 +11,8 @@ use std::collections::HashMap;
 use std::fs::Metadata;
 use std::io;
 use std::ops::Range;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc;
-use std::thread;
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::crs::Crs;
@@ -26,7 +24,7 @@ use crate::copc::is_copc;
 use crate::ept::EptDataset;
 use crate::error::{Error, Failure, guarded};
 use crate::las::{FileHeader, LasFile, PointFormat};
-use crate::location::Location;
+use crate::location::{LocalPath, Location};
 use crate::source::{
     ByteSource, ByteSources, LastRequest, LocalFile, Reached, Version, expect_length,
     expect_version, forget_metadata, last_request, read_metadata_until, version,
@@ -394,9 +392,7 @@ pub(super) fn read_all(
                 }
             }
         };
-        let spawned = thread::Builder::new()
-            .name("lasr-headers".into())
-            .spawn(work);
+        let spawned = sources.threads().spawn("lasr-headers", work);
         readers += usize::from(spawned.is_ok());
     }
     drop(sender);
@@ -581,13 +577,13 @@ impl ByteSource for AsMetadata {
 
 /// Refuses what is not a regular file: opening a named pipe that the files of
 /// a VPC may name would wait for ever (EN-42).
-pub(super) fn regular(path: &Path) -> Result<Metadata, Error> {
+pub(super) fn regular(path: &LocalPath) -> Result<Metadata, Error> {
     let error = |error| Error::File {
-        path: path.to_path_buf(),
+        path: path.given().to_owned(),
         range: None,
         error,
     };
-    let metadata = std::fs::metadata(path).map_err(error)?;
+    let metadata = std::fs::metadata(path.on_disk()).map_err(error)?;
     if metadata.is_file() {
         return Ok(metadata);
     }
@@ -629,8 +625,8 @@ pub(super) fn identity(location: &Location) -> Result<Identity<'_>, Error> {
     #[cfg(not(unix))]
     {
         let _ = metadata;
-        let path = path.canonicalize().map_err(|error| Error::File {
-            path: path.clone(),
+        let path = path.on_disk().canonicalize().map_err(|error| Error::File {
+            path: path.given().to_owned(),
             range: None,
             error,
         })?;
@@ -641,16 +637,18 @@ pub(super) fn identity(location: &Location) -> Result<Identity<'_>, Error> {
 /// Whether a LAX file lies beside a file, its extension replaced by `.lax` as
 /// LASlib replaces it (`LASindex::read`), and starts as one does. An index
 /// is an optimisation: one that cannot be read is no index, as in lasR.
-fn has_lax(path: &Path) -> bool {
-    let path = path.with_extension("lax");
+fn has_lax(path: &LocalPath) -> bool {
+    let path = path.renamed(|path| path.with_extension("lax"));
     regular(&path).is_ok()
-        && LocalFile::open(&path)
+        && LocalFile::open(path.on_disk())
             .and_then(|file| file.read(0..4))
             .is_ok_and(|start| start == b"LASX")
 }
 
 #[cfg(all(test, unix, not(miri)))]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     /// Two devices may each have a file of one number: both count.
@@ -661,7 +659,7 @@ mod tests {
         let metadata = std::fs::metadata(&path).unwrap();
         assert_ne!(metadata.dev(), 0);
         assert_eq!(
-            identity(&Location::Local(path)).unwrap(),
+            identity(&Location::local(path)).unwrap(),
             Identity::Node(metadata.dev(), metadata.ino())
         );
     }

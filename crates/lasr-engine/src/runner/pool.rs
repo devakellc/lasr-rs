@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
 
 use rayon::prelude::*;
 
@@ -37,6 +38,31 @@ pub struct Pool {
     /// The pool, `None` for the global one.
     own: Option<rayon::ThreadPool>,
     threads: NonZeroUsize,
+    /// Those of a pool of its own.
+    started: Vec<JoinHandle<()>>,
+}
+
+/// A pool of its own waits until its threads are gone. Rayon tells them to end and no more,
+/// and a run in another program leaves none behind (BN-5).
+impl Drop for Pool {
+    fn drop(&mut self) {
+        let Some(own) = self.own.take() else {
+            return;
+        };
+        // A thread that waits for itself would wait for ever.
+        let is_of_it = own.current_thread_index().is_some();
+        drop(own);
+        if !is_of_it {
+            join(&mut self.started);
+        }
+    }
+}
+
+fn join(threads: &mut Vec<JoinHandle<()>>) {
+    for thread in threads.drain(..) {
+        // Rayon catches the panics of jobs.
+        let _ = thread.join();
+    }
 }
 
 impl Pool {
@@ -72,6 +98,7 @@ impl Pool {
         let pool = Self {
             own: None,
             threads: held,
+            started: Vec::new(),
         };
         Ok((pool, warning))
     }
@@ -83,12 +110,24 @@ impl Pool {
     ///
     /// The system gives no threads.
     pub fn separate(threads: NonZeroUsize) -> Result<Self, Error> {
+        let mut started = Vec::new();
         let own = builder(threads)
+            .spawn_handler(|of_pool| {
+                let name = of_pool.name().unwrap_or("compute").to_owned();
+                let thread = thread::Builder::new().name(name);
+                started.push(thread.spawn(|| of_pool.run())?);
+                Ok(())
+            })
             .build()
-            .map_err(|error| Error::Threads(io::Error::other(error.to_string())))?;
+            .map_err(|error| {
+                // Those that the system gave are told to end.
+                join(&mut started);
+                Error::Threads(io::Error::other(error.to_string()))
+            })?;
         Ok(Self {
             threads: NonZeroUsize::new(own.current_num_threads()).unwrap_or(NonZeroUsize::MIN),
             own: Some(own),
+            started,
         })
     }
 

@@ -85,7 +85,7 @@ fn pool_of(threads: usize) -> ThreadPool {
 
 fn plan(raster: &Raster, crs: Option<&Crs>) -> GeoTiffPlan {
     let names = raster.bands().iter().map(|b| b.name());
-    let location = Location::Local("out/a.tif".into());
+    let location = Location::local("out/a.tif");
     GeoTiffPlan::new(&location, raster.grid(), names, crs).unwrap()
 }
 
@@ -148,7 +148,7 @@ impl LastTile {
     }
 
     fn write(&self) -> Vec<u8> {
-        let location = Location::Local("out/a.tif".into());
+        let location = Location::local("out/a.tif");
         let plan = GeoTiffPlan::new(&location, &self.0, ["a"], None).unwrap();
         let out = Cursor::new(Vec::new());
         plan.write(self, pool(), 4, out).unwrap().0.into_inner()

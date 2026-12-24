@@ -2,7 +2,8 @@
 //! never printed (IO-4). These tests need no network and run with and without
 //! the feature `remote`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lasr_io::{Error, Location, Url};
 
@@ -20,28 +21,22 @@ fn s3(bucket: &str, key: &str) -> Location {
 #[test]
 fn every_accepted_form() {
     let cases = [
-        ("tile.las", Location::Local(PathBuf::from("tile.las"))),
-        (
-            "data/a b.laz",
-            Location::Local(PathBuf::from("data/a b.laz")),
-        ),
+        ("tile.las", Location::local("tile.las")),
+        ("data/a b.laz", Location::local("data/a b.laz")),
         (
             "/data/tile.copc.laz",
-            Location::Local(PathBuf::from("/data/tile.copc.laz")),
+            Location::local("/data/tile.copc.laz"),
         ),
         (
             r"C:\data\tile.las",
-            Location::Local(PathBuf::from(r"C:\data\tile.las")),
+            Location::local(PathBuf::from(r"C:\data\tile.las")),
         ),
-        (
-            "C:/data/tile.las",
-            Location::Local(PathBuf::from("C:/data/tile.las")),
-        ),
+        ("C:/data/tile.las", Location::local("C:/data/tile.las")),
         (
             r"\\server\share\t.las",
-            Location::Local(PathBuf::from(r"\\server\share\t.las")),
+            Location::local(PathBuf::from(r"\\server\share\t.las")),
         ),
-        ("/vsistdin", Location::Local(PathBuf::from("/vsistdin"))),
+        ("/vsistdin", Location::local("/vsistdin")),
         ("http://h/x.laz", Location::Http(url("http://h/x.laz"))),
         ("https://h/x.laz", Location::Http(url("https://h/x.laz"))),
         (
@@ -233,7 +228,7 @@ fn derived_locations_follow_rfc_3986_and_keep_the_query_string() {
         http("https://h/ept-data/1-0-0-0.laz")
     );
 
-    let path = |parts: &[&str]| -> Location { Location::Local(parts.iter().collect()) };
+    let path = |parts: &[&str]| -> Location { Location::local(PathBuf::from_iter(parts)) };
     let vpc = Location::parse("data/vpc/catalog.vpc").unwrap();
     for (reference, expected) in [
         ("./x.copc.laz", path(&["data", "vpc", "x.copc.laz"])),
@@ -254,10 +249,7 @@ fn derived_locations_follow_rfc_3986_and_keep_the_query_string() {
     } else {
         "/abs/z.laz"
     };
-    assert_eq!(
-        vpc.resolve(absolute).unwrap(),
-        Location::Local(PathBuf::from(absolute))
-    );
+    assert_eq!(vpc.resolve(absolute).unwrap(), Location::local(absolute));
     assert_eq!(
         vpc.resolve("https://h/x.laz").unwrap(),
         http("https://h/x.laz")
@@ -553,4 +545,31 @@ fn no_combination_prints_a_secret() {
         }
     }
     assert_eq!(tried, 15 * 9 * 14 * 6 * 5 * 6);
+}
+
+/// What is shown stays as it was given, wherever the file is.
+#[test]
+fn a_relative_path_starts_where_it_is_told() {
+    let home: Arc<Path> = Path::new(if cfg!(windows) { r"C:\home" } else { "/home" }).into();
+    let there = |location: &Location| match location {
+        Location::Local(path) => path.on_disk().into_owned(),
+        _ => panic!("{location}"),
+    };
+    let vpc = Location::parse("in/a.vpc").unwrap();
+    assert_eq!(there(&vpc), Path::new("in/a.vpc"));
+    let vpc = vpc.starting_in(&home);
+    assert_eq!(vpc.to_string(), "in/a.vpc");
+    assert_eq!(there(&vpc), home.join("in/a.vpc"));
+    // What it lists starts there too, and nothing else can move it.
+    let tile = vpc.resolve("../b.las").unwrap();
+    let tile = tile.starting_in(&Path::new("elsewhere").into());
+    assert_eq!(there(&tile), home.join("in").join("..").join("b.las"));
+    assert_eq!(
+        tile.to_string(),
+        Path::new("in").join("..").join("b.las").to_str().unwrap()
+    );
+    let absolute = Location::local(home.join("c.las"));
+    assert_eq!(absolute.clone().starting_in(&home), absolute);
+    let url = Location::parse("https://h/a.laz").unwrap();
+    assert_eq!(url.clone().starting_in(&home), url);
 }

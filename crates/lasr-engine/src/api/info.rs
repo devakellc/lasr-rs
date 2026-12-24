@@ -4,9 +4,11 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::Path;
 
+use std::sync::Arc;
+
 use super::InputError;
 use crate::info;
-use lasr_io::{ByteSources, Environment, HttpSettings};
+use crate::prepare::directory;
 
 /// Where a source is: a local path, or a URL of `http`, `https` or `s3`. Its text is
 /// without what can be secret, a query string or a password.
@@ -25,14 +27,25 @@ impl Location {
             Some(text) => lasr_io::Location::parse(text)
                 .map(Self)
                 .map_err(|error| InputError::new(error.to_string())),
-            None => Ok(Self(lasr_io::Location::Local(name.into()))),
+            None => Ok(Self(lasr_io::Location::local(name))),
         }
+    }
+
+    /// These locations for the engine: a relative path starts in the directory that is
+    /// current now.
+    pub(super) fn bound(locations: &[Self]) -> Vec<lasr_io::Location> {
+        let directory = directory();
+        let bind = |Self(location): &Self| match &directory {
+            Some(directory) => location.clone().starting_in(directory),
+            None => location.clone(),
+        };
+        locations.iter().map(bind).collect()
     }
 
     /// The path of a local one.
     pub fn as_path(&self) -> Option<&Path> {
         match &self.0 {
-            lasr_io::Location::Local(path) => Some(path),
+            lasr_io::Location::Local(path) => Some(path.given()),
             _ => None,
         }
     }
@@ -52,24 +65,11 @@ impl fmt::Debug for Location {
 }
 
 /// What the headers of sources say, and their catalog: `lasr info`. Its text is that for
-/// a person.
+/// a person. [`Run::info`](super::Run::info) makes it.
 #[derive(Clone, Debug)]
-pub struct Info(info::Info);
+pub struct Info(pub(super) Arc<info::Info>);
 
 impl Info {
-    /// Reads the headers of the sources, files or directories, on the calling thread. It
-    /// may wait for servers. A source that cannot be read does not hide the others.
-    ///
-    /// # Errors
-    ///
-    /// What concerns no single source, as one message.
-    pub fn read(sources: &[Location]) -> Result<Self, String> {
-        let bytes = ByteSources::new(HttpSettings::default(), Environment::from_process());
-        let sources: Vec<_> = sources.iter().map(|source| source.0.clone()).collect();
-        let read = info::Info::read(&sources, &bytes);
-        read.map(Self).map_err(|error| error.to_string())
-    }
-
     /// The sources that could not be read, a message for each.
     pub fn unreadable(&self) -> impl ExactSizeIterator<Item = String> {
         self.0.unreadable()

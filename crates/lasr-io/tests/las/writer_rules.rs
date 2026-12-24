@@ -69,7 +69,7 @@ impl Content {
         LasPlan::new(
             options,
             &LasContent {
-                location: &Location::Local("out.las".into()),
+                location: &Location::local("out.las"),
                 schema: &self.schema,
                 crs: self.crs.as_ref(),
                 header: &self.header,
@@ -1334,7 +1334,7 @@ fn payloads_left_in_their_source() {
     assert!(e.contains("beyond any file"), "{e}");
     let cut = data[..data.len() - 1].to_vec();
     content.source = Some(Arc::new(MemorySource::new(
-        Location::Local("source.las".into()),
+        Location::local("source.las"),
         cut,
     )));
     let plan = content.plan(&LAS).unwrap();

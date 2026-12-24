@@ -21,6 +21,7 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::thread;
 
 use lasr_io::ept::MissingUnits;
@@ -235,7 +236,7 @@ pub struct Prepared {
     pub settings: Settings,
     /// Opens the sources, with these settings. To cancel the run is to
     /// [`cancel`](ByteSources::cancel) them.
-    pub sources: ByteSources,
+    pub sources: Arc<ByteSources>,
     /// Writes the outputs, by `--temp-dir` and `--keep-partial`.
     pub files: OutputFiles,
     /// The file of the pipeline, which no output may replace.
@@ -267,8 +268,16 @@ impl Prepared {
         path: Option<&Path>,
         options: RunOptions,
     ) -> Result<Self, Refused> {
-        let files = OutputFiles::new(options.keep_partial, options.temp_dir.clone())?;
-        let Document { pipeline, warnings } = document;
+        let directory = directory();
+        let mut files = OutputFiles::new(options.keep_partial, options.temp_dir.clone())?;
+        let Document {
+            mut pipeline,
+            warnings,
+        } = document;
+        if let Some(directory) = &directory {
+            files = files.starting_in(directory);
+            pipeline.start_in(directory);
+        }
         let mut warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
         let machine = Machine {
             threads: thread::available_parallelism(),
@@ -279,8 +288,11 @@ impl Prepared {
         // A pipe holds nothing that an output could replace.
         let path = path.filter(|path| path.metadata().is_ok_and(|m| m.is_file()));
         Ok(Self {
-            sources: ByteSources::new(settings.http.clone(), Environment::from_process()),
-            inputs: Vec::from_iter(path.map(|path| Location::Local(path.to_owned()))),
+            sources: Arc::new(ByteSources::new(
+                settings.http.clone(),
+                Environment::from_process(),
+            )),
+            inputs: Vec::from_iter(path.map(|path| Location::local(path.to_owned()))),
             pipeline,
             options,
             settings,
@@ -351,6 +363,16 @@ impl Prepared {
             texts,
         })
     }
+}
+
+/// The current directory, in which the relative names of a run that is started now
+/// start. `None` when it cannot be reached by its name, since a directory above it may
+/// not be entered or it is gone: then the names are left to the system, which still
+/// finds the files, as long as the process stays there.
+pub(crate) fn directory() -> Option<Arc<Path>> {
+    let directory = std::env::current_dir().ok()?;
+    directory.metadata().ok()?;
+    Some(directory.into())
 }
 
 /// The text in the file of a pipeline, of a bounded length.
@@ -522,6 +544,19 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         assert!(matches!(too_long, Err(Refused::PipelineTooLong)));
         assert_eq!(text.unwrap(), [0; 5]);
+    }
+
+    /// A relative `--temp-dir` is one of the directory in which the run starts.
+    #[test]
+    fn scratch_files_have_an_absolute_directory() {
+        let options = RunOptions {
+            temp_dir: Some("not-there".into()),
+            ..RunOptions::default()
+        };
+        let prepared = Prepared::of(pipeline::read(TEXT).unwrap(), None, options).unwrap();
+        let expected = std::env::current_dir().unwrap().join("not-there");
+        let files = format!("{:?}", prepared.files);
+        assert!(files.contains(&format!("{expected:?}")), "{files}");
     }
 
     /// `--keep-partial` reaches the files that a run creates.

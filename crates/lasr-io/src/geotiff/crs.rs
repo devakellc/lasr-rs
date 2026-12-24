@@ -94,7 +94,7 @@ pub(super) fn projection(location: &Location, crs: Option<&Crs>) -> Projection {
     };
     if let Some(wkt) = wkt {
         let name = match location {
-            Location::Local(path) => aux_xml_path(path)
+            Location::Local(path) => aux_xml_path(path.given())
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned()),
             _ => None,

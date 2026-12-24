@@ -8,11 +8,15 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 /// A set of environment variables, by name.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct Environment {
     vars: BTreeMap<String, String>,
+    /// Where the relative names of files among the values start; `None` for wherever
+    /// the process is when they are read.
+    directory: Option<PathBuf>,
 }
 
 impl Environment {
@@ -21,7 +25,7 @@ impl Environment {
     /// insensitive and a variable cannot exist in two cases, names are put in
     /// upper case.
     pub fn from_process() -> Self {
-        Self::from_pairs(std::env::vars_os().filter_map(|(name, value)| {
+        let vars = Self::from_pairs(std::env::vars_os().filter_map(|(name, value)| {
             let name = name.into_string().ok()?;
             let name = if cfg!(windows) {
                 name.to_ascii_uppercase()
@@ -29,7 +33,21 @@ impl Environment {
                 name
             };
             Some((name, value.into_string().ok()?))
-        }))
+        }));
+        Self {
+            directory: std::env::current_dir().ok(),
+            ..vars
+        }
+    }
+
+    /// Where the file is that a value names: a relative one starts in the directory in
+    /// which the variables were read.
+    #[cfg_attr(not(feature = "remote"), allow(dead_code))]
+    pub(crate) fn file(&self, path: impl AsRef<Path>) -> PathBuf {
+        match &self.directory {
+            Some(directory) => directory.join(path),
+            None => path.as_ref().to_owned(),
+        }
     }
 
     /// The variables given, by name and value. A name given twice keeps its
@@ -45,6 +63,7 @@ impl Environment {
                 .into_iter()
                 .map(|(name, value)| (name.into(), value.into()))
                 .collect(),
+            directory: None,
         }
     }
 
@@ -89,6 +108,12 @@ mod tests {
         let env = Environment::from_pairs([("A", ""), ("b", "2"), ("C", "3")]);
         assert_eq!(env.first_set(&["A", "b", "C"]), Some(("b", "2")));
         assert_eq!(env.first_set(&["A", "B"]), None);
+        // A test has no directory, and the process the one that it was in.
+        assert_eq!(env.file("a.pem"), Path::new("a.pem"));
+        let here = std::env::current_dir().unwrap();
+        let env = Environment::from_process();
+        assert_eq!(env.file("a.pem"), here.join("a.pem"));
+        assert_eq!(env.file(&here), here);
         assert_eq!(env.get("A"), Some(""));
     }
 

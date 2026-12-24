@@ -64,12 +64,13 @@ mod stop;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError, mpsc};
-use std::thread;
+use std::thread::{self, ScopedJoinHandle};
 use std::time::Duration;
 
 pub use self::error::Error;
@@ -85,6 +86,17 @@ use self::memory::Peak;
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
 use self::stop::{Place, Stop};
+
+/// Waits until threads are gone. The end of a scope waits for what they do, and not until
+/// the system has none of them, which a program that calls `fork` after a run needs
+/// (BN-5). A panic goes on here, as at the end of the scope.
+pub(crate) fn join<'s>(threads: impl IntoIterator<Item = ScopedJoinHandle<'s, ()>>) {
+    for thread in threads {
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+}
 
 /// How often a thread is asked for again when the system refuses one and no
 /// chunk runs, though one ran before, and the pause before each: the thread of
@@ -260,6 +272,7 @@ impl<'a> Runner<'a> {
         } else {
             let answer = Mutex::new(None);
             thread::scope(|scope| {
+                let threads = RefCell::new(Vec::new());
                 let mut estimate: Box<dyn FnMut(usize) -> Option<u64>> = match source {
                     Source::Known(estimates) => Box::new(|index| Some(estimates[index])),
                     Source::Asked(estimate) => {
@@ -275,10 +288,11 @@ impl<'a> Runner<'a> {
                                     shared.notify();
                                 }
                             });
-                        if let Err(error) = started {
-                            shared
+                        match started {
+                            Ok(thread) => threads.borrow_mut().push(thread),
+                            Err(error) => shared
                                 .stop
-                                .fail(Place { chunk: 0, step: 0 }, Error::Threads(error));
+                                .fail(Place { chunk: 0, step: 0 }, Error::Threads(error)),
                         }
                         let mut last = None;
                         Box::new(move |index| {
@@ -331,8 +345,15 @@ impl<'a> Runner<'a> {
                                 None => {}
                             }
                         })
-                        .map(drop)
+                        .map(|thread| {
+                            let mut threads = threads.borrow_mut();
+                            join(threads.extract_if(.., |t| t.is_finished()));
+                            threads.push(thread);
+                        })
                 });
+                // It lets go of the thread that estimates.
+                drop(estimate);
+                join(threads.into_inner());
             });
         }
 

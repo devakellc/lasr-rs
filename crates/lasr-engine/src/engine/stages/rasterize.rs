@@ -813,7 +813,7 @@ fn file_of(
     makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<GeoTiffPlan, lasr_io::Error> {
-    let location = Location::Local(PathBuf::from(path.name()));
+    let location = Location::local(path.name());
     GeoTiffPlan::new(&location, grid, makes.names().iter().cloned(), crs)
 }
 
@@ -823,7 +823,7 @@ fn vrt_of<'a>(
     makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<VrtPlan, lasr_io::Error> {
-    let location = Location::Local(PathBuf::from(path.name()));
+    let location = Location::local(path.name());
     VrtPlan::new(&location, grids, makes.names().iter().cloned(), crs)
 }
 
@@ -831,7 +831,7 @@ impl Mosaic {
     /// Its files are beside the name that the user gave. GDAL looks for them from where
     /// that name leads when it is a link, and any program does from the VRT itself.
     fn new(path: &OutputPath) -> Result<Self, Refusal> {
-        let given = Path::new(path.name());
+        let given = path.place();
         let dir = if given.is_symlink() {
             let of_files = match given.parent() {
                 Some(dir) if dir != Path::new("") => dir,
@@ -1357,7 +1357,7 @@ mod tests {
             check: &check,
             stopped: Mutex::default(),
         };
-        let location = Location::Local("a.tif".into());
+        let location = Location::local("a.tif");
         let plan = GeoTiffPlan::new(&location, &grid, ["max".to_owned()], None).unwrap();
         assert!(grid.tile_cols() > 3);
         let written = plan.write(&cells, None, 2, io::Cursor::new(Vec::new()));

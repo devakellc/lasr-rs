@@ -727,7 +727,7 @@ mod tests {
         let path = "../../tests/golden/geotiff_read/one_cell.tif";
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
         let sources = ByteSources::new(HttpSettings::default(), Environment::default());
-        let location = Location::Local(path);
+        let location = Location::local(path);
         let file = RasterFile::open(&sources, &location, 1).unwrap();
         RasterWindow {
             grid: grid(0.0, 40.0, 10.0, 10.0),
@@ -743,7 +743,7 @@ mod tests {
         let path = "../../tests/golden/geotiff_read/cog.tif";
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(path);
         let sources = ByteSources::new(HttpSettings::default(), Environment::default());
-        RasterFile::open(&sources, &Location::Local(path), 1).unwrap()
+        RasterFile::open(&sources, &Location::local(path), 1).unwrap()
     }
 
     /// So many points of these places in turn, in quarters of a cell to the east and to the

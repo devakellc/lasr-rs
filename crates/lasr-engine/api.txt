@@ -14,8 +14,7 @@ info.rs
   impl Location: pub fn as_path(&self) -> Option<&Path>
   impl fmt::Display for Location
   impl fmt::Debug for Location
-  #[derive(Clone, Debug)] pub struct Info(info::Info)
-  impl Info: pub fn read(sources: &[Location]) -> Result<Self, String>
+  #[derive(Clone, Debug)] pub struct Info(pub(super) Arc<info::Info>)
   impl Info: pub fn unreadable(&self) -> impl ExactSizeIterator<Item = String>
   impl Info: pub fn warnings(&self) -> impl ExactSizeIterator<Item = String>
   impl Info: pub fn to_json(&self) -> String
@@ -100,15 +99,18 @@ run.rs
   impl Outcome: pub fn result(&self) -> Option<&str>
   impl Outcome: pub fn report(&self) -> Option<&str>
   impl Outcome: pub fn plan(&self) -> Option<&Plan>
+  impl Outcome: pub fn info(&self) -> Option<&Info>
   #[derive(Clone, Debug)] pub struct Plan
   impl Plan: pub fn to_json(&self) -> &str
   impl fmt::Display for Plan
   pub struct Run
   impl Run: pub fn start(pipeline: Pipeline, options: Options) -> Self
   impl Run: pub fn plan(pipeline: Pipeline, options: Options) -> Self
+  impl Run: pub fn info(sources: &[Location]) -> Self
   impl Run: pub fn next(&self, wait: Duration) -> Next
   impl Run: pub fn stop(&self)
-  impl Run: pub fn wait_with(self, mut each: impl FnMut(Event)) -> Outcome
+  impl Run: pub fn wait_with(self, each: impl FnMut(Event)) -> Outcome
+  impl Run: pub fn outcome(&self) -> Outcome
   impl Run: pub fn wait(self) -> Outcome
   impl Drop for Run
   impl fmt::Debug for Run

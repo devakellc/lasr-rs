@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use lasr_io::LocalPath;
+
 use super::name::System;
 use super::{OutputError, OutputName, OutputPath, shown};
 use crate::printable;
@@ -44,7 +46,7 @@ type Sync = dyn Fn(&File, &Path) -> io::Result<()> + Send + std::marker::Sync;
 struct Shared {
     sync: Box<Sync>,
     keep: bool,
-    scratch: Option<PathBuf>,
+    scratch: Option<LocalPath>,
     /// Every output of the run is on the disk: none is created or written any more.
     is_complete: AtomicBool,
     /// The nanoseconds that the engine waited for the disk ([`OutputFiles::sync`]).
@@ -87,7 +89,7 @@ impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Shared")
             .field("keep", &self.keep)
-            .field("scratch", &self.scratch)
+            .field("scratch", &self.scratch.as_ref().map(LocalPath::on_disk))
             .field("state", &self.state)
             .finish_non_exhaustive()
     }
@@ -162,7 +164,7 @@ impl OutputFiles {
         let run = Shared {
             sync,
             keep,
-            scratch,
+            scratch: scratch.map(LocalPath::from),
             is_complete: AtomicBool::new(false),
             waited: AtomicU64::new(0),
             state: Mutex::default(),
@@ -171,6 +173,15 @@ impl OutputFiles {
             run: Arc::new(run),
             of: None,
         }
+    }
+
+    /// A relative directory of scratch files starts in this one, not in the current one.
+    #[must_use]
+    pub(crate) fn starting_in(mut self, directory: &Arc<Path>) -> Self {
+        if let Some(run) = Arc::get_mut(&mut self.run) {
+            run.scratch = run.scratch.take().map(|dir| dir.starting_in(directory));
+        }
+        self
     }
 
     /// The same files, of which it creates those of a chunk.
@@ -280,11 +291,12 @@ impl OutputFiles {
     ///
     /// What the system refuses; a run that has ended.
     pub fn scratch(&self, output: &OutputPath) -> Result<ScratchFile, OutputError> {
-        let beside = match (&self.run.scratch, output.target().file_name()) {
-            (Some(dir), Some(name)) => dir.join(name),
-            _ => output.target().to_owned(),
-        };
-        self.nameless(output, &beside)
+        match (&self.run.scratch, output.target().file_name()) {
+            (Some(dir), Some(name)) => {
+                self.nameless(output, &dir.on_disk().join(name), dir.given())
+            }
+            _ => self.beside(output),
+        }
     }
 
     fn waited(&self, since: Instant) {
@@ -332,17 +344,28 @@ impl OutputFiles {
     ///
     /// Those of [`scratch`](Self::scratch).
     pub fn probe(&self, output: &OutputPath) -> Result<(), OutputError> {
-        self.nameless(output, output.target()).map(drop)
+        self.beside(output).map(drop)
     }
 
-    fn nameless(&self, output: &OutputPath, beside: &Path) -> Result<ScratchFile, OutputError> {
+    /// A scratch file beside an output.
+    fn beside(&self, output: &OutputPath) -> Result<ScratchFile, OutputError> {
+        let beside = output.target();
+        self.nameless(output, beside, beside.parent().unwrap_or(Path::new("")))
+    }
+
+    /// `dir` is the directory of `beside`, as messages show it.
+    fn nameless(
+        &self,
+        output: &OutputPath,
+        beside: &Path,
+        dir: &Path,
+    ) -> Result<ScratchFile, OutputError> {
         let mut state = self.run.lock();
         if state.ended {
             return Err(OutputError::Ended {
                 name: output.shown(),
             });
         }
-        let dir = beside.parent().unwrap_or(Path::new(""));
         let dir = shown(dir);
         let mut options = OpenOptions::new();
         #[cfg(unix)]
@@ -1188,6 +1211,12 @@ mod tests {
         let error = file.write_all(b"after").unwrap_err();
         assert_eq!(error.kind(), ErrorKind::StorageFull);
         drop(file);
+
+        let files = OutputFiles::new(false, Some("tmp".into())).unwrap();
+        let home: Arc<Path> = dir.as_path().into();
+        let made = files.starting_in(&home).scratch(&output).unwrap();
+        assert_eq!(made.dir, "tmp");
+        fs::remove_dir(dir.join("tmp")).unwrap();
 
         let mut scratch = ScratchFile {
             file: OpenOptions::new().write(true).open("/dev/full").unwrap(),

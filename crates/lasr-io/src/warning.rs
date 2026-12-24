@@ -1358,7 +1358,7 @@ mod tests {
                 length: 200,
             });
         }
-        let location = Location::Local("f.las".into());
+        let location = Location::local("f.las");
         let warnings = c.finish(&location);
         let kinds: Vec<&WarningKind> = warnings.iter().map(|w| &w.kind).collect();
         assert_eq!(kinds.len(), 4 + 1 + 4 + 2);

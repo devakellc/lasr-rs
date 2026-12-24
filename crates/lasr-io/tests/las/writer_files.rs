@@ -174,7 +174,7 @@ impl Made {
 
     fn plan(&self, options: &LasOptions) -> LasPlan {
         let content = LasContent {
-            location: &Location::Local("made.las".into()),
+            location: &Location::local("made.las"),
             schema: self.cloud.schema(),
             crs: self.crs.as_ref(),
             header: &self.header,

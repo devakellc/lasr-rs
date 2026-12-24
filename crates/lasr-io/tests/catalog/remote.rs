@@ -497,7 +497,7 @@ fn what_a_vpc_costs_in_requests() {
         .collect();
     let path = dir.write("a.vpc", collection(&features));
     let sources = sources(64);
-    let catalog = Catalog::build(&[Location::Local(path)], &sources).unwrap();
+    let catalog = Catalog::build(&[Location::local(path)], &sources).unwrap();
     assert_eq!(catalog.point_count(), Some(50 * n));
     assert_eq!(requests(&sources), (0, 0));
     assert_eq!(sources.counts().total.connections, 0);
@@ -730,7 +730,7 @@ fn names_in_a_remote_vpc_are_those_of_its_files() {
     // Full URLs in a VPC on disk too.
     let before = server.seen().len();
     let vpc = dir.write("b.vpc", listed(&cases[9..]));
-    Catalog::build(&[Location::Local(vpc)], &sources(1)).unwrap();
+    Catalog::build(&[Location::local(vpc)], &sources(1)).unwrap();
     let targets: Vec<String> = server.seen()[before..]
         .iter()
         .map(|s| s.target.clone())
@@ -745,7 +745,7 @@ fn names_in_a_remote_vpc_are_those_of_its_files() {
             .replace("http://", &format!("http://{user}@"));
         let href = format!("{host}/w/d e.las");
         let vpc = dir.write("c.vpc", listed(&[(&href, "")]));
-        Catalog::build(&[Location::Local(vpc)], &sources(1)).unwrap();
+        Catalog::build(&[Location::local(vpc)], &sources(1)).unwrap();
         let seen = server.seen();
         let last = seen.last().unwrap();
         assert_eq!(last.target, "/w/d%20e.las");
@@ -821,7 +821,7 @@ fn an_s3_location_in_a_vpc_read_over_http_is_refused() {
         // On disk, it is followed, with the credentials of the user.
         let listed = collection(&[feature(href, json!({"pc:count": null}))]);
         let before = server.seen().len();
-        let vpc = [Location::Local(dir.write("a.vpc", listed))];
+        let vpc = [Location::local(dir.write("a.vpc", listed))];
         let catalog = Catalog::build(&vpc, &s3_sources(&server)).unwrap();
         let shown = catalog.sources()[0].location().to_string();
         assert_eq!(shown, "s3://bucket/a.las");
@@ -1011,7 +1011,7 @@ fn no_message_shows_the_password_of_an_href() {
             let location = match base {
                 "local" => {
                     std::fs::write(&local, &vpc).unwrap();
-                    Location::Local(local.clone())
+                    Location::local(local.clone())
                 }
                 "s3" => Location::parse("s3://bucket/v/a.vpc").unwrap(),
                 _ => Location::parse(&server.url("/bucket/v/a.vpc")).unwrap(),
@@ -1136,7 +1136,7 @@ fn a_vpc_without_end_is_refused() {
     let listed = collection(&[feature("a.las", json!({}))]);
     let length = listed.len() as u64;
     let dir = Scratch::new();
-    let local = [Location::Local(dir.write("a.vpc", listed.clone()))];
+    let local = [Location::local(dir.write("a.vpc", listed.clone()))];
     dir.copy(KEYS, "a.las");
     server.put("/a.vpc", listed);
     server.put(
@@ -1211,11 +1211,11 @@ fn local_and_remote_inputs_mix() {
     let remote = |path: &str| Location::parse(&server.url(path)).unwrap();
     let inputs = [
         remote("/z.las"),
-        Location::Local(dir.0.join("tiles")),
+        Location::local(dir.0.join("tiles")),
         remote("/y.laz"),
         // Passed over, and not asked for.
         remote("/y.lax"),
-        Location::Local(last),
+        Location::local(last),
     ];
     let sources = sources(64);
     let catalog = Catalog::build(&inputs, &sources).unwrap();
@@ -1328,7 +1328,7 @@ fn a_file_is_opened_from_the_header_that_the_catalog_read() {
 
     // A file on disk is opened, and nothing is kept of it; an index beyond the
     // sources is an error.
-    let inputs = [Location::Local(fixture(KEYS))];
+    let inputs = [Location::local(fixture(KEYS))];
     let catalog = Catalog::build(&inputs, &sources).unwrap();
     assert!(catalog.open(0, &sources).unwrap().point_count() > 0);
     assert!(matches!(

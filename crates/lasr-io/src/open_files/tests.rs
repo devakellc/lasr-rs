@@ -29,7 +29,7 @@ fn made(count: u8) -> (PathBuf, Vec<PathBuf>) {
 }
 
 fn opened(files: &'static OpenFiles, paths: &[PathBuf]) -> Vec<SharedFile> {
-    let open = |path: &PathBuf| SharedFile::open(files, path).unwrap();
+    let open = |path: &PathBuf| SharedFile::open(files, &LocalPath::from(path)).unwrap();
     paths.iter().map(open).collect()
 }
 
@@ -265,7 +265,7 @@ fn a_place_that_is_given_back_goes_to_who_waits() {
         for failure in failures {
             let files = files_of(1);
             let waits = opened(files, &paths[..1]).remove(0);
-            let other = SharedFile::open(files, &paths[1]).unwrap();
+            let other = SharedFile::open(files, &LocalPath::from(&paths[1])).unwrap();
             let slot = Arc::clone(&other.slot);
             let (started, starts) = std::sync::mpsc::channel();
             let (go, goes) = std::sync::mpsc::channel::<()>();
@@ -572,7 +572,8 @@ fn a_file_is_looked_at_after_its_bytes() {
 /// idle file is closed for it, and the relative path is not tried after it.
 #[test]
 fn a_refusal_is_passed_on_from_either_path() {
-    let mut file = SharedFile::open(files_of(1), Path::new("Cargo.toml")).unwrap();
+    let mut file =
+        SharedFile::open(files_of(1), &LocalPath::from(Path::new("Cargo.toml"))).unwrap();
     let absolute = file.path.clone();
     let refused_first = file.open_with(|path| {
         assert_eq!(path, absolute, "tried after a refusal");
@@ -647,8 +648,8 @@ fn a_link_that_leads_elsewhere_is_another_file() {
     let link = dir.join("link");
     std::os::unix::fs::symlink(&paths[0], &link).unwrap();
     let files = files_of(1);
-    let file = SharedFile::open(files, &link).unwrap();
-    let other = SharedFile::open(files, &paths[1]).unwrap();
+    let file = SharedFile::open(files, &LocalPath::from(&link)).unwrap();
+    let other = SharedFile::open(files, &LocalPath::from(&paths[1])).unwrap();
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(&paths[1], &link).unwrap();
     let error = file.reading().err().unwrap().to_string();
@@ -662,7 +663,8 @@ fn a_link_that_leads_elsewhere_is_another_file() {
 /// neither does, the error is that of the absolute one.
 #[test]
 fn a_relative_path_is_tried_as_it_was_given() {
-    let mut file = SharedFile::open(files_of(1), Path::new("Cargo.toml")).unwrap();
+    let mut file =
+        SharedFile::open(files_of(1), &LocalPath::from(Path::new("Cargo.toml"))).unwrap();
     file.path = file.path.join("nowhere");
     file.open_again().unwrap();
     file.given = Some("no-such-file".into());
@@ -687,6 +689,6 @@ fn a_share_that_is_away_is_not_a_file_that_is_gone() {
 /// The directory of the process may change before the file is opened again.
 #[test]
 fn a_relative_path_is_kept_absolute() {
-    let file = SharedFile::open(files_of(1), Path::new("Cargo.toml")).unwrap();
+    let file = SharedFile::open(files_of(1), &LocalPath::from(Path::new("Cargo.toml"))).unwrap();
     assert!(file.path.is_absolute(), "{:?}", file.path);
 }

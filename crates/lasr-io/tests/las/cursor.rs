@@ -557,8 +557,7 @@ fn a_file_made_from_its_header() {
         // Another length: the file changed.
         let mut longer = data.clone();
         longer.push(0);
-        let memory =
-            |name: &str, data| Arc::new(MemorySource::new(Location::Local(name.into()), data));
+        let memory = |name: &str, data| Arc::new(MemorySource::new(Location::local(name), data));
         let error = LasFile::from_header(memory(name, longer), &header).unwrap_err();
         assert!(error.to_string().contains("the file changed"), "{error}");
         // Another file.

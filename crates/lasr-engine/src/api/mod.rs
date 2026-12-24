@@ -2,10 +2,16 @@
 //! this crate whose items stay as they are from version to version (BN-9). `lasr` itself
 //! is written on it.
 //!
+//! This text is the page of the interface, and `cargo doc -p lasr-engine --no-deps --open`
+//! shows it, as `target/doc/lasr_engine/api/index.html`. Beside it: the list of the items,
+//! `crates/lasr-engine/api.txt`; the examples as tests, `crates/lasr-engine/tests/api`; the
+//! JSON, `docs/results.md`; and why it is so, BN-1 to BN-5 in `docs/spec.md`.
+//!
 //! A [`Pipeline`] is read from the JSON that lasR's front ends write. It says what its
 //! stages make and need without being run. [`Run::start`] runs it, and [`Run::plan`] says
-//! what a run would read. Both have a thread of their own: the caller asks for their
-//! [`Event`]s, may [stop](Run::stop) them at any time, and takes the [`Outcome`].
+//! what a run would read; [`Run::info`] gives the headers of files. All have a thread of
+//! their own: the caller asks for their [`Event`]s, may [stop](Run::stop) them at any time,
+//! and takes the [`Outcome`].
 //!
 //! ```no_run
 //! use lasr_engine::api::{Options, Pipeline, Run};
@@ -86,11 +92,17 @@
 //!
 //! # What a run does to the process
 //!
-//! It listens to no signal, prints nothing, and never ends the process. Its threads end
-//! with it. A panic in a run is an error of that run; a hook notes its place, and then
-//! calls the one that was there. While a run goes on, the process stays in its current
-//! directory, of which relative names are, and leaves its environment as it is, from which
-//! come the access to S3 and the proxies.
+//! It listens to no signal, prints nothing, and never ends the process. A panic in a run
+//! is an error of that run; a hook notes its place, and then calls the one that was there.
+//!
+//! Its threads are gone when [`Run::wait`] or [`Run::outcome`] gives the outcome, or the
+//! [`Run`] is dropped. After a stop some can be left: one that looks up the name of a
+//! server or opens a connection, and on Windows one for each request whose server is
+//! silent. The end waits a second for these, and they end by their timeouts, within 30 s.
+//!
+//! Relative names are those of the directory that is current when the run is started, and
+//! so are those in the environment, which is read then: the process may go to another while
+//! the run goes on. Messages and results have the names as they were given.
 //!
 //! It raises no limit of open files. A run holds up to 96 local sources open, and beside
 //! them its outputs: one for each chunk that runs, for each stage that writes, and one

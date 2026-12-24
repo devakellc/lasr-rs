@@ -54,7 +54,7 @@ use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, Stop
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
-use crate::runner::at_once;
+use crate::runner::{at_once, join};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -1346,11 +1346,13 @@ impl<'c> ReadPlan<'c> {
             }
         };
         std::thread::scope(|scope| {
+            let mut others = Vec::new();
             for _ in 1..closed.len().min(OPENERS) {
                 // One less when the system gives none: this thread opens them all.
-                let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+                others.extend(std::thread::Builder::new().spawn_scoped(scope, work));
             }
             work();
+            join(others);
         });
         errors.into_inner().unwrap_or_else(PoisonError::into_inner)
     }

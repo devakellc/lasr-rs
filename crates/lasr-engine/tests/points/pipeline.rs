@@ -92,10 +92,10 @@ fn input(location: &Location) -> PathBuf {
     let Location::Local(name) = location else {
         panic!("{location}")
     };
-    if let Ok(relative) = name.strip_prefix("@TESTDATA@") {
+    if let Ok(relative) = name.given().strip_prefix("@TESTDATA@") {
         return golden::path("tests/data").join(relative);
     }
-    let relative = name.strip_prefix("@DATA@").unwrap();
+    let relative = name.given().strip_prefix("@DATA@").unwrap();
     let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
     PathBuf::from(data).join(relative)
 }

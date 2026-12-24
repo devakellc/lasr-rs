@@ -5,6 +5,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use lasr_algo::quote;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use super::InputError;
@@ -66,8 +67,8 @@ impl Options {
     ///
     /// # Errors
     ///
-    /// A text that is no such object, a key that there is not, and a value that its key
-    /// cannot have. The message names the key and never repeats the value.
+    /// A text that is no such object, a key that there is not or that is given twice, and
+    /// a value that its key cannot have. The message names the key and never repeats the value.
     pub fn from_json(text: &str) -> Result<Self, InputError> {
         const WHAT: &str = "cannot read the options";
         let value: Value =
@@ -75,6 +76,16 @@ impl Options {
         let Value::Object(members) = value else {
             return Err(InputError::new(format!("{WHAT}: they are no JSON object")));
         };
+        let mut keys = keys(text);
+        keys.sort_unstable();
+        // One that is given twice has no value that is meant, as on the command line.
+        if let Some(twice) = keys.windows(2).find(|two| two[0] == two[1]) {
+            let error = match KEYS.contains(&twice[0].as_str()) {
+                true => format!("the option `{}` is given twice", twice[0]),
+                false => unknown(&twice[0]),
+            };
+            return Err(InputError::new(error));
+        }
         let options = Self::of(&members).map_err(InputError::new)?;
         options.checked().map_err(InputError::new)?;
         Ok(options)
@@ -170,6 +181,28 @@ impl Options {
             progress: Some(false),
         })
     }
+}
+
+/// The keys of an object, in a text that holds one, each as often as it is given.
+fn keys(text: &str) -> Vec<String> {
+    let mut keys = Vec::new();
+    let mut left = text.trim_ascii_start();
+    // After the `{`, and then after each `,`.
+    while let Some(member) = left.get(1..) {
+        let mut key = serde_json::Deserializer::from_str(member).into_iter::<String>();
+        let Some(Ok(name)) = key.next() else {
+            break;
+        };
+        let value = member[key.byte_offset()..].trim_ascii_start();
+        let value = value.strip_prefix(':').unwrap_or_default();
+        let mut whole = serde_json::Deserializer::from_str(value).into_iter::<&RawValue>();
+        if !matches!(whole.next(), Some(Ok(_))) {
+            break;
+        }
+        keys.push(name);
+        left = value[whole.byte_offset()..].trim_ascii_start();
+    }
+    keys
 }
 
 const MEMORY: &str = "a whole number with a suffix, `K`, `M`, `G` or `T`, or a number of bytes, \
@@ -319,6 +352,11 @@ mod tests {
                 r#"{"progress": true}"#,
                 "an option of the program `lasr` and not of a run",
             ),
+            (
+                r#" { "threads" : 1 , "memory":{"a":[1,"}"]}, "thr\u0065ads":null } "#,
+                "the option `threads` is given twice",
+            ),
+            (r#"{"a": 1, "a": 2}"#, "no option 'a'"),
             ("[]", "no JSON object"),
         ] {
             let error = read(text).unwrap_err();

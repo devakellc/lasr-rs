@@ -54,7 +54,7 @@ const TILES: [u32; 2] = [75, 50];
 fn past_4_gib() -> (Sparse, GeoTiffSummary) {
     let [cols, rows] = TILES.map(|n| f64::from(n * TILE_SIZE) - 0.5);
     let grid = Grid::aligned(&BoundingBox::new(0.5, 0.5, cols, rows).unwrap(), 1.0).unwrap();
-    let location = Location::Local("big.tif".into());
+    let location = Location::local("big.tif");
     let plan = GeoTiffPlan::new(&location, &grid, ["n"], None).unwrap();
     assert!(plan.is_big());
     assert_eq!(plan.tiles, u64::from(TILES[0] * TILES[1]));

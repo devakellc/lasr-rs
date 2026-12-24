@@ -1251,7 +1251,7 @@ mod tests {
         if let ValuesMut::U8(v) = cloud.values_mut(3) {
             v.fill(1);
         }
-        let location = Location::Local("big.laz".into());
+        let location = Location::local("big.laz");
         let runs = u32::MAX as usize / RUN_POINTS;
         let last = u32::MAX as usize - runs * RUN_POINTS;
         for (version, more) in [(None, 0), (None, 1), (Some(4), 0), (Some(4), 1)] {

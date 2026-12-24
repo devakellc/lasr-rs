@@ -154,7 +154,7 @@ fn a_unit_decoded_from_memory_equals_the_same_unit_read_from_the_file() {
         let name = format!("synthetic/pdrf6/ept/ept-data/{tile}.laz");
         let bytes = std::fs::read(golden::path(&format!("tests/data/{name}"))).unwrap();
         let memory = LasFile::open(Arc::new(MemorySource::new(
-            Location::Local(name.clone().into()),
+            Location::local(name.clone()),
             bytes,
         )))
         .unwrap();

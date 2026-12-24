@@ -130,6 +130,11 @@ impl Info {
         })
     }
 
+    /// How many sources there are, those that could not be read included.
+    pub(crate) fn given(&self) -> usize {
+        self.sources.len() + self.unreadable.len()
+    }
+
     /// What to say of each source that could not be read, in catalog order:
     /// its error, after its name when the error does not hold it.
     pub fn unreadable(&self) -> impl ExactSizeIterator<Item = String> {

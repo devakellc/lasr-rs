@@ -19,9 +19,13 @@
 
 use std::sync::Arc;
 
+use lasr_io::{ByteSources, Location};
+
+use super::Info;
 use super::run::{Event, Kind, Outcome, Plan, Progress, Shared};
 use crate::ending::{EndedBy, Ending};
 use crate::engine::{Ended, Engine, Message, Outlook, Settings};
+use crate::info;
 use crate::listing::Listing;
 use crate::output::{OutputPath, held_open, write_text};
 use crate::platform::Signal;
@@ -172,10 +176,37 @@ fn plan(shared: &Shared, planned: &Planned<'_>, mut told: Told<'_>) -> Result<Ou
     let few = of_chunks(ending.failed.len(), planned.reads.chunks().len());
     let mut outcome = ended(shared, &ending, Some(few));
     outcome.plan = Some(Plan {
-        text: String::from_utf8(text).map_err(of_system)?,
-        json: String::from_utf8(json).map_err(of_system)?,
+        text: String::from_utf8(text).map_err(of_system)?.into(),
+        json: String::from_utf8(json).map_err(of_system)?.into(),
     });
     Ok(outcome)
+}
+
+/// Reads the headers of sources (CL-4).
+pub(super) fn info(shared: &Shared, locations: &[Location], sources: &ByteSources) -> Outcome {
+    let read = info::Info::read(locations, sources);
+    // Sources that were cancelled are none that cannot be read.
+    if let Err(by) = unless_stopped(shared) {
+        return ended(shared, &by.into(), None);
+    }
+    let info = match read {
+        Ok(info) => info,
+        Err(error) => return ended(shared, &of_system(error).into(), None),
+    };
+    for warning in info.warnings() {
+        shared.tell(Event::Warning(warning.to_string()));
+    }
+    let unreadable = info.unreadable().len();
+    info.unreadable()
+        .for_each(|error| shared.tell(Event::Error(error)));
+    let mut outcome = Outcome::of(Kind::Completed, 0, None);
+    if unreadable > 0 {
+        let given = info.given();
+        let error = format!("{unreadable} of {given} sources could not be read");
+        outcome = Outcome::of(Kind::Incomplete, 1, Some(error));
+    }
+    outcome.info = Some(Info(Arc::new(info)));
+    outcome
 }
 
 fn of_chunks(failed: usize, chunks: usize) -> String {
@@ -242,7 +273,7 @@ fn run(
     let why = few.into_iter().chain(ran.unwritten.iter().cloned());
     let why = why.collect::<Vec<_>>().join("; ");
     let mut outcome = ended(shared, &ending, Some(why));
-    outcome.result = ending.has_result().then(|| to_json(&ran.results));
+    outcome.result = (ending.has_result()).then(|| to_json(&ran.results).into());
     let is_stopped = matches!(ending.ended_by, Some(EndedBy::Signal(_)));
     let mut pipes = [&texts.result, &texts.report].into_iter().flatten();
     if !is_stopped && pipes.any(|text| text.in_place()) {
@@ -251,7 +282,7 @@ fn run(
             outcome = ended(shared, &EndedBy::Signal(signal).into(), None);
         }
     }
-    outcome.report = Some(ran.report.to_json());
+    outcome.report = Some(ran.report.to_json().into());
     Ok(outcome)
 }
 

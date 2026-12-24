@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use lasr_io::copc::MissingPages;
@@ -410,7 +409,7 @@ fn line_without_secrets(line: &str) -> String {
         Some(line) => (line, "\n"),
         None => (line, ""),
     };
-    let redacted = |text: &str| Location::Local(PathBuf::from(text)).shown_if_absent();
+    let redacted = |text: &str| Location::local(text).shown_if_absent();
     let cut = |mut shown: String, more: &str| {
         shown += more;
         if !shown.ends_with("...") {

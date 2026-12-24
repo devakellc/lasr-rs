@@ -25,7 +25,8 @@ mod texts;
 
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use lasr_algo::{Operand, csf, focal, pit_fill, ptd};
 use lasr_core::cloud::GpsTimeType;
@@ -896,6 +897,8 @@ pub struct Pipeline {
     makers: Vec<usize>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
+    /// Where the relative names of a run start, `None` for the current directory.
+    directory: Option<Arc<Path>>,
 }
 
 impl PartialEq for Pipeline {
@@ -909,6 +912,8 @@ impl PartialEq for Pipeline {
             connections: _,
             makers: _,
             first: _,
+            // Of a run, and not of the pipeline.
+            directory: _,
         } = self;
         *catalog == other.catalog && *options == other.options && *stages == other.stages
     }
@@ -984,6 +989,7 @@ impl Pipeline {
             makers,
             stages,
             first,
+            directory: None,
         };
         for (index, stage) in pipeline.stages.iter().enumerate() {
             let bands = pipeline.band_count(index);
@@ -1079,6 +1085,24 @@ impl Pipeline {
     /// The files and how they are cut into chunks.
     pub fn catalog(&self) -> &CatalogOptions {
         &self.catalog
+    }
+
+    /// Binds every relative name in it, of a source and of an output, to this directory:
+    /// that in which a run is started, which the program may leave meanwhile (BN-5).
+    pub(crate) fn start_in(&mut self, directory: &Arc<Path>) {
+        let bind = |file: &mut Location| *file = file.clone().starting_in(directory);
+        self.catalog.files.iter_mut().for_each(bind);
+        for stage in &mut self.stages {
+            if let Operation::LoadRaster { file, .. } = &mut stage.operation {
+                bind(file);
+            }
+        }
+        self.directory = Some(Arc::clone(directory));
+    }
+
+    /// Where the relative names of a run start, once that is known.
+    pub(crate) fn directory(&self) -> Option<&Arc<Path>> {
+        self.directory.as_ref()
     }
 
     /// The options of the run.

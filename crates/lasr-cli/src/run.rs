@@ -15,7 +15,9 @@ use lasr_engine::process::{
 };
 use lexopt::Parser;
 
-use crate::{Command, Failure, Given, location, next, print_with, say, unknown_option, usage};
+use crate::{
+    Command, Failure, Given, location, next, print_with, say, status, unknown_option, usage,
+};
 
 /// The options that take a value.
 const VALUED: &[&str] = &[
@@ -203,13 +205,6 @@ fn done(
     let run = watch.over(|| start(is_plan, pipeline, options, interrupt));
     let outcome = run.wait_with(|event| screen.show(&event));
     Ok((watch, outcome))
-}
-
-fn status(outcome: &Outcome) -> Result<(), Failure> {
-    match outcome.exit_status() {
-        0 => Ok(()),
-        status => Err(Failure::Told(status)),
-    }
 }
 
 /// `lasr plan`: prints the plan (EN-17).

@@ -2,6 +2,7 @@
 //! nothing but `lasr_engine::api` is named. The first three tests are the examples of its
 //! page, on real files.
 
+mod alone;
 mod items;
 #[path = "../schema/mod.rs"]
 mod schema;
@@ -19,7 +20,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use lasr_engine::api::{Event, Info, Kind, Location, Makes, Next, Options, Outcome, Pipeline, Run};
+use lasr_engine::api::{Event, Kind, Location, Makes, Next, Options, Outcome, Pipeline, Run};
 use serde_json::Value;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic/");
@@ -262,6 +263,29 @@ mod remote {
         }
     }
 
+    /// Two threads wait for the outcome, and a third stops what they wait for.
+    #[test]
+    fn several_wait_while_another_stops() {
+        for job in ["run", "info"] {
+            let (server, text) = hanging();
+            let start = Instant::now();
+            let run = match job {
+                "run" => Run::start(Pipeline::from_text(&text).unwrap(), options("{}")),
+                _ => Run::info(&[Location::parse(server.url("/a.las")).unwrap()]),
+            };
+            let kinds = thread::scope(|scope| {
+                let waits = [0, 1].map(|_| scope.spawn(|| run.outcome().kind()));
+                asked(&server);
+                run.stop();
+                waits.map(|wait| wait.join().unwrap())
+            });
+            assert_eq!(kinds, [Kind::Stopped; 2]);
+            assert_eq!(run.outcome().error(), Some("the run was interrupted"));
+            assert_eq!(run.next(Duration::ZERO), Next::Ended);
+            assert!(start.elapsed() < Duration::from_secs(30));
+        }
+    }
+
     /// One thread waits for the next event, and another stops the run.
     #[test]
     fn stop_from_another_thread() {
@@ -492,8 +516,17 @@ fn events_and_options_as_their_schemas_say() {
 fn info_and_locations() {
     let good = Location::parse(data("edges/tiles/west.las")).unwrap();
     let missing = Location::parse("no such file.las").unwrap();
-    let info = Info::read(&[good, missing]).unwrap();
+    let mut events = Vec::new();
+    let outcome = Run::info(&[good.clone(), missing]).wait_with(|event| events.push(event));
+    assert_eq!(
+        (outcome.kind(), outcome.exit_status()),
+        (Kind::Incomplete, 1)
+    );
+    assert_eq!(outcome.error(), Some("1 of 2 sources could not be read"));
+    let info = outcome.info().unwrap();
     assert_eq!((info.unreadable().len(), info.warnings().len()), (1, 0));
+    assert_eq!(events, [Event::Error(info.unreadable().next().unwrap())]);
+    assert_eq!(Run::info(&[good]).wait().kind(), Kind::Completed);
     let json: Value = serde_json::from_str(&info.to_json()).unwrap();
     assert_eq!(json["sources"].as_array().unwrap().len(), 1);
     let url = Location::parse("https://h/a.laz?sig=secret").unwrap();

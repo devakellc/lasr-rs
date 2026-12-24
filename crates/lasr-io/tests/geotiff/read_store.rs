@@ -57,7 +57,7 @@ fn asked<F>(bytes: Vec<u8>, then: F) -> (GeoTiff, Arc<Asked<F>>)
 where
     F: Fn() -> Result<(), Error> + Send + Sync + 'static,
 {
-    asked_at(Location::Local("a.tif".into()), bytes, then)
+    asked_at(Location::local("a.tif"), bytes, then)
 }
 
 fn asked_at<F>(location: Location, bytes: Vec<u8>, then: F) -> (GeoTiff, Arc<Asked<F>>)
@@ -121,7 +121,7 @@ fn every_layout_reads_the_same_with_a_store() {
 /// Also of a remote file, of which a thread unpacks several at once.
 #[test]
 fn threads_unpack_each_block_once() {
-    each_block_once(Location::Local("a.tif".into()));
+    each_block_once(Location::local("a.tif"));
     each_block_once(Location::parse("https://a.example/a.tif").unwrap());
 }
 
@@ -219,7 +219,7 @@ fn a_failure_ends_those_who_wait() {
         if first.fetch_add(1, Ordering::SeqCst) == 0 {
             // The others are there by then.
             std::thread::sleep(std::time::Duration::from_millis(700));
-            let none = MemorySource::new(Location::Local("a.tif".into()), vec![]);
+            let none = MemorySource::new(Location::local("a.tif"), vec![]);
             return GeoTiff::open(Arc::new(none)).map(|_| ());
         }
         Ok(())
@@ -274,7 +274,7 @@ fn threads_that_wait_for_each_other_end() {
     let (tiff, _) = asked_at(far, bytes, move || {
         std::thread::yield_now();
         if count.fetch_add(1, Ordering::SeqCst) % 3 == 1 {
-            let none = MemorySource::new(Location::Local("a.tif".into()), vec![]);
+            let none = MemorySource::new(Location::local("a.tif"), vec![]);
             return GeoTiff::open(Arc::new(none)).map(|_| ());
         }
         Ok(())

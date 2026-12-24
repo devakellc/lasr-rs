@@ -50,6 +50,7 @@ pub mod s3;
 mod scheduler;
 mod settings;
 mod source;
+mod threads;
 mod units;
 mod warning;
 
@@ -64,7 +65,7 @@ pub use env::Environment;
 pub use error::{Error, Failure, ServerFailures, literal_message};
 #[cfg(feature = "remote")]
 pub use http::{Answer, EndpointClient, HttpClient, HttpObject};
-pub use location::{Location, Url};
+pub use location::{LocalPath, Location, Url};
 pub use memory::MemorySource;
 pub use open_files::{MAX_OPEN_FILES, open_files_lowered};
 pub use settings::{HttpSettings, SchedulerSettings};

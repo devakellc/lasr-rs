@@ -4486,10 +4486,12 @@ has without one (284 of `max`; the mask of DM-31).
 1.0-15, `httpuv` and `pytest`, 539 MB compressed where the reference image has
 510, built in 57 s on top of it. All 406 tests, two files at once with 2
 processors, on a machine that did much else (a load of 150 on 36 processors):
-308 s through lasR, 214 and 228 s through `lasr run`. Three runs of the program
-gave every test the same class and, but for the names of temporary files and
-ports, the same text. The list is that of lasr-rs at 42af63f1. At 8366da33, which
-had no `transform_with` a raster yet, 104 tests passed with a run and 57 waited.
+308 s through lasR, 214 and 228 s through `lasr run`. On a runner of GitHub the
+step that builds the program and the image and runs them takes 3.8 minutes.
+Three runs of the program gave every test the same class and, but for the names
+of temporary files and ports, the same text. The list is that of lasr-rs at
+42af63f1. At 8366da33, which had no `transform_with` a raster yet, 104 tests
+passed with a run and 57 waited.
 
 | Class | Tests |
 |---|---|
@@ -4504,15 +4506,13 @@ had no `transform_with` a raster yet, 104 tests passed with a run and 57 waited.
 | Do not pass through lasR in this image | 21 |
 
 With the stand-ins of P6-0, 75 tests did not pass through lasR. The reasons of
-the 29 are in `known.tsv`. Three of them are a defect of lasr-rs that nothing
-had shown: a raster of `spikefree` on `Megaplot.las` has 8 cells without data
-that lasR fills. Their centres lie on the north side of the outline, on the line
-between two points at the highest Y. The search for the triangle of a place
-takes, on a side, the triangle a little above it (`Incremental::locate_place`),
-which there is an outer one, while SX-2 counts the sides to a triangle. Beside
-these, 297, 178 and 202 cells of the three tests have another value, by up to 16
-m, since the surface of lasR depends on the order of the points (V323): 219
-change in lasR itself when the points are sorted.
+the 29 are in `known.tsv`. In three of them a raster of `spikefree` on
+`Megaplot.las` has 8 cells without data that lasR fills. The outline of the
+points runs through the centres of 401 cells, of which lasR leaves 393 empty and
+fills these 8, by the triangle that its index names first; here none has a value
+(V341, D421). Beside these, 297, 178 and 202 cells of the three tests have
+another value, by up to 16 m, since the surface of lasR depends on the order of
+the points (V323): 219 change in lasR itself when the points are sorted.
 
 `pit_fill` on a triangulation of the first returns of two tiles gives 88,554
 cells without data where the test wants 88,555, and 2,740 of 1.7 million cells

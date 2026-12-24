@@ -6988,9 +6988,10 @@ cheap. What lasR's own front ends need was read in its sources and tried
 - **BN-3.** *The library interface* is one module of `lasr-engine`, `api`, and
   what it names (D395). It reads a pipeline from text or from a file, checks it,
   says what each stage makes (raster, points, matrix) and what the run needs,
-  plans it, runs it, and gives the outcome, the result, the report and the
-  messages. `lasr run` and `lasr plan` run nothing by another way, so that the
-  order of a run, from the first check to the last file, is written once.
+  plans it, runs it, reads the headers of files as `lasr info` does, and gives
+  the outcome, the result, the report and the messages. `lasr run` and `lasr
+  plan` run nothing by another way, so that the order of a run, from the first
+  check to the last file, is written once.
 
   It names no type of another module, so that nothing else comes under the
   promise of BN-9 by accident: `Pipeline` with its `Stage`s and `Needs`,
@@ -7015,21 +7016,23 @@ cheap. What lasR's own front ends need was read in its sources and tried
   be used on its own to read and write the formats, builds and is documented so,
   but its functions are not under the promise of BN-9, and a new version may
   change them.
-- **BN-4.** *A run is an object with a thread of its own* (D396), and so is the
-  making of a plan. The caller starts it, waits for its next event with a limit
-  of time, may ask it to stop, and takes the outcome. The options of BN-1 are
-  one JSON object, whose keys are the long names of the command line's options;
-  a key that there is not is an error, which names one that is near, and one
-  that is of the program alone (`progress`, `json`) is an error that says so. An
-  event is a message (text of a stage, warning, error) or progress (chunks done
-  and in all, points, bytes). Nothing of the caller is ever called from another
-  thread: R allows its interface on its main thread alone, and Python looks for
-  an interrupt there.
+- **BN-4.** *A run is an object with a thread of its own* (D396), and so are the
+  making of a plan and the reading of headers. The caller starts it, waits for
+  its next event with a limit of time, may ask it to stop, and takes the
+  outcome. The options of BN-1 are one JSON object, whose keys are the long
+  names of the command line's options; a key that there is not is an error,
+  which names one that is near, one that is of the program alone (`progress`,
+  `json`) is an error that says so, and so is one that is given twice. An event
+  is a message (text of a stage, warning, error) or progress (chunks done and in
+  all, points, bytes). Nothing of the caller is ever called from another thread:
+  R allows its interface on its main thread alone, and Python looks for an
+  interrupt there.
   - Events that wait are bounded: progress keeps the last one of each tenth of
     the chunks, and of warnings and failed chunks no more come than are printed
     (EN-49). Of the texts of stages none is lost: a run stands still while 1,000
     of them wait. To wait for the end takes the events that come until then, and
     gives them to a function of the caller on his own thread when he has one.
+    The outcome can be asked for again, and by several threads.
   - To stop works from the start and from any thread: while the catalog is built
     and the run is planned, which can wait long for a server, too. The run then
     ends as after a signal (EN-45): files that it had begun are removed.
@@ -7043,16 +7046,21 @@ cheap. What lasR's own front ends need was read in its sources and tried
 - **BN-5.** *What belongs to the process stays as it is.* A run inside another
   program listens to no signal, raises no limit of open files, prints nothing,
   and never ends the process. It has a pool of threads of its own, which ends
-  with it (D397): the global one is made once for a process, so that a second
-  run with another `ncores` would keep the first number, and a process made by
-  `fork` would have a pool without threads. A panic is an error of the run
-  (EN-20); its place is noted by a hook that calls the one that was there.
-  Several runs can go on at once, each with its budget; by default a run is
-  given less by what those under way were given (D405). Relative names are those
-  of the current directory when the run starts; the environment is read then,
-  once. On Windows, until P6a-4, a run that is stopped while a server hangs ends
-  at once, and can leave a thread and a connection behind for each request in
-  flight, 64 at most, for up to 30 s (5.2, D177).
+  with it (D397), as do all of its other threads: whoever has the outcome has a
+  process without them, but for those that a stop does not reach at once, which
+  look up a name or open a connection, for which the end waits a second. The
+  global pool is made once for a process, so that a second run with another
+  `ncores` would keep the first number, and a process made by `fork` would have
+  a pool without threads. A panic is an error of the run (EN-20); its place is
+  noted by a hook that calls the one that was there. Several runs can go on at
+  once, each with its budget; by default a run is given less by what those under
+  way were given (D405). Relative names, of sources, outputs and the files that
+  the environment names, are those of the current directory when the run starts,
+  and the process may leave it then; messages and results have them as they were
+  given. The environment is read then, once. On Windows, until P6a-4, a run that
+  is stopped while a server hangs ends at once, and can leave a thread and a
+  connection behind for each request in flight, 64 at most, for up to 30 s (5.2,
+  D177).
 - **BN-6.** *Points of the caller.* The stages that run code of R or Python
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines

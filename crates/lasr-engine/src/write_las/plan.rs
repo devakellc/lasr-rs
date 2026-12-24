@@ -2,7 +2,6 @@
 //! before it reads a point.
 
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -483,7 +482,7 @@ impl<'c> LasOutputs<'c> {
         path: &OutputPath,
     ) -> Result<(LasFile<'c>, u64), WriteError> {
         let content = self.content(reads, writer, kind, chunk)?;
-        let location = Location::Local(PathBuf::from(path.name()));
+        let location = Location::local(path.name());
         let options = LasOptions {
             version: writer.version,
             pdrf: writer.pdrf,

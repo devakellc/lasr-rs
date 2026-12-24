@@ -9,17 +9,22 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 
 use super::work::{self, Job};
-use super::{Options, Pipeline};
+use super::{Info, Location, Options, Pipeline};
 use crate::platform::{Interrupt, Signal};
 use crate::prepare::Prepared;
 use crate::printable;
 use crate::runner::{Error, caught, note_places};
+use lasr_io::{ByteSources, Environment, HttpSettings};
 
 /// The texts of stages that wait for the caller before the run waits for him.
 const MAX_TEXTS: usize = 1000;
 
 /// How often what waits for the caller looks whether a signal came.
 const LOOK: Duration = Duration::from_millis(50);
+
+/// How long the end of a run waits for the threads that made its requests. All but those
+/// that a stop cannot reach are gone at once ([`ByteSources::end`]).
+const LAST: Duration = Duration::from_secs(1);
 
 /// The stack of the thread of a run, that of the first thread of a program.
 const STACK: usize = 8 << 20;
@@ -120,8 +125,9 @@ pub enum Next {
 pub enum Kind {
     /// It did all it was asked.
     Completed,
-    /// It has a result, or a plan, without all that was asked: chunks failed while it
-    /// went on, or a file for the result or the report could not be written.
+    /// It has a result, a plan or the headers, without all that was asked: chunks failed
+    /// while it went on, a file for the result or the report could not be written, or a
+    /// source not be read.
     Incomplete,
     /// It was refused before a point was read, and wrote nothing.
     Refused,
@@ -137,9 +143,10 @@ pub struct Outcome {
     pub(super) kind: Kind,
     pub(super) status: u8,
     pub(super) error: Option<String>,
-    pub(super) result: Option<String>,
-    pub(super) report: Option<String>,
+    pub(super) result: Option<Arc<str>>,
+    pub(super) report: Option<Arc<str>>,
     pub(super) plan: Option<Plan>,
+    pub(super) info: Option<Info>,
 }
 
 impl Outcome {
@@ -151,6 +158,7 @@ impl Outcome {
             result: None,
             report: None,
             plan: None,
+            info: None,
         }
     }
 
@@ -187,14 +195,19 @@ impl Outcome {
     pub fn plan(&self) -> Option<&Plan> {
         self.plan.as_ref()
     }
+
+    /// The headers of the sources, of [`Run::info`].
+    pub fn info(&self) -> Option<&Info> {
+        self.info.as_ref()
+    }
 }
 
 /// What a run would read, and how. Its text is that for a person, which `lasr plan`
 /// prints.
 #[derive(Clone, Debug)]
 pub struct Plan {
-    pub(super) text: String,
-    pub(super) json: String,
+    pub(super) text: Arc<str>,
+    pub(super) json: Arc<str>,
 }
 
 impl Plan {
@@ -227,8 +240,8 @@ struct State {
     events: VecDeque<Event>,
     /// How many of them are texts.
     texts: usize,
-    /// While the run is planned: whose sources a stop cancels.
-    prepared: Option<Arc<Prepared>>,
+    /// While the run is planned: the sources, which a stop cancels.
+    sources: Option<Arc<ByteSources>>,
     /// Once the run has ended.
     outcome: Option<Outcome>,
 }
@@ -296,7 +309,7 @@ impl Shared {
             return Err(signal);
         }
         state.phase = Phase::Running;
-        state.prepared = None;
+        state.sources = None;
         Ok(())
     }
 
@@ -308,16 +321,16 @@ impl Shared {
     fn end(&self, outcome: Outcome) {
         let mut state = self.lock();
         state.phase = Phase::Ended;
-        state.prepared = None;
+        state.sources = None;
         state.outcome = Some(outcome);
         self.changed.notify_all();
     }
 
     fn stop(&self, signal: Signal) {
         let _ = self.asked.set(signal);
-        let prepared = self.lock().prepared.clone();
-        if let Some(prepared) = prepared {
-            prepared.sources.cancel();
+        let sources = self.lock().sources.clone();
+        if let Some(sources) = sources {
+            sources.cancel();
         }
         self.changed.notify_all();
     }
@@ -332,13 +345,15 @@ impl Shared {
     }
 }
 
-/// A run, or the making of a plan, on a thread of its own.
+/// A run, the making of a plan or the reading of headers, on a thread of its own.
 ///
-/// It can be shared: one thread may wait in [`next`](Self::next) while another calls
-/// [`stop`](Self::stop). To drop it stops it and waits until it has ended.
+/// It can be shared: one thread may wait in [`next`](Self::next) or
+/// [`outcome`](Self::outcome) while another calls [`stop`](Self::stop). To drop it stops
+/// it and waits until it has ended.
 pub struct Run {
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
+    /// `None` once it is gone.
+    thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Run {
@@ -352,6 +367,19 @@ impl Run {
     /// The [`Outcome`] has the [`Plan`].
     pub fn plan(pipeline: Pipeline, options: Options) -> Self {
         Self::of(Job::Plan, pipeline, options, None)
+    }
+
+    /// Reads the headers of sources, files or directories, and no point. The [`Outcome`]
+    /// has the [`Info`]. A source that cannot be read does not hide the others: it is
+    /// told as an error, and the outcome is [`Incomplete`](Kind::Incomplete).
+    pub fn info(sources: &[Location]) -> Self {
+        let locations = Location::bound(sources);
+        let sources = ByteSources::new(HttpSettings::default(), Environment::from_process());
+        let sources = Arc::new(sources);
+        let bytes = Arc::clone(&sources);
+        Self::with(Some(sources), None, move |shared| {
+            work::info(shared, &locations, &bytes)
+        })
     }
 
     /// With the signals of the program and the pool of the process, of a program that has
@@ -379,12 +407,27 @@ impl Run {
             let prepared = Prepared::of(document, pipeline.file.as_deref(), options);
             prepared.map(Arc::new).map_err(|error| error.to_string())
         });
+        let sources = prepared.as_ref().ok().map(|p| Arc::clone(&p.sources));
+        Self::with(sources, program, move |shared| {
+            work::work(shared, prepared, job, is_program)
+        })
+    }
+
+    /// Does `work` on a thread, for the program that has this one run, with its signals,
+    /// or for any other, in which nothing of it stays behind.
+    fn with(
+        sources: Option<Arc<ByteSources>>,
+        program: Option<Option<Arc<Interrupt>>>,
+        work: impl FnOnce(&Shared) -> Outcome + Send + 'static,
+    ) -> Self {
+        // The program ends after it, and does not wait for a server that is silent.
+        let left = sources.clone().filter(|_| program.is_none());
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 phase: Phase::Planning,
                 events: VecDeque::new(),
                 texts: 0,
-                prepared: prepared.as_ref().ok().cloned(),
+                sources,
                 outcome: None,
             }),
             changed: Condvar::new(),
@@ -396,8 +439,11 @@ impl Run {
             let shared = &*of_thread;
             let worked = {
                 let _places = note_places();
-                caught(|| work::work(shared, prepared, job, is_program))
+                caught(|| work(shared))
             };
+            if let Some(sources) = left {
+                sources.end(LAST);
+            }
             shared.end(worked.unwrap_or_else(|error| work::failed(shared, &error)));
         };
         let thread = thread::Builder::new()
@@ -411,7 +457,10 @@ impl Run {
                 None
             }
         };
-        Self { shared, thread }
+        Self {
+            shared,
+            thread: Mutex::new(thread),
+        }
     }
 
     pub(crate) fn shared(&self) -> Arc<Shared> {
@@ -455,7 +504,25 @@ impl Run {
 
     /// Waits for the end, and gives each event until then to `each`, on the calling
     /// thread.
-    pub fn wait_with(self, mut each: impl FnMut(Event)) -> Outcome {
+    pub fn wait_with(self, each: impl FnMut(Event)) -> Outcome {
+        self.ended(each)
+    }
+
+    /// Waits for the end, and can be asked again, from any thread, while another
+    /// [stops](Self::stop) the run. The events that nobody took are lost: the texts of
+    /// the stages with them, while the warnings are in the report and what ended the run
+    /// is here. Who wants them takes them with [`next`](Self::next) until
+    /// [`Next::Ended`], and asks for the outcome then.
+    pub fn outcome(&self) -> Outcome {
+        self.ended(drop)
+    }
+
+    /// [`outcome`](Self::outcome), of a run that is not needed after that.
+    pub fn wait(self) -> Outcome {
+        self.outcome()
+    }
+
+    fn ended(&self, mut each: impl FnMut(Event)) -> Outcome {
         loop {
             match self.next(Duration::MAX) {
                 Next::Event(event) => each(event),
@@ -463,16 +530,19 @@ impl Run {
                 Next::Ended => break,
             }
         }
-        let outcome = self.shared.lock().outcome.take();
+        self.join();
+        let outcome = self.shared.lock().outcome.clone();
         // The thread sets it before it ends.
         outcome.unwrap_or_else(|| Outcome::of(Kind::Failed, 1, None))
     }
 
-    /// Waits for the end. The events that nobody took are lost: the texts of the stages
-    /// with them, while the warnings are in the report and what ended the run is in the
-    /// outcome. [`wait_with`](Self::wait_with) loses none.
-    pub fn wait(self) -> Outcome {
-        self.wait_with(drop)
+    /// Waits until the thread is gone. Another that asks meanwhile waits too.
+    fn join(&self) {
+        let mut thread = self.thread.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(thread) = thread.take() {
+            // It catches its panics.
+            let _ = thread.join();
+        }
     }
 }
 
@@ -482,10 +552,7 @@ impl Drop for Run {
         if !has_ended {
             self.stop();
         }
-        if let Some(thread) = self.thread.take() {
-            // It catches its panics.
-            let _ = thread.join();
-        }
+        self.join();
     }
 }
 

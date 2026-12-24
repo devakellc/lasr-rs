@@ -48,7 +48,7 @@ impl Dir {
 
     fn write(&self, name: &str, text: &str) -> Location {
         std::fs::write(self.path(name), text).unwrap();
-        Location::Local(self.path(name))
+        Location::local(self.path(name))
     }
 
     fn read(&self, name: &str) -> String {

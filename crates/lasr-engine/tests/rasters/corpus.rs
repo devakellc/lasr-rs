@@ -99,7 +99,7 @@ impl Run {
             let lasr_io::Location::Local(path) = location else {
                 panic!("{location}")
             };
-            open(path, &attributes)
+            open(&path.on_disk(), &attributes)
         });
         let (points, declared): (Vec<_>, Vec<_>) = opened.unzip();
         let buffer = if options.independent_files {

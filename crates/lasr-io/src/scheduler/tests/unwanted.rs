@@ -469,7 +469,7 @@ fn a_local_file_at_fault_ends_the_reads_after_it() {
     let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "unwanted");
     let local = dir.join("none.las");
     std::fs::write(&local, "no LAS file").unwrap();
-    inputs.insert(0, Location::Local(local.clone()));
+    inputs.insert(0, Location::local(local.clone()));
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let error = Catalog::build(&inputs, &sources).unwrap_err();
     std::fs::remove_dir_all(&dir).unwrap();
@@ -607,7 +607,7 @@ fn reads_are_given_up_while_a_local_file_is_read() {
     let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "held");
     let local = dir.join("panics-told.las");
     std::fs::write(&local, LAS).unwrap();
-    inputs[0] = Location::Local(local);
+    inputs[0] = Location::local(local);
     for i in 2..20 {
         rig.server.faults(&format!("/{i}.las"), [Fault::Stall]);
     }

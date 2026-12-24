@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use lasr_io::Location;
 
@@ -16,11 +17,18 @@ use crate::printable;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OutputPath {
     name: String,
+    place: PathBuf,
     target: PathBuf,
     in_place: bool,
 }
 
 impl OutputPath {
+    /// The path that the name stands for, with its links: absolute, once it is known
+    /// where the relative names of a run start.
+    pub(crate) fn place(&self) -> &Path {
+        &self.place
+    }
+
     /// The name as the pipeline gives it, expanded: what the result of the run
     /// lists (EN-9).
     pub fn name(&self) -> &str {
@@ -119,6 +127,8 @@ pub struct Claims {
     tiles: Option<HashSet<FileId>>,
     /// The directories of the outputs, by the name they were given with.
     folders: HashMap<PathBuf, Folder>,
+    /// Where relative names start, `None` for the current directory.
+    directory: Option<Arc<Path>>,
 }
 
 impl Claims {
@@ -147,23 +157,25 @@ impl Claims {
             dataset_ids: HashSet::new(),
             tiles: None,
             folders: HashMap::new(),
+            directory: None,
         };
         for input in inputs {
             let Location::Local(path) = input else {
                 continue;
             };
-            let resolved = |path: &Path| {
-                resolve(path).map_err(|error| OutputError::File {
+            let resolved = |place: &Path| {
+                resolve(place).map_err(|error| OutputError::File {
                     doing: "look at the input",
-                    name: shown(path),
+                    name: shown(path.given()),
                     error,
                 })
             };
-            let target = resolved(path)?;
+            let place = path.on_disk();
+            let target = resolved(&place)?;
             // An EPT dataset is a directory, named by one of its files. Its
             // tiles are read beside the name that was given; those beside the
             // file that a link leads to are its tiles as well.
-            for info in [path, &target] {
+            for info in [&*place, &target] {
                 if info.file_name() != Some(OsStr::new("ept.json")) {
                     continue;
                 }
@@ -179,6 +191,19 @@ impl Claims {
             claims.files.insert(claims.key(&target), Holder::Input);
         }
         Ok(claims)
+    }
+
+    /// The relative names of outputs start in this directory, not in the current one.
+    #[must_use]
+    pub(crate) fn starting_in(self, directory: Option<Arc<Path>>) -> Self {
+        Self { directory, ..self }
+    }
+
+    fn place(&self, path: &Path) -> PathBuf {
+        match &self.directory {
+            Some(directory) => directory.join(path),
+            None => path.to_owned(),
+        }
     }
 
     /// Claims the file of an output: that of a chunk when the name has a tag
@@ -212,6 +237,7 @@ impl Claims {
             self.check_open(Asked { owner, path })?;
             return Ok(OutputPath {
                 name: path.to_string_lossy().into_owned(),
+                place: path.to_owned(),
                 target: path.to_owned(),
                 in_place: true,
             });
@@ -238,7 +264,7 @@ impl Claims {
     /// Whether a file is one that the run reads or writes, be it under another name.
     /// One that cannot be looked at counts as one.
     pub fn holds(&mut self, path: &Path) -> bool {
-        let Ok(target) = resolve(path) else {
+        let Ok(target) = resolve(&self.place(path)) else {
             return true;
         };
         if self.files.contains_key(&self.key(&target)) {
@@ -310,6 +336,7 @@ impl Claims {
         self.files.insert(key, holder);
         Ok(OutputPath {
             name: path.to_string_lossy().into_owned(),
+            place: self.place(path),
             target,
             in_place: false,
         })
@@ -371,7 +398,7 @@ impl Claims {
         holder: Holder,
     ) -> Result<PathBuf, OutputError> {
         if !self.folders.contains_key(given) {
-            let resolved = resolve(given).map_err(|e| asked.refused(e.to_string()))?;
+            let resolved = resolve(&self.place(given)).map_err(|e| asked.refused(e.to_string()))?;
             if resolved.metadata().is_ok_and(|m| !m.is_dir()) {
                 return Err(asked.refused("its directory is a file".into()));
             }

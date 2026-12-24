@@ -27,7 +27,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
 
-use lasr_engine::api::{Info, LASR_COMMIT, LASR_VERSION, Location, Options, REMOTE, VERSION};
+use lasr_engine::api::{
+    LASR_COMMIT, LASR_VERSION, Location, Options, Outcome, REMOTE, Run, VERSION,
+};
 use lasr_engine::process::printable;
 use lexopt::{Arg, Parser};
 
@@ -104,9 +106,6 @@ enum Failure {
     Usage(String),
     /// The command failed: exit status 1.
     Failed(String),
-    /// The result was printed, without the sources that could not be read, each
-    /// of which was named: exit status 1.
-    Incomplete,
     /// The command ended with this exit status, and said why.
     Told(u8),
     /// Standard output was closed by who read it: exit status 1, nothing said.
@@ -130,7 +129,7 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
         Failure::Told(status) => ExitCode::from(status),
-        Failure::Incomplete | Failure::Closed => ExitCode::from(1),
+        Failure::Closed => ExitCode::from(1),
     }
 }
 
@@ -336,23 +335,24 @@ fn execute(command: Command) -> Result<(), Failure> {
             json,
         } => run::plan(&pipeline, options, progress, json),
         Command::Info { sources, json } => {
-            let info = Info::read(&sources).map_err(Failure::Failed)?;
-            for warning in info.warnings() {
-                say(&format!("warning: {warning}"));
+            let outcome = Run::info(&sources).wait_with(|event| say(&event.to_string()));
+            if let Some(info) = outcome.info() {
+                if json {
+                    print(&(info.to_json() + "\n"))?;
+                } else {
+                    print(&info.to_string())?;
+                }
             }
-            for unreadable in info.unreadable() {
-                say(&format!("error: {unreadable}"));
-            }
-            if json {
-                print(&(info.to_json() + "\n"))?;
-            } else {
-                print(&info.to_string())?;
-            }
-            match info.unreadable().len() {
-                0 => Ok(()),
-                _ => Err(Failure::Incomplete),
-            }
+            status(&outcome)
         }
+    }
+}
+
+/// The end of a command that has said why.
+fn status(outcome: &Outcome) -> Result<(), Failure> {
+    match outcome.exit_status() {
+        0 => Ok(()),
+        status => Err(Failure::Told(status)),
     }
 }
 

@@ -77,7 +77,7 @@ impl Input {
         LasPlan::new(
             options,
             &LasContent {
-                location: &Location::Local("out.las".into()),
+                location: &Location::local("out.las"),
                 schema: self.cloud.schema(),
                 crs: self.crs.as_ref(),
                 header: &self.header,
