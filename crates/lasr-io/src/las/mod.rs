@@ -27,9 +27,9 @@
 
 pub(crate) mod coordinates;
 mod cursor;
-mod extra_bytes;
+pub(crate) mod extra_bytes;
 mod file;
-mod format;
+pub(crate) mod format;
 mod header;
 mod lax;
 mod laz;
@@ -39,6 +39,7 @@ mod stream;
 mod unpack;
 mod writer;
 
+pub use coordinates::{Conversion, OutOfRange};
 pub use cursor::{Decoded, UnitBatch, UnitCursor};
 pub use extra_bytes::{MAX_DESCRIPTORS, MAX_ZERO_ATTRIBUTES};
 pub use file::{FileHeader, HEADER_READ, LasFile, MAX_UNIT_BYTES, Selected, Selection};

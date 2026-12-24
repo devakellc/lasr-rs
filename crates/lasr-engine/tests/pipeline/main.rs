@@ -10,6 +10,7 @@ mod cost;
 mod fuzz_pipeline;
 
 mod corpus;
+mod description;
 mod forms;
 mod hostile;
 mod result;

@@ -514,7 +514,7 @@ impl Catalog {
     /// Of a remote file that was replaced since the catalog read its header,
     /// only another length is noticed (IO-1), by the first read. One of the same
     /// length is read with the old header, until `ETag` and `Last-Modified` are
-    /// kept too (OQ-163, P2a-4e).
+    /// kept too (D219, P2a-4e).
     ///
     /// What the file
     /// [tolerated](LasFile::warnings) until now is among the
