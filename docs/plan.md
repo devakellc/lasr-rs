@@ -1239,21 +1239,30 @@ closure for each chunk; its module text says what the closure may do.
   `Chunk::seed` takes the index of the chunk before a split and the number of
   the piece, both from the chunk of the plan; `Chunk::place` of the runner is
   that of the plan, when the estimates are given in that order.
+  `Runner::run_asking` asks for the estimate of a chunk when its turn comes, for
+  a `ReadPlan` of P2a-3b that lists a window of chunks at a time (EN-14): its
+  closure keeps the window, leaves the units of a chunk where the work finds
+  them, and gives a `ReadError` as `Error::Run` when its `concerns_run` says so,
+  and as `Error::Stage` otherwise. `Runner::cut` says for the warning of EN-25
+  whether `chunk` would help.
 - P2a-5a and P2a-5b. A spill file is made with `Spill::new` of what
   `OutputFiles::scratch` gives for its output, before anything is read (EN-10).
   Per-chunk files are committed at the end of the closure, after `Chunk::check`.
   `Runner::keep_going` and `Outcome::failed` do what `--keep-going` needs of the
-  runner; the option, the names of the chunks and the report are left. A stage
-  gives its error as `Error::Stage`.
+  runner; the option, the names of the chunks and the report are left. The
+  report has the warnings that `Runner::warn` is told while the run goes on, and
+  those of `Outcome::warnings`, which are others. A stage gives its error as
+  `Error::Stage`.
 - P2a-7. `Commit` writes the merged file, and `end_chunk` with `complete` false
   takes a chunk back out of it (D212), which `LasWriter` cannot do yet. `Run`
   needs the two methods of `Piece` that take its bytes out and put them back.
 - P2a-8. `Interrupt::listen` once the command line is read, kept until the
   program ends, since a signal can come twice; its `signal` for
   `Runner::interrupted`, `Error::exit_status` for CL-1, `threads` and
-  `default_budget` with their warnings, and those of `Outcome::warnings`. It
-  looks at `signal` again before it commits merged files. The panic hook of the
-  program is set before the first run, which adds its own in front.
+  `default_budget` with their warnings, and those of `Outcome::warnings`.
+  `Runner::warn` prints a warning while the run goes on, on the thread of a
+  chunk. It looks at `signal` again before it commits merged files. The panic
+  hook of the program is set before the first run, which adds its own in front.
 
 What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
 

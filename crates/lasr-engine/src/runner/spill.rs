@@ -184,8 +184,11 @@ mod tests {
         };
         let error = spill.read(&beyond).unwrap_err();
         assert!(matches!(error, Error::Spill(_)) && error.concerns_run());
-        let named = format!("a scratch file in '{}'", directory.0.display());
-        assert!(error.to_string().contains(&named), "{error}");
+        // By its real path, which can start in another way than the one given.
+        let text = error.to_string();
+        let name = directory.0.file_name().unwrap().to_str().unwrap();
+        assert!(text.contains("a scratch file in '"), "{text}");
+        assert!(text.contains(&format!("{name}'")), "{text}");
         drop(spill);
         assert_eq!(directory.names(), [""; 0]);
     }
