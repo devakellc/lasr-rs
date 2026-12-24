@@ -31,8 +31,8 @@ pub struct Lookup<'a> {
     first: [f64; 2],
     /// The sides of a cell along x and y.
     step: [f64; 2],
-    /// The x that the complete cells lie between, and the y, without an end where the
-    /// raster ends.
+    /// The x between which no centre of a cell lies that can be incomplete, and the y,
+    /// without an end where the raster ends.
     known: [[f64; 2]; 2],
     marks: Marks,
     /// The y of the centres of the rows of the window, and the x of those of its columns.
@@ -57,6 +57,9 @@ struct Around {
     down: f64,
     right: f64,
 }
+
+/// How near to a centre a place is on it, as a part of the side of a cell.
+const ON_A_CENTRE: f64 = 1e-6;
 
 /// The bytes that a [`Lookup`] takes at most for each cell of a window that is not tiny: a
 /// mark, and those of the blocks of cells.
@@ -100,23 +103,26 @@ impl<'a> Lookup<'a> {
             (last[0] - first[0]) / f64::from(ncols),
             (first[1] - last[1]) / f64::from(nrows),
         ];
-        // The lines around cells, with none complete a place that covers nothing.
-        let between = |of: &Range<u32>, all: u32, line: &dyn Fn(u32) -> f64| {
+        // The next centres beside the complete cells, half a cell beyond the lines around
+        // them and a little less for the rounding; with none complete a place that covers
+        // nothing.
+        let between = |of: &Range<u32>, all: u32, step: f64, line: &dyn Fn(u32) -> f64| {
+            let half = (0.5 - ON_A_CENTRE) * step;
             if of.is_empty() {
                 return [f64::INFINITY, f64::NEG_INFINITY];
             }
-            let low = (of.start > 0).then(|| line(of.start));
-            let high = (of.end < all).then(|| line(of.end));
+            let low = (of.start > 0).then(|| line(of.start) - half);
+            let high = (of.end < all).then(|| line(of.end) + half);
             [
                 low.unwrap_or(f64::NEG_INFINITY),
                 high.unwrap_or(f64::INFINITY),
             ]
         };
-        let x = between(&across, ncols, &|col| {
+        let x = between(&across, ncols, step[0], &|col| {
             raster.centre(Cell { row: 0, col })[0] - 0.5 * step[0]
         });
         // From the north: the line above a row.
-        let [north, south] = between(&down, nrows, &|row| {
+        let [north, south] = between(&down, nrows, step[1], &|row| {
             -(raster.centre(Cell { row, col: 0 })[1] + 0.5 * step[1])
         });
         Self {
@@ -258,8 +264,8 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    /// Whether the complete cells cover the circle of this radius, what lies beyond the
-    /// raster left out.
+    /// Whether the centre of no cell that can be incomplete lies in the circle of this
+    /// radius or on it. Beyond the raster there is none.
     fn covers(&self, place: [f64; 2], radius: f64) -> bool {
         let mut sides = self.known.iter().zip(place);
         sides.all(|([low, high], at)| {

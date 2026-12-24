@@ -15,8 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
+#[cfg(unix)]
 use running::Running;
 use serde_json::Value;
 
@@ -347,10 +349,14 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
                     let of_manifest = manifest["cases"][id]["deviations"].as_array();
                     let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
                     let case = Case { id, of, deviations };
+                    // Of a run that does not end only the first line is there.
+                    println!("{id} starts");
+                    let start = Instant::now();
                     if let Some(files) = case.runs(&text) {
                         done.fetch_add(1, Ordering::Relaxed);
                         compared.fetch_add(files, Ordering::Relaxed);
                     }
+                    println!("{id} took {:.1?}", start.elapsed());
                 }
             });
         }
