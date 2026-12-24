@@ -803,9 +803,10 @@ and 6 m at 25 and above:
 
 Unlike lasR: which of several points of the same height is the top does not
 depend on threads or chunks, so there can be fewer tops than lasR finds on flat
-crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`
-and `Classification` are those of the point, where lasR writes 0; and `filter`
-with `connect` is an error, where lasR filters the cells by X, Y and Z.
+crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
+`Classification` and `ScanAngle` are those of the point, where lasR writes 0;
+and `filter` with `connect` is an error, where lasR filters the cells by X, Y
+and Z.
 
 ### `nothing`
 

@@ -2,11 +2,11 @@
 //! `region_growing`.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 
 use lasr_core::PointCloud;
-use lasr_engine::engine::{Engine, Execute, Own, StageChunk, StageRun};
+use lasr_engine::engine::{Engine, Execute, Needs, Own, StageChunk, StageRun};
 use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
@@ -14,7 +14,7 @@ use lasr_engine::runner::Error;
 use lasr_engine::trees::{Tree, Trees};
 use serde_json::{Value, json};
 
-use super::made::{Dir, Input, no_files, pool, run};
+use super::made::{Dir, Input, hooked, no_files, pool, run};
 
 /// What the run gives of each chunk: its place, its trees, and its points where the taker
 /// is.
@@ -527,4 +527,51 @@ fn a_tree_of_two_queries_is_one() {
     let shared = each[0].len() + each[1].len() - found.len();
     assert!(shared > 20, "{shared}");
     assert_eq!(found.into_values().collect::<Vec<_>>(), one);
+}
+
+/// The plan cannot know how many tops there are: those that are written are counted when
+/// they are found (EN-22).
+#[test]
+fn tops_that_are_written_are_counted() {
+    let (dir, files) = file(&wood(5000, 0.01, |_| true));
+    let counted = |more: Value| {
+        let stage = with(
+            tops(&more),
+            &json!({"output": dir.text("a.geojson"), "ws": 0.001}),
+        );
+        let after = json!({"algoname": "filter", "filter": "Z < 0"});
+        let input = Input::new(
+            &files,
+            &json!({}),
+            &json!([raster(&json!({})), stage, after]),
+        );
+        let plan = input.plan();
+        let counted = AtomicU64::new(0);
+        let look = |name: &str, chunk: Option<&StageChunk<'_>>| {
+            if let ("points", Some(chunk)) = (name, chunk) {
+                counted.store(chunk.runner().counted(), SeqCst);
+            }
+            Ok(())
+        };
+        let (threads, to) = (pool(2), no_files());
+        let ended = run(
+            hooked(&plan, Needs::default(), &look),
+            &threads,
+            &to,
+            |_| {},
+        );
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        let written = features(&dir, "a.geojson").0.len() as u64;
+        (counted.load(SeqCst), written)
+    };
+    for (some, each) in [
+        (json!({}), 56),
+        (json!({"record_attributes": true}), 56 + 5 * 8),
+        (json!({"connect": "r"}), 56),
+    ] {
+        let all = counted(some.clone());
+        let none = counted(with(some, &json!({"min_height": 1000})));
+        assert!(all.1 > 3000 && none.1 == 0, "{all:?} {none:?}");
+        assert_eq!(all.0 - none.0, all.1 * each);
+    }
 }
