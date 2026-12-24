@@ -21,6 +21,8 @@
 #   tools/reference/run.sh written [--check]  tests/golden/written: what lasR,
 #                                             PDAL and LAStools read from the
 #                                             files that lasr-rs wrote
+#   tools/reference/run.sh voxels [--check]   tests/golden/voxels: what lasR's
+#                                             stages on voxels and cells keep
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -31,6 +33,7 @@
 # for golden, tests/golden/grid for grid, tests/golden/inputs for inputs,
 # tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for
 # copc, tests/golden/info for info, tests/golden/written for written,
+# tests/golden/voxels for voxels,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data directory (LASR_RS_DATA, default
 # data/ in the repository) read-only at /data; the directory of runs
 # (LASR_RS_RUNS, default <data directory>/reference/runs) at /runs. The
@@ -46,7 +49,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,27p' "$0" >&2
+    sed -n '2,29p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -65,6 +68,7 @@ case $step in
     copc) cmd="python3 tools/reference/copc.py"; writable=tests/golden/copc ;;
     info) cmd="python3 tools/reference/info.py"; writable=tests/golden/info ;;
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
+    voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;

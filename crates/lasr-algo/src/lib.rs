@@ -17,20 +17,28 @@
 //! and both name attributes the same way ([`operand`], DM-5, DM-6). The
 //! engine gives them the text of a pipeline, which its model carries as it
 //! is.
+//!
+//! Of phase 3 there are the kernels on voxels and cells: [`sampling`],
+//! [`isolated`] and [`sorting`] (FX-17 to FX-22).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
+mod cells;
 pub mod counts;
 mod error;
 pub mod filter;
+pub mod isolated;
 pub mod mask;
 pub mod metric;
 mod number;
 pub mod operand;
 pub mod removal;
+pub mod sampling;
+pub mod sorting;
 
 pub use attributes::{AttributeError, Change, Descriptors};
+pub use cells::{CellError, Coordinates};
 pub use counts::{Bins, Counts, core_points};
 pub use error::{Error, acts, quote};
 pub use filter::{Condition, Head, ReaderFilter, StageFilter};

@@ -361,6 +361,18 @@ which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
 `crates/lasr-io/tests/las/fixtures.rs`.
 
+## Points kept by voxels and cells
+
+`voxels/` is not made from a corpus run:
+[voxels.py](../../tools/reference/voxels.py) runs the stages `sampling_voxel`,
+`sampling_pixel`, `sampling_poisson`, `filter_grid`, `classify_with_ivf` and
+`sort` of lasR on four clouds of 300 to 1,990 points, one of them a piece of
+`Topography.las` (`tools/reference/run.sh voxels`). `golden.py` neither compares
+nor removes the directory. Each file holds the points of a cloud, then for each
+stage what lasR ran and what it kept, classified or sorted; the lines are
+described at the top of the script. Where lasR draws random numbers only the
+count is kept. The tier 1 test is `crates/lasr-algo/tests/voxels.rs`.
+
 ## Intervals selected with `.lax` files
 
 `lax/` is not made from a corpus run either:
