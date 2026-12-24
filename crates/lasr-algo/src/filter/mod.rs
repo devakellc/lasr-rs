@@ -557,8 +557,11 @@ mod tests {
         let apart = filter.by_number(&[3..5, 7..7, 10..13]).unwrap();
         // The records 3, 4, 10, 11 and 12, the third of three among them being 11.
         assert!(apart.iter().eq([3]), "{apart:?}");
-        assert_eq!(ReaderFilter::default().by_number(&[0..4]), None);
+        assert_eq!(
+            ReaderFilter::default().by_number(std::slice::from_ref(&(0..4))),
+            None
+        );
         let others = ReaderFilter::parse(&["-keep_class 1", "head 3"]).unwrap();
-        assert_eq!(others.by_number(&[0..4]), None);
+        assert_eq!(others.by_number(std::slice::from_ref(&(0..4))), None);
     }
 }

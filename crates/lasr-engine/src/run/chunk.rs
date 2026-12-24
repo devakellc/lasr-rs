@@ -196,7 +196,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         mut take: impl FnMut(usize, T) -> Result<(), Error>,
     ) -> Result<(), Error> {
         enum Made<T> {
-            Points(u64, PointCloud),
+            Points(u64, Box<PointCloud>),
             Done(T),
         }
         let is_ordered = self.filter.needs_reading_order();
@@ -223,7 +223,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let taken = self.batch(window, chunk, of, item)?;
                 let points = match taken.points {
                     None => None,
-                    Some(points) if is_ordered => Some(Made::Points(number, points)),
+                    Some(points) if is_ordered => Some(Made::Points(number, points.into())),
                     Some(points) => Some(Made::Done(then(number, points)?)),
                 };
                 Ok(Taken {
@@ -253,7 +253,7 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                     is_over.set(head.is_done());
                     let made = runner.compute(|| {
                         keep(&mut points, &mask)?;
-                        then(number, points)
+                        then(number, *points)
                     });
                     take(source, made??)
                 }
