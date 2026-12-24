@@ -3364,10 +3364,50 @@ particles where that one has them (OQ-287).
   own chunk. Of the points that change on the square with lasR's buffer 94 of
   100 are ground in one chunk and not in many.
 - One start alone, on `Topography.las` with 2.5 m: 1,610; one grid alone: 2,946.
+  The chunks of the square lie on its grid already. In chunks of 100.3 m, with a
+  buffer of 5 m, as lasR 35,833 of its points change, with one start alone 9,470,
+  with one grid alone 31,024, and with both 273.
 - With a `cloth_resolution` of 1 m on `Topography.las` 5,659 points change with
   lasR's buffer of 5 m and 4,078 with 40 m; more `iterations` change nothing.
 - `MixedConifer.las`, 37,657 points on nearly level ground, in chunks of 50 m: 9
   with 2.5 m, and 2 with one start and grid.
+
+How far below its points a cloth starts matters too, when all share a start.
+One chunk against one chunk that starts lower, and what a run of chunks of 100
+m with a buffer of 5 m gets when all its cloths start that much lower than the
+lowest point:
+
+| Start, m lower | Steps, `Topography.las` | One chunk, points that change | Chunks against that one | Steps, square | One chunk, points that change | Chunks against that one |
+|---|---|---|---|---|---|---|
+| 0 | 82 | 0 | 202 | 144 | 0 | 62 |
+| 30 | 91 | 2,542 | | 138 | 20,929 | |
+| 100 | 129 | 4,931 | | 164 | 24,784 | |
+| 300 | 206 | 7,614 | 144 | 234 | 27,929 | 0 |
+| 1,000 | 403 | 9,288 | 136 | 440 | 28,966 | 0 |
+
+- A cloth falls 3.6 m a step at most with the default `time_step`, so 500 steps
+  are used up some 1,430 m away: at 10,000 m no point is ground, without an
+  error. With a `time_step` of 0.4 none is at 300 m.
+- Until it meets a point every particle of a cloth is at the same height. One
+  number computes that part to the bit, at no cost, and it need not count as
+  `iterations`: a start 10,000 m lower then changes 9,537 and 29,675 points
+  instead of taking the ground from all.
+- 14 copies of `Topography.las` in a row on a slope of 0.25, 1.0 km of relief
+  and 1,027,642 points, 164 chunks, a buffer of 5 m: 137,933 points change as
+  lasR, 133,428 with one grid alone, 4,467 with one start and grid. The cloths
+  take 105 steps on average as lasR, and 256 with one start, 441 at most, but
+  only 41 of these after they meet a point: 17.7 s when the others are computed
+  as one number, 84.8 s when not, and 35.7 s as lasR.
+- On a slope of 0.5, 2.0 km, the one chunk itself uses up its 500 steps, and
+  has no ground on the highest part.
+- One noise point 1,000 m below the ground, in one chunk, against one chunk
+  without it: as lasR 3,533 points of `Topography.las` and 83,757 of the square
+  change, and 9,420 and 84,104 when every cloth starts below it.
+- Neither is nearer to the ground class that the files bring. Of
+  `Topography.las` 15,463 points differ from it in one chunk, 14,036 in chunks
+  as lasR and 15,510 with one start and grid; of the square 311,927 in one
+  chunk, 311,327 in chunks as lasR and 311,950 with one start and grid. What one
+  start gives is that chunks do not show.
 
 Four cloths side by side on a pool of 8 threads (`Topography.las`, a
 `cloth_resolution` of 0.25 m, 60 steps, a load of 47 to 97): 2.9 to 3.5 s with one
