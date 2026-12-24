@@ -204,10 +204,14 @@ impl Search<'_> {
         };
         self.stick(particle);
         for neighbour in self.neighbours(particle) {
-            self.marks[neighbour] &= !STUCK;
+            if self.marks[neighbour] & STUCK != 0 {
+                self.marks[neighbour] &= !STUCK;
+                // Marked not long ago, so close to the end.
+                if let Some(place) = self.stuck.iter().rposition(|&p| p == neighbour) {
+                    self.stuck.swap_remove(place);
+                }
+            }
         }
-        let marks = &self.marks;
-        self.stuck.retain(|&p| marks[p] & STUCK != 0);
         self.own[found]
     }
 

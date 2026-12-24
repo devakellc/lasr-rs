@@ -360,7 +360,9 @@ fn wait(done: &AtomicUsize, needed: usize) {
     let mut tries = 0u32;
     while done.load(Ordering::Acquire) < needed {
         tries += 1;
-        if tries < 100 {
+        // Some 50 µs, the time of several strides. A thread that yields too early
+        // on a busy machine is away for milliseconds, and those behind it wait.
+        if tries < 2000 {
             std::hint::spin_loop();
         } else {
             std::thread::yield_now();
