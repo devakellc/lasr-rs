@@ -1,19 +1,19 @@
 {
-  "source": "filled.tif",
+  "source": "crowns.tif",
   "driver": "GTiff",
   "compression": "ZSTD",
   "width": 180,
   "height": 180,
   "bands": [
     {
-      "name": "",
+      "name": "max",
       "data_type": "Float32",
       "nodata": -9999.0,
-      "valid_cells": 31375,
-      "min": 0.00047000893391668797,
-      "max": 31.666099548339844,
-      "sum": 359657.08506962704,
-      "sha256": "c130bc12df23fb5cbf006ade995fee7dddb18eeadf7cf3ecd9e8a71ff1e0ca6c"
+      "valid_cells": 20373,
+      "min": 0.0,
+      "max": 287.0,
+      "sum": 2996696.0,
+      "sha256": "14b1beb36e63c07c0fab3566bc236b3010d9097d567ccc3628afe3850288b565"
     }
   ],
   "origin": [

@@ -156,7 +156,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "crowns_files",
             "crowns_label",
             "crowns_raster_chunks",
-            "crowns_tutorial",
+            "crowns_pit_fill",
             "crowns_two_in_a_cell",
         ],
     ),

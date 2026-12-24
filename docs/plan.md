@@ -1467,7 +1467,7 @@ nothing else is said; vectors to `.geojson`:
 - `crowns_raster`, `crowns_points`, `crowns_megaplot`, `crowns_parameters`,
   `crowns_two_in_a_cell` (V389), `crowns_chunks` and `crowns_raster_chunks`
   (V381, V388), `crowns_files` (a file for each chunk), `crowns_label` (D387),
-  `crowns_tutorial` (`pit_fill` before).
+  `crowns_pit_fill` (`pit_fill` before).
 - `hulls_files`, `hulls_topography`, `hulls_parts` (V392), `hulls_chunks`
   (V393), `mesh_topography`, `mesh_chunks`, `mesh_none` (V391, a crash).
 - `svd_nearest`, `svd_sphere` (`r` 1, V305), `svd_letters`, `svd_few` (V445),
