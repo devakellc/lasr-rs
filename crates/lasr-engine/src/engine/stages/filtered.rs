@@ -11,8 +11,8 @@ use lasr_core::{Cell, Crs, NODATA, RasterView};
 use crate::describe::{PIT_FILL_CELL, SURFACE_BUFFER, cell, cells_around};
 use crate::engine::Setup;
 use crate::pipeline::{Operation, Pipeline};
+use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch};
-use crate::reads::ReadPlan;
 use crate::result::StageResult;
 use crate::runner::Error;
 
@@ -102,7 +102,7 @@ impl Filtered {
     /// its window around its region, and for those that `pit_fill` is given around that.
     pub(super) fn memory(
         &self,
-        plan: &ReadPlan<'_>,
+        chunks: &Chunks,
         windows: &MergedCells,
     ) -> Result<u64, lasr_core::Error> {
         const CELL: u64 = size_of::<f32>() as u64;
@@ -116,7 +116,7 @@ impl Filtered {
             }
         };
         let mut most = 0;
-        for chunk in plan.chunks().iter() {
+        for chunk in chunks.iter() {
             let window = windows.around(&chunk)?;
             let sides = [&window.block().rows, &window.block().cols].map(|r| r.len() as u64);
             let all = sides.map(|side| side.saturating_add(more));
@@ -307,7 +307,7 @@ mod tests {
     use lasr_core::{BoundingBox, Grid};
 
     use super::*;
-    use crate::plan::{Chunks, Cutting, Source};
+    use crate::plan::{Buffer, Cutting, Source};
     use crate::raster::Merge;
 
     /// A raster of which each cell tells its place, but for a few without data, and the
@@ -383,6 +383,36 @@ mod tests {
     fn focal_of(size: f64) -> Filtered {
         let window = Window::new(size, 1.0).unwrap();
         of(Filter::Focal(window, Function::from_name("sum").unwrap()))
+    }
+
+    /// The cells that the window has around the region of its chunk count, and those that
+    /// `pit_fill` gets around the window, 23 on each side with its defaults.
+    #[test]
+    fn the_memory_counts_the_cells_around_a_chunk() {
+        let source = Source {
+            stem: "f".into(),
+            bounds: bounds([0.0, 0.0, 100.0, 100.0]),
+        };
+        let cutting = Cutting {
+            chunk: 50.0,
+            buffer: Buffer::new(20.0, []).unwrap(),
+            ..Cutting::default()
+        };
+        let chunks = Chunks::new(vec![source], &cutting).unwrap();
+        let windows = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+        let sides = chunks.iter().map(|chunk| {
+            let window = windows.around(&chunk).unwrap();
+            [&window.block().rows, &window.block().cols].map(|r| r.len() as u64)
+        });
+        let most = sides.max_by_key(|[a, b]| a * b).unwrap();
+        assert!(most[0] >= 70 && most[1] >= 70, "{most:?}");
+        let (window, own) = (most[0] * most[1], 50 * 50);
+        let of_focal = focal_of(5.0).memory(&chunks, &windows).unwrap();
+        assert_eq!(of_focal, (window - own) * 12);
+        let pits = of(Filter::PitFill(pit_fill::Parameters::default()));
+        let all = (most[0] + 46) * (most[1] + 46);
+        let more = (window - own) * (12 + PIT_FILL_CELL) + (all - window) * (PIT_FILL_CELL + 4);
+        assert_eq!(pits.memory(&chunks, &windows).unwrap(), more);
     }
 
     /// Wherever the raster that is taken begins and ends, a chunk writes the cells that

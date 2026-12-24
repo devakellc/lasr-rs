@@ -14,8 +14,8 @@ use super::made::{Dir, Input, text};
 use super::random::Rng;
 use super::runs::{Made, Way, made};
 
-/// A LAS file, version 1.2, of the points at these places in hundredths.
-fn las(points: &[[i32; 3]]) -> Vec<u8> {
+/// A LAS file, version 1.2, of the points that are stored so in this scale.
+pub fn las(points: &[[i32; 3]], scale: f64) -> Vec<u8> {
     let mut all = vec![0; 227];
     let mut put = |at: usize, bytes: &[u8]| all[at..at + bytes.len()].copy_from_slice(bytes);
     put(0, b"LASF");
@@ -27,11 +27,11 @@ fn las(points: &[[i32; 3]]) -> Vec<u8> {
     put(107, &count);
     put(111, &count);
     for axis in 0..3 {
-        put(131 + 8 * axis, &0.01_f64.to_le_bytes());
+        put(131 + 8 * axis, &scale.to_le_bytes());
         let of = || points.iter().map(|point| point[axis]);
         let ends = [of().max().unwrap(), of().min().unwrap()];
         for (at, end) in ends.into_iter().enumerate() {
-            let end = f64::from(end) * 0.01;
+            let end = f64::from(end) * scale;
             put(179 + 16 * axis + 8 * at, &end.to_le_bytes());
         }
     }
@@ -55,7 +55,7 @@ fn tile(r: &mut Rng, [x0, y0, x1, y1]: [f64; 4], count: usize) -> Vec<[i32; 3]> 
 fn written(dir: &Dir, tiles: &[Vec<[i32; 3]>]) -> Vec<String> {
     let write = |(at, tile): (usize, &Vec<[i32; 3]>)| {
         let name = dir.text(&format!("tile_{at}.las"));
-        std::fs::write(&name, las(tile)).unwrap();
+        std::fs::write(&name, las(tile, 0.01)).unwrap();
         name
     };
     tiles.iter().enumerate().map(write).collect()

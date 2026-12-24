@@ -11,8 +11,10 @@ use lasr_io::las::{LasFile, Selection};
 use serde_json::{Value, json};
 
 use super::corpus::{self, Image};
+use super::gaps::las;
 use super::golden::{self, Manifest};
 use super::made::{Dir, data, text};
+use super::random::Rng;
 use super::runs::{self, Made, in_two_ways, over};
 
 /// The points of files, in the scales of the first.
@@ -317,6 +319,105 @@ fn a_matrix_moves_the_surface_with_its_points() {
     let far = cells.filter(|(a, b)| (**a - **b - 10.0).abs() > 0.01 && **b != NODATA);
     // A height that a centre on a side of two triangles takes can be the other's.
     assert!(far.count() < 20);
+}
+
+/// Moved by less than a coarse cell, the coarse cells and those of the density begin at
+/// the corner of the moved box, not where they lay before.
+#[test]
+fn the_coarse_cells_lie_over_the_moved_box() {
+    let file = heights();
+    let mut points = Points::of(&[&file]);
+    let by = [103.5, -201.75, 10.0];
+    for (axis, column) in points.columns.iter_mut().enumerate() {
+        let steps = (by[axis] / points.scaling[axis].scale()).round() as i32;
+        column.iter_mut().for_each(|v| *v += steps);
+    }
+    let [x0, y0, x1, y1] = points.bounds;
+    let bounds = [x0 + by[0], y0 + by[1], x1 + by[0], y1 + by[1]];
+    let given = [0.0, 0.5];
+    let expected = points.raster(bounds, bounds, 2.0, given);
+    let elsewhere = points.raster(bounds, points.bounds, 2.0, given);
+    let before = [
+        json!({"algoname": "load_matrix", "uid": "m", "check": true,
+            "matrix": [1, 0, 0, by[0], 0, 1, 0, by[1], 0, 0, 1, by[2], 0, 0, 0, 1]}),
+        json!({"algoname": "transform_with", "connect": "m"}),
+    ];
+    let found = made(&file, &json!({}), &before, 2.0, given).image("a.tif");
+    assert!(others(&elsewhere, &expected) > 20);
+    assert_eq!(others(&found, &expected), 0);
+}
+
+/// Behind a matrix the points have the scales that they came with, those of the first
+/// source, and the coordinates that it gave them.
+#[test]
+fn sources_of_two_scales_are_moved_as_one() {
+    let names = ["fine.las", "coarse.las"];
+    let still = |before: Vec<Value>| {
+        in_two_ways(&|dir| {
+            let mut stages = before.clone();
+            stages.push(stage(0.5, [5.0, 0.5], &dir.text("a.tif")));
+            over(names, json!({"chunk": 1e6}), Value::Array(stages))
+        })
+        .image("a.tif")
+    };
+    let moved = still(vec![
+        json!({"algoname": "load_matrix", "uid": "m", "check": true,
+            "matrix": [1, 0, 0, 20, 0, 1, 0, 40, 0, 0, 1, 0, 0, 0, 0, 1]}),
+        json!({"algoname": "transform_with", "connect": "m"}),
+    ]);
+    let still = still(vec![]);
+    let [x, y, res] = still.origin;
+    assert_eq!(moved.origin, [x + 20.0, y + 40.0, res]);
+    assert_eq!(moved.size, still.size);
+    let cells = moved.bands[0].1.iter().zip(&still.bands[0].1);
+    let far = cells.filter(|(a, b)| (**a - **b).abs() > 0.05).count();
+    let filled = still.bands[0].1.iter().filter(|v| **v != NODATA).count();
+    assert!(filled > 100 && far * 50 < filled, "{far} of {filled}");
+}
+
+/// The scales are those of the first source that a chunk brings as far as the stage: a
+/// chunk that `stop_if` ends before does not count, unless another reads its points for the
+/// buffer.
+#[test]
+fn a_chunk_that_is_stopped_gives_no_scale() {
+    let mut r = Rng(9);
+    let mut tile = |x0: i32, side: i32, high: i32| -> Vec<[i32; 3]> {
+        let mut of = |low: i32, side: i32| low + r.below(side as u64 + 1) as i32;
+        (0..300)
+            .map(|_| [of(x0, side), of(0, side), of(0, high)])
+            .collect()
+    };
+    // From 0 to 20 in steps of 0.5, and from 60 to 80 in steps of 0.01.
+    let tiles = [(tile(0, 40, 20), 0.5), (tile(6000, 2000, 1000), 0.01)];
+    let dir = Dir::new();
+    let files = [0, 1].map(|k| dir.text(&format!("{k}.las")));
+    for (file, (points, scale)) in files.iter().zip(&tiles) {
+        std::fs::write(file, las(points, *scale)).unwrap();
+    }
+    let both = Points::of(&[&files[0], &files[1]]);
+    let fine = Points::of(&[&files[1]]);
+    let [x0, y0, x1, y1] = fine.bounds;
+    let of = |points: &Points| points.raster(both.bounds, both.bounds, 0.5, [5.0, 0.5]);
+    let [expected, other] = [of(&fine), of(&both.within(fine.bounds))];
+    let found = in_two_ways(&|dir| {
+        let stages = json!([
+            {"algoname": "stop_if", "condition": "outside_bbox", "xmin": x0 + 1.0,
+                "ymin": y0, "xmax": x1, "ymax": y1},
+            stage(0.5, [5.0, 0.5], &dir.text("a.tif")),
+        ]);
+        String::from_utf8(text(&files, &json!({}), &stages)).unwrap()
+    });
+    let found = found.image("a.tif");
+    let differ = |image: &Image| {
+        assert_eq!((image.size, image.origin), (found.size, found.origin));
+        let cells = found.bands[0].1.iter().zip(&image.bands[0].1);
+        let cells = cells.filter(|(a, _)| **a != NODATA);
+        let differ = |(a, b): &(&f32, &f32)| a.to_bits() != b.to_bits();
+        (cells.clone().count(), cells.filter(differ).count())
+    };
+    let ((count, wrong), (_, others)) = (differ(&expected), differ(&other));
+    assert!(count > 500 && others > 100, "{count} {others}");
+    assert_eq!(wrong, 0);
 }
 
 /// The case of a query and an adaptive freeze distance, with the buffer of lasR, 2 m, in

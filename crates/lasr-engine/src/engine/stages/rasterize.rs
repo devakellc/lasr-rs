@@ -243,7 +243,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             _ => None,
         };
         let working = match &makes {
-            Makes::Filtered(filtered) => filtered.memory(plan, &of_run()?)?,
+            Makes::Filtered(filtered) => filtered.memory(chunks, &of_run()?)?,
             _ => 0,
         };
         let to = if stage.output().is_none() {
