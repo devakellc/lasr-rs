@@ -997,6 +997,69 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "crowns_files": {
+      "description": "local_maximum() and region_growing() with a file for each chunk of 50 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V382"
+          ],
+          "touches": "numbers with gaps",
+          "fields": [
+            "tops_MixedConifer_0.geojson#ids",
+            "crowns_MixedConifer_0.tif",
+            "tops_MixedConifer_1.geojson#ids",
+            "crowns_MixedConifer_1.tif",
+            "tops_MixedConifer_2.geojson#ids",
+            "crowns_MixedConifer_2.tif",
+            "tops_MixedConifer_3.geojson#ids",
+            "crowns_MixedConifer_3.tif",
+            "tops_MixedConifer_4.geojson#ids",
+            "crowns_MixedConifer_4.tif",
+            "tops_MixedConifer_5.geojson#ids",
+            "crowns_MixedConifer_5.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns_MixedConifer_0.tif.json",
+        "crowns_MixedConifer_0.tif.f32",
+        "crowns_MixedConifer_1.tif.json",
+        "crowns_MixedConifer_1.tif.f32",
+        "crowns_MixedConifer_2.tif.json",
+        "crowns_MixedConifer_2.tif.f32",
+        "crowns_MixedConifer_3.tif.json",
+        "crowns_MixedConifer_3.tif.f32",
+        "crowns_MixedConifer_4.tif.json",
+        "crowns_MixedConifer_4.tif.f32",
+        "crowns_MixedConifer_5.tif.json",
+        "crowns_MixedConifer_5.tif.f32",
+        "tops_MixedConifer_0.geojson.json",
+        "tops_MixedConifer_1.geojson.json",
+        "tops_MixedConifer_2.geojson.json",
+        "tops_MixedConifer_3.geojson.json",
+        "tops_MixedConifer_4.geojson.json",
+        "tops_MixedConifer_5.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_label": {
+      "description": "transform_with() that gives each point the number of the tree whose crown is over it, as the help of lasR shows.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "crowns.tif.f32",
+        "labels.laz.json",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "crowns_megaplot": {
       "description": "region_growing() on Megaplot.las, where trees lie at the edge of the file.",
       "handwritten": false,
@@ -1119,6 +1182,39 @@
         "result.json",
         "crowns.tif.json",
         "crowns.tif.f32",
+        "tops.geojson.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "crowns_tutorial": {
+      "description": "The trees of the tutorial of lasR: tops and crowns on a pit-filled raster of a triangulation of the first returns.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "heights cut to 1/1000, by which one of 277 tops is the cell beside it",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the crown of that one, and thresholds from the cut heights",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "crowns.tif.json",
+        "filled.tif.json",
         "tops.geojson.json"
       ],
       "reference_only": [],
@@ -26931,6 +27027,62 @@
       "deviations": [],
       "files": [
         "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_both": {
+      "description": "geometry_features() of the 10 nearest of the points within 1 m.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V445"
+          ],
+          "touches": "fewer than three neighbours, and the sign of a direction (FX-35)",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:planarity",
+            "features.las#attribute:sphericity",
+            "features.las#attribute:inclination",
+            "features.las#attribute:normalX",
+            "features.las#attribute:normalY",
+            "features.las#attribute:normalZ"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "svd_chunks": {
+      "description": "geometry_features() of points on both sides of the edges of chunks of 50 m, for which lasR has no buffer.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V394"
+          ],
+          "touches": "neighbours in another chunk",
+          "fields": [
+            "features.las#attribute:lambda1",
+            "features.las#attribute:lambda2",
+            "features.las#attribute:lambda3",
+            "features.las#attribute:anisotropy",
+            "features.las#attribute:inclination"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "features.las.json",
+        "features.las"
       ],
       "reference_only": [],
       "other_outputs": []

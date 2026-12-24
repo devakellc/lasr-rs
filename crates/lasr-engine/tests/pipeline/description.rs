@@ -514,6 +514,8 @@ fn what_depends_on_the_order_of_the_points() {
         ("rasterize", json!({"method": ["i_mean"]}), true),
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
+        ("triangulate", json!({}), false),
+        ("triangulate", json!({"use_attribute": "Intensity"}), false),
         ("classify_with_ptd", json!({}), true),
         // Of equal points the first counts.
         ("sampling_voxel", json!({}), true),
@@ -564,6 +566,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("rasterize", json!({"method": ["max"]}), 24.0, false),
         ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
+        ("triangulate", filter.clone(), 4.125, false),
         ("classify_with_ptd", filter.clone(), 8.375, false),
         // FX-17, a voxel for each point.
         ("sampling_voxel", filter.clone(), 40.125, true),
@@ -583,6 +586,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
+    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),
@@ -601,7 +605,12 @@ fn the_memory_grows_with_what_a_stage_holds() {
     schema.push(canonical::INTENSITY).unwrap();
     assert_eq!(deleted.for_schema(&schema), 10.125);
     assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
-    let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
+    let raster = |res| {
+        memory(
+            "rasterize",
+            json!({"res": res, "method": ["max", "min"], "output": "a.tif"}),
+        )
+    };
     assert_eq!((raster(1).patch_per_area, raster(1).per_area), (8.0, 0.0));
     assert_eq!(
         (raster(2).patch_per_area, raster(2).patch_per_point),
@@ -626,7 +635,7 @@ fn the_stages_of_the_corpus_are_described() {
         for (index, (stage, description)) in all.enumerate() {
             stages += 1;
             // What a connection adds is tested in `connect`.
-            if pipeline.connection(index).is_none() && !pipeline.is_taken(index) {
+            if pipeline.connections(index).is_empty() && !pipeline.is_taken(index) {
                 assert_eq!(description, &Description::of(stage), "{name}");
             }
             assert_eq!(description.uid.as_deref(), stage.uid());

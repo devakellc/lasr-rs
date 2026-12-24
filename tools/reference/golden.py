@@ -70,14 +70,15 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py; geotiff:
-# geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
-# and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
-# noise.py; plan: the tests of lasr-cli; raster_filters: raster_filter_cases.py;
-# shape: shape.py; voxels: voxels.py; written: written.py).
+# copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py; geojson:
+# geojson.py and the tests of lasr-io; geotiff: geotiff.py; geotiff_read:
+# geotiff_read.py; index: index_cases.py; info: info.py and the tests of
+# lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise: noise.py; plan:
+# the tests of lasr-cli; raster_filters: raster_filter_cases.py; shape:
+# shape.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "csf", "delaunay", "geotiff", "geotiff_read", "grid",
-               "index", "info", "inputs", "lax", "laz", "noise", "plan",
+OTHER_STEPS = ("copc", "csf", "delaunay", "geojson", "geotiff", "geotiff_read",
+               "grid", "index", "info", "inputs", "lax", "laz", "noise", "plan",
                "raster_filters", "shape", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
@@ -482,15 +483,20 @@ def ring_form(ring: list) -> list:
     return turned + turned[:1]
 
 
+def polygon_form(rings: list) -> list:
+    rings = [ring_form(r) for r in rings]
+    return rings[:1] + sorted(rings[1:])
+
+
 def geometry_form(geometry: dict) -> dict:
     """A geometry whose rings start at their smallest position and whose parts
-    are sorted: lasR starts a triangle at any corner. The rings of a polygon keep
-    their order, the outer one being the first."""
+    are sorted: lasR starts a triangle at any corner. The first ring
+    of a polygon stays the first, as the outer one, and the others are sorted."""
     kind, places = geometry["type"], geometry["coordinates"]
     if kind == "Polygon":
-        places = [ring_form(r) for r in places]
+        places = polygon_form(places)
     elif kind == "MultiPolygon":
-        places = sorted([ring_form(r) for r in polygon] for polygon in places)
+        places = sorted(polygon_form(polygon) for polygon in places)
     return {"type": kind, "coordinates": places}
 
 
@@ -507,6 +513,7 @@ def vector(path: Path, target: Path) -> list:
         for name, value in f["properties"].items():
             types.setdefault(name, set()).add(type(value).__name__)
     order = [f["id"] for f in features]
+    in_file = {id(f): i for i, f in enumerate(features)}
     features.sort(key=lambda f: json.dumps([f["geometry"]["coordinates"], f["id"]]))
     head = {
         "source": path.name,
@@ -517,6 +524,8 @@ def vector(path: Path, target: Path) -> list:
         "count": len(features),
         "ids_in_file_order": order,
     }
+    if len(set(order)) < len(order):  # The numbers do not tell the order.
+        head["places_in_file"] = [in_file[id(f)] for f in features]
     text = json.dumps(head, indent=1)[:-2] + ',\n "features": [\n'
     text += ",\n".join("  " + json.dumps(f, separators=(",", ":")) for f in features)
     out = target / (path.name + ".json")

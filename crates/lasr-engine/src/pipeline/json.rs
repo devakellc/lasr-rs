@@ -309,19 +309,24 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
             reason,
         });
     }
-    let connect = match operation.links().takes {
-        [] => None,
-        _ => object.text("connect").map_err(|r| refused(r.into()))?,
-    };
+    let mut connections = Vec::new();
+    for takes in operation.links().takes {
+        let uid = object.text(takes.key.as_str());
+        if let Some(uid) = uid.map_err(|r| refused(r.into()))? {
+            connections.push((takes.key, uid));
+        }
+    }
     warnings.unknown(Some(&stage_name), object);
-    let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
+    let mut stage = Stage::new(operation, filter, &output).map_err(|error| match error {
         PipelineError::Stage { reason, .. } => refused(reason.into()),
         PipelineError::Unsupported { form, support, .. } => {
             refused(Fault::Unsupported(form, support))
         }
         other => other,
     })?;
-    let stage = stage.with_connect(&connect.unwrap_or_default());
+    for (key, uid) in connections {
+        stage = stage.with_connection(key, &uid);
+    }
     Ok(match uid {
         Some(uid) => stage.with_uid(&uid),
         None => stage,
@@ -431,19 +436,32 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             r#loop: object.boolean("loop")?.unwrap_or(false),
         },
         "rasterize" => {
-            if object.take("connect").is_some() {
-                let form = Some("with `connect`");
-                return Err(Fault::Unsupported(form, catalogue::TRIANGULATION));
-            }
             let res = object.required("res", Object::number)?;
-            Operation::Rasterize {
-                res,
-                window: object.number("window")?.unwrap_or(res),
-                method: object.required("method", Object::metrics)?,
-                // Rounded as lasR rounds it.
-                default_value: object.number("default_value")?.map(|value| value as f32),
+            if object.members.contains_key("connect") {
+                for key in ["window", "method", "default_value"] {
+                    if object.take(key).is_some() {
+                        let reason = format!(
+                            "`{key}` has no meaning with `connect`: the values are those of the \
+                             triangulation at the centres of the cells"
+                        );
+                        return Err(reason.into());
+                    }
+                }
+                Operation::RasterizeTriangulation { res }
+            } else {
+                Operation::Rasterize {
+                    res,
+                    window: object.number("window")?.unwrap_or(res),
+                    method: object.required("method", Object::metrics)?,
+                    // Rounded as lasR rounds it.
+                    default_value: object.number("default_value")?.map(|value| value as f32),
+                }
             }
         }
+        "triangulate" => Operation::Triangulate {
+            max_edge: object.required("max_edge", Object::number)?,
+            attribute: object.required("use_attribute", Object::text)?,
+        },
         "load_raster" => {
             let file = object.required("file", Object::text)?;
             let file = Location::parse(&file)
@@ -644,6 +662,16 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             r: object.number("r")?.unwrap_or(0.0),
             features: features(&object.text("features")?.unwrap_or_default())?,
             always_up: object.boolean("always_up")?.unwrap_or(false),
+        },
+        "local_maximum" => Operation::LocalMaximum {
+            ws: object.required("ws", Object::number)?,
+            min_height: object.number("min_height")?.unwrap_or(2.0),
+        },
+        "region_growing" => Operation::RegionGrowing {
+            th_tree: object.number("th_tree")?.unwrap_or(2.0),
+            th_seed: object.number("th_seed")?.unwrap_or(0.45),
+            th_cr: object.number("th_cr")?.unwrap_or(0.55),
+            max_cr: object.number("max_cr")?.unwrap_or(20.0),
         },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());

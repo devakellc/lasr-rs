@@ -232,7 +232,10 @@ fn every_stage_has_its_place() {
         let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
         let refused = ["is not supported", "does not run this stage yet"];
-        let runs = !refused.iter().any(|text| error.contains(text));
+        // These two are read, so that they miss a key here, and do not run: P4c-1 and P4c-2
+        // take them out.
+        let is_read_alone = ["local_maximum", "region_growing"].contains(&name);
+        let runs = !is_read_alone && !refused.iter().any(|text| error.contains(text));
         let quoted = format!("`{name}`");
         if runs {
             // Two names of one stage share a section, and the catalog has one of its own.
@@ -286,8 +289,6 @@ fn every_key_and_default_is_that_of_the_code() {
     let refused = |name: &str, key: &str| match name {
         "keep_attributes" => ["name", "names"].contains(&key),
         "build_catalog" => key == "type",
-        // Until there is a triangulation.
-        "rasterize" => key == "connect",
         "processing" => key == "chunk",
         "classify_with_ptd" => key == "rotation",
         "classify_with_ivf" => key == "force_map",

@@ -23,7 +23,8 @@ use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage, StopCondition,
+    self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
+    StopCondition,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -54,36 +55,9 @@ pub const REFUSED: &[&str] = &[
 /// out.
 pub const WAITING: &[(&str, &[&str])] = &[
     (
-        "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "dtm_attribute",
-            "dtm_chunks",
-            "dtm_collinear",
-            "dtm_lattice",
-            "dtm_max_edge",
-            "dtm_no_ground",
-            "dtm_topography",
-        ],
-    ),
-    (
-        "`transform_with` a raster or a triangulation (P3b-5)",
-        &[
-            "normalize_add",
-            "normalize_attribute",
-            "normalize_bcts_chunks",
-            "normalize_collinear",
-            "normalize_max_edge",
-            "normalize_no_ground",
-            "normalize_one_point",
-            "normalize_raster",
-            "normalize_topography",
-            "normalize_two_points",
-        ],
-    ),
-    (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
+            "chm_tin_first",
             "focal_functions",
             "focal_small_cells",
             "focal_window",
@@ -99,32 +73,12 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`local_maximum` (P4c-1)",
-        &[
-            "tops_attribute",
-            "tops_chunks",
-            "tops_copies",
-            "tops_filter",
-            "tops_megaplot",
-            "tops_none",
-            "tops_points",
-            "tops_raster",
-            "tops_record",
-            "tops_store",
-            "tops_windows",
-        ],
+        "a table of windows in `local_maximum` (P4c-1)",
+        &["tops_windows"],
     ),
     (
-        "`region_growing` (P4c-2)",
-        &[
-            "crowns_chunks",
-            "crowns_megaplot",
-            "crowns_parameters",
-            "crowns_points",
-            "crowns_raster",
-            "crowns_raster_chunks",
-            "crowns_two_in_a_cell",
-        ],
+        "`region_growing` whose raster gives points their tree (P4c-2); `crowns_tutorial` `pit_fill` (P3b-6)",
+        &["crowns_label", "crowns_tutorial"],
     ),
     (
         "`hulls`, and `triangulate` with `output` (P4c-3); those that connect also `triangulate` (P3b-4)",
@@ -361,10 +315,21 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::Sort { .. }
             | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
+            | Operation::RegionGrowing { .. }
     );
-    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+    if matches!(
+        stage.operation(),
+        Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
+    ) {
         assert_eq!(stage.connect(), Some(text("connect")));
+    } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
+        assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
+        assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
+    } else if matches!(stage.operation(), Operation::LocalMaximum { .. }) {
+        let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
+        assert_eq!(stage.connect(), named);
     } else {
         assert_eq!(stage.connect(), None);
     }
@@ -475,6 +440,25 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
+        Operation::LocalMaximum { ws, min_height } => {
+            assert_eq!(*ws, number("ws", 0.0));
+            assert_eq!(*min_height, number("min_height", 2.0));
+        }
+        Operation::RegionGrowing {
+            th_tree,
+            th_seed,
+            th_cr,
+            max_cr,
+        } => {
+            assert_eq!(*th_tree, number("th_tree", 2.0));
+            assert_eq!(*th_seed, number("th_seed", 0.45));
+            assert_eq!(*th_cr, number("th_cr", 0.55));
+            assert_eq!(*max_cr, number("max_cr", 20.0));
+        }
+        Operation::RasterizeTriangulation { res } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert!(stage.connect().is_some());
+        }
         Operation::Rasterize {
             res,
             window,
@@ -504,6 +488,13 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            assert_eq!(Some(*max_edge), element["max_edge"].as_f64());
+            assert_eq!(attribute, text("use_attribute"));
         }
         Operation::SamplingVoxel { res, shuffle_size } => {
             assert_eq!(*res, number("res", 0.0));

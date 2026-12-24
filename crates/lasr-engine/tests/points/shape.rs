@@ -185,19 +185,24 @@ fn case(id: &str) -> Vec<Value> {
 /// What two numbers may differ in, as a share.
 const TOLERANCE: f64 = 1e-5;
 
-/// Compares a case with the file that lasR wrote. Returns how many points have a shape,
-/// and how many have fewer than three neighbours, where lasR has other numbers (V445).
-fn agrees(id: &str) -> [usize; 2] {
+/// What this version and lasR give for a case, the core of all chunks each.
+fn both(id: &str) -> [Vec<PointCloud>; 2] {
     let ours = try_run(&case(id), 3, &|| {}, &|| None).unwrap_or_else(|e| panic!("{id}: {e}"));
     let file = golden::path(&format!("tests/golden/{id}/features.las"));
     let file = file.to_str().unwrap().to_owned();
     let file = file.strip_prefix(r"\\?\").unwrap_or(&file);
     let theirs = json!({"algoname": "build_catalog", "files": [file]});
-    let theirs = run(&theirs, &[], 1);
-    let schema = theirs.points[0].schema().clone();
+    [ours.points, run(&theirs, &[], 1).points]
+}
+
+/// Compares a case with the file that lasR wrote. Returns how many points have a shape,
+/// and how many have fewer than three neighbours, where lasR has other numbers (V445).
+fn agrees(id: &str) -> [usize; 2] {
+    let [ours, theirs] = both(id);
+    let schema = theirs[0].schema().clone();
     let names: Vec<&str> = schema.attributes().iter().map(|a| a.name()).collect();
     assert!(names.len() > 15);
-    let found = ours.points[0].schema();
+    let found = ours[0].schema();
     // As lasR has them, in its order.
     let features = lasr_algo::shape::Features::parse("*").unwrap();
     let is_feature = |name: &&str| features.names().any(|of| of == *name);
@@ -209,16 +214,12 @@ fn agrees(id: &str) -> [usize; 2] {
         .filter(is_feature);
     assert!(mine.eq(given.iter().copied()), "{id}");
     for name in ["X", "Y", "Z", "Intensity"] {
-        assert_eq!(
-            values(&ours.points, name),
-            values(&theirs.points, name),
-            "{id}"
-        );
+        assert_eq!(values(&ours, name), values(&theirs, name), "{id}");
     }
     let of = |clouds: &[PointCloud]| -> Vec<Vec<f64>> {
         given.iter().map(|name| values(clouds, name)).collect()
     };
-    let (ours, theirs) = (of(&ours.points), of(&theirs.points));
+    let (ours, theirs) = (of(&ours), of(&theirs));
     let place = |name: &str| given.iter().position(|of| *of == name);
     let mut counts = [0; 2];
     for point in 0..ours[0].len() {
@@ -299,9 +300,24 @@ fn few_neighbours_beside_lasr() {
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_the_shapes_are_those_of_lasr() {
-    for id in SHAPES {
+    for id in SHAPES.into_iter().filter(|id| *id != "svd_chunks") {
         assert!(agrees(id)[0] > 0);
     }
+    // lasR reads no buffer (V394): only near the edges it has other neighbours.
+    let [ours, theirs] = both("svd_chunks").map(|points| {
+        let of = |name| values(&points, name);
+        let mut rows: Vec<_> = (of("X").into_iter().zip(of("Y")).zip(of("Z")))
+            .zip(of("lambda1"))
+            .collect();
+        rows.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        rows
+    });
+    let pairs = || ours.iter().zip(&theirs);
+    assert!(ours.len() == theirs.len() && pairs().all(|(a, b)| a.0 == b.0));
+    let others = pairs().filter(|(a, b)| (a.1 - b.1).abs() > TOLERANCE * a.1);
+    let others = others.count();
+    println!("svd_chunks: {others} others of {}", ours.len());
+    assert!(others > 0 && others * 3 < ours.len());
 }
 
 /// The exit of P4c-4: 37,657 points in chunks of 50 m, every attribute to the bit.

@@ -327,7 +327,14 @@ pub const NOISE: [&str; 4] = [
 ];
 
 /// The cases of `svd`, which `shape` compares.
-pub const SHAPES: [&str; 4] = ["svd_few", "svd_letters", "svd_nearest", "svd_sphere"];
+pub const SHAPES: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
 
 /// Every case of these stages alone is in one list above.
 #[test]

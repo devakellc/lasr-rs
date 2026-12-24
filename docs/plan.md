@@ -1235,10 +1235,10 @@ What P2b-1b leaves to the parts that build on it:
   VRT do. `OutputFile::close` sends one to the disk and closes it, so that a run
   can have more of them than a process may have open. `Outputs::at_the_end` names
   them, and `Outputs::of_chunk` does not: a chunk may end without a name for them.
-- Phase 3. A `rasterize` gives later stages nothing yet: one without an output
-  does no work. The raster window of a chunk for them (EN-32) is the patch that
-  `points` makes, with `ChunkCells::block` around it; its type is to be written
-  with the first stage that is connected to one.
+- Phase 3, done by P3a-5. A `rasterize` that a later stage takes gives it a
+  `raster::RasterWindow` for each chunk. Any stage that makes a raster from
+  points or from cells can: `MergedCells::around` has the cells, `complete` those
+  that are sure, and `RasterWindow::new` takes patches of them.
 - Every stage that makes other points of those it gets, and does not only take
   some out or change attributes, gives them their places again
   (`PointCloud::set_source_places`), or says that a `rasterize` after it uses its
@@ -1411,7 +1411,7 @@ answered by D360 to D368, D374 and D375.
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P4-0 | This section, 7.7 and 8.6 of the specification, the tolerances of the exit | FX-30 to FX-35, ST-30 to ST-36 | lasR's behaviour behind V380 to V396 was run in the reference image or is marked as read. Done 2026-12-24 |
-| P4-1 | The corpus of phase 4, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR on one thread give alike. `golden.py` has a form for vectors, `<name>.geojson.json`: the head of the layer, and the features sorted by their coordinates (`tests/golden/README.md`). Tests that list the cases of the corpus say what each new one waits for (`WAITING` in `fuzz/src/pipeline.rs`); a package that adds a stage takes its cases out. 32 cases. `svd_*` read a rectangle with a buffer of 10 m, so that lasR has the right neighbours and the file is small enough to be kept point by point; their directions compare up to their sign. Done 2026-12-24 |
+| P4-1 | The corpus of phase 4, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR on one thread give alike. `golden.py` has a form for vectors, `<name>.geojson.json`: the head of the layer, and the features sorted by their coordinates (`tests/golden/README.md`). Tests that list the cases of the corpus say what each new one waits for (`WAITING` in `fuzz/src/pipeline.rs`); a package that adds a stage takes its cases out. 37 cases. `svd_*` read a rectangle with a buffer of 10 m, so that lasR has the right neighbours and the file is small enough to be kept point by point; their directions compare up to their sign. Done 2026-12-24 |
 | P4a-1 | The vector model and the GeoJSON writer | DM-34, IO-61, IO-62 | GDAL reads every file as it was meant, geometry, attributes, numbers and CRS, with each kind of geometry, with Z and without, without a feature, with text that JSON escapes, and finds each polygon valid. Every coordinate reads back as the same `f64`. Features are written in pieces with a memory that does not grow with their number. A name with another extension is refused with the list of the known ones, `.fgb` as planned for phase 5. A fuzz target gives the writer any layer, and a JSON parser reads the file |
 | P4a-2 | The kernel of tops, on points and cells | FX-30 to FX-32 | The answers are those of a search through all points, for every thread count, and the same in a cut with a buffer of half the window. On the clouds of the exit they are lasR's but for the counts named there. A row of equal heights, copies of a point, heights that are not numbers, and points at exactly half the window are tested by hand. The time on a benchmark tile with 1 and 8 threads is recorded beside lasR's |
 | P4a-3 | The kernel of crowns | FX-33 | From lasR's seeds, lasR's crowns in every cell, on `MixedConifer.las` and `Megaplot.las` at 1 m; `spikes/trees/i.py` does it in 30 lines. A cell on either limit, two seeds in a cell and a seed without data are tested by hand |
@@ -1420,7 +1420,7 @@ answered by D360 to D368, D374 and D375.
 | P4b-1 | The contract of stages: trees as a product, two connections, the numbers of a run | EN-1, EN-15, EN-32, ST-30 | See below. Test stages make and take trees; `connect1` and `connect2` to a missing, later or wrong stage are refused by name; needs add up over both; numbers are the same for 1, 2 and 8 threads and any order in which chunks end |
 | P4b-2 | Vector files in the engine | EN-30, EN-34 to EN-39, EN-46, IO-61 | One file for the run, in the order of the chunks, through the ordered sink with its spill file, or one for each chunk; committed, replaced and removed like others. A run without a feature, one that fails and one with `--keep-going` leave what the specification says. The bytes are the same for every thread count |
 | P4c-1 | The stage `local_maximum` | ST-30, ST-31 | Tops in chunks of 37, 50 and 100 m are those of one chunk with the same buffer or more, each once. Corpus cases: `tops_*` |
-| P4c-2 | The stage `region_growing` | ST-32 | Crowns in chunks of 50 and 100 m are those of one chunk on the two clouds of the exit. A merged file, one for each chunk and a VRT show the same numbers as the features. Corpus cases: `crowns_*` |
+| P4c-2 | The stage `region_growing` | ST-32 | Crowns in chunks of 50 and 100 m are those of one chunk on the two clouds of the exit. A merged file, one for each chunk and a VRT show the same numbers as the features. Points take the numbers by `transform_with` in one chunk, and what D387 refuses is refused by name. Corpus cases: `crowns_*` |
 | P4c-3 | `hulls`, and `triangulate` with `output` | ST-33, ST-34 | Where the triangles are sure, those of all chunks are those of one, each once, and the hulls of chunks have the area of the hull of one. A chunk of 50,001 triangles writes two features, and GDAL opens the file of a chunk of 200,000 (D375). Corpus cases: `hulls_*`, `mesh_*` |
 | P4c-4 | The stage `svd` | ST-35 | With 10 m, `k` 10 and chunks of 50 m every attribute of `MixedConifer.las` is that of one chunk (V394: lasR differs in one point, by a tie). Corpus cases: `svd_*` |
 | P4c-5 | The stage `neighborhood_metrics` | ST-36 | The features carry the numbers of the tops. Corpus cases: `neighborhood_*` |
@@ -1479,12 +1479,15 @@ nothing else is said; vectors to `.geojson`:
   `tops_filter`, `tops_none` (`min_height` 1000), `tops_chunks` (V380 to V383),
   `tops_copies` (V384).
 - `crowns_raster`, `crowns_points`, `crowns_megaplot`, `crowns_parameters`,
-  `crowns_two_in_a_cell` (V389), `crowns_chunks` (V381, V388).
+  `crowns_two_in_a_cell` (V389), `crowns_chunks` and `crowns_raster_chunks`
+  (V381, V388), `crowns_files` (a file for each chunk), `crowns_label` (D387),
+  `crowns_tutorial` (`pit_fill` before).
 - `hulls_files`, `hulls_topography`, `hulls_parts` (V392), `hulls_chunks`
   (V393), `mesh_topography`, `mesh_chunks`, `mesh_none` (V391, a crash).
-- `svd_nearest`, `svd_sphere` (`r` 1, V305), `svd_letters`, `svd_few` (V396),
-  `neighborhood_nearest`, `neighborhood_sphere`, `neighborhood_none` (V395).
-  lasR does not export the builder of the last three.
+- `svd_nearest`, `svd_sphere` (`r` 1, V305), `svd_letters`, `svd_few` (V445),
+  `svd_both` (`k` and `r`), `svd_chunks` (V394), `neighborhood_nearest`,
+  `neighborhood_sphere`, `neighborhood_none` (V395). lasR does not export the
+  builder of the last three.
 
 **Exit.** Each number is compared with lasR on one thread and in one chunk,
 since it differs from itself on more: with 8 threads by up to 4 of the 3,743

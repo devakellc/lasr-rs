@@ -5,6 +5,7 @@ use std::path::Path;
 
 use lasr_core::BoundingBox;
 use lasr_io::Location;
+use lasr_io::geojson::VectorFormat;
 
 use super::{OutputError, shown};
 use crate::printable;
@@ -194,6 +195,18 @@ impl OutputName {
             Some(start) => Self::new(owner, &format!("{start}.las")),
             None => Self::new(owner, text),
         }
+    }
+
+    /// The name of an output of features, whose extension says its format (IO-61).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`new`](Self::new), and an extension that no format has.
+    pub fn of_vectors(owner: impl ToString, text: &str) -> Result<Self, OutputError> {
+        let name = Self::new(owner, text)?;
+        let format = VectorFormat::of_name(Path::new(text));
+        format.map_err(|reason| name.refused(text, &reason))?;
+        Ok(name)
     }
 
     /// The names of a VRT and of the raster files that it lists, one for each chunk:

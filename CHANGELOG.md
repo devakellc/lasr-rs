@@ -27,11 +27,12 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
   `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
-  and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
-  `filter_grid`, `sampling_pixel`, `sampling_poisson` and `sampling_voxel`, which
-  thin points, and `sort`; `classify_with_csf` and `classify_with_ptd` for the
-  ground; `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for
-  noise; `svd` for the shape of the neighbours of a point; `load_matrix` with
+  and LAZ files; `rasterize` with metrics, or with the values of `triangulate`,
+  to GeoTIFF files and virtual rasters; `filter_grid`, `sampling_pixel`,
+  `sampling_poisson` and `sampling_voxel`, which thin points, and `sort`;
+  `classify_with_csf` and `classify_with_ptd` for the ground;
+  `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
+  `svd` for the shape of the neighbours of a point; `load_matrix` with
   `transform_with`, which moves points by a matrix; and `load_raster`, which
   reads GeoTIFF files. The [reference](docs/pipelines.md) describes each, with
   examples.
