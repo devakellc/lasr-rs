@@ -7,7 +7,7 @@
     {"bounds":[273400.0,5274600.0,273420.0,5274620.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":326536,"memory":554797,"points_decoded":11662,"points_kept":540},"index":2,"name":"Topography_2","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
     {"bounds":[273450.0,5274380.0,273470.0,5274400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":499968,"memory":839721,"points_decoded":17856,"points_kept":540},"index":3,"name":"Topography_3","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"}
   ],
-  "estimate": {"bytes":1733872,"bytes_once":1733872,"chunks_over_memory":0,"largest_memory":971789,"points_decoded":61924,"points_kept":3198},
+  "estimate": {"bytes":1733872,"bytes_once":1344980,"chunks_over_memory":0,"largest_memory":971789,"points_decoded":61924,"points_kept":3198},
   "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
   "memory": {"budget":4294967296,"chunks":3221225472},
   "mode": "loaded",

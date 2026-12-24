@@ -5,7 +5,7 @@
     {"bounds":[273470.0,5274470.0,273530.0,5274530.0],"buffer_sources":[],"circle":[273500.0,5274500.0,30.0],"error":null,"estimate":{"bytes":556444,"memory":1043826,"points_decoded":19873,"points_kept":3814},"index":0,"name":"Topography_0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
     {"bounds":[273425.0,5274345.0,273475.0,5274395.0],"buffer_sources":[],"circle":[273450.0,5274370.0,25.0],"error":null,"estimate":{"bytes":499968,"memory":894524,"points_decoded":17856,"points_kept":2151},"index":1,"name":"Topography_1","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"}
   ],
-  "estimate": {"bytes":1056412,"bytes_once":1056412,"chunks_over_memory":0,"largest_memory":1043826,"points_decoded":37729,"points_kept":5965},
+  "estimate": {"bytes":1056412,"bytes_once":798784,"chunks_over_memory":0,"largest_memory":1043826,"points_decoded":37729,"points_kept":5965},
   "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
   "memory": {"budget":4294967296,"chunks":3221225472},
   "mode": "loaded",

@@ -3580,7 +3580,7 @@ Before reading any point the planner decides what to read and how.
     reads no point; and `error`, null unless it failed (EN-44);
   - `kept_whole_by`: the stage for which no chunk was split, and why;
   - `estimate`: the sums over the chunks, in which a unit counts for each chunk
-    that needs it; `bytes_once`, with each unit once; `largest_memory`,
+    that needs it; `bytes_once`, with each byte once; `largest_memory`,
     of a chunk; and `chunks_over_memory`, the number of those that need more
     than there is for chunks, of which it warns.
     `points_kept`, here and of a chunk, is an upper estimate (EN-13), and points

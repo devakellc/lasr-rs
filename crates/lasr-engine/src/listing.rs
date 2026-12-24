@@ -19,7 +19,7 @@ use crate::plan::{Chunk, Core};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
-use crate::reads::{ChunkEstimate, Mode, ReadError, Whole, WindowLimits};
+use crate::reads::{ChunkEstimate, Mode, ReadError, UnitId, Whole, WindowLimits};
 
 /// The most chunks that the text lists. The JSON has all.
 const MAX_SHOWN: usize = 20;
@@ -73,13 +73,11 @@ impl<'p, 'c> Listing<'p, 'c> {
         let mut estimates = Vec::with_capacity(reads.chunks().len());
         let mut failed = BTreeMap::new();
         let mut totals = Totals::default();
-        // Of the units of all windows, tens of bytes for each.
-        let mut known = HashSet::new();
+        let mut known = Known::default();
         while let Some(window) = reads.window(estimates.len(), WindowLimits::default()) {
             for unit in &window.units {
-                if known.insert((unit.source, unit.unit.id())) {
-                    totals.bytes_once = totals.bytes_once.saturating_add(unit.bytes);
-                }
+                let new = known.add(unit.source, unit.unit.id(), unit.bytes);
+                totals.bytes_once = totals.bytes_once.saturating_add(new);
             }
             for (place, listed) in window.places.clone().zip(window.chunks) {
                 let chunk = reads.chunks().get(place);
@@ -402,6 +400,45 @@ impl Totals {
     }
 }
 
+/// What of the sources was counted: tens of bytes for each unit.
+#[derive(Default)]
+struct Known {
+    /// The nodes and tiles.
+    units: HashSet<(usize, UnitId)>,
+    /// Of each plain file the records, as ranges that neither overlap nor touch,
+    /// the ends by the starts. With an index a chunk reads ranges of its own,
+    /// which overlap those of others.
+    records: BTreeMap<usize, BTreeMap<u64, u64>>,
+}
+
+impl Known {
+    /// Adds a unit, and gives its bytes that are new: of a range of records those
+    /// of its share that no range before has.
+    fn add(&mut self, source: usize, id: UnitId, bytes: u64) -> u64 {
+        let UnitId::Records(start, end) = id else {
+            let is_new = self.units.insert((source, id));
+            return if is_new { bytes } else { 0 };
+        };
+        if start >= end {
+            return 0;
+        }
+        let ranges = self.records.entry(source).or_default();
+        let (mut from, mut to, mut new) = (start, end, end - start);
+        // Those that touch it, from the last: each is taken into it.
+        while let Some((&s, &e)) = ranges.range(..=to).next_back()
+            && e >= from
+        {
+            new -= e.min(end).saturating_sub(s.max(start));
+            ranges.remove(&s);
+            (from, to) = (from.min(s), to.max(e));
+        }
+        ranges.insert(from, to);
+        let share = u128::from(bytes) * u128::from(new) / u128::from(end - start);
+        // No more than `bytes`.
+        u64::try_from(share).unwrap_or(bytes)
+    }
+}
+
 /// A member of the object, on its line. There is always another after it.
 fn member(out: &mut dyn Write, name: &str, value: &Value) -> io::Result<()> {
     let value = printable_json(value.to_string());
@@ -483,6 +520,30 @@ fn size(bytes: u64) -> String {
 mod tests {
     use super::*;
     use crate::prepare::{Prepared, RunOptions};
+
+    /// Records count once, whatever ranges they come in.
+    #[test]
+    fn ranges_that_overlap_count_once() {
+        let mut known = Known::default();
+        for (source, start, end, new) in [
+            (0, 10, 20, 10),
+            (0, 10, 20, 0),
+            (0, 30, 40, 10),
+            (0, 12, 15, 0),
+            (0, 15, 35, 10),
+            // Within what those before have become, then around all of it.
+            (0, 11, 39, 0),
+            (0, 5, 50, 15),
+            (0, 50, 60, 10),
+            (0, 7, 7, 0),
+            (1, 10, 20, 10),
+        ] {
+            let bytes = 28 * (end - start);
+            let id = UnitId::Records(start, end);
+            assert_eq!(known.add(source, id, bytes), 28 * new, "{start}..{end}");
+        }
+        assert_eq!(known.records[&0], BTreeMap::from([(5, 60)]));
+    }
 
     /// The message of a chunk that failed acts on no terminal, in either form
     /// (CL-2).
