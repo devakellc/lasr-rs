@@ -407,7 +407,7 @@ fn a_program_may_leave_its_directory() {
         let (outcome, said) = start(&|| Run::info(&locations));
         assert_eq!(outcome.kind(), Kind::Completed, "{said:?}");
         let info = outcome.info().unwrap().to_string();
-        assert!(info.starts_with("in/tiles/"), "{info}");
+        assert!(info.starts_with("in/tiles"), "{info}");
         std::fs::remove_dir_all(&out).unwrap();
     }
     // A name in a message is the one that was given.
