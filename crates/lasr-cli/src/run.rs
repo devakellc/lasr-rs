@@ -13,6 +13,7 @@ use std::time::Duration;
 use lasr_engine::ending::{EndedBy, Ending};
 use lasr_engine::engine::{Ended, Engine, Message, Settings};
 use lasr_engine::listing::Listing;
+use lasr_engine::output::{OutputPath, held_open, write_text};
 use lasr_engine::platform::{Interrupt, raise_open_files};
 use lasr_engine::prepare::{MAX_IO_CONCURRENCY, MIN_MEMORY, Planned, Prepared, RunOptions};
 use lasr_engine::result::to_json;
@@ -163,7 +164,7 @@ fn size(text: &str) -> Option<u64> {
 
 /// Ends the program with the status of a signal as soon as one comes, while there
 /// is nothing to clean up: a run is planned, which can wait long for a server, or
-/// its result is printed, for which somebody may never ask (EN-45).
+/// what it made goes to a pipe, which somebody may never read (EN-45).
 struct Watch {
     interrupt: Option<Arc<Interrupt>>,
     /// Whether a signal ends the program.
@@ -177,7 +178,9 @@ impl Watch {
         Self::over(Interrupt::listen().ok().map(Arc::new))
     }
 
+    /// A signal that came before ends the program here.
     fn over(interrupt: Option<Arc<Interrupt>>) -> Self {
+        end_by_signal(interrupt.as_deref());
         let watching = Arc::new(Mutex::new(true));
         if let Some(interrupt) = interrupt.clone() {
             let watching = Arc::clone(&watching);
@@ -189,12 +192,7 @@ impl Watch {
                     if !*watching {
                         return;
                     }
-                    if let Some(signal) = interrupt.signal() {
-                        process::exit(i32::from(tell(&Ending {
-                            ended_by: Some(EndedBy::Signal(signal)),
-                            ..Ending::default()
-                        })));
-                    }
+                    end_by_signal(Some(&*interrupt));
                 }
             };
             if thread::Builder::new().spawn(watch).is_err() {
@@ -216,6 +214,16 @@ impl Watch {
     fn end(self) -> Option<Arc<Interrupt>> {
         *self.watching.lock().unwrap_or_else(PoisonError::into_inner) = false;
         self.interrupt
+    }
+}
+
+/// Ends the program when a signal came.
+fn end_by_signal(interrupt: Option<&Interrupt>) {
+    if let Some(signal) = interrupt.and_then(Interrupt::signal) {
+        process::exit(i32::from(tell(&Ending {
+            ended_by: Some(EndedBy::Signal(signal)),
+            ..Ending::default()
+        })));
     }
 }
 
@@ -318,16 +326,22 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
 /// 5. The pipeline, `--temp-dir`, the catalog, the plan and the names of all files
 ///    are checked, then the stages are made: whatever is refused until here is
 ///    refused with 2 and leaves nothing on the disk (EN-10).
-/// 6. The pool is started, and the directories of the result and the report are
-///    tried: a name that cannot be written costs no run. From here on a signal is
-///    the run's, which cleans up after it.
-/// 7. The engine runs. It makes the files of EN-48 and tries the directories of the
+/// 6. The pool is started. A log, a progress or a timings file that is a pipe is
+///    opened, which waits for its reader, and held, so that the engine does not
+///    wait.
+/// 7. From here on a signal is the run's, which cleans up after it. The directories
+///    of the result and the report are tried: a name that cannot be written costs
+///    no run.
+/// 8. The engine runs. It makes the files of EN-48 and tries the directories of the
 ///    outputs before it reads a point, tells the warnings of the run, ends its
 ///    files, and writes the result and the report to theirs before its progress
 ///    says 100 (D207).
-/// 8. The user is told how the run ended.
-/// 9. The result goes to standard output last: whoever reads it may be slow, or
-///    gone, and everything else is done.
+/// 9. The user is told how the run ended. After a signal that is all.
+/// 10. What goes to a pipe or a device, or to standard output, comes last, the
+///     result before the report, which says when that could not be written: whoever
+///     reads it may be slow, or gone, and everything else is done. A signal ends the
+///     program at once again, also one that came since the last chunk: so the status
+///     does not depend on how fast the reader is.
 pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
     let watch = Watch::start();
     raise_open_files();
@@ -338,6 +352,10 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
         let (pool, warning) = Pool::global(settings.threads).map_err(failed)?;
         warn(&mut told, warning.map(|warning| warning.to_string()));
         let texts = &planned.texts;
+        let in_place = |text: &'_ &OutputPath| text.in_place();
+        let logs = [&texts.log, &texts.progress, &texts.profile];
+        let logs = logs.into_iter().flatten().filter(in_place);
+        let _held = (logs.map(held_open).collect::<Result<Vec<_>, _>>()).map_err(failed)?;
         let interrupt = watch.end();
         let signal = || interrupt.as_ref().and_then(|interrupt| interrupt.signal());
         for text in [&texts.result, &texts.report].into_iter().flatten() {
@@ -362,18 +380,42 @@ pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
         of_run.progress_file = texts.progress.as_ref();
         of_run.log_file = texts.log.as_ref();
         of_run.profile_file = texts.profile.as_ref();
-        of_run.result_file = texts.result.as_ref();
-        of_run.report_file = texts.report.as_ref();
+        of_run.result_file = texts.result.as_ref().filter(|text| !text.in_place());
+        of_run.report_file = texts.report.as_ref().filter(|text| !text.in_place());
         of_run.warnings = told;
-        let ran = engine.run(of_run);
+        let mut ran = engine.run(of_run);
 
         let ending = ending(&ran);
-        let status = ended(&ending);
-        if ending.has_result() && texts.result.is_none() {
-            // One that came as the run ended counts too, or a reader that never
-            // reads would hold the program (EN-45).
+        let mut status = ended(&ending);
+        if matches!(ending.ended_by, Some(EndedBy::Signal(_))) {
+            return status;
+        }
+        let mut to_place = |text: &OutputPath, content: &str| {
+            let watch = Watch::over(interrupt.clone());
+            let error = write_text(text, content).err()?.to_string();
+            watch.end();
+            say(&format!("error: {error}"));
+            status = Err(Failure::Told(1));
+            Some(error)
+        };
+        let result = ending.has_result().then(|| to_json(&ran.results));
+        if let (Some(result), Some(text)) = (&result, texts.result.as_ref().filter(in_place))
+            && let Some(error) = to_place(text, result)
+        {
+            ran.report.warning(&error);
+            // The engine has written it without that, if it could.
+            if ran.unwritten.is_empty()
+                && let Some(report) = texts.report.as_ref().filter(|text| !text.in_place())
+                && let Err(error) = write_text(report, &ran.report.to_json())
+            {
+                say(&format!("error: {error}"));
+            }
+        }
+        if let Some(text) = texts.report.as_ref().filter(in_place) {
+            to_place(text, &ran.report.to_json());
+        }
+        if let Some(result) = result.filter(|_| texts.result.is_none()) {
             let _watch = Watch::over(interrupt.clone());
-            let result = to_json(&ran.results);
             print_with(|out| out.write_all(result.as_bytes()))?;
         }
         status

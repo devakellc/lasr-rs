@@ -10,7 +10,7 @@ directories. A file or a directory that is missing or cannot be read is named on
 standard error and does not hide the others; the exit status is then 1.
 `lasr plan` prints what a pipeline would read, and how, with estimates, and
 `lasr run` runs one of the stages that are built so far: the reader with its
-queries and filters, `delete_points`, `stop_if`, `set_crs` and `summarise`. A
+queries and flags, `filter`, `stop_if`, `set_crs` and `summarise`. A
 pipeline with another stage is refused before anything is read.
 
 ```sh

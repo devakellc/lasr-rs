@@ -104,7 +104,9 @@ impl Running {
         }
     }
 
-    fn wait_a_little(&mut self, what: &str) {
+    /// A step of a loop that waits for something, which ends the test when its time is
+    /// over.
+    pub fn wait_a_little(&mut self, what: &str) {
         if Instant::now() > self.end {
             let _ = self.child.kill();
             panic!(

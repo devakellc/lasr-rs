@@ -4164,9 +4164,15 @@ pub trait Execute: Sync {
   one. The error of the run is then the signal, the first that came, also when a
   chunk had failed before, and the exit status is 130 for `SIGINT` and on
   Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes
-  after the last chunk ended changes nothing in them, but for one that comes
-  while the result goes to standard output: it ends the program at once with its
-  status, for nobody may ever read it (OQ-230).
+  after the last chunk ended changes nothing in them, unless something is left
+  that goes to standard output, a pipe or a device: the result, or a result or a
+  report whose file is one. For nobody may ever read it (OQ-230): the signal ends
+  the program at once with its status, and what is not written by then is not,
+  whether it came before the first byte or after it. A run that a signal ended
+  writes no report to a pipe or a device. A log, a progress or a timings file
+  that is a pipe waits for its reader before the run starts, when a signal ends
+  the program too; one whose reader stops reading holds the run until the second
+  Ctrl-C.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -4202,7 +4208,8 @@ pub trait Execute: Sync {
   some failed (D207), so that who waits for it does not wait for ever; a run
   that an error or an interrupt ends never reaches it. The files of the result
   and of the report are written before it, and it does not come when one of them
-  cannot be (OQ-211). `log_file` holds the processing options and one line per
+  cannot be (OQ-211); one that is a pipe or a device comes after it, since its
+  reader may never come. `log_file` holds the processing options and one line per
   chunk, and `profile_file` per-stage timings; their text is not specified
   (`processing_log_files` keeps lasR's for reference only). The three are
   written under their own names from the start, and stay after a failure. One
@@ -4628,8 +4635,9 @@ first file is opened (D230). Then come the checks of plan time (EN-10), which
 leave nothing on the disk, and the directories of the result and the report are
 tried, so that a name that cannot be written costs no run. The run follows, then
 its files are ended, the result and the report get theirs, and the progress says
-100 (EN-48). The user is told how the run ended, and the result goes to standard
-output last.
+100 (EN-48). The user is told how the run ended. What goes to a pipe, a device or
+standard output comes last, the result before the report, whose warnings then
+say when the result could not be written.
 
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
@@ -7318,8 +7326,8 @@ P2a-8b, `lasr run` (2026-12-24):
 
 - Section 9 gives the order of a run, and CL-1 the status when a file cannot be
   made (OQ-229).
-- EN-45: a signal while the result waits for its reader ends the program
-  (OQ-230). Measured on a server that does not answer: the program ended some 50
+- EN-45: a signal while the result or the report waits for its reader ends the
+  program (OQ-230), and EN-48: 100 does not wait for a pipe. Measured on a server that does not answer: the program ended some 50
   ms after each of the three signals, and left the report alone.
 - The program raises its soft limit of open files (OQ-188).
 - The corpus runs through the program: 63 cases on the fixtures and 50 on the data

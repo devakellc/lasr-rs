@@ -12,6 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+#[cfg(unix)]
+use std::time::Duration;
 
 use running::Running;
 use serde_json::Value;
@@ -20,6 +22,17 @@ const NOT_YET: &str = "does not run this stage yet";
 /// The cases that run when this was written: that none of them is lost.
 const LEAST: usize = 63;
 const LEAST_LARGE: usize = 50;
+
+/// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
+const REFUSED: [&str; 7] = [
+    "filter_text_after_number",
+    "reader_flag_on_stage",
+    "reader_head_on_stage",
+    "summarise_las15",
+    "summarise_metrics_name_tail",
+    "write_las_gps_adjusted_first",
+    "write_las_gps_week_first",
+];
 
 fn repository() -> PathBuf {
     // Not made canonical, which on Windows takes no `/` any more.
@@ -226,7 +239,7 @@ impl Case<'_> {
                 }
             }
         } else {
-            let fails = self.of["expect"]["outcome"] != "ok" || deviates;
+            let fails = self.of["expect"]["outcome"] != "ok" || REFUSED.contains(&id);
             assert!(fails && printed.is_empty(), "{id}: {status:?}: {error}");
             assert!(matches!(status, Some(1 | 2)), "{id}: {status:?}: {error}");
             let last = error.lines().last().unwrap_or_default();
@@ -377,14 +390,23 @@ fn streams_that_take_nothing() {
         assert!(!error.contains("panic"), "{error}");
     }
 
-    // A full disk under the result or the report: the run is done, and the progress
-    // never says 100, for which somebody may wait (D207).
-    for option in ["--result", "--report"] {
-        let (status, _, error) = run(&["run", &file, option, "/dev/full"]);
+    // A device that is full in the place of the result or the report, which has the
+    // error of the other among its warnings.
+    for (option, other) in [("--result", "--report"), ("--report", "--result")] {
+        let text = scratch.at(other);
+        let (status, _, error) = run(&["run", &file, option, "/dev/full", other, &text]);
         assert_eq!(status, Some(1));
         assert!(error.contains("error: cannot write "), "{error}");
         assert!(error.contains("'/dev/full'"), "{error}");
-        assert!(!error.contains("100 %"), "{error}");
+        assert_eq!(error.matches("error: ").count(), 1, "{error}");
+        let text = json(Path::new(&text));
+        if other == "--report" {
+            assert_eq!(text["outcome"], "completed");
+            let told = text["warnings"]["listed"].to_string();
+            assert!(told.contains("cannot write '/dev/full'"), "{text}");
+        } else {
+            assert!(text[0]["summary"].is_object(), "{text}");
+        }
     }
 }
 
@@ -409,8 +431,16 @@ fn a_directory_without_rights() {
         assert_eq!(status, Some(1), "{error}");
         assert!(error.contains("error: cannot "), "{error}");
         assert!(error.contains("closed"), "{error}");
+        // Before anything is read: the progress has not begun.
+        assert_eq!(error.lines().count(), 1, "{error}");
         assert!(fs::read_dir(&dir).unwrap().next().is_none());
     }
+    // The directory that was made for the one goes when the other cannot be.
+    let (result, report) = (scratch.at("new/r.json"), dir.join("r.json"));
+    let options = ["--result", &result, "--report", report.to_str().unwrap()];
+    let (status, ..) = run(&[&["run", &file], &options[..]].concat());
+    assert_eq!(status, Some(1));
+    assert!(!scratch.0.join("new").exists());
 }
 
 /// The files of EN-48 are written as the pipeline asks; one that cannot be made
@@ -440,19 +470,31 @@ fn the_files_that_the_pipeline_asks_for() {
     assert!(matches!(status, Some(1 | 2)), "{error}");
 }
 
-/// A pipeline of ten stages warns of each thing once, while it is planned, while it
-/// runs or after it.
+/// Every warning is told once and is in the report, whether it is found while the
+/// run is planned or while it goes on.
 #[test]
 fn every_warning_is_told_once() {
     let scratch = Scratch::new();
     let source = data("synthetic/defects/count_smaller_than_file.las");
-    let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(10));
-    let (status, _, error) = run(&["run", &file, "--threads", "1000000", "--no-progress"]);
+    let missing = r#", {"algoname": "summarise", "metrics": ["Amplitude_mean"]}"#;
+    let file = scratch.pipeline(&[&source], &(SUMMARISE.repeat(10) + missing));
+    let report = scratch.at("report.json");
+    let options = ["--threads", "1000000", "--no-progress", "--report", &report];
+    let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
     assert_eq!(status, Some(0), "{error}");
-    let lines: BTreeSet<&str> = error.lines().collect();
-    assert_eq!(lines.len(), error.lines().count(), "{error}");
-    assert_eq!(error.matches("its header counts 60").count(), 1, "{error}");
-    assert_eq!(error.matches("1000000 threads").count(), 1, "{error}");
+    let report = json(Path::new(&report));
+    let listed = report["warnings"]["listed"].as_array().unwrap();
+    let count = |text: &str| {
+        let holds = |line: &&str| line.starts_with("warning: ") && line.contains(text);
+        error.lines().filter(holds).count()
+    };
+    // Of the settings, of the catalog, and of a stage while it runs.
+    for text in ["1000000 threads", "its header counts 60", "'Amplitude'"] {
+        assert_eq!(count(text), 1, "{text}: {error}");
+        let held = listed.iter().filter(|w| w.to_string().contains(text));
+        assert_eq!(held.count(), 1, "{text}: {report}");
+    }
+    assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
 }
 
 /// A signal while the result waits for its reader ends the program, with nothing left
@@ -477,49 +519,101 @@ fn a_signal_while_nobody_reads_the_result() {
     drop(unread);
 }
 
-/// A run that is stuck where nothing looks for a signal, at a pipe that nobody reads.
 #[cfg(unix)]
-struct Stuck {
-    scratch: Scratch,
-    child: Running,
+fn pipe_at(scratch: &Scratch) -> String {
+    let pipe = scratch.at("pipe");
+    let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    pipe
 }
 
+/// The text of a pipeline with a member in its options.
 #[cfg(unix)]
-impl Stuck {
-    /// The shell script runs before the program, which has its place as `$0`.
-    fn new(mut shell: Command, script: &str) -> Self {
+fn with_options(file: &str, options: &str) {
+    let text = fs::read_to_string(file).unwrap();
+    let options = format!("{{\"processing\": {{{options}}},");
+    fs::write(file, text.replacen('{', &options, 1)).unwrap();
+}
+
+/// One signal ends a program that waits for the reader of a pipe, whatever goes to
+/// it, with its status. A result that is not printed by then is not begun.
+#[cfg(unix)]
+#[test]
+fn a_signal_while_nobody_reads_a_pipe() {
+    for name in [
+        "--result",
+        "--report",
+        "/dev/stdout",
+        "log_file",
+        "progress_file",
+    ] {
+        let Some(mut command) = running::heeding("TERM", env!("CARGO_BIN_EXE_lasr")) else {
+            return;
+        };
         let scratch = Scratch::new();
         let source = data("synthetic/edges/tiles/west.las");
-        let file = scratch.pipeline(&[&source], SUMMARISE);
-        let pipe = scratch.at("pipe");
-        assert!(
-            Command::new("mkfifo")
-                .arg(&pipe)
-                .status()
-                .unwrap()
-                .success()
+        // More than a pipe holds.
+        let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
+        let pipe = pipe_at(&scratch);
+        let mut arguments = vec!["run", &file];
+        let is_of_run = match name {
+            "/dev/stdout" => {
+                arguments.extend(["--result", name]);
+                true
+            }
+            "--result" | "--report" => {
+                arguments.extend([name, &pipe]);
+                true
+            }
+            _ => {
+                with_options(&file, &format!("\"{name}\": \"{pipe}\""));
+                false
+            }
+        };
+        set(&mut command, &arguments);
+        let mut child = command.spawn().unwrap();
+        let unread = child.stdout.take().unwrap();
+        let mut child = Running::of(child);
+        if is_of_run {
+            child.says("100 %");
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(child.runs(), "{name}: {}", child.error());
+        child.kill("TERM");
+        assert_eq!(
+            child.status().code(),
+            Some(143),
+            "{name}: {}",
+            child.error()
         );
-        let script = format!(r#"{script}; exec "$0" "$@""#);
-        let program = env!("CARGO_BIN_EXE_lasr");
-        let arguments = ["-c", &script, program, "run", &file, "--report", &pipe];
-        set(&mut shell, &arguments);
-        let mut child = Running::of(shell.spawn().unwrap());
-        // The progress starts with the run, and a plan is not interrupted any more.
-        child.says(" %, chunk ");
-        Self { scratch, child }
-    }
-
-    /// Two that are not one: half a second or more lies between them.
-    fn interrupt_twice(&self) {
-        self.child.kill("INT");
-        std::thread::sleep(std::time::Duration::from_millis(700));
-        self.child.kill("INT");
+        let printed = std::io::read_to_string(unread).unwrap();
+        assert!(printed.is_empty() || name == "/dev/stdout", "{name}");
+        let names = ["p.json", "pipe"].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{name}");
     }
 }
 
-/// The second Ctrl-C ends a run that is stuck, half a second or more after the first
-/// (EN-45). The program was started with a low limit of open files, which it raised
-/// (D230).
+/// The shell script runs before the program, which has its place as `$0`.
+#[cfg(unix)]
+fn through_shell(mut shell: Command, script: &str, arguments: &[&str]) -> Running {
+    let script = format!(r#"{script}; exec "$0" "$@""#);
+    let program = env!("CARGO_BIN_EXE_lasr");
+    set(&mut shell, &[&["-c", &script, program], arguments].concat());
+    Running::of(shell.spawn().unwrap())
+}
+
+/// Two that are not one: half a second or more lies between them.
+#[cfg(unix)]
+fn interrupt_twice(child: &Running) {
+    child.kill("INT");
+    std::thread::sleep(Duration::from_millis(700));
+    child.kill("INT");
+}
+
+/// The second Ctrl-C ends a run that is stuck where nothing looks for a signal, half a
+/// second or more after the first (EN-45): here its log goes to a pipe that is full,
+/// whose reader reads no more. The program was started with a low limit of open files,
+/// which it raised (D230).
 #[cfg(unix)]
 #[test]
 fn a_second_interrupt_ends_a_run_that_is_stuck() {
@@ -528,19 +622,42 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
     let Some(shell) = running::heeding("INT", "sh") else {
         return;
     };
-    let mut stuck = Stuck::new(shell, "ulimit -S -n 64");
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    // Thousands of chunks, with a line each in the log.
+    let text = fs::read_to_string(&file).unwrap();
+    let cut = text.replacen("\"files\"", "\"chunk\": 1, \"files\"", 1);
+    fs::write(&file, cut).unwrap();
+    let (pipe, timings) = (pipe_at(&scratch), scratch.at("timings"));
+    let options = format!("\"log_file\": \"{pipe}\", \"profile_file\": \"{timings}\"");
+    with_options(&file, &options);
+    // For reading and writing, which waits for nobody.
+    let reader = fs::File::options().read(true).write(true).open(&pipe);
+    let _reader = reader.unwrap();
+    let mut child = through_shell(shell, "ulimit -S -n 64", &["run", &file, "--no-progress"]);
+    // Stuck once the timings, which follow the log, do not grow any more.
+    let size = || fs::metadata(&timings).map_or(0, |file| file.len());
+    let mut before = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(child.runs(), "{}", child.error());
+        child.wait_a_little("it is not stuck");
+        let now = size();
+        if now > 0 && now == before {
+            break;
+        }
+        before = now;
+    }
     if cfg!(target_os = "linux") {
-        let limits = fs::read_to_string(format!("/proc/{}/limits", stuck.child.id())).unwrap();
+        let limits = fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap();
         let of_files = limits.lines().find(|l| l.starts_with("Max open files"));
         let numbers: Vec<&str> = of_files.unwrap().split_whitespace().skip(3).collect();
         assert_eq!(numbers[0], numbers[1], "{limits}");
     }
-    stuck.interrupt_twice();
+    interrupt_twice(&child);
     // As if nobody listened.
-    let status = stuck.child.status();
+    let status = child.status();
     assert_eq!(status.signal(), Some(2), "{status}");
-    let names = ["p.json", "pipe"].map(String::from);
-    assert_eq!(stuck.scratch.names(), BTreeSet::from(names));
 }
 
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when
@@ -548,16 +665,21 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
 #[cfg(unix)]
 #[test]
 fn an_interrupt_that_is_ignored() {
-    let mut stuck = Stuck::new(Command::new("sh"), "trap '' INT");
-    stuck.interrupt_twice();
-    std::thread::sleep(std::time::Duration::from_millis(100));
-    assert!(stuck.child.runs(), "{}", stuck.child.error());
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    let pipe = pipe_at(&scratch);
+    let arguments = ["run", &file, "--report", &pipe];
+    let mut child = through_shell(Command::new("sh"), "trap '' INT", &arguments);
+    child.says("100 %");
+    interrupt_twice(&child);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(child.runs(), "{}", child.error());
     // `cat` ends with the program, which `Running` limits.
     let mut reader = Command::new("cat");
-    set(&mut reader, &[&stuck.scratch.at("pipe")]);
+    set(&mut reader, &[&pipe]);
     let report = running::output(&mut reader).stdout;
     assert!(serde_json::from_slice::<Value>(&report).is_ok());
-    let output = stuck.child.end();
+    let output = child.end();
     assert_eq!(output.status.code(), Some(0));
     assert!(serde_json::from_slice::<Value>(&output.stdout).is_ok());
 }
