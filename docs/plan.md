@@ -949,7 +949,12 @@ What P2a-7a and P2a-7b leave to the parts that build on them. The code is
   when its units are listed (`run/window.rs`, `admit`), not when the stages are
   asked. `Needs` would have to give the bytes for each point beside the most for
   a chunk, and the engine to count the smaller of that and of the points in the
-  units of the chunk.
+  units of the chunk. Until then a small budget runs the chunks one after the
+  other whatever their size: 32 threads and 256 MiB take 54 MiB for each chunk of
+  a file of 170,000 points, of 100 m as of 10 m. A plain file without an index
+  has no better bound that is sure, since each of its chunks reads all of it. The
+  warning of a chunk that is too large names fewer threads, not smaller chunks,
+  where the stages alone take more than there is.
 - P2b-1 and P2b-2. `on_engine` in
   `crates/lasr-engine/tests/write_las/engine.rs` runs a pipeline on the engine in
   either mode, with a stage of the test in the place of `nothing`, which can

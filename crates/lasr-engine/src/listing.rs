@@ -144,7 +144,10 @@ impl<'p, 'c> Listing<'p, 'c> {
             self.estimates.len(),
             size(self.outlook.chunk_memory),
             size(largest),
-            if cut {
+            if self.outlook.beside >= self.outlook.chunk_memory {
+                // Also the smallest, but the stages take it for each thread.
+                "; fewer threads need less"
+            } else if cut {
                 "; the `chunk` option makes smaller chunks"
             } else {
                 ""

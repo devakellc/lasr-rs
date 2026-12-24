@@ -414,7 +414,9 @@ pub fn run<S: Stages>(
         .chunks()
         .iter()
         .next()
-        .is_some_and(|c| c.query().is_none());
+        .is_some_and(|c| c.query().is_none())
+        // What the stages take for each chunk does not shrink with it.
+        && settings.beside < runner.memory;
     let mut current: Option<Arc<WindowRun>> = None;
     let outcome = runner.run_asking(
         plan.chunks().len(),

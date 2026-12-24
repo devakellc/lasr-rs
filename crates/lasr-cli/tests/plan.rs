@@ -615,6 +615,31 @@ fn a_chunk_beyond_the_budget() {
     );
 }
 
+/// Smaller chunks are no advice where the stages take more than there is for each,
+/// whatever its size (EN-24).
+#[test]
+fn chunks_that_a_stage_makes_too_large() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("*.laz")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let file = scratch.write(
+        "p.json",
+        pipeline(r#""lasr/ept-test-multi/ept.json""#, &writer),
+    );
+    let options = ["--threads", "8", "--memory", "4M", "--no-progress"];
+    let (status, _, error) = run(&[&["plan", &file], &options[..]].concat());
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.ends_with("; fewer threads need less\n"), "{error}");
+    let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.contains("may exceed the budget\n"), "{error}");
+}
+
 /// The name of a chunk is that of a file, and acts on no terminal.
 #[cfg(unix)]
 #[test]
