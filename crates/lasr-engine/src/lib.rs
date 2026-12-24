@@ -6,7 +6,8 @@
 //!
 //! [`pipeline`] holds the model of a pipeline, its constructors and the reader
 //! of lasR's JSON; [`describe`] says what each stage needs of a run (6.5);
-//! [`plan`] cuts a run into chunks; [`summarise`] makes the result of that stage
+//! [`plan`] cuts a run into chunks, and [`reads`] says what each will read, and
+//! what is wrong with a run before it reads; [`summarise`] makes the result of that stage
 //! from the parts of the chunks, and [`result`] writes what a run returns;
 //! [`output`] names, writes and removes its files; [`progress`] and [`report`]
 //! say what it did.
@@ -25,6 +26,7 @@ pub mod pipeline;
 pub mod plan;
 mod printable;
 pub mod progress;
+pub mod reads;
 pub mod report;
 pub mod result;
 pub mod summarise;

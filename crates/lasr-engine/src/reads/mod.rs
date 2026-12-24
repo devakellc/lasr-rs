@@ -1,0 +1,712 @@
+//! The read plan of a run (6.3): what it will read, decided before it reads a
+//! point, and every error that can be found without one (EN-10).
+//!
+//! [`ReadPlan::new`] takes a pipeline and a catalog. It fixes the mode (EN-16),
+//! the buffer (EN-15), the chunks with those that are split (EN-12), the
+//! attributes to decode (EN-11) and the files to write, and checks them. What it
+//! needs of a source it takes from the catalog; it opens the sources that may
+//! have to be split, and no other.
+//!
+//! What a chunk reads is listed when it is asked for ([`ReadPlan::units`]), and
+//! nothing of it is kept: a run may have a million chunks over files of a million
+//! units (EN-42). [`ReadPlan::window`] lists the units of some chunks that follow
+//! each other, each unit once, with the chunks that need it: what the cache of
+//! read units is told, and which plain files are decoded once for several
+//! queries (IO-12, IO-50).
+//!
+//! A source is opened when its units are first asked for, and closed when the
+//! last chunk that reads it is [`done`](ReadPlan::done). In between it keeps what
+//! chunks have learned of it: where the points of its pieces lie (IO-49), and
+//! whether its nodes hold their points (D161).
+
+mod attributes;
+mod boxes;
+mod checks;
+mod error;
+mod share;
+mod units;
+mod window;
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use lasr_core::cloud::MAX_POINTS;
+use lasr_core::{BoundingBox, Schema};
+use lasr_io::las::Region;
+use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
+
+use crate::describe::{Description, Files, KeepsChunks, Product, describe};
+use crate::output::Claims;
+use crate::pipeline::{Operation, Pipeline, Query, StageName, StopCondition};
+use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split};
+use share::{Density, edges};
+
+pub use attributes::Decoded;
+pub use boxes::{PieceBoxes, StoredBox};
+pub use checks::Outputs;
+pub use error::{GpsSources, ReadError, ReadWarning};
+pub use units::{
+    ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource, SourceUnits, UnitId,
+};
+pub use window::{Routed, Window, WindowLimits, WindowUnit};
+
+/// How the points of a run go through its stages (6.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// No stage needs points: none is read (EN-16).
+    NoPoints,
+    /// In batches: every stage can stream.
+    Streaming,
+    /// Each chunk in memory at once.
+    Loaded,
+}
+
+/// What of a plan is a setting of the run.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReadSettings {
+    /// When a chunk is split (EN-12).
+    pub split: Split,
+    /// Whether pages of a COPC hierarchy may be missing (`--allow-missing`,
+    /// IO-17). An EPT dataset was told when the catalog was built.
+    pub allow_missing: bool,
+}
+
+/// Why a chunk is whole (EN-12).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Whole {
+    /// Its memory does not depend on its size: the run streams, or reads no
+    /// points.
+    Mode,
+    /// A stage needs the chunk as it is.
+    Stage(StageName, KeepsChunks),
+    /// The chunks of a grid have the size that the user gave.
+    Grid,
+    /// It is a disc.
+    Circle,
+    /// It owns points of several sources, by their boxes.
+    Sources,
+    /// Its source has no octree, or none that can be used.
+    NoOctree,
+    /// It holds no more points than the target, or cannot be cut further.
+    Fits,
+}
+
+/// What a chunk is estimated to take (EN-13, EN-24).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ChunkEstimate {
+    /// Its points and bytes, of all of its sources.
+    pub reads: Estimate,
+    /// The bytes of memory that it needs: of its cloud with the stage that needs
+    /// most beside it, or of a batch when it streams; of its rasters; and of one
+    /// unit, the largest, while it is decoded. Each further thread that decodes
+    /// for the chunk needs [`decoding`](Self::decoding) more, and what its
+    /// decompressor holds.
+    pub memory: u64,
+    /// The bytes that hold one unit while it is decoded, the largest: as they are
+    /// in the file, and its points.
+    pub decoding: u64,
+}
+
+/// What a chunk reads.
+#[derive(Clone, Debug)]
+pub struct ChunkReads {
+    /// The units of each of [`Chunk::sources`], in the same order.
+    pub sources: Vec<SourceUnits>,
+    /// What they come to.
+    pub estimate: ChunkEstimate,
+}
+
+/// The schema of the points of a chunk (DM-9).
+#[derive(Debug)]
+pub struct SchemaOfChunk {
+    /// The schema and the conversions. In a run that writes a merged file, that
+    /// of the source which decides for the run comes before those of the chunk
+    /// (D195).
+    pub schema: ChunkSchema,
+    /// How many of its conversions come before that of the first source of the
+    /// chunk: 0 or 1.
+    pub before: usize,
+    /// The source that decides the schema, by its place in the catalog: what
+    /// else the points take from one source is that one's too.
+    pub first: usize,
+}
+
+/// A source, open while chunks need it.
+#[derive(Debug, Default)]
+struct Slot<'c> {
+    open: Option<SharedSource<'c>>,
+    /// The chunks to come that read it.
+    readers: u32,
+    /// Whether it was found to have no octree that can be used.
+    is_plain: bool,
+}
+
+/// The most sources that stay open from the time the run is planned, so that
+/// their hierarchies are not read twice: a run over ten thousand files opens
+/// each, and closes it again.
+const KEPT_OPEN: usize = 32;
+
+/// What a run will read. See the [module](self).
+#[derive(Debug)]
+pub struct ReadPlan<'c> {
+    pipeline: &'c Pipeline,
+    catalog: &'c Catalog,
+    sources: &'c ByteSources,
+    settings: ReadSettings,
+    descriptions: Vec<Description>,
+    mode: Mode,
+    decoded: Decoded,
+    chunks: Chunks,
+    /// Why no chunk of the run was split.
+    whole: Option<Whole>,
+    /// The source that decides the schema of every chunk, in a run that writes a
+    /// merged file of points (D195).
+    of_run: Option<usize>,
+    slots: Vec<Mutex<Slot<'c>>>,
+    outputs: Outputs,
+    claims: Mutex<Claims>,
+    warnings: Vec<ReadWarning>,
+    /// Those of the sources opened since, by their place in the catalog.
+    late: Mutex<Vec<(usize, ReadWarning)>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Whatever it guards here is changed in one step.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The queries of a pipeline.
+fn queries(pipeline: &Pipeline) -> &[Query] {
+    let mut stages = pipeline.stages().iter();
+    let found = stages.find_map(|stage| match stage.operation() {
+        Operation::Reader(queries) => Some(&queries[..]),
+        _ => None,
+    });
+    found.unwrap_or_default()
+}
+
+/// The depth limit of the reader (IO-35).
+fn depth(pipeline: &Pipeline) -> Option<u32> {
+    let mut stages = pipeline.stages().iter();
+    stages.find_map(|s| s.filter().of_reader()?.depth())
+}
+
+/// The bytes of a point in memory, its flags included.
+fn width(schema: &Schema) -> f64 {
+    let columns = schema.attributes().iter().map(|a| a.storage().size());
+    (columns.sum::<usize>() + 1) as f64
+}
+
+/// Bytes, for a number that an estimate gave.
+fn bytes(estimate: f64) -> u64 {
+    // Saturates.
+    estimate.max(0.0).ceil() as u64
+}
+
+impl<'c> ReadPlan<'c> {
+    /// Plans a run of a pipeline over a catalog. `inputs` are files that the run
+    /// reads beside those of the catalog, such as that of the pipeline, which no
+    /// output may replace (EN-35).
+    ///
+    /// Of the sources that chunks read, the headers that the catalog lacks are
+    /// read (IO-47). Those with an octree whose points are more than the target
+    /// are opened when the run can split them, with the whole hierarchy of what
+    /// is to be split (EN-14). On a thread of the computation pool a plan with
+    /// remote sources must not be made (EN-19).
+    ///
+    /// # Errors
+    ///
+    /// Everything that is wrong with the run and shows without its points
+    /// (EN-10); see [`ReadError`]. No file was written.
+    pub fn new(
+        pipeline: &'c Pipeline,
+        catalog: &'c Catalog,
+        sources: &'c ByteSources,
+        settings: ReadSettings,
+        inputs: &[Location],
+    ) -> Result<Self, ReadError> {
+        let descriptions = describe(pipeline);
+        let mut warnings = Vec::new();
+        checks::crs(pipeline, &mut warnings)?;
+        let mut of_points = pipeline.stages().iter().zip(&descriptions);
+        let needs_points = of_points
+            .any(|(stage, d)| d.reads_points && !matches!(stage.operation(), Operation::Reader(_)));
+        let mode = if !needs_points {
+            Mode::NoPoints
+        } else if descriptions.iter().all(Description::streams) {
+            Mode::Streaming
+        } else {
+            Mode::Loaded
+        };
+        let options = pipeline.catalog();
+        let queries = queries(pipeline);
+        let buffer = if options.independent_files {
+            Buffer::NONE
+        } else {
+            let needs = descriptions.iter().filter_map(|d| d.buffer);
+            let needs = needs.map(|need| Need {
+                distance: if queries.is_empty() {
+                    need.by_area
+                } else {
+                    need.by_query
+                },
+                cell: need.cell,
+            });
+            Buffer::new(options.buffer, needs)?
+        };
+        let cutting = Cutting {
+            chunk: options.chunk,
+            queries,
+            noprocess: options.noprocess.as_deref(),
+            buffer,
+        };
+        let chunks = Chunks::new(catalog.sources().iter().map(Source::of).collect(), &cutting)?;
+        warnings.extend(chunks.missed().iter().copied().map(ReadWarning::Missed));
+        let mut plan = Self {
+            decoded: Decoded::of(pipeline, &descriptions),
+            slots: catalog.sources().iter().map(|_| Mutex::default()).collect(),
+            claims: Mutex::new(Claims::new([])?),
+            outputs: Outputs::default(),
+            late: Mutex::default(),
+            warnings: Vec::new(),
+            whole: None,
+            of_run: None,
+            pipeline,
+            catalog,
+            sources,
+            settings,
+            descriptions,
+            mode,
+            chunks,
+        };
+        plan.whole = plan.keeps_whole();
+        if mode != Mode::NoPoints {
+            plan.fill()?;
+            if plan.whole.is_none() {
+                plan.split()?;
+            }
+            plan.count_readers();
+            if (0..pipeline.stages().len()).any(|stage| plan.writes_merged(stage)) {
+                let first = plan.chunks.iter().find(|chunk| plan.reads(chunk));
+                plan.of_run = first.map(|chunk| Self::first_of(&chunk));
+            }
+            checks::chunks(&plan, &mut warnings)?;
+            plan.close();
+        }
+        let (outputs, claims) = checks::outputs(&plan, inputs)?;
+        plan.outputs = outputs;
+        plan.claims = Mutex::new(claims);
+        plan.warnings = warnings;
+        Ok(plan)
+    }
+
+    /// Reads the headers of the sources that chunks read, and refuses a depth
+    /// limit where one has no octree.
+    fn fill(&self) -> Result<(), ReadError> {
+        let mut read = vec![false; self.slots.len()];
+        for chunk in self.chunks.iter().filter(|chunk| self.reads(chunk)) {
+            for source in chunk.sources() {
+                read[source.index] = true;
+            }
+        }
+        self.catalog.fill_those(self.sources, |index| read[index])?;
+        if depth(self.pipeline).is_some() {
+            let plain = (0..read.len()).find(|&i| read[i] && !self.has_octree(i));
+            if let Some(index) = plain {
+                let location = self.catalog.sources()[index].location();
+                return Err(ReadError::DepthLimit(location.to_string()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Counts the chunks that read each source.
+    fn count_readers(&self) {
+        for chunk in self.chunks.iter().filter(|chunk| self.reads(chunk)) {
+            for source in chunk.sources() {
+                lock(&self.slots[source.index]).readers += 1;
+            }
+        }
+    }
+
+    /// Closes what was opened to plan the run, but for some sources that chunks
+    /// read, the first of the catalog. Nothing is lost: no point was read, and
+    /// what a chunk asked of a hierarchy it asks again.
+    fn close(&self) {
+        let mut kept = 0;
+        for slot in &self.slots {
+            let mut slot = lock(slot);
+            if slot.readers > 0 && kept < KEPT_OPEN {
+                kept += usize::from(slot.open.is_some());
+            } else {
+                slot.open = None;
+            }
+        }
+    }
+
+    /// Whether a source is a COPC file or an EPT dataset, by what the catalog
+    /// knows.
+    fn has_octree(&self, source: usize) -> bool {
+        let kind = self.catalog.sources()[source].kind();
+        matches!(kind, Some(SourceKind::Copc | SourceKind::Ept))
+    }
+
+    /// Why this run splits no chunk, whatever the chunk.
+    fn keeps_whole(&self) -> Option<Whole> {
+        if self.mode != Mode::Loaded {
+            return Some(Whole::Mode);
+        }
+        let mut all = self.descriptions.iter().enumerate();
+        let keeps = all.find_map(|(index, d)| Some((index, d.keeps_chunks?)));
+        keeps.map(|(stage, why)| Whole::Stage(checks::name(self.pipeline, stage), why))
+    }
+
+    /// Splits the chunks that hold too many points (EN-12).
+    fn split(&mut self) -> Result<(), ReadError> {
+        let target = self.settings.split.target;
+        let counts: Vec<bool> = (0..self.slots.len())
+            .map(|i| {
+                let points = self.catalog.sources()[i].point_count();
+                self.has_octree(i) && points.is_none_or(|points| points > target)
+            })
+            .collect();
+        if !counts.contains(&true) {
+            return Ok(());
+        }
+        // What a chunk of a remote dataset reads, whose hierarchy is asked for
+        // that and for no more (EN-14): by the source and the core region, which
+        // is what the split asks for first.
+        let key = |source: usize, area: &BoundingBox| (source, edges(area).map(f64::to_bits));
+        let mut regions = HashMap::new();
+        let is_remote = |i: usize| self.catalog.sources()[i].location().is_remote();
+        if (0..counts.len()).any(|i| counts[i] && is_remote(i)) {
+            for chunk in self.chunks.iter().filter(|chunk| self.reads(chunk)) {
+                let own = chunk.sources().iter().find(|s| s.core);
+                if let (Some(own), Some(area)) = (own, chunk.core().bounds())
+                    && counts[own.index]
+                    && is_remote(own.index)
+                {
+                    regions.insert(key(own.index, &area), chunk.region(own.index));
+                }
+            }
+        }
+        let mut opened = 0;
+        // The nodes last listed.
+        let mut listed: Option<(usize, Density)> = None;
+        let mut chunks = self.chunks.clone();
+        chunks.split(
+            &self.settings.split,
+            |index| {
+                // One that cannot be opened gives its error with the estimate.
+                counts[index].then_some(())?;
+                match self.source(index) {
+                    Ok(source) => source.octree(),
+                    Err(_) => BoundingBox::new(0.0, 0.0, 1.0, 1.0).ok(),
+                }
+            },
+            |index, area| -> Result<u64, ReadError> {
+                let source = self.source(index)?;
+                let region = regions.get(&key(index, area));
+                let known = listed.as_ref().is_some_and(|(of, _)| *of == index);
+                if !known {
+                    // One after the other, and some of them stay open.
+                    opened += 1;
+                    if opened > KEPT_OPEN
+                        && let Some((before, _)) = &listed
+                    {
+                        lock(&self.slots[*before]).open = None;
+                    }
+                }
+                if !known || region.is_some() {
+                    let region = region.copied().flatten();
+                    listed = Some((index, self.density(&source, region)?));
+                }
+                let density = listed.as_ref().map(|(_, density)| density);
+                let points = density.map_or(0.0, |d| source.points_within(d, area));
+                Ok(bytes(points.round()))
+            },
+        )?;
+        self.chunks = chunks;
+        Ok(())
+    }
+
+    /// The nodes of a source with an octree, those in a region of a remote
+    /// dataset. Any other hierarchy is read whole whatever is asked for, and a
+    /// query that leaves nodes out would rely on their cubes for the whole run
+    /// (D132, D161), though this one only counts.
+    fn density(
+        &self,
+        source: &OpenSource<'_>,
+        region: Option<Region>,
+    ) -> Result<Density, ReadError> {
+        let mut density = Density::default();
+        match source.reader() {
+            Reader::Plain(_) => {}
+            Reader::Copc(file) => {
+                for node in source.nodes(file, None)? {
+                    let key = node.key();
+                    density.add(key.depth, key.x, key.y, node.point_count());
+                }
+            }
+            Reader::Ept(dataset) => {
+                for node in source.tiles(dataset, self.sources, region.as_ref())? {
+                    let [x, y, _] = node.key().place();
+                    density.add(node.key().depth(), x, y, node.points());
+                }
+            }
+        }
+        Ok(density)
+    }
+
+    /// The mode of the run.
+    pub fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    /// The chunks, in order, those that are split in their pieces, with the
+    /// buffer and the queries that make none.
+    pub fn chunks(&self) -> &Chunks {
+        &self.chunks
+    }
+
+    /// The attributes to decode.
+    pub fn decoded(&self) -> &Decoded {
+        &self.decoded
+    }
+
+    /// What the stages say of themselves, in order.
+    pub fn descriptions(&self) -> &[Description] {
+        &self.descriptions
+    }
+
+    /// The files to write, every one claimed.
+    pub fn outputs(&self) -> &Outputs {
+        &self.outputs
+    }
+
+    /// The names that the run has taken, for the files that no stage writes: the
+    /// log, the report ([`Claims::claim_text`]).
+    pub fn claims(&self) -> MutexGuard<'_, Claims> {
+        lock(&self.claims)
+    }
+
+    /// What was tolerated while the run was planned, in an order that only the
+    /// run decides, but for what the catalog says of its sources
+    /// ([`Catalog::warnings`]).
+    pub fn warnings(&self) -> &[ReadWarning] {
+        &self.warnings
+    }
+
+    /// What was tolerated in the sources opened so far, in the order of the
+    /// catalog. For the end of a run: it grows as chunks open theirs.
+    pub fn warnings_of_sources(&self) -> Vec<ReadWarning> {
+        let mut late = lock(&self.late).clone();
+        late.sort_by_key(|(source, _)| *source);
+        late.into_iter().map(|(_, warning)| warning).collect()
+    }
+
+    /// The stage, by its index, from which on a chunk is stopped (EN-47); `None`
+    /// for a chunk that goes through all of them.
+    pub fn stopped_at(&self, chunk: &Chunk) -> Option<usize> {
+        let mut stages = self.pipeline.stages().iter();
+        stages.position(|stage| match stage.operation() {
+            Operation::StopIf(StopCondition::OutsideBox(b)) => {
+                let (a, b) = (edges(&chunk.frame()), edges(b));
+                // Strictly: boxes that share an edge do not meet.
+                !(a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1])
+            }
+            Operation::StopIf(StopCondition::ChunkIdBelow(value)) => {
+                i64::try_from(chunk.index()).is_ok_and(|i| i < i64::from(*value) - 1)
+            }
+            _ => false,
+        })
+    }
+
+    /// Whether points of a chunk are read: a stage needs them, before the one
+    /// that stops the chunk (EN-16, EN-47).
+    pub fn reads(&self, chunk: &Chunk) -> bool {
+        let stages = self.pipeline.stages().iter().zip(&self.descriptions);
+        let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
+        self.mode != Mode::NoPoints
+            && before.any(|(stage, d)| {
+                d.reads_points && !matches!(stage.operation(), Operation::Reader(_))
+            })
+    }
+
+    /// Whether a stage writes the points of the run to one file.
+    fn writes_merged(&self, stage: usize) -> bool {
+        self.descriptions[stage].product == Product::Points(Files::Merged)
+    }
+
+    /// Why a chunk is whole; `None` for a piece of one that was split (EN-12).
+    pub fn whole(&self, chunk: &Chunk) -> Option<Whole> {
+        if chunk.piece().is_some() {
+            return None;
+        }
+        if let Some(whole) = &self.whole {
+            return Some(whole.clone());
+        }
+        let mut own = chunk.sources().iter().filter(|s| s.core);
+        Some(if self.pipeline.catalog().chunk != 0.0 {
+            Whole::Grid
+        } else if matches!(chunk.query(), Some(Query::Circle { .. })) {
+            Whole::Circle
+        } else {
+            match (own.next(), own.next()) {
+                (Some(own), None) if self.has_octree(own.index) => {
+                    // Known when it was opened to be split.
+                    if lock(&self.slots[own.index]).is_plain {
+                        Whole::NoOctree
+                    } else {
+                        Whole::Fits
+                    }
+                }
+                (_, Some(_)) => Whole::Sources,
+                _ => Whole::NoOctree,
+            }
+        })
+    }
+
+    /// The source at a place in the catalog, opened now unless it is. It stays
+    /// open until the last chunk that reads it is [`done`](Self::done). Another
+    /// thread that asks for it meanwhile waits.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`OpenSource::open`]. The next call tries again.
+    pub fn source(&self, index: usize) -> Result<SharedSource<'c>, ReadError> {
+        let mut slot = lock(&self.slots[index]);
+        if let Some(open) = &slot.open {
+            return Ok(Arc::clone(open));
+        }
+        let depth = depth(self.pipeline);
+        let missing = self.settings.allow_missing;
+        let (open, warnings) = OpenSource::open(self.catalog, index, self.sources, depth, missing)?;
+        let open = Arc::new(open);
+        slot.open = Some(Arc::clone(&open));
+        slot.is_plain = matches!(open.reader(), Reader::Plain(_));
+        drop(slot);
+        let mut late = lock(&self.late);
+        // Opened again after the split, it says the same.
+        if !late.iter().any(|(of, _)| *of == index) {
+            late.extend(warnings.into_iter().map(|warning| (index, warning)));
+        }
+        Ok(open)
+    }
+
+    /// A chunk needs its sources no more: it ended, or will not run. To be told
+    /// once for each chunk that [`reads`](Self::reads) points. A source that no
+    /// other chunk to come reads is closed, once what holds it lets go.
+    pub fn done(&self, chunk: &Chunk) {
+        for source in chunk.sources() {
+            let mut slot = lock(&self.slots[source.index]);
+            slot.readers = slot.readers.saturating_sub(1);
+            if slot.readers == 0 {
+                slot.open = None;
+            }
+        }
+    }
+
+    /// The source that decides the schema of a chunk by itself (DM-9).
+    fn first_of(chunk: &Chunk) -> usize {
+        let sources = chunk.sources();
+        let first = sources.iter().find(|s| s.core).or(sources.first());
+        // A chunk reads a source at least: that of its file, square or query.
+        first.map_or(0, |source| source.index)
+    }
+
+    /// The schema of the points of a chunk, and how those of each of its sources
+    /// become it (DM-9, D193 to D195). It is made anew by each call, and can take
+    /// megabytes for sources of thousands of attributes.
+    ///
+    /// # Errors
+    ///
+    /// Sources that do not go together, which [`new`](Self::new) found, and
+    /// a run that reads no points.
+    pub fn chunk_schema(&self, chunk: &Chunk) -> Result<SchemaOfChunk, ReadError> {
+        let own = Self::first_of(chunk);
+        let first = self.of_run.unwrap_or(own);
+        let sources = self.catalog.sources();
+        let of = |index: usize, only_buffer: bool| {
+            let source = &sources[index];
+            let location = source.location();
+            let schema = source.schema().ok_or_else(|| lasr_io::Error::Catalog {
+                reason: format!("the header of {location} was not read"),
+            })?;
+            Ok::<_, ReadError>(ChunkSource {
+                location,
+                schema,
+                only_buffer,
+            })
+        };
+        let mut all = Vec::with_capacity(chunk.sources().len() + 1);
+        if first != own {
+            all.push(of(first, false)?);
+        }
+        let before = all.len();
+        for source in chunk.sources() {
+            all.push(of(source.index, !source.core)?);
+        }
+        let schema = ChunkSchema::new(&all, &self.decoded.all, &self.decoded.in_buffer)?;
+        Ok(SchemaOfChunk {
+            schema,
+            before,
+            first,
+        })
+    }
+
+    /// What a chunk reads: the units of each of its sources, and what they take.
+    /// Opens the sources that are not, and asks the hierarchy of an octree
+    /// ([`OpenSource::units`]).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`source`](Self::source), of [`OpenSource::units`] and of
+    /// [`chunk_schema`](Self::chunk_schema), and [`ReadError::TooManyPoints`] for
+    /// a loaded chunk of more points than a cloud holds (DM-12).
+    pub fn units(&self, chunk: &Chunk) -> Result<ChunkReads, ReadError> {
+        let mut sources = Vec::with_capacity(chunk.sources().len());
+        for source in chunk.sources() {
+            let open = self.source(source.index)?;
+            sources.push(open.units(self.sources, chunk, source.index)?);
+        }
+        let all = sources.iter().map(|units| units.estimate);
+        let reads = all.fold(Estimate::default(), Estimate::with);
+        if self.mode == Mode::Loaded && reads.kept > MAX_POINTS as f64 {
+            return Err(ReadError::TooManyPoints {
+                chunk: chunk.name().to_owned(),
+                points: reads.kept,
+            });
+        }
+        let estimate = self.estimate(chunk, reads)?;
+        Ok(ChunkReads { sources, estimate })
+    }
+
+    /// The memory of a chunk that reads this.
+    fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
+        let schema = self.chunk_schema(chunk)?.schema;
+        let mut per_point = width(schema.schema());
+        // Points are decoded into the attributes of their source that the chunk
+        // reads, which are no wider than those of the chunk but where a number
+        // is converted.
+        let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
+        let schemas = checks::schemas(self.pipeline, schema.schema());
+        let mut per_area = 0.0;
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        for (schema, d) in schemas.iter().zip(&self.descriptions).take(stopped) {
+            per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
+            per_area += d.memory.per_area;
+        }
+        let points = match self.mode {
+            Mode::NoPoints => 0.0,
+            Mode::Streaming => reads.largest_points as f64,
+            Mode::Loaded => reads.kept,
+        };
+        let memory = points * per_point + per_area * chunk.core().area() + decoding;
+        Ok(ChunkEstimate {
+            reads,
+            memory: bytes(memory),
+            decoding: bytes(decoding),
+        })
+    }
+}

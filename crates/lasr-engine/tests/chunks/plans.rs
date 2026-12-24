@@ -1,0 +1,551 @@
+//! What a read plan decides, estimates and refuses, before a point is read.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use lasr_engine::describe::KeepsChunks;
+use lasr_engine::pipeline;
+use lasr_engine::reads::{Mode, ReadError, ReadWarning, Reader, Whole, WindowLimits};
+use lasr_io::LocalFile;
+use lasr_io::las::{LasFile, MAX_READ, Selection};
+use serde_json::{Value, json};
+
+use super::made::{Cube, Kind, directory, places, write};
+use super::planned::{Run, Units, counts, pipeline as of_stages};
+use super::{bytes, golden};
+
+const CUBE: Cube = ([1010.0, 2010.0, 0.0], 32.0);
+
+fn fixture(name: &str) -> PathBuf {
+    golden::path(&format!("tests/data/{name}"))
+}
+
+/// A run over files, with the arguments of the catalog and of the reader.
+fn run(files: &[PathBuf], catalog: Value, reader: Value, stages: Value) -> Run {
+    Run::of(of_stages(files, catalog, reader, stages))
+}
+
+fn refusal(run: &Run) -> String {
+    match run.try_plan() {
+        Ok(plan) => panic!("planned: {:?}", plan.mode()),
+        Err(error) => error.to_string(),
+    }
+}
+
+fn count() -> Value {
+    json!({"algoname": "summarise", "metrics": ["count"]})
+}
+
+fn las(output: &str) -> Value {
+    json!({"algoname": "write_las", "output": output})
+}
+
+/// Plans every pipeline of the corpus over the small fixtures, or over the
+/// large ones, and lists the units of every chunk. Gives those that are refused.
+fn planned_cases(large: bool) -> Vec<(String, String)> {
+    let mut refused = Vec::new();
+    let mut planned = 0;
+    for folder in ["tests/corpus", "tests/corpus/handwritten"] {
+        let mut files: Vec<PathBuf> = fs::read_dir(golden::path(folder))
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+            .collect();
+        files.sort();
+        for file in files {
+            let id = file.file_stem().unwrap().to_str().unwrap().to_owned();
+            let mut text = fs::read_to_string(&file).unwrap();
+            if !text.contains("\"algoname\"") || text.contains("@DATA@") != large {
+                continue;
+            }
+            let data = std::env::var("LASR_RS_DATA").unwrap_or_default();
+            let quoted = |path: &str| {
+                let text = json!(path).to_string();
+                text[1..text.len() - 1].to_owned()
+            };
+            text = text.replace("@TESTDATA@", &quoted(fixture("").to_str().unwrap()));
+            text = text.replace("@DATA@", &quoted(&data));
+            let Ok(read) = pipeline::read(text.as_bytes()) else {
+                refused.push((id, "not a pipeline".to_owned()));
+                continue;
+            };
+            let run = match Run::try_of(read.pipeline) {
+                Ok(run) => run,
+                Err(error) => {
+                    refused.push((id, format!("no catalog: {error}")));
+                    continue;
+                }
+            };
+            let plan = match run.try_plan() {
+                Ok(plan) => plan,
+                Err(error) => {
+                    refused.push((id, error.to_string()));
+                    continue;
+                }
+            };
+            planned += 1;
+            for chunk in plan.chunks().iter().filter(|c| plan.reads(c)) {
+                let reads = plan.units(&chunk).unwrap_or_else(|e| panic!("{id}: {e}"));
+                assert!(reads.estimate.memory > 0 || reads.estimate.reads.decoded == 0);
+                assert!(reads.estimate.reads.kept <= reads.estimate.reads.decoded as f64 + 1e-6);
+                plan.done(&chunk);
+            }
+        }
+    }
+    assert!(planned > 20, "{planned}");
+    refused
+}
+
+#[test]
+fn every_case_of_the_small_fixtures_is_planned() {
+    let refused = planned_cases(false);
+    let ids: Vec<&str> = refused.iter().map(|(id, _)| id.as_str()).collect();
+    let expected = [
+        "add_attribute_conflict",
+        "add_attribute_conflict_source",
+        "defect_count_larger_than_file",
+        "defect_truncated_last_record",
+        "edit_attribute_missing",
+        "filter_text_after_number",
+        "summarise_las15",
+        "summarise_metrics_name_tail",
+        "write_las_gps_adjusted_first",
+        "write_las_gps_week_first",
+    ];
+    assert_eq!(ids, expected, "{refused:#?}");
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_every_case_is_planned() {
+    let refused = planned_cases(true);
+    let ids: Vec<&str> = refused.iter().map(|(id, _)| id.as_str()).collect();
+    // Each is refused by the parser, for the forms that it does not take.
+    let expected = [
+        "processing_independent_files_query",
+        "reader_flag_on_stage",
+        "reader_head_on_stage",
+    ];
+    assert_eq!(ids, expected, "{refused:#?}");
+}
+
+#[test]
+fn the_mode_is_of_the_stages() {
+    let file = [fixture("synthetic/edges/scales/fine.las")];
+    let of = |stages: Value| {
+        let run = run(&file, json!({}), json!({}), stages);
+        run.plan().mode()
+    };
+    assert_eq!(of(json!([])), Mode::NoPoints);
+    assert_eq!(of(json!([{"algoname": "info"}])), Mode::NoPoints);
+    assert_eq!(of(json!([{"algoname": "summarise"}])), Mode::Streaming);
+    assert_eq!(of(json!([las("/nowhere/o.las")])), Mode::Streaming);
+    assert_eq!(of(json!([count()])), Mode::Loaded);
+    // Nothing is opened for a run that reads nothing (EN-16).
+    let info = run(&file, json!({}), json!({}), json!([{"algoname": "info"}]));
+    let plan = info.plan();
+    let window = plan.window(0, WindowLimits::default()).unwrap();
+    assert!(window.units.is_empty());
+    assert!(info.catalog.sources()[0].schema().is_some());
+}
+
+/// The buffer is that of the user or the largest need, and none for files that
+/// are independent (EN-15).
+#[test]
+fn the_buffer_of_a_run() {
+    let file = [fixture("synthetic/edges/scales/fine.las")];
+    let raster = json!([{"algoname": "rasterize", "res": 2, "window": 6, "method": ["z_max"],
+        "output": "/nowhere/o.tif"}]);
+    let of = |catalog: Value| run(&file, catalog, json!({}), raster.clone());
+    let buffer = |run: &Run| run.plan().chunks().buffer();
+    let none = buffer(&of(json!({"independent_files": true})));
+    assert_eq!(none, lasr_engine::plan::Buffer::NONE);
+    let need = buffer(&of(json!({})));
+    assert_ne!(need, none);
+    assert_eq!(need, buffer(&of(json!({"buffer": 0.5}))));
+    assert_ne!(need, buffer(&of(json!({"buffer": 50.0}))));
+}
+
+/// Why a chunk is not split (EN-12), with a target of one point.
+#[test]
+fn a_chunk_that_stays_whole_says_why() {
+    let made = directory();
+    let data = bytes("tests/data/synthetic/edges/scales/fine.las");
+    let copc = [write(&made, "fine", &data, Kind::Copc, CUBE)];
+    let laz = [write(&made, "plain", &data, Kind::Laz, CUBE)];
+    let raster = json!({"algoname": "rasterize", "res": 1, "window": 1, "method": ["z_p50"],
+        "output": "/nowhere/out.tif"});
+    let whole = |files: &[PathBuf], catalog: Value, reader: Value, stage: Value| {
+        let run = run(files, catalog, reader, json!([stage])).split_at(1);
+        let plan = run.plan();
+        plan.whole(&plan.chunks().get(0).unwrap())
+    };
+    let none = || json!({});
+    assert_eq!(whole(&copc, none(), none(), raster.clone()), None);
+    let grid = whole(&copc, json!({"chunk": 100.0}), none(), raster.clone());
+    assert_eq!(grid, Some(Whole::Grid));
+    let disc = json!({"xcenter": [1010.0], "ycenter": [2005.0], "radius": [5.0]});
+    let disc = whole(&copc, none(), disc, raster.clone());
+    assert_eq!(disc, Some(Whole::Circle));
+    assert_eq!(
+        whole(&laz, none(), none(), raster.clone()),
+        Some(Whole::NoOctree)
+    );
+    let area = json!({"xmin": [1000.0], "ymin": [2000.0], "xmax": [1030.0], "ymax": [2030.0]});
+    let two = [copc[0].clone(), laz[0].clone()];
+    assert_eq!(whole(&two, none(), area, raster), Some(Whole::Sources));
+    assert_eq!(
+        whole(&copc, none(), none(), las("/nowhere/o.las")),
+        Some(Whole::Mode)
+    );
+    match whole(&copc, none(), none(), count()) {
+        Some(Whole::Stage(stage, KeepsChunks::ValuePerChunk)) => {
+            assert_eq!(stage.algoname, "summarise");
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A chunk that a `stop_if` stops before any stage needs points reads none, and
+/// writes no file (EN-47); its attributes are not checked against what follows.
+#[test]
+fn a_stopped_chunk_reads_nothing() {
+    let file = [fixture("synthetic/edges/scales/fine.las")];
+    let stop = json!({"algoname": "stop_if", "condition": "outside_bbox",
+        "xmin": 1000.0, "ymin": 2000.0, "xmax": 1010.0, "ymax": 2010.0});
+    let stages = json!([stop, las("/nowhere/*.las")]);
+    let run = run(&file, json!({"chunk": 10.0}), json!({}), stages);
+    let plan = run.plan();
+    let mut read = 0;
+    for chunk in plan.chunks().iter() {
+        let core = chunk.core().bounds().unwrap();
+        // The square that only touches the box is outside.
+        let inside = core.xmin() < 1010.0 && core.ymin() < 2010.0;
+        assert_eq!(plan.reads(&chunk), inside, "{core:?}");
+        assert_eq!(plan.stopped_at(&chunk), (!inside).then_some(1));
+        assert_eq!(plan.outputs().of(2, chunk.place()).is_some(), inside);
+        read += usize::from(inside);
+    }
+    assert!(read > 0 && read < plan.chunks().len());
+    let window = plan.window(0, WindowLimits::default()).unwrap();
+    let listed = window
+        .chunks
+        .iter()
+        .filter(|c| !c.as_ref().unwrap().0.is_empty());
+    assert_eq!(listed.count(), read);
+}
+
+/// GPS times of two encodings (D137): refused in one file, wherever that is
+/// found, told of where a stage reads them, and fine where they are dropped.
+#[test]
+fn gps_times_of_two_encodings() {
+    let files = ["adjusted", "week"].map(|n| fixture(&format!("synthetic/gps/{n}.las")));
+    let of = |catalog: Value, stages: Value| run(&files, catalog, json!({}), stages);
+    let merged = refusal(&of(json!({}), json!([las("/nowhere/o.las")])));
+    assert!(merged.contains("two encodings"), "{merged}");
+    assert!(
+        merged.contains("adjusted.las") && merged.contains("week.las"),
+        "{merged}"
+    );
+    let one = refusal(&of(json!({"chunk": 1e4}), json!([las("/nowhere/*.las")])));
+    assert!(one.contains("the file of the chunk"), "{one}");
+
+    let planned = |catalog: Value, stages: Value| {
+        let run = of(catalog, stages);
+        let plan = run.plan();
+        let is = |w: &&ReadWarning| matches!(w, ReadWarning::GpsTimes { .. });
+        plan.warnings().iter().filter(is).count()
+    };
+    // One file for each.
+    assert_eq!(planned(json!({}), json!([las("/nowhere/*.las")])), 0);
+    let old = json!({"algoname": "write_las", "output": "/nowhere/o.las", "pdrf": 0,
+        "version": 2});
+    assert_eq!(planned(json!({}), json!([old])), 0);
+    let removed = json!({"algoname": "remove_attributes", "names": ["gpstime"]});
+    assert_eq!(
+        planned(json!({}), json!([removed, las("/nowhere/o.las")])),
+        0
+    );
+    let filtered = json!({"algoname": "filter", "filter": ["gpstime > 5"]});
+    assert_eq!(planned(json!({}), json!([filtered, count()])), 1);
+    assert_eq!(planned(json!({}), json!([count()])), 0);
+}
+
+/// A COPC file with a damaged hierarchy is read as the LAZ file it is, with a
+/// warning, and not when the depth of its octree is limited (D84, D87).
+#[test]
+fn a_damaged_hierarchy_is_not_used() {
+    let file = golden::path("tests/golden/copc/made/damaged/page-cycle.copc.laz");
+    let whole = golden::path("tests/golden/copc/made/pages.copc.laz");
+    let of = |file: &Path, reader: Value| {
+        run(
+            &[file.to_owned()],
+            json!({"chunk": 20.0}),
+            reader,
+            json!([count()]),
+        )
+    };
+    let owned = |run: &Run| {
+        let plan = run.plan();
+        let open = plan.source(0).unwrap();
+        let is_plain = matches!(open.reader(), Reader::Plain(_));
+        let counts = counts(&mut Units::new(run, &plan, true));
+        let points: usize = counts.iter().flatten().map(|c| c[0]).sum();
+        assert_eq!(Some(points as u64), run.catalog.point_count());
+        (is_plain, plan.warnings_of_sources())
+    };
+    let (is_plain, warnings) = owned(&of(&file, json!({})));
+    assert!(is_plain);
+    assert!(
+        matches!(warnings[..], [ReadWarning::HierarchyNotUsed(_)]),
+        "{warnings:?}"
+    );
+    let (is_plain, warnings) = owned(&of(&whole, json!({})));
+    assert!(!is_plain && warnings.is_empty(), "{warnings:?}");
+    let run = of(&file, json!({"filter": ["-depth 1"]}));
+    let plan = run.plan();
+    let error = plan.units(&plan.chunks().get(0).unwrap()).unwrap_err();
+    assert!(matches!(error, ReadError::DepthLimit(_)), "{error}");
+}
+
+#[test]
+fn a_depth_limit_is_of_an_octree() {
+    let file = [fixture("synthetic/edges/scales/fine.las")];
+    let run = run(
+        &file,
+        json!({}),
+        json!({"filter": ["-depth 1"]}),
+        json!([count()]),
+    );
+    let error = refusal(&run);
+    assert!(
+        error.contains("-depth") && error.contains("fine.las"),
+        "{error}"
+    );
+}
+
+#[test]
+fn an_output_is_no_input_and_no_other_output() {
+    let made = directory();
+    let data = bytes("tests/data/synthetic/edges/scales/fine.las");
+    let file = [write(&made, "in", &data, Kind::Las, CUBE)];
+    let path = file[0].to_str().unwrap();
+    let over = refusal(&run(&file, json!({}), json!({}), json!([las(path)])));
+    assert!(over.contains("in.las"), "{over}");
+    let out = made.0.join("o.las");
+    let out = las(out.to_str().unwrap());
+    let twice = refusal(&run(&file, json!({}), json!({}), json!([out, out])));
+    assert!(twice.contains("o.las"), "{twice}");
+    // Nothing was written.
+    assert_eq!(fs::read_dir(&made.0).unwrap().count(), 1);
+    assert_eq!(fs::read(&file[0]).unwrap(), data);
+}
+
+/// An EPT dataset, with the hierarchy given and one tile to take the schema of.
+/// `conforming` is the box of its points.
+fn dataset(at: &Path, half: f64, conforming: [f64; 2], hierarchy: &Value) -> PathBuf {
+    let made = directory();
+    let data = bytes("tests/data/synthetic/edges/scales/fine.las");
+    // Any tile will do: only its header is read.
+    let laz = super::made::laz(data, None);
+    drop(made);
+    fs::create_dir_all(at.join("ept-data")).unwrap();
+    fs::create_dir_all(at.join("ept-hierarchy")).unwrap();
+    let bounds = [-half, -half, -half, half, half, half];
+    let [x, y] = conforming;
+    let info = json!({"dataType": "laszip", "hierarchyType": "json", "bounds": bounds,
+        "boundsConforming": [-x, -y, -half, x, y, half]});
+    fs::write(at.join("ept.json"), info.to_string()).unwrap();
+    for key in hierarchy.as_object().unwrap().keys() {
+        fs::write(at.join(format!("ept-data/{key}.laz")), &laz).unwrap();
+        if at.join("ept-data").read_dir().unwrap().count() > 4 {
+            break;
+        }
+    }
+    fs::write(at.join("ept-hierarchy/0-0-0-0.json"), hierarchy.to_string()).unwrap();
+    at.join("ept.json")
+}
+
+/// A loaded chunk of more points than a cloud holds is refused before anything
+/// is read (DM-12), and one that streams is not.
+#[test]
+fn a_chunk_of_too_many_points_is_refused() {
+    let made = directory();
+    let most = 2_000_000_000;
+    let hierarchy = json!({"0-0-0-0": most, "1-0-0-0": most, "1-1-1-0": most});
+    let file = [dataset(&made.0, 1000.0, [1000.0; 2], &hierarchy)];
+    let of = |catalog: Value, stage: Value| run(&file, catalog, json!({}), json!([stage]));
+    let error = refusal(&of(json!({}), count()));
+    assert!(error.contains("6000000000 points"), "{error}");
+    of(json!({}), json!({"algoname": "summarise"})).plan();
+    // Each holds a half of the root and one of the others.
+    of(json!({"chunk": 1000.0}), count()).plan();
+}
+
+/// A run over a dataset of many nodes in many chunks: a window at a time, with
+/// no more units than its limits say, and time in proportion to them.
+#[test]
+fn many_chunks_over_many_nodes() {
+    let made = directory();
+    let mut hierarchy = serde_json::Map::new();
+    for depth in 0..6u32 {
+        for x in 0..1u32 << depth {
+            for y in 0..1u32 << depth {
+                hierarchy.insert(format!("{depth}-{x}-{y}-0"), json!(1000));
+            }
+        }
+    }
+    let nodes = hierarchy.len();
+    let file = [dataset(
+        &made.0,
+        1600.0,
+        [1600.0; 2],
+        &Value::Object(hierarchy),
+    )];
+    let run = run(&file, json!({"chunk": 100.0}), json!({}), json!([count()]));
+    let plan = run.plan();
+    let chunks = plan.chunks().len();
+    assert!(chunks >= 1024, "{chunks}");
+    let limits = WindowLimits {
+        units: 500,
+        ..WindowLimits::default()
+    };
+    let (mut from, mut decoded, mut kept) = (0, 0, 0.0);
+    while let Some(window) = plan.window(from, limits) {
+        let refs: u32 = window.units.iter().map(|u| u.chunks).sum();
+        assert!(refs <= 500 && window.units.len() < nodes);
+        for chunk in &window.chunks {
+            let (_, estimate) = chunk.as_ref().unwrap();
+            decoded += estimate.reads.decoded;
+            kept += estimate.reads.kept;
+        }
+        from = window.places.end;
+    }
+    assert_eq!(from, chunks);
+    // The nodes tile the plane evenly, so each point is kept once, but for the
+    // little by which a region is wider than its core.
+    let all = (nodes * 1000) as f64;
+    assert!((kept / all - 1.0).abs() < 0.01, "{kept} of {all}");
+    assert!(decoded > nodes as u64 * 1000);
+}
+
+/// A plan over a VPC reads the headers of the files that its queries meet, and
+/// no others (IO-47): here the others do not exist.
+#[test]
+fn files_that_no_query_meets_are_not_opened() {
+    let made = directory();
+    fs::create_dir(made.0.join("tiles")).unwrap();
+    for name in ["west", "east"] {
+        let data = bytes(&format!("tests/data/synthetic/edges/tiles/{name}.las"));
+        fs::write(made.0.join(format!("tiles/{name}.las")), data).unwrap();
+    }
+    let vpc = fixture("synthetic/edges/tiles.vpc");
+    fs::write(made.0.join("tiles.vpc"), fs::read(vpc).unwrap()).unwrap();
+    let reader = json!({"xmin": [1010.0], "ymin": [2010.0], "xmax": [1020.0], "ymax": [2020.0]});
+    let run = run(
+        &[made.0.join("tiles.vpc")],
+        json!({}),
+        reader,
+        json!([count()]),
+    );
+    fs::remove_file(made.0.join("tiles/east.las")).unwrap();
+    let plan = run.plan();
+    assert_eq!(plan.chunks().len(), 1);
+    let chunk = plan.chunks().get(0).unwrap();
+    assert_eq!(plan.units(&chunk).unwrap().sources.len(), 1);
+}
+
+/// The nodes that a writer of COPC or EPT makes of points: a node takes one
+/// point for each cell of a grid of 128 along its cube, and what is left goes
+/// down. Gives the number of points of each.
+fn octree(points: &[[f64; 3]], half: f64) -> Value {
+    let mut nodes = std::collections::HashMap::<(u32, [u32; 3]), u64>::new();
+    let mut taken = std::collections::HashSet::new();
+    for point in points {
+        for depth in 0.. {
+            let cells = f64::from(128u32 << depth) / (2.0 * half);
+            let cell = point.map(|v| ((v + half) * cells) as u32);
+            if taken.insert((depth, cell)) {
+                *nodes.entry((depth, cell.map(|c| c / 128))).or_default() += 1;
+                break;
+            }
+        }
+    }
+    let entries = nodes
+        .into_iter()
+        .map(|((d, [x, y, z]), n)| (format!("{d}-{x}-{y}-{z}"), json!(n)));
+    Value::Object(entries.collect())
+}
+
+/// The estimates against the points of a file of real density laid out as an
+/// octree (EN-13): for chunks above a million points kept is right to 10 %.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_estimates_of_an_octree() {
+    let data = std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA");
+    let path = Path::new(&data).join("benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502379.laz");
+    let source = std::sync::Arc::new(LocalFile::open(path).unwrap());
+    let file = LasFile::open(source).unwrap();
+    let selected = file.select(&Selection::of(["Intensity"]));
+    let mut points = Vec::new();
+    // The box of the points that are read, moved to the origin.
+    let mut edges = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+    for i in 0..5 {
+        let cloud = file
+            .read(i * MAX_READ..(i + 1) * MAX_READ, &selected)
+            .unwrap();
+        let z = cloud.schema().coordinates()[2];
+        for ((x, y), &z_stored) in places(&cloud).into_iter().zip(cloud.z()) {
+            edges = [
+                edges[0].min(x),
+                edges[1].min(y),
+                edges[2].max(x),
+                edges[3].max(y),
+            ];
+            points.push([x, y, z.coordinate(z_stored)]);
+        }
+    }
+    let half = (edges[2] - edges[0]).max(edges[3] - edges[1]) / 2.0 + 1.0;
+    let centre = [(edges[0] + edges[2]) / 2.0, (edges[1] + edges[3]) / 2.0];
+    let ground = points[0][2];
+    for [x, y, z] in &mut points {
+        *z -= ground;
+        *x -= centre[0];
+        *y -= centre[1];
+    }
+    let [w, h] = [(edges[2] - edges[0]) / 2.0, (edges[3] - edges[1]) / 2.0];
+    let made = directory();
+    let file = [dataset(&made.0, half, [w, h], &octree(&points, half))];
+    let of = |area: [f64; 4]| {
+        let [xmin, ymin, xmax, ymax] = area.map(|v| json!([v]));
+        let reader = json!({"xmin": xmin, "ymin": ymin, "xmax": xmax, "ymax": ymax});
+        let run = run(&file, json!({}), reader, json!([count()]));
+        let plan = run.plan();
+        let chunk = plan.chunks().get(0).unwrap();
+        plan.units(&chunk).unwrap().estimate.reads
+    };
+    let mut above = 0;
+    for area in [
+        [-w, -h, w, h],
+        [-w, -h, 0.3 * w, h],
+        [-w, -h, w, -0.2 * h],
+        [-0.61 * w, -0.47 * h, 0.53 * w, 0.71 * h],
+        [-0.33 * w, -0.9 * h, w, 0.37 * h],
+    ] {
+        let [xmin, ymin, xmax, ymax] = area;
+        let inside = |p: &&[f64; 3]| xmin <= p[0] && p[0] <= xmax && ymin <= p[1] && p[1] <= ymax;
+        let count = points.iter().filter(inside).count() as f64;
+        let estimate = of(area);
+        let ratio = estimate.kept / count;
+        println!(
+            "{count} points, kept {ratio:.3}, decoded {}",
+            estimate.decoded
+        );
+        assert!(estimate.decoded as f64 >= count);
+        if count > 1e6 {
+            above += 1;
+            assert!((ratio - 1.0).abs() < 0.1, "{count}: {ratio}");
+        }
+    }
+    assert!(above >= 3, "{above}");
+}

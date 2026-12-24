@@ -52,6 +52,17 @@ impl Core {
     }
 }
 
+/// Where the core points of a chunk lie in a source ([`Chunk::core_region`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CoreArea {
+    /// Nowhere: the source only fills the buffer.
+    Nowhere,
+    /// Everywhere: the chunk owns every point of it.
+    Everywhere,
+    /// In this region, which can hold others too.
+    Region(Region),
+}
+
 /// A source that a chunk reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChunkSource {
@@ -163,7 +174,22 @@ impl Chunk {
     /// that the chunk drops; the test decides. For a reader that takes no disc,
     /// see [`box_to_read`].
     pub fn region(&self, source: usize) -> Option<Region> {
-        let reach = self.reach;
+        self.region_within(source, self.reach)
+    }
+
+    /// Where the points lie that the chunk owns of one of its sources: what
+    /// tells the units read for the core region from those read for the buffer
+    /// (EN-13). It lies in [`region`](Self::region).
+    pub fn core_region(&self, source: usize) -> CoreArea {
+        if self.own.is_some_and(|own| own != source) {
+            return CoreArea::Nowhere;
+        }
+        let region = self.region_within(source, 0.0);
+        region.map_or(CoreArea::Everywhere, CoreArea::Region)
+    }
+
+    /// The region of a source for a buffer of this width.
+    fn region_within(&self, source: usize, reach: f64) -> Option<Region> {
         let everywhere = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
         let of_query = match self.query {
             Some(Query::Circle { x, y, radius }) if matches!(self.core, Core::Rectangle(_)) => {

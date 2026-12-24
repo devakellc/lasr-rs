@@ -11,7 +11,7 @@ use super::golden;
 use super::made::{Made, byte_sources, places};
 
 /// The document of a case, its placeholders replaced.
-fn document(id: &str) -> Pipeline {
+pub fn document(id: &str) -> Pipeline {
     let folder = if id.starts_with("hw_") {
         "handwritten/"
     } else {
@@ -127,7 +127,7 @@ fn agrees(id: &str, expected: Option<&[usize]>) -> (Run, [Vec<usize>; 2]) {
     (run, counts)
 }
 
-fn golden_counts(id: &str) -> Vec<usize> {
+pub fn golden_counts(id: &str) -> Vec<usize> {
     let result = golden::Manifest::load().case(id).result();
     let row = result[0]["summary"]["metrics"]["count"].as_array().unwrap();
     row.iter()

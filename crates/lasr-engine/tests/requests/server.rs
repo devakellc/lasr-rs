@@ -1,0 +1,120 @@
+//! A server of objects in memory over HTTP, that lists what it was asked for.
+//!
+//! The test server of `lasr-io` (VF-6) does far more and needs TLS, which the
+//! tests of this crate would then have to build for every platform. Here a
+//! request is answered, whole or in part, and counted.
+
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+#[derive(Default)]
+struct Shared {
+    objects: Mutex<HashMap<String, Arc<[u8]>>>,
+    asked: Mutex<Vec<String>>,
+}
+
+/// It serves until the process of the tests ends.
+pub struct Server {
+    address: SocketAddr,
+    shared: Arc<Shared>,
+}
+
+impl Server {
+    pub fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let shared = Arc::new(Shared::default());
+        let server = Arc::clone(&shared);
+        thread::spawn(move || {
+            for stream in listener.incoming().map_while(Result::ok) {
+                let shared = Arc::clone(&server);
+                // A connection that the client drops ends its thread.
+                thread::spawn(move || serve(&shared, stream));
+            }
+        });
+        Self { address, shared }
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    pub fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
+        let mut objects = self.shared.objects.lock().unwrap();
+        objects.insert(path.to_owned(), bytes.into().into());
+    }
+
+    /// The paths of the requests since the last call.
+    pub fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.shared.asked.lock().unwrap())
+    }
+}
+
+/// The first and the last byte that a `Range` asks for, of so many.
+fn range(value: &str, length: usize) -> Option<(usize, usize)> {
+    let (from, to) = value.trim().strip_prefix("bytes=")?.split_once('-')?;
+    let last = length.checked_sub(1)?;
+    let (from, to) = match (from, to) {
+        ("", suffix) => (length.saturating_sub(suffix.parse().ok()?), last),
+        (from, "") => (from.parse().ok()?, last),
+        (from, to) => (from.parse().ok()?, to.parse::<usize>().ok()?.min(last)),
+    };
+    (from <= to).then_some((from, to))
+}
+
+fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    loop {
+        let mut request = String::new();
+        if reader.read_line(&mut request)? == 0 {
+            return Ok(());
+        }
+        let mut asked_range = None;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line)?;
+            let line = line.trim_end();
+            if line.is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("range")
+            {
+                asked_range = Some(value.to_owned());
+            }
+        }
+        let mut words = request.split_whitespace();
+        let is_head = words.next() == Some("HEAD");
+        let path = words.next().unwrap_or_default().to_owned();
+        let object = shared.objects.lock().unwrap().get(&path).cloned();
+        shared.asked.lock().unwrap().push(path);
+        let (head, body) = match (&object, asked_range) {
+            (None, _) => ("404 Not Found".to_owned(), &[][..]),
+            (Some(object), None) => ("200 OK".to_owned(), &object[..]),
+            (Some(object), Some(value)) => {
+                let length = object.len();
+                match range(&value, length) {
+                    Some((from, to)) => {
+                        let head = "206 Partial Content\r\nContent-Range: bytes";
+                        (format!("{head} {from}-{to}/{length}"), &object[from..=to])
+                    }
+                    None => {
+                        let head = "416 Range Not Satisfiable\r\nContent-Range: bytes";
+                        (format!("{head} */{length}"), &[][..])
+                    }
+                }
+            }
+        };
+        let length = body.len();
+        write!(
+            stream,
+            "HTTP/1.1 {head}\r\nETag: \"1\"\r\nAccept-Ranges: bytes\r\nContent-Length: {length}\r\n\r\n"
+        )?;
+        if !is_head {
+            stream.write_all(body)?;
+        }
+    }
+}

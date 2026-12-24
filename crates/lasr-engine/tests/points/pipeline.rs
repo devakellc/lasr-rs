@@ -11,7 +11,6 @@
 //! file only, so buffer points of other files, which no result counts, are not
 //! read; and a point on an edge between two files is not given to one of them.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,8 +21,9 @@ use lasr_algo::{
 };
 use lasr_core::flags::BUFFERED;
 use lasr_core::{BoundingBox, Column, Crs, Grid, PointCloud, Schema, Values};
-use lasr_engine::describe::{Names, describe};
+use lasr_engine::describe::describe;
 use lasr_engine::pipeline::{self, Operation, PipelineError, Query, Stage};
+use lasr_engine::reads::Decoded;
 use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::summarise::{ChunkSummary, Summarise};
 use lasr_io::las::{LasFile, Selected, Selection};
@@ -189,12 +189,12 @@ impl Pipeline {
         let all = |_: &LasFile| Selection::all();
         let loaded = self.run_on(&files, &all, &crs, false)?;
         if describe(&self.pipeline).iter().all(|d| d.streams()) {
-            let needed = |file: &LasFile| self.needed(file.schema());
+            let needed = |_: &LasFile| self.needed();
             let streamed = self.run_on(&files, &needed, &crs, true)?;
             assert_eq!(streamed.results, loaded.results, "{}: streamed", self.id);
             same_points(&streamed.written, &loaded.written, &self.id);
         } else {
-            let needed = |file: &LasFile| self.needed(file.schema());
+            let needed = |_: &LasFile| self.needed();
             let pruned = self.run_on(&files, &needed, &crs, false)?;
             assert_eq!(pruned.results, loaded.results, "{}: pruned", self.id);
             same_points(&pruned.written, &loaded.written, &self.id);
@@ -245,28 +245,9 @@ impl Pipeline {
         Ok(seen)
     }
 
-    /// The attributes that a read must select, by the descriptions alone: those
-    /// used after each stage, from the last to the first (EN-11), and those that
-    /// a stage writes, which must be there.
-    fn needed(&self, schema: &Schema) -> Selection {
-        let mut used = BTreeSet::new();
-        let mut written = BTreeSet::new();
-        for stage in describe(&self.pipeline).iter().rev() {
-            let a = &stage.attributes;
-            used.retain(|name: &String| !a.removes.contains(name) && !a.writes.contains(name));
-            match &a.reads {
-                Names::These(names) => used.extend(names.iter().cloned()),
-                Names::AllBut(_) => {
-                    let names = schema.attributes().iter().map(|a| a.name());
-                    let names = names.chain(schema.flags().map(|flag| flag.name()));
-                    let read = names.filter(|name| a.reads.contains(name));
-                    used.extend(read.map(str::to_owned));
-                }
-            }
-            written.extend(a.writes.iter().cloned());
-        }
-        used.extend(written);
-        Selection::of(used)
+    /// The attributes that a run of it decodes (EN-11).
+    fn needed(&self) -> Selection {
+        Decoded::of(&self.pipeline, &describe(&self.pipeline)).all
     }
 
     fn run_on(

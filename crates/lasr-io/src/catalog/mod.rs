@@ -464,10 +464,27 @@ impl Catalog {
     /// That of the first source, in catalog order, that cannot be read; then
     /// none is filled.
     pub fn fill_all(&self, sources: &ByteSources) -> Result<(), Error> {
+        self.fill_those(sources, |_| true)
+    }
+
+    /// As [`fill_all`](Self::fill_all), for the sources that `wanted` holds for,
+    /// by their index: a run over a few queries reads the headers of the files
+    /// that they meet, and not of every file that a VPC lists.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`fill_all`](Self::fill_all), of these sources.
+    pub fn fill_those(
+        &self,
+        sources: &ByteSources,
+        mut wanted: impl FnMut(usize) -> bool,
+    ) -> Result<(), Error> {
         let closed: Vec<&CatalogSource> = self
             .sources
             .iter()
-            .filter(|s| s.header().is_none())
+            .enumerate()
+            .filter(|(index, s)| s.header().is_none() && wanted(*index))
+            .map(|(_, s)| s)
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
         // Every error stops: what is read is there.
@@ -674,6 +691,19 @@ impl CatalogSource {
     /// The scales and offsets of X, Y and Z; `None` until the file is opened.
     pub fn scaling(&self) -> Option<[Scaling; 3]> {
         self.schema().map(|s| s.coordinates())
+    }
+
+    /// Whether the header has more extra-bytes descriptors than are read
+    /// ([`WarningKind::ExtraBytesNotRead`], D166): an attribute that the schema
+    /// lacks may be one of these. Of an EPT dataset, that of its probe tile. The
+    /// warnings of the catalog, which are bounded, do not say it of every source.
+    /// `false` when the file was not opened yet.
+    pub fn has_unread_descriptors(&self) -> bool {
+        let left = |w: &Warning| matches!(w.kind, WarningKind::ExtraBytesNotRead { .. });
+        match self.ept() {
+            Some(dataset) => dataset.probe().1.warnings().iter().any(left),
+            None => self.header().is_some_and(|h| h.warnings.iter().any(left)),
+        }
     }
 
     /// Whether the header of the file was read, so that everything is known.

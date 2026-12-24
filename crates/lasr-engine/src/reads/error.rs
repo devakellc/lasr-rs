@@ -1,0 +1,232 @@
+//! Why a run cannot be planned, and what is tolerated.
+
+use std::fmt;
+
+use lasr_algo::{AttributeError, Unread};
+use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
+use lasr_core::crs::CodeDisagreement;
+use lasr_io::{Error, Warning};
+
+use crate::output::OutputError;
+use crate::pipeline::StageName;
+use crate::plan::{PlanError, QueryMissed};
+
+/// Why a run cannot be planned or a unit not be listed: found before a point is
+/// read (EN-10).
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum ReadError {
+    /// It cannot be cut into chunks.
+    Plan(PlanError),
+    /// A source that cannot be read, or that does not fit the others of a chunk
+    /// (DM-9).
+    Source(Error),
+    /// A depth limit, and a source without the octree that it limits (IO-35).
+    DepthLimit(String),
+    /// A stage that cannot do to an attribute what it is asked.
+    Attribute {
+        /// The stage.
+        stage: StageName,
+        /// The source whose attributes the points have.
+        source: String,
+        /// Why.
+        error: AttributeError,
+    },
+    /// A stage whose parameters mean nothing, such as the CRS of a `set_crs`
+    /// (DM-37).
+    Stage {
+        /// The stage.
+        stage: StageName,
+        /// Why.
+        error: lasr_core::Error,
+    },
+    /// A file that would hold GPS times of two encodings (IO-27, D137).
+    GpsTimes {
+        /// The stage that writes it.
+        stage: StageName,
+        /// The chunk whose file it is, `None` for one file for the run.
+        chunk: Option<String>,
+        /// The sources with times of each encoding.
+        sources: Box<GpsSources>,
+    },
+    /// A loaded chunk of more points than a cloud holds (DM-12).
+    TooManyPoints {
+        /// The name of the chunk.
+        chunk: String,
+        /// The estimate of its points.
+        points: f64,
+    },
+    /// An output that cannot be written (EN-34, EN-35).
+    Output(OutputError),
+}
+
+impl ReadError {
+    /// Whether it ends the run also when it comes while the units of one chunk
+    /// are listed and the run keeps going after a chunk that failed (EN-44): an
+    /// error of a source that says so ([`Error::concerns_run`]), and every error
+    /// of the plan. A page of a hierarchy that cannot be read, and a chunk of too
+    /// many points, are of the chunk.
+    pub fn concerns_run(&self) -> bool {
+        match self {
+            Self::Source(error) => error.concerns_run(),
+            Self::TooManyPoints { .. } => false,
+            _ => true,
+        }
+    }
+}
+
+impl From<PlanError> for ReadError {
+    fn from(error: PlanError) -> Self {
+        Self::Plan(error)
+    }
+}
+
+impl From<Error> for ReadError {
+    fn from(error: Error) -> Self {
+        Self::Source(error)
+    }
+}
+
+impl From<OutputError> for ReadError {
+    fn from(error: OutputError) -> Self {
+        Self::Output(error)
+    }
+}
+
+/// The sources whose GPS times are of each encoding, by their number and the
+/// first of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GpsSources {
+    /// Those of GPS week time.
+    pub week: Option<(usize, String)>,
+    /// Those of adjusted standard GPS time.
+    pub adjusted: Option<(usize, String)>,
+}
+
+impl fmt::Display for GpsSources {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let all = [
+            (GpsTimeType::Week, &self.week),
+            (GpsTimeType::AdjustedStandard, &self.adjusted),
+        ];
+        for (i, (encoding, sources)) in all.into_iter().enumerate() {
+            let Some((count, first)) = sources else {
+                continue;
+            };
+            let start = if i == 0 { "sources with" } else { "; with" };
+            let which = if *count > 1 { "the first " } else { "" };
+            write!(f, "{start} {encoding}: {count} ({which}{first})")?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Plan(error) => error.fmt(f),
+            Self::Source(error) => error.fmt(f),
+            Self::DepthLimit(source) => write!(
+                f,
+                "the filter `-depth` of the reader limits the depth of an octree, and {source} \
+                 is read as a file without one"
+            ),
+            Self::Attribute {
+                stage,
+                source,
+                error,
+            } => write!(f, "{stage}, on the points of {source}: {error}"),
+            Self::Stage { stage, error } => write!(f, "{stage}: {error}"),
+            Self::GpsTimes {
+                stage,
+                chunk,
+                sources,
+            } => {
+                write!(f, "{stage}: ")?;
+                match chunk {
+                    Some(name) => write!(f, "the file of the chunk {name}")?,
+                    None => write!(f, "its file")?,
+                }
+                write!(
+                    f,
+                    " would hold GPS times of two encodings, which one file cannot tell apart: \
+                     {sources}. Leave out those of one kind, write one file per source, remove \
+                     the attribute gpstime, or correct the header of a file that gives the wrong \
+                     encoding"
+                )
+            }
+            Self::TooManyPoints { chunk, points } => write!(
+                f,
+                "the chunk {chunk} would hold some {points:.0} points at once, and a chunk holds \
+                 at most {MAX_POINTS}: give a `chunk` size, or smaller queries"
+            ),
+            Self::Output(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Plan(error) => Some(error),
+            Self::Source(error) => Some(error),
+            Self::Attribute { error, .. } => Some(error),
+            Self::Stage { error, .. } => Some(error),
+            Self::Output(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// What is tolerated while a run is planned and its sources are opened. Its
+/// text is the warning.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum ReadWarning {
+    /// Something in a source, or in how the sources of a chunk go together.
+    Source(Warning),
+    /// A local COPC file whose hierarchy cannot be used, with the reason: it is
+    /// read as the LAZ file it is, every point tested (D84, D87).
+    HierarchyNotUsed(String),
+    /// A query that meets no source (DM-19).
+    Missed(QueryMissed),
+    /// An attribute that reads as 0 (DM-6).
+    Unread(Unread),
+    /// A code given with a WKT that is not of it (DM-37).
+    Crs {
+        /// The stage.
+        stage: StageName,
+        /// How they differ.
+        disagreement: CodeDisagreement,
+    },
+    /// A stage that reads GPS times of two encodings (D137).
+    GpsTimes {
+        /// The stage.
+        stage: StageName,
+        /// The sources with times of each.
+        sources: GpsSources,
+    },
+}
+
+impl fmt::Display for ReadWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Source(warning) => warning.fmt(f),
+            Self::HierarchyNotUsed(reason) => write!(
+                f,
+                "{reason}; the file is read as a LAZ file without an octree, every point tested"
+            ),
+            Self::Missed(missed) => missed.fmt(f),
+            Self::Unread(unread) => unread.fmt(f),
+            Self::Crs {
+                stage,
+                disagreement,
+            } => write!(f, "{stage}: {disagreement}"),
+            Self::GpsTimes { stage, sources } => write!(
+                f,
+                "{stage} reads the attribute gpstime of points whose times are of two encodings \
+                 and cannot be compared: {sources}"
+            ),
+        }
+    }
+}

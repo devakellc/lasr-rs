@@ -1,0 +1,579 @@
+//! What a chunk reads of one source: its read units, chosen by the region of the
+//! chunk (EN-13, IO-34, IO-48, IO-49).
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::sync::Arc;
+
+use lasr_core::{BoundingBox, Schema};
+use lasr_io::copc::{CopcFile, Node, Query, VoxelKey};
+use lasr_io::ept::{EptDataset, EptKey, EptNode, EptQuery};
+use lasr_io::las::{
+    CandidateRead, Candidates, LasFile, LaxIndex, MAX_READ, Region, Selected, Selection, Unit,
+};
+use lasr_io::{ByteSources, Catalog, Error, Location, SourceKind};
+
+use super::boxes::PieceBoxes;
+use super::error::{ReadError, ReadWarning};
+use super::share::{Density, Edges, edges, footprint, share};
+use crate::plan::{Chunk, CoreArea, box_to_read};
+
+/// By how much the points kept of a plain file read partly are taken for more
+/// than its area says (EN-13): points are not spread evenly.
+const UNEVEN: f64 = 1.5;
+
+/// A source opened to plan what is read of it, and to read it. A run keeps one
+/// for a source as long as a chunk that is not done reads it: what a COPC file
+/// has learned of its nodes (D161), and where the points of the pieces of a plain
+/// file lie (IO-49), go with it.
+#[derive(Debug)]
+pub struct OpenSource<'c> {
+    location: &'c Location,
+    /// The box that the catalog declares for it.
+    bounds: Edges,
+    reader: Reader<'c>,
+    depth: Option<u32>,
+    allow_missing: bool,
+}
+
+/// What reads the points of a source.
+#[derive(Debug)]
+pub enum Reader<'c> {
+    /// A LAS or LAZ file, or a COPC file whose hierarchy cannot be used.
+    Plain(Box<Plain>),
+    /// A COPC file, its hierarchy loaded.
+    Copc(Box<CopcFile>),
+    /// An EPT dataset, which the catalog holds.
+    Ept(&'c EptDataset),
+}
+
+/// A plain file.
+#[derive(Debug)]
+pub struct Plain {
+    file: LasFile,
+    /// The index in the `.lax` file beside it, when it can be used (IO-48).
+    lax: Option<LaxIndex>,
+    /// Where the points of its pieces lie, as far as is known (IO-49).
+    boxes: PieceBoxes,
+}
+
+impl Plain {
+    fn new(file: LasFile, lax: Option<LaxIndex>) -> Result<Self, Error> {
+        let [x, y, _] = file.schema().coordinates();
+        let boxes = PieceBoxes::new([x, y], pieces(&file)?.map(|unit| unit.records()));
+        Ok(Self { file, lax, boxes })
+    }
+
+    /// The file.
+    pub fn file(&self) -> &LasFile {
+        &self.file
+    }
+
+    /// Its index, when it has one that is used.
+    pub fn lax(&self) -> Option<&LaxIndex> {
+        self.lax.as_ref()
+    }
+
+    /// The boxes of its pieces, for who decodes one to add to and for who is
+    /// about to decode one to ask ([`PieceBoxes`]).
+    pub fn boxes(&self) -> &PieceBoxes {
+        &self.boxes
+    }
+}
+
+/// The pieces of a plain file, in file order: its chunks when it is a LAZ file,
+/// or all of it when it is read as one sequential unit (IO-29); the records of
+/// an uncompressed one by the million, none of them the whole of a large file.
+fn pieces(file: &LasFile) -> Result<impl Iterator<Item = Unit> + '_, Error> {
+    let units = file.units()?;
+    let count = if units.is_some() {
+        0
+    } else {
+        file.point_count()
+    };
+    let start = u64::from(file.header().offset_to_point_data());
+    let length = u64::from(file.record_length());
+    // Within the file, which was checked to hold its records.
+    let at = move |record: u64| start.saturating_add(record.saturating_mul(length));
+    let of_las = (0..count.div_ceil(MAX_READ)).map(move |i| {
+        let records = i * MAX_READ..count.min((i + 1) * MAX_READ);
+        Unit::chunk(records.clone(), at(records.start)..at(records.end))
+    });
+    let of_laz = units.unwrap_or_default().iter();
+    Ok(of_laz
+        .filter(|unit| !unit.is_empty())
+        .cloned()
+        .chain(of_las))
+}
+
+/// A read unit of a source, as its reader takes it.
+#[derive(Clone, Debug)]
+pub enum ReadUnit {
+    /// A piece of a plain file: a chunk of a LAZ file; the whole of one without
+    /// a usable chunk table ([`Unit::is_sequential`]), to be read through a
+    /// cursor (IO-29); or up to a million records of an uncompressed file.
+    Piece(Unit),
+    /// The candidates of an index in a piece, or in an interval of an
+    /// uncompressed file (IO-48). They are of the
+    /// [`candidates`](SourceUnits::candidates) of the chunk.
+    Candidates(CandidateRead),
+    /// A node of a COPC file.
+    Node(Node),
+    /// A tile of an EPT dataset.
+    Tile(EptNode),
+}
+
+/// What tells a unit from the others of its source: two chunks that have the
+/// same one read the same bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnitId {
+    /// Records of a plain file, by the first one and the one after the last.
+    Records(u64, u64),
+    /// A node of a COPC file.
+    Node(VoxelKey),
+    /// A tile of an EPT dataset.
+    Tile(EptKey),
+}
+
+impl ReadUnit {
+    /// What tells it from the others of its source.
+    pub fn id(&self) -> UnitId {
+        let of = |unit: &Unit| UnitId::Records(unit.records().start, unit.records().end);
+        match self {
+            Self::Piece(unit) => of(unit),
+            Self::Candidates(read) => of(read.unit()),
+            Self::Node(node) => UnitId::Node(node.key()),
+            Self::Tile(node) => UnitId::Tile(node.key()),
+        }
+    }
+
+    /// The points that are decoded to read it: those that the file or the
+    /// hierarchy counts in it, of a LAZ chunk with candidates up to the last of
+    /// them.
+    pub fn points(&self) -> u64 {
+        match self {
+            Self::Piece(unit) => unit.len(),
+            Self::Candidates(read) => {
+                let start = read.unit().records().start;
+                read.records().last().map_or(0, |last| last.end - start)
+            }
+            Self::Node(node) => node.point_count(),
+            Self::Tile(node) => node.points(),
+        }
+    }
+
+    /// Its bytes in its file; `None` for a tile, which is a file.
+    pub fn range(&self) -> Option<Range<u64>> {
+        match self {
+            Self::Piece(unit) => Some(unit.bytes()),
+            Self::Candidates(read) => Some(read.unit().bytes()),
+            Self::Node(node) => Some(node.bytes()),
+            Self::Tile(_) => None,
+        }
+    }
+}
+
+/// A unit that a chunk reads.
+#[derive(Clone, Debug)]
+pub struct ChunkUnit {
+    /// The unit.
+    pub unit: ReadUnit,
+    /// Whether it may hold core points of the chunk, by its place. Else it is
+    /// read for the buffer.
+    pub core: bool,
+    /// The bytes to fetch: exact, but for a tile, whose length is estimated
+    /// from those opened so far (IO-42).
+    pub bytes: u64,
+}
+
+/// What a chunk reads of a source: points, bytes, and how much of it (EN-13).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Estimate {
+    /// The points to decode: the count of every unit, which is exact when the
+    /// source has an octree.
+    pub decoded: u64,
+    /// The points that the chunk keeps, core and buffer: the count of each unit
+    /// by the share of its box in the region. Of a plain file read partly, that
+    /// of the file, times 1.5, and no more than are decoded.
+    pub kept: f64,
+    /// The bytes to fetch.
+    pub bytes: u64,
+    /// The points of the largest unit.
+    pub largest_points: u64,
+    /// The bytes of the longest unit.
+    pub largest_bytes: u64,
+}
+
+impl Estimate {
+    fn add(&mut self, points: u64, bytes: u64, share: f64) {
+        self.decoded = self.decoded.saturating_add(points);
+        self.kept += points as f64 * share;
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.largest_points = self.largest_points.max(points);
+        self.largest_bytes = self.largest_bytes.max(bytes);
+    }
+
+    /// Of two sources of a chunk together.
+    pub(super) fn with(self, other: Self) -> Self {
+        Self {
+            decoded: self.decoded.saturating_add(other.decoded),
+            kept: self.kept + other.kept,
+            bytes: self.bytes.saturating_add(other.bytes),
+            largest_points: self.largest_points.max(other.largest_points),
+            largest_bytes: self.largest_bytes.max(other.largest_bytes),
+        }
+    }
+}
+
+/// The units that a chunk reads of a source, in reading order (FX-16): the
+/// records of a file, the nodes of an octree.
+#[derive(Clone, Debug, Default)]
+pub struct SourceUnits {
+    /// The units.
+    pub units: Vec<ChunkUnit>,
+    /// The candidates that the units of an indexed file read, by which the
+    /// points are checked (`LasFile::read_candidates`).
+    pub candidates: Option<Candidates>,
+    /// What they come to.
+    pub estimate: Estimate,
+}
+
+/// The coordinates of a file as they are, and nothing else: what the units are
+/// chosen for (D136).
+fn as_stored(file: &LasFile) -> Selected {
+    file.select(&Selection::of(<[&str; 0]>::default()))
+}
+
+/// Whether a COPC file is to be read as the LAZ file it is after this error
+/// (D84, D87): a local one, whose hierarchy is damaged or too large.
+fn reads_as_laz(error: &Error, location: &Location) -> bool {
+    let of_hierarchy = matches!(
+        error,
+        Error::CopcHierarchy { .. } | Error::CopcTooLarge { .. }
+    );
+    of_hierarchy && !location.is_remote()
+}
+
+impl<'c> OpenSource<'c> {
+    /// Opens the source at `index` of a catalog, which is filled by it, and gives
+    /// what was tolerated. The hierarchy of a COPC file is loaded, and the chunk
+    /// table of a LAZ file; of an EPT dataset nothing is read. On a thread of the
+    /// computation pool a remote source must not be opened (EN-19).
+    ///
+    /// `depth` is the limit of the reader (IO-35). With `allow_missing` a page
+    /// of a COPC hierarchy may be missing (IO-17); what a dataset does was said
+    /// when it was opened.
+    ///
+    /// # Errors
+    ///
+    /// Those of the readers. A remote COPC file whose hierarchy cannot be used
+    /// (D84), and a depth limit for a source that has no octree, a local one of
+    /// these included.
+    pub fn open(
+        catalog: &'c Catalog,
+        index: usize,
+        sources: &ByteSources,
+        depth: Option<u32>,
+        allow_missing: bool,
+    ) -> Result<(Self, Vec<ReadWarning>), ReadError> {
+        let source = &catalog.sources()[index];
+        let location = source.location();
+        let mut warnings = Vec::new();
+        let reader = if let Some(dataset) = source.ept() {
+            Reader::Ept(dataset)
+        } else {
+            let open = || LasFile::open(sources.open(location)?);
+            let file = open()?;
+            catalog.fill(index, &file)?;
+            if source.kind() == Some(SourceKind::Copc) {
+                // Every page is loaded, whatever is asked for, and no node is
+                // left out by its cube.
+                let load = |file: CopcFile| {
+                    let query = Query {
+                        region: None,
+                        depth: Some(0),
+                    };
+                    let selected = as_stored(file.las());
+                    if allow_missing {
+                        file.nodes_but_missing(&query, &selected)?;
+                    } else {
+                        file.nodes(&query, &selected)?;
+                    }
+                    Ok(file)
+                };
+                match CopcFile::new(file).and_then(load) {
+                    Ok(file) => Reader::Copc(Box::new(file)),
+                    Err(error) if reads_as_laz(&error, location) => {
+                        warnings.push(ReadWarning::HierarchyNotUsed(error.to_string()));
+                        // lasR does not use the index of such a file.
+                        Reader::Plain(Box::new(Plain::new(open()?, None)?))
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            } else {
+                let (lax, warning) = file.lax_index();
+                warnings.extend(warning.map(ReadWarning::Source));
+                Reader::Plain(Box::new(Plain::new(file, lax)?))
+            }
+        };
+        if depth.is_some() && matches!(reader, Reader::Plain(_)) {
+            return Err(ReadError::DepthLimit(location.to_string()));
+        }
+        let open = Self {
+            location,
+            bounds: edges(&source.bounds()),
+            reader,
+            depth,
+            allow_missing,
+        };
+        Ok((open, warnings))
+    }
+
+    /// What reads its points.
+    pub fn reader(&self) -> &Reader<'c> {
+        &self.reader
+    }
+
+    /// Where it is.
+    pub fn location(&self) -> &'c Location {
+        self.location
+    }
+
+    /// The schema of its points.
+    pub fn schema(&self) -> &Schema {
+        match &self.reader {
+            Reader::Plain(plain) => plain.file.schema(),
+            Reader::Copc(file) => file.las().schema(),
+            Reader::Ept(dataset) => dataset.schema(),
+        }
+    }
+
+    /// The square that the root of its octree covers in the plane; `None` for
+    /// a plain file.
+    pub(super) fn octree(&self) -> Option<BoundingBox> {
+        let cube = match &self.reader {
+            Reader::Plain(_) => return None,
+            Reader::Copc(file) => file.info().cube(VoxelKey::ROOT),
+            Reader::Ept(dataset) => dataset.info().cube(),
+        };
+        BoundingBox::new(cube[0], cube[1], cube[3], cube[4]).ok()
+    }
+
+    /// Its points, down to the depth that is read, by its hierarchy when it has
+    /// one, which is read whole.
+    pub(super) fn count(&self, sources: &ByteSources) -> Result<u64, Error> {
+        let add = |all: u64, points: u64| all.saturating_add(points);
+        Ok(match &self.reader {
+            Reader::Plain(plain) => plain.file.point_count(),
+            Reader::Copc(file) => {
+                let nodes = self.nodes(file, None)?;
+                nodes.iter().map(Node::point_count).fold(0, add)
+            }
+            Reader::Ept(dataset) => {
+                let nodes = self.tiles(dataset, sources, None)?;
+                nodes.iter().map(EptNode::points).fold(0, add)
+            }
+        })
+    }
+
+    /// The points of its nodes in a rectangle.
+    pub(super) fn points_within(&self, density: &Density, area: &BoundingBox) -> f64 {
+        match &self.reader {
+            Reader::Plain(_) => 0.0,
+            Reader::Copc(file) => {
+                let cube = |depth, x, y| file.info().cube(VoxelKey { depth, x, y, z: 0 });
+                density.within(area, cube, self.bounds)
+            }
+            Reader::Ept(dataset) => {
+                let root = dataset.info().cube();
+                let cube = |depth, x, y| {
+                    let key = EptKey::new(depth, x, y, 0).unwrap_or(EptKey::ROOT);
+                    key.cube(root)
+                };
+                density.within(area, cube, self.bounds)
+            }
+        }
+    }
+
+    /// The nodes of a COPC file in a region, everywhere for `None`, in the order
+    /// of their keys (FX-16).
+    pub(super) fn nodes(
+        &self,
+        file: &CopcFile,
+        region: Option<Region>,
+    ) -> Result<Vec<Node>, Error> {
+        let query = Query {
+            region,
+            depth: self.depth,
+        };
+        let selected = as_stored(file.las());
+        let mut nodes = if self.allow_missing {
+            file.nodes_but_missing(&query, &selected)?.0
+        } else {
+            file.nodes(&query, &selected)?
+        };
+        // Which come in the order of the file.
+        nodes.sort_unstable_by_key(Node::key);
+        Ok(nodes)
+    }
+
+    /// The tiles of a dataset in a region, everywhere for `None`.
+    pub(super) fn tiles(
+        &self,
+        dataset: &EptDataset,
+        sources: &ByteSources,
+        region: Option<&Region>,
+    ) -> Result<Vec<EptNode>, Error> {
+        let query = EptQuery {
+            region: region.and_then(box_to_read),
+            depth: self.depth,
+        };
+        dataset.nodes(sources, &query)
+    }
+
+    /// The units that a chunk reads of this source, its place in the catalog
+    /// being `index`. They hold every point of [`Chunk::region`], and others,
+    /// which the test of the chunk drops.
+    ///
+    /// Of a plain file without index, the pieces that are known to lie beside
+    /// the region are left out (IO-49). Of a remote dataset, the pages of the
+    /// hierarchy that the region reaches are read, those that were not (EN-14).
+    ///
+    /// This is a question to the hierarchy of an octree: a chunk that leaves
+    /// nodes out relies on their cubes from then on, for the whole run (D132,
+    /// D161). It is asked for a chunk that the run reads, and for no other.
+    ///
+    /// # Errors
+    ///
+    /// Those of the readers.
+    pub fn units(
+        &self,
+        sources: &ByteSources,
+        chunk: &Chunk,
+        index: usize,
+    ) -> Result<SourceUnits, Error> {
+        let region = chunk.region(index);
+        let core = chunk.core_region(index);
+        // Whether the core region is asked for apart.
+        let part = match core {
+            CoreArea::Region(core) => (region != Some(core)).then_some(core),
+            _ => None,
+        };
+        let all_core = part.is_none() && core != CoreArea::Nowhere;
+        let mut out = SourceUnits::default();
+        match &self.reader {
+            Reader::Plain(plain) => self.plain_units(plain, region, part, all_core, &mut out)?,
+            Reader::Copc(file) => {
+                let of_core: Option<HashSet<VoxelKey>> = match part {
+                    Some(core) => {
+                        let nodes = self.nodes(file, Some(core))?;
+                        Some(nodes.iter().map(Node::key).collect())
+                    }
+                    None => None,
+                };
+                for node in self.nodes(file, region)? {
+                    let bytes = node.bytes();
+                    let bytes = bytes.end - bytes.start;
+                    let share = share(footprint(node.cube(), self.bounds), region.as_ref());
+                    out.estimate.add(node.point_count(), bytes, share);
+                    let core = of_core
+                        .as_ref()
+                        .map_or(all_core, |c| c.contains(&node.key()));
+                    out.units.push(ChunkUnit {
+                        unit: ReadUnit::Node(node),
+                        core,
+                        bytes,
+                    });
+                }
+            }
+            Reader::Ept(dataset) => {
+                let of_core: Option<HashSet<EptKey>> = match part {
+                    Some(core) => {
+                        let nodes = self.tiles(dataset, sources, Some(&core))?;
+                        Some(nodes.iter().map(EptNode::key).collect())
+                    }
+                    None => None,
+                };
+                let cube = dataset.info().cube();
+                for node in self.tiles(dataset, sources, region.as_ref())? {
+                    let bytes = dataset.estimated_bytes(&node);
+                    let of = footprint(node.key().cube(cube), self.bounds);
+                    out.estimate
+                        .add(node.points(), bytes, share(of, region.as_ref()));
+                    let core = of_core
+                        .as_ref()
+                        .map_or(all_core, |c| c.contains(&node.key()));
+                    out.units.push(ChunkUnit {
+                        unit: ReadUnit::Tile(node),
+                        core,
+                        bytes,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn plain_units(
+        &self,
+        plain: &Plain,
+        region: Option<Region>,
+        part: Option<Region>,
+        all_core: bool,
+        out: &mut SourceUnits,
+    ) -> Result<(), Error> {
+        let file = &plain.file;
+        let mut push = |unit: ReadUnit, core: bool, estimate: &mut Estimate| {
+            let bytes = unit.range().map_or(0, |r| r.end.saturating_sub(r.start));
+            estimate.add(unit.points(), bytes, 0.0);
+            out.units.push(ChunkUnit { unit, core, bytes });
+        };
+        let mut most = file.point_count();
+        if let (Some(lax), Some(region)) = (&plain.lax, region) {
+            let selected = as_stored(file);
+            let candidates = file.candidates(lax, &region, &selected);
+            let of_core = part.map(|core| file.candidates(lax, &core, &selected));
+            for read in file.candidate_reads(&candidates, &selected)? {
+                let core = of_core.as_ref().map_or(all_core, |core| {
+                    read.records().iter().any(|r| meets(core.intervals(), r))
+                });
+                push(ReadUnit::Candidates(read), core, &mut out.estimate);
+            }
+            most = candidates.records();
+            out.candidates = Some(candidates);
+        } else {
+            for unit in pieces(file)? {
+                let records = unit.records();
+                if plain.boxes.may_hold(&records, region.as_ref()) {
+                    let core =
+                        part.map_or(all_core, |core| plain.boxes.may_hold(&records, Some(&core)));
+                    push(ReadUnit::Piece(unit), core, &mut out.estimate);
+                }
+            }
+            most = most.min(out.estimate.decoded);
+        }
+        out.estimate.kept =
+            kept_of_plain(self.bounds, file.point_count(), region.as_ref()).min(most as f64);
+        Ok(())
+    }
+}
+
+/// The points that a chunk keeps of a plain file (EN-13): all of them, or by
+/// the share of the box in the region and [`UNEVEN`].
+pub(super) fn kept_of_plain(bounds: Edges, points: u64, region: Option<&Region>) -> f64 {
+    let points = points as f64;
+    match region {
+        None => points,
+        Some(region) => (points * share(bounds, Some(region)) * UNEVEN).min(points),
+    }
+}
+
+/// Whether ordered ranges, none of which overlaps another, share a record with
+/// another range.
+fn meets(ranges: &[Range<u64>], other: &Range<u64>) -> bool {
+    let at = ranges.partition_point(|r| r.end <= other.start);
+    ranges.get(at).is_some_and(|r| r.start < other.end)
+}
+
+/// A source shared by the threads that read it.
+pub type SharedSource<'c> = Arc<OpenSource<'c>>;
