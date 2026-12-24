@@ -53,9 +53,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
+use std::ops::Range;
 
 use lasr_core::raster::NODATA;
-use lasr_core::{BoundingBox, Grid, Scaling};
+use lasr_core::{BoundingBox, Cell, Grid, Scaling};
 use rayon::prelude::*;
 
 use crate::delaunay::incremental::{Incremental, Insertion, MAX_POINTS, OUTER, Triangle};
@@ -87,6 +88,8 @@ pub enum Error {
         /// How many.
         points: u64,
     },
+    /// The caller asked to stop.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -99,6 +102,7 @@ impl fmt::Display for Error {
                 f,
                 "{points} points are too many for a triangulation, which takes {MAX_POINTS}"
             ),
+            Self::Stopped => f.write_str("the surface was stopped"),
         }
     }
 }
@@ -123,7 +127,7 @@ struct Squares {
     west: f64,
     north: f64,
     size: f64,
-    /// The numbers of the last column and the last row.
+    /// The numbers of the last column and the last row of the box.
     last: [i64; 2],
 }
 
@@ -141,11 +145,20 @@ impl Squares {
     }
 
     /// The column and the row of a place. One on a line between two cells is in that
-    /// east or south of it, and one on the outer edge in the last (D325), where the
-    /// last bits of an edge decide nothing.
+    /// east or south of it, and one on the outer edge of the box in the last (D325),
+    /// where the last bits of an edge decide nothing. A point farther out, of the buffer
+    /// around the queries of a run, is in a cell of its own beyond: in the last, it
+    /// would make that denser than it is.
     fn cell(&self, [x, y]: [f64; 2]) -> [i64; 2] {
-        let [column, row] = [x - self.west, self.north - y].map(|d| (d / self.size).floor() as i64);
-        [column.clamp(0, self.last[0]), row.clamp(0, self.last[1])]
+        /// Far less than the scale of a coordinate, in cells.
+        const NOTHING: f64 = 1e-6;
+        let distances = [x - self.west, self.north - y].map(|d| d / self.size);
+        [0, 1].map(|axis| {
+            let (d, last) = (distances[axis], self.last[axis]);
+            let is_in = d >= -NOTHING && d <= (last + 1) as f64 + NOTHING;
+            let cell = d.floor() as i64;
+            if is_in { cell.clamp(0, last) } else { cell }
+        })
     }
 }
 
@@ -197,6 +210,10 @@ fn unmix(v: u64) -> Site {
     [(v >> 32) as i32, v as i32]
 }
 
+/// After how many points the caller is asked whether to stop. Even on a slope that
+/// takes a hundred seconds for a million they take a second or two.
+const ASKS: usize = 1 << 12;
+
 /// What freezes a triangle.
 struct Rule {
     reach: Reach,
@@ -229,9 +246,12 @@ impl Surface {
     /// Both parameters are rounded to `f32`, as in lasR, which also takes a freeze
     /// distance whose square is 0 there for 0.
     ///
+    /// Many points take minutes, so `stop` is asked for every some thousand of them
+    /// whether to give up (EN-45).
+    ///
     /// # Errors
     ///
-    /// See [`Error`].
+    /// See [`Error`]; [`Error::Stopped`] when `stop` said so.
     ///
     /// # Panics
     ///
@@ -242,6 +262,7 @@ impl Surface {
         mask: Option<&Mask>,
         bbox: Option<BoundingBox>,
         parameters: Parameters,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {
         let [x, y, z] = columns;
         assert!(
@@ -320,7 +341,12 @@ impl Surface {
             .collect();
         drop(seen);
         first.par_sort_unstable_by_key(|&k| points[k as usize].mixed());
-        for &k in &first {
+        let ask = |done: usize| match done.is_multiple_of(ASKS) && stop() {
+            true => Err(Error::Stopped),
+            false => Ok(()),
+        };
+        for (done, &k) in first.iter().enumerate() {
+            ask(done)?;
             let point = points[k as usize];
             // None is frozen yet, so that any order gives the same triangles. A
             // point at the end of the numbers is counted below.
@@ -335,7 +361,8 @@ impl Surface {
             Reach::adaptive(&plane, &bbox, &points)
         };
         let rule = Rule { reach, buffer };
-        for point in &points {
+        for (done, point) in points.iter().enumerate() {
+            ask(done)?;
             surface.take(point.site(), height(point.z()), &rule);
         }
         Ok(surface)
@@ -389,24 +416,27 @@ impl Surface {
         ))
     }
 
-    /// Fills the cells of a grid, row by row from the north, with the heights at
-    /// their centres, [`NODATA`] where there is none. A centre is rounded to
-    /// 0.0001, as in lasR.
+    /// Fills the cells of these rows and columns of a grid, row by row from the north,
+    /// with the heights at their centres, [`NODATA`] where there is none. A centre is
+    /// rounded to 0.0001, as in lasR.
     ///
     /// # Panics
     ///
-    /// When there are not as many cells as the grid has.
-    pub fn fill(&self, grid: &Grid, cells: &mut [f32]) {
-        assert_eq!(cells.len() as u64, grid.ncells(), "the cells of the grid");
+    /// When there are not as many cells as in these rows and columns.
+    pub fn fill(&self, grid: &Grid, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+        let count = rows.len() as u64 * cols.len() as u64;
+        assert_eq!(
+            cells.len() as u64,
+            count,
+            "the cells of the rows and columns"
+        );
         let round = |v: f64| (v / 0.0001).round() * 0.0001;
-        let res = grid.resolution();
         cells
-            .par_chunks_mut(grid.ncols() as usize)
-            .enumerate()
-            .for_each(|(row, cells)| {
-                let y = round(grid.ymax() - (row as f64 + 0.5) * res);
-                for (column, cell) in cells.iter_mut().enumerate() {
-                    let x = round(grid.xmin() + (column as f64 + 0.5) * res);
+            .par_chunks_mut(cols.len().max(1))
+            .zip(rows)
+            .for_each(|(cells, row)| {
+                for (cell, col) in cells.iter_mut().zip(cols.clone()) {
+                    let [x, y] = grid.centre(Cell { row, col }).map(round);
                     *cell = self.at(x, y).map_or(NODATA, |z| z as f32);
                 }
             });
@@ -494,7 +524,11 @@ mod tests {
 
     fn surface(points: &[[i32; 3]], parameters: Parameters) -> Surface {
         let [x, y, z] = &columns(points);
-        Surface::new([x, y, z], scales(), None, None, parameters).unwrap()
+        Surface::new([x, y, z], scales(), None, None, parameters, &|| false).unwrap()
+    }
+
+    fn fill(surface: &Surface, grid: &Grid, cells: &mut [f32]) {
+        surface.fill(grid, 0..grid.nrows(), 0..grid.ncols(), cells);
     }
 
     /// Whole numbers below a bound, the same in every run.
@@ -534,13 +568,27 @@ mod tests {
             .collect()
     }
 
-    /// The rules once more, step by step, on lists alone.
+    /// The rules once more, step by step, on lists alone, over the box of the points.
     fn plain(points: &[[i32; 3]], parameters: Parameters) -> Surface {
+        let end = |k: usize, high: bool| {
+            let values = points.iter().map(|p| p[k]);
+            let end = if high { values.max() } else { values.min() };
+            f64::from(end.unwrap()) * CENTIMETRES
+        };
+        let ends = [false, true].map(|high| [0, 1].map(|k| end(k, high)));
+        plain_over(points, ends, parameters)
+    }
+
+    /// The same over a box from its south-west corner to its north-east one.
+    fn plain_over(
+        points: &[[i32; 3]],
+        [low, high]: [[f64; 2]; 2],
+        parameters: Parameters,
+    ) -> Surface {
         let mut order = points.to_vec();
         order.sort_by_key(|&[x, y, z]| (-z, mix([x, y]), x, y));
         let floor = |v: i32| f64::from(v) * CENTIMETRES;
-        let low = [0, 1].map(|k| floor(points.iter().map(|p| p[k]).min().unwrap()).floor());
-        let high = [0, 1].map(|k| floor(points.iter().map(|p| p[k]).max().unwrap()));
+        let low = low.map(f64::floor);
         let cell = |p: &[i32; 3], size: f64| {
             let count = [0, 1].map(|k| ((high[k] - low[k]) / size).ceil());
             let north = low[1] + count[1] * size;
@@ -660,11 +708,41 @@ mod tests {
                 // these edges have cells of their own.
                 let [x, y, z] = &columns(&points);
                 let wide = bbox(0.0, -5.0, 20.1, 20.0);
-                let apart = Surface::new([x, y, z], scales(), None, wide, parameters);
+                let apart = Surface::new([x, y, z], scales(), None, wide, parameters, &|| false);
                 others += i32::from(values(&apart.unwrap(), 20.0) != values(&built, 20.0));
             }
         }
         assert!(others > 10, "{others}");
+    }
+
+    /// Points of a buffer around the box, and some on its edges, as a query has them.
+    #[test]
+    fn points_around_the_box_are_in_cells_beyond() {
+        let mut random = Random(23);
+        let (low, high) = ([10.0, 10.0], [30.0, 30.0]);
+        let over = bbox(10.0, 10.0, 30.0, 30.0);
+        for distance in [0.0, 1.0, 3.0] {
+            for _ in 0..20 {
+                let mut points = random.cloud(400, 4001, 1, 100);
+                for k in 0..40 {
+                    let (along, z) = (random.below(4001), random.below(100) * 10);
+                    let edge = 1000 + k / 2 % 2 * 2000;
+                    let place = if k % 2 == 0 {
+                        [along, edge]
+                    } else {
+                        [edge, along]
+                    };
+                    points.push([place[0], place[1], z]);
+                }
+                let parameters = parameters(distance, 0.55);
+                let [x, y, z] = &columns(&points);
+                let built = Surface::new([x, y, z], scales(), None, over, parameters, &|| false);
+                let built = built.unwrap();
+                let plain = plain_over(&points, [low, high], parameters);
+                assert_eq!(built.heights.len(), plain.heights.len());
+                assert_eq!(values(&built, 40.0), values(&plain, 40.0));
+            }
+        }
     }
 
     #[test]
@@ -680,6 +758,11 @@ mod tests {
             ([20.0, 0.25], [3, 1]),
             ([20.0, 0.0], [3, 1]),
             ([-1e-16, 10.0], [0, 0]),
+            // Beyond the box, where the points of a buffer lie.
+            ([20.01, 5.0], [4, 1]),
+            ([10.0, -0.01], [2, 2]),
+            ([-0.01, 10.01], [-1, -1]),
+            ([-7.0, 21.0], [-2, -3]),
         ] {
             assert_eq!(of(whole, 5.0, at), cell, "{at:?}");
         }
@@ -874,7 +957,14 @@ mod tests {
             ];
             let [x, y, z] = &columns(&points);
             let run = bbox(0.7, 0.2, 60.0, 60.0);
-            let made = Surface::new([x, y, z], scales(), None, run, parameters(distance, 0.5));
+            let made = Surface::new(
+                [x, y, z],
+                scales(),
+                None,
+                run,
+                parameters(distance, 0.5),
+                &|| false,
+            );
             let at = f64::from(line + 1) * CENTIMETRES;
             made.unwrap().at(at, at).unwrap() < 5.0
         };
@@ -897,7 +987,7 @@ mod tests {
             let [x, y, z] = &columns(&points);
             let parameters = parameters(distance, 0.5);
             let run = bbox(0.0, 0.0, 20.0, 20.0);
-            let made = Surface::new([x, y, z], scales(), None, run, parameters);
+            let made = Surface::new([x, y, z], scales(), None, run, parameters, &|| false);
             made.unwrap().at(11.0, 11.0).unwrap()
         };
         // Alone among 25: 21.02. Two: 1.96 * 3.54 + 1.42 = 8.35.
@@ -915,7 +1005,7 @@ mod tests {
         let bbox = lasr_core::BoundingBox::new(-1.0, 0.0, 10.0, 7.0).unwrap();
         let grid = Grid::aligned(&bbox, 0.25).unwrap();
         let mut cells = vec![0.0; grid.ncells() as usize];
-        made.fill(&grid, &mut cells);
+        fill(&made, &grid, &mut cells);
         for (k, &cell) in cells.iter().enumerate() {
             let (row, column) = (k / grid.ncols() as usize, k % grid.ncols() as usize);
             let x = grid.xmin() + 0.125 + 0.25 * column as f64;
@@ -936,7 +1026,7 @@ mod tests {
         let grid = Grid::aligned(&bbox(0.0, 0.0, 0.01, 0.01).unwrap(), res).unwrap();
         let columns = grid.ncols() as usize;
         let mut cells = vec![0.0; grid.ncells() as usize];
-        made.fill(&grid, &mut cells);
+        fill(&made, &grid, &mut cells);
         let mut up = 0;
         for (column, &cell) in cells[5 * columns..][..columns].iter().enumerate().skip(1) {
             let steps = (grid.xmin() + (column as f64 + 0.5) * res) / 0.0001;
@@ -962,6 +1052,41 @@ mod tests {
         assert_eq!(Surface::memory(most + 5) - Surface::memory(most), 5 * 128);
         let each = Surface::memory(1_000_000) / 1_000_000;
         assert!((233..=284).contains(&each), "{each}");
+    }
+
+    #[test]
+    fn some_rows_and_columns_are_those_of_the_whole_grid() {
+        let made = surface(&Random(8).cloud(300, 1000, 1, 500), parameters(0.5, 0.5));
+        let grid = Grid::aligned(&bbox(-1.0, 0.0, 10.0, 7.0).unwrap(), 0.25).unwrap();
+        let mut whole = vec![0.0; grid.ncells() as usize];
+        fill(&made, &grid, &mut whole);
+        for (rows, cols) in [(3..17, 5..32), (0..1, 0..1), (4..4, 0..9), (4..9, 7..7)] {
+            let mut cells = vec![0.0; rows.len() * cols.len()];
+            made.fill(&grid, rows.clone(), cols.clone(), &mut cells);
+            let all = rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col }));
+            let of_whole = all.map(|cell| whole[grid.index(cell) as usize]);
+            assert!(of_whole.eq(cells));
+        }
+    }
+
+    /// Told to stop at any of the times at which it asks, it ends with that error.
+    #[test]
+    fn it_can_be_stopped_wherever_it_asks() {
+        let points = Random(11).cloud(20_000, 10_000, 1, 3000);
+        let [x, y, z] = &columns(&points);
+        let run = |last: usize| {
+            let asked = std::cell::Cell::new(0);
+            let stop = || asked.replace(asked.get() + 1) >= last;
+            let given = parameters(0.5, 0.5);
+            let made = Surface::new([x, y, z], scales(), None, None, given, &stop);
+            (made.err(), asked.get())
+        };
+        let (error, asks) = run(usize::MAX);
+        // Twice through the points, the first time through some of them.
+        assert!(error.is_none() && asks > 5, "{error:?}, {asks}");
+        for last in 0..asks {
+            assert_eq!(run(last), (Some(Error::Stopped), last + 1));
+        }
     }
 
     #[test]
@@ -996,7 +1121,14 @@ mod tests {
         let whole = surface(&points, parameters(0.0, 0.5));
         let [x, y, z] = &columns(&part);
         let of = |run| {
-            let part = Surface::new([x, y, z], scales(), None, run, parameters(0.0, 0.5));
+            let part = Surface::new(
+                [x, y, z],
+                scales(),
+                None,
+                run,
+                parameters(0.0, 0.5),
+                &|| false,
+            );
             let part = part.unwrap();
             let places =
                 (0..900).map(|k| (28.0 + f64::from(k % 30) / 3.0, f64::from(k / 30) * 1.3));
@@ -1019,7 +1151,14 @@ mod tests {
         let mask = Mask::from_fn(points.len(), |p| p < 300);
         let [x, y, z] = &columns(&points);
         let of = |run| {
-            let made = Surface::new([x, y, z], scales(), Some(&mask), run, parameters(0.0, 0.5));
+            let made = Surface::new(
+                [x, y, z],
+                scales(),
+                Some(&mask),
+                run,
+                parameters(0.0, 0.5),
+                &|| false,
+            );
             values(&made.unwrap(), 27.0)
         };
         let end = |v: &[i32]| f64::from(*v.iter().max().unwrap()) * CENTIMETRES;
@@ -1036,9 +1175,23 @@ mod tests {
         let mask = Mask::from_fn(points.len(), |p| points[p][2] % 30 == 0);
         let [x, y, z] = &columns(&points);
         let run = bbox(0.0, 0.0, 10.0, 10.0);
-        let masked = Surface::new([x, y, z], scales(), Some(&mask), run, parameters(1.0, 0.5));
+        let masked = Surface::new(
+            [x, y, z],
+            scales(),
+            Some(&mask),
+            run,
+            parameters(1.0, 0.5),
+            &|| false,
+        );
         let [x, y, z] = &columns(&kept);
-        let alone = Surface::new([x, y, z], scales(), None, run, parameters(1.0, 0.5));
+        let alone = Surface::new(
+            [x, y, z],
+            scales(),
+            None,
+            run,
+            parameters(1.0, 0.5),
+            &|| false,
+        );
         assert_eq!(
             values(&masked.unwrap(), 10.0),
             values(&alone.unwrap(), 10.0)
@@ -1055,7 +1208,7 @@ mod tests {
         let [step, ..] = scales();
         let of = |z_scale| {
             let all = [step, step, z_scale];
-            Surface::new([x, y, z], all, None, None, parameters(1.0, 0.01)).unwrap()
+            Surface::new([x, y, z], all, None, None, parameters(1.0, 0.01), &|| false).unwrap()
         };
         let low = of(Scaling::new(0.00025, 0.0).unwrap());
         let high = of(fine);
@@ -1078,7 +1231,7 @@ mod tests {
         let down = Scaling::new(-CENTIMETRES, 0.0).unwrap();
         let of = |z: &[i32], z_scale| {
             let all = [step, step, z_scale];
-            let made = Surface::new([x, y, z], all, None, None, parameters(1.0, 0.5));
+            let made = Surface::new([x, y, z], all, None, None, parameters(1.0, 0.5), &|| false);
             values(&made.unwrap(), 10.0)
         };
         assert_eq!(of(z, step), of(&minus, down));
@@ -1088,7 +1241,15 @@ mod tests {
     fn parameters_out_of_range_are_errors() {
         let of = |distance, buffer| {
             let none: [&[i32]; 3] = [&[]; 3];
-            Surface::new(none, scales(), None, None, parameters(distance, buffer)).err()
+            Surface::new(
+                none,
+                scales(),
+                None,
+                None,
+                parameters(distance, buffer),
+                &|| false,
+            )
+            .err()
         };
         assert_eq!(of(-0.5, 1.0), Some(Error::FreezeDistance(-0.5)));
         assert!(matches!(of(f64::NAN, 1.0), Some(Error::FreezeDistance(_))));
@@ -1130,7 +1291,7 @@ mod tests {
                 for buffer in [1e-30, 0.5, f64::INFINITY] {
                     let made = surface(points, parameters(distance, buffer));
                     let mut cells = vec![0.0; grid.ncells() as usize];
-                    made.fill(&grid, &mut cells);
+                    fill(&made, &grid, &mut cells);
                     // Only the last has an area.
                     assert_eq!(cells.iter().any(|&v| v != NODATA), k == 4);
                     assert_eq!(made.refused(), if k == 4 { 49 - 25 } else { 0 });
@@ -1149,7 +1310,7 @@ mod tests {
         ] {
             for distance in [0.0, 1.0] {
                 let parameters = parameters(distance, 0.5);
-                Surface::new([x, y, z], scales(), None, run, parameters).unwrap();
+                Surface::new([x, y, z], scales(), None, run, parameters, &|| false).unwrap();
             }
         }
         assert_eq!(Surface::memory(u64::MAX), u64::MAX);

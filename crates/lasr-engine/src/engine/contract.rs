@@ -100,9 +100,10 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///    forgets it. What takes long to compute goes to the pool.
 /// 3. Say in [`Description::memory`] what the product takes for each point
 ///    ([`product_per_point`](crate::describe::Memory::product_per_point)) or for each
-///    unit of area. It stays until the chunk ends, and what it holds beyond that is
-///    added to the need of the chunk when it is given: later chunks wait for it, but
-///    the budget may be exceeded meanwhile.
+///    unit of area ([`product_per_area`](crate::describe::Memory::product_per_area)).
+///    It stays until the chunk ends, and what it holds beyond that is added to the need
+///    of the chunk when it is given: later chunks wait for it, but the budget may be
+///    exceeded meanwhile.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
 ///    That of the stage it reads from is added by the plan. A need of whole cells says
@@ -884,4 +885,38 @@ impl fmt::Debug for StageRun<'_> {
 /// What a list of a mutex holds, whatever happened to its thread.
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Needs;
+
+    /// EN-24: for a chunk of any size two stages take no more than their needs together
+    /// say, and for none where both grow, or neither does, any less.
+    #[test]
+    fn the_needs_of_two_stages() {
+        let [run, chunk] = [7, 11];
+        let one = Needs {
+            run,
+            chunk,
+            point: 2,
+            at_most: 100,
+        };
+        let other = Needs {
+            run,
+            chunk,
+            point: 30,
+            at_most: 60,
+        };
+        let both = one.and(other);
+        assert_eq!(both.run, 2 * run);
+        for points in 0..100 {
+            let apart = one.beside().of(points) + other.beside().of(points);
+            let sum = both.beside().of(points);
+            assert!(sum >= apart, "{points}: {sum} {apart}");
+            if !(2..50).contains(&points) {
+                assert_eq!(sum, apart, "{points}");
+            }
+        }
+    }
 }

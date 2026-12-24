@@ -26,12 +26,14 @@ mod depths;
 mod error;
 mod far;
 mod pieces;
+mod reuse;
 mod share;
 mod units;
 mod window;
 
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -43,11 +45,13 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe_with};
+use crate::describe::{self, Description, Files, KeepsChunks, Loads, Product, describe_with};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::raster::MergedCells;
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
+use crate::runner::at_once;
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -85,6 +89,9 @@ pub struct ReadSettings {
     /// Whether pages of a COPC hierarchy may be missing (`--allow-missing`,
     /// IO-17). An EPT dataset was told when the catalog was built.
     pub allow_missing: bool,
+    /// The threads of the pool of the run, by which it is told how many chunks can run
+    /// side by side; `None` for one chunk after the other.
+    pub threads: Option<NonZeroUsize>,
 }
 
 /// Why a chunk is whole (EN-12).
@@ -213,6 +220,8 @@ pub struct ReadPlan<'c> {
     chunks: Chunks,
     /// Why no chunk of the run was split.
     whole: Option<Whole>,
+    /// The cells beyond the region of a chunk that each stage writes (D356).
+    beyond: Vec<u32>,
     /// The files of the `load_raster`, by the places of the stages.
     rasters: Vec<Option<RasterFile>>,
     /// The source that decides the schema of every chunk, in a run that writes a
@@ -300,6 +309,54 @@ fn needs(
     }
     let changes = |stage: usize| descriptions[stage].product == Product::None;
     add_up(&own, |stage| pipeline.connection(stage), changes)
+}
+
+/// How many cells around the region of each chunk a filter of cells writes into the raster
+/// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
+/// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
+/// none. They do not go by the buffer, and are the same when a chunk is split.
+fn cells_beyond(
+    pipeline: &Pipeline,
+    catalog: &Catalog,
+    descriptions: &[Description],
+    cells: &[Option<f64>],
+) -> Result<Vec<u32>, ReadError> {
+    let mut chunks = None;
+    let mut all = Vec::with_capacity(descriptions.len());
+    for (index, (stage, description)) in pipeline.stages().iter().zip(descriptions).enumerate() {
+        let is_filter = matches!(
+            stage.operation(),
+            Operation::Focal { .. } | Operation::PitFill { .. }
+        );
+        let is_merged = description.product == Product::Raster(Files::Merged);
+        // Behind a matrix a run has one chunk (D251).
+        let is_moved = pipeline.moved_before(index).is_some();
+        let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, cells[index]) else {
+            all.push(0);
+            continue;
+        };
+        let options = pipeline.catalog();
+        let chunks = match &mut chunks {
+            Some(chunks) => &*chunks,
+            none => &*none.insert(Chunks::new(
+                catalog.sources().iter().map(Source::of).collect(),
+                &Cutting {
+                    chunk: options.chunk,
+                    queries: &[],
+                    noprocess: options.noprocess.as_deref(),
+                    buffer: Buffer::NONE,
+                },
+            )?),
+        };
+        let (window, reach) = describe::beyond(pipeline, index, res);
+        let gap =
+            MergedCells::new(chunks, res, window, false).and_then(|cells| cells.gap(chunks, reach));
+        all.push(gap.map_err(|error| ReadError::Stage {
+            stage: checks::name(pipeline, index),
+            error,
+        })?);
+    }
+    Ok(all)
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -392,7 +449,7 @@ fn whole_number(estimate: f64) -> u64 {
 /// The bytes of the unpacked strips and tiles of a raster file that a run keeps.
 #[derive(Clone, Copy, Debug, Default)]
 struct Blocks {
-    /// With less than this, much is unpacked again for every chunk.
+    /// With less than this, much is unpacked again.
     least: u64,
     /// More than this is of no use.
     most: u64,
@@ -480,10 +537,22 @@ impl<'c> ReadPlan<'c> {
         let units: Vec<f64> = (crs.iter())
             .map(|crs| metres_of_unit(crs.as_ref(), latitude))
             .collect();
+        let mut beyond = vec![0; descriptions.len()];
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            let mut needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            if queries.is_empty() {
+                let cell_of = |stage: usize| Some(rasters[stage].as_ref()?.cell());
+                let cells: Vec<Option<f64>> = (0..descriptions.len())
+                    .map(|stage| describe::cell(pipeline, stage, cell_of))
+                    .collect();
+                beyond = cells_beyond(pipeline, catalog, &descriptions, &cells)?;
+                // A chunk needs as much around these cells as around its own.
+                for ((need, beyond), cell) in needs.iter_mut().zip(&beyond).zip(cells) {
+                    need.distance += f64::from(*beyond) * cell.unwrap_or_default();
+                }
+            }
             Buffer::new(options.buffer, needs)?
         };
         let cutting = Cutting {
@@ -502,6 +571,7 @@ impl<'c> ReadPlan<'c> {
             late: Mutex::default(),
             warnings: Vec::new(),
             whole: None,
+            beyond,
             rasters,
             of_run: None,
             pipeline,
@@ -595,13 +665,12 @@ impl<'c> ReadPlan<'c> {
         warnings
     }
 
-    /// The bytes of the strips and tiles of a raster file that chunks can use again. Of a
-    /// run by grid, those that a row of chunks meets are needed: a strip runs through all
-    /// of them, and the next row meets the last ones again. With less, they are gone
-    /// before they are asked for. Chunks by file or by query have no rows: those that two
-    /// chunks after each other share are needed, and what others would use again is not
-    /// known. Twice what the highest chunk and the breadth of all meet is enough for
-    /// chunks of two rows at once.
+    /// The bytes of the strips and tiles of a raster file that chunks can use again. What
+    /// they need is told by their order and by how many run at once ([`reuse::needed`]).
+    /// Of a run by grid, those that a row of chunks meets are needed at least: a strip runs
+    /// through all of them, and the next row meets the last ones again. With less, they
+    /// are gone before they are asked for. Twice what the highest chunk and the breadth of
+    /// all meet is enough for chunks of two rows at once.
     fn blocks(&self, stage: usize) -> Blocks {
         let Some(file) = &self.rasters[stage] else {
             return Blocks::default();
@@ -610,26 +679,35 @@ impl<'c> ReadPlan<'c> {
         let areas = chunks.filter_map(|chunk| self.raster_area(stage, &chunk));
         let windows = areas.map(|area| file.grid().window(area));
         let (mut count, mut rows, mut west, mut east) = (0, 0, u32::MAX, 0);
-        let (mut shared, mut before) = (0, None);
+        let is_grid = self.pipeline.catalog().chunk > 0.0 && queries(self.pipeline).is_empty();
+        let mut read = Vec::new();
         for window in windows.filter(|window| !window[0].is_empty()) {
             let [down, across] = &window;
             count += 1;
             rows = rows.max(down.end - down.start);
             (west, east) = (west.min(across.start), east.max(across.end));
-            if let Some(before) = &before {
-                shared = shared.max(file.shared_bytes(before, &window));
-            }
-            before = Some(window);
+            read.push(file.blocks_of(&window));
         }
         // One chunk reads each strip and tile once.
         if count < 2 {
             return Blocks::default();
         }
         let row = file.store_for(rows, east - west);
-        let is_grid = self.pipeline.catalog().chunk > 0.0 && queries(self.pipeline).is_empty();
+        let at_once = self
+            .settings
+            .threads
+            .map_or(1, |threads| at_once(threads).get());
+        let needed = (row > 0).then(|| reuse::needed(&read, at_once)).flatten();
+        // One cell is in one of them.
+        let needed = needed.map(|blocks| blocks.saturating_mul(file.store_for(1, 1)));
+        let least = match needed {
+            Some(needed) if !is_grid => needed,
+            // Where they are too many to tell, a row stands for it.
+            _ => row.max(needed.unwrap_or(0)),
+        };
         Blocks {
-            least: if is_grid { row } else { shared },
-            most: row.saturating_mul(2),
+            least,
+            most: row.saturating_mul(2).max(least),
         }
     }
 
@@ -703,6 +781,9 @@ impl<'c> ReadPlan<'c> {
             | Operation::WriteLas { .. }
             | Operation::LoadRaster { .. }
             | Operation::Rasterize { .. }
+            | Operation::Spikefree { .. }
+            | Operation::Focal { .. }
+            | Operation::PitFill { .. }
             | Operation::ClassifyWithCsf { .. }
             // Its cells are 50 m in the unit of the CRS.
             | Operation::Sort { spatial: true } => true,
@@ -1105,13 +1186,13 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep the X and Y that their sources give
     /// ([`PointCloud::source_places`](lasr_core::PointCloud::source_places)): a
-    /// stage puts them in cells (DM-29), and a source has another scale or offset
-    /// than the chunk, whose schema this is.
+    /// stage puts them in cells (DM-29) or in the scale of the run (D308), and a source
+    /// has another scale or offset than the chunk, whose schema this is.
     pub fn keeps_places(&self, chunk: &Chunk, of_chunk: &SchemaOfChunk) -> bool {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        before.any(|stage| matches!(stage.operation(), Operation::Rasterize { .. }))
+        before.any(|stage| stage.operation().makes_raster())
             && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
@@ -1310,6 +1391,19 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The cells around the region of a chunk that the stage at a place writes into the
+    /// raster of the run, for those that lie in the region of no chunk (DM-30, D356).
+    pub(crate) fn cells_beyond(&self, stage: usize) -> u32 {
+        self.beyond[stage]
+    }
+
+    /// The size of the cells of the raster that a stage makes, `None` when it makes none.
+    pub(crate) fn cell(&self, stage: usize) -> Option<f64> {
+        describe::cell(self.pipeline, stage, |stage| {
+            Some(self.raster(stage)?.cell())
+        })
+    }
+
     /// The metres in one unit of the coordinates where a stage is: 1 without a CRS
     /// that says it (D253, D309).
     pub fn metres_of_unit(&self, stage: usize) -> f64 {
@@ -1326,7 +1420,7 @@ impl<'c> ReadPlan<'c> {
     /// its buffer takes (ST-19), where a matrix has moved them included.
     fn densified(&self, stage: usize, chunk: &Chunk, points: f64, of: &ptd::Parameters) -> u64 {
         let moved = self.pipeline.moved_before(stage);
-        let moved = moved.and_then(|_| self.box_at(stage, chunk));
+        let moved = moved.and_then(|_| self.box_at(stage, chunk, 0.0));
         let core = moved.unwrap_or(chunk.frame());
         let reach = self.chunks.buffer().reach();
         let bounds = BoundingBox::new(
@@ -1352,7 +1446,7 @@ impl<'c> ReadPlan<'c> {
     /// (ST-18), where a matrix has moved the points included.
     fn cloth(&self, stage: usize, chunk: &Chunk, of: &csf::Parameters) -> u64 {
         // Nothing lies in a core region that is empty.
-        let Some(core) = self.box_at(stage, chunk) else {
+        let Some(core) = self.box_at(stage, chunk, 0.0) else {
             return 0;
         };
         let reach = self.chunks.buffer().reach();
@@ -1373,17 +1467,32 @@ impl<'c> ReadPlan<'c> {
         if self.pipeline.moved_before(stage).is_none() {
             return chunk.core().area();
         }
-        let moved = self.box_at(stage, chunk);
+        let moved = self.box_at(stage, chunk, 0.0);
         moved.map_or_else(
             || chunk.core().area(),
             |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()),
         )
     }
 
-    /// The box of the core region where the stage at a place is, after the matrices
-    /// before it; `None` without one.
-    fn box_at(&self, stage: usize, chunk: &Chunk) -> Option<BoundingBox> {
+    /// The area of the cells that the stage at a place gives to later ones for a chunk:
+    /// that of the box around the core region and its buffer (DM-30), where a matrix has
+    /// moved the points the box that holds it then.
+    fn product_area(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let around = self.box_at(stage, chunk, self.chunks.buffer().width());
+        around.map_or(0.0, |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()))
+    }
+
+    /// The box of the core region with `by` more on each side where the stage at a place
+    /// is, after the matrices before it; `None` without one.
+    fn box_at(&self, stage: usize, chunk: &Chunk, by: f64) -> Option<BoundingBox> {
         let core = chunk.core().bounds()?;
+        let core = BoundingBox::new(
+            core.xmin() - by,
+            core.ymin() - by,
+            core.xmax() + by,
+            core.ymax() + by,
+        );
+        let core = core.ok()?;
         let Some(matrix) = self.pipeline.moved_before(stage) else {
             return Some(core);
         };
@@ -1410,7 +1519,7 @@ impl<'c> ReadPlan<'c> {
         let memory = &self.descriptions[stage].memory;
         // The area of a region without end is none too.
         let area = match memory.product_per_area > 0.0 {
-            true => memory.product_per_area * self.area_at(stage, chunk),
+            true => memory.product_per_area * self.product_area(stage, chunk),
             false => 0.0,
         };
         // Saturates.
@@ -1441,11 +1550,17 @@ impl<'c> ReadPlan<'c> {
         for (index, (schema, d)) in all.take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
             // The area of a region without end is none too.
-            let of_area = |bytes: f64| match bytes > 0.0 {
-                true => bytes * self.area_at(index, chunk),
-                false => 0.0,
+            let of_area = |bytes: f64| {
+                if bytes > 0.0 {
+                    bytes * self.area_at(index, chunk)
+                } else {
+                    0.0
+                }
             };
-            cells += of_area(d.memory.per_area + d.memory.product_per_area);
+            cells += of_area(d.memory.per_area);
+            if d.memory.product_per_area > 0.0 {
+                cells += d.memory.product_per_area * self.product_area(index, chunk);
+            }
             // A patch has the cells of the chunk or those of its points alone.
             let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);
             let of_points = of_point * reads.kept;
@@ -1729,6 +1844,45 @@ mod tests {
         let ([cells, _], [_, height, depth]) = of(&[tilt]);
         assert!(depth > 1.0);
         near(cells, 2.0 * depth * height);
+    }
+
+    /// EN-24, DM-30: the raster that a stage gives to later ones has the cells of the
+    /// buffer too, which can be many more than those of the core region.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads a file")]
+    fn a_raster_for_later_stages_counts_with_its_buffer() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let file = format!("{data}/edges/tiles/west.las");
+        let estimate = |buffer: f64, is_taken: bool| {
+            let mut stages = vec![
+                serde_json::json!({"algoname": "build_catalog", "files": [file], "chunk": 20,
+                    "buffer": buffer}),
+                serde_json::json!({"algoname": "reader"}),
+                serde_json::json!({"algoname": "rasterize", "uid": "r", "res": 0.1,
+                    "method": ["max", "count"]}),
+            ];
+            if is_taken {
+                stages.push(serde_json::json!({"algoname": "transform_with", "connect": "r"}));
+            }
+            let text = serde_json::json!({ "pipeline": stages }).to_string();
+            let pipeline = pipeline::read(text.as_bytes()).unwrap().pipeline;
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+            let settings = ReadSettings::default();
+            let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+            let chunk = plan.chunks().get(0).unwrap();
+            let core = chunk.core().bounds().unwrap();
+            let sides = [core.xmax() - core.xmin(), core.ymax() - core.ymin()];
+            let cells = sides.map(|side| (side + 2.0 * buffer) / 0.1);
+            let bytes = 8.0 * cells[0] * cells[1];
+            let product = plan.product_memory(1, &chunk, 0);
+            (plan.units(&chunk).unwrap().estimate.memory, product, bytes)
+        };
+        let (memory, product, bytes) = estimate(100.0, true);
+        assert!(bytes > 3e7);
+        assert!((product as f64 - bytes).abs() <= 1.0, "{product} {bytes}");
+        assert!(memory > product, "{memory} {product}");
+        assert_eq!(estimate(100.0, false).1, 0);
     }
 
     /// D309: south of the equator too, with the radius of a circle, and of the sources

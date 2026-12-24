@@ -233,7 +233,9 @@ impl PointCloud {
 
     /// Gives the coordinates other scales and offsets, for one who has changed what
     /// is stored for them ([`Schema::set_coordinates`]).
+    /// The [`source_places`](Self::source_places) go.
     pub fn set_coordinates(&mut self, scalings: [Scaling; 3]) {
+        self.places = None;
         self.schema.set_coordinates(scalings);
     }
 
@@ -706,6 +708,7 @@ mod tests {
             .replace_columns(vec![0; 2], |c| c)
             .unwrap()));
         assert!(!kept(&mut |c| _ = c.parts_mut()));
+        assert!(!kept(&mut |c| c.set_coordinates(c.schema().coordinates())));
         assert!(!kept(&mut |c| _ = c.values_mut(0)));
         assert!(!kept(&mut |c| _ = c.values_mut(1)));
         assert!(kept(&mut |c| _ = c.values_mut(2)));

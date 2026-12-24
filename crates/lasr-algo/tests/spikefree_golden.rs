@@ -71,7 +71,8 @@ fn every_cell_is_that_of_lasr() {
             freeze_distance: set.distance,
             height_buffer: set.buffer,
         };
-        let surface = Surface::new(columns, [step; 3], Some(&mask), None, parameters).unwrap();
+        let surface =
+            Surface::new(columns, [step; 3], Some(&mask), None, parameters, &|| false).unwrap();
         assert_eq!(surface.refused(), 0);
         let end = |k: usize, of: fn(f64, f64) -> f64| {
             let values = columns[k].iter().map(|&v| step.coordinate(v));
@@ -88,7 +89,7 @@ fn every_cell_is_that_of_lasr() {
         let grid = Grid::aligned(&bbox.unwrap(), 1.0).unwrap();
         assert_eq!(grid.nrows() as usize, set.rows.len());
         let mut cells = vec![0.0; grid.ncells() as usize];
-        surface.fill(&grid, &mut cells);
+        surface.fill(&grid, 0..grid.nrows(), 0..grid.ncols(), &mut cells);
         let mut data = 0;
         for (row, (cells, expected)) in cells
             .chunks_exact(grid.ncols() as usize)
