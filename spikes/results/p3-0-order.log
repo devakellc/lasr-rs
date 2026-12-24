@@ -1,0 +1,57 @@
+Topography points 73403 of class 7 0 whose height no other has 30232 heights 46779
+ all, 73403 points
+  spikefree order 1 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 2 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 3 cells 327184 data 326940 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  ptd order 1 class 2: 24460 other 0 class 7: 1023 other 0
+  ptd order 2 class 2: 24460 other 0 class 7: 1023 other 0
+  ptd order 3 class 2: 24460 other 0 class 7: 1023 other 0
+ one point of each height, 46779 points
+  spikefree order 1 cells 327184 data 326920 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 2 cells 327184 data 326920 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 3 cells 327184 data 326920 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  ptd order 1 class 2: 14284 other 0 class 7: 1061 other 0
+  ptd order 2 class 2: 14284 other 0 class 7: 1061 other 0
+  ptd order 3 class 2: 14284 other 0 class 7: 1061 other 0
+MixedConifer points 37657 of class 7 0 whose height no other has 236 heights 2804
+ all, 37657 points
+  spikefree order 1 cells 32400 data 32375 no-data differs 0 differ 15 max 8.45 >1e-5 15 >1e-3 15 >0.01 15 >0.1 14
+  spikefree order 2 cells 32400 data 32375 no-data differs 0 differ 10 max 8.54 >1e-5 10 >1e-3 10 >0.01 10 >0.1 9
+  spikefree order 3 cells 32400 data 32375 no-data differs 0 differ 12 max 13.5 >1e-5 12 >1e-3 12 >0.01 12 >0.1 11
+  ptd order 1 class 2: 7652 other 91 class 7: 60 other 20
+  ptd order 2 class 2: 7652 other 110 class 7: 60 other 39
+  ptd order 3 class 2: 7652 other 108 class 7: 60 other 45
+ one point of each height, 2804 points
+  spikefree order 1 cells 32400 data 31896 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 2 cells 32400 data 31896 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 3 cells 32400 data 31896 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  ptd order 1 class 2: 168 other 0 class 7: 188 other 0
+  ptd order 2 class 2: 168 other 0 class 7: 188 other 0
+  ptd order 3 class 2: 168 other 0 class 7: 188 other 0
+square points 1601917 of class 7 2 whose height no other has 105 heights 12381
+ all, 1601917 points
+  spikefree order 1 cells 160801 data 160000 no-data differs 0 differ 402 max 20.1 >1e-5 402 >1e-3 398 >0.01 391 >0.1 354
+  spikefree order 2 cells 160801 data 160000 no-data differs 0 differ 458 max 26.7 >1e-5 458 >1e-3 455 >0.01 447 >0.1 411
+  spikefree order 3 cells 160801 data 160000 no-data differs 0 differ 447 max 26.7 >1e-5 447 >1e-3 445 >0.01 437 >0.1 399
+  ptd order 1 class 2: 422154 other 15682 class 7: 9 other 16
+  ptd order 2 class 2: 422154 other 15676 class 7: 9 other 22
+  ptd order 3 class 2: 422154 other 15839 class 7: 9 other 14
+ one point of each height, 12381 points
+  spikefree order 1 cells 160801 data 115351 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 2 cells 160801 data 115351 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  spikefree order 3 cells 160801 data 115351 no-data differs 0 differ 0 max 0 >1e-5 0 >1e-3 0 >0.01 0 >0.1 0
+  ptd order 1 class 2: 1429 other 0 class 7: 222 other 0
+  ptd order 2 class 2: 1429 other 0 class 7: 222 other 0
+  ptd order 3 class 2: 1429 other 0 class 7: 222 other 0
+field of 100, max_iter 0 ground 99 left out [[4.07, 34.94]] the two westernmost [[4.07, 34.94], [4.25, 64.91]]
+field of 100, max_iter 50 ground 99 left out [[4.07, 34.94]] the two westernmost [[4.07, 34.94], [4.25, 64.91]]
+Topography.las max 0.5 cells 327184 with data 61942 after pit_fill 89
+Topography.las max 1 cells 81796 with data 44497 after pit_fill 30188
+Topography.las max 2 cells 20736 with data 17182 after pit_fill 15717
+Topography.las max 3 cells 9216 with data 8105 after pit_fill 7010
+Topography.las max 5 cells 3364 with data 3042 after pit_fill 2490
+MixedConifer.las max 0.5 cells 32400 with data 23156 after pit_fill 23472
+MixedConifer.las max 1 cells 8100 with data 8072 after pit_fill 7543
+MixedConifer.las max 2 cells 2070 with data 2070 after pit_fill 1743
+MixedConifer.las max 3 cells 930 with data 930 after pit_fill 718
+MixedConifer.las max 5 cells 342 with data 342 after pit_fill 232
