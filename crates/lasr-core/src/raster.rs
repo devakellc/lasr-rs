@@ -34,6 +34,13 @@ pub trait RasterView: Send + Sync {
     /// When there is no such band.
     fn value(&self, band: usize, cell: Cell) -> Option<f32>;
 
+    /// Whether a cell has its value from points beyond the query of the chunk, so that the
+    /// raster of the run has another there or none: what is found in it is not the
+    /// chunk's.
+    fn is_of_others(&self, _cell: Cell) -> bool {
+        false
+    }
+
     /// The X and Y of the centre of a cell of the raster, also of one that the window
     /// does not have. The cells of a file need not lie on the grid of the run nor be
     /// square: no distance is to be made of a resolution.

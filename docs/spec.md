@@ -5996,6 +5996,11 @@ vectors (DM-34, IO-61).
     write: only the pieces that it was cut into (EN-12) share its cells out. A
     chunk that `stop_if` stops before the tops are looked for has none, and its
     cells go to the others that write them (D424).
+    In a cell beyond its aligned region, which a query writes for the points on
+    its south or east edge (DM-30), a top is its own only where the raster of
+    the run has the value from it: a metric that streams takes the points of the
+    query alone there, while the chunk sees those of its buffer too. So another
+    query, which makes the raster larger, brings it no tree from beyond its edge.
   - `region_growing` has two connections. The need of a stage is added to the
     larger of the needs of the stages that it takes from (EN-15): with `ws` 5
     and `max_cr` 20 on a raster of 1 m, 20 + 2.5 + 1 and the need of the raster.
@@ -9556,3 +9561,5 @@ P4c-1, the stage `local_maximum` (2026-12-24):
   over `ws`. Appendix B has the shapes of the four keys that it lacked.
 - ST-30: of a raster too, a query and a file that is run alone have all of their
   trees, where the first of several alone had them.
+- ST-30: a query has a tree in the row or the column beyond its region (DM-30)
+  only where its own points give the cell its value.

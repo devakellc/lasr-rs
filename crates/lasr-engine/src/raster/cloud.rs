@@ -212,7 +212,51 @@ impl Cloud<'_> {
         parts.filter_map(part).collect()
     }
 
+    /// The cells of a window beyond the region of its query that the raster of the run
+    /// does not have with the value of the window, where it streams: points beyond the
+    /// query lie in them too, and give them another in the first band. `all` are the
+    /// patches of the window.
+    pub fn of_others(&self, all: &[Patch]) -> Vec<Cell> {
+        let cells = self.cells.beyond();
+        if cells.is_empty() || !self.metrics.streams() {
+            return Vec::new();
+        }
+        let gathered = |patches: &[Patch]| {
+            let mut to = Patch::of_cells(self.layout, cells.clone());
+            for patch in patches {
+                to.absorb(self.layout, patch);
+            }
+            to
+        };
+        let passing = self.passing();
+        let flags = self.points.flags();
+        let part = |part: usize| {
+            let points = part * POINTS..self.points.len().min((part + 1) * POINTS);
+            let counts = |i: usize| flags[i] & REMOVED == 0 && passing.contains(i);
+            self.of_places(points, counts, |cell, x, y| {
+                self.cells.is_beyond(cell, x, y)
+            })
+        };
+        let parts = (0..self.points.len().div_ceil(POINTS)).into_par_iter();
+        let own: Vec<Patch> = parts.filter_map(part).collect();
+        let (all, own) = (gathered(all), gathered(&own));
+        let differs = |cell: &Cell| {
+            let slot = all.slot(*cell).zip(own.slot(*cell));
+            slot.is_some_and(|(a, b)| all.bits(0)[a] != own.bits(0)[b])
+        };
+        cells.iter().copied().filter(differs).collect()
+    }
+
     fn of_part(&self, points: Range<usize>, counts: impl Fn(usize) -> bool) -> Option<Patch> {
+        self.of_places(points, counts, |_, _, _| true)
+    }
+
+    fn of_places(
+        &self,
+        points: Range<usize>,
+        counts: impl Fn(usize) -> bool,
+        is_in: impl Fn(Cell, f64, f64) -> bool,
+    ) -> Option<Patch> {
         let bands = self.metrics.set.metrics();
         // Every metric that streams is one of Z (FX-13).
         let values = bands[0].operand().of(self.points);
@@ -222,7 +266,7 @@ impl Cloud<'_> {
             if !counts(i) {
                 return;
             }
-            if let Some(cell) = self.cells.cell(x, y) {
+            if let Some(cell) = self.cells.cell(x, y).filter(|&cell| is_in(cell, x, y)) {
                 placed.push((cell, values.point(i) as f32));
                 let Cell { row, col } = cell;
                 let [top, bottom, left, right] = hull.unwrap_or([row, row, col, col]);

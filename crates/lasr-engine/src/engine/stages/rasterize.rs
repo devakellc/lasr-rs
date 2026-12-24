@@ -971,10 +971,19 @@ impl Execute for Rasterize<'_, '_> {
         let cells = self.cells(chunk.plan())?;
         let patches =
             cells.map(|cells| self.patches(&cells, points, (metrics, filter), of_core, chunk));
-        let window = self.windows.as_ref().map(|windows| {
+        let window = self.windows.as_ref().map(|windows| -> Result<_, Error> {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
             let patches = self.patches(&cells, points, (metrics, filter), false, chunk)?;
-            self.window(windows, chunk.plan(), patches)
+            let cloud = Cloud {
+                points,
+                filter,
+                metrics,
+                layout: &self.layout(&cells)?,
+                cells: &cells,
+            };
+            let of_others = cloud.of_others(&patches);
+            let window = self.window(windows, chunk.plan(), patches)?;
+            Ok(window.with_others(of_others))
         });
         Ok(Part {
             patches: patches.transpose()?.unwrap_or_default(),

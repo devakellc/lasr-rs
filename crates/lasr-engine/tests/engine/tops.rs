@@ -159,6 +159,13 @@ fn wood(count: usize, scale: f64, has: impl Fn(f64) -> bool) -> Vec<u8> {
     with_header(points, scale)
 }
 
+/// A file of points in steps of 1 cm.
+fn las(points: &[[i32; 3]]) -> Vec<u8> {
+    let points = points.iter().enumerate();
+    let points = points.map(|(number, &[x, y, z])| (number, [x, y, z, 0, 0]));
+    with_header(points.collect(), 0.01)
+}
+
 /// Points with their numbers, X, Y, Z, intensity and class.
 fn with_header(points: Vec<(usize, [i32; 5])>, scale: f64) -> Vec<u8> {
     let mut bytes = vec![0; 227];
@@ -714,6 +721,60 @@ fn files_that_are_run_alone_have_their_own_trees() {
         );
         let all = written("all.geojson", &names).concat();
         assert_eq!(places(&all), alone.concat(), "{more}");
+    }
+}
+
+/// A query on a cell line has a tree of the row beyond its edge only when a point of the
+/// query gives the cell its value, and so no other than alone where another query makes the
+/// raster larger. No piece of it takes a tree that another has.
+#[test]
+fn trees_beyond_the_edge_of_a_query_are_of_others() {
+    let ground = (0..900).map(|i| [i % 30 * 100 + 50, i / 30 * 100 + 50, 100]);
+    let trees = [
+        [1550, 1460, 900], // beyond the edge
+        [1150, 1500, 800], // on it
+        [1750, 1500, 700], // on it, with a higher one beyond
+        [1760, 1450, 750],
+        [1950, 1460, 600], // beyond, where the ground on the edge has another value
+        [1950, 1500, 100],
+        [1350, 1850, 500], // inside
+    ];
+    let points: Vec<[i32; 3]> = ground.chain(trees).collect();
+    let (dir, files) = file(&las(&points));
+    let catalog = json!({"files": files});
+    for method in ["max", "z_max", "z_p100"] {
+        let before = [raster(
+            &json!({"method": method, "output": dir.text("r.tif")}),
+        )];
+        let heights = |x: [[f64; 2]; 2], y: [[f64; 2]; 2], name: &str| {
+            let reader = json!({"xmin": x[0], "ymin": y[0], "xmax": x[1], "ymax": y[1]});
+            let more = json!({"connect": "r", "ws": 3, "min_height": 2,
+                "output": dir.text(name)});
+            let files = written(&dir, &catalog, &reader, &before, tops(&more));
+            let height = |f: &Value| f["geometry"]["coordinates"][2].as_f64().unwrap();
+            let of = |file: &Vec<Value>| file.iter().map(height).collect::<Vec<_>>();
+            files.iter().map(of).collect::<Vec<_>>()
+        };
+        // Both the same, or one that goes on to the south beside the first.
+        let first = ([10.0, 25.0], [15.0, 25.0]);
+        let with = |x: [f64; 2], y: [f64; 2], name: &str| {
+            let (of_x, of_y) = first;
+            heights(
+                [[of_x[0], x[0]], [of_x[1], x[1]]],
+                [[of_y[0], y[0]], [of_y[1], y[1]]],
+                name,
+            )
+        };
+        let alone = with(first.0, first.1, "*_a.geojson");
+        assert_eq!(alone[0], alone[1]);
+        assert_eq!(alone[0], [5.0, 8.0], "{method}");
+        let beside = with([0.0, 8.0], [10.0, 20.0], "*_b.geojson");
+        if method == "z_p100" {
+            // Its raster has the value of all points in the row beyond.
+            assert_eq!(beside[0], [5.0, 8.0, 9.0, 7.5, 6.0], "{method}");
+        } else {
+            assert_eq!(beside[0], [5.0, 8.0], "{method}");
+        }
     }
 }
 

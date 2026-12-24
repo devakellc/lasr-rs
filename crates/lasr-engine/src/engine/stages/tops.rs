@@ -435,7 +435,7 @@ impl<'p> Raster<'p> {
                     key: TreeKey::of_cell(cell),
                     place: [x, y, height],
                     height,
-                    is_owned: owner.has([x, y]),
+                    is_owned: owner.has([x, y]) && !raster.is_of_others(cell),
                 }
             };
             // As many as were counted, where growing takes up to twice that.
