@@ -21,6 +21,7 @@
 use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
+use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
 use lasr_io::Location;
 use serde_json::Value;
@@ -368,8 +369,16 @@ fn check(stage: &Stage, element: &Value) {
             keep_buffer,
             version,
             pdrf,
+            gps_time_type,
         } => {
             assert_eq!(*keep_buffer, boolean("keep_buffer"));
+            let expected = match element["gps_time_type"].as_str() {
+                None => None,
+                Some("week") => Some(GpsTimeType::Week),
+                Some("adjusted") => Some(GpsTimeType::AdjustedStandard),
+                Some(other) => panic!("no encoding: {other:?}"),
+            };
+            assert_eq!(*gps_time_type, expected);
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
