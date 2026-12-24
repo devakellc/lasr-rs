@@ -3,10 +3,10 @@
 //!
 //! ```text
 //! cargo run --release -p lasr-engine --example run -- pipeline.json \
-//!     [threads=8] [budget=4096] [times=1]
+//!     [threads=8] [budget=4096] [times=1] [most=16]
 //! ```
 //!
-//! The budget is in MiB. The points go to stages that count them, by class, so that
+//! The budget is in MiB, and `most` the most chunks that run at once. The points go to stages that count them, by class, so that
 //! the time is that of the engine: `loaded` or `streaming` as the stages of the
 //! pipeline ask.
 
@@ -56,11 +56,13 @@ impl Stages for Count {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut path, mut threads, mut budget, mut times) = (None, 8, 4096, 1);
+    let mut most = None;
     for argument in std::env::args().skip(1) {
         match argument.split_once('=') {
             Some(("threads", n)) => threads = n.parse()?,
             Some(("budget", n)) => budget = n.parse::<u64>()?,
             Some(("times", n)) => times = n.parse()?,
+            Some(("most", n)) => most = Some(n.parse()?),
             _ => path = Some(argument),
         }
     }
@@ -78,13 +80,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let plan = ReadPlan::new(&pipeline, &catalog, &sources, ReadSettings::default(), &[])?;
         let planned = start.elapsed();
         let settings = RunSettings::default().with_budget(budget);
+        // Local files go through none of the buffers of the network.
+        let mut all = catalog.sources().iter();
+        let is_remote = all.any(|source| source.location().is_remote());
         let reserved = [
             settings.reserved_bytes(&plan),
-            if lasr_io::REMOTE { io } else { 0 },
+            if is_remote { io } else { 0 },
         ];
         let warn = |warning| println!("warning: {warning}");
         let mut runner = Runner::new(&pool, chunk_memory(budget, &reserved));
         runner.warn = &warn;
+        runner.most = most.unwrap_or(runner.most);
         let done = run(&plan, &runner, settings, &[], &Count);
         let taken = start.elapsed();
         if let Some(failure) = done.outcome.error {

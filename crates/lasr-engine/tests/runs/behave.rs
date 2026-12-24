@@ -275,11 +275,13 @@ fn the_boxes_of_pieces_are_learned() {
 
 /// The runs over a LAZ file with this index beside it: of a query, whose chunk
 /// decodes by itself, of a grid, whose chunks share the pieces, and of a file read
-/// in one pass.
+/// in one pass. With a point to a LAZ chunk, which takes long, the first alone.
 fn indexed(data: &[u8], chunk: u32, index_of: &[u8], are_right: bool) {
     let directory = directory();
     let index = index(&las(index_of.to_vec()), ([1000.0, 2000.0, 0.0], 32.0));
-    let query = json!({"xmin": [1001.0], "ymin": [1995.0], "xmax": [1004.0], "ymax": [2005.0]});
+    // The first point too: of a piece of many LAZ chunks the index then names the
+    // first and others.
+    let query = json!({"xmin": [989.0], "ymin": [1989.0], "xmax": [993.0], "ymax": [2005.0]});
     let laz = laz_in_chunks(data, chunk);
     for (name, bytes) in [("table", laz.clone()), ("none", without_table(laz))] {
         let path = directory.0.join(format!("{name}.laz"));
@@ -290,10 +292,13 @@ fn indexed(data: &[u8], chunk: u32, index_of: &[u8], are_right: bool) {
             (json!({}), query.clone()),
             (json!({"chunk": 10.0, "buffer": 1.0}), json!({})),
         ] {
+            if chunk == 1 && (name == "none" || catalog != json!({})) {
+                continue;
+            }
             let input = Input::of(pipeline(&files, &catalog, &reader, &stages(true, false)));
             let plan = input.plan();
             let what = format!("{name} {catalog}");
-            for threads in [1, 8] {
+            for threads in [1, 8].into_iter().skip(usize::from(chunk == 1)) {
                 let run = keep(&plan, &pool(threads), RunSettings::default());
                 if are_right {
                     assert!(

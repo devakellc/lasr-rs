@@ -710,7 +710,8 @@ Ownership decides which chunk a point is a core point of.
   buffer; one in no query, or of a source flagged `noprocess`, was not asked for
   and does not count (OQ-145). And in a merged raster of metrics that do not stream,
   its cell can be one that no chunk writes (DM-30, D144). The report counts the
-  points outside their box, and those of them without an owner, each point
+  points outside their box, by more than half a stored step, and those of them
+  without an owner, each point
   once: the points of a read unit are counted when the run first decodes it. A
   unit that no chunk reads is not counted.
 - **DM-25.** With a buffer of 0, a by-file chunk reads no other source. lasR
@@ -1366,8 +1367,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   again when the chunk that needs it starts, or the one before it. A unit that
   cannot be read is not asked for again: each chunk that needs it is told the
   same (IO-17). What only chunks need that are not read, or not to their end, is
-  not fetched. Units of local files are read by each chunk that needs them, and
-  not kept: the system does that.
+  not fetched. The bytes of local files are not kept: the system does that. When
+  chunks cut their sources, by a grid, by queries or by themselves (EN-12), a unit
+  is also decoded once for all of them, as IO-50 says.
 - **IO-13.** The scheduler counts, per host and in total: requests, bytes
   received, connections opened, retries, read units fetched again after IO-12
   dropped them, throttling answers, attempts stopped by IO-14, and time waiting;
@@ -3186,7 +3188,15 @@ a neighbour, or the area of a query.
   1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
   those of chunks that are read together (IO-29).
 - **IO-50.** When several query chunks read the same plain file, the file is
-  decoded once and its points are routed to those chunks.
+  decoded once and its points are routed to those chunks. The same holds for
+  every unit that chunks of a grid, of queries or of a split share, an octree node
+  or tile too: the first chunk that comes to it decodes it, and picks the points
+  of the others with its own. What waits for the others is bounded, by 256 MiB or
+  an eighth of the budget, and reserved (EN-23): beyond it the points of the
+  chunks that come last go, and the unit is decoded again. No chunk waits for a
+  later one that may itself wait. Chunks by file do not share: each decodes its
+  neighbours for the buffer, and passes over their pieces once their boxes are
+  known (OQ-9, OQ-192).
 - **IO-51.** The engine never writes index files next to the inputs unless
   the pipeline contains `write_lax` (section 12, V4).
 
@@ -3602,7 +3612,13 @@ Before reading any point the planner decides what to read and how.
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
   the one before it was started, and no further ahead, since it may need the
   hierarchy of a remote source (EN-14). The other chunks run and end meanwhile.
-  An estimate that fails is an error of its chunk (EN-43, EN-44). At most two
+  An estimate that fails is an error of its chunk (EN-43, EN-44). It is made
+  again just before the chunk starts, with what was learned since: the boxes of
+  the pieces of a file (IO-49), and by how much a chunk of the same source kept
+  more points than it was estimated to, since a source can declare a box that is
+  wrong and possible. A running chunk that keeps more than it was let in with
+  counts with what it keeps, so that no other starts beside it; chunks that
+  already run are not stopped (OQ-191). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -3617,7 +3633,8 @@ Before reading any point the planner decides what to read and how.
   a chunk ended the run, the chunks after that one do not count; when a signal
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
-  assembled into one point cloud in unit order, then the stages run in order.
+  assembled into one point cloud in unit order, then the stages run in order. As
+  many units are in work at once as the memory for chunks allows, one at least.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -5102,6 +5119,8 @@ they stay cheap:
 | OQ-177 | Which chunk decides the schema of a merged file when `stop_if` stops the first ones. D195 names chunk 0. Options: (a) the first chunk whose points are read, as built; (b) chunk 0 all the same: the file would take the attributes and the scale of a source of which it holds no point. Recommendation: (a) | Open |
 | OQ-178 | Whether an uncompressed LAS file is read in pieces whose boxes are kept, as IO-49 says for the chunks of a LAZ file. Options: (a) yes, by the million records, as built: 16 bytes for each piece, and later chunks leave out what lies beside them; (b) no: each chunk reads the whole file. Recommendation: (a) | Open |
 | OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) of local sources while the run is planned, whenever they have more points together than the limit, which costs no request; of remote ones while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk of every source while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
+| OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built | Open |
+| OQ-192 | A run by file with a buffer decodes the pieces of each neighbour once more, or several times, before their boxes are known: on the 4 benchmark tiles with 20 m, 402 million points are decoded for the 196 million that the tiles hold. Options: (a) as it is, and P2a-4h measures it; (b) such chunks share units too, which holds the strips in memory from the first chunk that decodes them to the last neighbour, a long way apart in a catalog of many files; (c) a first look at the X and Y of each file, for the boxes. Recommendation: (a), as built and as OQ-9 has it | Open |
 
 ## 15. References
 
@@ -6912,3 +6931,21 @@ P2a-3b, read plans: what a run reads, decided before it reads points
   a sequential unit, and EN-10 which errors come later.
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179.
+
+P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
+
+- EN-24 says when an estimate is made again, and what a chunk counts that keeps
+  more than was estimated. EN-26 says how many units are in work at once. The
+  warning of EN-25 goes by the estimate at the start of the chunk, so that it can
+  depend on what the chunks before it have shown by then.
+- IO-12 and IO-50: units of every kind are decoded once for the chunks that share
+  them, not plain files alone, within a bound.
+- DM-24 counts a point beyond half a stored step outside its box, since a header
+  is often written with other roundings.
+- The unit of a file without a usable chunk table goes to the stages in batches
+  of 262,144 points, and the records of an uncompressed piece in batches of 64
+  MiB. The points do not depend on these numbers. What is drawn at random for a
+  batch does (EN-41).
+- A page of a remote EPT hierarchy that is damaged or not there is asked for once
+  in a run, as other metadata is (IO-11).
+- New: OQ-191 and OQ-192.

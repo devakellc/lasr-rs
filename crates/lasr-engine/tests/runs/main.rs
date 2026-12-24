@@ -9,6 +9,7 @@
 //! - `random`: files of every kind, cut and filtered in every way, read in both
 //!   modes by 1, 2 and 8 threads;
 //! - `remote`: the same from a server, with an ordered output on one thread;
+//! - `memory`: what the process takes, on a large file;
 //! - `made`: sources of every kind, those of the tests of the chunks.
 
 // Miri isolates the tests from the file system.
@@ -26,6 +27,7 @@ mod made;
 mod behave;
 mod corpus;
 mod engine;
+mod memory;
 mod random;
 #[cfg(feature = "remote")]
 mod remote;

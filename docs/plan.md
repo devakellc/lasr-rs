@@ -1016,7 +1016,7 @@ seven parts need only what phase 1 left.
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage). Done 2026-12-24, pull request 58 | |
 | P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | Done 2026-12-24 |
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219) | P2a-4c |
-| P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | P2a-3b, P2a-4a to P2a-4e |
+| P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
 
@@ -1039,8 +1039,6 @@ What P2a-6a leaves to the parts that build on it:
   stage that removes points, the reader included, takes a second copy of the
   widest column and two of the flags while it compacts. A reader that compacts
   each batch before it is assembled needs that for the batches in flight alone.
-- P2a-4f. `Description::streams` says whether a stage can go batch by batch.
-  Its functions are the same for a batch and for a chunk.
 - P2a-5b. A stage marks points with `delete_points` or `mark_removed`, and
   `compact` removes them (DM-10). `Summarise` gives the part of a chunk or of a
   batch and joins the parts, which must come in the order of the chunks; which
@@ -1063,34 +1061,13 @@ the source that a raster needs after a conversion (DM-29) are for P2b-1.
 
 What P2a-4c leaves to the parts that build on it:
 
-- P2a-3b and P2a-4f, the units. `Units::new(reads, chunks)` takes the read units
-  of a run, each once, and for each chunk the indices of those it needs, and
-  hands all remote reads over at once: 100,000 of them cost no scan. The reads
-  come from `CopcFile::reads`, from `EptDataset::read_of`, whose `None` is the
-  probe tile, and for LAZ chunks from `BatchRead::range`. `Units::chunk(i)`
-  gives the units of a chunk as they arrive, on its coordinator thread (EN-19);
-  `Units::skip(i)` says that a chunk is not read, which is needed for a chunk
-  that is left out or done by another way, else what it shares stays in memory.
-  An EPT tile goes through `EptDataset::fetched`, which leaves out what IO-17
-  lets it. The order of the chunks in `chunks` is that of the read-ahead: it is
-  the order in which they start (EN-24).
-- P2a-4f and P2a-4d, the bytes. `UnitBytes` counts as held (IO-14) until it is
-  dropped: a thread of the pool decodes from it and drops it then, and does not
-  keep it with the points. `into_vec` ends the count at once. `Batch` gives them
-  with `next_unit`, and takes a place with `Batch::at`.
 - P2a-4d, the longest unit. `ByteSource::max_unit_bytes` gives the bound of the
   run for a source, local or remote, and `Error::UnitTooLarge` the error, which
   names the unit: `CopcFile::nodes` shows how. It is asked before the unit is.
-- P2a-4b, P2a-4f. A dataset or a COPC file is opened once in a run and shared by
-  its chunks: each opening more asks for the hierarchy again, whose text is no
-  longer kept (IO-11).
 - P2a-4b, the budget. The engine makes the settings of its `ByteSources` with
   `SchedulerSettings::with_budget(budget)` and takes `reserved_bytes()` off the
   budget first (EN-23). What a hostile server can make arrive beyond that is in
   IO-14.
-- P2a-4f, the memory of the process. The allocator keeps freed memory on top of
-  what is counted (D223). The budget is meant for the process (EN-22, EN-28),
-  so P2a-4f holds a run to it by what the system reports.
 - P2a-4e. `IoCounts` has `refetched`, for QR-4, and `stopped`, which the replay
   should show as 0.
 - P2a-5a. The report gets `Counts::stopped` too.
@@ -1114,26 +1091,16 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   P2a-3b adds a selection of all but the named ones (EN-11, D194).
   `ChunkSchema::first` is the source that decides, also for the header fields
   and the scale; P2a-3a and P2a-3b must not take another.
-- P2a-3b, P2a-4b and P2a-4f: a `ChunkSchema` of sources whose headers list
+- P2a-5b: a `ChunkSchema` of sources whose headers list
   5,461 attributes each takes megabytes, so the plan checks each chunk, adds
   its warnings and drops it, and the chunk makes it again when it runs.
   Estimates of memory take the width of a point from the schema of the chunk,
   not from that of its source: a first source with 60,000 bytes without a
   descriptor makes each point of every other as wide.
-- P2a-4f reads each source with `SourceConversion::selection`, in the scale of
-  the source, decides on those coordinates which points it keeps, marks those
-  of the buffer, and then calls `convert` (D136), whose errors for a buffer
-  point depend on the mark. Filters are tested after it (P2a-2). A raster takes
-  the X and Y of the source before it (DM-29, P2b-1).
-- P2a-3b, P2a-4f and P2a-7: a run that writes a merged file reads every chunk
+- P2a-7: a run that writes a merged file reads every chunk
   in the schema of chunk 0 (D195). `ChunkSchema::new` takes the source that
   decides first, so that the plan puts the first source of chunk 0 before the
   sources of each chunk, or an equal way; IO-27 follows.
-- P2a-4f: an attribute that the first source lacks is dropped from a source
-  that only fills the buffer with a warning that speaks of the buffer alone.
-  Where such a source gives a point of the chunk after all (DM-24), the count
-  of those points says so too. It cannot ask a `SourceConversion` yet what that
-  dropped: add the accessor.
 
 What P2a-3a leaves to the parts that build on it. Its code is
 `crates/lasr-engine/src/plan/`; `Chunks` holds the chunks and describes one,
@@ -1156,13 +1123,6 @@ What P2a-3a leaves to the parts that build on it. Its code is
   `Chunk::index`, the `number` of `Chunk::piece`, 0 when there is none, and the
   index of the batch, not of the place, which moves when an earlier chunk is
   split (EN-41, OQ-144).
-- P2a-4f. `Chunk::test` takes the scales and offsets of the source and gives the
-  test of its stored X and Y, before DM-14 converts them, in 2 ns a point for a
-  rectangle and 3 to 5 for a disc; `PointTest::is_all_core` says when none is
-  needed. Every source of `Chunk::sources` is to be tested, also one read for the
-  buffer only (`ChunkSource::core` is false): the chunk owns its strays.
-  `Chunks::standing` tells for a point outside the declared box of its source
-  whether any chunk owns it (DM-24); it searches, and is not for every point.
 - P2a-5a and P2a-5b. `Chunk::core` can be empty, for a query that meets a source
   only through its buffer outside the catalog box (DM-19). `Chunk::frame` is the
   box for the coordinates of output names (EN-34) and for `outside_bbox` (EN-47),
@@ -1208,19 +1168,6 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
 
 What P2a-4d leaves:
 
-- P2a-3b and P2a-4f, files without a usable chunk table. A unit for which
-  `Unit::is_sequential` is true goes through `UnitCursor`: `fetch` on a thread
-  that may wait, `decode` on the pool. One cursor decodes on one thread at a
-  time; only the stages after it run in parallel. Its ranges are batches of one
-  range each, which the gate of IO-14 always lets start: what the cursors of a
-  run may hold, 16 MiB each or the longest chunk of formats 6 to 10, goes into
-  the estimates (EN-23). The bound that a file is given is the whole budget of
-  the run (EN-22), not what is left of it: a unit whose estimate is beyond what
-  EN-23 leaves runs alone with the warning of EN-25, and only one beyond the
-  budget is an error (EN-42). After an outage `fetch` may fail up to four times.
-- P2a-4f opens the files of a catalog with `Catalog::open`. A COPC file is made
-  from it with `CopcFile::new`. The warnings that a file has then are among
-  those of the catalog; only later ones are new.
 - IO-49 is P2a-3b's: a cursor gives the records of each batch, from which the
   box of a chunk of such a file can be taken, but a later read of the file still
   decodes from its first point, since only a table says where a chunk starts.
@@ -1228,23 +1175,6 @@ What P2a-4d leaves:
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.
 
-- P2a-4f. `Runner::memory` is `chunk_memory(budget, reserved)`: the caches of
-  P2a-4c and `WAITING_MEMORY` for each ordered output are reserved.
-  `Runner::release` calls `ByteSources::cancel`. Units and batches go through
-  `Chunk::in_order`, whose `next` may wait for bytes; an estimate counts
-  `Chunk::batches` of them for a chunk that streams. In a loop of rayon, results
-  are collected with `try_map` and sums made with `reduce_blocks`: collecting
-  into a `Result` with rayon gives any of the errors, not the first. `head n` is
-  taken in `take`, on one thread. The numbers of D214 are checked there.
-  `Chunk::seed` takes the index of the chunk before a split and the number of
-  the piece, both from the chunk of the plan; `Chunk::place` of the runner is
-  that of the plan, when the estimates are given in that order.
-  `Runner::run_asking` asks for the estimate of a chunk when its turn comes, for
-  a `ReadPlan` of P2a-3b that lists a window of chunks at a time (EN-14): its
-  closure keeps the window, leaves the units of a chunk where the work finds
-  them, and gives a `ReadError` as `Error::Run` when its `concerns_run` says so,
-  and as `Error::Stage` otherwise. `Runner::cut` says for the warning of EN-25
-  whether `chunk` would help.
 - P2a-5a and P2a-5b. A spill file is made with `Spill::new` of what
   `OutputFiles::scratch` gives for its output, before anything is read (EN-10).
   Per-chunk files are committed at the end of the closure, after `Chunk::check`.
@@ -1266,64 +1196,6 @@ closure for each chunk; its module text says what the closure may do.
 
 What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
 
-- P2a-4f, a run. `ReadPlan::new` finds what is wrong before a file is written;
-  on a thread of the pool it must not be called for remote sources, nor may
-  `source`, `units` and `window`. `ReadPlan::window` gives the units of the next
-  chunks, each once, with the number of chunks that need it and the last of
-  them: what `Units` of P2a-4c is told, and the order to read ahead in. An error
-  while a window is listed is in the place of its chunk, and
-  `ReadError::concerns_run` says whether it ends the run: the window then ends
-  with that chunk, since each later one would wait for the server as long again.
-  A source whose own damage keeps it from being opened is tried once, and every
-  chunk that reads it gets that error (`ReadError::Unopened`).
-- P2a-4f, for each chunk. `units` gives the units of each source in reading
-  order, by which `head` and `-keep_every_nth` go. `chunk_schema` gives the
-  conversions; with a merged file one more can come before those of the chunk's
-  sources (`before`). `done` is called once for each chunk that `reads` points,
-  also one that failed or was cancelled, and closes the sources that no other
-  chunk needs. The units of the pieces of a source that is closed and opened
-  again are listed without what was learned of it.
-- P2a-4f, boxes. Who decodes a whole piece of a plain file adds its batches to a
-  `StoredBox`, before any point is dropped, and hands it to `Plain::boxes`.
-  `ReadPlan::may_hold` is asked again just before a unit is decoded, since other
-  chunks may have learned where its points lie since the window was listed. A
-  read through a `.lax` file learns nothing, as it does not see every point,
-  unless its units are pieces of several chunks: these are decoded whole, and
-  `LasFile::check_candidates` is called with the candidates of the chunk and the
-  points of each, else an index of other points loses some without a word.
-- P2a-4f, plain files that several queries read: `ReadPlan::routed` names them,
-  with their chunks. A file without a usable chunk table is one piece
-  (`FilePiece::is_sequential`): its one unit, of `FilePiece::units`, goes to the
-  cursor of P2a-4d with `Plain::file`. The bytes of any other piece of a LAZ file
-  go to `LasFile::decode_units`, since it can be several chunks (IO-29). Files
-  are opened with `Catalog::open`.
-- P2a-4b and P2a-4f, memory. `ChunkEstimate::memory` counts one unit that is
-  decoded at a time, and not what the decoder holds itself (IO-48): for each
-  thread more it is `decoding` and a decoder. Of a sequential file it counts a
-  batch of `BATCH_POINTS`, the most that the cursor may be asked for, and what
-  the cursor holds; in loaded mode all points that the chunk keeps come on top.
-  The budget is not in the plan.
-- P2a-4f, the runner and the windows. The runner asks for the estimate of a
-  chunk when it needs it, in the order of the chunks. What answers it holds the
-  current window and, when the place asked for lies beyond, lists the next one,
-  from the end of that one, and makes the `Units` of it; the answer is
-  `ChunkEstimate::memory`. The closure of a chunk keeps the window that it is of
-  until it ends. A chunk whose units could not be listed is given an estimate of
-  0 and returns the error of its place from its closure, so that the order of
-  errors is that of the runner. A window is listed while chunks of the one
-  before still run, whose sources are open too.
-- P2a-4f, estimates that were wrong. A header can declare a box that is wrong
-  and possible, and then `kept` is too small until every box of the file is
-  known: 2,000,000 points in 100 by 100 m with a box of 2 by 2 km give 7,500 and
-  44 MB. A window keeps the estimates that it was listed with, for up to 4,096
-  chunks. So the estimate of a chunk is asked for again when it is admitted,
-  with `units` or from what was measured, and multiplied by the largest ratio of
-  measured to estimated points of the chunks that read the same source and have
-  ended.
-- P2a-4f, opening. `window` opens the sources of its chunks side by side, 16 at
-  a time: 128 COPC files on the test server, 50 ms an answer, take 1.1 s, and
-  6.6 s one after the other. It blocks for that long, not on a thread of the
-  pool.
 - A chunk opens every source that it reads at the same time: one that reads more
   files than the process may have open needs what P2a-4g builds in `LocalFile`,
   a bound on the descriptors, with files opened again when they are read. The
@@ -1332,6 +1204,37 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
   probe tile show only when the tile is opened.
 - P2a-8. `lasr plan` prints `mode`, `chunks`, `whole` for why a chunk is not
   split, `decoded`, `warnings`, and the sums of the estimates over the windows.
+
+What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
+`ReadPlan` on a `Runner`; the text of the module gives the order of the steps:
+
+- P2a-5b, the contract. A `Stages` is called for each chunk: `begin`; `points` on
+  the pool, with all points of a loaded chunk or with each batch of a streaming
+  one, several at a time; `take` with what each call gave, in reading order, on
+  the thread of the chunk; `end`. A chunk of which no point is read or kept has
+  `begin` and `end` alone. The reader is done: its filter, its flags and `head n`
+  were applied, and buffer points are marked. The points have the schema of the
+  chunk (`RunningChunk::schema`), and no CRS and no header fields:
+  `RunningChunk::first` names the source that has them. Their X and Y of before
+  the conversion are gone, which a raster needs (DM-29, P2b-1).
+- P2a-5b, the budget. The caller takes `SchedulerSettings::reserved_bytes`, when a
+  source is remote, `RunSettings::reserved_bytes` and `WAITING_MEMORY` for each ordered output off
+  the budget with `chunk_memory`, and gives the settings of the run and of the
+  sources `with_budget`. The estimates count the points, not what the stages make
+  of them. `examples/run.rs` shows it, and is what P2a-4h can measure with.
+- P2a-5b, the report. `RunOutcome::strays` gives the points outside the boxes of
+  their sources, those without an owner, and those that lost an attribute though
+  the plan said that the source fills the buffer alone. What was decoded is
+  `RunOutcome::decoded`. `ByteSources::warnings`, `EptDataset::skipped` and the
+  warnings of the catalog's sources are asked for after the run, once nothing is
+  read any more: some come with the last read.
+- P2a-5b. `tests/points/engine.rs` runs the cases of the corpus on this engine.
+  Those that `WAITING` of its `cases.rs` still names are run by the small engine
+  of the tests or by none.
+- P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
+  each neighbour whole once more until its boxes are known (OQ-9); units are
+  decoded in reading order, not as they arrive; the replay of the remote query,
+  and the numbers of D214 on it.
 
 What P2a-1 leaves to the packages that build on it:
 
