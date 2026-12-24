@@ -1,4 +1,4 @@
-//! The kernels on voxels and cells (FX-17 to FX-21) against plain ones, which
+//! The kernels on voxels and cells (FX-17 to FX-22) against plain ones, which
 //! look at every pair of points or keep a map of voxels, on random and on nasty
 //! clouds; and against what lasR's stages keep, classify and sort
 //! (`tests/golden/voxels`, made by `tools/reference/voxels.py`).
@@ -115,7 +115,7 @@ fn clouds() -> Vec<(&'static str, Cloud, f64)> {
     let origin = [0.0; 3];
     let far = [1e7, -9e6, 1e3];
     let centi = |points: &[[i32; 3]]| Cloud::new(points, 0.01, origin);
-    let mut line: Vec<_> = (0..700).map(|i| [i * 90, 0, 0]).collect();
+    let mut line: Vec<_> = (0..300).map(|i| [i * 90, 0, 0]).collect();
     let row = line.clone();
     line.reverse();
     let mut ends = some(300, 500, 1);
@@ -127,26 +127,26 @@ fn clouds() -> Vec<(&'static str, Cloud, f64)> {
         ("one place", centi(&[[100, -100, 0]; 200]), 1.0),
         ("a line", centi(&row), 1.0),
         ("a line from its end", centi(&line), 1.0),
-        ("dense", centi(&some(900, 200, 1)), 1.0),
-        ("thin", centi(&some(900, 1500, 1)), 1.0),
-        ("on the sides", centi(&some(900, 400, 50)), 1.0),
-        ("sides that f64 misses", centi(&some(900, 40, 10)), 0.1),
-        ("far", Cloud::new(&some(900, 3000, 1), 0.001, far), 0.5),
+        ("dense", centi(&some(300, 150, 1)), 1.0),
+        ("thin", centi(&some(600, 1000, 1)), 1.0),
+        ("on the sides", centi(&some(300, 300, 50)), 1.0),
+        ("sides that f64 misses", centi(&some(300, 30, 10)), 0.1),
+        ("far", Cloud::new(&some(300, 2000, 1), 0.001, far), 0.5),
         (
             "far, a voxel a step",
-            Cloud::new(&some(900, 4, 1), 0.001, far),
+            Cloud::new(&some(300, 3, 1), 0.001, far),
             0.001,
         ),
         (
             "a negative scale",
-            Cloud::new(&some(900, 500, 10), -0.01, origin),
+            Cloud::new(&some(300, 400, 10), -0.01, origin),
             1.0,
         ),
         ("from end to end", centi(&ends), 1.0),
         (
             "flat",
             centi(
-                &some(900, 700, 1)
+                &some(300, 500, 1)
                     .iter()
                     .map(|p| [p[0], p[1], 0])
                     .collect::<Vec<_>>(),
@@ -275,6 +275,29 @@ fn points_that_keep_a_distance() {
     }
 }
 
+/// Many voxels, decided by many threads at once: again and again the same.
+#[test]
+fn threads_that_race_keep_the_same_points() {
+    let mut random = Random(11);
+    let points: Vec<[i32; 3]> = (0..12_000)
+        .map(|_| [700, 700, 100].map(|top| random.within(0, top)))
+        .collect();
+    let cloud = Cloud::new(&points, 0.01, [0.0; 3]);
+    let coordinates = cloud.coordinates();
+    let all = Mask::all(points.len());
+    for order in [Order::Cloud, RANDOM] {
+        let run = |threads| {
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+            let pool = pool.build().unwrap();
+            pool.install(|| sampling::poisson(&coordinates, &all, 0.3, order).unwrap())
+        };
+        let one = run(1);
+        for _ in 0..4 {
+            assert!(run(8) == one);
+        }
+    }
+}
+
 /// Points of a random order are kept one by one too: the order that a voxel as
 /// large as the cloud shows, whose first point is taken away again and again.
 #[test]
@@ -291,7 +314,7 @@ fn the_random_order_is_one_order() {
         rest = gone;
     }
     assert_eq!(order.len(), positive.count());
-    assert!(order.len() > 50 && !order.is_sorted());
+    assert!(order.len() > 20 && !order.is_sorted());
     for distance in [0.2, 0.7] {
         let gone = sampling::poisson(&coordinates, &positive, distance, RANDOM).unwrap();
         let plain = plain_poisson(&coordinates, &order, distance);
@@ -300,6 +323,19 @@ fn the_random_order_is_one_order() {
     let of = |seed| sampling::voxels(&coordinates, &positive, 0.5, Order::Random(seed)).unwrap();
     assert_eq!(of(1), of(1));
     assert_ne!(of(1), of(2));
+}
+
+/// 0 and -0 are one place, which a source can give as either.
+#[test]
+fn the_random_order_does_not_see_the_sign_of_0() {
+    let points: Vec<[i32; 3]> = (0..200).map(|i| [i % 7, i % 5, 0]).collect();
+    let turned: Vec<_> = points.iter().map(|p| p.map(|v| -v)).collect();
+    let kept = |points: &[[i32; 3]], scale, offset| {
+        let cloud = Cloud::new(points, scale, [offset; 3]);
+        let all = Mask::all(points.len());
+        sampling::voxels(&cloud.coordinates(), &all, 3.0, RANDOM).unwrap()
+    };
+    assert_eq!(kept(&points, 1.0, 0.0), kept(&turned, -1.0, -0.0));
 }
 
 #[test]

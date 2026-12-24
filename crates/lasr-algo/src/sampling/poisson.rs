@@ -49,37 +49,12 @@ pub fn poisson(
     if !(distance > 0.0 && square.is_normal()) {
         return Err(CellError::Size { size: distance });
     }
-    let lattice = Lattice::neighbourhoods(distance, coordinates, points);
-    let (mut cells, neighbours) = Cells::with_neighbours(&lattice, coordinates, points)?;
-    if let Order::Random(_) = order {
-        sort_each(&mut cells, |point| {
-            order.rank(coordinates.at(point as usize))
-        });
-    }
-    let voxel = |&start| Voxel {
-        start,
-        next: AtomicU32::new(start),
-        kept: AtomicU32::new(0),
-        waits_for: AtomicU32::new(0),
-    };
-    let sampler = Sampler {
-        order,
-        square,
-        voxels: cells.starts.par_iter().map(voxel).collect(),
-        places: cells
-            .points
-            .par_iter()
-            .map(|&point| coordinates.at(point as usize))
-            .collect(),
-        points: &cells.points,
-        kept: cells.points.par_iter().map(|_| AtomicU32::new(0)).collect(),
-        neighbours,
-    };
+    let sampler = Sampler::new(coordinates, points, distance, order)?;
     sampler.run();
     let mut gone = points.clone();
-    for voxel in 0..cells.len() {
+    for voxel in 0..sampler.neighbours.len() {
         let kept = sampler.kept(voxel);
-        kept.for_each(|place| gone.remove(cells.points[place] as usize));
+        kept.for_each(|place| gone.remove(sampler.points[place] as usize));
     }
     Ok(gone)
 }
@@ -120,13 +95,13 @@ struct Voxel {
     waits_for: AtomicU32,
 }
 
-struct Sampler<'a> {
+struct Sampler {
     order: Order,
     square: f64,
     /// The voxels, and one that starts where the last ends.
     voxels: Vec<Voxel>,
     /// The points of the voxels, those of each in the order they are decided.
-    points: &'a [u32],
+    points: Vec<u32>,
     /// Where they are.
     places: Vec<[f64; 3]>,
     /// From the start of each voxel on, which of its points it kept.
@@ -134,7 +109,42 @@ struct Sampler<'a> {
     neighbours: Vec<Neighbours>,
 }
 
-impl Sampler<'_> {
+impl Sampler {
+    /// Every voxel with all its points undecided.
+    fn new(
+        coordinates: &Coordinates,
+        points: &Mask,
+        distance: f64,
+        order: Order,
+    ) -> Result<Self, CellError> {
+        let lattice = Lattice::neighbourhoods(distance, coordinates, points);
+        let (mut cells, neighbours) = Cells::with_neighbours(&lattice, coordinates, points)?;
+        if let Order::Random(_) = order {
+            sort_each(&mut cells, |point| {
+                order.rank(coordinates.at(point as usize))
+            });
+        }
+        let voxel = |&start| Voxel {
+            start,
+            next: AtomicU32::new(start),
+            kept: AtomicU32::new(0),
+            waits_for: AtomicU32::new(0),
+        };
+        Ok(Self {
+            order,
+            square: distance * distance,
+            voxels: cells.starts.par_iter().map(voxel).collect(),
+            places: cells
+                .points
+                .par_iter()
+                .map(|&point| coordinates.at(point as usize))
+                .collect(),
+            kept: cells.points.par_iter().map(|_| AtomicU32::new(0)).collect(),
+            points: cells.points,
+            neighbours,
+        })
+    }
+
     /// Rounds in which each voxel that may go on decides what it can. The voxel
     /// that has the first of all undecided points decides at least that one, and
     /// one that waits does so for a voxel that has an earlier point, and is woken
@@ -274,5 +284,25 @@ impl Sampler<'_> {
     #[inline]
     fn rank(&self, place: usize) -> (u64, u32) {
         (self.order.rank(self.places[place]), self.points[place])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lasr_core::attribute::Scaling;
+
+    /// What another thread may do between the two looks at the voxels around.
+    #[test]
+    fn a_point_kept_since_the_first_look_is_seen() {
+        // At a distance of 7 the first two stay, in one voxel, and the third, in
+        // the next, is too near to the second.
+        let x = [0, 7, 9];
+        let coordinates = Coordinates::new([&x, &[0; 3], &[0; 3]], [Scaling::IDENTITY; 3]);
+        let sampler = Sampler::new(&coordinates, &Mask::all(3), 7.0, Order::Cloud).unwrap();
+        assert_eq!(sampler.neighbours.len(), 2);
+        assert_eq!(sampler.stays(1, 2), Err(0));
+        assert!(sampler.advance(0, &mut Vec::new()));
+        assert_eq!(sampler.stays(1, 2), Ok(false));
     }
 }

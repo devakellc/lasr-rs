@@ -8,8 +8,8 @@
 //! and no point is outside.
 //!
 //! Points are put together by sorting the numbers of their cells, so that the
-//! memory goes by the points and never by the box: 16 or 32 bytes a point
-//! while they are sorted, then 4 a point and 4 a cell.
+//! memory goes by the points and never by the box: up to 32 bytes a point while
+//! they are sorted, then 4 a point and 4 a cell, or 44 with its neighbours.
 
 use std::fmt;
 use std::ops::Range;
@@ -82,8 +82,8 @@ impl<'a> Coordinates<'a> {
         self.scaling[axis].coordinate(self.stored[axis][point])
     }
 
-    /// The least and the greatest coordinate on each axis of the points of a
-    /// mask; `None` when it has none.
+    /// The two coordinates on each axis between which the points of a mask lie,
+    /// the greater first where the scale is negative; `None` when it has none.
     fn bounds(&self, points: &Mask) -> Option<[[f64; 2]; 3]> {
         assert_eq!(points.len(), self.len(), "the mask of another cloud");
         let of_block = |start: usize| {
@@ -108,11 +108,7 @@ impl<'a> Coordinates<'a> {
         if joined[0][0] > joined[0][1] {
             return None;
         }
-        Some([0, 1, 2].map(|axis| {
-            let [a, b] = joined[axis].map(|stored| self.scaling[axis].coordinate(stored));
-            // A negative scale turns them round.
-            [a.min(b), a.max(b)]
-        }))
+        Some([0, 1, 2].map(|axis| joined[axis].map(|stored| self.scaling[axis].coordinate(stored))))
     }
 }
 
@@ -254,12 +250,12 @@ impl Lattice {
         let bounds = coordinates.bounds(points).unwrap_or_default();
         Self {
             axes: [2, 1, 0].map(|of| {
-                let [low, high] = bounds[of];
+                let [a, b] = bounds[of];
                 Some(Axis {
                     of,
                     // The numbers are off by 2⁻²² at most: less than 10⁻⁴.
-                    size: f64::max(distance * 1.0001, (high - low) / (1u64 << 30) as f64),
-                    origin: low,
+                    size: f64::max(distance * 1.0001, (b - a).abs() / (1u64 << 30) as f64),
+                    origin: a,
                     snaps: false,
                 })
             }),
@@ -462,10 +458,10 @@ fn group(
         let ends = bounds[axis.of].map(|coordinate| axis.number(coordinate));
         let finite = axis.size.is_finite() && bounds[axis.of].iter().all(|end| end.is_finite());
         if !finite || ends.iter().any(|end| end.abs() > MOST) {
-            let [low, high] = bounds[axis.of];
+            let [a, b] = bounds[axis.of];
             return Err(CellError::TooFine {
                 size: axis.size.abs(),
-                coordinate: if low.abs() > high.abs() { low } else { high },
+                coordinate: if a.abs() > b.abs() { a } else { b },
             });
         }
         // Exact: whole numbers of at most 40 bits.

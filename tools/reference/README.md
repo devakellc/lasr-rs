@@ -24,6 +24,7 @@ without any tool (spec VF-1, VF-2).
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
+| [voxels.py](voxels.py) | Records what lasR's stages on voxels and cells keep, classify and sort of four small clouds, into `tests/golden/voxels` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
 The corpus is described in [tests/corpus/README.md](../../tests/corpus/README.md)
@@ -128,6 +129,8 @@ tools/reference/run.sh info              # compare lasr info with pdal info
 tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
+tools/reference/run.sh voxels            # tests/golden/voxels from lasR
+tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -144,6 +147,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
+`tests/golden/voxels` for `voxels`,
 `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 

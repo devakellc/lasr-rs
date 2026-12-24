@@ -19,7 +19,7 @@
 //! is.
 //!
 //! Of phase 3 there are the kernels on voxels and cells: [`sampling`],
-//! [`isolated`] and [`sorting`] (FX-17 to FX-21).
+//! [`isolated`] and [`sorting`] (FX-17 to FX-22).
 
 #![forbid(unsafe_code)]
 

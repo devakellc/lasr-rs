@@ -84,3 +84,31 @@ fn gather_bytes(width: NonZeroU16, data: &[u8], order: &[u32]) -> Column {
     // `out` holds whole values.
     Column::from_bytes(width, out).unwrap_or_else(|e| unreachable!("{e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::removal::tests::{cloud, picked};
+
+    #[test]
+    fn a_cloud_is_put_into_an_order_with_all_its_columns() {
+        for n in [0, 1, 1000, WORK + 5] {
+            let mut sorted = cloud(n);
+            // X and Y are the numbers of the points: rows from the greatest Y.
+            let order = by_cells(&Coordinates::of(&sorted), 10.0).unwrap();
+            reorder(&mut sorted, &order).unwrap();
+            // Rows are closed to the north.
+            let mut expected: Vec<usize> = (0..n).collect();
+            expected.sort_by_key(|&i| std::cmp::Reverse(i.div_ceil(10)));
+            assert_eq!(sorted, picked(&cloud(n), &expected), "{n}");
+            let again = by_cells(&Coordinates::of(&sorted), 10.0).unwrap();
+            assert!(again.into_iter().eq(0..n as u32));
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "beyond the cloud")]
+    fn an_order_of_other_points_panics() {
+        let _ = reorder(&mut cloud(2), &[0, 2]);
+    }
+}

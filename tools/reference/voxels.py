@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes tests/golden/voxels: what lasR's stages on voxels and cells keep,
 classify and sort, for the tier 1 tests of the kernels of lasr-algo (spec
-FX-17 to FX-21).
+FX-17 to FX-22).
 
 Run inside the reference image, through run.sh:
 
