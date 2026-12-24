@@ -169,6 +169,22 @@ mod tests {
         assert_eq!(wrong[1..], [need(20.0, 0.0); 4]);
         let distances: Vec<f64> = all.iter().map(|need| need.distance).collect();
         assert_eq!(distances, [20.0, 21.0, 20.0, 23.0, 24.0]);
+        // 4 takes from 1 and 3: it comes on top of the larger, whichever is named first.
+        for both in [[1, 3], [3, 1]] {
+            let sources = |stage| {
+                if stage == 4 {
+                    both.to_vec()
+                } else {
+                    Vec::new()
+                }
+            };
+            for (of_3, of_4) in [(3.0, 7.0), (0.5, 5.0)] {
+                let mut own = own;
+                own[3] = Some(need(of_3, 0.5));
+                let (all, _) = add_up(&own, sources, |_| false);
+                assert_eq!(all[4].distance, of_4);
+            }
+        }
     }
 
     #[test]
