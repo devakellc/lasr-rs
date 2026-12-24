@@ -1079,6 +1079,9 @@ What P2a-4c leaves to the parts that build on it:
 - P2a-4d, the longest unit. `ByteSource::max_unit_bytes` gives the bound of the
   run for a source, local or remote, and `Error::UnitTooLarge` the error, which
   names the unit: `CopcFile::nodes` shows how. It is asked before the unit is.
+- P2a-4b, P2a-4f. A dataset or a COPC file is opened once in a run and shared by
+  its chunks: each opening more asks for the hierarchy again, whose text is no
+  longer kept (IO-11).
 - P2a-4b, the budget. The engine makes the settings of its `ByteSources` with
   `SchedulerSettings::with_budget(budget)` and takes `reserved_bytes()` off the
   budget first (EN-23). What a hostile server can make arrive beyond that is in

@@ -6450,7 +6450,7 @@ P2a-4c, what the I/O layer keeps and how far it reads ahead (2026-12-24):
   give the text of a page back once it is parsed. A COPC file whose hierarchy
   could not be read to its end goes on with the pages that are missing, where it
   read them all again. A second opening of an EPT dataset in one run asks for its
-  metadata again.
+  `ept.json` and pages again, and one of a COPC file for its pages.
 - IO-12: the cache of read units, `Units`, with what is dropped first, when it is
   asked for again, and what becomes of units that fail or that nobody needs.
 - IO-14 orders requests by chunk, counts bytes until they are decoded, and stops
