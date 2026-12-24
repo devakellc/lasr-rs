@@ -22,6 +22,7 @@
 
 pub mod attributes;
 pub mod counts;
+pub mod delaunay;
 mod error;
 pub mod filter;
 pub mod mask;

@@ -62,6 +62,16 @@ const PARTS: i64 = 1 << 16;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place([i64; 2]);
 
+impl Place {
+    /// The site at the place or before it along both axes, `None` beyond the
+    /// numbers that can be stored.
+    #[inline]
+    pub(crate) fn floor(self) -> Option<Site> {
+        let [x, y] = self.0.map(|v| i32::try_from(v.div_euclid(PARTS)).ok());
+        Some([x?, y?])
+    }
+}
+
 impl From<Site> for Place {
     fn from(site: Site) -> Self {
         Self(site.map(|v| i64::from(v) * PARTS))
@@ -159,6 +169,17 @@ impl Plane {
         };
         (x.is_finite() && y.is_finite())
             .then(|| Place([along(x, self.axes[0]), along(y, self.axes[1])]))
+    }
+
+    /// The length of a step along each axis.
+    pub(crate) fn steps(&self) -> [f64; 2] {
+        self.axes.map(|axis| axis.scale().abs())
+    }
+
+    /// The lengths of the steps as whole numbers, as the test of the circle
+    /// takes them.
+    pub(crate) fn weights(&self) -> [i64; 2] {
+        self.weights
     }
 
     /// The square of the distance between two sites, in the unit of the
