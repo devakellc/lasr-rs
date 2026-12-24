@@ -334,6 +334,9 @@ with evidence; the step is named.
 | D290 | A point exactly at the radius | It is outside: circles and spheres are open, boxes and triangles closed. Answers OQ-261 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D311 | Parameters of `classify_with_csf` that make no sense | A `time_step` of 0 or less and a `class_threshold` below 0 are errors before the run; a `class_threshold` of 0 is taken. lasR takes them all. Answers OQ-284 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D312 | A coordinate that is NaN or infinite, for `classify_with_csf` | An error that names the point: the scale or offset of the file is damaged, and nothing else would say so. Answers OQ-285 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D313 | The marks that lasR's search for heights leaves on the cloth | They stay as in lasR, bit for bit being the measure of this stage (D255), though they look like a flag that was not put back. Answers OQ-286 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5046,10 +5049,6 @@ for the filters of cells, whose needs are in their own requirements.
   that pass the filter, and only these get the class (EN-29, V301). The mean and
   the deviation of `sor` are those of a chunk with its buffer, as in lasR
   (OQ-254).
-- **ST-18.** `classify_with_csf`. The points that pass the filter and have `class`
-  already are set to 0 first; ground gets `class`, but for points of class 9,
-  which keep it, as in lasR. The classes are those of lasR on one thread
-  (OQ-255), and depend on the chunk (OQ-256).
 - **ST-19.** `classify_with_ptd`. Points of `class` that pass the filter are set
   to 1 first, and no others (V300). Ground gets `class`, class 9 included, and
   outliers class 7, as in lasR: of the 3,897 points of class 9 of
@@ -5134,6 +5133,46 @@ The stages are parts of phase 3.
   over all of them, whatever the size of the cells in which the changes are
   noted. The memory is known beforehand (EN-13): at most 156 bytes for each
   point, of which 64 are for the cells.
+
+### 8.5 The cloth of `classify_with_csf`
+
+`lasr_algo::csf` finds the ground among points, and the stage around it sets the
+classes. Its buffer need is in the table of 8.3.
+
+- **ST-18.** `classify_with_csf`. A port of the CSF library as lasR ships it. The
+  points that pass the filter and have `class` already are set to 0 first; ground
+  gets `class`, but for points of class 9, which keep it, as in lasR. The classes
+  are those of lasR on one thread (OQ-255), and depend on the chunk (OQ-256). The
+  heights of the cloth and the ground points are lasR's bit for bit, for any
+  number of threads (EN-40).
+  - The cloud is turned upside down and the cloth falls on it: it starts 0.05 under
+    the lowest point and moves up to the ground. It has a particle every
+    `cloth_resolution`, two beyond the box of the points on each side:
+    `floor(width / resolution) + 4` by `floor(height / resolution) + 4`. So it
+    depends on the points of the chunk, buffer included, as in lasR.
+  - The height of the ground under a particle is that of the nearest point among
+    those whose nearest particle it is, the first of equally near ones; without
+    one, that of the next particle that has one in its row, to the east before the
+    west, then in its column, to the south before the north, then the first that
+    lasR's search from neighbour to neighbour meets.
+  - In a step every particle falls and is drawn together with its 16 neighbours,
+    in lasR's order: particles row by row, each with its neighbours in the order
+    in which lasR enters them. A particle that meets the ground stays there. The
+    steps end after `iterations`, or when the largest movement is under 0.005 and
+    not 0.
+  - Arithmetic is in `f64`, without fused multiply-add (V325). `cloth_resolution`,
+    `class_threshold` and `time_step` are rounded to `f32` first, as in lasR: 0.65
+    is 0.64999998.
+  - Threads work on bands of 8 rows, each band 4 columns per row behind the one
+    before. Two particles have a neighbour in common only within 4 rows and 4
+    columns, so that the order of any two such particles is that of one thread.
+  - The memory is known before any is taken: 25 bytes for a particle, 30 with
+    `slope_smooth`, and one for each point; 100 MB for a square of 1 km at 0.5 m.
+    More than 2³¹ − 1 particles, as many as lasR can count, are an error, and so
+    are a coordinate that is not finite and a `cloth_resolution` that the
+    coordinates cannot tell apart (OQ-285, V327).
+  - `cloth_resolution` and `time_step` must be above 0, `class_threshold` 0 or more
+    (OQ-284).
 
 ## 9. Command line
 
@@ -5820,6 +5859,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V322 | `classify_with_ptd` leaves out, in each pass, the points whose cell of 1 unit had no change in the pass before, also when the present pass has already changed it, so that the size of the cells is a part of the result: with cells of 5 units in place of 1, 5 of some 72,700 ground points differ (the first 300,000 points of a benchmark tile, `res` 20, lasR's code compiled with either size) | A point is left out only when nothing changed since it was looked at (AL-8) | The cells are there for speed |
 | V323 | `spikefree` sorts by Z in single precision and `classify_with_ptd` by Z, both with `std::sort`, which leaves the order of equal heights open. The same points in another order in the file give another surface: 25 of 6,938 cells differ, by up to 12.6 m (the first 300,000 points of a benchmark tile, 1 m cells, `freeze_distance` 2, lasR's code compiled alone) | An order without ties (AL-7, OQ-281) | EN-40 |
 | V324 | The outer square of the incremental triangulation has its corners 10⁸ units from the middle of the box of the points | At the ends of the numbers that can be stored (AL-6, OQ-280). Slivers along the hull are missing in both, but not the same ones | Every test is on whole numbers, and the box decides nothing |
+| V325 | The heights of the cloth of `classify_with_csf` depend on how lasR was compiled: where the compiler fuses multiplications and additions, as GCC does by default on processors that can, their last bits differ in every one of the 7 cases of `tests/golden/csf/large.txt`. No class did there (lasR's code compiled by GCC 15 for x86-64-v3 with and without `-ffp-contract=off`; the second gives the results of the reference image) | Those of the reference image, without fusing (ST-18) | The same on every platform |
+| V326 | A particle whose row and column hold no height makes `classify_with_csf` search among its neighbours, each from scratch over an area that grows with the square of the distance: with two points in opposite corners of a square, 0.15 s for one of 20 m, 2.5 s for 40 m and 24 s for 60 m at 0.5 m, before the first step (lasR's code, compiled for this) | The same heights from one pass over the cloth: 6 ms for 60 m, 1.4 s for 1 km (ST-18) | A chunk with a few points far apart does not hang |
+| V327 | `classify_with_csf` reads memory that is not its own for a point at the end of a box whose width rounds down to a whole number of steps while the place of the point rounds up, such as from 0.1 to 0.1 + 2 steps of 0.1 (its weight is next to nothing), and for a `rigidness` below 0. The count of particles overflows for a `cloth_resolution` of 0 or a box of 10⁹ m (lasR's code run under the sanitizers of GCC) | The last particle is taken for the one beyond; the parameters and such a box are errors (ST-18) | Defect |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 
@@ -6047,6 +6089,9 @@ they stay cheap:
 | OQ-279 | A point on the side between a frozen triangle and one that is not (AL-7). Options: (a) it is refused, as in the frozen triangle, as built; (b) it splits both, as lasR does when it finds the other triangle first (V321), and both halves of the frozen one stay frozen; (c) as lasR, whichever is found first. With (a) the point is lost for the triangle beyond too, which for points of a survey is rare and for gridded ones is not. Recommendation: (a). Answered on 2026-12-24 (D284): (a) | Answered; built |
 | OQ-280 | The outer square of the incremental triangulation (AL-6). Options: (a) at the ends of the numbers that can be stored, as built: the triangles depend on the points alone, but a cloud whose X and Y are both stored as numbers near ±2³¹ loses more slivers along its hull, and a point on the last step is refused, which the stage reports; (b) around the box of the points, as lasR: the box is a part of the result, and points in the whole range of the numbers do not fit; (c) corners at infinity, which loses no sliver, with a test of its own for every triangle along the hull. Recommendation: (a). Answered on 2026-12-24 (D285): (a) | Answered; built |
 | OQ-281 | The order of points at one height, where the order decides the result: `classify_with_ptd` and `spikefree` (AL-7). lasR leaves it open (V323). Options: (a) by the place in the cloud, so that the order of the points in the file is a part of the result, and that of the files of a chunk; (b) by X, then Y, then the place in the cloud: the surface is a function of the set of points, for one more comparison between equal heights. Recommendation: (b). Answered on 2026-12-24 (D286): (b) for `spikefree`, (a) in lasR's order for `classify_with_ptd` | Answered |
+| OQ-284 | Parameters of `classify_with_csf` that lasR takes and that make no sense: a `time_step` below 0, which counts as its square, or 0, with which nothing falls, and a `class_threshold` below 0, with which nothing is ground. Options: (a) errors, as built, with a `class_threshold` of 0 taken; (b) as lasR. Recommendation: (a). Answered on 2026-12-24 (D311): (a) | Answered; built in the kernel |
+| OQ-285 | A NaN or an infinity among the coordinates for `classify_with_csf`, which only a file with a damaged scale or offset can hold. lasR computes a place in the cloth from it that is not there (read in the code). Options: (a) an error that names the point, as built; (b) such points are not ground, and the cloth is laid on the others. Recommendation: (a): a cloud with such a point is damaged, and nothing else would say so. Answered on 2026-12-24 (D312): (a) | Answered; built in the kernel |
+| OQ-286 | The marks that lasR's search for heights leaves on the cloth of `classify_with_csf`. A marked particle is not smoothed by `slope_smooth`, and stands for the first particle of a group beside it; which are marked depends on the empty rows and columns. It looks like a flag that was not put back. Without the marks the results for `Topography.las` and `MixedConifer.las` are the same to the bit, since only corners have them. Options: (a) as lasR, as built; (b) no marks: simpler, and other classes for clouds with empty rows and columns. Recommendation: (a), bit for bit being the measure. Answered on 2026-12-24 (D313): (a) | Answered; built |
 
 ## 15. References
 
@@ -8002,6 +8047,12 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 - The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
   (V18).
 - New: OQ-211 to OQ-213.
+
+P3c-3a, the kernel of `classify_with_csf` as a function of columns (2026-12-24),
+in `lasr_algo::csf`:
+
+- New: 8.5 with ST-18, which gives the cloth, its order, its memory and what it
+  refuses; V325 to V327; OQ-284 to OQ-286.
 
 P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
 

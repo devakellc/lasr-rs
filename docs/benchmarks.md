@@ -3308,6 +3308,38 @@ what would be fetched without a shared cache.
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
 
+## P3c-3a: the cloth of `classify_with_csf`
+
+`lasr_algo::csf::classify` with the default parameters (ST-18), and lasR's class
+`CSF` with one thread, compiled from its source at `c16f7aa9` by GCC 15 with
+`-O2 -ffp-contract=off`. Measured on 2026-12-24 on 36 logical CPUs (18 cores) of
+a Xeon Platinum 8124M at 3.0 GHz, which other jobs shared: the load average was
+30 to 80. Seconds, without the reading of the points; the best of 3 runs for the
+first two clouds, one run for the third. The ground points of lasR and of
+lasr-rs are the same ones for the first two; for the third lasR's were not
+compared.
+
+| Points | Particles | Steps | lasR, 1 thread | 1 thread | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|---|---|
+| `Topography.las`, 73,403 | 330,625 | up to 500 | 5.11 | 0.99 | 0.56 | 0.35 | | |
+| 200 m square of the first benchmark tile, 2,077,616 | 163,216 | 88 | 2.71 | 0.55 | 0.35 | 0.36 | | |
+| The whole tile, every tenth point, 4,524,333 | 4,016,016 | 173 | 156 | 19.6 | 10.3 | 6.6 | 4.7 | 4.5 |
+
+- One thread is about 5 to 8 times as fast as lasR: 8 rows are worked on side by
+  side, and their particles lie side by side in memory.
+- A thread gets 65,536 particles at least, so that the second cloud uses 2. The
+  wavefront gives 1.9, 2.9 and 4.2 times the speed on 2, 4 and 8 threads for the
+  third, and no more with 16: each thread stays some 100 columns of 2,004 behind
+  the one before.
+- On a machine with several times more work than CPUs, threads that wait for each
+  other lose more than they gain: at a load average of 290 the third cloud took
+  33 s on one thread and 179 s on 4, before the waiting was made more patient.
+  The result is the same.
+
+```sh
+cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16
+```
+
 ## P3a-1: the spatial indexes
 
 Measured on 2026-12-24 on the first 10 million points of the first benchmark

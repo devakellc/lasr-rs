@@ -18,6 +18,7 @@ without any tool (spec VF-1, VF-2).
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [raster_filter_cases.cpp](raster_filter_cases.cpp), [raster_filter_cases.py](raster_filter_cases.py) | Filter rasters with lasR's own `focal` and `pit_fill`, into `tests/golden/raster_filters` |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
+| [csf_cases.cpp](csf_cases.cpp), [csf_cases.py](csf_cases.py) | Run lasR's own cloth simulation on one thread, into `tests/golden/csf` |
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
@@ -121,6 +122,8 @@ tools/reference/run.sh golden            # tests/golden from the last run
 tools/reference/run.sh golden --check    # fail if a golden file would change
 tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
 tools/reference/run.sh grid --check      # fail if it would change
+tools/reference/run.sh csf               # tests/golden/csf from lasR
+tools/reference/run.sh csf --check       # fail if it would change
 tools/reference/run.sh delaunay          # tests/golden/delaunay, delaunator
 tools/reference/run.sh delaunay --check  # fail if it would change
 tools/reference/run.sh filters           # tests/golden/raster_filters from lasR
@@ -154,7 +157,7 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/delaunay` for `delaunay`,
+`tests/golden/csf` for `csf`, `tests/golden/delaunay` for `delaunay`,
 `tests/golden/raster_filters` for `filters`,
 `tests/golden/index` for `index`, `tests/golden/inputs` for `inputs`,
 `tests/golden/lax` for `lax`,
@@ -199,6 +202,14 @@ It needs no run of the corpus and takes some 20 seconds.
 fixtures: the nearest, those within a radius, those of circles, rectangles and
 triangles (spec SX-1 to SX-5). It needs no run of the corpus and takes some
 seconds.
+
+`csf` compiles `csf_cases.cpp` with the same compiler and flags, links it with
+the `lasR.so` of the R package of the image, and has the class `CSF` of
+`src/vendor/csf` classify clouds that the script makes and lasR's two large
+fixtures, with one thread and the parameters of the stage (spec ST-18). It needs
+no run of the corpus and takes less than a minute. Compiled for a processor with
+fused multiply-add, as the compiler of a newer Ubuntu does unasked, lasR's code
+gives other last bits (V325).
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
 synthetic and lasR's, and writes for each its point count, its bounds and

@@ -115,6 +115,8 @@ jobs:
       - run: tools/reference/run.sh filters --check
       # Neighbours and points of shapes found by lasR's own indexes (SX-1 to SX-5).
       - run: tools/reference/run.sh index --check
+      # What lasR's cloth simulation makes of clouds on one thread (ST-18).
+      - run: tools/reference/run.sh csf --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from

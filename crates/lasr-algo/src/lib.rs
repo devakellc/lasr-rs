@@ -24,12 +24,14 @@
 //! [`isolated`] and [`sorting`] (FX-17 to FX-22). The spatial indexes of phase 3
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
 //! cell (SX-1 to SX-6).
+//! [`mod@csf`] finds ground points by a cloth simulation (ST-18).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
 pub mod cells;
 pub mod counts;
+pub mod csf;
 pub mod delaunay;
 mod error;
 pub mod filter;
