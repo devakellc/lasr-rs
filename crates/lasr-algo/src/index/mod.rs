@@ -170,6 +170,11 @@ impl<'a, const D: usize> Points<'a, D> {
         self.mask.map_or(self.columns[0].len(), Mask::count)
     }
 
+    /// How many points the cloud has, those that do not count included.
+    pub fn cloud_len(&self) -> usize {
+        self.columns[0].len()
+    }
+
     fn item(&self, point: usize) -> Item<D> {
         Item {
             at: self.columns.map(|column| column[point]),

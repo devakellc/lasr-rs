@@ -4,12 +4,14 @@ use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use lasr_core::{Crs, PointCloud, Schema};
+use lasr_algo::Matrix;
+use lasr_core::{Crs, PointCloud, RasterView, Schema};
 
 use crate::describe::Description;
 use crate::output::{OutputFiles, OutputPath};
 use crate::pipeline::{self, Operation, Pipeline, ProductKind, StageName};
 use crate::plan;
+use crate::platform::Signal;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
 use crate::run::{RunningChunk, TileTimes};
@@ -40,6 +42,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// | [`take`](Self::take) | thread of the chunk | after it | for each batch, in reading order |
 /// | [`end`](Self::end) | thread of the chunk | once | once |
 /// | [`commit`](Self::commit) | thread of the chunk | when every stage of the chunk has ended | the same |
+/// | [`merge`](Self::merge) | thread of the chunk | when every stage has committed | the same |
 ///
 /// On the pool nothing may wait (EN-19): not for a file, not for an output, and not
 /// for the pool itself but through a loop of rayon. The thread of the chunk may; what
@@ -101,21 +104,29 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///    the budget may be exceeded meanwhile.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
-///    That of the stage it reads from is added by the plan.
+///    That of the stage it reads from is added by the plan. A need of whole cells says
+///    how large they are ([`BufferNeed::cell`](crate::describe::BufferNeed::cell)): it
+///    grows where a matrix has turned the points (D323).
 ///
 /// A product of the run, such as a matrix, is made in [`prepare`](Self::prepare), or
 /// before, and shown by [`product`](Self::product). It counts in the reservations of
 /// the run (EN-23).
 ///
 /// To take one: [`Setup::connection`] tells what the stage is connected to, before the
-/// run, and [`StageChunk::connected`] gives the product, as the type of its maker. The
+/// run. A raster has several makers, each with a type of its own: it is asked for by
+/// [`StageChunk::connected_raster`], as a [`RasterView`], and never by type, and the type
+/// of each maker says how it is one ([`Connectable::raster`]). How many bands it has and
+/// what they are called is known before the run, also to the checks of the plan:
+/// [`Pipeline::bands`](pipeline::Pipeline::bands) of the stage that the connection names,
+/// or of the stage itself for those of the raster that it makes. A triangulation has one
+/// type for all makers, as a matrix has, and [`StageChunk::connected`] gives it. The
 /// product of the run is there in every call, also in a streaming run; that of a chunk
 /// makes the run load its chunks ([`Loads::Connection`](crate::describe::Loads)), and
 /// is there from [`begin`](Self::begin) on. Both live longer than every state.
 ///
 /// ```
-/// use std::sync::Arc;
-/// use lasr_core::PointCloud;
+/// use std::ops::Range;
+/// use lasr_core::{Cell, PointCloud, RasterView};
 /// use lasr_engine::engine::{Connectable, Execute, Points, StageChunk};
 /// use lasr_engine::pipeline::ProductKind;
 ///
@@ -129,14 +140,35 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///     fn held(&self) -> usize {
 ///         size_of::<Self>()
 ///     }
+///
+///     fn raster(&self) -> Option<&dyn RasterView> {
+///         Some(self)
+///     }
+/// }
+///
+/// impl RasterView for OneCell {
+///     fn bands(&self) -> usize {
+///         1
+///     }
+///     fn value(&self, band: usize, cell: Cell) -> Option<f32> {
+///         assert_eq!(band, 0, "a raster without this band");
+///         self.0.map(|mean| mean as f32).filter(|_| cell == Cell { row: 0, col: 0 })
+///     }
+///     // ...
+/// #     fn cell(&self, _: f64, _: f64) -> Option<Cell> { Some(Cell { row: 0, col: 0 }) }
+/// #     fn centre(&self, _: Cell) -> [f64; 2] { [0.0; 2] }
+/// #     fn raster_size(&self) -> [u32; 2] { [1; 2] }
+/// #     fn rows(&self) -> Range<u32> { 0..1 }
+/// #     fn cols(&self) -> Range<u32> { 0..1 }
+/// #     fn complete(&self) -> [Range<u32>; 2] { [0..1, 0..1] }
 /// }
 ///
 /// /// A stage that takes it.
 /// fn take() -> impl Execute {
 ///     Points(|chunk: &StageChunk<'_>, points: &mut PointCloud| {
-///         let mean: &OneCell = chunk.connected()?;
+///         let raster = chunk.connected_raster()?;
 ///         // ...
-/// #       let _ = (mean.0, points);
+/// #       let _ = (raster.value(0, Cell { row: 0, col: 0 }), points);
 ///         Ok(())
 ///     })
 /// }
@@ -151,6 +183,10 @@ pub trait Execute: Sync {
     type Output: Send + 'static;
     /// What the outputs of the chunks are joined into.
     type Sum: Default + Send;
+
+    /// What the run is, before anything else is asked of the stage. It comes with
+    /// [`needs`](Self::needs), and creates nothing.
+    fn told(&mut self, _run: RunKind) {}
 
     /// The memory to set aside for the stage in a run with so many threads.
     fn needs(&self, _threads: usize) -> Needs {
@@ -240,11 +276,22 @@ pub trait Execute: Sync {
         Ok(())
     }
 
+    /// Every stage of the chunk has [committed](Self::commit): nothing of the chunk can
+    /// fail any more but with the run. Adds to what chunks make together in any order,
+    /// such as the cells of a raster (D269).
+    ///
+    /// # Errors
+    ///
+    /// Any ends the run, also when it keeps going: chunks may be there in part.
+    fn merge(&self, _chunk: &StageChunk<'_>, _output: &mut Self::Output) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// The memory that an output keeps while it waits for the chunks before it, in
     /// bytes, beyond the first KiB or so, which is counted for every chunk. When the
     /// outputs that wait have no room left, a chunk waits with its own, which its
     /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
-    /// Called once, after [`commit`](Self::commit).
+    /// Called once, after [`merge`](Self::merge): a panic ends the run, as there.
     ///
     /// The room is a sixteenth of the budget: outputs that are large beside it and
     /// should not hold the chunks back go through a [sink](Self::sink), which has a
@@ -288,6 +335,15 @@ pub trait Execute: Sync {
     fn result(&self, run: &StageRun<'_>, sum: Self::Sum) -> Result<Option<StageResult>, Error>;
 }
 
+/// What a stage is told of the run that is to begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunKind {
+    /// The memory of the run, in bytes (EN-22).
+    pub budget: u64,
+    /// Whether it goes on after a chunk that failed (EN-44).
+    pub keep_going: bool,
+}
+
 /// What a stage makes for later stages that connect to it (EN-32): see
 /// [`Execute`](Execute#products).
 pub trait Connectable: Any + Send + Sync {
@@ -296,6 +352,12 @@ pub trait Connectable: Any + Send + Sync {
 
     /// The bytes of memory that it holds.
     fn held(&self) -> usize;
+
+    /// The product as the window of a raster when its [`kind`](Self::kind) is
+    /// [`ProductKind::Raster`], else `None`: the stages that take a raster read it by
+    /// [`StageChunk::connected_raster`] alone, and [`StageChunk::give`] refuses one that
+    /// is `None` here.
+    fn raster(&self) -> Option<&dyn RasterView>;
 }
 
 /// The stage whose product a stage takes.
@@ -315,6 +377,8 @@ pub struct Connection {
 pub struct Needs {
     /// For the whole run, taken off the budget before the chunks (EN-23): the pieces
     /// that wait at its output ([`WAITING_MEMORY`](runner::WAITING_MEMORY)), a store.
+    /// A [product of the run](Execute::product) is part of it: the larger of this and of
+    /// what the product [holds](Connectable::held) counts, not their sum.
     pub run: u64,
     /// For each chunk that runs, whatever its size, added to its estimate (EN-24).
     /// What goes by the points or the area is in [`Description::memory`].
@@ -429,6 +493,14 @@ impl<'p, 'c> Setup<'p, 'c> {
         self.plan.pipeline().is_taken(self.index)
     }
 
+    /// The matrix from the coordinates that are read, in which the plan has the chunks,
+    /// their core regions and the box of the catalog, to those that the stage gets;
+    /// `None` when they are the same. Whoever compares a place with a region takes it
+    /// back first, by [`Matrix::inverse`] (ST-11).
+    pub fn moved(&self) -> Option<Matrix> {
+        self.plan.pipeline().moved_before(self.index)
+    }
+
     /// What it says of itself.
     pub fn description(&self) -> &'p Description {
         &self.plan.descriptions()[self.index]
@@ -437,6 +509,33 @@ impl<'p, 'c> Setup<'p, 'c> {
     /// Its name, for messages.
     pub fn name(&self) -> StageName {
         name(self.plan.pipeline(), self.index)
+    }
+
+    /// The CRS of the points where the stage is, as [`StageRun::crs`] gives it.
+    ///
+    /// # Errors
+    ///
+    /// None in a pipeline that was planned.
+    pub fn crs(&self) -> Result<Option<Crs>, lasr_core::Error> {
+        crs_at(self.plan.pipeline(), self.index, self.plan.catalog().crs())
+    }
+}
+
+/// The CRS of the points where a stage is, of which `first` is that of the first
+/// source: that of the last `set_crs` before it, when there is one.
+fn crs_at(
+    pipeline: &Pipeline,
+    stage: usize,
+    first: Option<&Crs>,
+) -> Result<Option<Crs>, lasr_core::Error> {
+    let before = pipeline.stages().iter().take(stage);
+    let set = before.rev().find_map(|stage| match stage.operation() {
+        Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
+        _ => None,
+    });
+    match set {
+        Some(given) => Ok(given?.map(|given| given.crs)),
+        None => Ok(first.cloned()),
     }
 }
 
@@ -490,9 +589,10 @@ impl<'c> StageChunk<'c> {
         self.running.runner()
     }
 
-    /// The bytes that the estimate of the chunk has for a triangulation of its points.
-    pub(super) fn densified(&self) -> u64 {
-        self.running.densified()
+    /// The bytes that the estimate of the chunk has for what one stage lays over its
+    /// points: the largest cloth or triangulation of its stages.
+    pub(super) fn laid(&self) -> u64 {
+        self.running.laid()
     }
 
     /// The chunk of the plan: its name, its place, its core region.
@@ -510,6 +610,17 @@ impl<'c> StageChunk<'c> {
     /// themselves, by its place in the catalog. `None` when no points are read.
     pub fn first(&self) -> Option<usize> {
         self.running.first()
+    }
+
+    /// Whether the points hold the X and Y that their sources give, which decide on
+    /// their cells ([`PointCloud::source_places`]).
+    pub fn keeps_places(&self) -> bool {
+        self.running.keeps_places()
+    }
+
+    /// See [`RunningChunk::spare`].
+    pub fn spare(&self) -> u64 {
+        self.running.spare()
     }
 
     /// The encodings of the GPS times of the points of the chunk that came from
@@ -545,8 +656,9 @@ impl<'c> StageChunk<'c> {
     ///
     /// # Errors
     ///
-    /// A second one, one of another kind than the stage makes for a chunk, and one
-    /// given from [`Execute::points`]: defects of the stage.
+    /// A second one, one of another kind than the stage makes for a chunk, a raster that
+    /// is none or has other bands than [`Pipeline::bands`](pipeline::Pipeline::bands)
+    /// says, and one given from [`Execute::points`]: defects of the stage.
     pub fn give(&self, product: impl Connectable) -> Result<(), Error> {
         let products = self.products.filter(|_| self.is_giving);
         let slot = products.and_then(|all| all.get(self.stage));
@@ -556,6 +668,19 @@ impl<'c> StageChunk<'c> {
             return Err(Error::Misused(
                 "a stage gives a product that it does not make",
             ));
+        }
+        if product.kind() == ProductKind::Raster {
+            let bands = product
+                .raster()
+                .map(RasterView::bands)
+                .ok_or(Error::Misused(
+                    "a stage gives a raster that cannot be read as one",
+                ))?;
+            if bands != self.pipeline.bands(self.stage).len() {
+                return Err(Error::Misused(
+                    "a stage gives a raster with another number of bands than it makes",
+                ));
+            }
         }
         if !self.pipeline.is_taken(self.stage) {
             return Ok(());
@@ -575,6 +700,27 @@ impl<'c> StageChunk<'c> {
     /// The stage has no `connect`, asks before the product is there, or for another
     /// type than its maker gave: a defect of lasr-rs.
     pub fn connected<T: Connectable>(&self) -> Result<&'c T, Error> {
+        let product: &dyn Any = self.taken()?;
+        product
+            .downcast_ref()
+            .ok_or(Error::Misused("a stage takes a product as another type"))
+    }
+
+    /// The raster that the stage takes, whichever stage made it.
+    ///
+    /// # Errors
+    ///
+    /// The stage has no `connect`, asks before the product is there, or takes one of
+    /// another kind: a defect of lasr-rs.
+    pub fn connected_raster(&self) -> Result<&'c dyn RasterView, Error> {
+        let raster = self.taken()?.raster();
+        raster.ok_or(Error::Misused(
+            "a stage takes a product that is no raster as one",
+        ))
+    }
+
+    /// The product that the stage takes.
+    fn taken(&self) -> Result<&'c dyn Connectable, Error> {
         let from = connection(self.pipeline, self.stage);
         let from = from.ok_or(Error::Misused("a stage without `connect` takes a product"))?;
         let product = match from.of_run {
@@ -584,11 +730,7 @@ impl<'c> StageChunk<'c> {
                 slot.and_then(|slot| slot.get()).map(|product| &**product)
             }
         };
-        let product = product.ok_or(Error::Misused("a stage takes a product that is not there"))?;
-        let product: &dyn Any = product;
-        product
-            .downcast_ref()
-            .ok_or(Error::Misused("a stage takes a product as another type"))
+        product.ok_or(Error::Misused("a stage takes a product that is not there"))
     }
 
     /// Something that the user should know of the chunk, once it has ended. The
@@ -628,6 +770,7 @@ pub struct StageRun<'r> {
     pub(super) stage: usize,
     /// The CRS of the first source (DM-39).
     pub(super) crs: Option<&'r Crs>,
+    pub(super) interrupted: &'r (dyn Fn() -> Option<Signal> + Sync),
     pub(super) pool: &'r Pool,
     pub(super) files: &'r OutputFiles,
     pub(super) tell: &'r (dyn Fn(Message<'_>) + Sync),
@@ -645,6 +788,20 @@ impl<'r> StageRun<'r> {
         self.files
     }
 
+    /// Whether the run is to stop: for work that takes long in
+    /// [`Execute::finish`], which asks now and then. No file of the run has its name
+    /// yet there; in [`Execute::result`] some have, and nobody asks.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Interrupted`], which is to be given back.
+    pub fn check(&self) -> Result<(), Error> {
+        match (self.interrupted)() {
+            Some(signal) => Err(Error::Interrupted(signal)),
+            None => Ok(()),
+        }
+    }
+
     /// The name of the stage, for messages.
     pub fn name(&self) -> StageName {
         name(self.pipeline, self.stage)
@@ -657,18 +814,7 @@ impl<'r> StageRun<'r> {
     ///
     /// None in a pipeline that was planned.
     pub fn crs(&self) -> Result<Option<Crs>, Error> {
-        let before = self.pipeline.stages().iter().take(self.stage);
-        let set = before.rev().find_map(|stage| match stage.operation() {
-            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
-            _ => None,
-        });
-        match set {
-            Some(given) => {
-                let given = given.map_err(|error| Error::Run(Box::new(error)))?;
-                Ok(given.map(|given| given.crs))
-            }
-            None => Ok(self.crs.cloned()),
-        }
+        crs_at(self.pipeline, self.stage, self.crs).map_err(|error| Error::Run(Box::new(error)))
     }
 
     /// Prints a text on standard error now, such as that of `info`.

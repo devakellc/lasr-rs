@@ -120,19 +120,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "sort_spatial",
         ],
     ),
-    (
-        "`classify_with_sor` and `classify_with_ipf` (P3c-2)",
-        &[
-            "classify_ipf",
-            "classify_sor",
-            "hw_classify_ipf_filter",
-            "hw_classify_sor_filter",
-        ],
-    ),
-    (
-        "`classify_with_csf` (P3c-3c)",
-        &["classify_csf", "classify_csf_chunks", "classify_csf_smooth"],
-    ),
 ];
 
 /// Whether reading this case of the corpus gives an error.
@@ -489,6 +476,39 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::ClassifyWithCsf { parameters, class } => {
+            let expected = [
+                ("class_threshold", 0.5),
+                ("cloth_resolution", 0.5),
+                ("time_step", 0.65),
+            ];
+            let expected = expected.map(|(key, default)| number(key, default) as f32);
+            let found = [
+                parameters.class_threshold,
+                parameters.cloth_resolution,
+                parameters.time_step,
+            ];
+            assert_eq!(found, expected);
+            assert!(found[0] >= 0.0 && found[1] > 0.0 && found[2] > 0.0);
+            for (key, default, found) in [
+                ("rigidness", 1.0, parameters.rigidness),
+                ("iterations", 500.0, parameters.iterations),
+                ("class", 2.0, u32::from(*class)),
+            ] {
+                assert_eq!(f64::from(found), number(key, default), "{key}");
+            }
+            assert_eq!(parameters.slope_smooth, boolean("slope_smooth"));
+        }
+        Operation::ClassifyWithSor { k, m, class } => {
+            assert_eq!(*k as f64, number("k", 10.0));
+            assert_eq!(*m, number("m", 3.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            assert_eq!(*radius, number("radius", 1.0));
+            assert_eq!(*n as f64, number("n", 0.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
         }
         Operation::LoadMatrix { matrix, check } => {
             let rows = matrix.rows();

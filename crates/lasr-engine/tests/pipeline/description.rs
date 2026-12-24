@@ -4,7 +4,7 @@
 use lasr_core::attribute::canonical;
 use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
-    BufferNeed, Description, Files, KeepsChunks, Loads, Names, Product, describe,
+    BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe,
 };
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
@@ -320,6 +320,69 @@ fn the_ground_is_found_in_the_chunk_and_its_buffer() {
     assert_eq!(found.buffer, Some(BufferNeed::of_metres(30.0)));
     assert_eq!((found.result_key, found.keeps_chunks), (None, None));
     assert_eq!(found.memory.densification.unwrap().res, 100.0);
+    assert_eq!(found.one_per_chunk, Some(OnePerChunk::Triangulation));
+}
+
+/// 8.3 and 8.5: what `classify_with_csf` reads, the buffer that it needs, and the memory
+/// of its cloth.
+#[test]
+fn a_cloth_is_laid_on_the_chunk_and_its_buffer() {
+    let found = form(
+        "classify_with_csf",
+        json!({"cloth_resolution": 0.1, "filter": ["UserData > 1"]}),
+    );
+    assert_eq!(found.loads, Some(Loads::Cloth));
+    let reads = ["X", "Y", "Z", "Classification", "UserData"];
+    assert_eq!(found.attributes.reads, names(&reads));
+    let writes = found.attributes.writes.iter().map(String::as_str);
+    assert!(writes.eq(["Classification"]));
+    // As lasR computes it, in single precision, without the tolerance of cells.
+    let width = 5.0 * f64::from(0.1f32);
+    let buffer = found.buffer.unwrap();
+    assert_eq!(
+        (buffer.by_query, buffer.by_area, buffer.cell),
+        (width, width, 0.0)
+    );
+    assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+    assert_eq!(found.memory.cloth.unwrap().cloth_resolution, 0.1);
+    // D333: no buffer makes up for a cloth of its own.
+    assert_eq!(found.one_per_chunk, Some(OnePerChunk::Cloth));
+    for name in ["reader", "summarise", "write_las", "rasterize", "nothing"] {
+        assert_eq!(form(name, json!({})).one_per_chunk, None, "{name}");
+    }
+}
+
+/// 8.3: what the stages that classify noise read, write and need.
+#[test]
+fn stages_that_classify_noise() {
+    let class = "Classification";
+    for (name, more, need) in [
+        ("classify_with_sor", json!({}), BufferNeed::of_metres(10.0)),
+        (
+            "classify_with_ipf",
+            json!({"radius": 2.5}),
+            BufferNeed {
+                cell: 2.5,
+                ..BufferNeed::of(2.5)
+            },
+        ),
+    ] {
+        let mut more = more;
+        more["filter"] = json!(["UserData > 1"]);
+        let found = form(name, more);
+        assert_eq!(found.loads, Some(Loads::Neighbours));
+        assert_eq!(
+            found.attributes.reads,
+            names(&["X", "Y", "Z", class, "UserData"])
+        );
+        assert!(found.attributes.writes.iter().eq([class]));
+        assert_eq!(found.buffer, Some(need));
+        assert_eq!((found.result_key, found.keeps_chunks), (None, None));
+        assert_eq!(found.product, Product::None);
+        // D333: only the threshold is that of the chunk.
+        let one = (name == "classify_with_sor").then_some(OnePerChunk::Threshold);
+        assert_eq!(found.one_per_chunk, one);
+    }
 }
 
 #[test]
@@ -339,6 +402,9 @@ fn what_depends_on_the_order_of_the_points() {
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
         ("classify_with_ptd", json!({}), true),
+        ("classify_with_csf", json!({}), true),
+        ("classify_with_sor", json!({}), true),
+        ("classify_with_ipf", json!({}), false),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,
@@ -374,10 +440,11 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("remove_rgb", json!({}), 0.0, false),
         ("summarise", json!({}), 0.0, false),
         ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
-        ("rasterize", json!({"method": ["max"]}), 0.0, false),
-        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("rasterize", json!({"method": ["max"]}), 24.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
         ("classify_with_ptd", filter.clone(), 8.375, false),
+        ("classify_with_csf", filter.clone(), 25.5, false),
     ] {
         let found = memory(name, more.clone());
         assert_eq!(
@@ -385,6 +452,16 @@ fn the_memory_grows_with_what_a_stage_holds() {
             (per_point, compacts),
             "{name} {more}"
         );
+    }
+    // FX-23 and FX-24, with the points that are found.
+    for (name, least, most) in [
+        ("classify_with_sor", 34.0, 34.2),
+        ("classify_with_ipf", 20.0, 20.2),
+    ] {
+        let found = memory(name, json!({})).per_point;
+        assert!((least..most).contains(&found), "{name} {found}");
+        let filtered = memory(name, filter.clone()).per_point;
+        assert_eq!(filtered, found + 0.125, "{name}");
     }
     // The widest column, and the flags twice.
     let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
@@ -395,8 +472,11 @@ fn the_memory_grows_with_what_a_stage_holds() {
     assert_eq!(deleted.for_schema(&schema), 10.125);
     assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
     let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
-    assert_eq!(raster(1).per_area, 8.0);
-    assert_eq!(raster(2).per_area, 2.0);
+    assert_eq!((raster(1).patch_per_area, raster(1).per_area), (8.0, 0.0));
+    assert_eq!(
+        (raster(2).patch_per_area, raster(2).patch_per_point),
+        (2.0, 16.0)
+    );
 }
 
 /// Every stage of every pipeline of the corpus that can be read, in the

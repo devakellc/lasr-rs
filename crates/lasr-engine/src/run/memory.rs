@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::reads::{ChunkEstimate, Mode};
+use crate::reads::{ChunkEstimate, Extent, Mode};
 
 /// What a decompressor holds beside the points and the bytes, at most (IO-48).
 const DECODER: u64 = 5 << 19;
@@ -28,6 +28,10 @@ pub(super) struct Kept {
     /// The place of the source in the catalog.
     pub(super) source: usize,
     pub(super) points: f64,
+    /// The points that it decodes, of which it cannot keep more.
+    pub(super) decoded: f64,
+    /// Where the source says that its points are; `None` for one that cannot be opened.
+    pub(super) extent: Option<Extent>,
     /// Whether the boxes of its pieces say so, which are its points' own: what was
     /// wrong with an estimate by the declared box says nothing of this one.
     pub(super) by_boxes: bool,
@@ -60,6 +64,13 @@ pub(super) fn keeping(mut estimate: ChunkEstimate, kept: f64) -> ChunkEstimate {
     estimate
 }
 
+/// The least memory that a run lets a chunk in with which reads so many units: with one
+/// of them in work at a time, and what its decoder holds. A chunk for which there is less
+/// is told as too large (EN-25), by the plan and by the run.
+pub(crate) fn least(estimate: &ChunkEstimate, mode: Mode, units: usize) -> u64 {
+    Admission::of(estimate, mode, units, 1, 0).estimate
+}
+
 /// What a chunk is let in with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Admission {
@@ -67,6 +78,9 @@ pub(super) struct Admission {
     pub(super) estimate: u64,
     /// The units that are in work at once.
     pub(super) most: usize,
+    /// What of the estimate a chunk that is loaded has for them, and for something else
+    /// once all are decoded.
+    pub(super) for_units: u64,
 }
 
 impl Admission {
@@ -74,11 +88,14 @@ impl Admission {
     pub(super) const NONE: Self = Self {
         estimate: 0,
         most: 1,
+        for_units: 0,
     };
 
     /// Of a chunk that reads `units`, when `batches` can be in work at once and
     /// chunks have so much memory: as many as fit, so that a chunk is not said to be
-    /// too large for work that can wait, and one at least.
+    /// too large for work that can wait, and one at least. A chunk that is too large
+    /// whatever its work has units in work up to an eighth of the rest: it holds its
+    /// points all the same, and one unit after the other would only take long.
     pub(super) fn of(
         estimate: &ChunkEstimate,
         mode: Mode,
@@ -90,6 +107,7 @@ impl Admission {
             return Self {
                 estimate: estimate.memory,
                 most: 1,
+                for_units: 0,
             };
         }
         // A decoder makes records before the columns are made of them, and the
@@ -108,12 +126,18 @@ impl Admission {
             ),
         };
         let each = each.saturating_add(records).saturating_add(DECODER);
-        let fit = memory.saturating_sub(rest) / each;
+        let fit = if rest.saturating_add(each) > memory {
+            rest / 8 / each
+        } else {
+            (memory - rest) / each
+        };
         let most = usize::try_from(fit).unwrap_or(usize::MAX);
         let most = most.min(units).min(batches).max(1);
+        let for_units = each.saturating_mul(most as u64);
         Self {
-            estimate: rest.saturating_add(each.saturating_mul(most as u64)),
+            estimate: rest.saturating_add(for_units),
             most,
+            for_units,
         }
     }
 }
@@ -128,6 +152,8 @@ mod tests {
         let of = |source, points| Kept {
             source,
             points,
+            decoded: 1e9,
+            extent: None,
             by_boxes: false,
         };
         let mut found = Shortfalls::default();
@@ -179,7 +205,8 @@ mod tests {
             decoding: 3 * MIB,
             batch: 10 * MIB,
             per_point: 0.0,
-            densified: 0,
+            laid: 0,
+            gathered: 0,
         };
         let of = |mode, units, memory| {
             let admission = Admission::of(&estimate, mode, units, 9, memory * MIB);
@@ -191,6 +218,14 @@ mod tests {
         assert_eq!(of(Mode::Loaded, 4, 1000), loaded(4));
         assert_eq!(of(Mode::Loaded, 50, 120), loaded(3));
         assert_eq!(of(Mode::Loaded, 50, 10), loaded(1));
+        // Too large with one: up to an eighth of 97, or of 1,000, on top.
+        assert_eq!(of(Mode::Loaded, 50, 104), loaded(1));
+        let large = ChunkEstimate {
+            memory: 1003 * MIB,
+            ..estimate
+        };
+        let most = |memory| Admission::of(&large, Mode::Loaded, 50, 9, memory * MIB).most;
+        assert_eq!([100, 1007, 1008, 1015, 1100].map(most), [9, 9, 1, 2, 9]);
         // 90 for the cells and 14.5 for each batch.
         let batches = |most: u64| (90 * MIB + most * 29 * MIB / 2, most as usize);
         assert_eq!(of(Mode::Streaming, 50, 1000), batches(9));

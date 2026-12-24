@@ -54,17 +54,23 @@ pub fn compact(cloud: &mut PointCloud) -> Result<usize, Error> {
         return Ok(0);
     }
     let marks = cloud.flags().to_vec();
+    let mut places = cloud.take_source_places();
+    if let Some(places) = &mut places {
+        places.retain(&marks);
+    }
     let marks = Marks {
         flags: &marks,
         kept: &kept,
         left,
     };
     cloud.replace_columns(marks.gather(marks.flags, 1), |column| marks.column(&column))?;
+    cloud.set_source_places(places);
     Ok(removed)
 }
 
 /// The points of `mask`, in their order, as a cloud of their own: for points that
-/// others still need. [`compact`] takes less memory where nobody does.
+/// others still need, before their sources' places are kept
+/// ([`PointCloud::source_places`]). [`compact`] takes less memory where nobody does.
 ///
 /// # Errors
 ///
@@ -75,6 +81,7 @@ pub fn compact(cloud: &mut PointCloud) -> Result<usize, Error> {
 /// When the mask is not of as many points as the cloud.
 pub fn picked(cloud: &PointCloud, mask: &Mask) -> Result<PointCloud, Error> {
     assert_eq!(mask.len(), cloud.len(), "the mask of another cloud");
+    debug_assert!(cloud.source_places().is_none(), "places that would be lost");
     fn pick<T: Copy>(values: &[T], mask: &Mask, count: usize) -> Vec<T> {
         let mut out = Vec::with_capacity(count);
         out.extend(mask.iter().map(|point| values[point]));
@@ -180,7 +187,7 @@ pub(crate) mod tests {
     use super::*;
     use lasr_core::attribute::{Attribute, Scaling, StorageType};
     use lasr_core::flags::{BUFFERED, Flag};
-    use lasr_core::{Crs, Schema};
+    use lasr_core::{Crs, Schema, SourcePlaces};
     use std::num::NonZeroU16;
 
     /// A cloud with a column of every storage type, whose values tell the
@@ -268,6 +275,17 @@ pub(crate) mod tests {
             let stay: Vec<usize> = mask.iter().collect();
             assert!(super::picked(&cloud, &mask).unwrap() == picked(&cloud, &stay));
         }
+    }
+
+    #[test]
+    fn the_places_of_the_sources_go_with_their_points() {
+        let mut cloud = cloud(5);
+        let numbers = Scaling::new(0.5, 0.0).unwrap();
+        let places = |x: Vec<i32>| Some(SourcePlaces::new(x.clone(), x, [numbers; 2]));
+        cloud.set_source_places(places((0..5).collect()));
+        mark_removed(&mut cloud, &Mask::from_fn(5, |i| i % 2 == 0));
+        assert_eq!(compact(&mut cloud), Ok(3));
+        assert_eq!(cloud.source_places(), places(vec![1, 3]).as_ref());
     }
 
     #[test]

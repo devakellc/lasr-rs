@@ -89,7 +89,7 @@ fn make_room(
     let bytes = ptd::memory(points as u64, &bounds, parameters);
     chunk
         .runner()
-        .needs_more(bytes.saturating_sub(chunk.densified()));
+        .needs_more(bytes.saturating_sub(chunk.laid()));
 }
 
 /// The points of the class that match lose it, as in lasR, where also the others do.

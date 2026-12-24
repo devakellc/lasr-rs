@@ -21,6 +21,7 @@ use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
 use crate::reads::{ChunkEstimate, Mode, ReadError, UnitId, Whole, WindowLimits};
+use crate::run::least_memory;
 
 /// The most chunks that the text lists. The JSON has all.
 const MAX_SHOWN: usize = 20;
@@ -37,8 +38,9 @@ struct Totals {
     bytes_once: u64,
     /// The largest memory of a chunk, with its place.
     largest: Option<(u64, usize)>,
-    /// The chunks that need more memory than there is for chunks.
-    too_large: usize,
+    /// The chunks that need more memory than there is for chunks, as the run counts it,
+    /// and the most that one of them needs.
+    too_large: (usize, u64),
 }
 
 /// A plan with the estimates of its chunks. [`write_json`](Self::write_json)
@@ -88,9 +90,18 @@ impl<'p, 'c> Listing<'p, 'c> {
                 };
                 reads.done(&chunk);
                 match listed {
-                    Ok((_, mut estimate)) => {
+                    Ok((units, mut estimate)) => {
+                        if settings.keep_going {
+                            estimate = estimate.gathering();
+                        }
+                        let needed = least_memory(&estimate, reads.mode(), units.len());
+                        let needed = needed.saturating_add(outlook.beside);
                         estimate.memory = estimate.memory.saturating_add(outlook.beside);
-                        totals.add(&estimate, place, outlook.chunk_memory);
+                        totals.add(&estimate, place);
+                        if needed > outlook.chunk_memory {
+                            let (count, most) = totals.too_large;
+                            totals.too_large = (count + 1, most.max(needed));
+                        }
                         estimates.push(Some(estimate));
                     }
                     Err(error) if !settings.keep_going || error.concerns_run() => {
@@ -130,8 +141,7 @@ impl<'p, 'c> Listing<'p, 'c> {
 
     /// What the user should know of the memory (EN-25).
     pub fn warning(&self) -> Option<String> {
-        let (largest, _) = self.totals.largest?;
-        let count = self.totals.too_large;
+        let (count, largest) = self.totals.too_large;
         if count == 0 {
             return None;
         }
@@ -218,7 +228,7 @@ impl<'p, 'c> Listing<'p, 'c> {
             "bytes": totals.bytes,
             "bytes_once": totals.bytes_once,
             "largest_memory": totals.largest.map(|(bytes, _)| bytes),
-            "chunks_over_memory": totals.too_large,
+            "chunks_over_memory": totals.too_large.0,
         });
         member(out, "estimate", &estimate)?;
         member(out, "kept_whole_by", &json!(self.kept_by()))?;
@@ -392,7 +402,7 @@ impl<'p, 'c> Listing<'p, 'c> {
 }
 
 impl Totals {
-    fn add(&mut self, estimate: &ChunkEstimate, place: usize, memory: u64) {
+    fn add(&mut self, estimate: &ChunkEstimate, place: usize) {
         self.decoded = self.decoded.saturating_add(estimate.reads.decoded);
         self.kept += estimate.reads.kept;
         self.bytes = self.bytes.saturating_add(estimate.reads.bytes);
@@ -400,7 +410,6 @@ impl Totals {
         if self.largest.is_none_or(|(most, _)| estimate.memory > most) {
             self.largest = Some((estimate.memory, place));
         }
-        self.too_large += usize::from(estimate.memory > memory);
     }
 }
 

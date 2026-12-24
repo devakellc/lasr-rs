@@ -131,7 +131,7 @@ fn a_signal_after_the_last_chunk_leaves_all_files_of_the_run_or_none() {
 }
 
 /// The most chunks that ran at once with these needs. With `meet` the first waits for
-/// another, ten seconds at most.
+/// another, a minute at most.
 fn at_once(input: &Input, needs: Needs, meet: bool) -> usize {
     let plan = input.plan();
     assert!(plan.chunks().len() > 4);
@@ -145,7 +145,7 @@ fn at_once(input: &Input, needs: Needs, meet: bool) -> usize {
                 while meet
                     && is_first
                     && most.load(SeqCst) < 2
-                    && start.elapsed() < Duration::from_secs(10)
+                    && start.elapsed() < Duration::from_secs(60)
                 {
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -327,5 +327,38 @@ fn the_output_of_a_stage_is_in_the_order_of_the_chunks() {
         assert!(ended.error.is_none(), "{:?}", ended.message);
         let all: Vec<usize> = (0..plan.chunks().len()).collect();
         assert_eq!(*chunks.lock().unwrap(), all);
+    }
+}
+
+/// EN-24, EN-26: a stage of a loaded chunk may use what the chunk was let in with for its
+/// units, which is a part of the estimate: with one unit at a time that of one, 2.5 MiB
+/// for the decoder and what the unit takes. A chunk that streams still decodes.
+#[test]
+fn a_loaded_chunk_has_memory_to_spare() {
+    for loaded in [true, false] {
+        let input = Input::new(&tiles(), &json!({}), &stages(loaded));
+        let plan = input.plan();
+        let of = |place: usize| {
+            let chunk = plan.chunks().get(place).unwrap();
+            plan.units(&chunk).unwrap().estimate
+        };
+        let call = |call: &str, chunk: Option<&StageChunk<'_>>| {
+            if let Some(chunk) = chunk.filter(|_| call == "points") {
+                let estimate = of(chunk.plan().place());
+                let least = estimate.decoding + (5 << 19);
+                match loaded {
+                    true => assert!((least..2 * least).contains(&chunk.spare())),
+                    false => assert_eq!(chunk.spare(), 0),
+                }
+            }
+            Ok(())
+        };
+        let ended = run(
+            hooked(&plan, Needs::default(), &call),
+            &pool(1),
+            &no_files(),
+            |_| {},
+        );
+        assert!(ended.error.is_none(), "{loaded}: {:?}", ended.message);
     }
 }

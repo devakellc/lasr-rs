@@ -114,6 +114,7 @@ impl Drop for Scratch {
 
 fn lasr(directory: &Path, arguments: &[&str]) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    let arguments = running::with_memory(arguments);
     command.args(arguments).current_dir(directory);
     piped(&mut command)
 }
@@ -308,10 +309,7 @@ fn plans_of_other_pipelines() {
             let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..], form].concat());
             let error = String::from_utf8(output.stderr).unwrap();
             assert_eq!(output.status.code(), Some(0), "{error}");
-            // `lasr run` refuses the stage, and a plan of it is of use.
-            assert!(error.contains("stage 3, 'rasterize': "), "{error}");
-            assert!(error.contains("does not run this stage yet"), "{error}");
-            assert_eq!(error.lines().count(), 1, "{error}");
+            assert_eq!(error, "");
             let printed = String::from_utf8(output.stdout).unwrap();
             let path = golden.join(format!("{name}.{end}"));
             if bless {
@@ -322,6 +320,19 @@ fn plans_of_other_pipelines() {
             }
             expected.insert(format!("{name}.{end}"));
         }
+    }
+    // D333: a split that changes what a stage finds.
+    let stages = r#", {"algoname": "classify_with_csf"}, {"algoname": "summarise"}"#;
+    for (files, count) in [(r#""large/ept.json""#, 1), (r#""small/ept.json""#, 0)] {
+        let file = scratch.write("pipeline.json", pipeline(files, stages));
+        let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..]].concat());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(lines.len(), count, "{error}");
+        let start = "warning: chunks of more than 8000000 points are cut into pieces";
+        let names = |line: &&str| line.starts_with(start) && line.contains("'classify_with_csf'");
+        assert!(lines.iter().all(names), "{error}");
     }
     let there = fs::read_dir(&golden)
         .unwrap()
@@ -389,7 +400,7 @@ fn a_plan_over_more_files_than_may_be_open() {
         .replace(r#""files""#, r#""independent_files": true, "files""#);
     let file = scratch.write("p.json", text);
     let limited = format!(
-        "ulimit -n 200 && exec '{}' plan '{file}' --json",
+        "ulimit -n 200 && exec '{}' plan '{file}' --memory=4G --json",
         env!("CARGO_BIN_EXE_lasr")
     );
     let mut command = Command::new("sh");
@@ -567,6 +578,38 @@ fn warnings_of_a_stage() {
     assert_eq!(report.matches("no field for").count(), 1, "{report}");
 }
 
+/// A name of no attribute is told by both commands, once, though the plan of the run
+/// has several chunks (ST-6).
+#[test]
+fn a_name_of_no_attribute() {
+    let scratch = Scratch::new();
+    let source = r#""synthetic/pdrf6/dataset.laz""#;
+    let stages = format!(r#", {{"algoname": "keep_attributes", "keep": ["i"]}}{SUMMARISE}"#);
+    let text = pipeline(source, &stages).replacen("\"files\"", "\"chunk\": 20, \"files\"", 1);
+    assert!(text.contains("chunk"));
+    let file = scratch.write("p.json", text);
+    let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+    for (command, options) in [("plan", &[][..]), ("run", &["--no-progress"])] {
+        let arguments = [&[command, &file, "--report", &report], options].concat();
+        let (status, _, error) = run(&arguments);
+        assert_eq!(status, Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(
+            lines[0],
+            "warning: stage 3, 'remove_attributes' with `keep`, or 'keep_attributes': the points that are read have no attribute \
+             'i' (write 'Intensity' if that is meant); it is ignored"
+        );
+        // Then what comes of it.
+        assert!(
+            lines[1].contains("no attribute 'Intensity'; it reads as 0"),
+            "{error}"
+        );
+        assert_eq!(error.matches("if that is meant").count(), 1, "{error}");
+    }
+    let report = fs::read_to_string(report).unwrap();
+    assert_eq!(report.matches("if that is meant").count(), 1, "{report}");
+}
+
 /// The plan and the run say the same of the memory of the chunks (EN-13, EN-23): what
 /// the stages take is in both.
 #[test]
@@ -579,8 +622,16 @@ fn a_run_takes_the_memory_that_its_plan_says() {
         .unwrap()
         .replace('\\', "\\\\");
     let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let raster = |name: &str| {
+        let output = scratch.0.join(name).to_str().unwrap().replace('\\', "\\\\");
+        format!(
+            r#", {{"algoname": "rasterize", "res": 0.5, "window": 0.5, "method": ["max"],
+            "output": "{output}"}}"#
+        )
+    };
+    let (of_run, of_chunks) = (raster("a.tif"), raster("*.tif"));
     let mut found = Vec::new();
-    for stage in ["", &writer] {
+    for stage in ["", &writer, &of_run, &of_chunks] {
         let file = scratch.write("p.json", pipeline(WEST, &format!("{SUMMARISE}{stage}")));
         let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
         assert_eq!((status, error.as_str()), (Some(0), ""));
@@ -596,8 +647,75 @@ fn a_run_takes_the_memory_that_its_plan_says() {
         let for_chunks = plan["memory"]["chunks"].as_u64().unwrap();
         found.push((largest.as_u64().unwrap(), for_chunks));
     }
-    // The writer takes some for each chunk.
+    // The writer takes some for each chunk, as that of a raster for each does, and the
+    // store of a raster of the run is there beside the chunks.
     assert!(found[1].0 > found[0].0, "{found:?}");
+    assert!(found[2].1 < found[0].1, "{found:?}");
+    assert!(found[3].0 > found[0].0, "{found:?}");
+}
+
+/// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
+/// with the same words, and names the stage once.
+#[test]
+fn a_plan_refuses_the_rasters_that_a_run_refuses() {
+    let scratch = Scratch::new();
+    let west = fs::read(data().join("synthetic/edges/tiles/west.las")).unwrap();
+    fs::write(scratch.0.join("west.las"), west).unwrap();
+    fs::hard_link(
+        scratch.0.join("west.las"),
+        scratch.0.join("beside.tif.aux.xml"),
+    )
+    .unwrap();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let wkt = repository().join("tests/data/wkt/gdal_esri102003_wkt1.wkt");
+    let wkt = serde_json::json!(fs::read_to_string(wkt).unwrap());
+    for (name, res, why) in [
+        ("a.img", "5", ".tif"),
+        ("{XMIN}.vrt", "5", "no tag"),
+        ("a.tif", "1e-7", "cells"),
+        ("beside.tif", "5", ".aux.xml"),
+    ] {
+        let stages = format!(
+            r#", {{"algoname": "set_crs", "wkt": {wkt}}}, {{"algoname": "rasterize",
+            "res": {res}, "window": {res}, "method": ["max"], "output": "{}"}}"#,
+            path(name)
+        );
+        let file = pipeline(&format!("{:?}", path("west.las")), &stages);
+        let file = scratch.write("p.json", file);
+        let [plan, ran] = ["plan", "run"].map(|command| {
+            let (status, text, error) = run(&[command, &file]);
+            assert_eq!((status, text.as_str()), (Some(2), ""), "{command}: {error}");
+            assert_eq!(error.matches("rasterize").count(), 1, "{command}: {error}");
+            assert!(error.contains(why), "{command}: {error}");
+            error
+        });
+        assert_eq!(plan, ran);
+    }
+}
+
+/// Without `--memory` the budget is 60 % of what the machine has available (EN-22), as
+/// much or as little as that is. Others take and free memory between the plan and the
+/// looks at it here, so that half and twice as much will do, and another try.
+#[test]
+fn the_budget_is_a_part_of_what_is_available() {
+    let scratch = Scratch::new();
+    let file = scratch.write("p.json", pipeline(WEST, SUMMARISE));
+    let available = || lasr_engine::platform::available_memory().unwrap() / 10 * 6;
+    let mut seen = Vec::new();
+    for _ in 0..20 {
+        let before = available();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        let output = piped(command.args(["plan", &file, "--json"]).current_dir(data()));
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let budget = plan["memory"]["budget"].as_u64().unwrap();
+        let after = available();
+        if (before.min(after) / 2..=before.max(after).saturating_mul(2)).contains(&budget) {
+            return;
+        }
+        seen.push([before, budget, after]);
+    }
+    panic!("{seen:?}");
 }
 
 /// A chunk that needs more than the budget is told of (EN-25).
@@ -617,6 +735,35 @@ fn a_chunk_beyond_the_budget() {
         error.ends_with("; the `chunk` option makes smaller chunks\n"),
         "{error}"
     );
+}
+
+/// EN-25: a plan and a run call the same chunks too large, also one that is so for its
+/// decoder alone.
+#[test]
+fn a_plan_tells_the_chunks_that_a_run_tells() {
+    let scratch = Scratch::new();
+    let file = scratch.write("p.json", pipeline(WEST, SUMMARISE));
+    let mut told = Vec::new();
+    for memory in ["1M", "2M", "3M", "4M", "8M"] {
+        let options = ["--threads", "1", "--memory", memory];
+        let [plan, ran] = [&["plan"][..], &["run", "--no-progress"]].map(|command| {
+            let (status, _, error) = run(&[command, &[&file], &options].concat());
+            assert_eq!(status, Some(0), "{error}");
+            // `chunks need more memory than the A that there are for chunks, up to B`,
+            // and `chunk 0 needs B of memory, and there are A for chunks`.
+            let words: Vec<&str> = error.split([' ', ':', ',']).collect();
+            let is_unit = |i: &usize| words[*i].ends_with("iB");
+            let sizes = (1..words.len())
+                .filter(is_unit)
+                .map(|i| words[i - 1..=i].join(" "));
+            let mut sizes: Vec<_> = sizes.collect();
+            sizes.sort();
+            sizes
+        });
+        assert_eq!(plan, ran, "{memory}");
+        told.push(!plan.is_empty());
+    }
+    assert!(told[0] && !told[4], "{told:?}");
 }
 
 /// Smaller chunks are no advice where the stages take more than there is for each,
@@ -673,7 +820,7 @@ fn a_pipeline_from_a_pipe() {
     drop(writer);
     let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
     command
-        .args(["plan", "/dev/stdin"])
+        .args(running::with_memory(&["plan", "/dev/stdin"]))
         .current_dir(data())
         .stdin(reader)
         .stdout(Stdio::piped())
@@ -694,7 +841,7 @@ fn a_closed_standard_output() {
         drop(reader);
         let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
         command
-            .args(["plan", &file])
+            .args(running::with_memory(&["plan", &file]))
             .args(form)
             .current_dir(data())
             .stdout(writer)

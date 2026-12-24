@@ -136,6 +136,67 @@ impl Matrix {
             && is_near(b[2], 0.0)
     }
 
+    /// The matrix that moves points as this one and then `next`.
+    pub fn then(&self, next: &Self) -> Self {
+        let rows = next.rows.map(|row| {
+            std::array::from_fn(|column| {
+                let sum: f64 = (0..3).map(|k| row[k] * self.rows[k][column]).sum();
+                sum + if column == 3 { row[3] } else { 0.0 }
+            })
+        });
+        Self { rows }
+    }
+
+    /// The matrix that moves the points back; `None` for one that flattens them, so that
+    /// nothing does.
+    pub fn inverse(&self) -> Option<Self> {
+        let r = &self.rows;
+        // The cofactor of a place, its row and column taken round.
+        let cofactor = |i: usize, j: usize| {
+            let at = |k: usize, l: usize| r[(i + k) % 3][(j + l) % 3];
+            at(1, 1) * at(2, 2) - at(1, 2) * at(2, 1)
+        };
+        let determinant: f64 = (0..3).map(|j| r[0][j] * cofactor(0, j)).sum();
+        let rows = [0, 1, 2].map(|i| {
+            let [a, b, c] = [0, 1, 2].map(|j| cofactor(j, i) / determinant);
+            [a, b, c, -(a * r[0][3] + b * r[1][3] + c * r[2][3])]
+        });
+        let is_there = rows.as_flattened().iter().all(|number| number.is_finite());
+        is_there.then_some(Self { rows })
+    }
+
+    /// Whether squares along x and y are so again once they are moved: when it
+    /// [keeps distances](Self::keeps_distances) and turns by a multiple of 90 degrees.
+    pub fn keeps_squares(&self) -> bool {
+        let [a, b, _] = &self.rows;
+        self.keeps_distances() && (is_near(a[0], 0.0) || is_near(b[0], 0.0))
+    }
+
+    /// How many times as large an area in x and y is once it is moved: exactly 1 for a
+    /// matrix that [keeps distances](Self::keeps_distances).
+    pub fn area(&self) -> f64 {
+        let [a, b, _] = &self.rows;
+        if self.keeps_distances() {
+            return 1.0;
+        }
+        (a[0] * b[1] - a[1] * b[0]).abs()
+    }
+
+    /// The lowest and the highest coordinates in a box, given by its own, once it is
+    /// moved.
+    pub fn bounds(&self, low: [f64; 3], high: [f64; 3]) -> [[f64; 3]; 2] {
+        let mut to = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
+        for corner in 0..8 {
+            let of = |axis: usize| if corner >> axis & 1 == 0 { low } else { high }[axis];
+            let moved = self.point([of(0), of(1), of(2)]);
+            for axis in 0..3 {
+                to[0][axis] = to[0][axis].min(moved[axis]);
+                to[1][axis] = to[1][axis].max(moved[axis]);
+            }
+        }
+        to
+    }
+
     /// Where a point goes.
     #[inline]
     pub fn point(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
@@ -340,5 +401,68 @@ mod tests {
         // Finite numbers whose products are not.
         let far = of(&[(0, 1e308)]).unwrap();
         assert_eq!(far.apply(&mut cloud(some(1))), Err(MatrixError::NotFinite));
+    }
+
+    /// Two one after the other, and back.
+    #[test]
+    fn matrices_one_after_the_other() {
+        let shear = [
+            2., 0.5, 0.25, 10., 0., 3., 0., -5., 1., 0., 1., 2., 0., 0., 0., 1.,
+        ];
+        let (first, next) = (turn(0.7, [5.0, -3.0, 1.0]), Matrix::new(shear).unwrap());
+        let near = |a: [f64; 3], b: [f64; 3]| {
+            assert!(
+                a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9),
+                "{a:?} {b:?}"
+            );
+        };
+        let both = first.then(&next);
+        for point in [[0.0; 3], [1.0, 2.0, 3.0], [-40.0, 7.5, 0.25]] {
+            let moved = next.point(first.point(point));
+            near(both.point(point), moved);
+            near(both.inverse().unwrap().point(moved), point);
+        }
+        // All points come to z 0, or to one line.
+        for flat in [10, 5] {
+            let mut numbers = IDENTITY;
+            numbers[flat] = 0.0;
+            assert_eq!(Matrix::new(numbers).unwrap().inverse(), None);
+        }
+    }
+
+    #[test]
+    fn what_becomes_of_squares_and_areas() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        for (angle, squares) in [(0.0, true), (0.7, false), (quarter / 2.0, false)] {
+            for quarters in 0..4 {
+                let matrix = turn(angle + f64::from(quarters) * quarter, [3.0; 3]);
+                assert_eq!((matrix.keeps_squares(), matrix.area()), (squares, 1.0));
+            }
+        }
+        let of = |change: &[(usize, f64)]| {
+            let mut numbers = IDENTITY;
+            change.iter().for_each(|&(at, number)| numbers[at] = number);
+            Matrix::new(numbers).unwrap()
+        };
+        // Scaled and mirrored, sheared, flattened, tilted by 60 degrees about x.
+        let (s, c) = 60.0_f64.to_radians().sin_cos();
+        for (matrix, area) in [
+            (of(&[(0, -2.0), (5, 3.0)]), 6.0),
+            (of(&[(1, 5.0)]), 1.0),
+            (of(&[(0, 0.0)]), 0.0),
+            (of(&[(5, c), (6, -s), (9, s), (10, c)]), c),
+        ] {
+            assert!(!matrix.keeps_squares());
+            assert_eq!(matrix.area(), area);
+        }
+        let turned = turn(quarter / 2.0, [10.0, 0.0, 1.0]);
+        let [low, high] = turned.bounds([0.0, 0.0, 5.0], [2.0, 2.0, 6.0]);
+        let half = 2.0_f64.sqrt();
+        for (a, b) in low.into_iter().zip([10.0 - half, 0.0, 6.0]) {
+            assert!((a - b).abs() < 1e-12);
+        }
+        for (a, b) in high.into_iter().zip([10.0 + half, 2.0 * half, 7.0]) {
+            assert!((a - b).abs() < 1e-12);
+        }
     }
 }

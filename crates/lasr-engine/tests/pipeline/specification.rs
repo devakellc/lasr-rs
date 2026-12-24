@@ -32,7 +32,14 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 3] = ["classify_with_ptd", "load_matrix", "transform_with"];
+const OF_PHASE_3: [&str; 6] = [
+    "classify_with_csf",
+    "classify_with_ptd",
+    "load_matrix",
+    "transform_with",
+    "classify_with_sor",
+    "classify_with_ipf",
+];
 
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
@@ -126,16 +133,13 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 21, "the stages of phase 2 and three of phase 3");
-    assert_eq!(refused.len(), 28, "{refused:?}");
+    assert_eq!(supported, 24, "the stages of phase 2 and six of phase 3");
+    assert_eq!(refused.len(), 25, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "classify_with_csf",
-        "classify_with_ipf",
         "classify_with_ivf",
-        "classify_with_sor",
         "filter_grid",
         "focal",
         "hulls",

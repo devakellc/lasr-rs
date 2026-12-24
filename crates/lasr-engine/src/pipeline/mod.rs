@@ -27,7 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
-use lasr_algo::ptd;
+use lasr_algo::{csf, ptd};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -43,6 +43,8 @@ pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
 
 // The parameters of `classify_with_ptd`.
 pub use lasr_algo::ptd::Parameters as Densification;
+// The parameters of the cloth of `classify_with_csf`.
+pub use lasr_algo::csf::Parameters as Cloth;
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -259,7 +261,8 @@ fn ends_with(name: &str, extension: &str) -> bool {
         && name[name.len() - extension.len()..].eq_ignore_ascii_case(extension)
 }
 
-/// What a stage does, with its parameters: the stages of phase 2 (section 8).
+/// What a stage does, with its parameters: the stages of phase 2 (section 8), and
+/// of phase 3 those that are built.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Operation {
@@ -367,6 +370,34 @@ pub enum Operation {
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
     },
+    /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
+    /// simulation finds.
+    ClassifyWithCsf {
+        /// Those of the simulation.
+        parameters: csf::Parameters,
+        /// The class.
+        class: u8,
+    },
+    /// `classify_with_sor` (FX-23): a class for the points that are far from their
+    /// neighbours.
+    ClassifyWithSor {
+        /// How many neighbours count.
+        k: usize,
+        /// How many deviations above the mean of all is far, with its decimals (D291).
+        m: f64,
+        /// The class.
+        class: u8,
+    },
+    /// `classify_with_ipf` (FX-24): a class for the points with few others around.
+    ClassifyWithIpf {
+        /// How near a neighbour is, in the unit of the coordinates: the distance
+        /// itself, where lasR looks as far as its square root (D288).
+        radius: f64,
+        /// How many neighbours are few: a point with more keeps its class.
+        n: usize,
+        /// The class.
+        class: u8,
+    },
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -426,6 +457,9 @@ impl Operation {
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
             Self::ClassifyWithPtd { .. } => "classify_with_ptd",
+            Self::ClassifyWithCsf { .. } => "classify_with_csf",
+            Self::ClassifyWithSor { .. } => "classify_with_sor",
+            Self::ClassifyWithIpf { .. } => "classify_with_ipf",
         }
     }
 
@@ -464,6 +498,9 @@ impl Operation {
                 | Self::Rasterize { .. }
                 | Self::WriteLas { .. }
                 | Self::ClassifyWithPtd { .. }
+                | Self::ClassifyWithCsf { .. }
+                | Self::ClassifyWithSor { .. }
+                | Self::ClassifyWithIpf { .. }
         )
     }
 
@@ -568,6 +605,24 @@ impl Operation {
                     error => error.to_string(),
                 })
             }
+            Self::ClassifyWithCsf { parameters, .. } => {
+                parameters.check().map_err(|error| match error {
+                    csf::Error::Parameter { name, expected, .. } => {
+                        format!("`{name}` must be a number {expected}")
+                    }
+                    error => error.to_string(),
+                })
+            }
+            Self::ClassifyWithSor { k, m, .. } => {
+                if *k < 2 {
+                    Err("`k` must be a number of neighbours from 2".into())
+                } else if !m.is_finite() {
+                    Err("`m` must be a number".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
             _ => Ok(()),
         }
     }
@@ -594,7 +649,7 @@ fn single(of: &ptd::Parameters) -> ptd::Parameters {
 
 /// Whether this names a coordinate, which no stage edits or removes; the
 /// aliases of the other attributes are not read here (DM-5).
-fn is_coordinate(name: &str) -> bool {
+pub(crate) fn is_coordinate(name: &str) -> bool {
     matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
 }
 
@@ -737,6 +792,36 @@ impl Pipeline {
         match self.stages[self.connection(index)?].operation() {
             Operation::LoadMatrix { matrix, .. } => Some(matrix),
             _ => None,
+        }
+    }
+
+    /// The matrix from the coordinates that are read to those that the points have where
+    /// the stage at a place gets them: that of all the stages before it that move them,
+    /// one after the other. `None` when none does.
+    pub fn moved_before(&self, index: usize) -> Option<Matrix> {
+        let all = (0..index)
+            .filter_map(|before| self.moves_by(before))
+            .copied();
+        all.reduce(|before, next| before.then(&next))
+    }
+
+    /// The names of the bands of the raster that the stage at a place makes, in their
+    /// order, an empty one for a band without a name; none for a stage that makes no
+    /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
+    /// out of another those of that one, as in lasR; else one band without a name.
+    pub fn bands(&self, index: usize) -> Vec<String> {
+        let makes_raster = |stage: &usize| {
+            self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
+        };
+        if !makes_raster(&index) {
+            return Vec::new();
+        }
+        if let Some(from) = self.connection(index).filter(makes_raster) {
+            return self.bands(from);
+        }
+        match self.stages[index].operation() {
+            Operation::Rasterize { method, .. } => method.names().to_vec(),
+            _ => vec![String::new()],
         }
     }
 

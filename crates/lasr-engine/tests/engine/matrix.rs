@@ -7,6 +7,7 @@ use lasr_engine::engine::{Ended, Engine, Own, Points, StageChunk};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
 use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::made::{Input, data, no_files, pool, run, tiles};
@@ -153,4 +154,144 @@ fn what_may_follow_a_matrix() {
         before.extend(stages(&[matrix], &[]).as_array().unwrap().iter().cloned());
         assert_eq!(plan_of(&tiles(), before.into()), Ok(()));
     }
+}
+
+/// D324: the area is that of the moved points: a scale changes it, a turn does not.
+#[test]
+fn the_area_goes_along_with_the_points() {
+    let of = |matrices: &[Numbers], metrics: Value| {
+        let summarise = json!({"algoname": "summarise", "metrics": metrics});
+        let input = Input::new(&tiles(), &json!({}), &stages(matrices, &[summarise]));
+        let ended = seen(&input).1;
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        match ended.results.into_iter().last() {
+            Some(StageResult::Summary(summary)) => summary,
+            other => panic!("{other:?}"),
+        }
+    };
+    let mut scaled = IDENTITY;
+    (scaled[0], scaled[5]) = (2.0, -3.0);
+    for metrics in [json!([]), json!(["z_max"])] {
+        let before = of(&[], metrics.clone());
+        let turned = of(&turns(0.7)[..1], metrics.clone());
+        assert_eq!(
+            (before.area, turned.area, turned.density()),
+            (before.area, before.area, before.density())
+        );
+        let larger = of(&[turns(0.7)[0], scaled], metrics);
+        assert!(before.area > 0.0 && (larger.area - 6.0 * before.area).abs() < 1e-6);
+        assert!((larger.density() * 6.0 - before.density()).abs() < 1e-12);
+    }
+}
+
+/// D192, D324: the area of a chunk that failed is one of the moved points too.
+#[test]
+fn the_area_of_a_chunk_that_fails_is_moved_too() {
+    let mut scaled = IDENTITY;
+    (scaled[0], scaled[5]) = (2.0, 3.0);
+    let of = |matrices: &[Numbers], fails: bool| {
+        let end = [
+            json!({"algoname": "filter"}),
+            json!({"algoname": "summarise", "metrics": []}),
+        ];
+        let input = Input::new(&tiles(), &json!({}), &stages(matrices, &end));
+        let plan = input.plan();
+        let fail = |chunk: &StageChunk<'_>, _: &mut PointCloud| match chunk.plan().place() {
+            0 if fails => Err(Error::Stage("it fails".into())),
+            _ => Ok(()),
+        };
+        let engine = Engine::with(&plan, |setup| {
+            let is_filter = matches!(setup.stage().operation(), Operation::DeletePoints);
+            is_filter.then(|| Own::new(Points(fail)))
+        });
+        let (pool, files) = (pool(2), no_files());
+        let ended = run(engine.unwrap(), &pool, &files, |s| s.keep_going = true);
+        assert_eq!(ended.failed.len(), usize::from(fails));
+        match ended.results.into_iter().last() {
+            Some(StageResult::Summary(summary)) => summary.area,
+            other => panic!("{other:?}"),
+        }
+    };
+    let before = of(&[], false);
+    assert_eq!(of(&[], true), before);
+    for fails in [false, true] {
+        assert!((of(&[scaled], fails) - 6.0 * before).abs() < 1e-6);
+    }
+}
+
+/// EN-24: the cells of a raster behind a matrix are those over the moved points.
+#[test]
+fn the_cells_behind_a_matrix_count_where_they_are() {
+    let one = [data("synthetic/edges/tiles/west.las")];
+    let raster = json!([
+        {"algoname": "rasterize", "uid": "r", "res": 1, "method": "max"},
+        {"algoname": "transform_with", "connect": "r"}
+    ]);
+    let raster = raster.as_array().unwrap().as_slice();
+    let memory = |matrices: &[Numbers], more: &[Value]| {
+        let input = Input::new(&one, &json!({}), &stages(matrices, more));
+        let plan = input.plan();
+        let chunk = plan.chunks().get(0).unwrap();
+        plan.units(&chunk).unwrap().estimate.memory as i64
+    };
+    let cells = |matrix: Numbers| memory(&[matrix], raster) - memory(&[matrix], &[]);
+    let mut scaled = IDENTITY;
+    (scaled[0], scaled[5]) = (100.0, 100.0);
+    // 100 by 100.01 m, 4 bytes a cell, and up to a byte of rounding. The box around a
+    // square that is turned by 45 degrees is twice as large.
+    // The points take the same with each.
+    let eighth = turns(std::f64::consts::FRAC_PI_4)[0];
+    let (still, of_points) = (100.0 * 100.01, cells(IDENTITY));
+    for (matrix, area) in [
+        (scaled, 10_000.0 * 100.0 * 100.01),
+        (eighth, 200.01 * 200.01 / 2.0),
+    ] {
+        let found = (cells(matrix) - of_points) as f64;
+        assert!(
+            (found - 4.0 * (area - still)).abs() <= 1.0,
+            "{found} {area}"
+        );
+    }
+}
+
+/// Matrices that are both loaded before the first one moves the points: neither goes by
+/// the coordinates of the points, unlike a raster (D310).
+#[test]
+fn matrices_that_are_loaded_first() {
+    let load = |uid: &str, matrix: Numbers| json!({"algoname": "load_matrix", "matrix": matrix, "uid": uid});
+    let by = |uid: &str| json!({"algoname": "transform_with", "connect": uid});
+    let [there, back] = turns(0.7);
+    let end = json!({"algoname": "filter"});
+    let all = json!([load("a", there), load("b", back), by("a"), by("b"), end]);
+    let (clouds, ended) = seen(&Input::new(&tiles(), &json!({}), &all));
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let (before, _) = seen(&Input::new(&tiles(), &json!({}), &json!([end])));
+    assert_eq!(clouds.len(), before.len());
+    for ((_, a), (_, b)) in clouds.iter().zip(&before) {
+        assert!(a.x().iter().zip(b.x()).all(|(a, b)| (a - b).abs() <= 1));
+    }
+}
+
+/// EN-10: an offset that a matrix moves out of all numbers is found by the plan, at the
+/// stage that moves it.
+#[test]
+fn an_offset_that_is_moved_too_far_is_an_error_of_the_plan() {
+    let mut far = IDENTITY;
+    far[0] = 1e304;
+    let files = [data("lasr/Example.las")];
+    let input = Input::new(
+        &files,
+        &json!({}),
+        &stages(&[far], &[json!({"algoname": "filter"})]),
+    );
+    let settings = ReadSettings::default();
+    let plan = ReadPlan::new(
+        &input.pipeline,
+        &input.catalog,
+        &input.sources,
+        settings,
+        &[],
+    );
+    let error = plan.err().unwrap().to_string();
+    assert!(error.starts_with("stage 4, 'transform_with': "), "{error}");
 }

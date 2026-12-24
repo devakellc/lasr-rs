@@ -79,13 +79,13 @@ fn run_with(
     let own = |setup: &Setup<'_, '_>| match setup.stage().operation() {
         Operation::Nothing { .. } if setup.stage().uid() == Some("after") => Some(Own::new(
             Points(|chunk: &StageChunk<'_>, _: &mut PointCloud| {
-                counted[1].fetch_max(chunk.runner().counts_with(), Relaxed);
+                counted[1].fetch_max(chunk.runner().counted(), Relaxed);
                 Ok(())
             }),
         )),
         Operation::Nothing { .. } => Some(Own::new(Points(
             |chunk: &StageChunk<'_>, _: &mut PointCloud| {
-                counted[0].fetch_max(chunk.runner().counts_with(), Relaxed);
+                counted[0].fetch_max(chunk.runner().counted(), Relaxed);
                 began.get_or_init(Instant::now);
                 Ok(())
             },
@@ -408,27 +408,29 @@ fn geographic_coordinates_are_refused() {
         let run = run_with(&[file], ONE, stages, 1, &OnceLock::new(), &|| None);
         run.map(drop)
     };
-    let stage = densify(json!({}));
-    for (file, stages) in [
-        (&geographic, vec![stage.clone()]),
-        (&small(), vec![set(4326), stage.clone()]),
-        (&geographic, vec![set(26917), set(4326), stage.clone()]),
-    ] {
-        let error = fine(file, &stages).unwrap_err();
-        let place = stages.len() + 3;
-        let start = format!("stage {place}, 'classify_with_ptd': ");
-        assert!(error.starts_with(&start), "{error}");
-        assert!(error.contains("geographic coordinates (EPSG:4"), "{error}");
-        assert!(error.contains("project them") && error.contains("`set_crs`"));
-    }
-    for (file, stages) in [
-        (&geographic, vec![set(26917), stage.clone()]),
-        (&data.join("none.las"), vec![stage.clone()]),
-        // Behind the stage it does not matter.
-        (&small(), vec![stage.clone(), set(4326)]),
-        (&geographic, vec![]),
-    ] {
-        assert_eq!(fine(file, &stages), Ok(()), "{stages:?}");
+    for name in ["classify_with_ptd", "classify_with_csf"] {
+        let stage = json!({"algoname": name});
+        for (file, stages) in [
+            (&geographic, vec![stage.clone()]),
+            (&small(), vec![set(4326), stage.clone()]),
+            (&geographic, vec![set(26917), set(4326), stage.clone()]),
+        ] {
+            let error = fine(file, &stages).unwrap_err();
+            let place = stages.len() + 3;
+            let start = format!("stage {place}, '{name}': ");
+            assert!(error.starts_with(&start), "{error}");
+            assert!(error.contains("geographic coordinates (EPSG:4"), "{error}");
+            assert!(error.contains("project them") && error.contains("`set_crs`"));
+        }
+        for (file, stages) in [
+            (&geographic, vec![set(26917), stage.clone()]),
+            (&data.join("none.las"), vec![stage.clone()]),
+            // Behind the stage it does not matter.
+            (&small(), vec![stage.clone(), set(4326)]),
+            (&geographic, vec![]),
+        ] {
+            assert_eq!(fine(file, &stages), Ok(()), "{stages:?}");
+        }
     }
 }
 

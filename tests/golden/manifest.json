@@ -827,7 +827,18 @@
     "classify_ipf": {
       "description": "classify_with_ipf(): points with 2 others at most within 1.5 m.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V305"
+          ],
+          "touches": "lasR looks as far as the square root of the radius, 1.22 m, lasr-rs 1.5 m",
+          "fields": [
+            "ipf.laz#attribute:Classification",
+            "ipf.laz#points"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "ipf.laz.json",
@@ -26604,7 +26615,17 @@
     "transform_matrix_unchecked": {
       "description": "load_matrix() with check = FALSE of the matrix of load_matrix_check, which its check refuses: every coordinate is doubled.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V358"
+          ],
+          "touches": "lasr-rs refuses the run, for the doubled Y does not fit in 32 bits, where lasR gives every point one wrong Y",
+          "fields": [
+            "scaled.las#points"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "scaled.las.json",
@@ -27210,9 +27231,10 @@
       "deviations": [
         {
           "ids": [
-            "V301"
+            "V301",
+            "V305"
           ],
-          "touches": "lasR gives class 18 to points of other classes too, lasr-rs to points of class 2 alone",
+          "touches": "lasR gives class 18 to points of other classes too and looks as far as the square root of the radius, lasr-rs gives it to points of class 2 alone and looks 2 m far",
           "fields": [
             "ipf_ground.laz#attribute:Classification",
             "ipf_ground.laz#points"

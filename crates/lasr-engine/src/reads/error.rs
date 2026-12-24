@@ -3,13 +3,13 @@
 use std::fmt;
 use std::sync::Arc;
 
-use lasr_algo::{AttributeError, Unread};
+use lasr_algo::{AttributeError, Unread, quote};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Location, Warning};
 
 use super::FarSource;
-use crate::describe::OneChunk;
+use crate::describe::{OneChunk, OnePerChunk};
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
@@ -239,6 +239,9 @@ impl std::error::Error for ReadError {
     }
 }
 
+/// The most names that a warning lists.
+pub(super) const NAMES_TOLD: usize = 10;
+
 /// What is tolerated while a run is planned and its sources are opened. Its
 /// text is the warning.
 #[derive(Clone, Debug, PartialEq)]
@@ -253,6 +256,18 @@ pub enum ReadWarning {
     Missed(QueryMissed),
     /// An attribute that reads as 0 (DM-6).
     Unread(Unread),
+    /// Names of no attribute, given to a stage that removes or keeps some (ST-6).
+    NoAttributes {
+        /// The stage.
+        stage: StageName,
+        /// Whether it keeps those that it names.
+        keeps: bool,
+        /// The first of them, ten at most, each with the names that the
+        /// points have and that may be meant.
+        names: Vec<(String, Vec<String>)>,
+        /// How many there are beside these.
+        others: usize,
+    },
     /// A code given with a WKT that is not of it (DM-37).
     Crs {
         /// The stage.
@@ -272,12 +287,26 @@ pub enum ReadWarning {
         /// How many differ.
         count: usize,
     },
+    /// Chunks were cut (EN-12) on whose extent the results of stages depend (D333).
+    ChunksCut {
+        /// The points above which a chunk is cut.
+        target: u64,
+        /// The stages, in order, and what each has one of for each piece.
+        stages: Vec<(StageName, OnePerChunk)>,
+    },
     /// A stage that reads GPS times of two encodings (D137).
     GpsTimes {
         /// The stage.
         stage: StageName,
         /// The sources with times of each.
         sources: GpsSources,
+    },
+    /// A radius of a neighbourhood, whose square root lasR takes (D288).
+    Radius {
+        /// The first stage with one.
+        stage: StageName,
+        /// Its radius.
+        radius: f64,
     },
 }
 
@@ -291,6 +320,33 @@ impl fmt::Display for ReadWarning {
             ),
             Self::Missed(missed) => missed.fmt(f),
             Self::Unread(unread) => unread.fmt(f),
+            Self::NoAttributes {
+                stage,
+                keeps,
+                names,
+                others,
+            } => {
+                write!(f, "{stage}")?;
+                // `keep_attributes` is a form of that stage, and has its name.
+                if *keeps {
+                    write!(f, " with `keep`, or 'keep_attributes'")?;
+                }
+                write!(f, ": the points that are read have no attribute")?;
+                for (i, (name, meant)) in names.iter().enumerate() {
+                    write!(f, "{} '{}'", if i > 0 { "," } else { "" }, quote(name))?;
+                    if !meant.is_empty() {
+                        let meant: Vec<_> = meant.iter().map(|m| format!("'{m}'")).collect();
+                        write!(f, " (write {} if that is meant)", meant.join(" or "))?;
+                    }
+                }
+                match others {
+                    0 => {}
+                    1 => write!(f, " and 1 other that it names")?,
+                    _ => write!(f, " and {others} others that it names")?,
+                }
+                let one = names.len() + others == 1;
+                write!(f, "; {} ignored", if one { "it is" } else { "they are" })
+            }
             Self::Crs {
                 stage,
                 disagreement,
@@ -305,10 +361,32 @@ impl fmt::Display for ReadWarning {
                 "{stage} takes all heights as those of the first source, {first}, in {unit}, \
                  but {count} of the sources have another unit, {other} the first with {others}"
             ),
+            Self::ChunksCut { target, stages } => {
+                write!(
+                    f,
+                    "chunks of more than {target} points are cut into pieces, on which results \
+                     depend:"
+                )?;
+                for (place, (stage, one)) in stages.iter().enumerate() {
+                    let comma = if place > 0 { "," } else { "" };
+                    write!(f, "{comma} {stage} has {one} of its own for each piece")?;
+                }
+                f.write_str(
+                    "; with the option `chunk` the chunks have the size that you give, and none \
+                     is cut",
+                )
+            }
             Self::GpsTimes { stage, sources } => write!(
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
+            ),
+            Self::Radius { stage, radius } => write!(
+                f,
+                "{stage} looks for neighbours within its `radius`, {radius}, where lasR looks \
+                 within the square root of the number: what lasR finds with {radius} is found \
+                 here with {}",
+                radius.sqrt()
             ),
         }
     }

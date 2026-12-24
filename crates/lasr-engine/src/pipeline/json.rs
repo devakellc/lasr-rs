@@ -17,6 +17,8 @@ use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
+use lasr_algo::csf;
+
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
@@ -531,11 +533,61 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "classify_with_csf" => {
+            // As the builder of lasR has them, which never writes `rigidness`.
+            let of = csf::Parameters::default();
+            // lasR rounds them so, which changes the result (ST-18).
+            let mut single = |key, default: f32| {
+                let value = object.number(key);
+                value.map(|value| value.map_or(default, |value| value as f32))
+            };
+            let class_threshold = single("class_threshold", of.class_threshold)?;
+            let cloth_resolution = single("cloth_resolution", of.cloth_resolution)?;
+            let time_step = single("time_step", of.time_step)?;
+            let mut count = |key: &str, default: u32| match object.integer(key)? {
+                None => Ok(default),
+                Some(count) => match i32::try_from(count) {
+                    Ok(count @ 0..) => Ok(count.unsigned_abs()),
+                    _ => Err(format!(
+                        "`{key}` must be a whole number from 0 to {}",
+                        i32::MAX
+                    )),
+                },
+            };
+            Operation::ClassifyWithCsf {
+                parameters: csf::Parameters {
+                    class_threshold,
+                    cloth_resolution,
+                    time_step,
+                    rigidness: count("rigidness", of.rigidness)?,
+                    iterations: count("iterations", of.iterations)?,
+                    slope_smooth: object.boolean("slope_smooth")?.unwrap_or(of.slope_smooth),
+                },
+                class: class(object, 2)?,
+            }
+        }
+        "classify_with_sor" => Operation::ClassifyWithSor {
+            k: count(object, "k", 10, "neighbours from 2")?,
+            m: object.number("m")?.unwrap_or(3.0),
+            class: class(object, 18)?,
+        },
+        "classify_with_ipf" => Operation::ClassifyWithIpf {
+            radius: object.number("radius")?.unwrap_or(1.0),
+            n: count(object, "n", 0, "points from 0")?,
+            class: class(object, 18)?,
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
         other => return Err(Fault::Unsupported(None, catalogue::unsupported(other))),
     })
+}
+
+/// A number of points; `what` says of which, and from where on.
+fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Result<usize, Fault> {
+    let count = object.integer(key)?.map(usize::try_from);
+    let count = count.unwrap_or(Ok(absent));
+    Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
 }
 
 /// The `class` that a stage gives.

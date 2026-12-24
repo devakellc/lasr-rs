@@ -1,6 +1,6 @@
 mode         loaded, each chunk in memory at once
 threads      1
-memory       4.0 GiB, of which 3.8 GiB for chunks
+memory       4.0 GiB, of which 3.7 GiB for chunks
 buffer       8
 sources      2
 chunks       1
@@ -11,10 +11,10 @@ estimate
   decoded    113 points
   kept       about 42 points
   read       3.1 KiB
-  memory     6.3 KiB at most for a chunk, west_0
+  memory     6.8 KiB at most for a chunk, west_0
 chunk 0, west_0
   x          1030 to 1070
   y          2030 to 2070
   circle     20 around 1050 2050
   sources    1
-  points     about 42, in 6.3 KiB of memory
+  points     about 42, in 6.8 KiB of memory
