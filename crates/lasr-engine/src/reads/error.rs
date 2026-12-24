@@ -302,6 +302,20 @@ pub enum ReadWarning {
         /// That of the points.
         of_points: String,
     },
+    /// A compressed raster file whose strips and tiles are unpacked for many chunks each,
+    /// since the budget has no room to keep them (EN-23).
+    RasterStore {
+        /// The stage that loads it.
+        stage: StageName,
+        /// The file.
+        file: String,
+        /// The bytes of those that are used again.
+        needed: u64,
+        /// The bytes that are kept.
+        kept: u64,
+        /// The budget with room for them.
+        budget: u64,
+    },
     /// A stage that reads GPS times of two encodings (D137).
     GpsTimes {
         /// The stage.
@@ -334,6 +348,21 @@ impl fmt::Display for ReadWarning {
                 f,
                 "{stage}: the CRS of {file} is {of_file}, and that of the points {of_points}: \
                  nothing is converted, and a point takes the cell at its own coordinates"
+            ),
+            Self::RasterStore {
+                stage,
+                file,
+                needed,
+                kept,
+                budget,
+            } => write!(
+                f,
+                "{stage}: strips or tiles of {file} are read and unpacked again for one chunk \
+                 after the other, which can take long: to use them again takes {} MiB, and an \
+                 eighth of the memory budget has {} MiB for them; `--memory {}M` has room",
+                needed.div_ceil(1 << 20),
+                kept >> 20,
+                budget.div_ceil(1 << 20)
             ),
             Self::GpsTimes { stage, sources } => write!(
                 f,

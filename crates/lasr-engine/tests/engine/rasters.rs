@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
-use lasr_core::{Cell, PointCloud, RasterView};
+use lasr_core::{Cell, PointCloud, RasterView, ValuesMut};
 use lasr_engine::engine::{Ended, Engine, Own, Points, StageChunk};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::raster_file::RasterWindow;
@@ -65,6 +65,64 @@ fn looked_up(input: &Input, threads: usize, budget: u64) -> (Vec<Found>, u64, En
     (all.into_inner().unwrap(), most.into_inner(), ended)
 }
 
+/// Looks the points up in chunks of their own, also those beside the windows, against
+/// the numbers of [`tiled`] over the whole file; gives how many there are, and how many
+/// beside a window.
+fn looked_up_beside(input: &Input, threads: usize, size: f64, corner: [f64; 2]) -> (u64, u64) {
+    let (all, beside) = (AtomicU64::new(0), AtomicU64::new(0));
+    let plan = input.plan();
+    let look = |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
+        let window = chunk.connected_raster()?;
+        let of = |name: &str| {
+            let mut values = vec![0.0; cloud.len()];
+            let id = cloud.schema().find(name).unwrap();
+            cloud.read_f64(id, 0, &mut values).unwrap();
+            values
+        };
+        let (x, y) = (of("X"), of("Y"));
+        let has = |c: Cell| window.rows().contains(&c.row) && window.cols().contains(&c.col);
+        let expected = |x: f64, y: f64| {
+            let number = number_at(x, y, size, corner);
+            // A NaN is no value.
+            (number != 0).then_some(number as f32)
+        };
+        for (x, y) in x.into_iter().zip(y) {
+            let cell = window.cell(x, y).unwrap();
+            assert_eq!(window.value(0, cell), expected(x, y), "{x} {y}");
+            beside.fetch_add(u64::from(!has(cell)), SeqCst);
+            all.fetch_add(1, SeqCst);
+            // Those between whose centres it is.
+            for [east, south] in [[-1.0, -1.0], [1.0, -1.0], [-1.0, 1.0], [1.0, 1.0]] {
+                let half = size / 2.0;
+                let cell = window.cell(x + east * half, y + south * half).unwrap();
+                let [x, y] = window.centre(cell);
+                assert_eq!(window.value(0, cell), expected(x, y), "{x} {y}");
+            }
+        }
+        Ok(())
+    };
+    // A `filter` stands for a stage that changes the heights, here by 200 m.
+    let raise = |_: &StageChunk<'_>, cloud: &mut PointCloud| {
+        // In steps of 0.01 m.
+        let ValuesMut::I32(heights) = cloud.values_mut(2) else {
+            panic!("Z is an i32");
+        };
+        heights.iter_mut().for_each(|z| *z += 20_000);
+        Ok(())
+    };
+    let engine = Engine::with(&plan, |setup| {
+        let of_raster = setup.connection().is_some_and(|c| !c.of_run);
+        match setup.stage().operation() {
+            Operation::DeletePoints => Some(Own::new(Points(raise))),
+            _ => of_raster.then(|| Own::new(Points(look))),
+        }
+    });
+    let (pool, files) = (pool(threads), no_files());
+    let ended = run(engine.unwrap(), &pool, &files, |s| s.budget = 64 << 20);
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    (all.into_inner(), beside.into_inner())
+}
+
 /// What `tools/fixtures/rasters.py` writes in a cell.
 fn height(band: u32, row: u32, col: u32) -> f32 {
     790.0 + 100.0 * band as f32 + ((row * 7 + col * 3) % 101) as f32 * 0.25
@@ -107,7 +165,22 @@ fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
         .collect();
-    tiff(tiles, size, corner, 1, &cells)
+    tiff(tiles, [size; 2], corner, 1, &cells)
+}
+
+/// The number that the cell of a place has in [`tiled`].
+fn number_at(x: f64, y: f64, size: f64, [west, north]: [f64; 2]) -> u32 {
+    let near = |place: f64| {
+        let line = place.round();
+        if (place - line).abs() < 1e-6 {
+            line
+        } else {
+            place.floor()
+        }
+    };
+    let col = near((x - west) / size) as u32 % 256;
+    let row = near((north - y) / size) as u32 % 256;
+    row * 256 + col
 }
 
 /// The same, in the format of Deflate, though not smaller.
@@ -128,16 +201,22 @@ fn deflated(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
         b = (b + a) % 65_521;
     }
     packed.extend((b << 16 | a).to_be_bytes());
-    tiff(tiles, size, corner, 8, &packed)
+    tiff(tiles, [size; 2], corner, 8, &packed)
 }
 
 /// A TIFF whose tiles all have the same bytes, packed like this.
-fn tiff(tiles: u32, size: f64, [west, north]: [f64; 2], codec: u32, tile: &[u8]) -> Vec<u8> {
+fn tiff(
+    tiles: u32,
+    [width, height]: [f64; 2],
+    [west, north]: [f64; 2],
+    codec: u32,
+    tile: &[u8],
+) -> Vec<u8> {
     const TILE: u32 = 256;
     let count = tiles * tiles;
     let bytes = tile.len() as u32;
     let values_at = 8 + 2 + 12 * 13 + 4;
-    let doubles: Vec<f64> = vec![size, size, 0.0, 0.0, 0.0, 0.0, west, north, 0.0];
+    let doubles: Vec<f64> = vec![width, height, 0.0, 0.0, 0.0, 0.0, west, north, 0.0];
     let offsets_at = values_at + 8 * doubles.len() as u32;
     let counts_at = offsets_at + 4 * count;
     let tile_at = counts_at + 4 * count;
@@ -220,17 +299,7 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     assert!(bytes > 500 * 500 * 4 && bytes <= of_window, "{bytes}");
     assert!(found.len() > 100);
     for ([x, y], value) in found {
-        let near = |place: f64| {
-            let line = place.round();
-            if (place - line).abs() < 1e-6 {
-                line
-            } else {
-                place.floor()
-            }
-        };
-        let col = near((x - west) / 0.05) as u32 % 256;
-        let row = near((north - y) / 0.05) as u32 % 256;
-        let number = row * 256 + col;
+        let number = number_at(x, y, 0.05, [west, north]);
         // A NaN is no value.
         assert_eq!(value, (number != 0).then_some(number as f32), "{x} {y}");
     }
@@ -543,4 +612,162 @@ fn a_cell_beyond_the_window_has_no_value() {
     let (pool, files) = (pool(2), no_files());
     let ended = run(engine.unwrap(), &pool, &files, |_| {});
     assert!(ended.error.is_none(), "{:?}", ended.message);
+}
+
+/// D346: a header that declares too small a box (DM-24) makes the window too small, and
+/// each point has its own cell all the same.
+#[test]
+fn points_beside_the_declared_box_have_their_cells() {
+    let folder = Dir::new();
+    let corner = [900.0, 2150.0];
+    let paths = ["plain.tif", "packed.tif"].map(|name| folder.text(name));
+    std::fs::write(&paths[0], tiled(20, 0.1, corner)).unwrap();
+    std::fs::write(&paths[1], deflated(20, 0.1, corner)).unwrap();
+    let mut count = 0;
+    let files: Vec<String> = tiles()
+        .iter()
+        .enumerate()
+        .map(|(at, tile)| {
+            let mut bytes = std::fs::read(tile).unwrap();
+            let number =
+                |bytes: &[u8], at: usize| f64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+            // The highest X and Y of the header, which lose three quarters of the box.
+            for at in [179, 195] {
+                let (high, low) = (number(&bytes, at), number(&bytes, at + 8));
+                let high = low + (high - low) / 4.0;
+                bytes[at..at + 8].copy_from_slice(&high.to_le_bytes());
+            }
+            count += u64::from(u32::from_le_bytes(bytes[107..111].try_into().unwrap()));
+            let path = folder.text(&format!("{at}.las"));
+            std::fs::write(&path, bytes).unwrap();
+            path
+        })
+        .collect();
+    for (path, threads) in paths.iter().zip([1, 4]).chain(paths.iter().zip([4, 1])) {
+        let taken = json!({"algoname": "transform_with", "connect": "r"});
+        let input = Input::new(&files, &json!({}), &json!([load(path, 1), taken]));
+        let (all, beside) = looked_up_beside(&input, threads, 0.1, corner);
+        assert_eq!(all, count);
+        assert!(beside > all / 2, "{beside} of {all}");
+    }
+}
+
+/// D346: the window behind a matrix that tilts goes by the heights that the headers
+/// declare, and a stage can change them before.
+#[test]
+fn points_with_other_heights_have_their_cells_behind_a_matrix() {
+    let folder = Dir::new();
+    let path = folder.text("large.tif");
+    let corner = [1100.0, 2150.0];
+    std::fs::write(&path, tiled(20, 0.1, corner)).unwrap();
+    // The height goes to X.
+    let tilt = [
+        1., 0., 1., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ];
+    let stages = json!([
+        {"algoname": "filter"},
+        {"algoname": "load_matrix", "matrix": tilt, "check": false, "uid": "m"},
+        {"algoname": "transform_with", "connect": "m"},
+        load(&path, 1),
+        {"algoname": "transform_with", "connect": "r"},
+    ]);
+    let input = Input::new(&tiles()[..1], &json!({}), &stages);
+    for threads in [1, 4] {
+        let (all, beside) = looked_up_beside(&input, threads, 0.1, corner);
+        assert!(all > 100 && beside > all / 2, "{beside} of {all}");
+    }
+}
+
+/// The window has the cells of every stage that takes the raster, also of one behind a
+/// matrix.
+#[test]
+fn the_window_is_that_of_all_that_take_the_raster() {
+    let points = [data("heights/topography.laz")];
+    let north = [
+        1., 0., 0., 0., 0., 1., 0., 100., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ];
+    let query = json!({ "pipeline": [
+        {"algoname": "build_catalog", "files": points},
+        {"algoname": "reader", "xmin": [273_450], "ymin": [5_274_400],
+         "xmax": [273_490], "ymax": [5_274_440]},
+        {"algoname": "load_matrix", "matrix": north, "uid": "m"},
+        load(&data(BESIDE), 1),
+        {"algoname": "transform_with", "connect": "r"},
+        {"algoname": "transform_with", "connect": "m"},
+        {"algoname": "transform_with", "connect": "r"},
+    ]});
+    // Both assert that their cells are in the window.
+    let input = Input::of(query.to_string().as_bytes());
+    let (found, _, ended) = looked_up(&input, 1, 1 << 32);
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let half = |is_moved: bool| {
+        found
+            .iter()
+            .filter(move |([_, y], _)| (*y > 5_274_470.0) == is_moved)
+    };
+    assert!(half(false).count() > 50 && half(false).count() == half(true).count());
+}
+
+/// ST-10: the buffer of a run is a cell of the raster, the longer side of one that is
+/// not square.
+#[test]
+fn the_buffer_is_the_longer_side_of_a_cell() {
+    let folder = Dir::new();
+    let path = folder.text("oblong.tif");
+    let cells = vec![0; 256 * 256 * 4];
+    for sides in [[2.0, 7.0], [7.0, 2.0]] {
+        std::fs::write(&path, tiff(1, sides, [900.0, 2300.0], 1, &cells)).unwrap();
+        let taken = json!({"algoname": "transform_with", "connect": "r"});
+        let input = Input::new(
+            &tiles(),
+            &json!({"chunk": 25}),
+            &json!([load(&path, 1), taken]),
+        );
+        assert_eq!(input.plan().chunks().buffer().width(), 7.0);
+    }
+}
+
+/// D350: what a row of chunks needs is kept beyond 256 MiB, up to an eighth of the
+/// budget, and where that has no room the plan says which budget would do.
+#[test]
+fn a_row_of_chunks_has_its_tiles_kept_or_the_plan_warns() {
+    let folder = Dir::new();
+    let path = folder.text("packed.tif");
+    // 200 m are 16,000 columns, and 25 m 2,000 rows: some 9 by 64 tiles of 256 KiB.
+    std::fs::write(&path, deflated(80, 0.0125, [990.0, 2110.0])).unwrap();
+    let taken = json!({"algoname": "transform_with", "connect": "r"});
+    let stages = json!([load(&path, 1), taken]);
+    let of = |chunk: u32, budget: u64| {
+        let input = Input::new(&tiles(), &json!({"chunk": chunk}), &stages);
+        let mut http = HttpSettings::default();
+        http.scheduler = http.scheduler.with_budget(budget);
+        let sources = ByteSources::new(http, Environment::default());
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(&input.pipeline, &input.catalog, &sources, settings, &[]).unwrap();
+        let told: Vec<_> = plan.warnings().iter().map(ToString::to_string).collect();
+        (plan.raster(1).unwrap().store_memory(), told)
+    };
+    let mib = 1 << 20;
+    let (large, told) = of(50, 64 << 30);
+    assert_eq!(told, Vec::<String>::new());
+    assert!(large > 256 * mib && large < 400 * mib, "{large}");
+    // With just that budget it has room, and with a MiB less it has none.
+    let enough = (large * 8).div_ceil(mib) * mib;
+    assert_eq!(of(50, enough), (large, vec![]));
+    let (kept, told) = of(50, enough - mib);
+    assert!(kept < large && kept <= (enough - mib) / 8, "{kept}");
+    let [told] = &told[..] else {
+        panic!("{told:?}")
+    };
+    assert!(told.starts_with("stage 3, 'load_raster': "), "{told}");
+    assert!(told.contains("packed.tif"), "{told}");
+    assert!(
+        told.ends_with(&format!("`--memory {}M` has room", enough / mib)),
+        "{told}"
+    );
+    // By file, two chunks share the tiles at their common edge alone.
+    let (kept, told) = of(0, 1 << 30);
+    assert!(kept > 0 && told.is_empty(), "{kept} {told:?}");
+    let (_, told) = of(0, 16 * mib);
+    assert_eq!(told.len(), 1, "{told:?}");
 }

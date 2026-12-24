@@ -6,12 +6,11 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lasr_core::{AttributeId, Cell, PointCloud, RasterView, ValuesMut};
+use lasr_core::{AttributeId, Cell, PointCloud, ValuesMut};
 use lasr_engine::engine::{Engine, Execute, Own, Points, Settings, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Operation, ProductKind};
 use lasr_engine::plan;
-use lasr_engine::raster_file::RasterWindow;
 use lasr_engine::reads::{ReadPlan, ReadSettings};
 use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::{Error, Pool};
@@ -77,7 +76,7 @@ impl Execute for Keep<'_> {
 /// is left out.
 fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
     Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
-        let window: &RasterWindow = chunk.connected()?;
+        let window = chunk.connected_raster()?;
         if bilinear {
             return Ok(());
         }

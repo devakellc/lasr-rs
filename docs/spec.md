@@ -362,6 +362,8 @@ with evidence; the step is named.
 | D323 | The buffer of a stage of cells behind a matrix that turns | A need of whole cells or voxels, as those of `sampling_voxel`, `sampling_pixel`, `filter_grid` and `classify_with_ivf` are, grows by √2 where the matrices before the stage turn the points by another angle than a multiple of 90 degrees. A turn keeps distances, as D251 has it, but the buffer lies along the axes of what is read and the cells across them: `Topography.las` turned by 45 degrees in 36 chunks with cells and a buffer of 5 m had 78 cells with core points that lacked points, and none with 7.07 m. The need of a stage says whether it is one of cells. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D324 | The area of `summarise` behind a matrix | The area of the core regions times the absolute determinant of the part of the matrices that maps x and y: a scale changes the area and the densities, a turn neither, and one that tilts gives the area as seen from above. The box around the turned region, which lasR takes, holds places that were never read (V359). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D325 | The points on the outer edges of the cells of `spikefree` | The kernel takes the box of the run, not its corner alone, and a point on the south or east edge belongs to the last row or column, as in lasR and in a raster of the run (V287). The edges of a chunk change nothing, so that the cut does not matter. In a cell of its own such a point looks like sparse cover and freezes large triangles: 4 of 14,400 cells differed, by up to 5.7 m, with 48 points on these edges. Adds to D306 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D346 | A point whose cell a raster file has and the window of its chunk has not (EN-33) | It takes its own cell, as in lasR, which holds the whole raster. The window goes by the declared boxes, so points can be beside it when a header declares too small a box (DM-24), and when a stage changed Z before a matrix that tilts. The cells that these points are in, and those whose centres are around them, are read before the stage gets the points, in parts, and count in the chunk. The value of a neighbour (D250) is for a point beside the raster or whose cell has no data, never for one whose cell was not read | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows: the largest set that two chunks after each other share stands for it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4072,10 +4074,13 @@ Before reading any point the planner decides what to read and how.
   are a quarter of the budget more; no run measured came near it, and to reserve
   them would take that quarter from the chunks of every run.
   The strips and tiles of a compressed raster of `load_raster` that are kept
-  unpacked for the next chunks (IO-59) are reserved as well: those that two rows
-  of chunks meet, and for all files of a run 256 MiB at most, or an eighth of
-  the budget. A run with a remote raster takes the settings of the I/O layer off
-  like one with a remote point cloud.
+  unpacked for the next chunks (IO-59) are reserved as well: those that one row
+  of chunks meets, for all files of a run an eighth of the budget at most, and
+  those of a second row while all stay within 256 MiB. Of chunks by file or by
+  query, those that two chunks after each other share stand for the first row.
+  Where an eighth of the budget has no room for that, the plan warns, with the
+  budget that has (D350). A run with a remote raster takes the settings of the
+  I/O layer off like one with a remote point cloud.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -4278,6 +4283,12 @@ pub trait Execute: Sync {
   heights that the headers declare when the matrix tilts.
   It is read in parts of some 4 MiB, or of one row of strips or tiles, and the
   run is asked before each whether it goes on (EN-45).
+  Points can be in the raster and beside the window all the same: when a header
+  declares too small a box (DM-24), and when a stage changed Z before a matrix
+  that tilts. For a stage that looks points up, the engine then reads the cells
+  that these are in, and those whose centres are around them, before the stage
+  gets the points: a point never takes the value of a neighbour because its own
+  cell was not read (D346).
 
 ### 6.7 Output files
 
@@ -5242,7 +5253,8 @@ the filters of cells, whose needs are in their own requirements.
   cells that have a value; without it the value is that of the point's own cell.
   `Z` is the only coordinate that it changes, so ownership (DM-21) does not
   move. A point whose cell lies outside the raster of its chunk, as one outside
-  the declared box can (DM-24), is like one in a cell without data.
+  the declared box can (DM-24), is like one in a cell without data; of a raster
+  file that cell is read (D346).
 - **ST-14.** `transform_with` a matrix, of 16 numbers in rows. With `check`, a
   matrix whose rotation is not orthonormal within 10⁻⁶, or that mirrors, is an
   error at plan time, as in lasR. Coordinates are computed in `f64` and rounded
@@ -8549,6 +8561,8 @@ P3a-4, raster files read by window (2026-12-24):
 - New: OQ-322, a NaN in a raster file, answered by D321.
 - EN-23 has the strips and tiles that are kept unpacked, and the I/O layer of a
   run with a remote raster.
+- After the review: D346, the cells of points beside the window (EN-33, ST-13),
+  and D350, the store of a row of chunks and its warning (EN-23).
 
 P2a-4i, chunks wait for the first units (2026-12-24):
 
