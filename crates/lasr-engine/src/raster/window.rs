@@ -22,8 +22,9 @@ pub struct RasterWindow {
     complete: Block,
     /// Those of each band, at least one.
     values: Vec<Vec<f32>>,
-    /// Those whose value the raster of the run does not have, in order.
-    of_others: Vec<Cell>,
+    /// Those beyond the region of the query that are the query's all the same, in order,
+    /// where the maker of the raster says it.
+    beyond: Option<Vec<Cell>>,
 }
 
 impl RasterWindow {
@@ -54,16 +55,16 @@ impl RasterWindow {
             cells: cells.clone(),
             complete: complete.clone(),
             values: all.into_values().collect(),
-            of_others: Vec::new(),
+            beyond: None,
         }
     }
 
-    /// The same, where these cells have a value that the raster of the run does not have
-    /// from this chunk ([`Cloud::of_others`](super::Cloud::of_others)).
+    /// The same, where these cells beyond the region of the query are the query's
+    /// ([`Cloud::beyond`](super::Cloud::beyond)).
     #[must_use]
-    pub fn with_others(mut self, mut cells: Vec<Cell>) -> Self {
+    pub fn with_beyond(mut self, mut cells: Vec<Cell>) -> Self {
         cells.sort_unstable_by_key(|cell| (cell.row, cell.col));
-        self.of_others = cells;
+        self.beyond = Some(cells);
         self
     }
 
@@ -85,7 +86,8 @@ impl Connectable for RasterWindow {
 
     fn held(&self) -> usize {
         let values = self.values.iter().map(Vec::capacity);
-        size_of::<f32>() * values.sum::<usize>() + size_of::<Cell>() * self.of_others.capacity()
+        size_of::<f32>() * values.sum::<usize>()
+            + size_of::<Cell>() * self.beyond.as_ref().map_or(0, Vec::capacity)
     }
 
     fn raster(&self) -> Option<&dyn RasterView> {
@@ -109,11 +111,11 @@ impl RasterView for RasterWindow {
         (value != NODATA && !value.is_nan()).then_some(value)
     }
 
-    fn is_of_others(&self, cell: Cell) -> bool {
+    fn beyond(&self, cell: Cell) -> Option<bool> {
         let key = |cell: &Cell| (cell.row, cell.col);
-        self.of_others
-            .binary_search_by_key(&key(&cell), key)
-            .is_ok()
+        let beyond = self.beyond.as_ref();
+        let beyond = beyond.filter(|_| !self.cells.is_of_region(cell))?;
+        Some(beyond.binary_search_by_key(&key(&cell), key).is_ok())
     }
 
     fn centre(&self, cell: Cell) -> [f64; 2] {

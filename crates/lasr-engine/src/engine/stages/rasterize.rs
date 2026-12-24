@@ -994,9 +994,9 @@ impl Execute for Rasterize<'_, '_> {
                 layout: &self.layout(&cells)?,
                 cells: &cells,
             };
-            let of_others = cloud.of_others(&patches);
+            let beyond = cloud.beyond(&patches);
             let window = self.window(windows, chunk.plan(), patches)?;
-            Ok(window.with_others(of_others))
+            Ok(window.with_beyond(beyond))
         });
         Ok(Part {
             patches: patches.transpose()?.unwrap_or_default(),

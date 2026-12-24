@@ -281,7 +281,7 @@ impl Writer {
     }
 
     /// How far a place is from the core region.
-    fn away(&self, [x, y]: [f64; 2]) -> f64 {
+    pub(super) fn away(&self, [x, y]: [f64; 2]) -> f64 {
         match self.core {
             Core::Rectangle(b) => {
                 let away = |v: f64, low: f64, high: f64| (low - v).max(v - high).max(0.0);

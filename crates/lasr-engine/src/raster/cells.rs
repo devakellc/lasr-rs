@@ -329,7 +329,7 @@ impl MergedCells {
     /// Those of [`Grid::aligned`].
     pub fn around(&self, chunk: &Chunk) -> Result<ChunkCells, Error> {
         let (grid, shift) = (self.window_grid()?, self.beyond()?);
-        let (mut hull, mut closed) = (Block::default(), Block::default());
+        let mut hull = Block::default();
         if let Some(region) = chunk.core().bounds() {
             let core = moved_by(self.moved.as_ref(), &region)?;
             let margin = i64::from(self.margin_around(&region)?);
@@ -347,18 +347,15 @@ impl MergedCells {
                 ends(row, aligned.nrows()),
                 ends(col, aligned.ncols()),
             );
-            let of_core = self.closed(&core);
+            let closed = self.closed(&core);
             let shifted = |r: &Range<u32>| r.start + shift..r.end + shift;
-            if !of_core.is_empty() {
-                closed = Block {
-                    rows: shifted(&of_core.rows),
-                    cols: shifted(&of_core.cols),
-                };
-                hull = hull.around(&closed);
+            if !closed.is_empty() {
+                hull = hull.around(&Block {
+                    rows: shifted(&closed.rows),
+                    cols: shifted(&closed.cols),
+                });
             }
         }
-        // Where the chunk writes no cell beyond it, there is nothing to tell apart.
-        let whole = self.whole(chunk, &grid)?;
         Ok(ChunkCells {
             place: chunk.place(),
             grid,
@@ -369,7 +366,7 @@ impl MergedCells {
             near: Moved::near(self.moved.as_ref(), grid.resolution()),
             of_core: false,
             query: self.query(chunk),
-            whole: whole.filter(|whole| whole.shared(&closed) != closed),
+            whole: self.whole(chunk, &grid)?,
             beside: None,
             hull: hull.clone(),
             parts: Parts {
@@ -382,12 +379,11 @@ impl MergedCells {
     }
 
     /// The cells of the aligned region of the query that a chunk is, or was cut from,
-    /// in the grid of the windows. `None` for a circle, which has no cells beside them
-    /// (DM-30), and without a query.
+    /// in the grid of the windows. `None` without a query.
     fn whole(&self, chunk: &Chunk, grid: &Grid) -> Result<Option<Block>, Error> {
-        let core = match chunk.core() {
-            Core::Rectangle(core) if self.query(chunk).is_some() => core,
-            _ => return Ok(None),
+        let core = chunk.core().bounds();
+        let Some(core) = core.filter(|_| self.query(chunk).is_some()) else {
+            return Ok(None);
         };
         let region = chunk.piece().map_or(core, |piece| piece.whole);
         let aligned = Grid::aligned(&region, grid.resolution())?;
@@ -777,38 +773,26 @@ impl ChunkCells {
         is_ours.then_some([row_onto, col_onto])
     }
 
-    /// Whether a point of the query lies in a cell beyond the aligned region of the query,
-    /// as one on a south or an east edge does where the raster goes on there.
-    pub(super) fn is_beyond(&self, cell: Cell, x: f64, y: f64) -> bool {
-        let is_beyond = |whole: &Block| !whole.contains(cell);
-        self.whole.as_ref().is_some_and(is_beyond)
-            && self.query.is_some_and(|query| query.contains(x, y))
+    /// The cell of a point of the query that lies in one beyond the aligned region of the
+    /// query, as one on a south or an east edge can. `None` for any other, and for cells
+    /// that are not those of a window.
+    #[inline]
+    pub(super) fn beyond(&self, x: f64, y: f64) -> Option<Cell> {
+        let whole = self.whole.as_ref()?;
+        let is_in = self.query.is_some_and(|query| query.contains(x, y));
+        let cell = if is_in { self.cell(x, y) } else { None };
+        cell.filter(|&cell| self.hull.contains(cell) && !whole.contains(cell))
     }
 
-    /// The cells of a window beyond the aligned region of the query that points of the
-    /// query can be in: those that its closed box adds (DM-30).
-    pub(super) fn beyond(&self) -> Vec<Cell> {
-        let Some(whole) = &self.whole else {
-            return Vec::new();
-        };
-        let ends = |of: &Range<u32>, all: &Range<u32>| {
-            of.start.saturating_sub(1).max(all.start)..of.end.saturating_add(1).min(all.end)
-        };
-        let around = Block {
-            rows: ends(&whole.rows, &self.hull.rows),
-            cols: ends(&whole.cols, &self.hull.cols),
-        };
-        let rows = around.rows.clone();
-        let of_row = |row: u32| {
-            let cols = around.cols.clone();
-            // Of a row of the region only its two ends.
-            let inside = whole.rows.contains(&row) && !whole.is_empty();
-            let west = cols.start..whole.cols.start.clamp(cols.start, cols.end);
-            let east = whole.cols.end.clamp(cols.start, cols.end)..cols.end;
-            let ends = if inside { [west, east] } else { [cols, 0..0] };
-            ends.into_iter().flatten().map(move |col| Cell { row, col })
-        };
-        rows.flat_map(of_row).collect()
+    /// Whether these are the cells of the window of a query.
+    pub(super) fn has_region(&self) -> bool {
+        self.whole.is_some()
+    }
+
+    /// Whether a cell of a window is one of the aligned region of the query; so is every
+    /// one without a query.
+    pub(super) fn is_of_region(&self, cell: Cell) -> bool {
+        self.whole.as_ref().is_none_or(|whole| whole.contains(cell))
     }
 
     /// The cells that a point counts in with a window larger than a cell: those

@@ -34,11 +34,12 @@ pub trait RasterView: Send + Sync {
     /// When there is no such band.
     fn value(&self, band: usize, cell: Cell) -> Option<f32>;
 
-    /// Whether a cell has its value from points beyond the query of the chunk, so that the
-    /// raster of the run has another there or none: what is found in it is not the
-    /// chunk's.
-    fn is_of_others(&self, _cell: Cell) -> bool {
-        false
+    /// Of a cell beyond the aligned region of the query of the chunk, whether it is the
+    /// query's all the same: points on an edge of the query lie in it and give it its
+    /// value. `None` for a cell of the region, without a query, and where the maker of the
+    /// raster does not say it.
+    fn beyond(&self, _cell: Cell) -> Option<bool> {
+        None
     }
 
     /// The X and Y of the centre of a cell of the raster, also of one that the window
