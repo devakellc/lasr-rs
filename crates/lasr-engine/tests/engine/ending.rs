@@ -40,9 +40,27 @@ struct Counting<'t> {
     wrong: Option<(&'static str, usize, Wrong)>,
     /// Told of each call.
     told: &'t (dyn Fn(&str) + Sync),
+    last: Last,
+}
+
+/// What becomes of a file that is complete.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Last {
+    Committed,
+    Discarded,
+    Forgotten,
 }
 
 impl Counting<'_> {
+    fn name(&self, file: OutputFile) -> Result<(), Error> {
+        match self.last {
+            Last::Committed => file.commit().map_err(of_file)?,
+            Last::Discarded => file.discard(),
+            Last::Forgotten => drop(file),
+        }
+        Ok(())
+    }
+
     fn call(&self, call: &'static str, chunk: usize) -> Result<(), Error> {
         (self.told)(call);
         match self.wrong {
@@ -104,7 +122,7 @@ impl Execute for Counting<'_> {
     fn commit(&self, chunk: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
         self.call("commit", chunk.plan().place())?;
         if let Some(file) = output.1.take() {
-            file.commit().map_err(of_file)?;
+            self.name(file)?;
         }
         Ok(())
     }
@@ -133,7 +151,7 @@ impl Execute for Counting<'_> {
     fn result(&self, _: &StageRun<'_>, sum: Vec<String>) -> Result<Option<StageResult>, Error> {
         self.call("result", 0)?;
         if let Some(file) = self.file.lock().unwrap().take() {
-            file.commit().map_err(of_file)?;
+            self.name(file)?;
         }
         Ok(Some(StageResult::WriteLas(sum)))
     }
@@ -151,6 +169,7 @@ struct Case {
     catalog: Value,
     /// After how many calls of the stage the run is interrupted.
     interrupt: u64,
+    last: Last,
 }
 
 impl Default for Case {
@@ -164,6 +183,7 @@ impl Default for Case {
             files: tiles(),
             catalog: json!({}),
             interrupt: u64::MAX,
+            last: Last::Committed,
         }
     }
 }
@@ -212,6 +232,7 @@ impl Case {
                     file: Mutex::default(),
                     wrong: self.wrong,
                     told: &told,
+                    last: self.last,
                 })
             })
         };
@@ -501,6 +522,35 @@ fn results_and_reports_do_not_depend_on_the_threads() {
     }
 }
 
+/// A file that a stage neither commits nor discards is a defect, and not a run that
+/// says it wrote what is not there. One that is discarded is gone.
+#[test]
+fn a_file_that_is_forgotten_is_an_error() {
+    for (merged, last) in [
+        (false, Last::Forgotten),
+        (true, Last::Forgotten),
+        (false, Last::Discarded),
+        (true, Last::Discarded),
+    ] {
+        for keep_going in [false, true] {
+            let dir = Dir::new();
+            let case = Case {
+                merged,
+                keep_going,
+                last,
+                ..Case::default()
+            };
+            let (ended, _) = case.run(&dir);
+            let is_whole = ended.error.is_none() && ended.failed.is_empty();
+            assert_eq!(is_whole, last == Last::Discarded, "{merged} {last:?}");
+            let outcome = report(&dir)["outcome"].clone();
+            assert_eq!(outcome == "completed", is_whole, "{outcome}");
+            let left = outputs(&dir);
+            assert!(!left.iter().any(|name| name.contains(".las")), "{left:?}");
+        }
+    }
+}
+
 /// EN-10: a directory in which no file can be made is found before a point is read,
 /// and what was there stays.
 #[test]
@@ -531,6 +581,20 @@ fn a_directory_that_cannot_be_written_to_is_found_first() {
     }
 }
 
+/// Removes a directory in which another chunk may just make a file.
+#[cfg(unix)]
+fn remove_dir(place: &std::path::Path) {
+    for _ in 0..1000 {
+        match std::fs::remove_dir_all(place) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            _ => return,
+        }
+    }
+    panic!("{} cannot be removed", place.display());
+}
+
 /// The directory of the outputs goes while the first chunk runs: an error, or a
 /// directory that is made again, and never a run that says it wrote what is not there.
 #[test]
@@ -547,7 +611,7 @@ fn a_directory_that_goes_away() {
         let gone = std::sync::Once::new();
         let (ended, _) = case.run_told(&dir, &|now| {
             if now == call {
-                gone.call_once(|| std::fs::remove_dir_all(&place).unwrap());
+                gone.call_once(|| remove_dir(&place));
             }
         });
         let message = ended.message.unwrap_or_default();

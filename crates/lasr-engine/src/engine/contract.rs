@@ -156,7 +156,9 @@ pub trait Execute: Sync {
     fn end(&self, chunk: &StageChunk<'_>, state: Self::State) -> Result<Self::Output, Error>;
 
     /// Gives the file of the chunk its name: every stage has ended well, so the chunk
-    /// is complete (EN-37).
+    /// is complete (EN-37). A file that the stage created for the chunk and does not
+    /// want is [discarded](crate::output::OutputFile::discard), here or before: one that
+    /// is neither fails the chunk.
     ///
     /// # Errors
     ///
@@ -204,7 +206,8 @@ pub trait Execute: Sync {
     }
 
     /// Gives the file of the run its name, now that every stage has finished, and the
-    /// element of the stage in the result of the run (EN-9).
+    /// element of the stage in the result of the run (EN-9). It
+    /// [discards](crate::output::OutputFile::discard) a file that is not to be there.
     ///
     /// # Errors
     ///
