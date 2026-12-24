@@ -1076,27 +1076,34 @@ fn large_fixtures_crowns_of_found_tops_are_those_of_lasr() {
         }
         // The crown of lasR whose top lies in the same place. Of a top that lasR leaves out of
         // its file (V383) that with which it shares the most.
-        let found: Value = serde_json::from_slice(&made.files["tops.geojson"]).unwrap();
-        let mut of = BTreeMap::from([(NODATA as i32, (0, NODATA as i32))]);
-        let tops = tops_of_lasr(id);
-        for feature in found["features"].as_array().unwrap() {
+        let id_and_place = |feature: &Value| {
             let place = &feature["geometry"]["coordinates"];
-            let is_there = |top: &[f64; 3]| (0..2).all(|i| place[i].as_f64() == Some(top[i]));
-            if let Some(top) = tops.iter().position(is_there) {
-                of.insert(feature["id"].as_i64().unwrap() as i32, (0, top as i32));
-            }
-        }
-        for (&(a, b), &count) in &shared {
-            if a >= tops.len() as i32 && of.get(&b).is_none_or(|&(most, _)| most < count) {
-                let is_known = of.get(&b).is_some_and(|&(most, _)| most == 0);
-                if !is_known {
-                    of.insert(b, (count, a));
-                }
+            let place = [0, 1].map(|axis| place[axis].as_f64().unwrap().to_bits());
+            (place, feature["id"].as_i64().unwrap() as i32)
+        };
+        let all = |text: &[u8]| -> BTreeMap<[u64; 2], i32> {
+            let read: Value = serde_json::from_slice(text).unwrap();
+            let features = read["features"].as_array().unwrap().iter();
+            features.map(id_and_place).collect()
+        };
+        let golden = Manifest::load().case(id).dir.join("tops.geojson.json");
+        let named = all(&std::fs::read(golden).unwrap());
+        let mut of = BTreeMap::from([(NODATA as i32, NODATA as i32)]);
+        for (place, number) in all(&made.files["tops.geojson"]) {
+            let unnamed = |(a, b): &(i32, i32)| {
+                *b == number && *a != NODATA as i32 && !named.values().any(|id| id == a)
+            };
+            let most = shared.iter().filter(|(both, _)| unnamed(both));
+            let most = most
+                .max_by_key(|(_, count)| **count)
+                .map(|(both, _)| both.0);
+            if let Some(top) = named.get(&place).copied().or(most) {
+                of.insert(number, top);
             }
         }
         let differs = lasr.iter().zip(&ours);
         let differs =
-            differs.filter(|(a, b)| of.get(&(**b as i32)).is_none_or(|of| of.1 != **a as i32));
+            differs.filter(|(a, b)| of.get(&(**b as i32)).is_none_or(|of| *of != **a as i32));
         let in_crowns = lasr.iter().filter(|&&value| value != NODATA).count();
         println!("{id}: {} of {in_crowns}", differs.clone().count());
         assert_eq!(differs.count(), others, "{id}");
