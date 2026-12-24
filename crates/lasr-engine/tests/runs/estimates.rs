@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use lasr_core::PointCloud;
+use lasr_core::{PointCloud, SourcePlaces};
 use lasr_engine::reads::{Mode, ReadPlan};
 use lasr_engine::run::{RunSettings, RunningChunk, Stages, run};
 use lasr_engine::runner::{Error, Runner, Warning};
@@ -504,6 +504,40 @@ fn estimates_of_a_run_with_leading_stages() {
     let behind = of(json!([whole, add(1), delete]));
     assert!(behind.per_point > added.per_point);
     assert_eq!(behind.decoding, plain.decoding);
+}
+
+/// The places that sources with scales of their own give stay with the points until the
+/// chunk ends, and are there of the units in work too (DM-29).
+#[test]
+fn the_places_of_the_sources_are_in_the_estimate() {
+    let of = |files: &[&str], last: serde_json::Value| {
+        let of = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/edges/scales"
+        );
+        let files = files.iter().map(|name| format!("{of}/{name}.las"));
+        let files: Vec<String> = files.collect();
+        let stages = json!([{"algoname": "filter", "filter": ["Z > 1"]}, last]);
+        let input = Input::of(pipeline(
+            &files,
+            &json!({"chunk": 1000}),
+            &json!({}),
+            &stages,
+        ));
+        let plan = input.plan();
+        assert_eq!((plan.mode(), plan.chunks().len()), (Mode::Loaded, 1));
+        plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate
+    };
+    let mean = json!({"algoname": "rasterize", "res": 5, "method": "z_mean", "output": "*.tif"});
+    let (one, both) = (of(&["fine"], mean.clone()), of(&["fine", "coarse"], mean));
+    let places = SourcePlaces::BYTES as f64;
+    assert_eq!(both.per_point, one.per_point + places);
+    let without = of(
+        &["fine", "coarse"],
+        json!({"algoname": "nothing", "read": true}),
+    );
+    let of_units = both.decoding - without.decoding;
+    assert_eq!(of_units as f64, both.reads.largest_points as f64 * places);
 }
 
 /// Runs a plan after `then`, with as many chunks that fail: the first file of the
