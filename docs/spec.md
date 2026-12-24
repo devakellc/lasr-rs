@@ -7223,4 +7223,4 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
   16 and 64 chunks with 20 m of buffer asked for each of its 1,592 tiles once
   and decoded it once.
 - EN-43 says what a chunk fails by when it decodes for others.
-- New: OQ-191 to OQ-193.
+- New: OQ-191 to OQ-193, answered by D240 to D242.
