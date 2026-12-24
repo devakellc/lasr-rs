@@ -3769,8 +3769,15 @@ needs no native code (section 12, V5).
   key `experimental_writer` is accepted and ignored: there is one writer. Without
   a `.copc.laz` name these are unknown keys (EN-7).
 - **IO-65.** The output is valid COPC 1.0: PDAL and the `copc-reader` crate
-  each read back every point, the assertions listed in the plan hold, and
-  `copcverify` passes in the optional interoperability job.
+  each read back every point, the assertions listed in the plan (section 10a)
+  hold, and `copcverify` passes in the optional interoperability job. Among
+  them, the points of a node lie in its cube by the coordinates that the file
+  stores, after rounding to its scale; the writer refuses any other file, at
+  which a reader would end its run (D161). The info record gives the smallest
+  and the largest GPS time that is not 0 (V423, OQ-397). The chunks follow one
+  another in the order in which the writer is given the nodes, and the same
+  nodes in the same order give the same bytes, whatever the number of threads
+  that compress them.
 - **IO-66.** The writer's memory is part of the budget of the run (EN-22,
   EN-23): an eighth of it for the points that wait and three for those that are
   sampled together, a quarter of that for a file of a chunk, with a floor of
@@ -3788,11 +3795,14 @@ needs no native code (section 12, V5).
   box is that of the points, or `bbox`, from which the depth is then chosen.
   A `bbox` that does not contain every point fails the run.
 - **IO-69.** Rules kept from the branch: formats 0 to 5 are promoted to 6, 7
-  or 8; an output of the run without a point is a root node with zero points,
-  and a chunk without one has no file (V35); the 32-bit limits of a hierarchy
-  entry are checked; hierarchy pages hold at most 4,096 entries; nodes under
-  100 points are merged into their parent; points of a node are sorted by GPS
-  time, channel and return; a failed run leaves no output and no spill file.
+  or 8 (a `pdrf` of 4 or 5 is refused, as for any file, D371); an output of the
+  run without a point is a root node with zero points, and a chunk without one
+  has no file (V35); the 32-bit limits of a hierarchy entry are checked:
+  2,147,483,647 points and as many bytes in a node; hierarchy pages hold at most
+  4,096 entries, and all of them together at most the 8,388,608 that lasr-rs
+  reads (D87); nodes under 100 points are merged into their parent; points of a
+  node are sorted by GPS time, channel and return; a failed run leaves no output
+  and no spill file.
 
 ## 6. Engine
 
@@ -6510,6 +6520,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V363 | The buffer of a chunk that is a circle is that of any other, `res` for a stage on cells (`need_buffer`, read), so that the far corner of a cell that holds a point of the circle can lie beyond it | The diagonal of the cell (FX-17, D340); the cells of `rasterize` stay as in lasR (D143) | A point is judged by its whole cell |
 | V365 | `remove_attribute(s)` and `keep_attributes` say nothing of a name that the points do not have: `i` in the first removes nothing, in the second drops `Intensity` (run in the reference image) | The same result, with a warning for each stage (ST-6, D341) | A mistyped or short name goes unnoticed, and what reads the attribute later reads 0 |
 | V374 | `shuffle_size` of `sampling_voxel`, `sampling_pixel` and `sampling_poisson`, 10,000 when absent, shuffles pieces of so many points, so that points from the start of the file stay more often, and which stay depends on the chunk. It is also why lasR is quick there on one thread: on 45,243,335 points of a benchmark tile 9.9 s of CPU time for `sampling_poisson` at 2 m, 4.9 s for `sampling_voxel` at 2 m and 6.9 s for `sampling_pixel` at 0.5 m, and 41, 18 and 17 s with a shuffle of all | Any number above 0 is one random order of all points (FX-18, D271): 23, 11 and 10 s | The points kept do not depend on the chunk or on the order of the file |
+| V423 | The COPC writer of the second reference commit leaves GPS times of 0 out of the range in the info record, because a point without a time would make it begin in 1980; without another time the range is 0 to 0 (read in `COPCwriter.cpp`). Its default writer, of LASlib, takes every time (`laswriter_copc.cpp`) | As the first (IO-65, OQ-397) | None beside it; COPC 1.0 calls the fields the smallest and the largest time |
+| V424 | The LASzip record of a COPC file that lasR writes gives 0 for the points of a chunk, where LASzip gives 4,294,967,295 for chunks of any number (`tests/golden/copc/made/lasr.copc.laz`; PDAL gives the latter) | 4,294,967,295 (IO-31); a file with 0 is read | None is known: PDAL, LASlib, `copc-reader` and lasr-rs take the number of points from the hierarchy or the chunk table |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6784,6 +6796,7 @@ they stay cheap:
 | OQ-381 | `version` and `pdrf` of `write_las` with a `.copc.laz` name. COPC is LAS 1.4 with format 6, 7 or 8; lasR's writer raises what it is given without a word. Options: (a) as lasR; (b) `pdrf` 0 to 3 stands for the format of 6 to 8 with its fields (IO-69), and a `version` other than 4 is refused with the pipeline; (c) both refused. Recommendation: (b). Answered on 2026-12-24 (D371): (b) | Answered; built |
 | OQ-382 | Values of the keys of IO-64 that make no octree. lasR takes any negative `max_depth` and any `max_points_per_chunk` below 1 for absent, lowers a `max_depth` above 16 with a warning, and lets a negative `max_extra_depth` go down to depth 16. Options: (a) as lasR; (b) −1 means what it means in lasR for each of the three, and any other value outside `max_depth` 0 to 16, `max_extra_depth` 0 to 16 and `max_points_per_chunk` 100 to 2,147,483,647 is refused with the pipeline, as is a `density` other than the four. Recommendation: (b). Answered on 2026-12-24 (D372): (b) | Answered; built |
 | OQ-383 | The order of the nodes in a written COPC file, which the format leaves free. lasR writes them by depth, X, Y, Z. Options: (a) as lasR, which needs the number of points of every node before the first is written, because small nodes go into their parents, and so another pass over the points; (b) the subtrees of depth 3 one after the other, each by depth, X, Y, Z, and the depths 0 to 2 together at the end: a window reads fewer and longer ranges, an overview down to depth 2 one range, a deeper one more. Recommendation: (b). Answered on 2026-12-24 (D373): (b), ordered so within each subtree too | Answered; built |
+| OQ-397 | The range of GPS times in the info record of a written COPC file, when some points have the time 0. COPC 1.0 asks for the smallest and the largest. Options: (a) without the times that are 0, as the writer that is ported (V423): the range is that of the points that have a time, and a reader that chose files by it would miss the others; (b) of all points, as PDAL and LASlib: one point without a time makes the range begin at 0. No reader is known to use the range to leave points out. Built: (a). Recommendation: (a) | Phase 5 (P5a-1b) |
 
 ## 15. References
 
@@ -9104,3 +9117,11 @@ P5a-1, the COPC writer (2026-12-24):
   box come to now that the points wait for the end of the input.
 - New: D369 to D373, OQ-380 to OQ-383. The plan has the parts, their tests and
   the list of assertions of IO-65 in its section 10a.
+
+P5a-1b, the file of the COPC writer (2026-12-24):
+
+- IO-65 says what the assertions ask of the place of a point, what the range of
+  GPS times is, and in what order the chunks are; IO-69 gives the numbers of its
+  limits, and that all pages together keep to what lasr-rs reads.
+- New: V423, V424, OQ-397. The list of assertions in section 10a of the plan has
+  the numbers of the checker, `crates/lasr-io/tests/copc_check`.

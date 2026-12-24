@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
+`written/` 1.8 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
 
 ## Layout
 
@@ -93,15 +93,15 @@ and PDAL read, or their error (`tools/reference/copc.py`). lasR holds the
 point source as `i16` and clamps it (V15), and both lose points of
 `coarse.copc.laz` (V114).
 
-The files of `written/` are not lasR's: a test of `lasr-io`
-(`writer_files.rs`) writes them, and checks that the writer still writes the
-same bytes and that what the programs read is what it was given. Their JSON
-holds `laszip` (header, records and points, as in a summary), `lasinfo` (its
-warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
-`extra_dimensions`, the extra bytes PDAL shows by itself) and `lasr` (the
-points of a file lasR wrote from it, and the `epsg` of `summarise`).
-`alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
-dimension Z: its `pdal` holds the values of that attribute there.
+The files of `written/` are not lasR's: a test of `lasr-io` (`writer_files.rs`,
+and `copc/written.rs` for the COPC files) writes them, and checks that the
+writer still writes the same bytes and that what the programs read is what it
+was given. Their JSON holds `laszip` (header, records and points, as in a
+summary), `lasinfo` (its warnings), `pdal` (as in `inputs/`, with the codes of
+the CRS and `extra_dimensions`, the extra bytes PDAL shows by itself) and
+`lasr` (the points of a file lasR wrote from it, and the `epsg` of
+`summarise`). `alias.las` has an extra-bytes attribute named `z`, which PDAL
+takes for its dimension Z: its `pdal` holds the values of that attribute there.
 
 Nor are those of `geotiff/`: tests of `lasr-io`
 ([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
