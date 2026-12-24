@@ -3,6 +3,7 @@
 use std::fmt;
 use std::io::BufWriter;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::vector::{Feature, Layer};
@@ -16,6 +17,7 @@ use crate::reads::ReadPlan;
 use crate::runner::{
     self, Commit, Error, Ordered, OrderedSink, SPILL_BYTES, Spill, WAITING_MEMORY,
 };
+use crate::trees::{self, TreeKey};
 
 /// The bytes that a file gathers before it gives them to the system.
 const BUFFER: usize = 1 << 20;
@@ -44,7 +46,8 @@ type Writer = GeoJsonWriter<BufWriter<OutputFile>>;
 pub enum Numbers {
     /// None but those that they have.
     None,
-    /// Their places among the features of the run, from 0 (ST-30). They come without one.
+    /// They are of trees, and get the numbers of these: the places among the features of
+    /// the run, from 0 (ST-30). They come without one, by [`VectorOutput::add_trees`].
     OfRun,
 }
 
@@ -58,21 +61,31 @@ struct OfChunk {
 /// Features that are written in the order of the chunks.
 struct Encoded {
     features: Features,
+    /// The trees that they are of, where one can be there twice (D408).
+    keys: Vec<TreeKey>,
     /// The file that they are for, unless that is the file of the run.
     file: Option<Arc<OfChunk>>,
 }
 
 impl runner::Piece for Encoded {
     fn take_bytes(&mut self) -> Vec<u8> {
-        self.features.take_bytes()
+        let mut bytes = self.features.take_bytes();
+        // The keys wait behind the features.
+        for key in std::mem::take(&mut self.keys) {
+            bytes.extend_from_slice(&key.to_bytes());
+        }
+        bytes
     }
 
-    fn put_bytes(&mut self, bytes: Vec<u8>) {
+    fn put_bytes(&mut self, mut bytes: Vec<u8>) {
+        let keys = bytes.split_off(self.features.len().min(bytes.len()));
+        let (keys, _) = keys.as_chunks();
+        self.keys = keys.iter().map(|key| TreeKey::from_bytes(*key)).collect();
         self.features.put_bytes(bytes);
     }
 
     fn held(&self) -> usize {
-        self.features.held()
+        self.features.held() + self.keys.capacity() * size_of::<TreeKey>()
     }
 }
 
@@ -141,6 +154,45 @@ struct Named {
     warnings: Vec<Warning>,
 }
 
+/// The numbers of features of trees, as they are written.
+struct OfTrees {
+    numbers: trees::Features,
+    /// The bytes that these hold, for the engine.
+    grown: Arc<AtomicU64>,
+}
+
+impl OfTrees {
+    /// Writes features with the numbers of their trees. A repeat has that of the first, and
+    /// is left out unless `with_repeats`. Gives the number of repeats.
+    fn write(
+        &mut self,
+        writer: &mut Writer,
+        features: &Features,
+        keys: &[TreeKey],
+        with_repeats: bool,
+    ) -> Result<u64, Error> {
+        if !self.numbers.can_repeat() {
+            writer.write_numbered(features, self.numbers.count())?;
+            self.numbers.follow(features.count());
+            return Ok(0);
+        }
+        let mut repeats = 0;
+        let numbers = keys.iter().map(|&key| {
+            let found = self.numbers.number(key);
+            repeats += u64::from(found.is_repeat);
+            (with_repeats || !found.is_repeat).then_some(found.number)
+        });
+        let numbers: Vec<_> = numbers.collect();
+        writer.write_as(features, &numbers)?;
+        Ok(repeats)
+    }
+
+    fn end_chunk(&mut self, complete: bool) {
+        self.numbers.end_chunk(complete);
+        self.grown.store(self.numbers.held(), Ordering::Relaxed);
+    }
+}
+
 /// The file of the run while it is written: what its [`OrderedSink`] writes with. A clone
 /// is the same file.
 #[derive(Clone)]
@@ -148,13 +200,17 @@ struct Merged(Arc<Mutex<Option<OfRun>>>);
 
 struct OfRun {
     writer: Writer,
-    numbers: Numbers,
-    /// The features that it holds.
+    /// What numbers the features, when they are of trees.
+    trees: Option<OfTrees>,
+    /// The features that came, each repeat of a tree too.
     features: u64,
+    /// Those of them that it does not hold, since it has their trees.
+    repeats: u64,
     /// The chunks that failed.
     failed: u64,
-    /// Where the chunk began whose pieces come now, and the features before it.
-    mark: Option<(Mark, u64)>,
+    /// Where the chunk began whose pieces come now, and the features and the repeats before
+    /// it.
+    mark: Option<(Mark, u64, u64)>,
 }
 
 const FINISHED: Error = Error::Misused("the vector file of the run was finished");
@@ -165,12 +221,13 @@ impl Merged {
         plan: &GeoJsonPlan,
         path: &OutputPath,
         files: &OutputFiles,
-        numbers: Numbers,
+        trees: Option<OfTrees>,
     ) -> Result<Self, Error> {
         Ok(Self(Arc::new(Mutex::new(Some(OfRun {
             writer: create(plan, path, files)?,
-            numbers,
+            trees,
             features: 0,
+            repeats: 0,
             failed: 0,
             mark: None,
         })))))
@@ -184,15 +241,17 @@ impl Merged {
 
 impl Commit<Encoded> for Merged {
     fn piece(&mut self, _: usize, piece: Encoded) -> Result<(), Error> {
-        let features = piece.features;
+        let Encoded { features, keys, .. } = piece;
         let mut file = self.file();
         let file = file.as_mut().ok_or(FINISHED)?;
         if file.mark.is_none() {
-            file.mark = Some((file.writer.mark(), file.features));
+            file.mark = Some((file.writer.mark(), file.features, file.repeats));
         }
-        match file.numbers {
-            Numbers::None => file.writer.write(&features)?,
-            Numbers::OfRun => file.writer.write_numbered(&features, file.features)?,
+        match &mut file.trees {
+            None => file.writer.write(&features)?,
+            Some(trees) => {
+                file.repeats += trees.write(&mut file.writer, &features, &keys, false)?
+            }
         }
         file.features += features.count();
         Ok(())
@@ -202,11 +261,14 @@ impl Commit<Encoded> for Merged {
         let mut file = self.file();
         let file = file.as_mut().ok_or(FINISHED)?;
         let mark = file.mark.take();
+        if let Some(trees) = &mut file.trees {
+            trees.end_chunk(complete);
+        }
         if !complete {
             file.failed += 1;
-            if let Some((mark, features)) = mark {
+            if let Some((mark, features, repeats)) = mark {
                 file.writer.take_back(&mark)?;
-                file.features = features;
+                (file.features, file.repeats) = (features, repeats);
             }
         }
         Ok(())
@@ -220,20 +282,22 @@ struct InTurn(Arc<Mutex<Turns>>);
 
 struct Turns {
     files: OutputFiles,
+    trees: OfTrees,
     /// The file of the chunk whose pieces come now, and its features.
     open: Option<(Writer, u64)>,
-    /// The features of the chunks before.
-    before: u64,
+    /// The features of the chunks before, each repeat of a tree too.
+    features: u64,
     /// The files that have their names, since the last [`InTurn::take`].
     named: Vec<Named>,
 }
 
 impl InTurn {
-    fn new(files: OutputFiles) -> Self {
+    fn new(files: OutputFiles, trees: OfTrees) -> Self {
         Self(Arc::new(Mutex::new(Turns {
             files,
+            trees,
             open: None,
-            before: 0,
+            features: 0,
             named: Vec::new(),
         })))
     }
@@ -246,12 +310,17 @@ impl InTurn {
     /// The files that were written, and the features in them.
     fn take(&self) -> (Vec<Named>, u64) {
         let mut turns = self.turns();
-        (std::mem::take(&mut turns.named), turns.before)
+        (std::mem::take(&mut turns.named), turns.features)
     }
 }
 
 impl Turns {
-    fn write(&mut self, Encoded { features, file }: Encoded) -> Result<(), Error> {
+    fn write(&mut self, piece: Encoded) -> Result<(), Error> {
+        let Encoded {
+            features,
+            keys,
+            file,
+        } = piece;
         let (writer, written) = match &mut self.open {
             Some(open) => open,
             None => {
@@ -260,16 +329,17 @@ impl Turns {
                 self.open.insert((writer, 0))
             }
         };
-        writer.write_numbered(&features, self.before + *written)?;
+        self.trees.write(writer, &features, &keys, true)?;
         *written += features.count();
         Ok(())
     }
 
     fn end(&mut self, complete: bool) -> Result<(), Error> {
+        self.trees.end_chunk(complete);
         // That of a chunk that failed goes, and one without a core region has none.
         if let Some((writer, written)) = self.open.take().filter(|_| complete) {
             self.named.push(ReadyFile::of(writer, written)?.commit()?);
-            self.before += written;
+            self.features += written;
         }
         Ok(())
     }
@@ -368,7 +438,13 @@ enum Target {
 /// The vector files of a stage. See the [module](super).
 pub struct VectorOutput {
     layer: Layer,
+    /// Of features of trees, their numbers, until the stage is prepared.
+    trees: Option<trees::Features>,
+    /// Whether two chunks can have a feature of one tree: then its key goes with it.
+    can_repeat: bool,
     numbers: Numbers,
+    /// What the numbers hold.
+    grown: Arc<AtomicU64>,
     target: Target,
     warnings: Vec<String>,
 }
@@ -417,8 +493,8 @@ pub struct VectorSum {
 }
 
 impl VectorSum {
-    /// The features of the chunks that were joined: the number of the first feature of the
-    /// next one.
+    /// The features of the chunks that were joined. A tree that several queries own has one
+    /// in each of their chunks, also where the file of the run has it once (D408).
     pub fn features(&self) -> u64 {
         self.features
     }
@@ -477,10 +553,14 @@ impl VectorOutput {
             }
             None => Target::Chunks,
         };
+        let trees = (numbers == Numbers::OfRun).then(|| trees::Features::new(plan));
         Ok(Some(Self {
             warnings: warnings.collect(),
             layer,
+            can_repeat: trees.as_ref().is_some_and(trees::Features::can_repeat),
+            trees,
             numbers,
+            grown: Arc::default(),
             target,
         }))
     }
@@ -517,9 +597,16 @@ impl VectorOutput {
     ///
     /// Those of [`OutputFiles::create`], and of the disk.
     pub fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
+        let trees = self.trees.take().map(|numbers| OfTrees {
+            numbers,
+            grown: Arc::clone(&self.grown),
+        });
         match &mut self.target {
             Target::Run { path, plan, open } => {
-                let merged = Merged::create(plan, path, files, self.numbers)?;
+                if self.numbers == Numbers::OfRun && trees.is_none() {
+                    return Err(Error::Misused("a vector output is prepared twice"));
+                }
+                let merged = Merged::create(plan, path, files, trees)?;
                 let sink = ordered(Box::new(merged.clone()), WAITING_MEMORY, files, path)?;
                 *open = Some(Box::new((merged, sink)));
             }
@@ -527,7 +614,8 @@ impl VectorOutput {
                 first: Some(first),
                 open,
             } => {
-                let turns = InTurn::new(files.shared());
+                let trees = trees.ok_or(Error::Misused("a vector output is prepared twice"))?;
+                let turns = InTurn::new(files.shared(), trees);
                 let sink = ordered(Box::new(turns.clone()), WAITING_MEMORY, files, first)?;
                 *open = Some(Box::new((turns, sink)));
             }
@@ -545,13 +633,18 @@ impl VectorOutput {
         }
     }
 
-    /// Writes the next features of a chunk. The call is for the thread of the chunk; the
-    /// work is done on the pool.
+    /// The bytes that the output holds for the run, which grow with it: for
+    /// [`Execute::grown`](crate::engine::Execute::grown).
+    pub fn grown(&self) -> u64 {
+        self.grown.load(Ordering::Relaxed)
+    }
+
+    /// Writes the next features of a chunk, which are of no trees. The call is for the
+    /// thread of the chunk; the work is done on the pool.
     ///
     /// # Errors
     ///
-    /// A feature that is none of the layer, that GeoJSON cannot hold, or that has a number
-    /// where the stage numbers them; those of
+    /// A feature that is none of the layer, or that GeoJSON cannot hold; those of
     /// [`runner::Chunk::push`] and of the disk.
     pub fn add(
         &self,
@@ -559,10 +652,43 @@ impl VectorOutput {
         state: &mut ChunkVectors,
         features: Vec<Feature>,
     ) -> Result<(), Error> {
+        if self.numbers == Numbers::OfRun {
+            return Err(Error::Misused("a feature of a tree comes without its key"));
+        }
+        self.add_keyed(chunk, state, features.into_iter().map(|f| (None, f)))
+    }
+
+    /// As [`add`](Self::add), for [`Numbers::OfRun`]: a feature of each tree that the chunk
+    /// owns, in the order of [`Trees::owned`](trees::Trees::owned), with the key of the
+    /// tree. All of them come, and no other: the numbers of the crowns count them too.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`add`](Self::add); a feature that has a number.
+    pub fn add_trees(
+        &self,
+        chunk: &StageChunk<'_>,
+        state: &mut ChunkVectors,
+        trees: Vec<(TreeKey, Feature)>,
+    ) -> Result<(), Error> {
+        if self.numbers == Numbers::None {
+            return Err(Error::Misused(
+                "features of trees go where none is numbered",
+            ));
+        }
+        self.add_keyed(chunk, state, trees.into_iter().map(|(k, f)| (Some(k), f)))
+    }
+
+    fn add_keyed(
+        &self,
+        chunk: &StageChunk<'_>,
+        state: &mut ChunkVectors,
+        features: impl ExactSizeIterator<Item = Keyed>,
+    ) -> Result<(), Error> {
         if state.failed {
             return Err(LOST);
         }
-        if features.is_empty() {
+        if features.len() == 0 {
             return Ok(());
         }
         state.failed = true;
@@ -585,7 +711,7 @@ impl VectorOutput {
         &self,
         chunk: &StageChunk<'_>,
         state: &mut ChunkVectors,
-        features: Vec<Feature>,
+        mut features: impl Iterator<Item = Keyed>,
     ) -> Result<(), Error> {
         let runner = chunk.runner();
         let plan = match &self.target {
@@ -608,16 +734,20 @@ impl VectorOutput {
             given,
             ..
         } = state;
-        let mut rest = features.into_iter();
         runner.in_order(
-            || Ok(piece(&mut rest)),
-            |_, features| Ok(plan.encode(&features)?),
-            |_, features| {
+            || Ok(piece(&mut features, self.can_repeat)),
+            |_, (keys, features)| Ok((keys, plan.encode(&features)?)),
+            |_, (keys, features)| {
                 *given += features.count();
                 match (self.ordered_sink()?, &mut *writer) {
                     (Some(sink), _) => {
                         let file = file.clone();
-                        runner.push(sink, Encoded { features, file })
+                        let piece = Encoded {
+                            features,
+                            keys,
+                            file,
+                        };
+                        runner.push(sink, piece)
                     }
                     (None, Some(writer)) => Ok(writer.write(&features)?),
                     (None, None) => Err(UNPREPARED),
@@ -666,9 +796,12 @@ impl VectorOutput {
             // A piece without a feature, for the file of a chunk that gave none.
             Target::InTurn { .. } if state.given == 0 => {
                 if let (Some(file), Some(sink)) = (self.file_of(chunk), self.ordered_sink()?) {
-                    let features = file.plan.encode(&[])?;
-                    let file = Some(file);
-                    chunk.runner().push(sink, Encoded { features, file })?;
+                    let piece = Encoded {
+                        features: file.plan.encode(&[])?,
+                        keys: Vec::new(),
+                        file: Some(file),
+                    };
+                    chunk.runner().push(sink, piece)?;
                 }
             }
             Target::InTurn { .. } => {}
@@ -731,7 +864,8 @@ impl VectorOutput {
         };
         let (merged, _) = &**open.as_ref().ok_or(UNPREPARED)?;
         let merged = merged.file().take().ok_or(FINISHED)?;
-        let ready = ReadyFile::of(merged.writer, sum.features)?;
+        // Repeats that it left out were given too.
+        let ready = ReadyFile::of(merged.writer, sum.features.saturating_sub(merged.repeats))?;
         if sum.features == 0 && merged.failed > 0 {
             run.warn(format_args!(
                 "{} was not written: no chunk gave it a feature, and {} failed; a file that \
@@ -768,16 +902,25 @@ impl VectorOutput {
 const LOST: Error = Error::Misused("a chunk whose features could not be written goes on");
 const UNPREPARED: Error = Error::Misused("a vector file is written before it is prepared");
 
-/// The next features to encode together.
-fn piece(rest: &mut impl Iterator<Item = Feature>) -> Option<Vec<Feature>> {
-    let mut piece = Vec::new();
+/// A feature, with the key of its tree when it is of one.
+type Keyed = (Option<TreeKey>, Feature);
+
+/// The next features to encode together, and their keys if these are wanted.
+fn piece(
+    rest: &mut impl Iterator<Item = Keyed>,
+    with_keys: bool,
+) -> Option<(Vec<TreeKey>, Vec<Feature>)> {
+    let (mut keys, mut piece) = (Vec::new(), Vec::new());
     let mut held = 0;
     while piece.len() < FEATURES && held < POSITIONS {
-        let Some(feature) = rest.next() else { break };
+        let Some((key, feature)) = rest.next() else {
+            break;
+        };
+        keys.extend(key.filter(|_| with_keys));
         held += feature.geometry.lines().map(<[_]>::len).sum::<usize>();
         piece.push(feature);
     }
-    (!piece.is_empty()).then_some(piece)
+    (!piece.is_empty()).then_some((keys, piece))
 }
 
 #[cfg(all(test, not(miri)))]

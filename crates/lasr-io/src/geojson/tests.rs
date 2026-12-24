@@ -136,6 +136,36 @@ fn what_is_taken_back_leaves_nothing() {
     assert_eq!(finished(none, 0), whole(&[]));
 }
 
+/// The file is that of the features that have a number.
+#[test]
+fn a_feature_without_a_number_is_left_out() {
+    let plan = plan(GeometryType::Point, false, &[]);
+    let of = |places: &[f64]| {
+        let features: Vec<Feature> = places.iter().map(|&x| point(x, 1.0)).collect();
+        plan.encode(&features).unwrap()
+    };
+    let mut some = writer(&plan);
+    some.write_as(&of(&[1.0, 2.0]), &[None, None]).unwrap();
+    some.write_as(&of(&[]), &[]).unwrap();
+    some.write_as(&of(&[7.0, 8.0, 9.0]), &[None, Some(4), None])
+        .unwrap();
+    some.write_as(&of(&[8.0, 3.0]), &[None, Some(2)]).unwrap();
+    some.write_as(&of(&[5.0, 8.0]), &[Some(9), None]).unwrap();
+    let error = some.write_as(&of(&[1.0]), &[]).unwrap_err().to_string();
+    assert!(
+        error.contains("0 numbers are given for 1 features"),
+        "{error}"
+    );
+
+    let mut wanted = writer(&plan);
+    for (x, id) in [(8.0, 4), (3.0, 2), (5.0, 9)] {
+        wanted.write_numbered(&of(&[x]), id).unwrap();
+    }
+    let (found, wanted) = (finished(some, 3), finished(wanted, 3));
+    assert_eq!(found.0, wanted.0);
+    assert_eq!(found.1.bytes, wanted.1.bytes);
+}
+
 /// A mark whose place was taken back is in the middle of what came after.
 #[test]
 fn a_mark_serves_once() {

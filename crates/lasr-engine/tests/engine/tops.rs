@@ -298,7 +298,7 @@ fn the_features_are_the_trees_of_the_chunks() {
         let mut before = None;
         for threads in [1, 8] {
             let stage = with(tops(&more), &json!({"output": output}));
-            let stages = [raster(&json!({"res": 1.7})), stage];
+            let stages = [raster(&json!({"res": 1.7, "method": "z_mean"})), stage];
             let all = trees(&files, &catalog, &stages, threads);
             let (written, bytes) = features(&dir, "all.geojson");
             assert!(before.is_none_or(|before| before == bytes), "{threads}");
@@ -460,4 +460,71 @@ fn an_attribute_that_is_not_there_is_told() {
     assert!(ended.error.is_none(), "{:?}", ended.message);
     // All are as high, and the first in each window is the top.
     assert!(!features(&dir, "none.geojson").0.is_empty());
+}
+
+/// Attributes that the points of some files have are missing at the trees of the others.
+#[test]
+fn recorded_attributes_that_some_files_have() {
+    let dir = Dir::new();
+    let points = wood(1200, 0.01, |x| x >= 80.0);
+    std::fs::write(dir.0.join("b.las"), points).unwrap();
+    // In the west points with colours in place of times.
+    let points = wood(1200, 0.01, |x| x < 70.0);
+    let mut coloured = points[..227].to_vec();
+    coloured[104] = 2;
+    coloured[105..107].copy_from_slice(&26_u16.to_le_bytes());
+    for (i, point) in points[227..].chunks_exact(28).enumerate() {
+        coloured.extend(&point[..20]);
+        coloured.extend([(i % 100) as u8, 0, 5, 0, 6, 0]);
+    }
+    std::fs::write(dir.0.join("a.las"), coloured).unwrap();
+    let files = [dir.text("a.las"), dir.text("b.las")];
+    let stage = tops(
+        &json!({"use_attribute": "R", "record_attributes": true, "min_height": 0,
+        "output": dir.text("*_t.geojson")}),
+    );
+    trees(&files, &json!({}), &[raster(&json!({})), stage], 2);
+    let [a, b] = ["a_t.geojson", "b_t.geojson"].map(|name| features(&dir, name).0);
+    let is = |of: &Value, name: &str| !of["properties"][name].is_null();
+    assert!(!a.is_empty() && a.iter().all(|f| is(f, "R") && !is(f, "gpstime")));
+    assert!(a.iter().all(|f| f["properties"]["R"].is_u64()));
+    assert!(!b.is_empty() && b.iter().all(|f| !is(f, "R") && is(f, "gpstime")));
+}
+
+/// A tree that two queries own is one tree (D408): a file of the run has it once, and
+/// files for each chunk have it each, with one number.
+#[test]
+fn a_tree_of_two_queries_is_one() {
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
+    let written = |output: &str| {
+        let reader = json!({"algoname": "reader", "xcenter": [60, 80], "ycenter": [60, 60],
+            "radius": [25, 25]});
+        let stage = tops(&json!({"output": dir.text(output)}));
+        let pipeline = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": files}, reader, stage]});
+        let input = Input::of(pipeline.to_string().as_bytes());
+        let plan = input.plan();
+        let (threads, to) = (pool(4), no_files());
+        let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        let Some(StageResult::Vectors { files, .. }) = ended.results.last() else {
+            panic!("{:?}", ended.results);
+        };
+        let all = files.iter().map(|file| features(&dir, file).0);
+        all.collect::<Vec<Vec<Value>>>()
+    };
+    let one = written("one.geojson").concat();
+    let ids: Vec<_> = one.iter().map(|f| f["id"].as_u64().unwrap()).collect();
+    assert_eq!(ids, (0..one.len() as u64).collect::<Vec<_>>());
+    let each = written("*_t.geojson");
+    assert_eq!(each.len(), 2);
+    let mut found = BTreeMap::new();
+    for feature in each.iter().flatten() {
+        let id = feature["id"].as_u64().unwrap();
+        let before = found.insert(id, feature.clone());
+        assert!(before.is_none_or(|before| before == *feature), "{id}");
+    }
+    let shared = each[0].len() + each[1].len() - found.len();
+    assert!(shared > 20, "{shared}");
+    assert_eq!(found.into_values().collect::<Vec<_>>(), one);
 }
