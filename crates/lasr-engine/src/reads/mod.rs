@@ -868,7 +868,10 @@ impl<'c> ReadPlan<'c> {
 
     /// The bytes of the cloth over a chunk and its buffer (ST-18).
     fn cloth(&self, chunk: &Chunk, of: &csf::Parameters) -> u64 {
-        let core = chunk.frame();
+        // Nothing lies in a core region that is empty.
+        let Some(core) = chunk.core().bounds() else {
+            return 0;
+        };
         let reach = self.chunks.buffer().reach();
         let bounds = BoundingBox::new(
             core.xmin() - reach,

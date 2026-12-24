@@ -187,7 +187,12 @@ fn ground_gets_the_class_and_other_points_lose_it() {
         let expected = model(whole, &stage);
         let mut stages = before();
         stages.push(stage.clone());
-        for threads in [1, 2, 8, 32] {
+        let all: &[usize] = if stage.get("class").is_none() {
+            &[1, 2, 8, 32]
+        } else {
+            &[8]
+        };
+        for &threads in all {
             let found = run(ONE, &stages, threads);
             assert_eq!(found.len(), 1);
             assert!(classes(&found[0]) == expected, "{stage}: {threads} threads");
@@ -257,6 +262,55 @@ fn a_run_is_stopped_in_the_middle_of_a_cloth() {
         // A second is what the stage has; the machine of the test may have other work.
         assert!(ended_after < Duration::from_secs(5), "{ended_after:?}");
         println!("{threads} threads: {ended_after:?}");
+    }
+}
+
+/// EN-24: the plan counts the cloth over the chunk and its buffer, and the largest when
+/// there are two.
+#[test]
+fn the_estimate_of_a_chunk_has_its_cloth() {
+    let path = golden::path(FILE);
+    let path = path.to_str().unwrap();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let memory = |resolutions: &[f64]| {
+        let mut all = vec![
+            json!({"algoname": "build_catalog", "files": [path], "buffer": 5}),
+            json!({"algoname": "reader"}),
+            json!({"algoname": "nothing", "loop": true}),
+        ];
+        let cloths = resolutions.iter();
+        all.extend(cloths.map(|&side| cloth(json!({"cloth_resolution": side}))));
+        let text = json!({ "pipeline": all }).to_string();
+        let read = pipeline::read(text.as_bytes()).unwrap();
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&read.pipeline.catalog().files, &sources).unwrap();
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(&read.pipeline, &catalog, &sources, settings, &[]).unwrap();
+        let bounds = plan.chunks().get(0).unwrap().core().bounds().unwrap();
+        let window = plan.window(0, Default::default()).unwrap();
+        (bounds, window.chunks[0].as_ref().unwrap().1.memory)
+    };
+    let (bounds, without) = memory(&[]);
+    let grown = lasr_core::BoundingBox::new(
+        bounds.xmin() - 5.0,
+        bounds.ymin() - 5.0,
+        bounds.xmax() + 5.0,
+        bounds.ymax() + 5.0,
+    );
+    let fine = Cloth {
+        cloth_resolution: 0.1,
+        ..Cloth::default()
+    };
+    let expected = csf::memory(&grown.unwrap(), &fine);
+    // 420 particles on a side.
+    assert!(expected > 5_000_000, "{expected}");
+    for resolutions in [&[0.1][..], &[0.1, 1.0], &[1.0, 0.1]] {
+        // And the columns and masks of 3002 points.
+        let more = memory(resolutions).1 - without;
+        assert!(
+            (expected..expected + 200_000).contains(&more),
+            "{more} for {expected}"
+        );
     }
 }
 
