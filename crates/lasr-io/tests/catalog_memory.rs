@@ -9,6 +9,9 @@
 
 #![cfg(all(target_os = "linux", not(miri)))]
 
+#[path = "scratch/mod.rs"]
+mod scratch;
+
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -57,8 +60,7 @@ fn cost(dir: &Path, n: usize, feature: impl Fn(usize) -> (String, String)) -> (u
 
 #[test]
 fn a_vpc_costs_memory_in_proportion_to_its_size() {
-    let dir = std::env::temp_dir().join(format!("lasr-memory-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::fresh_dir(std::env::temp_dir(), "memory");
     let check = |what: &str, (size, grown): (usize, usize), times: usize| {
         println!("{what}: {size} bytes, {grown} more resident");
         assert!(size > 5 << 20, "{what}: {size}");

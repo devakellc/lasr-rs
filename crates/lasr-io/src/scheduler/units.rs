@@ -252,9 +252,10 @@ impl Store {
             let unit = &state.units[*unit];
             matches!(unit.at, At::Absent) && unit.needs.contains(&chunk)
         };
-        let units: Vec<usize> = units.iter().copied().filter(absent).collect();
+        // Each once: the chunk after may name one more than once.
+        let units: BTreeSet<usize> = units.iter().copied().filter(absent).collect();
         if !units.is_empty() {
-            self.ask(state, vec![(chunk, units)]);
+            self.ask(state, vec![(chunk, units.into_iter().collect())]);
         }
     }
 

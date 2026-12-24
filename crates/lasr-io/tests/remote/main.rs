@@ -11,6 +11,8 @@
 
 #![cfg(feature = "remote")]
 
+#[path = "../scratch/mod.rs"]
+mod scratch;
 #[path = "../test_server/mod.rs"]
 mod test_server;
 
@@ -24,7 +26,6 @@ mod scheduler;
 mod timeouts;
 mod whole;
 
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -58,13 +59,9 @@ fn pattern(length: usize) -> Vec<u8> {
     (0..length).map(|i| (i * 7 % 251) as u8).collect()
 }
 
-/// A file holding `bytes`, by its path, in a directory of this test process:
-/// two runs of the tests at once do not share it. Each test gives its own
-/// name, since tests run at once.
+/// A file holding `bytes`, by its path, in a directory of its own.
 fn temp_file(name: &str, bytes: &[u8]) -> String {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("lasr-io-remote-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-remote");
     let path = dir.join(name);
     std::fs::write(&path, bytes).unwrap();
     path.to_str().unwrap().to_string()

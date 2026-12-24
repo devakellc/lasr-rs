@@ -7,6 +7,8 @@
 
 #![cfg(feature = "remote")]
 
+#[path = "../scratch/mod.rs"]
+mod scratch;
 #[path = "../test_server/mod.rs"]
 mod test_server;
 

@@ -213,16 +213,17 @@ fn a_reader_that_holds_the_bytes_goes_on() {
 }
 
 /// What the requests of whole objects of unknown length receive is bounded: 32
-/// bodies of 1 MiB that arrive together under a bound of 1 MiB never hold much
-/// more than twice that. Those stopped are made again, which is neither a
-/// failure nor a retry, and each reader gets its bytes.
+/// bodies that arrive together, each as long as the bound, never hold much more
+/// than twice that. Those stopped are made again, which is neither a failure
+/// nor a retry, and each reader gets its bytes.
 #[test]
 fn requests_are_stopped_when_too_much_arrives() {
-    let bound = MIB as u64;
+    const SIZE: usize = 256 * KIB;
+    let bound = SIZE as u64;
     let rig = rig_with(|s| {
         (s.initial_limit, s.max_held_bytes) = (32, bound);
     });
-    let paths = rig.objects(32, MIB);
+    let paths = rig.objects(32, SIZE);
     rig.server.limit_rate();
     let batch = Batch::new(units_of(&rig, &paths));
     wait_for("all requests at the server", || rig.server.waiting() == 32);
@@ -230,7 +231,7 @@ fn requests_are_stopped_when_too_much_arrives() {
         let mut lengths = Vec::new();
         for (index, read) in batch {
             let bytes = read.unwrap();
-            assert_eq!(bytes, pattern(MIB, index));
+            assert_eq!(bytes, pattern(SIZE, index));
             lengths.push(bytes.len());
         }
         lengths
@@ -239,7 +240,7 @@ fn requests_are_stopped_when_too_much_arrives() {
     let mut most = 0;
     let end = Instant::now() + Duration::from_secs(60);
     let read = loop {
-        rig.server.grant(32 << 10, None);
+        rig.server.grant(16 << 10, None);
         most = most.max(arrivals.held() + arrivals.arrived());
         match read.recv_timeout(Duration::from_millis(1)) {
             Ok(read) => break read,
@@ -247,10 +248,10 @@ fn requests_are_stopped_when_too_much_arrives() {
             Err(error) => panic!("{error}"),
         }
     };
-    assert_eq!(read, [MIB; 32]);
+    assert_eq!(read, [SIZE; 32]);
     // The bound and a quarter; the one needed first; a step of the others; and
     // two whole ones, which the reader takes and waits for.
-    let worst = bound + bound / 4 + 3 * MIB as u64 + 32 * (32 << 10);
+    let worst = bound + bound / 4 + 3 * bound + 32 * (16 << 10);
     assert!(most <= worst, "{most} of {worst}");
     let counts = rig.scheduler.counts().total.points;
     println!("{most} of {worst}: {counts:?}");
@@ -264,6 +265,58 @@ fn requests_are_stopped_when_too_much_arrives() {
     );
     // The rule of the limit saw no failure.
     assert!(state.core.limit() >= 32);
+}
+
+/// Bodies sent one after the other, in the order of need, while no reader
+/// waits: each is the first of those in flight in its turn, and still no more
+/// of them come in than may be held. The others are read afterwards.
+#[test]
+fn bodies_sent_in_turn_stay_within_the_bound() {
+    const SIZE: usize = 256 * KIB;
+    let rig = rig_with(|s| (s.initial_limit, s.max_held_bytes) = (32, 2 * SIZE as u64));
+    let paths = rig.objects(32, SIZE);
+    rig.server.limit_rate();
+    let batch = Batch::new(units_of(&rig, &paths));
+    wait_for("all requests at the server", || rig.server.waiting() == 32);
+    let seen = rig.server.seen();
+    for (done, path) in paths.iter().enumerate() {
+        let of_path = seen.iter().find(|seen| seen.target == *path);
+        assert!(rig.server.grant_to(of_path.unwrap().connection, 1 << 30));
+        wait_for("its end", || rig.scheduler.in_flight() == 31 - done);
+    }
+    let arrivals = &rig.scheduler.shared.arrivals;
+    assert_eq!((arrivals.held(), arrivals.arrived()), (2 * SIZE as u64, 0));
+    assert_eq!(rig.scheduler.counts().total.points.stopped, 30);
+    // Their length is known now: no more is stopped.
+    let read = background(move || batch.filter(|(_, read)| read.is_ok()).count());
+    assert_eq!(fed(&rig, &read), 32);
+    let counts = rig.scheduler.counts().total.points;
+    assert_eq!((counts.requests, counts.stopped), (62, 30));
+}
+
+/// A request stopped reserves the next time what its answer showed of its
+/// length, and waits until that fits: else it would be sent and stopped again
+/// without end.
+#[test]
+fn a_request_stopped_waits_for_room() {
+    let rig = rig_with(|s| s.max_held_bytes = 64 << 10);
+    let paths = rig.objects(2, 40 * KIB);
+    // Its length is never told.
+    rig.server
+        .faults(&paths[1], vec![Fault::Unframed(None); 100]);
+    let held = BatchRead::range(rig.source(&paths[0]), 0..40 << 10, ReadKind::Points);
+    let held = Batch::new([held]);
+    wait_for("the first", || rig.scheduler.held() == 40 << 10);
+    let mut batch = Batch::new(units_of(&rig, &paths[1..]));
+    let stopped = || rig.scheduler.counts().total.points.stopped;
+    wait_for("the second to wait", || {
+        stopped() > 1 || (stopped() == 1 && rig.scheduler.in_flight() == 0)
+    });
+    assert_eq!((stopped(), rig.scheduler.waiting()), (1, 1));
+    drop(held);
+    wait_for("the second", || rig.scheduler.held() == 40 << 10);
+    assert_eq!(batch.next().unwrap().1.unwrap(), pattern(40 * KIB, 1));
+    assert_eq!(asked(&rig)[&paths[1]], 2);
 }
 
 /// Requests whose length was known when they started are never stopped, since
@@ -399,6 +452,23 @@ fn the_units_needed_last_are_dropped() {
     assert_eq!((store.kept(), rig.scheduler.held()), (0, 0));
 }
 
+/// A unit that a chunk names twice is asked for once, also when the chunk
+/// before it asks for it again.
+#[test]
+fn a_unit_named_twice_is_asked_for_once() {
+    let rig = rig_with(|s| s.max_shared_bytes = 0);
+    let paths = rig.objects(2, KIB);
+    let units = Units::new(units_of(&rig, &paths), vec![vec![0], vec![1], vec![0, 0]]);
+    let store = Arc::clone(units.remote.as_ref().unwrap());
+    for (chunk, wanted) in [0, 1, 0].into_iter().enumerate() {
+        let given: Vec<_> = units.chunk(chunk).map(|(index, _)| index).collect();
+        assert_eq!(given, [wanted]);
+    }
+    let counts = rig.scheduler.counts().total.points;
+    assert_eq!((counts.requests, counts.refetched), (3, 1));
+    assert_eq!((store.kept(), rig.scheduler.held()), (0, 0));
+}
+
 /// What only chunks that are not read need is not fetched, and is let go of
 /// when it was.
 #[test]
@@ -420,13 +490,15 @@ fn units_of_chunks_given_up_are_not_fetched() {
     drop(open);
     assert_eq!(rig.scheduler.waiting(), 2);
     let mut open = units.chunk(0);
-    let read = background(move || (unit(&mut open).0, open));
-    let (index, open) = fed(&rig, &read);
-    assert_eq!(index, 0);
+    // One grant for each body: what follows the first stays at the server.
+    rig.server.grant(1 << 30, None);
+    assert_eq!(unit(&mut open).0, 0);
+    wait_for("the second", || rig.server.waiting() == 1);
+    assert_eq!(rig.scheduler.waiting(), 1);
     drop(units);
     assert_eq!(rig.scheduler.waiting(), 0);
-    let read = background(move || open.map(|(index, _)| index).collect::<Vec<_>>());
-    assert_eq!(fed(&rig, &read), [1]);
+    rig.server.grant(1 << 30, None);
+    assert_eq!(open.map(|(index, _)| index).collect::<Vec<_>>(), [1]);
     wait_for("nothing in flight", || rig.scheduler.in_flight() == 0);
     assert_eq!(
         asked(&rig).into_keys().collect::<Vec<_>>(),
@@ -504,9 +576,9 @@ fn units_are_merged_within_a_chunk() {
     let rig = rig_with(|_| ());
     rig.server.put("/a", pattern(1000, 0));
     let source = rig.source("/a");
-    let dir = std::env::temp_dir().join(format!("lasr-units-{}", std::process::id()));
-    std::fs::write(&dir, pattern(1000, 0)).unwrap();
-    let local: Arc<dyn ByteSource> = Arc::new(crate::LocalFile::open(&dir).unwrap());
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "units");
+    std::fs::write(dir.join("a"), pattern(1000, 0)).unwrap();
+    let local: Arc<dyn ByteSource> = Arc::new(crate::LocalFile::open(dir.join("a")).unwrap());
     let read = |source: &Arc<dyn ByteSource>, range| {
         BatchRead::range(Arc::clone(source), range, ReadKind::Points)
     };
@@ -528,7 +600,7 @@ fn units_are_merged_within_a_chunk() {
         given.sort_unstable();
         assert_eq!(given, wanted);
     }
-    std::fs::remove_file(&dir).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
     let seen = rig.server.seen();
     let mut ranges: Vec<_> = seen.iter().filter_map(|s| s.header("range")).collect();
     ranges.sort_unstable();

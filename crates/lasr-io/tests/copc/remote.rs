@@ -412,11 +412,11 @@ fn what_is_no_file_at_all_ends_the_run_when_remote() {
         );
         assert!(!shown.contains("S3CR3T"), "{shown}");
     }
-    let path = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("lasr-io-copc-sign-in-{}.laz", std::process::id()));
+    let dir = crate::scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-copc-sign-in");
+    let path = dir.join("a.copc.laz");
     std::fs::write(&path, SIGN_IN).unwrap();
     let error = open(&Location::Local(path.clone()));
-    std::fs::remove_file(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
     assert!(!error.concerns_run(), "{error}");
     assert!(
         error.to_string().contains("this is not a LAS file"),

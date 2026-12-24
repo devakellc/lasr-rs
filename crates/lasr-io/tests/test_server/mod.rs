@@ -426,6 +426,19 @@ impl TestServer {
         total
     }
 
+    /// Lets the body of this connection ([`Seen::connection`]), if it waits,
+    /// send up to `bytes` more. Returns whether it waits.
+    pub fn grant_to(&self, connection: usize, bytes: u64) -> bool {
+        let mut state = self.shared.lock();
+        let waits = state.unsent.contains_key(&connection);
+        if waits {
+            state.allowance.insert(connection, bytes);
+        }
+        drop(state);
+        self.shared.granted.notify_all();
+        waits
+    }
+
     /// The bodies that wait for a grant: not one whose last bytes were
     /// granted and are on their way.
     pub fn waiting(&self) -> usize {

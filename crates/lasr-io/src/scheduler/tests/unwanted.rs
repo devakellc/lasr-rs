@@ -466,12 +466,13 @@ fn a_local_file_at_fault_ends_the_reads_after_it() {
     let rig = rig(8);
     let mut inputs = files(&rig, 40, usize::MAX);
     rig.server.faults_any(vec![Fault::Stall; 40]);
-    let local = std::env::temp_dir().join(format!("lasr-unwanted-{}.las", std::process::id()));
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "unwanted");
+    let local = dir.join("none.las");
     std::fs::write(&local, "no LAS file").unwrap();
     inputs.insert(0, Location::Local(local.clone()));
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let error = Catalog::build(&inputs, &sources).unwrap_err();
-    std::fs::remove_file(&local).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
     assert!(matches!(error, Error::InvalidLas { .. }), "{error}");
     drop(sources);
     wait_for("the threads to end", || {
@@ -603,8 +604,7 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
 fn reads_are_given_up_while_a_local_file_is_read() {
     let rig = rig(20);
     let mut inputs = files(&rig, 20, 1);
-    let dir = std::env::temp_dir().join(format!("lasr-held-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "held");
     let local = dir.join("panics-told.las");
     std::fs::write(&local, LAS).unwrap();
     inputs[0] = Location::Local(local);

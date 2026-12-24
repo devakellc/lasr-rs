@@ -7,10 +7,13 @@
 //! length nobody knew can bring more. Once what is held and what has arrived
 //! pass the bound, such requests are stopped, those needed last first, each at
 //! the next bytes that it receives: its bytes are dropped, and it is asked for
-//! again when there is room, with what is now known of its length reserved. Two
-//! are never stopped, so that no reader waits for ever and none is asked for
-//! again without end: the one needed first, and one that a reader waits for
-//! ([`Ticket::is_urgent`]).
+//! again when there is room, with what is now known of its length reserved, so
+//! that none is asked for again without end. Two are not stopped, so that no
+//! reader waits for ever: one that a reader waits for ([`Ticket::is_urgent`]),
+//! and the one needed first while nothing is held. Once something is held a
+//! reader has it to decode, or to take, before it waits: if the one needed
+//! first went on then, bodies that arrive one after the other would each be the
+//! first in their turn, and all be held.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -164,7 +167,8 @@ impl<'a> Arrival<'a> {
         }
         let in_flight = of.in_flight();
         let need = self.ticket.need();
-        if in_flight.first_key_value().is_none_or(|(n, _)| *n == need) {
+        let is_first = in_flight.first_key_value().is_none_or(|(n, _)| *n == need);
+        if is_first && of.held() == 0 {
             return false;
         }
         let up_to_this = in_flight.range(..=need);
@@ -190,5 +194,95 @@ impl Drop for Arrival<'_> {
         self.of.beyond.fetch_sub(beyond, Ordering::Relaxed);
         self.of.arrived.fetch_sub(received, Ordering::Relaxed);
         self.of.in_flight().remove(&self.ticket.need());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::queue::Queue;
+    use super::*;
+
+    /// Requests in flight that reserve nothing and gave no length, needed in
+    /// this order, each with what it received.
+    fn arrivals<'a, const N: usize>(
+        of: &'a Arrivals,
+        tickets: &'a [Ticket; N],
+        received: [u64; N],
+    ) -> [Arrival<'a>; N] {
+        std::array::from_fn(|i| {
+            let arrival = Arrival::start(of, &tickets[i], 0);
+            arrival.answered(None);
+            arrival.add(received[i]);
+            arrival
+        })
+    }
+
+    fn tickets<const N: usize>() -> [Ticket; N] {
+        std::array::from_fn(|i| Ticket::new(None, i as u64))
+    }
+
+    /// Those needed last are stopped first; the one needed first is too, once
+    /// something is held, or bodies sent in turn would all come in.
+    #[test]
+    fn what_is_needed_last_is_stopped_first() {
+        let (of, tickets) = (Arrivals::new(100), tickets());
+        let all = arrivals(&of, &tickets, [60, 30, 20]);
+        assert_eq!(
+            all.each_ref().map(Arrival::is_surplus),
+            [false, false, true]
+        );
+        all[0].add(200);
+        assert_eq!(all.each_ref().map(Arrival::is_surplus), [false, true, true]);
+        of.hold(1);
+        assert_eq!(all.each_ref().map(Arrival::is_surplus), [true, true, true]);
+    }
+
+    /// One that a reader waits for is not stopped, whatever is held.
+    #[test]
+    fn what_a_reader_waits_for_is_not_stopped() {
+        let (of, tickets) = (Arrivals::new(100), tickets());
+        let all = arrivals(&of, &tickets, [60, 60, 60]);
+        of.hold(500);
+        assert!(all[2].is_surplus());
+        Queue::<()>::new().urge(&tickets[2]);
+        assert_eq!(all.each_ref().map(Arrival::is_surplus), [true, true, false]);
+    }
+
+    /// Those needed later that receive nothing now cannot be stopped: once a
+    /// quarter more than the bound is there, the others stop in their place.
+    #[test]
+    fn a_quarter_more_stops_what_is_needed_before_it_too() {
+        let (of, tickets) = (Arrivals::new(100), tickets());
+        let all = arrivals(&of, &tickets, [10, 20, 95]);
+        assert_eq!(
+            all.each_ref().map(Arrival::is_surplus),
+            [false, false, true]
+        );
+        all[2].add(1);
+        assert_eq!(all.each_ref().map(Arrival::is_surplus), [false, true, true]);
+    }
+
+    /// Not stopped either: what was reserved, a body that is there whole, and
+    /// one that is not the object, such as an error page.
+    #[test]
+    fn what_was_expected_is_not_stopped() {
+        let (of, tickets) = (Arrivals::new(100), tickets::<3>());
+        of.hold(500);
+        let reserved = Arrival::start(&of, &tickets[0], 50);
+        reserved.answered(None);
+        reserved.add(50);
+        assert!(!reserved.is_surplus());
+        reserved.add(1);
+        assert!(reserved.is_surplus());
+        let whole = Arrival::start(&of, &tickets[1], 0);
+        whole.answered(Some(50));
+        whole.add(49);
+        assert!(whole.is_surplus());
+        assert_eq!((whole.expected(), reserved.expected()), (50, 102));
+        whole.add(1);
+        assert!(!whole.is_surplus());
+        let page = Arrival::start(&of, &tickets[2], 0);
+        page.add(50);
+        assert!(!page.is_surplus());
     }
 }

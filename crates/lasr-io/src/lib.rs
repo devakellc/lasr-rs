@@ -71,6 +71,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const REMOTE: bool = cfg!(feature = "remote");
 
 #[cfg(test)]
+#[path = "../tests/scratch/mod.rs"]
+mod scratch;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn version_is_shared_with_core() {

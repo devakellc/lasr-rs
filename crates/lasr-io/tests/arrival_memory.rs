@@ -50,8 +50,8 @@ fn bodies_without_end_stay_within_the_bound() {
 }
 
 /// A hostile server that sends 64 bodies without end at once: what arrives is
-/// bounded by the setting, not by the longest object of each (IO-14). Before,
-/// 64 times 16 MiB would have been in memory.
+/// bounded by the setting, not by the longest object of each (IO-14), which
+/// together are 256 MiB.
 #[test]
 #[ignore = "run by bodies_without_end_stay_within_the_bound"]
 fn measure_bodies() {
@@ -62,7 +62,7 @@ fn measure_bodies() {
     let server = TestServer::start();
     let mut settings = HttpSettings::default();
     settings.scheduler.initial_limit = 64;
-    settings.scheduler.max_held_bytes = 32 * MIB;
+    settings.scheduler.max_held_bytes = 8 * MIB;
     let sources = ByteSources::new(settings, Environment::default());
     let reads: Vec<_> = (0..64)
         .map(|i| {
@@ -73,7 +73,7 @@ fn measure_bodies() {
             faults.extend(vec![Fault::Endless; 40]);
             server.faults(&path, faults);
             let source = sources.open(&Location::parse(&server.url(&path)).unwrap());
-            BatchRead::whole(source.unwrap(), ReadKind::Points, 16 * MIB)
+            BatchRead::whole(source.unwrap(), ReadKind::Points, 4 * MIB)
         })
         .collect();
     fs::write("/proc/self/clear_refs", "5").unwrap();
@@ -81,12 +81,12 @@ fn measure_bodies() {
     let mut failed = 0;
     for (_, read) in Batch::new(reads) {
         let error = read.unwrap_err().to_string();
-        assert!(error.contains("more than the 16777216 bytes"), "{error}");
+        assert!(error.contains("more than the 4194304 bytes"), "{error}");
         failed += 1;
     }
     let peak = status("VmHWM:") - before;
     let counts = sources.counts().total.points;
     println!("peak {} MiB, {counts:?}", peak / MIB);
     assert_eq!(failed, 64);
-    assert!(peak < 120 * MIB, "{} MiB", peak / MIB);
+    assert!(peak < 60 * MIB, "{} MiB", peak / MIB);
 }

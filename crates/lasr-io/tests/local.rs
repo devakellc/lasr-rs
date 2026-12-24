@@ -1,6 +1,9 @@
 //! Local byte sources (IO-1, IO-5) and the opening of locations, with and
 //! without the feature `remote` (AR-4). No network is used.
 
+#[path = "scratch/mod.rs"]
+mod scratch;
+
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -14,11 +17,9 @@ use lasr_io::{
 const MOST: u64 = 64 << 20;
 
 /// A file of `length` bytes, byte `i` being `i * 7 % 251`, in a directory of
-/// this test process: two runs of the tests at once do not share it.
+/// its own.
 fn pattern_file(name: &str, length: usize) -> (PathBuf, Vec<u8>) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("lasr-io-local-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-local");
     let bytes: Vec<u8> = (0..length).map(|i| (i * 7 % 251) as u8).collect();
     let path = dir.join(name);
     std::fs::write(&path, &bytes).unwrap();
@@ -131,7 +132,7 @@ fn what_is_no_file_does_not_end_the_run() {
     #[cfg(unix)]
     let _socket = {
         // The name of a socket is short: 104 bytes on macOS.
-        let path = std::env::temp_dir().join(format!("lasr-{}.sock", std::process::id()));
+        let path = scratch::fresh_dir(std::env::temp_dir(), "s").join("s");
         let socket = std::os::unix::net::UnixListener::bind(&path).unwrap();
         paths.push(path);
         socket
@@ -141,7 +142,7 @@ fn what_is_no_file_does_not_end_the_run() {
         assert!(!error.concerns_run(), "{error:?}");
     }
     #[cfg(unix)]
-    std::fs::remove_file(paths.last().unwrap()).unwrap();
+    std::fs::remove_dir_all(paths.last().unwrap().parent().unwrap()).unwrap();
 }
 
 /// A file that may not be opened is of the file too.
@@ -164,9 +165,7 @@ fn a_file_that_may_not_be_opened_does_not_end_the_run() {
 #[cfg(unix)]
 #[test]
 fn a_loop_of_symbolic_links_ends_the_run() {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("lasr-io-links");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), "io-links");
     for (name, to, of_the_run) in [
         ("loop.las", "loop.las", true),
         ("gone.las", "no.las", false),

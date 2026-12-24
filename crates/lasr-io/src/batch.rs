@@ -245,8 +245,7 @@ mod tests {
     /// `read`, `read_all` and `read_metadata` read them.
     #[test]
     fn local_reads_come_in_order() {
-        let dir = std::env::temp_dir().join(format!("lasr-io-batch-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "io-batch");
         let path = dir.join("a.bin");
         let bytes: Vec<u8> = (0..100u8).collect();
         std::fs::write(&path, &bytes).unwrap();

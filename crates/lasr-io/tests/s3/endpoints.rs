@@ -282,10 +282,7 @@ fn an_https_endpoint_trusts_what_the_environment_adds() {
 
 /// A directory of this test process.
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("lasr-io-s3-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    crate::scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), &format!("io-s3-{name}"))
 }
 
 #[test]

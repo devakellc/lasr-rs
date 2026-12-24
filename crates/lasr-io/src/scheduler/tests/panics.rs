@@ -498,8 +498,7 @@ fn of_readers_of_headers_that_are_passed_over() {
     assert!((0..500).filter(|&i| panics(i)).count() > threads);
 
     // The same files as a VPC lists them, and on this machine.
-    let dir = std::env::temp_dir().join(format!("lasr-panics-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "panics");
     let features: Vec<String> = names
         .iter()
         .map(|name| {
@@ -596,7 +595,7 @@ fn of_the_opening_of_a_dataset() {
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data/synthetic/pdrf6/ept");
-    let scratch = std::env::temp_dir().join(format!("lasr-ept-{}", std::process::id()));
+    let scratch = crate::scratch::fresh_dir(std::env::temp_dir(), "ept");
     let names = [
         "ept.json",
         "ept-hierarchy/0-0-0-0.json",

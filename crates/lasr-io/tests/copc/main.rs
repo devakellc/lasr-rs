@@ -34,6 +34,9 @@ mod las;
 #[allow(dead_code)]
 #[path = "../../../../fuzz/src/laz.rs"]
 mod laz;
+#[cfg(feature = "remote")]
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]

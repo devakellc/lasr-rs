@@ -30,6 +30,8 @@ mod golden;
 mod budget;
 #[path = "../../../../fuzz/src/ept.rs"]
 mod fuzz_ept;
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]
@@ -171,9 +173,7 @@ impl Copy {
     }
 
     fn empty(name: &str) -> Self {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("lasr-io-ept-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), &format!("io-ept-{name}"));
         fs::create_dir_all(dir.join("ept-data")).unwrap();
         fs::create_dir_all(dir.join("ept-hierarchy")).unwrap();
         Self(dir)
