@@ -26,14 +26,12 @@ use std::thread;
 use lasr_io::ept::MissingUnits;
 use lasr_io::{ByteSources, Catalog, CatalogOptions, Environment, HttpSettings, Location};
 
-use crate::describe::{Files, Product};
 use crate::listing::size;
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{self, Document, Pipeline, PipelineError};
 use crate::platform;
 use crate::reads::{ReadError, ReadPlan, ReadSettings};
-use crate::run::RunSettings;
-use crate::runner::{self, WAITING_MEMORY};
+use crate::runner;
 
 /// The longest document of a pipeline that is read, in bytes (EN-42): some
 /// 500,000 files by name.
@@ -154,24 +152,6 @@ impl Settings {
             keep_going: options.keep_going,
             progress: options.progress.unwrap_or(pipeline.options().progress),
         }
-    }
-
-    /// The memory for the chunks of a run: the budget less what the I/O layer
-    /// takes and what waits: at each merged file of points, for the results of the
-    /// stages, and of the points that chunks share (EN-23, EN-31).
-    pub fn chunk_memory(&self, plan: &ReadPlan<'_>) -> u64 {
-        let merged = |p: &&Product| matches!(p, Product::Points(Files::Merged));
-        let products = plan.descriptions().iter().map(|d| &d.product);
-        let sinks = products.filter(merged).count() as u64;
-        let reserved = [
-            plan.io_memory(),
-            sinks.saturating_mul(WAITING_MEMORY),
-            crate::engine::join::memory(self.memory),
-            RunSettings::default()
-                .with_budget(self.memory)
-                .reserved_bytes(plan),
-        ];
-        runner::chunk_memory(self.memory, &reserved)
     }
 }
 

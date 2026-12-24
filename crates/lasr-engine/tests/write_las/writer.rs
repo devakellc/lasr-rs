@@ -10,6 +10,7 @@ use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_core::{PointCloud, ValuesMut};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::platform::Signal;
+use lasr_engine::run::TileTimes;
 use lasr_engine::runner::{Chunk, Error, Ordered, OrderedSink, Pool, Runner, WAITING_MEMORY};
 use lasr_engine::write_las::{ChunkWriter, LasFile, LasOutput, MergedLas};
 use lasr_io::las::Selection;
@@ -81,7 +82,7 @@ fn points_that_wait_are_written() {
     let written = AtomicBool::new(false);
     let how = How {
         threads: 1,
-        batch: 37_000,
+        batch: Some(37_000),
         before: &|_, batch| {
             // 111,000 points came, and two runs of 50,000 went.
             if batch == 3 {
@@ -95,7 +96,7 @@ fn points_that_wait_are_written() {
         document["pipeline"][2]["output"] = json!(dir.text(output));
         let done = run(&document, how).unwrap();
         assert_eq!(done.error, None);
-        assert_eq!(done.points, [Some(vec![112_000])]);
+        assert_eq!(done.points, [112_000]);
         assert!(written.swap(false, Ordering::SeqCst), "{output}");
         let name = output.replace('*', "in");
         assert!(records(&dir.read(&name)) == records(&dir.read("in.las")));
@@ -111,7 +112,7 @@ fn a_selective_condition_and_small_batches() {
     let mut files = Vec::new();
     for batch in [1, 3, 10_000] {
         let how = How {
-            batch,
+            batch: Some(batch),
             ..How::default()
         };
         let done = run(&document, how).unwrap();
@@ -132,7 +133,7 @@ fn removed_points_are_not_written() {
     for keep_buffer in [false, true] {
         document["pipeline"][2]["keep_buffer"] = json!(keep_buffer);
         let how = How {
-            batch: 300,
+            batch: Some(300),
             change: &|mut cloud| {
                 for flags in cloud.flags_mut().iter_mut().step_by(3) {
                     *flags |= REMOVED;
@@ -142,7 +143,7 @@ fn removed_points_are_not_written() {
             ..How::default()
         };
         let done = run(&document, how).unwrap();
-        assert_eq!((done.error, done.points), (None, vec![Some(vec![600])]));
+        assert_eq!((done.error, done.points), (None, vec![600]));
         let mut expected = records(&dir.read("in.las"));
         let mut place = 0;
         expected.retain(|_| {
@@ -166,6 +167,7 @@ fn a_chunk_whose_core_points_were_removed() {
     let mut document = document(&["0.las", "1.las"].map(|n| dir.text(n)), &stage, &dir);
     document["pipeline"][0]["buffer"] = json!(50);
     let how = How {
+        batch: Some(1_000),
         change: &|mut cloud| {
             let flags = cloud.flags_mut().iter_mut();
             flags
@@ -176,7 +178,7 @@ fn a_chunk_whose_core_points_were_removed() {
         ..How::default()
     };
     let done = run(&document, how).unwrap();
-    assert_eq!((done.error, done.points), (None, vec![Some(vec![0]); 2]));
+    assert_eq!((done.error, done.points), (None, vec![0]));
     assert_eq!(dir.names(), ["0.las", "1.las"]);
 }
 
@@ -199,10 +201,7 @@ fn buffer_points_alone_make_no_file() {
         let of_files: u64 = (out.names().iter())
             .map(|name| records(&out.read(name)).len() as u64)
             .sum();
-        assert_eq!(
-            of_files,
-            done.points.iter().flatten().map(|p| p[0]).sum::<u64>()
-        );
+        assert_eq!(done.points, [of_files]);
         names.push((out.names(), of_files));
     }
     assert!(names[0].0.len() > 2, "{names:?}");
@@ -221,7 +220,7 @@ fn runs_of_a_file_without_gps_times() {
     document["pipeline"][0]["chunk"] = json!(1_000_000);
     for batch in [3, 1_000] {
         let how = How {
-            batch,
+            batch: Some(batch),
             ..How::default()
         };
         assert_eq!(run(&document, how).unwrap().error, None);
@@ -242,11 +241,11 @@ fn points_of_two_schemas() {
     let error = in_chunk(&document, &|| None, |chunk, file, to, _| {
         let mut cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
         let mut writer = ChunkWriter::new(Arc::clone(file));
-        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())?;
+        writer.add(chunk, to, &cloud, TileTimes::default())?;
         let more = Attribute::new("more", StorageType::I32, Scaling::IDENTITY, "");
         cloud.add_attribute(more).unwrap();
-        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())?;
-        writer.end(chunk, to).map(drop)
+        writer.add(chunk, to, &cloud, TileTimes::default())?;
+        writer.end(chunk, to, TileTimes::default()).map(drop)
     });
     assert!(error.unwrap_err().contains("points of two schemas"));
 }
@@ -261,8 +260,8 @@ fn a_file_of_the_run_and_one_of_a_chunk() {
         let mut writer = ChunkWriter::new(Arc::clone(file));
         let cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
         let to = LasOutput::Chunk(files);
-        assert!(writer.add(chunk, to, &cloud, None).is_err());
-        writer.end(chunk, to).map(drop)
+        assert!(writer.add(chunk, to, &cloud, TileTimes::default()).is_err());
+        writer.end(chunk, to, TileTimes::default()).map(drop)
     });
     assert!(error.unwrap_err().contains("taken for each other"));
     document["pipeline"][2]["output"] = json!(dir.text("*_out.las"));
@@ -278,36 +277,24 @@ fn a_file_of_the_run_and_one_of_a_chunk() {
 #[test]
 fn a_chunk_that_goes_on_after_an_error() {
     let dir = Dir::new();
-    let mut document = one(&dir, 100, "a.las");
+    let mut document = one(&dir, 100_001, "a.las");
     document["pipeline"][2]["pdrf"] = json!(1);
     for again in [false, true] {
         let error = in_chunk(&document, &|| None, |chunk, file, to, _| {
             let mut good = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
             let mut writer = ChunkWriter::new(Arc::clone(file));
-            writer.add(chunk, to, &good, good.header().gps_encoding())?;
-            // Class 100 has no place in format 1; another encoding of the times
-            // makes the points that wait be written.
+            writer.add(chunk, to, &good, TileTimes::default())?;
+            // Class 100 has no place in format 1. So many points do not wait.
             let all = good.schema().attributes();
             let at = all.iter().position(|a| a.name() == "Classification");
             if let ValuesMut::U8(v) = good.values_mut(at.unwrap()) {
                 v.fill(100);
             }
-            writer.add(chunk, to, &good, good.header().gps_encoding())?;
-            let other = lasr_core::cloud::GpsTimeType::AdjustedStandard;
-            good.header_mut().gps_time_type = other;
-            assert!(
-                writer
-                    .add(chunk, to, &good, good.header().gps_encoding())
-                    .is_err()
-            );
+            assert!(writer.add(chunk, to, &good, TileTimes::default()).is_err());
             if again {
-                assert!(
-                    writer
-                        .add(chunk, to, &good, good.header().gps_encoding())
-                        .is_err()
-                );
+                assert!(writer.add(chunk, to, &good, TileTimes::default()).is_err());
             }
-            writer.end(chunk, to).map(drop)
+            writer.end(chunk, to, TileTimes::default()).map(drop)
         });
         let error = error.unwrap_err();
         assert!(error.contains("lost points to an error"), "{error}");
@@ -315,7 +302,7 @@ fn a_chunk_that_goes_on_after_an_error() {
     let error = in_chunk(&document, &|| None, |chunk, file, to, _| {
         let cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
         let mut writer = ChunkWriter::new(Arc::clone(file));
-        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())
+        writer.add(chunk, to, &cloud, TileTimes::default())
     });
     assert!(error.unwrap_err().contains("did not end its part"));
 }
@@ -331,13 +318,13 @@ fn a_chunk_that_is_stopped_at_its_end() {
     let error = in_chunk(&document, &interrupted, |chunk, file, to, _| {
         let cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
         let mut writer = ChunkWriter::new(Arc::clone(file));
-        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())?;
+        writer.add(chunk, to, &cloud, TileTimes::default())?;
         asked.store(true, Ordering::SeqCst);
         // The runner looks now and then.
         while chunk.check().is_ok() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let end = writer.end(chunk, to);
+        let end = writer.end(chunk, to, TileTimes::default());
         ended.store(end.is_ok(), Ordering::SeqCst);
         end.map(drop)
     });
