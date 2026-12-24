@@ -190,17 +190,20 @@ impl Cells {
     }
 
     fn write(&self, file: &ScratchFile, mut at: u64) -> io::Result<()> {
-        let mut bytes = Vec::with_capacity(PIECE);
+        let mut bytes = vec![0; PIECE];
         let writers = match &self.writers {
             Writers::One(_) => &[][..],
             Writers::Each(writers) => writers,
         };
         for column in [&self.bits, writers] {
+            // A column is a whole number of pieces.
             for piece in column.chunks(PIECE / 4) {
-                bytes.clear();
-                bytes.extend(piece.iter().flat_map(|v| v.to_le_bytes()));
+                let (cells, _) = bytes.as_chunks_mut();
+                for (bytes, bits) in cells.iter_mut().zip(piece) {
+                    *bytes = bits.to_le_bytes();
+                }
                 file.write_all_at(&bytes, at)?;
-                at += bytes.len() as u64;
+                at += PIECE as u64;
             }
         }
         Ok(())

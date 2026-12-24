@@ -1,0 +1,342 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use lasr_core::{BoundingBox, Cell, Grid, NODATA, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
+
+use super::*;
+use crate::output::{Claims, OutputFiles, OutputName, ScratchFile};
+use crate::plan::{Chunks, Cutting, Source};
+use crate::runner::seed;
+
+/// An empty directory, removed with its value.
+struct Directory(PathBuf);
+
+impl Directory {
+    fn new(name: &str) -> Self {
+        let name = format!("lasr-{name}-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Chunks by file of these boxes.
+fn chunks(boxes: &[[f64; 4]]) -> Chunks {
+    let of = |&[xmin, ymin, xmax, ymax]: &[f64; 4]| Source {
+        stem: "f".into(),
+        bounds: BoundingBox::new(xmin, ymin, xmax, ymax).unwrap(),
+    };
+    Chunks::new(boxes.iter().map(of).collect(), &Cutting::default()).unwrap()
+}
+
+/// The cells of every chunk at a resolution of 1.
+fn cells(chunks: &Chunks) -> (Grid, Vec<ChunkCells>) {
+    let merged = MergedCells::new(chunks, 1.0, 1.0, false).unwrap();
+    let cells = chunks.iter().map(|chunk| merged.of(&chunk).unwrap());
+    (*merged.grid(), cells.collect())
+}
+
+fn scratch(directory: &Directory) -> ScratchFile {
+    let output = directory.0.join("a.tif");
+    let output = OutputName::new("test", output.to_str().unwrap()).unwrap();
+    let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
+    let files = OutputFiles::new(false, None).unwrap();
+    files.scratch(&output).unwrap()
+}
+
+const RULES: [(&str, Merge); 4] = [
+    ("max", Merge::Max),
+    ("min", Merge::Min),
+    ("count", Merge::Count),
+    ("z_mean", Merge::First),
+];
+
+/// The value of a cell by the rules, from what each chunk gives, in the order
+/// of the chunks.
+fn expected(rule: Merge, given: &[f32]) -> f32 {
+    let mut values = given.iter().copied().filter(|&v| v != NODATA);
+    match rule {
+        Merge::Max => values.reduce(f32::max),
+        Merge::Min => values.reduce(f32::min),
+        Merge::Count => (!given.is_empty()).then_some(given.len() as f32),
+        Merge::First => values.next(),
+    }
+    .unwrap_or(NODATA)
+}
+
+/// Chunks that overlap over the corner of four tiles, each value known: any
+/// order, 1, 2 and 8 threads, in memory and with the least memory.
+#[test]
+fn any_order_gives_the_raster_of_the_rules() {
+    let boxes: Vec<[f64; 4]> = (0..6)
+        .map(|i| {
+            let from = |k| 500.5 + (seed(3, i, 0, k) % 20) as f64;
+            [from(0), from(1), from(0) + 14.0, from(1) + 14.0]
+        })
+        .chain([[0.5, 599.5, 1.5, 600.5], [599.5, 0.5, 600.5, 1.5]])
+        .collect();
+    let chunks = chunks(&boxes);
+    let (grid, cells) = cells(&chunks);
+    assert_eq!((grid.tile_rows(), grid.tile_cols()), (2, 2));
+    // What a chunk gives to a cell: a value, no-data, or nothing.
+    let gives = |chunk: usize, cell: Cell| {
+        let draw = seed(1, chunk as u64, cell.row.into(), cell.col.into());
+        let near = cell.row.abs_diff(75) < 60 && cell.col.abs_diff(515) < 60;
+        match draw % 5 {
+            _ if !near => None,
+            0 => None,
+            1 => Some(NODATA),
+            _ => Some((draw / 5 % 100) as f32 - 50.0),
+        }
+    };
+    let layout = || Layout::new(grid, RULES).unwrap();
+    assert_eq!(layout().bytes(), 4 * 5 * (TILE_CELLS as u64) * 4);
+    let run = |store: &Store, order: &[usize], threads: usize| {
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| {
+                    while let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        let of_chunk = &cells[i];
+                        let given = || {
+                            let all = of_chunk.block().cells();
+                            all.filter_map(|cell| Some((cell, gives(i, cell)?)))
+                        };
+                        let mut patch = if i % 2 == 0 {
+                            Patch::of_block(store.layout(), of_chunk.block().clone())
+                        } else {
+                            Patch::of_cells(store.layout(), given().map(|(c, _)| c).collect())
+                        };
+                        for (cell, value) in given() {
+                            let slot = patch.slot(cell).unwrap();
+                            (0..RULES.len()).for_each(|band| patch.add(band, slot, value));
+                        }
+                        store.merge(of_chunk, &patch).unwrap();
+                    }
+                });
+            }
+        });
+    };
+    let compare = |store: &Store| {
+        let mut tile_cells = vec![0.0; TILE_CELLS];
+        let mut several = 0;
+        for (band, (name, rule)) in RULES.into_iter().enumerate() {
+            assert_eq!(store.band_name(band), name);
+            for (row, col) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let tile = Tile { row, col };
+                let any = store.read_tile(band, tile, &mut tile_cells).unwrap();
+                let [rows, cols] = grid.tile_extent(tile);
+                let near = |at: &u32, middle: u32| at.abs_diff(middle) < 70;
+                for row in rows.filter(|row| near(row, 75)) {
+                    for col in cols.clone().filter(|col| near(col, 515)) {
+                        let cell = Cell { row, col };
+                        let of = |(i, c): (usize, &ChunkCells)| {
+                            c.block().contains(cell).then(|| gives(i, cell)).flatten()
+                        };
+                        let given: Vec<f32> = cells.iter().enumerate().filter_map(of).collect();
+                        several += usize::from(given.len() > 1);
+                        let at = (row % TILE_SIZE * TILE_SIZE + col % TILE_SIZE) as usize;
+                        let found = if any { tile_cells[at] } else { NODATA };
+                        assert_eq!(found, expected(rule, &given), "{name} {cell:?}");
+                    }
+                }
+            }
+        }
+        assert!(several > 100, "{several}");
+    };
+    let directory = Directory::new("raster-store");
+    for (round, threads) in [1, 2, 8].into_iter().enumerate() {
+        let mut order: Vec<usize> = (0..cells.len()).collect();
+        order.sort_by_key(|&i| seed(round as u64, i as u64, 0, 0));
+        let store = Store::in_memory(layout());
+        run(&store, &order, threads);
+        compare(&store);
+        assert!(store.peak() <= store.layout().bytes());
+        let store = Store::with_scratch(layout(), 0, scratch(&directory));
+        assert!(store.layout().spills(0));
+        run(&store, &order, threads);
+        assert!(store.peak() <= MIN_MEMORY, "{}", store.peak());
+        assert_eq!(store.layout().memory(0), MIN_MEMORY);
+        compare(&store);
+    }
+    #[cfg(unix)]
+    assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 0);
+}
+
+/// Merges one cell of a chunk.
+fn give(store: &Store, cells: &ChunkCells, cell: Cell, values: &[f32]) -> std::io::Result<()> {
+    let mut patch = Patch::of_cells(store.layout(), vec![cell]);
+    for band in 0..store.band_count() {
+        values.iter().for_each(|&v| patch.add(band, 0, v));
+    }
+    store.merge(cells, &patch)
+}
+
+fn value(store: &Store, band: usize, cell: Cell) -> f32 {
+    let mut cells = vec![0.0; TILE_CELLS];
+    let tile = Tile {
+        row: cell.row / TILE_SIZE,
+        col: cell.col / TILE_SIZE,
+    };
+    if !store.read_tile(band, tile, &mut cells).unwrap() {
+        return NODATA;
+    }
+    cells[(cell.row % TILE_SIZE * TILE_SIZE + cell.col % TILE_SIZE) as usize]
+}
+
+/// Values that comparisons do not order, and counts that 32 bits of a float do
+/// not hold, are the same in any order.
+#[test]
+fn zeros_numbers_that_are_none_and_large_counts() {
+    let chunks = chunks(&[[0.5, 0.5, 9.5, 9.5], [0.5, 0.5, 9.5, 9.5]]);
+    let (grid, cells) = cells(&chunks);
+    let cell = Cell { row: 3, col: 4 };
+    for order in [[0, 1], [1, 0]] {
+        let store = Store::in_memory(Layout::new(grid, RULES).unwrap());
+        for i in order {
+            give(
+                &store,
+                &cells[i],
+                cell,
+                &[[0.0, f32::NAN], [f32::NAN, -0.0]][i],
+            )
+            .unwrap();
+        }
+        assert_eq!(value(&store, 0, cell).to_bits(), 0.0f32.to_bits());
+        assert_eq!(value(&store, 1, cell).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(value(&store, 2, cell), 4.0);
+        // A metric may give what is no number (V156): it is a value.
+        assert!(value(&store, 3, cell).is_nan());
+        assert_eq!(value(&store, 0, Cell { row: 3, col: 5 }), NODATA);
+    }
+    // One more than an f32 can count.
+    assert_eq!(Merge::Count.reduce(1 << 24, 1), (1 << 24) + 1);
+    assert_eq!(Merge::Count.reduce(u32::MAX, 9), u32::MAX);
+}
+
+/// A raster far larger than any memory costs what is written in it.
+#[test]
+fn a_store_holds_the_tiles_that_have_values() {
+    let chunks = chunks(&[[0.5, 0.5, 3e9, 3e9], [10.5, 10.5, 12.5, 12.5]]);
+    let (grid, cells) = cells(&chunks);
+    let layout = Layout::new(grid, RULES).unwrap();
+    assert!(layout.spills(STORE_MEMORY) && layout.memory(STORE_MEMORY) == STORE_MEMORY);
+    let directory = Directory::new("raster-sparse");
+    let store = Store::with_scratch(layout, 0, scratch(&directory));
+    for row in [0, 1_000_000_000, 2_999_999_999] {
+        give(&store, &cells[0], Cell { row, col: row }, &[1.0]).unwrap();
+    }
+    for row in [0, 1_000_000_000, 2_999_999_999] {
+        assert_eq!(value(&store, 3, Cell { row, col: row }), 1.0);
+    }
+    assert_eq!(
+        value(
+            &store,
+            3,
+            Cell {
+                row: 9,
+                col: 1 << 30
+            }
+        ),
+        NODATA
+    );
+    // A patch of values that are none makes no tile.
+    let before = store.peak();
+    give(
+        &store,
+        &cells[0],
+        Cell {
+            row: 5000,
+            col: 5000,
+        },
+        &[],
+    )
+    .unwrap();
+    assert_eq!(store.peak(), before);
+}
+
+/// A full disk is an error of the run: the store gives it again, to every
+/// thread, and no raster is read.
+#[test]
+fn a_full_disk_ends_the_store() {
+    let chunks = chunks(&[[0.5, 0.5, 3000.5, 3000.5]]);
+    let (grid, cells) = cells(&chunks);
+    let directory = Directory::new("raster-full");
+    let full = ScratchFile::unwritable(&directory.0.join("full"));
+    let store = Store::with_scratch(Layout::new(grid, RULES).unwrap(), 0, full);
+    // Two of the four bands fit.
+    let error = give(&store, &cells[0], Cell { row: 1, col: 1 }, &[1.0]).unwrap_err();
+    assert!(
+        error.to_string().contains("a scratch file in 'full'"),
+        "{error}"
+    );
+    let failed = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let (store, cells, failed) = (&store, &cells[0], &failed);
+            scope.spawn(move || {
+                let cell = Cell {
+                    row: 600 * (i % 5),
+                    col: 1,
+                };
+                let again = give(store, cells, cell, &[1.0]).unwrap_err();
+                assert!(again.to_string().contains("'full'"), "{again}");
+                failed.fetch_add(1, Ordering::Relaxed);
+            });
+        }
+    });
+    assert_eq!(failed.into_inner(), 8);
+    assert!(give(&store, &cells[0], Cell { row: 1, col: 1 }, &[]).is_err());
+    let mut tile = vec![0.0; TILE_CELLS];
+    assert!(
+        store
+            .read_tile(0, Tile { row: 0, col: 0 }, &mut tile)
+            .is_err()
+    );
+}
+
+#[test]
+fn what_a_store_takes() {
+    let grid = |side: f64| cells(&chunks(&[[0.5, 0.5, side, side]])).0;
+    let tile = 4 * TILE_CELLS as u64;
+    let bytes = |side: f64, rules: &[(&str, Merge)]| {
+        let layout = Layout::new(grid(side), rules.iter().copied()).unwrap();
+        layout.bytes()
+    };
+    assert_eq!(bytes(511.5, &RULES[..1]), tile);
+    assert_eq!(bytes(512.5, &RULES[..1]), 4 * tile);
+    assert_eq!(bytes(511.5, &RULES[3..]), 2 * tile);
+    assert_eq!(bytes(511.5, &RULES[3..]), MIN_MEMORY);
+    let none: [(&str, Merge); 0] = [];
+    assert!(Layout::new(grid(1.5), none).is_err());
+    let layout = Layout::new(grid(511.5), RULES).unwrap();
+    assert_eq!(layout.memory(STORE_MEMORY), 5 * tile);
+    assert!(!layout.spills(STORE_MEMORY));
+    let block = Block {
+        rows: 0..10,
+        cols: 5..10,
+    };
+    assert_eq!(Patch::of_block(&layout, block.clone()).bytes(), 4 * 50 * 4);
+    let one = vec![Cell { row: 1, col: 1 }; 7];
+    assert_eq!(Patch::of_cells(&layout, one).bytes(), 8 + 4 * 4);
+    // Shares of the work of a batch.
+    let mut a = Patch::of_block(&layout, block);
+    let mut b = a.clone();
+    (0..4).for_each(|band| a.add(band, 0, 1.0));
+    (0..4).for_each(|band| b.add(band, 0, 2.0));
+    (0..4).for_each(|band| b.add(band, 1, 3.0));
+    a.merge(&b);
+    let bits = |band: usize| [a.bits(band)[0], a.bits(band)[1]];
+    let of = |v: [f32; 2]| v.map(f32::to_bits);
+    assert_eq!(bits(0), of([2.0, 3.0]));
+    assert_eq!(bits(1), of([1.0, 3.0]));
+    assert_eq!(bits(2), [2, 1]);
+    assert_eq!(bits(3), of([1.0, 3.0]));
+}

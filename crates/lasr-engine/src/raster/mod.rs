@@ -26,6 +26,8 @@ mod cells;
 mod patch;
 mod places;
 mod store;
+#[cfg(test)]
+mod tests;
 
 pub use cells::{Block, ChunkCells, FileCells, MergedCells, Rank};
 pub use patch::{Merge, Patch};

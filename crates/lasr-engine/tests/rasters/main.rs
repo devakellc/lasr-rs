@@ -1,0 +1,23 @@
+//! Rasters of runs cut into chunks (4.5 of the specification): the cells of
+//! each chunk are computed with the metrics of `lasr-algo` and merged in the
+//! store of the product.
+//!
+//! - `engine`: the least of an engine that this needs;
+//! - `corpus`: the cases of the plan's P2b-1 row against the cells that lasR
+//!   wrote (`tests/golden`), and, where a deviation names some, against the
+//!   raster of a run in one chunk;
+//! - `random`: points, chunks, resolutions and windows made at random: a run in
+//!   many chunks gives the raster of a run in one;
+//! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
+//!   files of a VRT.
+
+// Miri isolates the tests from the file system.
+#![cfg(not(miri))]
+
+#[path = "../../../lasr-io/tests/golden/mod.rs"]
+mod golden;
+
+mod corpus;
+mod cuts;
+mod engine;
+mod random;
