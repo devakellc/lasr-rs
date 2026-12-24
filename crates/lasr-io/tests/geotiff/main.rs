@@ -13,6 +13,7 @@
 //!
 //! - `read`: the files that GDAL wrote in `tests/golden/geotiff_read`, against
 //!   what it read from them, those of the writer, and files that lie;
+//! - `read_beside`: the CRS in the file `.aux.xml` beside a raster;
 //! - `hostile`: damaged files, through the body of the fuzz target.
 
 // Miri isolates the tests from the file system.
@@ -30,6 +31,10 @@ mod golden;
 mod reader;
 #[path = "../scratch/mod.rs"]
 mod scratch;
+#[cfg(feature = "remote")]
+#[allow(dead_code)]
+#[path = "../test_server/mod.rs"]
+mod test_server;
 
 mod cells;
 mod corpus;
@@ -37,6 +42,7 @@ mod crs;
 mod files;
 mod hostile;
 mod read;
+mod read_beside;
 mod vrt;
 
 use std::io::{self, Cursor};

@@ -47,7 +47,7 @@ use lasr_core::grid::Grid;
 use lasr_core::raster::{ReadTiles, TILE_SIZE, Tile};
 use rayon::ThreadPool;
 
-pub use self::read::{GeoTiff, Placement};
+pub use self::read::{GeoTiff, Placement, aux_xml_crs};
 pub use self::vrt::VrtPlan;
 
 use self::directory::{Directory, Value};

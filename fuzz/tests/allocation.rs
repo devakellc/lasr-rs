@@ -207,13 +207,28 @@ fn the_seeds_stay_within_the_budgets() {
 #[test]
 fn the_rasters_stay_within_what_the_reader_says() {
     let _alone = alone();
-    let mut read = 0;
+    let (mut read, mut beside) = (0, 0);
     let written = files("tests/golden/geotiff_read");
     for path in written.into_iter().chain(files("tests/golden/geotiff")) {
         if path.extension().is_some_and(|e| e == "tif") {
             let _shown = Shown(&path);
             let data = std::fs::read(&path).expect("a raster");
             read += usize::from(geotiff::read(&data, meter::peak));
+        } else if path.extension().is_some_and(|e| e == "xml") {
+            let _shown = Shown(&path);
+            let data = std::fs::read(&path).expect("a file beside a raster");
+            assert!(geotiff::beside(&data, meter::peak));
+            beside += 1;
+        }
+    }
+    assert!(beside >= 1, "{beside}");
+    // The WKT that cost the most to parse.
+    for path in files("fuzz/seeds/crs") {
+        if path.extension().is_some_and(|e| e == "wkt") {
+            let _shown = Shown(&path);
+            let wkt = std::fs::read(&path).expect("a WKT");
+            let start: &[u8] = b"<PAMDataset><SRS>";
+            geotiff::beside(&[start, &wkt, b"</SRS></PAMDataset>"].concat(), meter::peak);
         }
     }
     assert!(read >= 110, "{read}");

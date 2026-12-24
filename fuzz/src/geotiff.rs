@@ -5,7 +5,8 @@
 //! opening holds a few bytes for each of the file, and reading a window what
 //! [`GeoTiff::memory`] says, within what the file could unpack to; that the
 //! cells lie somewhere; and that a window which lies in one that was read is
-//! read too, with the same cells.
+//! read too, with the same cells. The file `.aux.xml` in which its CRS may lie
+//! has a body of its own, [`beside`].
 //!
 //! It is the body of the target `geotiff_read` of the fuzz package, and it is
 //! compiled into the tests of `lasr-io` on stable as well
@@ -16,7 +17,8 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use lasr_io::geotiff::GeoTiff;
+use lasr_core::crs::MAX_PARSED_WKT;
+use lasr_io::geotiff::{GeoTiff, aux_xml_crs};
 use lasr_io::{Error, Location, MemorySource};
 
 use super::budget::{Budget, Meter};
@@ -93,6 +95,24 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
         }
     }
     any
+}
+
+/// Reads `data` as the start of a file `.aux.xml`, whole and not. Returns
+/// whether it holds a CRS.
+pub fn beside(data: &[u8], meter: Meter) -> bool {
+    // The text without its references, its copy, and what parsing a WKT holds.
+    const CRS: Budget = Budget::new(5).and_first(68, MAX_PARSED_WKT);
+    let get = |whole| {
+        CRS.run(meter, "the CRS beside it", data.len(), || {
+            aux_xml_crs(data, whole)
+        })
+    };
+    let (whole, part) = (get(true), get(false));
+    // A CRS that is there does not depend on what follows.
+    assert_eq!(whole.is_ok(), part.is_ok());
+    let found = whole.is_ok_and(|crs| crs.is_some());
+    assert_eq!(found, part.is_ok_and(|crs| crs.is_some()));
+    found
 }
 
 /// Up to [`SIDE`] rows or columns around one of `n`.
