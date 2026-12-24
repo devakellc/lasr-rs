@@ -3,8 +3,8 @@
 //!
 //! Ported from lasR's `src/vendor/ptd/PTD.cpp` at commit c16f7aa9, Copyright (c)
 //! 2026 Jean-Romain Roussel, MIT, on the triangulation of
-//! [`incremental`](crate::delaunay::incremental) and the index of
-//! [`index`](crate::index).
+//! [`incremental`] and the index of
+//! [`crate::index`].
 //!
 //! 1. Of the points in each square cell of side `spacing` the lowest is a
 //!    candidate, the others are never ground.
