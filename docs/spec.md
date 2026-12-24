@@ -6987,48 +6987,59 @@ cheap. What lasR's own front ends need was read in its sources and tried
   they can be exposed without copying.
 - **BN-3.** *The library interface* is one module of `lasr-engine`, `api`, and
   what it names (D395). It reads a pipeline from text or from a file, checks it,
-  says what each stage makes (raster, vector, matrix) and what the run needs,
+  says what each stage makes (raster, points, matrix) and what the run needs,
   plans it, runs it, and gives the outcome, the result, the report and the
   messages. `lasr run` and `lasr plan` run nothing by another way, so that the
   order of a run, from the first check to the last file, is written once.
 
-  One exception is named: the module `process` holds what belongs to a program
-  and not to a run, and no promise covers it (D406). `lasr-cli` uses these two
-  modules and nothing else of the crate:
+  It names no type of another module, so that nothing else comes under the
+  promise of BN-9 by accident: `Pipeline` with its `Stage`s and `Needs`,
+  `Options`, `Run` with its `Event`s, `Outcome` and `Plan`, `Info` and
+  `Location` for what `lasr info` says, `InputError`, the versions and `REMOTE`.
+  How a run ended and what a plan says are texts and JSON there, and how servers
+  are asked is an option; the sources themselves stay inside. What the buffer of
+  a run is depends on the files (their CRS, the cells of a raster file), which
+  `Needs` does not look at: it gives an estimate, in the unit of the
+  coordinates, and the plan the true one. The list of all public items is in the
+  repository, `crates/lasr-engine/api.txt`, and a test fails when it changes.
 
-  - to `process`: `Interrupt`, `raise_open_files`, `Pool::global` and
-    `Environment`;
-  - to `api`: `Outlook`, what a plan says; `Ending` and `EndedBy`, the outcome
-    of BN-4; `Info` and `Listing`, what `lasr info` and a list of files say;
-    `Location`, `HttpSettings` and `ByteSources`, where the files are and how
-    servers are asked, as options, while the sources themselves stay inside; the
-    versions and `REMOTE`; and `printable`, since a front end prints names of
-    files too;
-  - not used by the command line any more, since `api` does it: `Prepared`,
-    `Planned`, `RunOptions` (its limits are those of the options), `Engine`,
-    `Settings`, `Ended`, `Message`, `to_json`, and `OutputPath`, `held_open` and
-    `write_text`, by which it writes the result and the report itself today.
+  One exception is named: the module `process` holds what belongs to a program
+  and not to a run, and no promise covers it (D406): the signals, the limit of
+  open files, a run on the pool of the process that ends by signals, the line of
+  progress on a terminal, the values of options as the command line has them,
+  and `printable`. `lasr-cli` uses these two modules and nothing else of the
+  crate, which a test of the workspace checks.
 
   Everything else that is public is for the crates of the workspace: hidden from
   the documentation, and free to change. AR-3 stays beside this: `lasr-io` can
   be used on its own to read and write the formats, builds and is documented so,
   but its functions are not under the promise of BN-9, and a new version may
   change them.
-- **BN-4.** *A run is an object with a thread of its own* (D396). The caller
-  starts it, waits for its next event with a limit of time, may ask it to stop,
-  and takes the outcome. The options of BN-1 are one JSON object, whose keys are
-  the long names of the command line's options. An event is a message (text of a
-  stage, warning, chunk that failed) or progress (chunks done and in all,
-  points, bytes). Nothing of the caller is ever called from another thread: R
-  allows its interface on its main thread alone, and Python looks for an
-  interrupt there. Events that wait are bounded: progress keeps the last one,
-  and of warnings and failed chunks no more are kept than are printed (EN-49).
-  - To stop works from the start: while the catalog is built and the run is
-    planned, which can wait long for a server, too. The run then ends as after a
-    signal (EN-45): files that it had begun are removed.
+- **BN-4.** *A run is an object with a thread of its own* (D396), and so is the
+  making of a plan. The caller starts it, waits for its next event with a limit
+  of time, may ask it to stop, and takes the outcome. The options of BN-1 are
+  one JSON object, whose keys are the long names of the command line's options;
+  a key that there is not is an error, which names one that is near, and one
+  that is of the program alone (`progress`, `json`) is an error that says so. An
+  event is a message (text of a stage, warning, error) or progress (chunks done
+  and in all, points, bytes). Nothing of the caller is ever called from another
+  thread: R allows its interface on its main thread alone, and Python looks for
+  an interrupt there.
+  - Events that wait are bounded: progress keeps the last one of each tenth of
+    the chunks, and of warnings and failed chunks no more come than are printed
+    (EN-49). Of the texts of stages none is lost: a run stands still while 1,000
+    of them wait. To wait for the end takes the events that come until then, and
+    gives them to a function of the caller on his own thread when he has one.
+  - To stop works from the start and from any thread: while the catalog is built
+    and the run is planned, which can wait long for a server, too. The run then
+    ends as after a signal (EN-45): files that it had begun are removed.
   - The outcome has a kind beside its text, that of the exit statuses of CL-1:
-    completed, refused before a point was read, failed, or stopped. To drop a
-    run stops it and waits for its end.
+    completed; incomplete, with a result, but chunks failed or a file of the
+    result or the report could not be written; refused before a point was read;
+    failed; or stopped. All that stands in the way of a run is an outcome, also
+    what is found before it starts; only a text that is no pipeline, or no
+    options, is an error of the call, which knows the line and column or the
+    number of the stage. To drop a run stops it and waits for its end.
 - **BN-5.** *What belongs to the process stays as it is.* A run inside another
   program listens to no signal, raises no limit of open files, prints nothing,
   and never ends the process. It has a pool of threads of its own, which ends

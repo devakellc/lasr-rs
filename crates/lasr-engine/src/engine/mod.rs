@@ -30,6 +30,7 @@ pub use stages::{Found, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::platform::Signal;
+use crate::progress::Step;
 use crate::reads::ReadPlan;
 use crate::run::run;
 use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
@@ -74,6 +75,9 @@ pub struct Settings<'a> {
     /// Where the progress is shown: standard error, and whether it is a terminal;
     /// `None` shows none (`--no-progress`).
     pub screen: Option<(Box<dyn Write + Send>, bool)>,
+    /// Is told of the progress, for a caller that shows it in another way: each time that
+    /// `screen` would be, and at the end.
+    pub progress: Option<&'a (dyn Fn(&Step) + Sync)>,
     /// `progress_file` (EN-48), as the plan's claims give it, like the others.
     pub progress_file: Option<&'a OutputPath>,
     /// `log_file`.
@@ -104,6 +108,7 @@ impl<'a> Settings<'a> {
             interrupted: &|| None,
             tell: &|_| {},
             screen: None,
+            progress: None,
             progress_file: None,
             log_file: None,
             profile_file: None,

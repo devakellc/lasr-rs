@@ -5,7 +5,10 @@ which holds what the stages return, and the *report*, which says how the run
 went. This page describes both. Their JSON Schemas are
 [result.schema.json](schemas/result.schema.json) and
 [report.schema.json](schemas/report.schema.json); the tests hold what the
-program writes against them.
+program writes against them. A program that has lasr-rs inside gives its options
+as JSON and can take the events of a run so:
+[options.schema.json](schemas/options.schema.json) and
+[event.schema.json](schemas/event.schema.json).
 
 How to run a pipeline is in [pipelines.md](pipelines.md#running-a-pipeline).
 

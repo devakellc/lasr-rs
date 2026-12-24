@@ -31,6 +31,8 @@ missing_docs = "warn"
 # crates forbid it at their root (QR-15).
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
+# Shows what lasr-engine hides from its documentation (BN-3).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(lasr_all_docs)"] }
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"

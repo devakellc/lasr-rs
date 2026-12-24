@@ -1,0 +1,114 @@
+The public items of lasr_engine::api (BN-9), as tests/api/items.rs finds them. What
+is taken away from here, or changes, breaks a program that uses it.
+
+mod.rs
+  pub use info::{Info, Location}
+  pub use options::Options
+  pub use pipeline::{InputError, Makes, Needs, Pipeline, Stage}
+  pub use run::{Event, Kind, Next, Outcome, Plan, Progress, Run}
+  pub use crate::{LASR_COMMIT, LASR_VERSION, REMOTE, VERSION}
+
+info.rs
+  #[derive(Clone, PartialEq, Eq)] pub struct Location(lasr_io::Location)
+  impl Location: pub fn parse(name: impl AsRef<OsStr>) -> Result<Self, InputError>
+  impl Location: pub fn as_path(&self) -> Option<&Path>
+  impl fmt::Display for Location
+  impl fmt::Debug for Location
+  #[derive(Clone, Debug)] pub struct Info(info::Info)
+  impl Info: pub fn read(sources: &[Location]) -> Result<Self, String>
+  impl Info: pub fn unreadable(&self) -> impl ExactSizeIterator<Item = String>
+  impl Info: pub fn warnings(&self) -> impl ExactSizeIterator<Item = String>
+  impl Info: pub fn to_json(&self) -> String
+  impl fmt::Display for Info
+
+options.rs
+  #[derive(Clone, Debug, Default, PartialEq, Eq)] #[non_exhaustive] pub struct Options
+  pub struct Options: pub threads: Option<usize>
+  pub struct Options: pub memory: Option<u64>
+  pub struct Options: pub io_concurrency: Option<usize>
+  pub struct Options: pub temp_dir: Option<PathBuf>
+  pub struct Options: pub allow_missing: bool
+  pub struct Options: pub keep_going: bool
+  pub struct Options: pub keep_partial: bool
+  pub struct Options: pub report: Option<PathBuf>
+  pub struct Options: pub result: Option<PathBuf>
+  impl Options: pub fn from_json(text: &str) -> Result<Self, InputError>
+
+pipeline.rs
+  #[derive(Clone, Debug, PartialEq, Eq)] pub struct InputError
+  impl InputError: pub fn line(&self) -> Option<usize>
+  impl InputError: pub fn column(&self) -> Option<usize>
+  impl InputError: pub fn stage(&self) -> Option<usize>
+  impl fmt::Display for InputError
+  impl std::error::Error for InputError {}
+  #[derive(Clone, Debug)] pub struct Pipeline
+  impl Pipeline: pub fn from_text(text: &str) -> Result<Self, InputError>
+  impl Pipeline: pub fn from_file(path: impl AsRef<Path>) -> Result<Self, InputError>
+  impl Pipeline: pub fn warnings(&self) -> impl ExactSizeIterator<Item = String>
+  impl Pipeline: pub fn asks_for_progress(&self) -> bool
+  impl Pipeline: pub fn stages(&self) -> Vec<Stage>
+  impl Pipeline: pub fn needs(&self) -> Needs
+  #[derive(Clone, Debug, PartialEq, Eq)] #[non_exhaustive] pub struct Stage
+  pub struct Stage: pub number: usize
+  pub struct Stage: pub name: &'static str
+  pub struct Stage: pub uid: String
+  pub struct Stage: pub makes: Makes
+  pub struct Stage: pub output: bool
+  pub struct Stage: pub result_key: Option<&'static str>
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[non_exhaustive] pub enum Makes
+  pub enum Makes: Nothing
+  pub enum Makes: Text
+  pub enum Makes: Summary
+  pub enum Makes: Matrix
+  pub enum Makes: Triangulation
+  pub enum Makes: Raster
+  pub enum Makes: Points
+  #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct Needs
+  pub struct Needs: pub reads_points: bool
+  pub struct Needs: pub streams: bool
+  pub struct Needs: pub buffer: f64
+
+run.rs
+  #[derive(Clone, Debug, PartialEq)] #[non_exhaustive] pub enum Event
+  pub enum Event: Text(String)
+  pub enum Event: Warning(String)
+  pub enum Event: Error(String)
+  pub enum Event: Progress(Progress)
+  impl Event: pub fn to_json(&self) -> String
+  impl fmt::Display for Event
+  #[derive(Clone, Copy, Debug, PartialEq)] #[non_exhaustive] pub struct Progress
+  pub struct Progress: pub percent: f64
+  pub struct Progress: pub chunks: usize
+  pub struct Progress: pub of: usize
+  pub struct Progress: pub points: u64
+  pub struct Progress: pub bytes: u64
+  pub struct Progress: pub is_last: bool
+  #[derive(Clone, Debug, PartialEq)] pub enum Next
+  pub enum Next: Event(Event)
+  pub enum Next: Quiet
+  pub enum Next: Ended
+  #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] #[non_exhaustive] pub enum Kind
+  pub enum Kind: Completed
+  pub enum Kind: Incomplete
+  pub enum Kind: Refused
+  pub enum Kind: Failed
+  pub enum Kind: Stopped
+  #[derive(Clone, Debug)] pub struct Outcome
+  impl Outcome: pub fn kind(&self) -> Kind
+  impl Outcome: pub fn exit_status(&self) -> u8
+  impl Outcome: pub fn error(&self) -> Option<&str>
+  impl Outcome: pub fn result(&self) -> Option<&str>
+  impl Outcome: pub fn report(&self) -> Option<&str>
+  impl Outcome: pub fn plan(&self) -> Option<&Plan>
+  #[derive(Clone, Debug)] pub struct Plan
+  impl Plan: pub fn to_json(&self) -> &str
+  impl fmt::Display for Plan
+  pub struct Run
+  impl Run: pub fn start(pipeline: Pipeline, options: Options) -> Self
+  impl Run: pub fn plan(pipeline: Pipeline, options: Options) -> Self
+  impl Run: pub fn next(&self, wait: Duration) -> Next
+  impl Run: pub fn stop(&self)
+  impl Run: pub fn wait_with(self, mut each: impl FnMut(Event)) -> Outcome
+  impl Run: pub fn wait(self) -> Outcome
+  impl Drop for Run
+  impl fmt::Debug for Run

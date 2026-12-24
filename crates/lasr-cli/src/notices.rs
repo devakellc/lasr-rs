@@ -62,7 +62,11 @@ fn held_by<'a>(crates: Vec<Held<'a>>, binary: &str) -> Vec<Held<'a>> {
 
 /// The licenses of this program and of everything in it.
 pub fn text() -> String {
-    let remote = if lasr_engine::REMOTE { "+remote" } else { "" };
+    let remote = if lasr_engine::api::REMOTE {
+        "+remote"
+    } else {
+        ""
+    };
     text_of(&format!("{OS}-{ARCH}{remote}"))
 }
 
@@ -79,9 +83,9 @@ fn text_of(binary: &str) -> String {
          under other licenses that https://www.rust-lang.org/policies/licenses names.\n\
          Parts of it were translated from lasR, LASlib, LASzip and laz, as the table at\n\
          the end says.\n\n",
-        lasr_engine::VERSION,
+        lasr_engine::api::VERSION,
         env!("CARGO_PKG_REPOSITORY"),
-        lasr_engine::VERSION,
+        lasr_engine::api::VERSION,
     );
     for held in &crates {
         out += &format!("{}: {}\n    {}\n", held.name, held.license, held.source);
@@ -147,6 +151,6 @@ mod tests {
             }
         }
         assert_eq!(text_of("plan9-mips"), text_of("plan9-mips+remote"));
-        assert_eq!(text().contains("\nureq "), lasr_engine::REMOTE);
+        assert_eq!(text().contains("\nureq "), lasr_engine::api::REMOTE);
     }
 }

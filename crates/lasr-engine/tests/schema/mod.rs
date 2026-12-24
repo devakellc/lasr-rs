@@ -64,6 +64,11 @@ fn check(root: &Value, schema: &Value, value: &Value, at: &str, wrong: &mut Vec<
     for (word, says) in schema.as_object().unwrap() {
         match word.as_str() {
             "$schema" | "$defs" | "title" | "description" | "additionalProperties" => {}
+            "maximum" => {
+                if value.as_f64() > says.as_f64() {
+                    say(format!("{value} is above {says}"));
+                }
+            }
             "type" => {
                 let one = std::slice::from_ref(says);
                 let kinds = says.as_array().map_or(one, Vec::as_slice);
@@ -77,7 +82,7 @@ fn check(root: &Value, schema: &Value, value: &Value, at: &str, wrong: &mut Vec<
             }
             "const" | "enum" => {}
             "minimum" => {
-                if value.as_f64() < says.as_f64() && !value.is_null() {
+                if value.is_number() && value.as_f64() < says.as_f64() {
                     say(format!("{value} is below {says}"));
                 }
             }
@@ -120,7 +125,8 @@ fn check(root: &Value, schema: &Value, value: &Value, at: &str, wrong: &mut Vec<
     if let Value::Object(members) = value {
         for (key, member) in members {
             let named = schema.get("properties").and_then(|named| named.get(key));
-            match named.or(schema.get("additionalProperties")) {
+            let others = schema.get("additionalProperties");
+            match named.or(others.filter(|others| !others.is_boolean())) {
                 Some(of) => check(root, of, member, &format!("{at}/{key}"), wrong),
                 None if schema.get("type").is_some() => {
                     wrong.push(format!("{at}: the key {key} is not in the schema"));
