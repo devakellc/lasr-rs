@@ -13,6 +13,7 @@
 //!   for the cases, against those cells and the rasters of `engine`, and how a
 //!   run with rasters ends;
 //! - `dtm`: `rasterize` with `connect`, the values of a triangulation;
+//! - `crowns`: `region_growing`, whose files wait for the numbers of the trees;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
 //! - `windows`: the raster of a chunk that later stages take;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
@@ -25,6 +26,7 @@
 mod golden;
 
 mod corpus;
+mod crowns;
 mod cuts;
 mod dtm;
 mod engine;
