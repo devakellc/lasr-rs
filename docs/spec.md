@@ -5070,9 +5070,11 @@ stages are in 8.6.
   triangulation) are followed from triangle to triangle around their corners,
   within the set; a ring that comes to a corner a second time is cut there into
   two. Each set then has one ring that runs counterclockwise, the outer one, and
-  the others are its holes, so that nothing has to be searched for, and every
-  polygon is valid (V392). Rings start at their first corner by X and then Y,
-  and polygons come in the order of these corners.
+  the others are its holes, and every polygon is valid (V392). Rings that come
+  from one border belong together. The set of a hole that touches no other ring
+  has to be found: a sweep over the sides does it, so that the memory goes by
+  the sides of the border and not by the triangles. Rings start at their first
+  corner by X and then Y, and polygons come in the order of these corners.
 - **FX-35.** *Shape of the neighbours.* For a point and its neighbours, itself
   among them, the covariance of their places with *n* − 1, computed from places
   relative to the point, and its eigenvalues, λ1 ≥ λ2 ≥ λ3 ≥ 0, with directions
