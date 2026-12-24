@@ -27,6 +27,8 @@ pub struct Found {
 pub struct Lookup<'a> {
     raster: &'a dyn RasterView,
     bilinear: bool,
+    /// The centre of the first cell of the raster.
+    first: [f64; 2],
     /// The sides of a cell along x and y.
     step: [f64; 2],
     /// The x that the complete cells lie between, and the y, without an end where the
@@ -47,6 +49,15 @@ impl std::fmt::Debug for Lookup<'_> {
     }
 }
 
+/// The cells around a place: two rows and two columns, `None` where the raster has none,
+/// and how far the place is from the centres of the first to those of the second.
+struct Around {
+    rows: [Option<u32>; 2],
+    cols: [Option<u32>; 2],
+    down: f64,
+    right: f64,
+}
+
 /// The bytes that a [`Lookup`] takes at most for each cell of a window that is not tiny: a
 /// mark, and those of the blocks of cells.
 pub const PER_CELL: f64 = 1.5;
@@ -63,7 +74,7 @@ impl<'a> Lookup<'a> {
                 |cells, (marks, row)| {
                     raster.copy_block(0, row..row + 1, cols.clone(), cells);
                     for (mark, cell) in marks.iter_mut().zip(cells) {
-                        *mark = *cell != NODATA;
+                        *mark = *cell != NODATA && cell.is_finite();
                     }
                 },
             );
@@ -111,6 +122,7 @@ impl<'a> Lookup<'a> {
         Self {
             raster,
             bilinear,
+            first,
             step,
             known: [x, [-south, -north]],
             marks,
@@ -125,26 +137,26 @@ impl<'a> Lookup<'a> {
         marks.sum::<usize>() + centres.sum::<usize>()
     }
 
-    /// Whether no cell of the window has a value.
+    /// Whether no cell of the window has a finite value.
     pub fn has_no_value(&self) -> bool {
         self.marks.levels.is_empty()
     }
 
     /// The value at a place.
     pub fn at(&self, x: f64, y: f64) -> Found {
-        // Beside the raster there is no cell, and none that a chunk could not know.
-        let own = self.raster.cell(x, y);
-        let here = own.map_or(
-            Found {
-                value: None,
-                is_sure: true,
-            },
-            |own| match self.bilinear {
-                true => self.between(own, [x, y]),
-                false => self.of(own),
-            },
-        );
-        if here.value.is_some() {
+        let here = match self.bilinear {
+            true => self.between([x, y]),
+            // Beside the raster there is no cell, and none that a chunk could not know.
+            false => self.raster.cell(x, y).map_or(
+                Found {
+                    value: None,
+                    is_sure: true,
+                },
+                |own| self.of(own),
+            ),
+        };
+        // An infinity is a value between centres and none in the end, as in lasR.
+        if here.value.is_some_and(f64::is_finite) {
             return here;
         }
         match self.nearest([x, y]) {
@@ -173,10 +185,23 @@ impl<'a> Lookup<'a> {
         }
     }
 
-    /// The value between the centres of the four cells around a place, of which `own` holds
-    /// it; those without a value do not count.
-    fn between(&self, own: Cell, [x, y]: [f64; 2]) -> Found {
-        let [centre_x, centre_y] = self.raster.centre(own);
+    /// The four cells between whose centres a place is, those that the raster has. A place
+    /// beside the raster has the cells at the rim that are around it.
+    fn around(&self, [x, y]: [f64; 2]) -> Around {
+        // Counted on beyond the raster for a place there.
+        let (own, [centre_x, centre_y]) = match self.raster.cell(x, y) {
+            Some(own) => (
+                [i64::from(own.row), i64::from(own.col)],
+                self.raster.centre(own),
+            ),
+            None => {
+                let [west, north] = self.first;
+                let col = ((x - west) / self.step[0]).round();
+                let row = ((north - y) / self.step[1]).round();
+                let centre = [west + col * self.step[0], north - row * self.step[1]];
+                ([row as i64, col as i64], centre)
+            }
+        };
         let (is_east, is_south) = (x >= centre_x, y <= centre_y);
         let far = |is_after: bool, offset: f64, side: f64| {
             let part = offset.abs() / side;
@@ -186,15 +211,30 @@ impl<'a> Lookup<'a> {
         let right = far(is_east, x - centre_x, self.step[0]);
         let down = far(is_south, centre_y - y, self.step[1]);
         let [nrows, ncols] = self.raster.raster_size();
-        let beside = |of: u32, is_after: bool, all: u32| {
-            let after = Some(of + 1).filter(|&next| next < all);
-            match is_after {
-                true => [Some(of), after],
-                false => [of.checked_sub(1), Some(of)],
-            }
+        let beside = |of: i64, is_after: bool, all: u32| {
+            // Saturates far beside the raster.
+            let first = of.saturating_sub(i64::from(!is_after));
+            [first, first.saturating_add(1)].map(|at| u32::try_from(at).ok().filter(|&at| at < all))
         };
-        let rows = beside(own.row, is_south, nrows);
-        let cols = beside(own.col, is_east, ncols);
+        let rows = beside(own[0], is_south, nrows);
+        let cols = beside(own[1], is_east, ncols);
+        Around {
+            rows,
+            cols,
+            down,
+            right,
+        }
+    }
+
+    /// The value between the centres of the four cells around a place; those without a
+    /// value do not count. A place beside the raster is like one in a cell without data.
+    fn between(&self, place: [f64; 2]) -> Found {
+        let Around {
+            rows,
+            cols,
+            down,
+            right,
+        } = self.around(place);
         let (mut sum, mut weights, mut is_sure) = (0.0, 0.0, true);
         for (row, of_row) in rows.into_iter().zip([1.0 - down, down]) {
             for (col, of_col) in cols.into_iter().zip([1.0 - right, right]) {
@@ -230,14 +270,44 @@ impl<'a> Lookup<'a> {
         })
     }
 
-    /// The square of the distance to the nearest cell of the window with a value, and the
-    /// value; of equally near ones that of the smaller x, then of the smaller y (D287).
+    /// The square of the distance to the nearest cell with a finite value, and the value; of
+    /// equally near ones that of the smaller x, then of the smaller y (D287). It is one of
+    /// the window, or one of the four around the place that are known beside it (D346).
     fn nearest(&self, place: [f64; 2]) -> Option<(f64, f32)> {
-        let mut best = None;
-        let top = self.marks.levels.len().checked_sub(1)?;
-        self.look([0; 2], top, place, &mut best);
+        let mut best = self.nearest_beside(place);
+        if let Some(top) = self.marks.levels.len().checked_sub(1) {
+            self.look([0; 2], top, place, &mut best);
+        }
         let best: Near = best?;
         Some((best.squared, self.raster.value(0, best.cell)?))
+    }
+
+    /// The nearest of the four cells around a place that are beside the window.
+    fn nearest_beside(&self, place: [f64; 2]) -> Option<Near> {
+        let Around { rows, cols, .. } = self.around(place);
+        let (of_rows, of_cols) = (self.raster.rows(), self.raster.cols());
+        let mut best = None;
+        for row in rows.into_iter().flatten() {
+            for col in cols.into_iter().flatten() {
+                let cell = Cell { row, col };
+                let is_in = of_rows.contains(&row) && of_cols.contains(&col);
+                let value = self.raster.value(0, cell);
+                if is_in || !value.is_some_and(f32::is_finite) {
+                    continue;
+                }
+                let centre = self.raster.centre(cell);
+                let [dx, dy] = [centre[0] - place[0], centre[1] - place[1]];
+                let near = Near {
+                    squared: dx * dx + dy * dy,
+                    centre,
+                    cell,
+                };
+                if best.is_none_or(|best| near.is_before(&best)) {
+                    best = Some(near);
+                }
+            }
+        }
+        best
     }
 
     /// Looks for a nearer cell in a block of a level, given by its row and column there.

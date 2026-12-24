@@ -5339,8 +5339,11 @@ the filters of cells, whose needs are in their own requirements.
   and which must be an attribute of type `i32` or `f64`, as in lasR. An `i32`
   attribute of scale 1 first gets the scale of Z, as in lasR; `hag()`, which
   adds `HAG` so, relies on it, and without it heights would be whole metres. On
-  `Topography.las` the scale of `HAG` becomes 0.00025. The value is rounded and
-  clamped to the storage type, as in ST-4. A point outside the triangulation
+  `Topography.las` the scale of `HAG` becomes 0.00025. What the attribute holds
+  stays the same value (V400). `X` and `Y` take no value: an error at plan time,
+  as is an attribute that is not there or of another type; names are compared
+  exactly, without aliases, as in lasR. The value is rounded and clamped to the
+  storage type, as in ST-4. A point outside the triangulation
   takes the value of the nearest vertex, or of the nearest cell that has one
   (D250), of equally near ones that of the smaller X, then Y (D287), and so does
   every point of a chunk that has a ground point but no triangulation (V336); in
@@ -5353,11 +5356,17 @@ the filters of cells, whose needs are in their own requirements.
   `=`, as in lasR, and the number deleted is a warning, which for a chunk
   without any ground point also names the chunk. `bilinear` interpolates between
   the centres of four cells, its weights divided by the sum of those of the
-  cells that have a value; without it the value is that of the point's own cell.
+  cells that have a value, and the result rounded to `f32`, as in lasR; without
+  it the value is that of the point's own cell. A point beside the raster by up
+  to half a cell still lies between cells at its rim. An infinity in a cell
+  counts between the centres, and a point whose value is not finite takes that of
+  the nearest cell that is, as in lasR.
   `Z` is the only coordinate that it changes, so ownership (DM-21) does not
   move. A point whose cell lies outside the raster of its chunk, as one outside
   the declared box can (DM-24), is like one in a cell without data; of a raster
-  file that cell is read (D346).
+  file that cell is read (D346), with those around it. Farther out nothing is
+  read: where these have no data, the point takes the nearest value that its
+  chunk knows, and counts as not sure.
 - **ST-14.** `transform_with` a matrix, of 16 numbers in rows. With `check`, a
   matrix whose rotation is not orthonormal within 10⁻⁶, or that mirrors, is an
   error at plan time, as in lasR. Coordinates are computed in `f64` and rounded
@@ -6287,6 +6296,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V358 | `transform_with` a matrix that `check` false lets pass can move a coordinate beyond the 32 bits in which it is stored: with every coordinate of `Example.las` doubled, all 30 points get the same Y, 10,852,516.352, for about 10,496,001, and nothing is said (`transform_matrix_unchecked`; run in the reference image) | An error of the run that names the coordinate, the scale and the offset (ST-14) | Silent loss of data |
 | V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
 | V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
+| V400 | `transform_with` gives an `i32` attribute of scale 1 the scale of Z and leaves the numbers stored in it, so that the 5 of a point that it does not change, with `=` where a raster has no value, becomes 0.00125 on `Topography.las`; the other attributes keep theirs (`transformwith.cpp`; read) | The values stay as they are, and are stored anew in the new scale, clamped to the type (ST-13) | A stage does not change the points that it leaves |
+| V401 | `transform_with` says nothing of the points that it deletes for want of a value, unless it deletes all of a chunk, and then that there is no Delaunay triangulation, also with a raster. Nor does it say which points have the value of a cell or vertex that another chunk could correct (`transformwith.cpp`; read) | Both are counted for the run, and chunks without any value are named (ST-13) | No loss is silent |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8776,3 +8787,17 @@ P3a-4, raster files read by window (2026-12-24):
   run with a remote raster.
 - After the review: D346, the cells of points beside the window (EN-33, ST-13),
   and D350, the store of a row of chunks and its warning (EN-23).
+
+P3b-5a, `transform_with` a raster (2026-12-24):
+
+- ST-13 says which attributes take a value, that a value between centres is
+  rounded to `f32`, what an infinity in a raster does, and what a point beside
+  the raster or the window of its chunk gets.
+- Where the value of a point comes from is behind a trait of the engine; the
+  triangulation (P3b-5) becomes another source behind it.
+- `tests/golden/transform_with`: 20 runs of lasR's stage over rasters with holes,
+  beside a plain look at every cell. Of 46,779 points 3 differ between the two,
+  each as near to one cell as to another (D287). The corpus cases
+  `load_raster_dtm` and `load_raster_band` name V25, V93 and, for the values
+  between centres at the edge of the query, V330.
+- New: V400 and V401.

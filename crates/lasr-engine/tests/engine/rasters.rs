@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 use super::made::{Dir, Input, data, no_files, pool, run, tiles};
 
 /// The file whose cells lie 4 m beside multiples of 10 m.
-const BESIDE: &str = "raster/topo_10m_beside.tif";
+pub(super) const BESIDE: &str = "raster/topo_10m_beside.tif";
 
-fn load(file: &str, band: u32) -> Value {
+pub(super) fn load(file: &str, band: u32) -> Value {
     json!({"algoname": "load_raster", "file": file, "band": band, "uid": "r"})
 }
 
@@ -205,7 +205,7 @@ fn deflated(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
 }
 
 /// A TIFF whose tiles all have the same bytes, packed like this.
-fn tiff(
+pub(super) fn tiff(
     tiles: u32,
     [width, height]: [f64; 2],
     [west, north]: [f64; 2],
@@ -400,7 +400,7 @@ fn a_remote_raster_takes_what_remote_points_take() {
 }
 
 /// The plan of these stages over the tiles, or why there is none, and its warnings.
-fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
+pub(super) fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
     let input = Input::new(files, &json!({}), &stages);
     let settings = ReadSettings::default();
     let plan = ReadPlan::new(

@@ -591,6 +591,59 @@ mod tests {
         text!(U8, I8, U16, I16, U32, I32, U64, I64, F32, F64)
     }
 
+    /// ST-13: an `i32` attribute of scale 1 takes the scale of Z, and keeps its values.
+    #[test]
+    fn an_attribute_that_stores_heights_takes_the_scale_of_z() {
+        use StorageType::*;
+        let fine = Scaling::new(0.00025, 10.0).unwrap();
+        let with = |of_z, storage, scale, offset| {
+            let mut cloud = PointCloud::new(Schema::new(fine, fine, of_z), 2);
+            let added = attribute("a", storage, scale, offset);
+            cloud.add_attribute(added).unwrap();
+            edit_attribute(&mut cloud, "a", 7.0, Some(&Mask::from_fn(2, |i| i == 1))).unwrap();
+            let change = plan_store(cloud.schema(), "a", ALL).unwrap();
+            assert!(change.added.is_empty() && change.removed.is_empty());
+            let mut schema = cloud.schema().clone();
+            change.apply_to_schema(&mut schema).unwrap();
+            change.apply(&mut cloud).unwrap();
+            assert_eq!(&schema, cloud.schema());
+            let mut values = [0.0; 2];
+            cloud
+                .read_f64(AttributeId::Column(3), 0, &mut values)
+                .unwrap();
+            assert_eq!(values, [offset, 7.0]);
+            let scaling = cloud.schema().attributes()[3].scaling();
+            (scaling.scale(), scaling.offset())
+        };
+        assert_eq!(with(fine, I32, 1.0, 0.0), (0.00025, 0.0));
+        assert_eq!(with(fine, I32, 1.0, 5.0), (0.00025, 5.0));
+        assert_eq!(with(fine, I32, 0.5, 0.0), (0.5, 0.0));
+        assert_eq!(with(fine, F64, 1.0, 0.0), (1.0, 0.0));
+        assert_eq!(with(Scaling::IDENTITY, I32, 1.0, 0.0), (1.0, 0.0));
+    }
+
+    /// ST-13: only Z among the coordinates, and only types that hold heights.
+    #[test]
+    fn heights_go_to_attributes_that_hold_them() {
+        let schema = schema();
+        assert!(plan_store(&schema, "Z", ALL).unwrap().scaled.is_none());
+        for name in ["X", "Y"] {
+            let refused = plan_store(&schema, name, ALL);
+            assert!(matches!(refused, Err(AttributeError::Coordinate { .. })));
+        }
+        for name in ["Intensity", "raw", "h", "Withheld"] {
+            let refused = plan_store(&schema, name, ALL);
+            assert!(
+                matches!(refused, Err(AttributeError::NoHeight { .. })),
+                "{name}"
+            );
+        }
+        assert!(matches!(
+            plan_store(&schema, "none", ALL),
+            Err(AttributeError::Missing { .. })
+        ));
+    }
+
     /// ST-4 and V17: unscaled, rounded with halves away from zero, clamped.
     #[test]
     fn an_edit_stores_the_nearest_value_the_type_holds() {

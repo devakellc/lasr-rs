@@ -112,7 +112,8 @@ fn plainly(of: &Window, bilinear: bool, [x, y]: [f64; 2]) -> Option<f64> {
         .collect();
     let own = of.cell(x, y);
     let mut found = None;
-    if own.is_some() && bilinear {
+    // Also beside the raster, which is like a cell without data.
+    if bilinear {
         let (mut sum, mut weights) = (0.0, 0.0);
         for (centre, value) in &known {
             let away = [
@@ -129,8 +130,10 @@ fn plainly(of: &Window, bilinear: bool, [x, y]: [f64; 2]) -> Option<f64> {
     } else if let Some(own) = own {
         found = of.value(0, own).map(f64::from);
     }
-    found.or_else(|| {
-        let all = known.iter().map(|&(c, value)| {
+    // An infinity between centres makes no value.
+    found.filter(|value| value.is_finite()).or_else(|| {
+        let finite = known.iter().filter(|(_, value)| value.is_finite());
+        let all = finite.map(|&(c, value)| {
             let squared = (c[0] - x) * (c[0] - x) + (c[1] - y) * (c[1] - y);
             ([squared, c[0], c[1]], value)
         });
@@ -148,6 +151,8 @@ fn random_raster(random: &mut Random) -> Window {
     let cells = (0..count).map(|_| match random.below(100) < share {
         true => random.below(4096) as f32 * 0.25 - 100.0,
         false if random.below(4) == 0 => f32::NAN,
+        false if random.below(8) == 0 => f32::INFINITY,
+        false if random.below(8) == 0 => f32::NEG_INFINITY,
         false => NODATA,
     });
     let cells = cells.collect();
@@ -269,6 +274,13 @@ fn a_known_cell_beside_the_window_counts_and_is_sure() {
     // Nothing is known of the next cell, which can have a value.
     assert_eq!(lookup.at(4.5, 0.5), of(1.0, false));
     assert_eq!(lookup.at(-3.0, 0.5).value, Some(0.0));
+    // The known one is nearer than those of the window, though not surely the nearest.
+    assert_eq!(lookup.at(4.4, 0.5), of(40.0, false));
+    // Also when the window has no value.
+    raster.cells[..2].fill(NODATA);
+    let lookup = Lookup::new(&raster, false);
+    assert!(lookup.has_no_value());
+    assert_eq!(lookup.at(4.4, 0.5), of(40.0, false));
 }
 
 /// Coordinates of 10⁷ and cells whose side is no binary fraction.
