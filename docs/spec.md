@@ -4608,9 +4608,9 @@ for the filters of cells, whose needs are in their own requirements.
   clamped to the storage type, as in ST-4. A point outside the triangulation
   takes the value of the nearest vertex, or of the nearest cell that has one
   (D250), of equally near ones that of the smaller X, then Y (D287), and so does
-  every point of a chunk that has a ground point but no triangulation (V336);
-  in a hole that `max_edge` leaves it has no value. Points
-  that are not sure (ST-11) are counted in a warning; with a raster, a point
+  every point of a chunk that has a ground point but no triangulation (V336); in
+  a hole that `max_edge` leaves it has no value. Points that are not sure
+  (ST-11) are counted in a warning; with a raster, a point
   that takes the nearest cell is sure when the circle around it through the
   centre of that cell is covered by the cells that the chunk has, those beyond
   the raster of the run not counted. A chunk without any ground point gives no
