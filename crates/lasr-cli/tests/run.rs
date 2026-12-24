@@ -25,7 +25,7 @@ const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
 const LEAST: (usize, usize) = (145, 21);
-const LEAST_LARGE: (usize, usize) = (89, 9);
+const LEAST_LARGE: (usize, usize) = (96, 12);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
