@@ -4384,7 +4384,7 @@ unset CPUS ROUNDS NO_REPLAY PARTS
 sg docker -c 'CHECKED=CHECK/engine.log tools/bench/night.sh OUT'
 # What no exit asks for, on any other day.
 sg docker -c 'PIECES="terrain rest" tools/bench/night.sh OTHER'
-# The numbers of D214 and OQ-7; the file at any hour, in some ten minutes.
+# The numbers of D214 and OQ-7. The file takes some ten minutes and 25 GB of memory.
 sg docker -c 'python3 tools/bench/engine.py octree FILE.copc.laz --data DATA/benchmark'
 sg docker -c 'PIECES=numbers OCTREE=FILE.copc.laz tools/bench/night.sh NUMBERS'
 ```
@@ -4419,7 +4419,7 @@ What no exit asks for:
 | `raster` | `whole.sh`: `raster` on 8 threads, then on 1 and 16 with LAZ files | QR-3, QR-6 | 1 h 40 min |
 | `surfaces` | `terrain.sh`: `surfaces`, `ground`, `noise`, three rounds on 1 and 8 threads | the stages beside lasR | 35 min |
 | `terrain` | `terrain.sh`: `tiles` | the terrain in chunks | 1 h 10 min |
-| `numbers` | `engine.sh`: `most`, `split`, three rounds; needs `OCTREE` | D214 (OQ-219), OQ-7 | 1 h 20 min |
+| `numbers` | `engine.sh`: `most`, `split`, three rounds; needs `OCTREE` | D214 (OQ-219), OQ-7 | 1 h 20 min, and 10 min before for the file |
 | `rest` | `engine.sh`: `fine`, `beyond`, `small`, `look` | D242 | 35 min |
 | `second` | `whole.sh`: `second` | OQ-6 | 5 min |
 | `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long`; no quiet machine | OQ-6, both hosts | 1 h 40 min |
