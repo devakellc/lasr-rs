@@ -20,7 +20,7 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
     let path = Claims::new([]).unwrap().claim(&name, None).unwrap();
     let files = OutputFiles::new(false, None).unwrap();
     let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
-    let plan = plan_of(&path, &layer);
+    let plan = Plan::new(path.name(), &layer).unwrap();
     let merged = Merged::create(&plan, &path, &files, Numbers::OfRun).unwrap();
     // No memory: all but the piece whose turn it is wait in the file.
     let spill = Spill::new(files.scratch(&path).unwrap(), 1 << 20);
@@ -51,7 +51,7 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
     // With the spill file, without which Windows does not remove the directory.
     drop(sink);
     let of_run = merged.file().take().unwrap();
-    let named = ReadyFile::of(of_run.writer, 6 * CHUNKS as u64).unwrap();
+    let named = ReadyFile::of(&of_run.path, of_run.writer, 6 * CHUNKS as u64, true).unwrap();
     named.commit().unwrap();
     let text = std::fs::read_to_string(dir.join("a.geojson")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();

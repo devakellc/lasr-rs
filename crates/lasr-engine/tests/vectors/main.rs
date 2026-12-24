@@ -10,6 +10,7 @@ mod golden;
 #[path = "../engine/made.rs"]
 mod made;
 
+use std::io::Cursor;
 use std::sync::Arc;
 
 use lasr_core::PointCloud;
@@ -26,6 +27,8 @@ use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::{Error, Ordered};
 use lasr_engine::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
+use lasr_io::Location;
+use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
 use serde_json::{Value, json};
 
 use made::{Dir, Input, data, no_files, pool, run};
@@ -292,6 +295,76 @@ fn a_run_without_a_feature_writes_a_file_of_none() {
     assert_eq!(features(&dir.read("all.geojson")), [Value::Null; 0]);
 }
 
+/// The features that a GeoJSON file holds, written to a FlatGeobuf file without the engine.
+fn as_flatgeobuf(features: &[Value]) -> Vec<u8> {
+    let location = Location::Local("a.fgb".into());
+    let plan = FlatGeobufPlan::new(&location, layer(true)).unwrap();
+    let features: Vec<Feature> = features
+        .iter()
+        .map(|feature| {
+            let [x, y, z] = [0, 1, 2].map(|i| feature["geometry"]["coordinates"][i].as_f64());
+            Feature {
+                id: feature.get("id").and_then(Value::as_u64),
+                geometry: Geometry::Point(Position::with_z(x.unwrap(), y.unwrap(), z.unwrap())),
+                values: vec![FieldValue::Integer(chunk_of(feature) as i64)],
+            }
+        })
+        .collect();
+    let empty = || Cursor::new(Vec::new());
+    let mut writer = FlatGeobufWriter::create(&plan, empty(), empty()).unwrap();
+    writer.write(&plan.encode(&features).unwrap()).unwrap();
+    let written = writer.finish(features.len() as u64).unwrap();
+    written.0.into_inner()
+}
+
+/// IO-70: the extension says the format, and a FlatGeobuf file, of the run or of a chunk,
+/// holds the features of the GeoJSON file, whatever the threads; also without those of a
+/// chunk that failed.
+#[test]
+fn flatgeobuf_files_hold_what_geojson_files_hold() {
+    let some: fn(&mut Tops) = |stage| stage.has = |place| place != 1;
+    let fails: fn(&mut Tops) = |stage| {
+        stage.has = |place| place != 1;
+        stage.fails = third;
+    };
+    for numbers in [Numbers::None, Numbers::OfRun] {
+        for (change, failed) in [(some, 0), (fails, 1)] {
+            for (name, threads) in [("all", 1), ("all", 8), ("*_t", 1), ("*_t", 8)] {
+                let dir = Dir::new();
+                let [text, binary] = ["geojson", "fgb"].map(|extension| {
+                    let output = format!("{name}.{extension}");
+                    let ended = write(&dir, &output, threads, numbers, true, change);
+                    assert!(ended.error.is_none(), "{:?}", ended.message);
+                    assert_eq!(ended.failed.len(), failed);
+                    listed(&ended)
+                });
+                assert!(name == "all" || text.len() > 2);
+                // No scratch file is left.
+                assert_eq!(dir.names().len(), text.len() + binary.len());
+                assert_eq!(text.len(), binary.len());
+                for (text, binary) in text.iter().zip(&binary) {
+                    assert_eq!(text.strip_suffix("geojson"), binary.strip_suffix("fgb"));
+                    let held = features(&std::fs::read_to_string(text).unwrap());
+                    let written = std::fs::read(binary).unwrap();
+                    assert!(written == as_flatgeobuf(&held), "{binary}");
+                }
+            }
+        }
+    }
+}
+
+/// A run that fails leaves an earlier FlatGeobuf file and no scratch file.
+#[test]
+fn a_run_that_fails_leaves_no_part_of_a_flatgeobuf_file() {
+    let dir = Dir::new();
+    std::fs::write(dir.text("all.fgb"), "an earlier file").unwrap();
+    let fails = |stage: &mut Tops| stage.fails = third;
+    let ended = write(&dir, "all.fgb", 2, Numbers::OfRun, false, fails);
+    assert!(ended.error.is_some());
+    assert_eq!(dir.names(), ["all.fgb"]);
+    assert_eq!(dir.read("all.fgb"), "an earlier file");
+}
+
 fn third(place: usize) -> Result<(), Error> {
     match place {
         2 => Err(Error::Stage("a stage failed".into())),
@@ -391,11 +464,7 @@ fn features_that_are_lost_are_an_error() {
 
 #[test]
 fn another_format_is_refused_with_the_list() {
-    for (name, says) in [
-        ("a.gpkg", ".gpkg is no format"),
-        ("a.fgb", "not built yet"),
-        ("a", "no extension"),
-    ] {
+    for (name, says) in [("a.gpkg", ".gpkg is no format"), ("a", "no extension")] {
         let dir = Dir::new();
         let stages = writer(&dir, name);
         let input = Input::new(&[data("synthetic/edges/tiles")], &json!({}), &stages);
@@ -404,6 +473,9 @@ fn another_format_is_refused_with_the_list() {
         let made = VectorOutput::new(&plan, stage, layer(false), Numbers::None);
         let error = made.err().unwrap().to_string();
         assert!(error.contains(says), "{error}");
-        assert!(error.contains("write .geojson (GeoJSON)"), "{error}");
+        assert!(
+            error.contains("write .geojson (GeoJSON) or .fgb (FlatGeobuf)"),
+            "{error}"
+        );
     }
 }
