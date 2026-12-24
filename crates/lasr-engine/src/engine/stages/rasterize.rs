@@ -314,9 +314,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         patches: Vec<Patch>,
     ) -> Result<RasterWindow, Error> {
         let cells = windows.around(chunk).map_err(of_grid)?;
-        let complete = windows.complete(chunk).map_err(of_grid)?;
+        let complete = windows.complete(self.plan.chunks(), chunk, 0.0);
+        let complete = complete.map_err(of_grid)?;
         let layout = self.layout(&cells)?;
-        Ok(RasterWindow::new(&cells, &complete, &layout, patches))
+        Ok(RasterWindow::new(&cells, complete, &layout, patches))
     }
 
     /// Whether chunks add their cells to the raster of the run as they come: in a run

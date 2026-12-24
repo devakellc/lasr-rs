@@ -900,13 +900,16 @@ ymax' = round((ymax − r/2) / r) × r + r
   `ceil(buffer / r)` cells on each side. It is what later stages that connect to
   the raster see (EN-32), with the points of the buffer in its cells also where
   the metric streams, no cell blanked by a circle, and with queries also beyond
-  the raster of the run, where there are points too. Its outermost cells may
-  lack points that the chunk did not read: the window says which cells are
-  *complete*, those of which every point that counts in them lies in the core
-  region with the buffer, or beyond the box of the catalog (OQ-342). In a file
-  written per chunk, only the
-  cells of the aligned core region are written. In a merged raster a chunk
-  writes:
+  the raster of the run, where there are points too. There a point is in the
+  cell that a run without queries puts it in: the last line of a query is no
+  edge of the window, only that of the aligned catalog is. Its outermost cells
+  may lack points that the chunk did not read: the window says which cells are
+  *complete*, those in which no point of the catalog can count that the chunk
+  did not keep (DM-23), by where the boxes of the files let points be (OQ-342).
+  The test is made for each cell: for a circle against the disc grown by the
+  buffer, and for chunks that read their file alone against the boxes of the
+  others. In a file written per chunk, only the cells of the aligned core region
+  are written. In a merged raster a chunk writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
     falls in (EN-27), but for the cells that the mask of a circle blanks
     (DM-31);
@@ -4186,6 +4189,8 @@ Before reading any point the planner decides what to read and how.
   once one of them has ended, and the run gives one warning, as that chunk
   starts; when none runs any more, it is asked again for half a second, since a
   thread leaves the system a moment after its chunk ended.
+  A raster that later stages take counts with the cells of the buffer (DM-30),
+  which can be many more than those of the core region.
 - **EN-25.** A chunk that needs more than EN-23 leaves, with one unit at a time
   (EN-26) and 2.5 MiB for its decoder, runs alone. `lasr plan` tells the same
   chunks; the memory that it lists for each is without the decoder. The first of
@@ -8956,5 +8961,10 @@ P2b-4a, what a release needs besides the measurements (2026-12-24):
 
 P3a-5, a raster as a product of its chunk (2026-12-24):
 
+- After the review: a cell of a circle, or beside a file that was not read, is
+  complete by a test of its own; one that a buffer ends beside is complete only
+  when `snap` can put no point into it from beyond; a point on the last line of
+  a query is in the cell beyond it in the window (DM-30); and the estimate of a
+  raster for later stages has the cells of the buffer (EN-24).
 - DM-30 says what the window of a chunk holds for later stages, and which of its
   cells are complete; ST-14 where a raster lies behind a matrix. New: OQ-342.

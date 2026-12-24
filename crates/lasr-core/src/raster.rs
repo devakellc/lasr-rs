@@ -49,11 +49,19 @@ pub trait RasterView: Send + Sync {
     /// The columns that the window has.
     fn cols(&self) -> Range<u32>;
 
-    /// The rows and the columns of the window whose cells hold what those of a run of one
-    /// chunk would. Of a cell at the sides of the window that is not among them another
-    /// chunk may know more points. A place whose value comes from complete cells alone is
-    /// sure (ST-11, ST-13). All cells of the window of a file are complete.
+    /// The rows and the columns of a block of cells of the window that are all
+    /// [complete](Self::is_complete): the largest one, beside which there can be others.
+    /// With queries that are circles and with `independent_files` there are. All cells of
+    /// the window of a file are in it.
     fn complete(&self) -> [Range<u32>; 2];
+
+    /// Whether a cell of the window holds what that of a run of one chunk would. Of one
+    /// that does not, mostly at a side of the window, another chunk may know more points.
+    /// A place whose value comes from complete cells alone is sure (ST-11, ST-13).
+    fn is_complete(&self, cell: Cell) -> bool {
+        let [rows, cols] = self.complete();
+        rows.contains(&cell.row) && cols.contains(&cell.col)
+    }
 
     /// Fills `cells` with a block of a band of the raster, row by row from the north, for
     /// the functions that work on a slice: the [`value`](Self::value) of each cell, and

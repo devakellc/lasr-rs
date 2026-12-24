@@ -1260,7 +1260,7 @@ impl<'c> ReadPlan<'c> {
     /// (ST-18), where a matrix has moved the points included.
     fn cloth(&self, stage: usize, chunk: &Chunk, of: &csf::Parameters) -> u64 {
         // Nothing lies in a core region that is empty.
-        let Some(core) = self.box_at(stage, chunk) else {
+        let Some(core) = self.box_at(stage, chunk, 0.0) else {
             return 0;
         };
         let reach = self.chunks.buffer().reach();
@@ -1281,17 +1281,32 @@ impl<'c> ReadPlan<'c> {
         if self.pipeline.moved_before(stage).is_none() {
             return chunk.core().area();
         }
-        let moved = self.box_at(stage, chunk);
+        let moved = self.box_at(stage, chunk, 0.0);
         moved.map_or_else(
             || chunk.core().area(),
             |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()),
         )
     }
 
-    /// The box of the core region where the stage at a place is, after the matrices
-    /// before it; `None` without one.
-    fn box_at(&self, stage: usize, chunk: &Chunk) -> Option<BoundingBox> {
+    /// The area of the cells that the stage at a place gives to later ones for a chunk:
+    /// that of the box around the core region and its buffer (DM-30), where a matrix has
+    /// moved the points the box that holds it then.
+    fn product_area(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let around = self.box_at(stage, chunk, self.chunks.buffer().width());
+        around.map_or(0.0, |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()))
+    }
+
+    /// The box of the core region with `by` more on each side where the stage at a place
+    /// is, after the matrices before it; `None` without one.
+    fn box_at(&self, stage: usize, chunk: &Chunk, by: f64) -> Option<BoundingBox> {
         let core = chunk.core().bounds()?;
+        let core = BoundingBox::new(
+            core.xmin() - by,
+            core.ymin() - by,
+            core.xmax() + by,
+            core.ymax() + by,
+        );
+        let core = core.ok()?;
         let Some(matrix) = self.pipeline.moved_before(stage) else {
             return Some(core);
         };
@@ -1318,7 +1333,7 @@ impl<'c> ReadPlan<'c> {
         let memory = &self.descriptions[stage].memory;
         // The area of a region without end is none too.
         let area = match memory.product_per_area > 0.0 {
-            true => memory.product_per_area * self.area_at(stage, chunk),
+            true => memory.product_per_area * self.product_area(stage, chunk),
             false => 0.0,
         };
         // Saturates.
@@ -1352,7 +1367,10 @@ impl<'c> ReadPlan<'c> {
                 true => bytes * self.area_at(index, chunk),
                 false => 0.0,
             };
-            cells += of_area(d.memory.per_area + d.memory.product_per_area);
+            cells += of_area(d.memory.per_area);
+            if d.memory.product_per_area > 0.0 {
+                cells += d.memory.product_per_area * self.product_area(index, chunk);
+            }
             // A patch has the cells of the chunk or those of its points alone.
             let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);
             let of_points = of_point * reads.kept;
@@ -1604,6 +1622,45 @@ mod tests {
         let ([cells, _], [_, height, depth]) = of(&[tilt]);
         assert!(depth > 1.0);
         near(cells, 2.0 * depth * height);
+    }
+
+    /// EN-24, DM-30: the raster that a stage gives to later ones has the cells of the
+    /// buffer too, which can be many more than those of the core region.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads a file")]
+    fn a_raster_for_later_stages_counts_with_its_buffer() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let file = format!("{data}/edges/tiles/west.las");
+        let estimate = |buffer: f64, is_taken: bool| {
+            let mut stages = vec![
+                serde_json::json!({"algoname": "build_catalog", "files": [file], "chunk": 20,
+                    "buffer": buffer}),
+                serde_json::json!({"algoname": "reader"}),
+                serde_json::json!({"algoname": "rasterize", "uid": "r", "res": 0.1,
+                    "method": ["max", "count"]}),
+            ];
+            if is_taken {
+                stages.push(serde_json::json!({"algoname": "transform_with", "connect": "r"}));
+            }
+            let text = serde_json::json!({ "pipeline": stages }).to_string();
+            let pipeline = pipeline::read(text.as_bytes()).unwrap().pipeline;
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+            let settings = ReadSettings::default();
+            let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+            let chunk = plan.chunks().get(0).unwrap();
+            let core = chunk.core().bounds().unwrap();
+            let sides = [core.xmax() - core.xmin(), core.ymax() - core.ymin()];
+            let cells = sides.map(|side| (side + 2.0 * buffer) / 0.1);
+            let bytes = 8.0 * cells[0] * cells[1];
+            let product = plan.product_memory(1, &chunk, 0);
+            (plan.units(&chunk).unwrap().estimate.memory, product, bytes)
+        };
+        let (memory, product, bytes) = estimate(100.0, true);
+        assert!(bytes > 3e7);
+        assert!((product as f64 - bytes).abs() <= 1.0, "{product} {bytes}");
+        assert!(memory > product, "{memory} {product}");
+        assert_eq!(estimate(100.0, false).1, 0);
     }
 
     /// D309: south of the equator too, with the radius of a circle, and of the sources

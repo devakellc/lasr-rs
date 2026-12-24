@@ -95,7 +95,9 @@ fn window(chunk: &StageChunk<'_>) -> Window {
         let centre = raster.centre(cell);
         assert_eq!(raster.cell(centre[0], centre[1]), Some(cell));
         let values = (0..raster.bands()).map(|band| raster.value(band, cell).map(f32::to_bits));
-        let is_complete = rows.contains(&cell.row) && cols.contains(&cell.col);
+        let is_complete = raster.is_complete(cell);
+        let is_in = rows.contains(&cell.row) && cols.contains(&cell.col);
+        assert!(is_complete || !is_in);
         let of = (values.collect(), is_complete);
         assert!(window.values.insert(key(centre), of).is_none());
     }
@@ -161,6 +163,9 @@ fn a_complete_cell_is_that_of_one_chunk() {
     let (w, h) = (x1 - x0, y1 - y0);
     let circle =
         json!({"algoname": "reader", "xcenter": [x], "ycenter": [y], "radius": [0.3 * w.min(h)]});
+    // Its box holds the files, and it does not.
+    let wide = json!({"algoname": "reader", "xcenter": [x], "ycenter": [y],
+        "radius": [0.51 * w.max(h)]});
     let boxes = json!({"algoname": "reader",
         "xmin": [x0 + 0.1 * w, x + 0.1 * w], "ymin": [y0 + 0.2 * h, y],
         "xmax": [x, x1 + 1.0], "ymax": [y - 0.1 * h, y1 - 0.2 * h]});
@@ -185,6 +190,8 @@ fn a_complete_cell_is_that_of_one_chunk() {
             (json!({"buffer": 4}), &boxes),
             (json!({}), &boxes),
             (json!({"buffer": 4}), &circle),
+            (json!({}), &wide),
+            (json!({"independent_files": true}), &whole),
         ] {
             let mut compared = 0;
             for (name, window) in windows(&catalog, reader, &raster) {
@@ -199,7 +206,7 @@ fn a_complete_cell_is_that_of_one_chunk() {
                     compared += usize::from(values[0].is_some());
                 }
             }
-            assert!(compared > 10 || *reader == circle, "{catalog} {reader}");
+            assert!(compared > 10, "{catalog} {reader}");
         }
     }
     assert!(partial > 100);
@@ -270,13 +277,21 @@ fn both_makers_give_the_same_cells() {
 
     let loaded = json!({"algoname": "load_raster", "uid": "r", "file": file});
     let whole = json!({"algoname": "reader"});
-    for catalog in [
-        json!({}),
-        json!({"chunk": 7}),
-        json!({"chunk": 10, "buffer": 5.3}),
+    let [x0, y0, x1, y1] = bounds();
+    let (x, y, w) = (f64::midpoint(x0, x1), f64::midpoint(y0, y1), x1 - x0);
+    let boxes = json!({"algoname": "reader", "xmin": [x0, x], "ymin": [y0 + 3.0, y0 - 2.0],
+        "xmax": [x, x1 - 2.0], "ymax": [y, y1 + 2.0]});
+    let circle = json!({"algoname": "reader", "xcenter": [x], "ycenter": [y], "radius": [0.4 * w]});
+    for (catalog, reader) in [
+        (json!({}), &whole),
+        (json!({"chunk": 7}), &whole),
+        (json!({"chunk": 10, "buffer": 5.3}), &whole),
+        (json!({"independent_files": true}), &whole),
+        (json!({"buffer": 3}), &boxes),
+        (json!({"buffer": 3}), &circle),
     ] {
-        let of_points = windows(&catalog, &whole, from_ref(&made));
-        let of_file = windows(&catalog, &whole, from_ref(&loaded));
+        let of_points = windows(&catalog, reader, from_ref(&made));
+        let of_file = windows(&catalog, reader, from_ref(&loaded));
         assert!(of_points.keys().eq(of_file.keys()));
         let mut compared = 0;
         for (name, window) in &of_points {
@@ -284,12 +299,14 @@ fn both_makers_give_the_same_cells() {
             assert!(of_file.values().all(|(_, is_complete)| *is_complete));
             for (place, (values, is_complete)) in &window.values {
                 if *is_complete {
-                    assert_eq!(values, &of_file[place].0, "{catalog} {name} {place:?}");
+                    // The file ends with the raster of the run.
+                    let found = of_file.get(place).map_or(&[None][..], |(found, _)| found);
+                    assert_eq!(values, found, "{catalog} {reader} {name} {place:?}");
                     compared += usize::from(values[0].is_some());
                 }
             }
         }
-        assert!(compared > 10, "{catalog}");
+        assert!(compared > 10, "{catalog} {reader}");
     }
 }
 

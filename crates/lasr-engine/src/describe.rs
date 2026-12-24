@@ -316,8 +316,8 @@ pub struct Memory {
     pub per_area: f64,
     /// The cloth that it lays over the core region and the buffer (ST-18).
     pub cloth: Option<csf::Parameters>,
-    /// For each unit of area, the raster that it gives to later stages, which stays
-    /// until the chunk ends.
+    /// For each unit of area, that of the buffer included, the raster that it gives to
+    /// later stages, which stays until the chunk ends.
     pub product_per_area: f64,
     /// For each unit of area, and for each point that the chunk keeps: the cells
     /// that a chunk holds for a merged raster until it has ended, which take the
