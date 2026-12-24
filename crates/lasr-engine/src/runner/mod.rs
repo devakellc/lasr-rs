@@ -748,6 +748,13 @@ impl Chunk<'_> {
         }
     }
 
+    /// It took so many bytes that no estimate knew of, beside all others.
+    pub(crate) fn needs_more(&self, bytes: u64) {
+        if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
+            *own = own.saturating_add(bytes);
+        }
+    }
+
     /// Whether it is to stop. A long job asks this from time to time, on any
     /// thread, and gives [`Error::Stopped`].
     pub fn is_stopped(&self) -> bool {

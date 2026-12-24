@@ -280,6 +280,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
                 by_query: 2.0,
                 by_area: 2.0,
                 cell: 2.0,
+                metres: 0.0,
             };
             assert_eq!(
                 of(2.0, window, &["max", method], "a.tif"),
@@ -292,6 +293,7 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
         by_query: 4.0,
         by_area,
         cell: 2.0,
+        metres: 0.0,
     };
     for (output, by_area) in [("a.tif", 6.0), ("", 6.0), ("*.tif", 4.0), ("a.vrt", 4.0)] {
         assert_eq!(

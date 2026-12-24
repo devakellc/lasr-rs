@@ -17,6 +17,7 @@
 //! `c16f7aa9` (GPL-3.0, THIRD_PARTY.md).
 
 mod catalogue;
+mod connect;
 mod error;
 mod json;
 pub mod stages;
@@ -31,12 +32,13 @@ use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
 pub use catalogue::Unsupported;
+pub use connect::{Links, ProductKind};
 pub use error::{PipelineError, PipelineWarning, StageName};
 pub use json::{Document, read};
 pub use texts::{Filter, Metrics};
 
 // What the filters and the metrics of a pipeline are parsed into.
-pub use lasr_algo::{MetricSet, ReaderFilter, StageFilter};
+pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -135,6 +137,7 @@ pub struct Stage {
     uid: Option<Box<str>>,
     filter: Filter,
     output: Option<Box<str>>,
+    connect: Option<Box<str>>,
     operation: Operation,
 }
 
@@ -191,6 +194,7 @@ impl Stage {
             uid: None,
             filter,
             output: Some(output).filter(|o| !o.is_empty()).map(Box::from),
+            connect: None,
             operation,
         })
     }
@@ -201,6 +205,19 @@ impl Stage {
     pub fn with_uid(mut self, uid: &str) -> Self {
         self.uid = Some(uid.into());
         self
+    }
+
+    /// The same stage, which takes the product of the earlier stage that has this
+    /// identifier (`connect`, ST-10). [`Pipeline::new`] checks that there is one and
+    /// that it makes what this one takes.
+    pub fn with_connect(mut self, uid: &str) -> Self {
+        self.connect = Some(uid).filter(|uid| !uid.is_empty()).map(Box::from);
+        self
+    }
+
+    /// The identifier that `connect` names; [`Pipeline::connection`] is the stage.
+    pub fn connect(&self) -> Option<&str> {
+        self.connect.as_deref()
     }
 
     /// The identifier: always there in a [`Pipeline`], where several stages
@@ -306,6 +323,23 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `load_matrix` (ST-14): makes a matrix.
+    LoadMatrix {
+        /// The matrix.
+        matrix: Matrix,
+        /// Whether one that does not only turn and move points is refused.
+        check: bool,
+    },
+    /// `transform_with` a raster, a triangulation or a matrix (ST-13, ST-14).
+    TransformWith {
+        /// What is done with the value of a raster or a triangulation. A matrix has
+        /// no use for it, nor for the other two.
+        operator: Operator,
+        /// Whether the value of a raster is interpolated between its cells.
+        bilinear: bool,
+        /// The attribute that takes the value in the place of Z.
+        store_in: Option<String>,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -318,6 +352,17 @@ pub enum Operation {
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
     },
+}
+
+/// What `transform_with` does with the value of a raster or a triangulation (ST-13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operator {
+    /// `-`: takes it from Z.
+    Subtract,
+    /// `+`: adds it to Z.
+    Add,
+    /// `=`: stores it in an attribute.
+    Set,
 }
 
 /// The shape of one query of a reader (DM-22).
@@ -362,15 +407,27 @@ impl Operation {
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } => "rasterize",
+            Self::LoadMatrix { .. } => "load_matrix",
+            Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
         }
+    }
+
+    /// The product that it makes for later stages, and those that it takes from
+    /// earlier ones (ST-10).
+    pub fn links(&self) -> Links {
+        connect::links(self.algoname())
     }
 
     /// Whether it needs the points of a chunk, and so a reader before it
     /// (8.1).
     pub fn needs_points(&self) -> bool {
         match self {
-            Self::Reader(_) | Self::Info | Self::SetCrs { .. } | Self::StopIf(_) => false,
+            Self::Reader(_)
+            | Self::Info
+            | Self::SetCrs { .. }
+            | Self::StopIf(_)
+            | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
                 stream,
@@ -470,6 +527,15 @@ impl Operation {
                 }
                 Ok(())
             }
+            Self::LoadMatrix {
+                matrix,
+                check: true,
+            } => matrix.check().map_err(|error| error.to_string()),
+            Self::TransformWith {
+                operator: Operator::Set,
+                store_in: None,
+                ..
+            } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
             _ => Ok(()),
         }
@@ -515,6 +581,8 @@ pub struct Pipeline {
     catalog: CatalogOptions,
     options: Options,
     stages: Vec<Stage>,
+    /// The place of the stage that each connects to.
+    connections: Vec<Option<usize>>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
 }
@@ -526,6 +594,8 @@ impl PartialEq for Pipeline {
             catalog,
             options,
             stages,
+            // They follow from the stages.
+            connections: _,
             first: _,
         } = self;
         *catalog == other.catalog && *options == other.options && *stages == other.stages
@@ -540,7 +610,8 @@ impl Pipeline {
     /// # Errors
     ///
     /// No reader, or more than one; a stage that needs points before the
-    /// reader (EN-1); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
+    /// reader (EN-1); a `connect` that names no earlier stage that makes what the stage
+    /// takes, or one of several with the same identifier (ST-10, D111); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
     /// or queries (EN-6).
     pub fn new(
         catalog: CatalogOptions,
@@ -585,9 +656,11 @@ impl Pipeline {
             return Err(PipelineError::Options("it has no reader".into()));
         }
         name_stages(&mut stages, first);
+        let connections = connect::resolve(&stages, first)?;
         Ok(Self {
             catalog,
             options,
+            connections,
             stages,
             first,
         })
@@ -600,6 +673,17 @@ impl Pipeline {
         let stage = self.stages.get(index)?;
         let place = Some(self.first + index);
         Some(StageName::new(place, stage.operation.algoname()))
+    }
+
+    /// The place of the earlier stage whose product the stage at a place takes
+    /// (ST-10).
+    pub fn connection(&self, index: usize) -> Option<usize> {
+        self.connections.get(index).copied().flatten()
+    }
+
+    /// Whether a later stage takes the product of the stage at a place.
+    pub fn is_taken(&self, index: usize) -> bool {
+        self.connections.contains(&Some(index))
     }
 
     /// The files and how they are cut into chunks.

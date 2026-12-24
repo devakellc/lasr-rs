@@ -7,7 +7,8 @@
 //! What is built so far is section 7 of the specification but its rasters
 //! (FX-13 to FX-15), and what the point stages do to one point cloud: changes
 //! of attributes ([`attributes`], ST-4 to ST-7), the removal of points
-//! ([`removal`], DM-10) and the counts of `summarise` ([`counts`], ST-3). Work
+//! ([`removal`], DM-10), the counts of `summarise` ([`counts`], ST-3) and points moved
+//! by a matrix ([`matrix`], ST-14). Work
 //! on large clouds is cut into blocks of a fixed size, so that a result does
 //! not depend on the number of threads (EN-21).
 //!
@@ -25,6 +26,7 @@ pub mod counts;
 mod error;
 pub mod filter;
 pub mod mask;
+pub mod matrix;
 pub mod metric;
 mod number;
 pub mod operand;
@@ -35,6 +37,7 @@ pub use counts::{Bins, Counts, core_points};
 pub use error::{Error, acts, quote};
 pub use filter::{Condition, Head, ReaderFilter, StageFilter};
 pub use mask::Mask;
+pub use matrix::{Matrix, MatrixError};
 pub use metric::{Function, Metric, MetricSet, Sample};
 pub use operand::{Operand, Unread, UnreadOnce};
 

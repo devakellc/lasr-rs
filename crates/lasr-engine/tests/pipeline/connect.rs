@@ -1,0 +1,175 @@
+//! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
+//! document is read, and what a connection asks of the plan.
+
+use lasr_engine::describe::{Loads, describe};
+use lasr_engine::pipeline::{Operator, Pipeline, stages};
+use serde_json::{Value, json};
+
+use super::specification::least;
+use super::{document, read, refusal};
+
+fn raster(uid: &str) -> Value {
+    json!({"algoname": "rasterize", "res": 2, "method": "max", "uid": uid})
+}
+
+fn matrix(uid: &str) -> Value {
+    let mut stage = least("load_matrix");
+    stage["uid"] = uid.into();
+    stage
+}
+
+fn transform(connect: &str) -> Value {
+    json!({"algoname": "transform_with", "connect": connect, "uid": "t"})
+}
+
+fn after_reader(stages: &[Value]) -> Value {
+    let mut all = vec![json!({"algoname": "reader", "uid": "r"})];
+    all.extend(stages.iter().cloned());
+    document(all.into())
+}
+
+fn piped(stages: &[Value]) -> Pipeline {
+    let document = after_reader(stages);
+    read(&document).unwrap_or_else(|e| panic!("{e}")).pipeline
+}
+
+/// EN-1: both stages are named, but for one that is not there.
+#[test]
+fn a_connection_that_cannot_be_is_refused() {
+    let takes = "a raster, a triangulation or a matrix";
+    let long = "x".repeat(100);
+    for (stages, expected) in [
+        (
+            vec![transform("m")],
+            "stage 2, 'transform_with': `connect` names 'm', and no stage has this `uid`".into(),
+        ),
+        (
+            vec![transform(&long)],
+            format!(
+                "`connect` names '{}…', and no stage has this `uid`",
+                "x".repeat(60)
+            ),
+        ),
+        (
+            vec![transform("m"), matrix("m")],
+            "stage 2, 'transform_with': `connect` names stage 3, 'load_matrix', which comes \
+             after it"
+                .into(),
+        ),
+        (
+            vec![transform("t")],
+            "stage 2, 'transform_with': `connect` names the stage itself".into(),
+        ),
+        (
+            vec![transform("r")],
+            format!(
+                "stage 2, 'transform_with': `connect` names stage 1, 'reader', which makes \
+                 nothing that it could take: it takes {takes}"
+            ),
+        ),
+        (
+            vec![matrix("m"), raster("m"), transform("m")],
+            "stage 4, 'transform_with': `connect` names 'm', the `uid` of several stages, stage \
+             2, 'load_matrix' the first"
+                .into(),
+        ),
+        (
+            vec![json!({"algoname": "transform_with"})],
+            format!(
+                "stage 2, 'transform_with': `connect`, the `uid` of an earlier stage that makes \
+                 {takes}, is missing"
+            ),
+        ),
+    ] {
+        let message = refusal(&after_reader(&stages));
+        assert!(message.ends_with(&expected), "{message}\nnot\n{expected}");
+    }
+}
+
+/// A stage made by the library is checked like one of a document.
+#[test]
+fn a_pipeline_of_the_library_is_checked_too() {
+    let from = piped(&[matrix("m")]);
+    let with = |stage| {
+        let mut stages = from.stages().to_vec();
+        stages.push(stage);
+        Pipeline::new(from.catalog().clone(), from.options().clone(), stages)
+    };
+    let transform = |connect| stages::transform_with(connect, Operator::Subtract, None, true);
+    let connected = with(transform("m").unwrap()).unwrap();
+    assert_eq!(connected.connection(2), Some(1));
+    assert!(connected.is_taken(1) && !connected.is_taken(2));
+    let refused = with(transform("n").unwrap()).unwrap_err().to_string();
+    assert!(refused.contains("no stage has this `uid`"), "{refused}");
+    // `rasterize` takes a triangulation, which this version does not make.
+    let wrong = stages::rasterize(1.0, 1.0, &["max"], &[], "", None).unwrap();
+    let refused = with(wrong.with_connect("m")).unwrap_err().to_string();
+    assert!(
+        refused.contains("which makes a matrix, and it takes a triangulation"),
+        "{refused}"
+    );
+    let info = stages::info().unwrap().with_connect("m");
+    let refused = with(info).unwrap_err().to_string();
+    assert!(refused.contains("it takes no `connect`"), "{refused}");
+}
+
+/// A product of a chunk needs the chunk loaded, and the raster the points of the cells
+/// at the edge; a matrix does neither (EN-15, EN-16).
+#[test]
+fn what_a_connection_asks_of_the_plan() {
+    let alone = describe(&piped(&[raster("a")]));
+    assert_eq!((alone[1].loads, alone[1].buffer), (None, None));
+    let of_raster = describe(&piped(&[raster("a"), transform("a")]));
+    for description in &of_raster[1..] {
+        assert_eq!(description.loads, Some(Loads::Connection));
+        let need = description.buffer.unwrap();
+        assert_eq!((need.by_area, need.by_query, need.cell), (2.0, 2.0, 2.0));
+    }
+    assert_eq!(of_raster[2].attributes.writes, ["Z".to_owned()].into());
+    let of_matrix = describe(&piped(&[matrix("a"), transform("a")]));
+    assert!(of_matrix.iter().all(|d| d.streams() && d.buffer.is_none()));
+    assert_eq!(of_matrix[2].attributes.writes.len(), 3);
+}
+
+/// ST-14: what `check` says of a matrix, and the numbers of one.
+#[test]
+fn a_matrix_that_cannot_be_is_refused() {
+    let with = |change: &[(usize, Value)]| {
+        let mut stage = matrix("m");
+        for (place, value) in change {
+            stage["matrix"][*place] = value.clone();
+        }
+        stage
+    };
+    let mut scales = with(&[(0, 2.into())]);
+    let mut short = matrix("m");
+    short["matrix"].as_array_mut().unwrap().pop();
+    for (stage, expected) in [
+        (
+            scales.clone(),
+            "it scales or shears them, which `check` false allows",
+        ),
+        (
+            with(&[(0, (-1).into())]),
+            "mirrors the points, which `check` false allows",
+        ),
+        (
+            with(&[(12, 1.into())]),
+            "the last row of the matrix is not 0 0 0 1",
+        ),
+        (short, "`matrix` must hold 16 numbers, and holds 15"),
+    ] {
+        let message = refusal(&after_reader(&[stage]));
+        assert!(message.starts_with("stage 2, 'load_matrix': "), "{message}");
+        assert!(message.ends_with(expected), "{message}");
+    }
+    scales["check"] = false.into();
+    piped(&[scales]);
+    let mut set = transform("m");
+    set["operator"] = "=".into();
+    let message = refusal(&after_reader(&[matrix("m"), set]));
+    assert!(
+        message.contains("`=` needs `store_in_attribute`"),
+        "{message}"
+    );
+}

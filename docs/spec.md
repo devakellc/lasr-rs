@@ -3518,9 +3518,8 @@ and optional connections to earlier stages by identifier.
 
 - **EN-1.** A pipeline has exactly one reader, before any stage that needs
   points. A connection must name an earlier stage whose product has the kind
-  the stage expects. Violations are reported before anything is read. No
-  stage of phase 2 has a connection: they are checked from the first stage
-  that has one, in phase 3.
+  the stage expects. Violations are reported before anything is read, with the
+  names of both stages (ST-10).
 - **EN-2.** A stage without `uid` gets a generated one, `stage-<n>` with the
   place `n` that messages give (EN-8), followed by underscores when another
   stage was given that name: the same document always has the same
@@ -4021,8 +4020,11 @@ pub trait Execute: Sync {
 
 - **EN-32.** A product is immutable once made. It is addressed by the
   identifier of the stage that made it. Chunk products (a raster window, a
-  triangulation, features) live as long as their chunk. A stage that
-  "modifies" a connected raster (`pit_fill`, `focal`) makes a new product.
+  triangulation, features) live as long as their chunk, and what they hold
+  counts in its memory, beyond its estimate too (EN-24). A product of the run (a
+  matrix, a raster file) is there before the first chunk, and counts in the
+  reservations (EN-23). A stage that "modifies" a connected raster (`pit_fill`,
+  `focal`) makes a new product.
 - **EN-33.** A raster loaded from a file is read by window: each chunk reads
   the part it needs (IO-59). It is never held whole for the run.
 
@@ -4650,9 +4652,12 @@ is an execution detail and does not change results.
 
 The kernels are functions of `lasr-algo` with requirements of their own. This
 section says what the stages around them read, wait for and refuse. None of
-them can stream but `load_raster` and `load_matrix`. All read points but those
-two, `focal` and `pit_fill`. Their buffer needs are lasR's (`need_buffer`), but
-for the filters of cells, whose needs are in their own requirements.
+them can stream but `load_raster`, `load_matrix` and `transform_with` a matrix:
+a product of the run is there for every batch. A stage that makes a product of
+a chunk for another, or takes one, needs the chunk loaded, also a `rasterize`
+that would stream alone. All read points but `load_raster`, `load_matrix`,
+`focal` and `pit_fill`. Their buffer needs are lasR's (`need_buffer`), but for
+the filters of cells, whose needs are in their own requirements.
 
 | Stage | Buffer need | `connect` names | Product |
 |---|---|---|---|
@@ -4660,10 +4665,10 @@ for the filters of cells, whose needs are in their own requirements.
 | `sampling_voxel`, `sampling_pixel`, `filter_grid` | `res` | | none |
 | `sampling_poisson` | `distance` | | none |
 | `triangulate` | 20 m | | triangulation |
-| `rasterize` with `connect` | `res` | `triangulate` | raster, one band |
+| `rasterize` with `connect` | `res` | a triangulation | raster, one band |
 | `transform_with` | a cell of the raster; 0 for the others | a raster, a triangulation or a matrix | none |
-| `load_raster` | 0 | | raster, one band |
-| `load_matrix` | 0 | | matrix |
+| `load_raster` | 0 | | raster of the run, one band |
+| `load_matrix` | 0 | | matrix of the run |
 | `focal`, `pit_fill` | by their windows | a raster | raster |
 | `spikefree` | 2 m | | raster, one band |
 | `classify_with_sor` | 10 m | | none |
@@ -5758,8 +5763,9 @@ its stage's parameter needs (phase 3 onwards).
 | `sampling_voxel`, `sampling_pixel`: `method` | string |
 | `buffer`, `chunk`, `res`, `window`, `default_value`, `zwbin`, `iwbin`, `scale`, `offset`, `value` | number |
 | `noprocess` | array of booleans |
-| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose` | boolean |
-| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type` | string |
+| `independent_files`, `keep_buffer`, `read`, `stream`, `loop`, `progress`, `verbose`, `check`, `bilinear` | boolean |
+| `type`, `strategy`, `condition`, `data_type`, `name`, `description`, `attribute`, `wkt`, `progress_file`, `log_file`, `profile_file`, `gps_time_type`, `connect`, `operator`, `store_in_attribute` | string |
+| `matrix` | array of 16 numbers |
 | `ncores` | array of integers. `[n, 0]`, or `[n1, n2]` with `nested` |
 | `epsg`, `index`, `version`, `pdrf` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |

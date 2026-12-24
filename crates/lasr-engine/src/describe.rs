@@ -27,7 +27,8 @@ pub struct Description {
     pub name: &'static str,
     /// Its identifier, always there for a stage of a pipeline (EN-2).
     pub uid: Option<String>,
-    /// The key of its element in the result of a run (EN-9): `None` for a
+    /// The key of its element in the result of a run (EN-9), which is bare for a
+    /// matrix: `None` for that and for a
     /// stage that returns nothing, a `rasterize` without `output` included.
     pub result_key: Option<&'static str>,
     /// What it makes.
@@ -62,6 +63,8 @@ pub enum Product {
     Text,
     /// One value for the run, from counts and metrics (ST-3).
     Summary,
+    /// A matrix, for later stages and for the result (ST-14).
+    Matrix,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
     /// A file of points: one for the run, or one for each chunk.
@@ -177,11 +180,14 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
+    /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
+    Connection,
 }
 
-/// The buffer that a `rasterize` needs (FX-15), in the unit of the
-/// coordinates.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The buffer that a stage needs for itself, in the unit of the coordinates but for
+/// [`metres`](Self::metres). That of the stage whose product it takes comes on top of
+/// it (EN-15, ST-10).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
     pub by_query: f64,
@@ -190,6 +196,28 @@ pub struct BufferNeed {
     pub by_area: f64,
     /// The size of the cells, of which the tolerance of EN-15 is a part.
     pub cell: f64,
+    /// A length in metres, whatever the unit of the coordinates, which is added
+    /// (D253).
+    pub metres: f64,
+}
+
+impl BufferNeed {
+    /// This distance, in the unit of the coordinates.
+    pub fn of(distance: f64) -> Self {
+        Self {
+            by_query: distance,
+            by_area: distance,
+            ..Self::default()
+        }
+    }
+
+    /// This distance in metres (D253).
+    pub fn of_metres(metres: f64) -> Self {
+        Self {
+            metres,
+            ..Self::default()
+        }
+    }
 }
 
 /// Why a chunk must not be cut by the automatic split (EN-12).
@@ -219,8 +247,13 @@ pub struct Memory {
     /// Whether it removes points: the columns are then written anew, one after
     /// the other (DM-10).
     pub compacts: bool,
-    /// For each unit of area, in the square of the unit of the coordinates.
+    /// For each unit of area, in the square of the unit of the coordinates: of
+    /// rasters, which are there until the chunk ends, those it gives to later stages
+    /// included.
     pub per_area: f64,
+    /// For each point, the product that it gives to later stages, which stays until
+    /// the chunk ends: beside what every stage after it needs.
+    pub product_per_point: f64,
 }
 
 impl Memory {
@@ -238,7 +271,43 @@ impl Memory {
 
 /// The descriptions of the stages of a pipeline, in order.
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
-    pipeline.stages().iter().map(Description::of).collect()
+    let all = pipeline.stages().iter().enumerate();
+    all.map(|(index, stage)| {
+        let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
+        let taken = pipeline.connection(index);
+        let mut description = Description::of(stage);
+        let is_connected =
+            taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
+        if is_connected && description.loads.is_none() {
+            description.loads = Some(Loads::Connection);
+            // Alone, it streams, and leaves the cells at the edge to its neighbours.
+            if let Operation::Rasterize { res, window, .. } = stage.operation() {
+                let files = Files::of(stage.output(), true);
+                description.buffer = Some(buffer(*res, *window, files));
+            }
+        }
+        if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
+            if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
+                let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                description.attributes.reads = Names::these(coordinates);
+                description.attributes.writes = set(coordinates);
+            }
+            description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                cell,
+                ..BufferNeed::of(cell)
+            });
+        }
+        description
+    })
+    .collect()
+}
+
+/// The size of the cells of the raster that a stage makes, when the pipeline tells it.
+fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+    match pipeline.stages()[stage].operation() {
+        Operation::Rasterize { res, .. } => Some(*res),
+        _ => None,
+    }
 }
 
 /// A mask of the points: one bit each.
@@ -373,6 +442,16 @@ impl Description {
                 }
                 d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
             }
+            Operation::LoadMatrix { .. } => {
+                d.product = Product::Matrix;
+            }
+            Operation::TransformWith { store_in, .. } => {
+                // Those of a raster or a triangulation; `describe` knows of a matrix.
+                let written = store_in.as_deref().unwrap_or(canonical::Z);
+                // A point without a value keeps what it has (ST-13).
+                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                d.attributes.writes = set([written]);
+            }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);
                 d.result_key = Some("write_las");
@@ -440,6 +519,7 @@ fn buffer(res: f64, window: f64, files: Files) -> BufferNeed {
             half + aligned
         },
         cell: res,
+        metres: 0.0,
     }
 }
 

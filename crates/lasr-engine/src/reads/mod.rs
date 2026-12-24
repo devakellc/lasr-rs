@@ -33,7 +33,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Schema};
+use lasr_core::{BoundingBox, Crs, Schema};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
@@ -42,7 +42,7 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 use crate::describe::{Description, Files, KeepsChunks, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Operation, Pipeline, Query, StageName, StopCondition};
-use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split};
+use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -209,6 +209,33 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
     found.unwrap_or_default()
 }
 
+/// The buffer that each stage needs, with that of the stages that it reads from
+/// (EN-15, ST-10).
+fn needs(pipeline: &Pipeline, crs: Option<&Crs>, descriptions: &[Description]) -> Vec<Need> {
+    let by_area = queries(pipeline).is_empty();
+    // Of the CRS of the first source (DM-39), or of a `set_crs`: a CRS without a unit
+    // counts as metres (D253).
+    let mut crs = crs.cloned();
+    let mut own = Vec::with_capacity(descriptions.len());
+    for (stage, description) in pipeline.stages().iter().zip(descriptions) {
+        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+            // One that cannot be read was refused.
+            let given = Crs::given(*epsg, wkt.as_deref());
+            crs = given.ok().flatten().map(|given| given.crs);
+        }
+        let unit = crs.as_ref().and_then(|crs| crs.info().linear_unit.as_ref());
+        let factor = unit.map_or(1.0, |unit| unit.factor);
+        own.push(description.buffer.map(|need| Need {
+            distance: match by_area {
+                true => need.by_area,
+                false => need.by_query,
+            } + need.metres / factor,
+            cell: need.cell,
+        }));
+    }
+    add_up(&own, |stage| pipeline.connection(stage))
+}
+
 /// The depth limit of the reader (IO-35).
 fn depth(pipeline: &Pipeline) -> Option<u32> {
     let mut stages = pipeline.stages().iter();
@@ -274,16 +301,10 @@ impl<'c> ReadPlan<'c> {
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            let needs = descriptions.iter().filter_map(|d| d.buffer);
-            let needs = needs.map(|need| Need {
-                distance: if queries.is_empty() {
-                    need.by_area
-                } else {
-                    need.by_query
-                },
-                cell: need.cell,
-            });
-            Buffer::new(options.buffer, needs)?
+            Buffer::new(
+                options.buffer,
+                needs(pipeline, catalog.crs(), &descriptions),
+            )?
         };
         let cutting = Cutting {
             chunk: options.chunk,
@@ -831,12 +852,15 @@ impl<'c> ReadPlan<'c> {
         // is converted.
         let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
         let schemas = checks::schemas(self.pipeline, schema.schema());
-        let mut per_area = 0.0;
+        let (mut per_area, mut products) = (0.0, 0.0);
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         for (schema, d) in schemas.iter().zip(&self.descriptions).take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
             per_area += d.memory.per_area;
+            products += d.memory.product_per_point;
         }
+        // They stay, whichever stage needs most.
+        per_point += products;
         let points = match self.mode {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,
@@ -862,7 +886,39 @@ impl<'c> ReadPlan<'c> {
 
 #[cfg(test)]
 mod tests {
-    use super::whole_number;
+    use super::{needs, whole_number};
+    use crate::describe::{BufferNeed, describe};
+    use crate::pipeline;
+    use lasr_core::Crs;
+
+    /// D253: a fixed need is a length in metres, in the unit of the CRS where the stage
+    /// is.
+    #[test]
+    fn a_need_in_metres_is_converted_to_the_unit_of_the_points() {
+        let text = br#"{"pipeline":[{"algoname":"build_catalog","files":["a.las"]},
+            {"algoname":"reader"},{"algoname":"info"},{"algoname":"set_crs","epsg":2949},
+            {"algoname":"info"}]}"#;
+        let pipeline = pipeline::read(text).unwrap().pipeline;
+        let mut descriptions = describe(&pipeline);
+        for at in [1, 3] {
+            descriptions[at].buffer = Some(BufferNeed {
+                by_area: 1.0,
+                ..BufferNeed::of_metres(20.0)
+            });
+        }
+        // Geographic, whose unit is an angle; without a CRS; US survey feet.
+        let feet = 20.0 * 3937.0 / 1200.0;
+        for (epsg, first) in [(Some(4326), 20.0), (None, 20.0), (Some(2229), feet)] {
+            let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
+            let needs = needs(&pipeline, crs.as_ref(), &descriptions);
+            assert!(
+                (needs[1].distance - first - 1.0).abs() < 1e-9,
+                "{epsg:?} {needs:?}"
+            );
+            assert_eq!(needs[3].distance, 21.0);
+            assert_eq!(needs[2].distance, 0.0);
+        }
+    }
 
     #[test]
     fn what_is_no_number_is_the_largest() {

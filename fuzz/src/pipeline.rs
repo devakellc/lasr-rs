@@ -22,7 +22,9 @@ use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{self, Document, Operation, Options, Query, Stage, StopCondition};
+use lasr_engine::pipeline::{
+    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+};
 use lasr_io::Location;
 use serde_json::Value;
 
@@ -245,7 +247,14 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::LoadMatrix { .. }
+            | Operation::TransformWith { .. }
     );
+    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+        assert_eq!(stage.connect(), Some(text("connect")));
+    } else {
+        assert_eq!(stage.connect(), None);
+    }
     assert!(filter.is_empty() || !takes_none, "a filter without effect");
     // The parsers have targets of their own: here, that each got its texts.
     let parsed = stage.filter();
@@ -382,6 +391,31 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::LoadMatrix { matrix, check } => {
+            let rows = matrix.rows();
+            let numbers = list(&element["matrix"]).into_iter();
+            let numbers: Vec<_> = numbers.map(|v| v.as_f64().expect("a number")).collect();
+            assert_eq!(rows.as_flattened(), numbers);
+            assert_eq!(*check, element["check"].as_bool().unwrap_or(true));
+        }
+        Operation::TransformWith {
+            operator,
+            bilinear,
+            store_in,
+        } => {
+            let expected = match element["operator"].as_str() {
+                None | Some("-") => Operator::Subtract,
+                Some("+") => Operator::Add,
+                Some("=") => Operator::Set,
+                Some(other) => panic!("no operator: {other:?}"),
+            };
+            assert_eq!(*operator, expected);
+            assert_eq!(*bilinear, element["bilinear"].as_bool().unwrap_or(true));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

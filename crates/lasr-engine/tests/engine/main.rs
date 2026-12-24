@@ -1,12 +1,13 @@
 //! Pipelines on the engine: the calls that a stage gets, how a run ends, and what it
 //! leaves and tells.
 //!
-//! - `contract`: the order of the calls, products, chunks that are stopped or empty;
+//! - `contract`: the order of the calls, chunks that are stopped or empty;
 //! - `ending`: the files that a run writes and leaves, its result, report, progress and
 //!   logs, with everything that can fail;
 //! - `late`: what is known once the last point is read: units left out, points beside
 //!   boxes, a server that sends something else;
 //! - `holds`: what holds chunks back: memory, a signal, an output;
+//! - `products`: what stages make for others, and the stages that connect to them;
 //! - `told`: warnings and errors, where they go, how often, and without what;
 //! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
@@ -22,6 +23,7 @@ mod ending;
 mod holds;
 mod late;
 mod made;
+mod products;
 #[cfg(feature = "remote")]
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]
