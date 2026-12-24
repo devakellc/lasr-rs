@@ -4560,11 +4560,15 @@ v0.23 did not change how lasR reads EPT tiles.
   are counted and reported (IO-13, EN-49), never silently. The bytes fetched
   as point data are then at most 1.05 times the size of the tiles that
   touch the query grown by the buffer. Retries and metadata are reported
-  apart. P2a-4 checks it on a recorded replay of the remote benchmark query
-  at the default limit, and checks forced eviction separately. Baseline,
-  computed from the hierarchy and the tile sizes of the benchmark query, not
-  measured: without a shared cache, 4, 16 and 64 chunks would fetch 7, 15
-  and 46 % more bytes than the tiles, so the target rests on IO-12; lasR's
+  apart. P2a-4 checks it on a recording of the remote benchmark query at the
+  default limit, and checks forced eviction separately. Measured on the reads
+  alone, without the engine, on 2026-12-24: 4, 16 and 64 chunks with buffers of
+  20 m ask for each of the 1,592 tiles once, 1.00 times their bytes; with a
+  limit of 16 MiB, read one after the other, they ask again for 22, 22 and 282
+  tiles, 2, 2 and 17 % more bytes. Baseline, computed from the hierarchy and the
+  tile sizes: without a shared cache they would fetch 7, 15 and 62 % more bytes
+  than the tiles, 7, 15 and 46 % without buffers, so the target rests on IO-12;
+  lasR's
   `parallel-ept-acquisition` branch fetched 566 MB for 391 MB of tiles
   (measured).
 - **QR-5.** Remote stability: the benchmark query of the plan completes five
@@ -6916,3 +6920,5 @@ query (2026-12-24):
   ranges kept of an older file serve, IO-17 that the run ends, and IO-40 what
   holds for a dataset of EPT. OQ-183 and OQ-184 ask how often and how much is
   read again.
+- QR-4 has the figures measured on the reads alone, and those without a shared
+  cache for chunks with buffers beside those without.
