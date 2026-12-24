@@ -570,9 +570,10 @@ fn memory_is_bounded_by_the_points_alone() {
         [[0, 0], [0, 0]],
         [[0, 0], [i32::MAX, 0]],
         [[5, 0], [6, 9000]],
+        [[0, 0], [300, 300]],
     ] {
-        for points in [0, 1, 15, 16, 17, 1000, 4097] {
-            for cell in [1e-9, 1.0, 1e9] {
+        for points in [0, 1, 15, 16, 17, 1000, 4097, 100_000] {
+            for cell in [1e-9, 1.0, 1.99, 100.0, 1e9] {
                 let d = Incremental::new(plane(1.0, 1.0), bounds, cell, points);
                 let bytes = d.vertices.capacity() * size_of::<Corner>()
                     + d.faces.capacity() * size_of::<Face>()
@@ -583,6 +584,12 @@ fn memory_is_bounded_by_the_points_alone() {
                 assert!(
                     bytes as u64 <= most,
                     "{bounds:?} {points} {cell}: {bytes} {most}"
+                );
+                let sides = [0, 1].map(|k| f64::from(bounds[1][k]) - f64::from(bounds[0][k]));
+                let within = Incremental::memory_within(points as u64, sides, cell);
+                assert!(
+                    bytes as u64 <= within && within <= most,
+                    "{bounds:?} {points} {cell}: {bytes} {within}"
                 );
             }
         }

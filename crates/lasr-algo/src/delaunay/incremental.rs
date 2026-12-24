@@ -288,13 +288,25 @@ impl Incremental {
     /// The most bytes that a triangulation made for `points` points holds while
     /// no more are inserted.
     pub fn memory(points: u64) -> u64 {
+        Self::memory_with(points, Cells::memory(points))
+    }
+
+    /// The same where the box of the points has these sides, in the unit of the
+    /// coordinates, and `cell` is that of [`new`](Self::new): where points are dense
+    /// the cells are few beside them.
+    pub fn memory_within(points: u64, sides: [f64; 2], cell: f64) -> u64 {
+        Self::memory_with(points, Cells::memory_within(points, sides, cell))
+    }
+
+    fn memory_with(points: u64, cells: u64) -> u64 {
         let of = |count: u64, size: usize| count * size as u64;
-        // A star of many triangles makes `open` longer, but by less than eight
-        // bytes for each of its vertices.
+        // One point can turn a side for each vertex there is, and all these wait in
+        // `open`: up to eight bytes each in a list that doubles, and four in the shorter
+        // one from which it is copied.
         of(points + 4, size_of::<Corner>())
             + of(2 * points + 2, size_of::<Face>())
-            + of(points + 4, 2 * size_of::<u32>())
-            + Cells::memory(points)
+            + of(points + 4, 3 * size_of::<u32>())
+            + cells
     }
 
     /// How many vertices there are, the four of the outer square included.
@@ -723,9 +735,26 @@ impl Cells {
     }
 
     fn memory(points: u64) -> u64 {
+        Self::memory_of(points, (4 * points).max(64))
+    }
+
+    fn memory_within(points: u64, sides: [f64; 2], cell: f64) -> u64 {
+        // A cell is longer than half of `cell` along each axis. Saturates, and what is
+        // no number is no bound.
+        let [columns, rows] = sides.map(|side| (2.0 * side / cell).max(0.0) + 1.0);
+        let within = (columns * rows).ceil();
+        let within = if within.is_nan() {
+            u64::MAX
+        } else {
+            within as u64
+        };
+        Self::memory_of(points, within.min((4 * points).max(64)))
+    }
+
+    fn memory_of(points: u64, first: u64) -> u64 {
         // The levels above the first have at most as many cells as it, for a
         // single row, and otherwise about a third. Four quarters a point.
-        8 * 2 * (4 * points).max(64) + 1024 + 16 * points
+        8 * 2 * first + 1024 + 16 * points
     }
 
     /// The way to a site from the least one, for a site beyond the box to the

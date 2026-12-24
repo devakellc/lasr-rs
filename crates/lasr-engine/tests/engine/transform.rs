@@ -217,7 +217,17 @@ fn chunks_give_what_one_chunk_gives() {
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
         .collect();
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     let circles = json!({"algoname": "reader", "xcenter": [1030, 1100],
         "ycenter": [2040, 2050], "radius": [25, 30]});
     for (bilinear, attribute) in [(true, "height"), (false, "HAG")] {
@@ -414,7 +424,17 @@ fn a_raster_without_values_deletes_the_points() {
     let path = folder.text("empty.tif");
     let write = |value: f32| {
         let cells = value.to_le_bytes().repeat(256 * 256);
-        std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+        std::fs::write(
+            &path,
+            tiff(
+                1,
+                [3.0; 2],
+                [901.0, 2401.0],
+                1,
+                std::slice::from_ref(&cells),
+            ),
+        )
+        .unwrap();
     };
     write(f32::NAN);
     // With the whole raster in every chunk.
@@ -471,7 +491,17 @@ fn points_whose_chunk_knows_no_value_are_told_once() {
     let path = folder.text("one.tif");
     let mut cells = f32::NAN.to_le_bytes().repeat(256 * 256);
     cells[..4].copy_from_slice(&5.0_f32.to_le_bytes());
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     let of = |catalog: Value, operator| {
         let stages = stages(load(&path, 1), operator, "height", true);
         left(&over(&tiles(), &catalog, stages), "height", 4)
@@ -498,7 +528,17 @@ fn a_value_that_the_new_scale_cannot_hold_is_told() {
     let folder = Dir::new();
     let path = folder.text("empty.tif");
     let cells = f32::NAN.to_le_bytes().repeat(256 * 256);
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     let of = |held: f64, operator: &str| {
         let mut all = stages(load(&path, 1), operator, "HAG", true);
         all.insert(
@@ -539,7 +579,17 @@ fn what_the_operators_do() {
     let folder = Dir::new();
     let path = folder.text("flat.tif");
     let cells = 2.5_f32.to_le_bytes().repeat(256 * 256);
-    std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(
+            1,
+            [3.0; 2],
+            [901.0, 2401.0],
+            1,
+            std::slice::from_ref(&cells),
+        ),
+    )
+    .unwrap();
     for (operator, of) in [("+", [1.0, 2.5]), ("-", [1.0, -2.5]), ("=", [0.0, 2.5])] {
         let stages = stages(load(&path, 1), operator, "height", true);
         let left = left(&over(&tiles(), &json!({}), stages), "height", 2);
@@ -557,7 +607,17 @@ fn values_beyond_the_type_are_clamped() {
     let path = folder.text("far.tif");
     for (value, stored) in [(3e9_f32, i32::MIN), (-3e9, i32::MAX), (f32::MAX, i32::MIN)] {
         let cells = value.to_le_bytes().repeat(256 * 256);
-        std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
+        std::fs::write(
+            &path,
+            tiff(
+                1,
+                [3.0; 2],
+                [901.0, 2401.0],
+                1,
+                std::slice::from_ref(&cells),
+            ),
+        )
+        .unwrap();
         for attribute in ["Z", "HAG"] {
             let stages = stages(load(&path, 1), "-", attribute, false);
             let left = left(&over(&tiles(), &json!({}), stages), attribute, 2);
@@ -577,7 +637,17 @@ fn points_that_a_matrix_moved_take_the_cells_where_they_are() {
         .flat_map(|at| ((at * 7919 % 1013) as f32).to_le_bytes())
         .collect();
     let values = |east: f64, matrix: bool| {
-        std::fs::write(&path, tiff(1, [2.0; 2], [901.0 + east, 2401.0], 1, &cells)).unwrap();
+        std::fs::write(
+            &path,
+            tiff(
+                1,
+                [2.0; 2],
+                [901.0 + east, 2401.0],
+                1,
+                std::slice::from_ref(&cells),
+            ),
+        )
+        .unwrap();
         let mut all = stages(load(&path, 1), "=", "height", true);
         if matrix {
             let shift = [
@@ -645,7 +715,11 @@ fn points_far_beside_the_window_are_told_next_to_a_hole() {
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
         .collect();
-    std::fs::write(&path, tiff(1, [size; 2], [west, north], 1, &cells)).unwrap();
+    std::fs::write(
+        &path,
+        tiff(1, [size; 2], [west, north], 1, std::slice::from_ref(&cells)),
+    )
+    .unwrap();
     let values = |catalog: Value, bilinear| {
         let stages = stages(load(&path, 1), "=", "height", bilinear);
         left(

@@ -61,6 +61,19 @@ pub(super) fn ground<'p>(
     })
 }
 
+/// The box of the points of a cloud, `None` when there are none.
+pub(super) fn around(cloud: &PointCloud) -> Option<BoundingBox> {
+    let attributes = cloud.schema().attributes();
+    let ends = |axis: usize, column: &[i32]| {
+        let scaling = attributes[axis].scaling();
+        let of = |stored: Option<&i32>| stored.map(|&v| scaling.coordinate(v));
+        let ends = (of(column.iter().min())?, of(column.iter().max())?);
+        Some((ends.0.min(ends.1), ends.0.max(ends.1)))
+    };
+    let (x, y) = (ends(0, cloud.x())?, ends(1, cloud.y())?);
+    BoundingBox::new(x.0, y.0, x.1, y.1).ok()
+}
+
 /// Counts what the triangulation of the points as they are takes beyond that of the
 /// estimate: they can lie beyond the box that their source declares, by which the chunk
 /// was let in, and be more than it says. What the chunk holds beside it, its cloud, its
@@ -72,19 +85,7 @@ fn make_room(
     matched: Option<&Mask>,
     parameters: &ptd::Parameters,
 ) {
-    let attributes = cloud.schema().attributes();
-    let ends = |axis: usize, column: &[i32]| {
-        let scaling = attributes[axis].scaling();
-        let of = |stored: Option<&i32>| stored.map(|&v| scaling.coordinate(v));
-        let ends = (of(column.iter().min())?, of(column.iter().max())?);
-        Some((ends.0.min(ends.1), ends.0.max(ends.1)))
-    };
-    let (Some(x), Some(y)) = (ends(0, cloud.x()), ends(1, cloud.y())) else {
-        return;
-    };
-    let Ok(bounds) = BoundingBox::new(x.0, y.0, x.1, y.1) else {
-        return;
-    };
+    let Some(bounds) = around(cloud) else { return };
     let points = matched.map_or(cloud.len(), Mask::count);
     let bytes = ptd::memory(points as u64, &bounds, parameters);
     chunk

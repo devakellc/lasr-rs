@@ -214,6 +214,24 @@ fn unmix(v: u64) -> Site {
 /// takes a hundred seconds for a million they take a second or two.
 const ASKS: usize = 1 << 12;
 
+/// The smallest cells of the triangulation.
+const CELL: f64 = 1.0;
+
+/// The side of the squares in which the density is counted, as in lasR.
+const DENSITY_CELL: f64 = 5.0;
+
+/// The square of a freeze distance, and the side of the squares whose highest points go
+/// in first. So small a distance that its square is 0 counts as 0, as in lasR.
+fn first_cells(distance: f32) -> (f32, f64) {
+    let square = distance * distance;
+    let size = if square > 0.0 {
+        f64::from((20.0 * square.sqrt()).min(10.0))
+    } else {
+        10.0
+    };
+    (square, size)
+}
+
 /// What freezes a triangle.
 struct Rule {
     reach: Reach,
@@ -319,17 +337,16 @@ impl Surface {
             BoundingBox::new(low[0], low[1], high[0], high[1]).expect("ends in order")
         });
 
-        // So small a distance that its square is 0 counts as 0, as in lasR.
-        let square = distance * distance;
-        let size = if square > 0.0 {
-            f64::from((20.0 * square.sqrt()).min(10.0))
-        } else {
-            10.0
-        };
+        let (square, size) = first_cells(distance);
         let mut surface = Self {
             plane,
-            tin: Incremental::new(plane, bounds, 1.0, count),
-            heights: vec![f64::NAN; OUTER as usize],
+            tin: Incremental::new(plane, bounds, CELL, count),
+            heights: {
+                // A list that doubles would hold up to three times as much.
+                let mut heights = Vec::with_capacity(count + OUTER as usize);
+                heights.resize(OUTER as usize, f64::NAN);
+                heights
+            },
             refused: 0,
         };
         let coarse = Squares::new(&bbox, size);
@@ -448,15 +465,22 @@ impl Surface {
         self.refused
     }
 
-    /// The most bytes that [`Surface::new`] holds at once for so many points,
-    /// beyond the columns.
-    pub fn memory(points: u64) -> u64 {
-        // The keys; the heights, whose list doubles as it grows; the cells, at most
-        // one for each point, in a table that doubles when it is seven eighths
-        // full.
-        let beside = points.saturating_mul(16 + 24 + 88);
-        beside
-            .saturating_add(Incremental::memory(points.min(MAX_POINTS.into())))
+    /// The most bytes that [`Surface::new`] holds at once for so many points within a
+    /// box with these sides, beyond the columns. So much is taken where every point
+    /// becomes a vertex, as on a flat ground; how many do is not known before.
+    pub fn memory(points: u64, sides: [f64; 2], parameters: &Parameters) -> u64 {
+        // The squares that have a point, at most one for each, in a table that doubles
+        // when it is seven eighths full. Saturates.
+        let (square, size) = first_cells(parameters.freeze_distance as f32);
+        let size = if square > 0.0 { size } else { DENSITY_CELL };
+        let [columns, rows] = sides.map(|side| (side / size).max(0.0).ceil() + 1.0);
+        let squares = points.min((columns * rows) as u64);
+        let vertices = points.min(MAX_POINTS.into());
+        // The keys and the heights.
+        points
+            .saturating_mul(16 + 8)
+            .saturating_add(squares.saturating_mul(88))
+            .saturating_add(Incremental::memory_within(vertices, sides, CELL))
             .saturating_add(4096)
     }
 }
@@ -465,7 +489,7 @@ impl Reach {
     /// lasR's rule for a freeze distance of 0: 1.96 times the spacing of the
     /// points in a cell of 5 by 5, and 1.42; a spacing of 10 for a single point.
     fn adaptive(plane: &Plane, bbox: &BoundingBox, points: &[Key]) -> Self {
-        let squares = Squares::new(bbox, 5.0);
+        let squares = Squares::new(bbox, DENSITY_CELL);
         let mut counts: HashMap<[i64; 2], f64> = HashMap::new();
         for point in points {
             *counts
@@ -1038,20 +1062,28 @@ mod tests {
         assert!(up > 10, "{up}");
     }
 
-    /// What the surface adds to its triangulation, for each point: a key of 16
-    /// bytes, up to three numbers of 8 for the height, and 88 for the cells.
+    /// What the surface adds to its triangulation: a key of 16 bytes and a height of 8 for
+    /// each point, and 88 for each square that can have one.
     #[test]
     fn the_memory_counts_what_the_surface_adds() {
         assert_eq!(size_of::<Key>(), 16);
+        let sides = [1000.0, 500.0];
         for points in [0, 1, 1000, 1 << 29] {
-            let of_triangles = Incremental::memory(points);
-            assert_eq!(Surface::memory(points), of_triangles + 128 * points + 4096);
+            let of_triangles = Incremental::memory_within(points, sides, 1.0);
+            for (distance, squares) in [(0.0, 201 * 101), (1e-30, 201 * 101), (3.0, 101 * 51)] {
+                let said = Surface::memory(points, sides, &parameters(distance, 0.5));
+                let of_squares = 88 * points.min(squares);
+                assert_eq!(said, of_triangles + 24 * points + of_squares + 4096);
+            }
         }
         // No more triangles than there can be, but all of the keys.
         let most = u64::from(MAX_POINTS);
-        assert_eq!(Surface::memory(most + 5) - Surface::memory(most), 5 * 128);
-        let each = Surface::memory(1_000_000) / 1_000_000;
-        assert!((233..=284).contains(&each), "{each}");
+        let said = |points| Surface::memory(points, sides, &parameters(0.0, 0.5));
+        assert_eq!(said(most + 5) - said(most), 5 * 24);
+        assert_eq!(said(u64::MAX), u64::MAX);
+        // Far apart and close together.
+        let each = |sides| Surface::memory(1_000_000, sides, &parameters(0.0, 0.5)) / 1_000_000;
+        assert_eq!([each([1e6, 1e6]), each([100.0, 100.0])], [272, 120]);
     }
 
     #[test]
@@ -1313,6 +1345,5 @@ mod tests {
                 Surface::new([x, y, z], scales(), None, run, parameters, &|| false).unwrap();
             }
         }
-        assert_eq!(Surface::memory(u64::MAX), u64::MAX);
     }
 }

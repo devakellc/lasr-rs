@@ -158,14 +158,29 @@ fn each_point_has_its_cell_in_every_chunk() {
     }
 }
 
-/// A TIFF of tiles of 256 by 256 cells of `f32` that are all one tile of the file, in
-/// which the value of a cell is its number, but for the first, a NaN.
-pub(super) fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+/// The tiles of 256 by 256 cells that a file of [`tiff`] has, however many lie in the
+/// raster: so many that those side by side, and near each other, differ.
+const KINDS: u32 = 7;
+
+/// Which of these the tile at a place of the raster is.
+fn kind(row: u32, col: u32) -> u32 {
+    (3 * row + col) % KINDS
+}
+
+/// The cells of the tiles of [`tiled`]: the value of a cell is its number, which goes on
+/// from one kind of tile to the next, but for the first, a NaN.
+fn numbered(tiles: u32) -> Vec<Vec<u8>> {
     let value = |at: u32| if at == 0 { f32::NAN } else { at as f32 };
-    let cells: Vec<u8> = (0..256 * 256)
-        .flat_map(|at| value(at).to_le_bytes())
-        .collect();
-    tiff(tiles, [size; 2], corner, 1, &cells)
+    let of = |kind: u32| {
+        let numbers = kind * 256 * 256..(kind + 1) * 256 * 256;
+        numbers.flat_map(|at| value(at).to_le_bytes()).collect()
+    };
+    (0..KINDS.min(tiles * tiles)).map(of).collect()
+}
+
+/// A TIFF of tiles of 256 by 256 cells of `f32` with the values of [`numbered`].
+pub(super) fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+    tiff(tiles, [size; 2], corner, 1, &numbered(tiles))
 }
 
 /// The number that the cell of a place has in [`tiled`].
@@ -178,15 +193,21 @@ fn number_at(x: f64, y: f64, size: f64, [west, north]: [f64; 2]) -> u32 {
             place.floor()
         }
     };
-    let col = near((x - west) / size) as u32 % 256;
-    let row = near((north - y) / size) as u32 % 256;
-    row * 256 + col
+    let (col, row) = (near((x - west) / size), near((north - y) / size));
+    let (col, row) = (col as u32, row as u32);
+    (kind(row / 256, col / 256) * 256 + row % 256) * 256 + col % 256
 }
 
 /// The same, in the format of Deflate, though not smaller.
 fn deflated(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
-    let plain = tiled(tiles, size, corner);
-    let cells = &plain[plain.len() - 256 * 256 * 4..];
+    let packed: Vec<_> = (numbered(tiles).iter())
+        .map(|cells| in_deflate(cells))
+        .collect();
+    tiff(tiles, [size; 2], corner, 8, &packed)
+}
+
+/// These bytes in the format of Deflate, as they are.
+fn in_deflate(cells: &[u8]) -> Vec<u8> {
     let mut packed = vec![0x78, 0x01];
     let pieces = cells.chunks(0xffff).collect::<Vec<_>>();
     for (at, piece) in pieces.iter().enumerate() {
@@ -201,20 +222,21 @@ fn deflated(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
         b = (b + a) % 65_521;
     }
     packed.extend((b << 16 | a).to_be_bytes());
-    tiff(tiles, [size; 2], corner, 8, &packed)
+    packed
 }
 
-/// A TIFF whose tiles all have the same bytes, packed like this.
+/// A TIFF with the bytes of these tiles, of one length, packed like this: each of the
+/// raster has those of its [`kind`], or of the only one.
 pub(super) fn tiff(
     tiles: u32,
     [width, height]: [f64; 2],
     [west, north]: [f64; 2],
     codec: u32,
-    tile: &[u8],
+    kinds: &[Vec<u8>],
 ) -> Vec<u8> {
     const TILE: u32 = 256;
     let count = tiles * tiles;
-    let bytes = tile.len() as u32;
+    let bytes = kinds[0].len() as u32;
     let values_at = 8 + 2 + 12 * 13 + 4;
     let doubles: Vec<f64> = vec![width, height, 0.0, 0.0, 0.0, 0.0, west, north, 0.0];
     let offsets_at = values_at + 8 * doubles.len() as u32;
@@ -247,10 +269,14 @@ pub(super) fn tiff(
     }
     file.extend([0; 4]);
     doubles.iter().for_each(|v| file.extend(v.to_le_bytes()));
-    for value in [tile_at, bytes] {
-        (0..count).for_each(|_| file.extend(value.to_le_bytes()));
-    }
-    file.extend(tile);
+    let places = (0..count).map(|at| {
+        let kind = kind(at / tiles, at % tiles) as usize % kinds.len();
+        tile_at + kind as u32 * bytes
+    });
+    let counts = (0..count).map(|_| bytes);
+    let all: Vec<u32> = places.chain(counts).collect();
+    all.iter().for_each(|v| file.extend(v.to_le_bytes()));
+    kinds.iter().for_each(|tile| file.extend(tile));
     file
 }
 
@@ -479,8 +505,8 @@ fn a_file_that_cannot_be_used_is_refused() {
 fn a_filter_takes_only_cells_on_a_grid_of_the_run() {
     let folder = Dir::new();
     let of = |name: &str, sides: [f64; 2], corner: [f64; 2]| {
-        let (name, cells) = (folder.text(name), [0; 256 * 256 * 4]);
-        std::fs::write(&name, tiff(4, sides, corner, 1, &cells)).unwrap();
+        let (name, cells) = (folder.text(name), vec![0; 256 * 256 * 4]);
+        std::fs::write(&name, tiff(4, sides, corner, 1, &[cells])).unwrap();
         name
     };
     // Around the tiles, with cells of 2 m.
@@ -781,7 +807,7 @@ fn the_window_is_that_of_all_that_take_the_raster() {
 fn the_buffer_is_the_longer_side_of_a_cell() {
     let folder = Dir::new();
     let path = folder.text("oblong.tif");
-    let cells = vec![0; 256 * 256 * 4];
+    let cells = [vec![0; 256 * 256 * 4]];
     for sides in [[2.0, 7.0], [7.0, 2.0]] {
         std::fs::write(&path, tiff(1, sides, [900.0, 2300.0], 1, &cells)).unwrap();
         let taken = json!({"algoname": "transform_with", "connect": "r"});

@@ -3988,8 +3988,8 @@ one before, by Y and then X. "X, then Y" is the order that D308 replaced.
 
 The memory was measured once, on 4,000,000 points 10 m apart, each alone in its
 cells, as the most that the resident set held less the columns: 156 bytes for each
-point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 says 284
-at most.
+point, and 233 with a `freeze_distance` of 0, on 1 and on 8 threads. AL-9 said 284
+at most, and says 272 since the squares and cells are counted by the area.
 
 `Topography.las` in chunks of 100 m against the whole, cells of 327,184 that are
 more than 1 mm and 1 m apart, and that have data in one only:
@@ -4502,6 +4502,64 @@ third two runs of the commit with D376 on the same day, one at a time.
 
 The third row is 2 to 4 % above the one run without stages that lead, though
 nothing leads there: single runs differ by as much.
+
+A stage that leads and removes nothing cost memory all the same: up to 9 % more
+than none. The batches of a chunk were joined when the last was decoded, and
+what they had taken stayed with glibc beside the chunk. They are joined as they
+are decoded now, in groups of a million points. The same tile as one chunk, 8
+threads, a budget of 12 GiB, `summarise` with `z_p95` at the end, on 2026-12-24;
+highest memory in MiB, one run before and two after. "Before" is the merge of
+P3c-4, commit 8223bdfa.
+
+| Pipeline | Estimate | Before | After |
+|---|---|---|---|
+| no other stage | 1,468 | 1,934 | 1,527, 1,526 |
+| `delete_points` that removes nothing | 1,468 | 1,847 | 1,527, 1,535 |
+| four `double` added and set | 2,849 | 3,348 | 2,912, 2,912 |
+| `delete_points` of all but ground | 1,468 | 779 | 560, 558 |
+| `sort` | 2,763 | 1,989 | 1,532, 1,535 |
+| `write_las` | 2,100 | 2,925 | 2,160, 2,159 |
+
+- What is still above the estimate is 58 to 67 MiB. The estimate of `lasr plan`
+  is that of the chunk alone, with one unit at a time and without the decoders
+  and the program itself.
+- The CPU time of a `nothing` that has its chunk loaded did not grow, five runs
+  of each in turn: 2.5 to 3.4 s before and 2.2 to 2.7 after from LAS with 8
+  threads, 21.9 to 22.0 and 21.3 to 21.6 from LAZ with 32. The wall times
+  differed more from run to run than between the two, since other jobs ran.
+
+### What a surface and a search for the ground are planned with
+
+`lasr plan` counted the cells of the triangulation of `spikefree` and
+`classify_with_ptd` by the points, as if each lay far from the others. It counts
+them by the area since 2026-12-24, and so the squares of the density and the seeds.
+One chunk, 1 thread, `reader`, the stage and `summarise`, one run each; "tile" is
+8,103,641 points of a benchmark tile, "lattice" 1,000,000 points 0.15 m apart on
+flat ground, where almost every point becomes a vertex. MB. "Hard" is `res` 0.1,
+`freeze_distance` 3 and `height_buffer` 0.1, and `res` 5, `spacing` 0.05,
+`distance` 3 and `angle` 60. "Taken" is all that the process holds.
+
+| Stage | Points | Plan before | Plan | Taken |
+|---|---|---|---|---|
+| `spikefree` | tile | 2,602 | 1,244 | 804 |
+| `spikefree`, hard | tile | 2,731 | 1,373 | 534 |
+| `classify_with_ptd` | tile | 1,196 | 924 | 603 |
+| `classify_with_ptd`, hard | tile | 2,701 | 1,968 | 978 |
+| `spikefree` | lattice | | 195 | 137 |
+| `spikefree`, hard | lattice | | 215 | 146 |
+| `classify_with_ptd` | lattice | | 224 | 99 |
+| `classify_with_ptd`, hard | lattice | | 285 | 228 |
+
+- The plan counts every point as a vertex, or every candidate. That cloud is
+  real: on noisy flat ground the surface alone took 93 % of what its kernel
+  says, counted by the allocator (`crates/lasr-algo/tests/spikefree_memory.rs`),
+  and the search for the ground 88 % (`ptd_memory.rs`). Which cloud it is only
+  the points can tell.
+- The plan of a chunk does not have the raster that all chunks write to, which is
+  taken off the budget before them (EN-23) and is in what `lasr plan` leaves for
+  chunks. It counts where a raster is long and narrow: a strip of 1 m by 10 km at
+  0.1 m has 196 tiles of 1 MiB open, and `rasterize` took 227 MB on it, where the
+  same points and as many cells on 100 by 100 m took 43.
 
 ## P3-2: the exit of phase 3 beside lasR
 

@@ -829,6 +829,13 @@ A file that does not meet the points, that has no such band, or that is turned
 is an error before anything is read. Nothing is converted: when the file is
 known to have another CRS than the points, a warning says so.
 
+Damage in a file is an error as far as the file can tell it. One with Deflate
+has checksums, and wrong cells are found. ZSTD, as GDAL and lasR write it, and
+LZW have none: some damage is an error and some gives other values. For files
+that are to be kept or sent, write them with Deflate, or convert them:
+`gdal_translate -co COMPRESS=DEFLATE in.tif out.tif`. In a file that is not
+compressed nothing tells damaged cells.
+
 A compressed file is unpacked in strips or tiles, and those that later chunks
 need again are kept, in an eighth of the memory at most. When they do not fit, a
 warning names the `--memory` that is enough. A file in tiles needs the least, and

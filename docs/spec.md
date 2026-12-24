@@ -3792,8 +3792,29 @@ decoded once per run even with buffers, saves little (OQ-9).
   is unpacked once, an error of it being that of all who wait, and the ones not
   used for longest go first. Chunks lie side by side, and a strip runs through
   all of them: kept with the strips that a row of chunks meets, each is unpacked
-  once, and else once for every chunk. Damage is an error that names the file
-  and the strip or tile.
+  once, and else once for every chunk.
+
+  Damage is an error that names the file and the strip or tile, as far as the
+  file can tell it. A strip or tile with Deflate or ZSTD is read to the end of
+  its data, also when that holds more than the cells, which some programs write:
+  what is beyond them is thrown away, at most as much as a whole strip or tile
+  and 1 MiB. Data that just stops behind the cells, without its end or its
+  checksum, is read, as by GDAL. What each compression can tell:
+
+  - Deflate ends with a checksum of all its bytes, which is compared. A wrong
+    one is an error, and so is data that goes on after the cells and does not
+    end. GDAL does not look at what goes on after the cells, but no program is
+    known that writes such data without its end or with a wrong checksum, and a
+    changed byte does.
+  - A ZSTD frame can have a checksum, which is compared, and can say its length,
+    which has to be right; otherwise as with Deflate. GDAL and lasR write no
+    checksum: of such a frame about a fifth of the changed bytes in the test
+    give other cells unseen.
+  - LZW has no checksum: codes that cannot be are an error, and more than half
+    of the changed bytes give other cells. What follows the cells is not looked
+    at: libtiff wrote the code that ends the data a bit too short until version
+    4.0.7, where the code before it filled a width.
+  - Cells that are not compressed, and the tags, have nothing that tells damage.
 
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
@@ -4297,9 +4318,11 @@ Before reading any point the planner decides what to read and how.
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
-  The sources come in the reading order of FX-16, but in the order of the
-  catalog when a stage goes by the points around a point (FX-17 to FX-24, ST-19,
-  D345); `head n` counts in the reading order in either case.
+  They come into the cloud as they are decoded: about a million points wait for
+  it at most, and those that come before their turn. The sources come in the
+  reading order of FX-16, but in the order of the catalog when a stage goes by
+  the points around a point (FX-17 to FX-24, ST-19, D345); `head n` counts in
+  the reading order in either case.
   The stages at the start of the pipeline that can lead, up to the last of them
   that can delete points, do their work before that, on each batch as it is
   decoded, and only what they leave comes into the cloud: a point that
@@ -5862,7 +5885,7 @@ The stages are parts of phase 3.
   stage that goes over the points in passes leaves out those for which nothing
   changed since the start of the pass before, which gives the result of going
   over all of them, whatever the size of the cells in which the changes are
-  noted. The memory is known beforehand (EN-13): at most 156 bytes for each
+  noted. The memory is known beforehand (EN-13): at most 160 bytes for each
   point, of which 64 are for the cells.
 - **AL-9.** `lasr_algo::spikefree` gives the surface of `spikefree` as heights
   at places or at the centres of the cells of a grid. First goes in the highest
@@ -5891,8 +5914,13 @@ The stages are parts of phase 3.
   a point on its south or east edge is in the last row or column (D306, D325). A
   point beyond the box, as one of a buffer around a query, is in a cell beyond:
   it does not make the last one denser.
-  The points go in on one thread; sorting them and filling the cells use all. At
-  most 284 bytes are held for each point (EN-13), those of AL-8 included.
+  The points go in on one thread; sorting them and filling the cells use all.
+  The memory is known beforehand (EN-13) by the points and the area: at most 272
+  bytes for each point, those of AL-8 included, and 120 where many lie in a
+  square metre. So much is taken when every point becomes a vertex, as on flat
+  ground. In a forest most fall into frozen triangles and a third to two thirds
+  is taken; how many do is not known before the points are read, so that the
+  estimate stays at the most.
 - **AL-10.** `lasr_algo::ptd` finds the ground for `classify_with_ptd`, step by
   step as lasR: the lowest point of each cell of `spacing` is a candidate; the
   lowest candidates of the cells of `res`, in two grids half a cell apart, are
@@ -5914,11 +5942,14 @@ The stages are parts of phase 3.
   matters (V322), the classes are lasR's (V344, D320). On points
   that lie at regular places many do, and more ground points differ than the 1 in
   1,000 of D320, though the ground is as good. A caller can stop it. The memory
-  is known beforehand (EN-13): at most 301 bytes for each candidate, of which
-  there is one in a cell of `spacing`, and for 4,000 virtual points, or 24 bytes
-  for each point and 8 for each candidate where that is more. The 45,243,335
-  points of a benchmark tile of 1 km² so take 4.8 GB at 0.25 m, not the 13.6 GB
-  of as many candidates.
+  is known beforehand (EN-13): at most 278 bytes for each candidate, of which
+  there is one in a cell of `spacing`, and 214 where many lie in a square metre;
+  108 for each seed where that is more than the search for outliers takes; and
+  as much for 4,000 virtual points; or 24 bytes for each point and 8 for each
+  candidate where that is more. The 45,243,335 points of a benchmark tile of 1
+  km² so take 3.5 GB at 0.25 m, not the 9.7 GB of as many candidates. It is
+  taken when every candidate is ground, as on a bare slope, which only the
+  points can tell.
 
   For users of the stage: which ground points are taken for outliers is partly
   chance, in lasR as here, and moves the surface through the ground points by
@@ -9307,6 +9338,15 @@ P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
   what a chunk is estimated to hold then, and 6.5 what calls these stages get.
 - EN-49: the time of a stage that gets batches is a sum over calls at once.
 - New: OQ-314, answered by D358. After the review: D376, how far the stages lead.
+- EN-26, after the second look: the batches of a chunk come together as they are
+  decoded, and no longer all at its end. A stage that leads and removes nothing
+  took up to 9 % more memory than none; it takes the same now.
+- AL-9 and AL-10 count the cells of the triangulation, the squares and the seeds
+  by the area. The plan of a `spikefree` on a dense tile falls by half, that of
+  a `classify_with_ptd` by a quarter; neither goes below what a bare lattice
+  takes.
+- IO-59 says what each compression can tell of damage. A strip or tile whose data
+  holds more than its cells was read without a look at its checksum.
 
 P3c-1b, the stages on voxels and cells (2026-12-24):
 
