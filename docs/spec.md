@@ -4677,8 +4677,11 @@ are marked (DM-10).
   point has a rank, made by SplitMix64 over the seed of the stage (EN-41) and
   its X, Y and Z, and the least rank is the first, equal ones in the order of
   the cloud. As many points stay as in lasR, but not the same ones. lasR
-  shuffles pieces of `shuffle_size` points, which saves time there and not here.
-  The buffer need is that of FX-17.
+  shuffles pieces of `shuffle_size` points (V374), which saves time there and
+  not here: with the default of 10,000 it goes through the points nearly as they
+  lie in the file and in memory, and is quicker on one thread. That is no fault
+  of the kernels: with a shuffle of all points it takes longer than they do. The
+  buffer need is that of FX-17.
 
   For the rank each coordinate is rounded to a whole number of decimal steps of
   a hundredth of the first digit of the scale (0.0001 for scales of 0.01 and
@@ -6003,6 +6006,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V361 | The buffer of a run is the largest need of its stages, though a stage sees points near the end of the buffer that an earlier one chose without its neighbours (`Engine::need_buffer`, read) | The needs of stages that change points by their neighbours add up (EN-15, OQ-325) | A chunked run equals an unchunked one |
 | V362 | A value that a stage cannot use passes: any `operator` of `filter_grid` but `min` is `max` (`mean` kept the 3,042 points of `max`), a `method` of `sampling_voxel` is ignored, a negative `n` of `classify_with_ivf` classifies nothing, a `class` of 300 becomes 255, and a `shuffle_size` of 3 × 10⁹ wraps below 0, the order of the cloud (all run in the reference image on `Topography.las`) | An error before the run; no `operator` is `max`, as in lasR | A mistyped value would give another result in silence |
 | V363 | The buffer of a chunk that is a circle is that of any other, `res` for a stage on cells (`need_buffer`, read), so that the far corner of a cell that holds a point of the circle can lie beyond it | The diagonal of the cell (FX-17, D340); the cells of `rasterize` stay as in lasR (D143) | A point is judged by its whole cell |
+| V374 | `shuffle_size` of `sampling_voxel`, `sampling_pixel` and `sampling_poisson`, 10,000 when absent, shuffles pieces of so many points, so that points from the start of the file stay more often, and which stay depends on the chunk. It is also why lasR is quick there on one thread: on 45,243,335 points of a benchmark tile 9.9 s of CPU time for `sampling_poisson` at 2 m, 4.9 s for `sampling_voxel` at 2 m and 6.9 s for `sampling_pixel` at 0.5 m, and 41, 18 and 17 s with a shuffle of all | Any number above 0 is one random order of all points (FX-18, D271): 23, 11 and 10 s | The points kept do not depend on the chunk or on the order of the file |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
