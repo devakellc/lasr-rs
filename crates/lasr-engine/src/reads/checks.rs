@@ -92,6 +92,11 @@ pub(crate) fn change(
         Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, descriptors),
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
+        // Of some of the points.
+        Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+            let class = canonical::CLASSIFICATION;
+            attributes::plan_edit(schema, class.name(), false, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }
@@ -128,6 +133,20 @@ pub(super) fn crs(pipeline: &Pipeline, warnings: &mut Vec<ReadWarning>) -> Resul
         }
     }
     Ok(())
+}
+
+/// The first stage with a radius that lasR takes for another one (D288): one warning
+/// tells a user of lasR what the numbers of all are.
+pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
+    let mut stages = pipeline.stages().iter().enumerate();
+    stages.find_map(|(index, stage)| match stage.operation() {
+        // Both are the same for 1.
+        Operation::ClassifyWithIpf { radius, .. } if *radius != 1.0 => Some(ReadWarning::Radius {
+            stage: name(pipeline, index),
+            radius: *radius,
+        }),
+        _ => None,
+    })
 }
 
 /// The sources that have GPS times, by their encoding, each once and in the

@@ -118,10 +118,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`classify_with_sor` and `classify_with_ipf` (P3c-2)",
-        &["classify_ipf", "classify_sor", "hw_classify_ipf_filter"],
-    ),
-    (
         "`classify_with_csf` and `classify_with_ptd` (P3c-3c)",
         &[
             "classify_csf",
@@ -480,6 +476,16 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::ClassifyWithSor { k, m, class } => {
+            assert_eq!(*k as f64, number("k", 10.0));
+            assert_eq!(*m, number("m", 3.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            assert_eq!(*radius, number("radius", 1.0));
+            assert_eq!(*n as f64, number("n", 0.0));
+            assert_eq!(f64::from(*class), number("class", 18.0));
         }
         Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
         other => panic!("an operation that is not compared: {other:?}"),

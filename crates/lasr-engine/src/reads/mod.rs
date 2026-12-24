@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Schema};
+use lasr_core::{BoundingBox, Crs, CrsKind, Schema};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
@@ -212,6 +212,83 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
     found.unwrap_or_default()
 }
 
+/// How far the stages reach beyond the core of a chunk (EN-15). One that changes points
+/// by what is around them leaves the others right only where it had all that it needs, so
+/// that what a later stage needs comes on top.
+/// `latitude` is that farthest from the equator, should the coordinates be angles.
+fn needs(
+    pipeline: &Pipeline,
+    crs: Option<&Crs>,
+    latitude: f64,
+    descriptions: &[Description],
+) -> Vec<Need> {
+    let by_area = queries(pipeline).is_empty();
+    // Of the CRS of the first source (DM-39), or of a `set_crs`.
+    let mut crs = crs.cloned();
+    let mut before = Need {
+        distance: 0.0,
+        cell: 0.0,
+    };
+    let mut needs = Vec::new();
+    for (stage, description) in pipeline.stages().iter().zip(descriptions) {
+        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+            // One that cannot be read was refused.
+            let given = Crs::given(*epsg, wkt.as_deref());
+            crs = given.ok().flatten().map(|given| given.crs);
+        }
+        let Some(of) = description.buffer else {
+            continue;
+        };
+        let own = if by_area { of.by_area } else { of.by_query };
+        let metres = of.metres / metres_of_unit(crs.as_ref(), latitude);
+        let need = Need {
+            distance: before.distance + own + metres,
+            cell: before.cell + of.cell,
+        };
+        if description.product == Product::None {
+            before = need;
+        }
+        needs.push(need);
+    }
+    needs
+}
+
+/// The metres in one unit of the coordinates: of a geographic CRS those of a degree of
+/// longitude at this latitude, which are fewer than those of one of latitude (D309). A
+/// CRS without a known unit counts as metres (D253).
+fn metres_of_unit(crs: Option<&Crs>, latitude: f64) -> f64 {
+    let info = crs.map(Crs::info);
+    if info.is_some_and(|info| info.horizontal_kind == Some(CrsKind::Geographic)) {
+        return 111_320.0 * latitude.abs().min(89.0).to_radians().cos();
+    }
+    let unit = info.and_then(|info| info.linear_unit.as_ref());
+    unit.map_or(1.0, |unit| unit.factor)
+}
+
+/// The Y farthest from 0 in the box of a run: of the sources, or of the queries where
+/// they reach less far.
+fn farthest_y(catalog: &Catalog, queries: &[Query]) -> f64 {
+    let of = |b: &BoundingBox| b.ymin().abs().max(b.ymax().abs());
+    let of_sources = catalog.sources().iter().map(|s| of(&s.bounds()));
+    let of_sources = of_sources.fold(0.0, f64::max);
+    let of_queries = queries.iter().map(|query| match query {
+        Query::Circle { y, radius, .. } => y.abs() + radius,
+        Query::Rectangle(bounds) => of(bounds),
+    });
+    of_queries
+        .reduce(f64::max)
+        .map_or(of_sources, |of_queries| of_queries.min(of_sources))
+}
+
+/// Whether a need in metres takes its unit from the CRS of the catalog: that of a stage
+/// before every `set_crs`.
+fn converts_by_catalog(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
+    let all = pipeline.stages().iter().zip(descriptions);
+    let mut before =
+        all.take_while(|(stage, _)| !matches!(stage.operation(), Operation::SetCrs { .. }));
+    before.any(|(_, d)| d.buffer.is_some_and(|need| need.metres > 0.0))
+}
+
 /// The depth limit of the reader (IO-35).
 fn depth(pipeline: &Pipeline) -> Option<u32> {
     let mut stages = pipeline.stages().iter();
@@ -262,6 +339,7 @@ impl<'c> ReadPlan<'c> {
         let descriptions = describe(pipeline);
         let mut warnings = Vec::new();
         checks::crs(pipeline, &mut warnings)?;
+        warnings.extend(checks::radius(pipeline));
         let mut of_points = pipeline.stages().iter().zip(&descriptions);
         let needs_points = of_points
             .any(|(stage, d)| d.reads_points && !matches!(stage.operation(), Operation::Reader(_)));
@@ -277,15 +355,12 @@ impl<'c> ReadPlan<'c> {
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            let needs = descriptions.iter().filter_map(|d| d.buffer);
-            let needs = needs.map(|need| Need {
-                distance: if queries.is_empty() {
-                    need.by_area
-                } else {
-                    need.by_query
-                },
-                cell: need.cell,
-            });
+            // A VPC may leave the CRS to the file (DM-39).
+            if converts_by_catalog(pipeline, &descriptions) {
+                catalog.fill_those(sources, |index| index == 0)?;
+            }
+            let latitude = farthest_y(catalog, queries);
+            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
             Buffer::new(options.buffer, needs)?
         };
         let cutting = Cutting {
@@ -406,7 +481,9 @@ impl<'c> ReadPlan<'c> {
             | Operation::RemoveAttributes(_)
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
-            | Operation::RemoveRgb => false,
+            | Operation::RemoveRgb
+            | Operation::ClassifyWithSor { .. }
+            | Operation::ClassifyWithIpf { .. } => false,
         })
     }
 

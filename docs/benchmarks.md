@@ -3624,7 +3624,9 @@ one of the reader alone (0.11 s). Seconds.
 | `classify_with_ipf`, `radius` 1, `n` 6 | 0.57, 0.40 | 4.88, 5.20 |
 
 - Both find 2,788 points with `classify_with_sor`. With `classify_with_ipf`
-  lasr-rs finds 30,925 and lasR 30,924.
+  lasr-rs finds 30,925 and lasR 30,924. The one more has 6 neighbours within the
+  radius and a seventh at 1 m to the step of the scale, which is outside here
+  (D290) and inside for lasR's `f64`.
 - At most 30 bytes a point for `sor` and 19 for `ipf`, the index included.
 - A loop over all points takes 26 ms for one of them, or 13 hours for all.
 

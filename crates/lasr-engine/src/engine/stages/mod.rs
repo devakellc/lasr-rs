@@ -4,6 +4,7 @@
 mod attributes;
 mod delete;
 mod info;
+mod noise;
 mod summarise;
 
 use std::fmt;
@@ -78,6 +79,10 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            some(noise::ipf(setup, *radius, *n, *class))
+        }
         Operation::Rasterize { .. } | Operation::WriteLas { .. } => {
             return Err(Refused {
                 stage: setup.name(),

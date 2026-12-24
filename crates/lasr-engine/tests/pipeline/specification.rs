@@ -31,7 +31,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
-/// The least that a stage of phase 2 needs.
+/// The least that a stage that is built needs.
 pub(super) fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
         "build_catalog" => json!({"files": ["a.las"]}),
@@ -83,7 +83,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" {
+            // Of a later phase, and here already.
+            if phase == "2" || notes == "Built" {
                 if name != "build_catalog" {
                     read(&with(least(name))).unwrap_or_else(|e| panic!("{e}"));
                 }
@@ -114,17 +115,18 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 18, "the stages of phase 2");
-    assert_eq!(refused.len(), 31, "{refused:?}");
+    assert_eq!(
+        supported, 20,
+        "the 18 stages of phase 2, and those built since"
+    );
+    assert_eq!(refused.len(), 29, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
         "classify_with_csf",
         "classify_with_ptd",
-        "classify_with_ipf",
         "classify_with_ivf",
-        "classify_with_sor",
         "filter_grid",
         "focal",
         "hulls",
@@ -218,7 +220,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
         let shape = found.unwrap_or_else(|| panic!("no shape for `{stage}`.`{key}`"));
         shape.replace(", or string", "")
     };
-    let phase2 = [
+    let built = [
         "build_catalog",
         "reader",
         "info",
@@ -236,11 +238,13 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
         "nothing",
         "rasterize",
         "write_las",
+        "classify_with_sor",
+        "classify_with_ipf",
     ];
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !phase2.contains(&stage) {
+            if !built.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();

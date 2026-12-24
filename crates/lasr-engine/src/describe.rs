@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet};
+use lasr_algo::{Function, MetricSet, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -177,11 +177,14 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
+    /// What becomes of a point goes by the others around it (FX-23, FX-24).
+    Neighbours,
 }
 
-/// The buffer that a `rasterize` needs (FX-15), in the unit of the
-/// coordinates.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The buffer that a stage needs, in the unit of the coordinates but for
+/// [`metres`](Self::metres): a `rasterize` (FX-15), for which the ways of cutting a run
+/// differ, or one that goes by the points around a point.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
     pub by_query: f64,
@@ -190,6 +193,28 @@ pub struct BufferNeed {
     pub by_area: f64,
     /// The size of the cells, of which the tolerance of EN-15 is a part.
     pub cell: f64,
+    /// A length in metres, whatever the unit of the coordinates, which is added
+    /// (D253).
+    pub metres: f64,
+}
+
+impl BufferNeed {
+    /// This distance, in the unit of the coordinates.
+    pub fn of(distance: f64) -> Self {
+        Self {
+            by_query: distance,
+            by_area: distance,
+            ..Self::default()
+        }
+    }
+
+    /// This distance in metres (D253).
+    pub fn of_metres(metres: f64) -> Self {
+        Self {
+            metres,
+            ..Self::default()
+        }
+    }
 }
 
 /// Why a chunk must not be cut by the automatic split (EN-12).
@@ -256,6 +281,9 @@ const POINT_OF_CELL: f64 = 8.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
+
+/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
+const SOR_BUFFER: f64 = 10.0;
 
 impl Description {
     /// That of a stage.
@@ -381,6 +409,30 @@ impl Description {
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
             }
+            Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not noise keep theirs.
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
+                d.loads = Some(Loads::Neighbours);
+                // The points that are found.
+                d.memory.per_point += MASK;
+                if let Operation::ClassifyWithIpf { radius, .. } = operation {
+                    d.buffer = Some(BufferNeed {
+                        // For the tolerance: a distance is found without the rounding
+                        // that the region of a chunk has.
+                        cell: *radius,
+                        ..BufferNeed::of(*radius)
+                    });
+                    d.memory.per_point += for_each(|n| ipf::bytes(n, n));
+                } else {
+                    d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    // The mean of all distances (D254).
+                    d.needs_order = true;
+                    // The buffers of the threads are in `Execute::needs`.
+                    d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
+                }
+            }
         }
         let added = d.attributes.adds.iter();
         d.memory.per_point += added.map(|a| width(a.storage())).sum::<f64>();
@@ -397,6 +449,16 @@ impl Description {
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];
+
+const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// The bytes for each point of what `bytes` says of many points.
+fn for_each(bytes: impl Fn(usize) -> u64) -> f64 {
+    // The largest there are: a tree of just more points than a power of 2 has the most
+    // nodes for each.
+    let points = (1 << 20) + 1;
+    bytes(points) as f64 / points as f64
+}
 
 /// Adds what these metrics read.
 fn read_metrics(description: &mut Description, metrics: &Metrics) {
@@ -440,6 +502,7 @@ fn buffer(res: f64, window: f64, files: Files) -> BufferNeed {
             half + aligned
         },
         cell: res,
+        metres: 0.0,
     }
 }
 
