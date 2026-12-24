@@ -4245,8 +4245,8 @@ runs, and of seven as built.
 
 What is still to be measured on a quiet machine, once the stages of phase 3 are
 there, so that lasR runs once for all. **Nothing here is measured yet**: the
-scripts ran on tiles cut to a million points each, on a machine that others used,
-and with a remote query of 2 MB.
+scripts ran on tiles cut to a million points each, on a machine that others
+used, and with a remote query of 2 MB.
 
 ```sh
 sg docker -c 'tools/bench/lasr-ept/build.sh'       # once, some minutes, before
@@ -4254,8 +4254,9 @@ sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
 sg docker -c 'LASR_RS_DATA=DATA PIECES="rest hosts" tools/bench/night.sh OTHER'
 ```
 
-It is in pieces of two and a half hours at most, each of which can run alone, in any order,
-when the machine is free for so long. Without `PIECES` it runs the first five.
+It is in pieces of two and a half hours at most, each of which can run alone, in
+any order, when the machine is free for so long. Without `PIECES` it runs the
+first five.
 
 | Piece | Script, parts | For | Length, estimated |
 |---|---|---|---|
@@ -4268,33 +4269,33 @@ when the machine is free for so long. Without `PIECES` it runs the first five.
 | `rest` | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 35 min |
 | `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
 
-The first five take seven and three quarter hours. The lengths follow from the CPU time on cut
-tiles, from the times of P0-6 and P3-0 and from the bounds of each run; those of
-`ivf` and of the voxels are a guess. `hosts` needs no quiet machine. The most of
-`raster` is one thread: with `ROUNDS=5` a piece is shorter by two sevenths, but
-then no round may be disturbed.
+The first five take seven and three quarter hours. The lengths follow from the
+CPU time on cut tiles, from the times of P0-6 and P3-0 and from the bounds of
+each run; those of `ivf` and of the voxels are a guess. `hosts` needs no quiet
+machine. The most of `raster` is one thread: with `ROUNDS=5` a piece is shorter
+by two sevenths, but then no round may be disturbed.
 
 - **Before the night**, at any hour, since nothing is timed: lasR's check of the
-  points of the full tiles, without which `engine.sh` measures nothing. It passed
-  on 2026-12-24, on 8 CPUs of a busy machine in 45 minutes:
-  `CPUS=0-7 PARTS="tile tiles" ROUNDS=0 tools/bench/engine.sh OUT`.
-- **A stage that is not there yet** is left out by `terrain.sh`, which its tables
-  and the last lines say.
-- **What hangs**: a process that takes 55 minutes is ended and its part given up,
-  which the tables say; the next part begins. When docker starts no container
-  within three minutes, the parts that need it are given up at once.
+  points of the full tiles, without which `engine.sh` measures nothing. It
+  passed on 2026-12-24, on 8 CPUs of a busy machine in 45 minutes: `CPUS=0-7
+  PARTS="tile tiles" ROUNDS=0 tools/bench/engine.sh OUT`.
+- **A stage that is not there yet** is left out by `terrain.sh`, which its
+  tables and the last lines say.
+- **What hangs**: a process that takes 55 minutes is ended and its part given
+  up, which the tables say; the next part begins. When docker starts no
+  container within three minutes, the parts that need it are given up at once.
 - **Idle**: the whole machine, from the first part to the last. Each part waits
   up to ten minutes while others keep more than half a CPU busy, then ends its
   piece; the next is still begun. `remote` also needs a network that
   nothing else uses.
 - **Memory and disk**: 6 GB in `/dev/shm`, freed at the end, and 24 GB of memory
   available, that among them. On disk the logs, a few MB, and 5 GB for `target`
-  when nothing is built yet; the two images share 2 GB, and that of lasR's branch
-  adds some 100 MB.
-- **Network**: 9.5 GB at most, but for what is asked again. From the bucket of the
-  USGS five times 391 MB with `lasr` and some 570 MB with lasR (P0-6), 4.8 GB; from
-  that of NOAA five times some 400 MB, 2 GB; and by `hosts.py` up to 1.35 GB from
-  each, of which the size of the tiles decides half.
+  when nothing is built yet; the two images share 2 GB, and that of lasR's
+  branch adds some 100 MB.
+- **Network**: 9.5 GB at most, but for what is asked again. From the bucket of
+  the USGS five times 391 MB with `lasr` and some 570 MB with lasR (P0-6), 4.8
+  GB; from that of NOAA five times some 400 MB, 2 GB; and by `hosts.py` up to
+  1.35 GB from each, of which the size of the tiles decides half.
 - The tree must have no changes, and `OUT` must not exist. What came out is in
   `tables.md` in the directory of each piece in `OUT`; the logs go to
   `tools/bench/results`.
@@ -4307,30 +4308,33 @@ then no round may be disturbed.
   Everything with a target also runs on N + 1 CPUs, as in P1-11, where that made
   1.70 of 1.82 at 16 threads, and the faster of the two is what `lasr` is held
   against.
-- **No verdict without a comparison that passed**: QR-1 and the engine's QR-7 need
-  the points of both to be the same, QR-3, QR-6 and the program's QR-7 the cells,
-  and the DTM the tolerance of the exit of phase 3. Nor is there one for a trial on
-  CPUs that were given, for fewer than five rounds that count, or when a peak or the
-  requests of a run are not known; the tables say which it was, and
-  `tools/bench/test_tables.py` tries each on logs with one thing wrong.
-- **A peak counts** whatever disturbed its round. That of lasR includes R, some 200
-  MiB before anything runs, and is held against `lasr` with and without it.
+- **No verdict without a comparison that passed**: QR-1 and the engine's QR-7
+  need the points of both to be the same, QR-3, QR-6 and the program's QR-7 the
+  cells, and the DTM the tolerance of the exit of phase 3. Nor is there one for
+  a trial on CPUs that were given, for fewer than five rounds that count, or
+  when a peak or the requests of a run are not known; the tables say which it
+  was, and `tools/bench/test_tables.py` tries each on logs with one thing wrong.
+- **A peak counts** whatever disturbed its round. That of lasR includes R, some
+  200 MiB before anything runs, and is held against `lasr` with and without it.
 - Every second round runs in the opposite order.
-- **The compression of rasters is not the same**: `lasr` writes Deflate at level 6,
-  lasR ZSTD at level 9, which its code fixes. The log has the size of both files.
+- **The compression of rasters is not the same**: `lasr` writes Deflate at level
+  6, lasR ZSTD at level 9, which its code fixes. The log has the size of both
+  files.
 - **QR-3**: "lasR's best strategy" is the fastest of `concurrent_points(n)`,
-  `concurrent_files(n)`, with whole tiles and with chunks of 500 m, and, with four
-  files, `nested(4, n / 4)` for the same number of threads, and `sequential()` for
-  one. The peak is held against that of the same strategy.
-- **QR-6**: the speed-up of the raster, and of the raster with `write_las` to one
-  LAZ file for each tile, over that of `examples/compute.rs` of `lasr-engine` in
-  the same round: a loop on 8 KiB for each thread, which waits for nothing.
-- **QR-5**: `lasr run --threads 16` at default settings, five times, each followed
-  by lasR's branch `parallel-ept-acquisition` with `concurrent_files(16)`, whose
-  best time was 154.7 s on the machine of P0-6. The report gives the requests and
-  the retries. It does not give the longest attempt: a run that is over within
-  80 s, the least that IO-8 allows an attempt before its body, had none beyond
-  the bounds; of a longer run the table says "not known" (OQ-345).
+  `concurrent_files(n)`, with whole tiles and with chunks of 500 m, and, with
+  four files, `nested(4, n / 4)` for the same number of threads, and
+  `sequential()` for one. The peak is held against that of the same strategy.
+- **QR-6**: the speed-up of the raster, and of the raster with `write_las` to
+  one LAZ file for each tile, over that of `examples/compute.rs` of
+  `lasr-engine` in the same round: a loop on 8 KiB for each thread, which waits
+  for nothing.
+- **QR-5**: `lasr run --threads 16` at default settings, five times, each
+  followed by lasR's branch `parallel-ept-acquisition` with
+  `concurrent_files(16)`, whose best time was 154.7 s on the machine of P0-6.
+  The report gives the requests and the retries. It does not give the longest
+  attempt: a run that is over within 80 s, the least that IO-8 allows an attempt
+  before its body, had none beyond the bounds; of a longer run the table says
+  "not known" (OQ-345).
 - lasR's branch is commit `67b1cb14` of its public repository, the head of its
   pull request 313, version 0.22.0. The image of `tools/reference` has v0.23
   alone, which fetches one tile after the other and took 3,662 s at `d106d8a4`.
@@ -4353,12 +4357,12 @@ one chunk, on 1, 4 and 16 threads, lasR with `concurrent_points(n)`.
 | `sor`, `ipf`: `classify_with_sor`, `classify_with_ipf` | 500 by 500 m | `summarise` |
 | `ivf`, `voxels`: `classify_with_ivf`, `sampling_voxel` | a tile | `summarise` |
 
-- Only `dtm` has a target: no more time than lasR on 1 and 8 threads, by the exit
-  of phase 3. Of the others the tables give the time, the CPU time and the peak
-  beside lasR's.
-- `summarise` costs little and gives the points of each class. Reading alone with
-  it is timed beside, so that the stage's own time can be told: QR-1 and QR-2 are
-  measured by the piece `engine`.
+- Only `dtm` has a target: no more time than lasR on 1 and 8 threads, by the
+  exit of phase 3. Of the others the tables give the time, the CPU time and the
+  peak beside lasR's.
+- `summarise` costs little and gives the points of each class. Reading alone
+  with it is timed beside, so that the stage's own time can be told: QR-1 and
+  QR-2 are measured by the piece `engine`.
 - The smaller files are for the stages that take lasR long. On 200 by 200 m, one
   thread, `spikefree` took it 19 s and `classify_with_ptd` 13 (P3-0).
 - In the first round, on one thread, the cells of the rasters and the points of
@@ -4376,11 +4380,12 @@ dataset 10418, 28,363,120,672 points in EPSG:6334, and in it the square of 750 m
 around (600,000, 6,590,000), for which `lasr plan` expects 20 million points and
 370 MiB. Its page, <https://registry.opendata.aws/noaa-coastal-lidar>, read on
 2026-12-24, says that the data "are open to the public and can be used as
-desired", asks to be named where they are used or passed on unaltered, and allows
-no hint of an endorsement. It names no limit of requests. The requests are anonymous.
+desired", asks to be named where they are used or passed on unaltered, and
+allows no hint of an endorsement. It names no limit of requests. The requests
+are anonymous.
 
-Part 7 runs the square five times at default settings, by `lasr` alone. Part 8 is
-runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the
+Part 7 runs the square five times at default settings, by `lasr` alone. Part 8
+is runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the
 defaults of the product (`crates/lasr-io/src/scheduler/hosts.rs`), against the
 tiles of both datasets. Each run ends after 600 MB, or after its time:
 
@@ -4399,8 +4404,8 @@ tiles of both datasets. Each run ends after 600 MB, or after its time:
   and not what a host does to an hour of full load.
 - `absent` shows the limit of the scheduler, not a run with `--allow-missing`.
 - Runs 1 and 2, refusals at 8 to 64 requests in flight, are not in the night:
-  `whole.py run LOG --parts remote --connections 8 16 32 64`, with `--query FILE`
-  for another dataset, some 400 MB each.
-- The IGN of France, whose server is not S3, was left out: its terms ban an address
-  for five minutes after more than 5 downloads in 5 s, and do not say whether a
-  range request is one.
+  `whole.py run LOG --parts remote --connections 8 16 32 64`, with `--query
+  FILE` for another dataset, some 400 MB each.
+- The IGN of France, whose server is not S3, was left out: its terms ban an
+  address for five minutes after more than 5 downloads in 5 s, and do not say
+  whether a range request is one.
