@@ -191,3 +191,27 @@ triangles: one chunk 16297 chunks 100 buffer 60 written 16296 different 16296 mi
 buffer 5 point 9456 distances 9 to 12: [2.19462981 2.34582608 2.34582608 2.43162497]
 buffer 10 point 9456 distances 9 to 12: [2.19462981 2.34582608 2.34582608 2.43162497]
 buffer 20 point 9456 distances 9 to 12: [2.19462981 2.34582608 2.34582608 2.43162497]
+== l.py
+points 37657 with a tie at the tenth 16
+lambda1 largest relative difference 5.9e-08 above 1e-5: 0
+lambda2 largest relative difference 5.9e-08 above 1e-5: 0
+lambda3 largest relative difference 5.9e-08 above 1e-5: 0
+anisotropy largest relative difference 5.6e-08 above 1e-5: 0
+planarity largest relative difference 5.9e-08 above 1e-5: 0
+sphericity largest relative difference 5.9e-08 above 1e-5: 0
+linearity largest relative difference 5.9e-08 above 1e-5: 0
+omnivariance largest relative difference 5.9e-08 above 1e-5: 0
+curvature largest relative difference 5.9e-08 above 1e-5: 0
+eigensum largest relative difference 5.9e-08 above 1e-5: 0
+normal: largest 1 - |cos| 4.5e-08 inclination, up to 180 - it: 3.8e-06
+== m.py
+crown 0 without a feature, cells 51 of which with a centre beyond the box 2
+crown 1 without a feature, cells 9 of which with a centre beyond the box 2
+crown 2 without a feature, cells 7 of which with a centre beyond the box 3
+crown 3 without a feature, cells 4 of which with a centre beyond the box 2
+crown 90 without a feature, cells 23 of which with a centre beyond the box 1
+crown 132 without a feature, cells 11 of which with a centre beyond the box 2
+crown 218 without a feature, cells 25 of which with a centre beyond the box 3
+crown 827 without a feature, cells 12 of which with a centre beyond the box 3
+four tiles by file [('geojson', 4536), ('gpkg', 4383)]
+four tiles in one chunk [('geojson', 4536), ('gpkg', 4514)]

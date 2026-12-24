@@ -4172,4 +4172,12 @@ than in one chunk (OQ-354). Chunks of 50 m:
 
 `svd` with `k` 10 on `MixedConifer.las`, points whose features differ from those
 of one chunk, chunks of 50 m: buffer 0 2,181 of 37,657, 1 m 323, 2 m 41, 5 m and
-more 1. That point has its tenth and eleventh neighbour equally far.
+more 1. That point has its tenth and eleventh neighbour equally far. The
+formulas of FX-35 in numpy give every one of the ten scalar features within 6 ×
+10⁻⁸ relative of lasR's, `f32`, and the normal and the inclination up to the
+sign, on the 37,641 points without such a tie.
+
+On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
+each of their crowns has cells whose centre is beyond the box of the file
+(V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
+4,383 by file and 4,514 in one chunk (V381).
