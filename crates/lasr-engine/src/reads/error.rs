@@ -216,6 +216,9 @@ pub enum ReadWarning {
         /// The sources with times of each.
         sources: GpsSources,
     },
+    /// A stage of a run of several chunks that keeps other points than in one of a
+    /// single chunk (D272).
+    DependsOnChunks(StageName),
 }
 
 impl fmt::Display for ReadWarning {
@@ -236,6 +239,12 @@ impl fmt::Display for ReadWarning {
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
+            ),
+            Self::DependsOnChunks(stage) => write!(
+                f,
+                "{stage} takes the points in their order (`shuffle_size` 0): which ones it keeps \
+                 depends on how the run is cut into chunks, and two on either side of an edge can \
+                 be nearer than its distance; a random order avoids both"
             ),
         }
     }

@@ -4,6 +4,7 @@ use std::any::Any;
 use std::fmt;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+use lasr_algo::sampling::Order;
 use lasr_core::{Crs, PointCloud, Schema};
 
 use crate::describe::Description;
@@ -325,6 +326,15 @@ impl<'p, 'c> Setup<'p, 'c> {
     pub fn name(&self) -> StageName {
         name(self.plan.pipeline(), self.index)
     }
+
+    /// The CRS of the points where the stage is, as [`StageRun::crs`] gives it.
+    ///
+    /// # Errors
+    ///
+    /// None in a pipeline that was planned.
+    pub fn crs(&self) -> Result<Option<Crs>, Error> {
+        crs(self.plan.pipeline(), self.index, self.plan.catalog().crs())
+    }
 }
 
 pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
@@ -332,6 +342,22 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
         number: None,
         algoname: String::new(),
     })
+}
+
+/// The CRS of the points at a stage, `of_points` being that of the points read.
+fn crs(pipeline: &Pipeline, stage: usize, of_points: Option<&Crs>) -> Result<Option<Crs>, Error> {
+    let before = pipeline.stages().iter().take(stage);
+    let set = before.rev().find_map(|stage| match stage.operation() {
+        Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
+        _ => None,
+    });
+    match set {
+        Some(given) => {
+            let given = given.map_err(|error| Error::Run(Box::new(error)))?;
+            Ok(given.map(|given| given.crs))
+        }
+        None => Ok(of_points.cloned()),
+    }
 }
 
 /// The products of the stages of a chunk, by the places of the stages (EN-32).
@@ -381,6 +407,14 @@ impl<'c> StageChunk<'c> {
     /// [`Execute::points`] (EN-41).
     pub fn seed(&self) -> u64 {
         self.running.seed(self.batch)
+    }
+
+    /// The random order in which the stage looks at points, the same for every chunk
+    /// of the run (D271), so that two agree on a voxel that they share.
+    pub fn random_order(&self) -> Order {
+        // Pipelines are shorter than that.
+        let stage = u32::try_from(self.stage).unwrap_or(u32::MAX);
+        Order::of_stage(self.running.runner().seed_of_run(), stage)
     }
 
     /// The file that the stage writes for this chunk, or for the run; `None` when it
@@ -487,18 +521,7 @@ impl<'r> StageRun<'r> {
     ///
     /// None in a pipeline that was planned.
     pub fn crs(&self) -> Result<Option<Crs>, Error> {
-        let before = self.pipeline.stages().iter().take(self.stage);
-        let set = before.rev().find_map(|stage| match stage.operation() {
-            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
-            _ => None,
-        });
-        match set {
-            Some(given) => {
-                let given = given.map_err(|error| Error::Run(Box::new(error)))?;
-                Ok(given.map(|given| given.crs))
-            }
-            None => Ok(self.crs.cloned()),
-        }
+        crs(self.pipeline, self.stage, self.crs)
     }
 
     /// Prints a text on standard error now, such as that of `info`.

@@ -19,8 +19,9 @@ use serde_json::value::RawValue;
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
-    CatalogOptions, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline, PipelineError,
-    PipelineWarning, Query, Stage, StageName, StopCondition, UNUSED_FILTER,
+    CatalogOptions, Extreme, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline,
+    PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName, StopCondition,
+    UNUSED_FILTER,
 };
 
 /// What a document holds.
@@ -451,11 +452,84 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "sampling_voxel" => {
+            // lasR has one method here, and reads none.
+            pixel_method(object, &["random"])?;
+            Operation::SamplingVoxel {
+                res: object.required("res", Object::number)?,
+                shuffle_size: shuffle_size(object)?,
+            }
+        }
+        "sampling_pixel" => Operation::SamplingPixel {
+            res: object.required("res", Object::number)?,
+            method: pixel_method(object, &["random", "min", "max"])?,
+            use_attribute: object.text("use_attribute")?.unwrap_or_else(|| "Z".into()),
+            shuffle_size: shuffle_size(object)?,
+        },
+        "sampling_poisson" => Operation::SamplingPoisson {
+            distance: object.required("distance", Object::number)?,
+            shuffle_size: shuffle_size(object)?,
+        },
+        "filter_grid" => Operation::FilterGrid {
+            res: object.required("res", Object::number)?,
+            operator: match object.text("operator")?.as_deref() {
+                // The default of the stage; that of lasR's function is `min`.
+                None | Some("" | "max") => Extreme::Highest,
+                Some("min") => Extreme::Lowest,
+                Some(other) => {
+                    let reason = format!(
+                        "`operator` must be `min` or `max`, and is '{}'",
+                        quote(other)
+                    );
+                    return Err(reason.into());
+                }
+            },
+        },
+        "classify_with_ivf" => {
+            let all = object.number("res")?.unwrap_or(5.0);
+            let mut side = |key| object.number(key).map(|side| side.unwrap_or(all));
+            let res = [side("res_x")?, side("res_y")?, side("res_z")?];
+            let n = object.integer("n")?.unwrap_or(6);
+            let class = object.integer("class")?.unwrap_or(18);
+            // How lasR counts, which changes no result.
+            object.boolean("force_map")?;
+            Operation::ClassifyWithIvf {
+                res,
+                n: u32::try_from(n).map_err(|_| "`n` must be a number of points from 0")?,
+                class: u8::try_from(class).map_err(|_| "`class` must be a class from 0 to 255")?,
+            }
+        }
+        "sort" => Operation::Sort {
+            spatial: object.boolean("spatial")?.unwrap_or(true),
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
         other => return Err(Fault::Unsupported(None, catalogue::unsupported(other))),
     })
+}
+
+/// The `method` of a stage `sampling_*`, one of those `allowed`.
+fn pixel_method(object: &mut Object<'_>, allowed: &[&str]) -> Result<PixelMethod, Fault> {
+    let method = object.text("method")?;
+    let method = method.as_deref().unwrap_or("random");
+    match method {
+        _ if !allowed.contains(&method) => {
+            let names: Vec<String> = allowed.iter().map(|name| format!("`{name}`")).collect();
+            let names = names.join(" or ");
+            let reason = format!("`method` must be {names}, and is '{}'", quote(method));
+            Err(reason.into())
+        }
+        "min" => Ok(PixelMethod::Min),
+        "max" => Ok(PixelMethod::Max),
+        _ => Ok(PixelMethod::Random),
+    }
+}
+
+/// The `shuffle_size` of a stage `sampling_*`.
+fn shuffle_size(object: &mut Object<'_>) -> Result<i32, Fault> {
+    let size = object.integer("shuffle_size")?.unwrap_or(10_000);
+    Ok(i32::try_from(size).map_err(|_| "`shuffle_size` is out of range")?)
 }
 
 /// The queries of a reader, circles first (DM-19).

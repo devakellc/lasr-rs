@@ -2,6 +2,7 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cells;
 mod delete;
 mod info;
 mod summarise;
@@ -78,6 +79,16 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        // Without `spatial` it does nothing (ST-20).
+        Operation::Sort { spatial: false } => None,
+        Operation::Sort { spatial: true } => some(cells::sort(setup)?),
+        Operation::SamplingVoxel { .. }
+        | Operation::SamplingPixel { .. }
+        | Operation::SamplingPoisson { .. }
+        | Operation::FilterGrid { .. } => some(cells::keep(setup)),
+        Operation::ClassifyWithIvf { res, n, class } => {
+            some(cells::isolated(setup, *res, *n, *class))
+        }
         Operation::Rasterize { .. } | Operation::WriteLas { .. } => {
             return Err(Refused {
                 stage: setup.name(),

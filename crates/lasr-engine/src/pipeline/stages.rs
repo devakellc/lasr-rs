@@ -29,7 +29,9 @@
 use lasr_core::{Attribute, BoundingBox};
 
 use super::json::{scaling, storage};
-use super::{Metrics, Operation, PipelineError, Query, Stage, StageName, StopCondition};
+use super::{
+    Extreme, Metrics, Operation, PipelineError, PixelMethod, Query, Stage, StageName, StopCondition,
+};
 
 type Result = std::result::Result<Stage, PipelineError>;
 
@@ -341,6 +343,101 @@ pub fn write_las(
         gps_time_type: None,
     };
     Stage::new(operation, owned(filter), ofile)
+}
+
+/// Keeps one point of each voxel (FX-18). lasR's `res` is 2, its `method` always
+/// `random`, and its `shuffle_size` the largest `i32`; one of 0 or less takes the
+/// order of the points.
+///
+/// # Errors
+///
+/// A `res` that is not above 0.
+pub fn sampling_voxel(res: f64, filter: &[&str], shuffle_size: i32) -> Result {
+    let operation = Operation::SamplingVoxel { res, shuffle_size };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps one point of each cell (FX-18, FX-19). lasR's `res` is 2, its `method`
+/// `random`, its `use_attribute` `Z`, and its `shuffle_size` as above.
+///
+/// # Errors
+///
+/// A `res` that is not above 0, a `min` or `max` of no attribute.
+pub fn sampling_pixel(
+    res: f64,
+    filter: &[&str],
+    method: PixelMethod,
+    use_attribute: &str,
+    shuffle_size: i32,
+) -> Result {
+    let operation = Operation::SamplingPixel {
+        res,
+        method,
+        use_attribute: use_attribute.to_owned(),
+        shuffle_size,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps points no two of which are nearer than a distance (FX-20). lasR's is 2, and
+/// its `shuffle_size` as above.
+///
+/// # Errors
+///
+/// A `distance` that is not above 0, or whose square is no number.
+pub fn sampling_poisson(distance: f64, filter: &[&str], shuffle_size: i32) -> Result {
+    let operation = Operation::SamplingPoisson {
+        distance,
+        shuffle_size,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Keeps the highest or the lowest point of each cell (FX-19); lasR's is the lowest.
+/// The points that do not match the filter go too.
+///
+/// # Errors
+///
+/// A `res` that is not above 0.
+pub fn filter_with_grid(res: f64, operation: Extreme, filter: &[&str]) -> Result {
+    let operation = Operation::FilterGrid {
+        res,
+        operator: operation,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Gives a class to the points with few others around (FX-21). `res` holds the side of
+/// a voxel, or three; lasR's are 5, its `n` is 6 and its class 18.
+///
+/// # Errors
+///
+/// Neither one side nor three, one that is not above 0.
+pub fn classify_with_ivf(res: &[f64], n: u32, classification: u8, filter: &[&str]) -> Result {
+    let res = match *res {
+        [side] => [side; 3],
+        [x, y, z] => [x, y, z],
+        _ => {
+            let reason = "`res` holds neither one side nor three";
+            return Err(refused("classify_with_ivf", reason));
+        }
+    };
+    let operation = Operation::ClassifyWithIvf {
+        res,
+        n,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
+}
+
+/// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's
+/// `spatial` is true.
+///
+/// # Errors
+///
+/// None.
+pub fn sort_points(spatial: bool) -> Result {
+    plain(Operation::Sort { spatial })
 }
 
 /// Does nothing but ask for points, for tests.

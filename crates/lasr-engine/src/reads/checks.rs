@@ -6,7 +6,7 @@
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::{Crs, Schema};
@@ -19,7 +19,7 @@ use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::Names;
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, Stage, StageName};
+use crate::pipeline::{Operation, Pipeline, PixelMethod, Stage, StageName};
 use crate::plan::{Chunk, box_to_read};
 use crate::summarise::Summarise;
 
@@ -76,6 +76,24 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
+/// Whether what a stage leaves depends on how the run is cut, whatever the buffer: a
+/// `sampling_poisson` in the order of the points (D272).
+fn depends_on_chunks(operation: &Operation) -> bool {
+    matches!(operation, Operation::SamplingPoisson { shuffle_size, .. } if *shuffle_size <= 0)
+}
+
+/// The value by which a `sampling_pixel` chooses.
+fn compared(operation: &Operation) -> Option<Operand> {
+    match operation {
+        Operation::SamplingPixel {
+            method: PixelMethod::Min | PixelMethod::Max,
+            use_attribute,
+            ..
+        } => Operand::parse(use_attribute),
+        _ => None,
+    }
+}
+
 /// What a stage does to the attributes of points of this schema.
 pub(crate) fn change(
     stage: &Stage,
@@ -92,6 +110,11 @@ pub(crate) fn change(
         Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, descriptors),
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
+        // Of some of the points.
+        Operation::ClassifyWithIvf { .. } => {
+            let class = canonical::CLASSIFICATION;
+            attributes::plan_edit(schema, class.name(), false, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }
@@ -231,11 +254,20 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
+    // The stages whose points depend on the chunks, and how many chunks come to each.
+    let mut depend: Vec<(usize, usize)> = (0..)
+        .zip(plan.pipeline.stages())
+        .filter(|(_, stage)| depends_on_chunks(stage.operation()))
+        .map(|(index, _)| (index, 0))
+        .collect();
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
+        for (stage, chunks) in &mut depend {
+            *chunks += usize::from(stopped.is_none_or(|stopped| stopped > *stage));
+        }
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
 
@@ -303,6 +335,9 @@ pub(super) fn chunks(
             sources,
         });
     }
+    for (stage, _) in depend.into_iter().filter(|&(_, chunks)| chunks > 1) {
+        warnings.push(ReadWarning::DependsOnChunks(name(plan.pipeline, stage)));
+    }
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())
 }
@@ -339,6 +374,9 @@ fn stages(
         };
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
+        }
+        if let Some(value) = compared(stage.operation()) {
+            unread.extend(value.unread(&schema));
         }
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));

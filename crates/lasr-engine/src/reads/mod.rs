@@ -234,6 +234,28 @@ fn whole_number(estimate: f64) -> u64 {
     estimate.max(0.0).ceil() as u64
 }
 
+/// How far the stages reach beyond the core of a chunk (EN-15). One that changes or
+/// removes points by what is around them leaves the others right only where it had all
+/// that it needs, so that what a later stage needs comes on top.
+fn needs(descriptions: &[Description], by_query: bool) -> impl Iterator<Item = Need> {
+    let mut before = Need {
+        distance: 0.0,
+        cell: 0.0,
+    };
+    descriptions.iter().filter_map(move |d| {
+        let of = d.buffer?;
+        let distance = if by_query { of.by_query } else { of.by_area };
+        let need = Need {
+            distance: before.distance + distance,
+            cell: before.cell + of.cell,
+        };
+        if d.product == Product::None {
+            before = need;
+        }
+        Some(need)
+    })
+}
+
 /// The most threads that open sources side by side.
 const OPENERS: usize = 16;
 
@@ -277,16 +299,7 @@ impl<'c> ReadPlan<'c> {
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            let needs = descriptions.iter().filter_map(|d| d.buffer);
-            let needs = needs.map(|need| Need {
-                distance: if queries.is_empty() {
-                    need.by_area
-                } else {
-                    need.by_query
-                },
-                cell: need.cell,
-            });
-            Buffer::new(options.buffer, needs)?
+            Buffer::new(options.buffer, needs(&descriptions, !queries.is_empty()))?
         };
         let cutting = Cutting {
             chunk: options.chunk,
@@ -395,7 +408,9 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
-            | Operation::Rasterize { .. } => true,
+            | Operation::Rasterize { .. }
+            // Its cells are 50 m in the unit of the CRS.
+            | Operation::Sort { spatial: true } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
             | Operation::StopIf(_)
@@ -406,7 +421,13 @@ impl<'c> ReadPlan<'c> {
             | Operation::RemoveAttributes(_)
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
-            | Operation::RemoveRgb => false,
+            | Operation::RemoveRgb
+            | Operation::SamplingVoxel { .. }
+            | Operation::SamplingPixel { .. }
+            | Operation::SamplingPoisson { .. }
+            | Operation::FilterGrid { .. }
+            | Operation::ClassifyWithIvf { .. }
+            | Operation::Sort { spatial: false } => false,
         })
     }
 

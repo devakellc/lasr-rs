@@ -14,11 +14,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet};
+use lasr_algo::{Function, MetricSet, Operand, isolated};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
+use crate::pipeline::{Metrics, Operation, Pipeline, PixelMethod, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -177,10 +177,16 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
+    /// What becomes of a point goes by the others of its voxel or cell, or around it
+    /// (FX-17 to FX-21).
+    Neighbours,
+    /// The points are put in another order (FX-22).
+    Order,
 }
 
-/// The buffer that a `rasterize` needs (FX-15), in the unit of the
-/// coordinates.
+/// The buffer that a stage needs, in the unit of the coordinates: a `rasterize`
+/// (FX-15), for which the ways of cutting a run differ, or one that goes by the points
+/// of voxels or cells.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
@@ -216,8 +222,8 @@ pub struct Memory {
     /// For each point, the columns that it adds included.
     /// [`for_schema`](Self::for_schema) adds what goes by the schema.
     pub per_point: f64,
-    /// Whether it removes points: the columns are then written anew, one after
-    /// the other (DM-10).
+    /// Whether it removes points, or puts them in another order: the columns are then
+    /// written anew, one after the other (DM-10).
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates.
     pub per_area: f64,
@@ -253,6 +259,16 @@ const SAMPLE: f64 = 16.0;
 
 /// The cell of a point and its place among those of the cell.
 const POINT_OF_CELL: f64 = 8.0;
+
+/// A value of a point.
+const VALUE: f64 = 8.0;
+
+/// The points put together by their voxels or cells (FX-17), or an array of the cells
+/// that takes no more, and the point that each keeps.
+const GROUPED: f64 = 40.0;
+
+/// The neighbours of the voxels, when each point has one to itself (FX-17).
+const AROUND: f64 = 60.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
@@ -381,6 +397,62 @@ impl Description {
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
             }
+            Operation::SamplingVoxel { res, .. } => {
+                // A random order is made of all three.
+                d.attributes.reads = filtered(&XYZ);
+                goes_by_neighbours(d, *res, *res);
+                d.memory.compacts = true;
+            }
+            Operation::SamplingPixel {
+                res,
+                method,
+                use_attribute,
+                ..
+            } => {
+                d.attributes.reads = match (method, Operand::parse(use_attribute)) {
+                    (PixelMethod::Min | PixelMethod::Max, Some(value)) => {
+                        d.memory.per_point += VALUE;
+                        filtered(&[canonical::X, canonical::Y, value.name()])
+                    }
+                    _ => filtered(&XYZ),
+                };
+                goes_by_neighbours(d, *res, *res);
+                d.memory.compacts = true;
+            }
+            Operation::SamplingPoisson {
+                distance,
+                shuffle_size,
+            } => {
+                d.attributes.reads = filtered(&XYZ);
+                // Whether a point stays depends on others at any distance, and in a
+                // random order hardly on those beyond this (D272).
+                let reach = if *shuffle_size > 0 { 5.0 } else { 1.0 };
+                goes_by_neighbours(d, reach * distance, *distance);
+                d.memory.per_point += AROUND;
+                d.memory.compacts = true;
+            }
+            Operation::FilterGrid { res, .. } => {
+                d.attributes.reads = filtered(&XYZ);
+                goes_by_neighbours(d, *res, *res);
+                d.memory.compacts = true;
+            }
+            Operation::ClassifyWithIvf { res, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not isolated keep theirs.
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
+                goes_by_neighbours(d, isolated::buffer(*res), res[0].max(res[1]));
+                d.memory.per_point += AROUND;
+            }
+            Operation::Sort { spatial } => {
+                if *spatial {
+                    d.attributes.reads = filtered(&[canonical::X, canonical::Y]);
+                    d.loads = Some(Loads::Order);
+                    d.needs_order = true;
+                    d.memory.per_point += GROUPED;
+                    d.memory.compacts = true;
+                }
+            }
         }
         let added = d.attributes.adds.iter();
         d.memory.per_point += added.map(|a| width(a.storage())).sum::<f64>();
@@ -397,6 +469,22 @@ impl Description {
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];
+
+const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// Says of a stage that what it does to a point goes by those up to `reach` around it,
+/// in voxels, cells or distances of the size `cell` (FX-17 to FX-21). Of equal points
+/// the first counts.
+fn goes_by_neighbours(d: &mut Description, reach: f64, cell: f64) {
+    d.loads = Some(Loads::Neighbours);
+    d.buffer = Some(BufferNeed {
+        by_query: reach,
+        by_area: reach,
+        cell,
+    });
+    d.needs_order = true;
+    d.memory.per_point += GROUPED;
+}
 
 /// Adds what these metrics read.
 fn read_metrics(description: &mut Description, metrics: &Metrics) {
