@@ -36,13 +36,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Crs, CrsKind, Schema};
+use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
-use lasr_io::las::Region;
+use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Product, describe_with};
+use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe_with};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
@@ -127,6 +127,19 @@ pub struct ChunkEstimate {
     /// The bytes that it needs for each point that a loaded chunk keeps, with the
     /// stage that needs most.
     pub per_point: f64,
+    /// The bytes of the cells that a streaming chunk gathers for merged rasters in
+    /// a run that keeps going (D269); they are no part of [`memory`](Self::memory).
+    pub gathered: u64,
+}
+
+impl ChunkEstimate {
+    /// That of a chunk of a run that keeps going.
+    #[must_use]
+    pub fn gathering(mut self) -> Self {
+        self.memory = self.memory.saturating_add(self.gathered);
+        self.gathered = 0;
+        self
+    }
 }
 
 /// What a chunk reads.
@@ -239,8 +252,9 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
     found.unwrap_or_default()
 }
 
-/// The buffer that each stage needs, with that of the stages that it reads from
-/// (EN-15, ST-10).
+/// The buffer that each stage needs, with that of the stages that it reads from, and of
+/// the earlier ones that change points by what is around them: these leave the others
+/// right only where they had all that they need (EN-15, ST-10).
 /// `latitude` is that farthest from the equator, should the coordinates be angles.
 fn needs(
     pipeline: &Pipeline,
@@ -266,8 +280,10 @@ fn needs(
             };
             // The buffer lies along the axes of what is read. A cell of the points that
             // a matrix turned lies across them, and its corners are farther away
-            // (D323).
-            let is_turned = need.cell > 0.0 && pipeline.moved_before(index).is_some_and(is_turned);
+            // (D323). Around a point there is no axis.
+            let is_turned = need.cell > 0.0
+                && description.loads != Some(Loads::Neighbours)
+                && pipeline.moved_before(index).is_some_and(is_turned);
             let grown = if is_turned { SQRT_2 } else { 1.0 };
             Need {
                 distance: grown * distance + need.metres / factor,
@@ -275,7 +291,8 @@ fn needs(
             }
         }));
     }
-    add_up(&own, |stage| pipeline.connection(stage))
+    let changes = |stage: usize| descriptions[stage].product == Product::None;
+    add_up(&own, |stage| pipeline.connection(stage), changes)
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -406,6 +423,7 @@ impl<'c> ReadPlan<'c> {
     ) -> Result<Self, ReadError> {
         let mut warnings = Vec::new();
         checks::crs(pipeline, &mut warnings)?;
+        warnings.extend(checks::radius(pipeline));
         let mut of_points = pipeline.stages().iter().zip(&descriptions);
         let needs_points = of_points
             .any(|(stage, d)| d.reads_points && !matches!(stage.operation(), Operation::Reader(_)));
@@ -646,6 +664,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
             | Operation::RemoveRgb
+            | Operation::ClassifyWithSor { .. }
+            | Operation::ClassifyWithIpf { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. } => false,
         })
@@ -998,6 +1018,18 @@ impl<'c> ReadPlan<'c> {
             })
     }
 
+    /// Whether the points of a chunk keep the X and Y that their sources give
+    /// ([`PointCloud::source_places`](lasr_core::PointCloud::source_places)): a
+    /// stage puts them in cells (DM-29), and a source has another scale or offset
+    /// than the chunk, whose schema this is.
+    pub fn keeps_places(&self, chunk: &Chunk, of_chunk: &SchemaOfChunk) -> bool {
+        let stages = self.pipeline.stages().iter();
+        let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
+        let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
+        before.any(|stage| matches!(stage.operation(), Operation::Rasterize { .. }))
+            && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
+    }
+
     /// Whether a stage writes the points of the run to one file.
     fn writes_merged(&self, stage: usize) -> bool {
         self.descriptions[stage].product == Product::Points(Files::Merged)
@@ -1222,8 +1254,8 @@ impl<'c> ReadPlan<'c> {
     pub(crate) fn product_memory(&self, stage: usize, chunk: &Chunk, points: u64) -> u64 {
         let memory = &self.descriptions[stage].memory;
         // The area of a region without end is none too.
-        let area = match memory.per_area > 0.0 {
-            true => memory.per_area * self.area_at(stage, chunk),
+        let area = match memory.product_per_area > 0.0 {
+            true => memory.product_per_area * self.area_at(stage, chunk),
             false => 0.0,
         };
         // Saturates.
@@ -1233,26 +1265,46 @@ impl<'c> ReadPlan<'c> {
 
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
-        let schema = self.chunk_schema(chunk)?.schema;
+        let of_chunk = self.chunk_schema(chunk)?;
+        let places = if self.keeps_places(chunk, &of_chunk) {
+            SourcePlaces::BYTES as f64
+        } else {
+            0.0
+        };
+        let schema = of_chunk.schema;
         let mut per_point = width(schema.schema());
         // Points are decoded into the attributes of their source that the chunk
         // reads, which are no wider than those of the chunk but where a number
         // is converted.
         let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
         let schemas = checks::schemas(self.pipeline, schema.schema());
-        let (mut cells, mut products) = (0.0, 0.0);
+        let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
+        let mut products = 0.0;
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         let all = schemas.iter().zip(&self.descriptions).enumerate();
         for (index, (schema, d)) in all.take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
             // The area of a region without end is none too.
-            if d.memory.per_area > 0.0 {
-                cells += d.memory.per_area * self.area_at(index, chunk);
+            let of_area = |bytes: f64| match bytes > 0.0 {
+                true => bytes * self.area_at(index, chunk),
+                false => 0.0,
+            };
+            cells += of_area(d.memory.per_area + d.memory.product_per_area);
+            // A patch has the cells of the chunk or those of its points alone.
+            let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);
+            let of_points = of_point * reads.kept;
+            if self.mode == Mode::Streaming {
+                // Twice when it goes from one form to the other.
+                gathered += of_points.min(2.0 * all);
+            } else if of_points < all {
+                held += of_point;
+            } else {
+                cells += all;
             }
             products += d.memory.product_per_point;
         }
-        // They stay, whichever stage needs most.
-        per_point += products;
+        // Products stay, whichever stage needs most.
+        per_point += held + products + places;
         let points = match self.mode {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,
@@ -1275,6 +1327,7 @@ impl<'c> ReadPlan<'c> {
             decoding: whole_number(decoding),
             batch: whole_number(batch),
             per_point,
+            gathered: whole_number(gathered),
         })
     }
 }
@@ -1454,7 +1507,7 @@ mod tests {
             let (pipeline, mut descriptions) = behind_all(&file, matrices, BufferNeed::default());
             let last = descriptions.last_mut().unwrap();
             last.buffer = None;
-            (last.memory.per_area, last.memory.product_per_point) = (2.0, 8.0);
+            (last.memory.product_per_area, last.memory.product_per_point) = (2.0, 8.0);
             let sources = ByteSources::new(HttpSettings::default(), Environment::default());
             let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
             let settings = ReadSettings::default();

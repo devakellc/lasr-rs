@@ -58,11 +58,19 @@ fn resident_memory_follows_what_is_held() {
 }
 
 /// A machine that runs this has more than 64 MiB available and less than 16
-/// TiB: a count of pages or of KiB taken for bytes is below or above.
+/// TiB: a count of pages or of KiB taken for bytes is below or above. Others may have
+/// nearly all of it for a moment.
 #[test]
 fn available_memory_is_in_bytes() {
     let _alone = MEMORY.lock().unwrap();
-    let available = available_memory().unwrap();
+    let mut available = available_memory().unwrap();
+    for _ in 0..50 {
+        if available >= 64 * MIB {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        available = available_memory().unwrap();
+    }
     assert!((64 * MIB..16 << 40).contains(&available), "{available}");
     let total = total_memory().unwrap();
     assert!((available..16 << 40).contains(&total), "{total}");

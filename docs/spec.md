@@ -337,6 +337,8 @@ with evidence; the step is named.
 | D288 | What a radius of a neighbourhood is | The radius, in the unit of the coordinates. lasR hands it to its index as a squared one, so that 20 looks 4.47 far (V305): what a user of lasR wrote as r is √r here, which the documentation of each such stage says, and a run warns of once. Answers OQ-259 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D289 | In which numbers distances between points are compared | In the stored integers, so that ties and points at the radius are the same on every machine and in every chunk. Answers OQ-260 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D290 | A point exactly at the radius | It is outside: circles and spheres are open, boxes and triangles closed. Answers OQ-261 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D291 | An `m` of `classify_with_sor` that is no whole number | It is used as given, where lasR cuts it (V349). lasR's builders write whole numbers, for which both are the same. Answers OQ-311 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D292 | A point of `classify_with_sor` with fewer than `k` neighbours | The mean over those there are; a point that has none is not judged. lasR then classifies nothing, without a word (V350). Answers OQ-312 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D295 | How GeoTIFF files are read | By a reader of our own for the header, the directory and the tables, with `miniz_oxide` for Deflate, `weezl` for LZW and `ruzstd` for ZSTD; the crate `tiff` is not used. Without its native feature `tiff` does not unpack ZSTD, which lasR's own rasters are written with, so that the tiles of the commonest files would need a second path beside it, with the predictors, the bands and the byte orders done again. One path serves every compression, checks each length of a file before anything is allocated (QR-8), and reads the tables in pieces. The cost is some 2,100 lines to keep, comments included, which GDAL's files and a fuzz target test | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -357,11 +359,17 @@ with evidence; the step is named.
 | D314 | NaN in a raster file whose no-data value is another number | The reader gives the NaN that is in the file, as lasR does. What a stage does with it is said by the stage (P3a-4). Answers OQ-297 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D315 | A valid cell of exactly -9999 in a file whose no-data value is another | It becomes no-data, as in lasR, without a message: heights and other measures do not reach it. Answers OQ-298 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D316 | A raster whose CRS is only in a file beside it | The reader takes the CRS from the `.aux.xml` that `write_raster` writes (IO-56), so that lasr-rs reads its own rasters whole: `load_raster` compares the CRS with that of the points. A world file is still refused. Answers OQ-299 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D317 | The raster of a run whose every chunk `stop_if` stopped before the stage | No file is written, as for `write_las` (ST-9). Answers OQ-315 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D318 | The extension of a raster that is no `.vrt` | Only `.tif` and `.tiff`; any other is refused before the run. A pipeline made for lasR that names another meant another format. Answers OQ-316 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D319 | A run with `--keep-going` in which chunks failed and no other gave the raster a value | No file is written, an earlier one stays, and a warning says so, as OQ-199 for `write_las`: a raster of no-data could not be told from that of a place without points. Answers OQ-317 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D320 | How the classes of `classify_with_ptd` are compared with lasR's | The limit of 1 in 1,000 points holds for ground and outliers together. Which of them are outliers is compared one by one only on points of which none lies on a side of a triangle: elsewhere lasR's choice follows the order of its lists (V344), and with another compiler lasR differs from itself on two of three clouds. This is weaker than the exit was, which asked for all but 1 of 100 outliers on real clouds. On points at regular places the limit does not hold, and through the ground points the other outliers move the surface from lasR's by some centimetres on average and by up to 4 m at single places (V344, `docs/benchmarks.md`). Answers OQ-306 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D321 | A NaN in a raster file, for a stage that takes a value of it | It is no data, whether or not the file names it: the point takes the nearest cell with a value (D250). Files that hold NaN without saying so are common, and no height is meant by it. The reader keeps it (D314). Answers OQ-322 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D323 | The buffer of a stage of cells behind a matrix that turns | A need of whole cells or voxels, as those of `sampling_voxel`, `sampling_pixel`, `filter_grid` and `classify_with_ivf` are, grows by √2 where the matrices before the stage turn the points by another angle than a multiple of 90 degrees. A turn keeps distances, as D251 has it, but the buffer lies along the axes of what is read and the cells across them: `Topography.las` turned by 45 degrees in 36 chunks with cells and a buffer of 5 m had 78 cells with core points that lacked points, and none with 7.07 m. The need of a stage says whether it is one of cells. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D324 | The area of `summarise` behind a matrix | The area of the core regions times the absolute determinant of the part of the matrices that maps x and y: a scale changes the area and the densities, a turn neither, and one that tilts gives the area as seen from above. The box around the turned region, which lasR takes, holds places that were never read (V359). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D325 | The points on the outer edges of the cells of `spikefree` | The kernel takes the box of the run, not its corner alone, and a point on the south or east edge belongs to the last row or column, as in lasR and in a raster of the run (V287). The edges of a chunk change nothing, so that the cut does not matter. In a cell of its own such a point looks like sparse cover and freezes large triangles: 4 of 14,400 cells differed, by up to 5.7 m, with 48 points on these edges. Adds to D306 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D327 | A VRT after chunks failed with `--keep-going` | It lists the files of the other chunks, and a warning says which are missing. When no chunk has a file, no VRT is written and an earlier one stays. Answers OQ-318 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that a reader never finds a VRT that shows old and new files together. For that an older VRT of the same name is taken away before the first of the files that it may list is replaced: a run that is killed among the renames, or whose rename fails, then leaves no VRT, and in the second case the error says how many files are new. Where nothing was replaced yet, the older one is put back. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D329 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split | It is cut like others: with chunks of any kind the threshold is that of each, and a whole EPT dataset as one chunk may not fit in memory. The split target is a fixed number of points, so the classes are the same on every machine. The text on the stage for users says that the size of the chunks takes part in the threshold. Answers OQ-313 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D346 | A point whose cell a raster file has and the window of its chunk has not (EN-33) | It takes its own cell, as in lasR, which holds the whole raster. The window goes by the declared boxes, so points can be beside it when a header declares too small a box (DM-24), and when a stage changed Z before a matrix that tilts. The cells that these points are in, and those whose centres are around them, are read before the stage gets the points, in parts, and count in the chunk. The value of a neighbour (D250) is for a point beside the raster or whose cell has no data, never for one whose cell was not read | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows: the largest set that two chunks after each other share stands for it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
@@ -3484,6 +3492,9 @@ A file is decoded once per run even with buffers as long as the edge strips of
 the running chunks fit what waits (IO-50) and its neighbours are of one window
 of the plan: 4,096 chunks, 128 sources (OQ-9).
 
+A cache of the edge strips of every decoded file, with which each file would be
+decoded once per run even with buffers, saves little (OQ-9).
+
 ### 5.10 Writing point clouds
 
 - **IO-52.** `write_las` writes LAS or LAZ according to the extension, `.las` or
@@ -3588,6 +3599,41 @@ of the plan: 4,096 chunks, 128 sources (OQ-9).
   database of the reference image. A CRS of user-defined keys is left out, with
   a warning. Files whose grids are not whole cells apart, and a VRT of more than
   2,147,483,647 columns or rows, are errors.
+
+  The extension may be in capitals. A run has one VRT, so that its name can hold
+  no tag (EN-34), as in lasR. The files lie beside the name that the user gave.
+  When that name is a link, the VRT is written where the link leads (EN-36), and
+  names its files from there, which is where GDAL looks for them (run on GDAL
+  3.8.4). What of this is wrong is found before the run (EN-10).
+
+  The VRT and its files are one output: all of them are claimed (EN-35), and they
+  get their names together when the run ends, the files in the order of the
+  chunks and the VRT last (D328). A run that fails or is stopped before leaves
+  none of them, and an older VRT with its own files. An older VRT of the same name
+  may list the files that are replaced, so it is taken away before the first of
+  them is, under a temporary name beside it (EN-37), and removed at the end. No
+  VRT ever shows old and new files together, or names a file that is not there.
+  What the renames can leave:
+  - a process that is killed among them leaves new files, older ones that were
+    not replaced yet, and no VRT; the older VRT is then a `.part` file. Where no
+    file was there to be replaced, the older VRT has its name until the new one
+    takes it;
+  - a file that cannot get its name ends the run with an error, which says how
+    many of the files are new. The files after it, and the VRT, are not written.
+    The older VRT is put back when no file was replaced, and else removed, as the
+    error says too.
+
+  An older file that the new VRT does not list, as of a chunk that is no more,
+  stays: nothing says whose it is. What lies beside the VRT and its files goes as
+  IO-56 says.
+
+  A chunk that failed in a run that keeps going has no file, and the VRT lists
+  those of the others: it shows no data there, may be smaller for it, and a
+  warning says so (OQ-318). It lists none for a chunk that was stopped before the
+  stage (EN-47), nor for one whose core region is empty (EN-46). Without any file
+  there is no VRT, and an earlier one stays, with a warning unless all chunks
+  were stopped; so it is too when no query meets a source.
+
 - **IO-59.** `load_raster` reads the one band that is asked for, counted from 1,
   from GeoTIFF files, and only the window that a chunk needs (D295). What is
   read:
@@ -3656,6 +3702,7 @@ of the plan: 4,096 chunks, 128 sources (OQ-9).
   all of them: kept with the strips that a row of chunks meets, each is unpacked
   once, and else once for every chunk. Damage is an error that names the file
   and the strip or tile.
+
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 
@@ -3954,11 +4001,17 @@ Before reading any point the planner decides what to read and how.
   asked of servers for all of this, with the headers, as requests and bytes
   (EN-17).
 - **EN-15.** The buffer of a run is the largest of the user's value and the
-  needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`). A
-  stage states its need from its parameters. A stage that makes or changes the
+  needs of the stages that cannot stream. A stage states its need from its
+  parameters. To it are added the needs of the earlier stages that change or
+  remove points by their neighbours: what a stage sees must be right as far as
+  it looks, and what an earlier one did there is right only when that saw its
+  own neighbours too. Two `classify_with_ipf` of 3 m ask for 6 m. lasR takes the
+  largest need alone (`Engine::need_buffer`). A stage that makes or changes the
   cells of a raster counts from the cells a chunk writes, which reach up to one
-  cell beyond its core region (FX-15), and adds the need of the raster it
-  reads, when it reads one, to its own. The buffer is one number for the run:
+  cell beyond its core region (FX-15), and adds the need of the raster it reads,
+  when it reads one, to its own. Where that raster and earlier stages that
+  change points both have a need, the larger is added and not the two: a raster
+  made of such points holds theirs. The buffer is one number for the run:
   every stage that sees buffer points, and `write_las` with `keep_buffer`, gets
   more of them than in lasR when the need of another stage is larger here
   (D138, D142). The region that DM-23 tests is grown by
@@ -4110,10 +4163,12 @@ Before reading any point the planner decides what to read and how.
   once one of them has ended, and the run gives one warning, as that chunk
   starts; when none runs any more, it is asked again for half a second, since a
   thread leaves the system a moment after its chunk ended.
-- **EN-25.** A chunk whose estimate exceeds what EN-23 leaves runs alone. The
-  first of them is told before it starts, with its estimate and the memory that
-  there is, since the system may end the run for it; the warning suggests the
-  `chunk` option when it applies. When there were more, a second warning at the
+- **EN-25.** A chunk that needs more than EN-23 leaves, with one unit at a time
+  (EN-26) and 2.5 MiB for its decoder, runs alone. `lasr plan` tells the same
+  chunks; the memory that it lists for each is without the decoder. The first of
+  them is told before it starts, with its estimate and the memory that there is,
+  since the system may end the run for it; the warning suggests the `chunk`
+  option when it applies. When there were more, a second warning at the
   end of the run gives their number and the largest estimate. When the error of
   a chunk ended the run, the chunks after that one do not count; when a signal
   did, those count that the run had come to, which depends on time.
@@ -4121,7 +4176,8 @@ Before reading any point the planner decides what to read and how.
   assembled into one point cloud in unit order, then the stages run in order. As
   many units are in work at once as the memory for chunks allows, one at least;
   of a chunk that is beyond it with one (EN-25), as many as take an eighth of
-  what the rest of the chunk does.
+  what the rest of the chunk does. What they took a stage may use once all are
+  decoded: `rasterize` does for cells that hold a large part of the points.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -4152,6 +4208,8 @@ A stage provides:
   of the memory it needs per point and per unit of area;
 - its making from the read plan: it checks its parameters and connections, and
   creates nothing (EN-10);
+- `told`, called first: the memory budget of the run, and whether it keeps
+  going (EN-44);
 - `prepare`, called once before reading: it creates the files of the run that
   the stage writes, and their spill files. `needs` says what memory it takes
   beside the chunks and for each of them, and `sink` gives its ordered output
@@ -4159,7 +4217,10 @@ A stage provides:
 - the calls of a chunk: `begin`; `points`, on the thread pool, which gets the
   points and may change them; `take`, with what each call of `points` gave, in
   reading order; `end`; and `commit`, once every stage of the chunk has ended,
-  where the files of the chunk get their names (EN-37);
+  where the files of the chunk get their names (EN-37). `merge` comes last, when
+  every stage has committed: what a chunk adds to a product of the run that
+  cannot be taken back, such as the cells of a raster (D269). What goes wrong in
+  a chunk from there on ends the run, with `--keep-going` too;
 - the calls of the run, in a single thread: `join`, with the output of each
   chunk in the order of the chunks, while others still run (EN-31); after the
   last chunk `finish` of every stage, then `result` of every stage, which gives
@@ -4177,7 +4238,7 @@ calls of a chunk but `points` are made on its own thread, and may wait.
 
 | A chunk that | gives a stage |
 |---|---|
-| has no point, or none left (EN-46) | `begin`, `end` and `commit`, without `points` |
+| has no point, or none left (EN-46) | `begin`, `end`, `commit` and `merge`, without `points` |
 | a `stop_if` before the stage stopped (EN-47) | nothing, `join` included |
 | failed in a run that keeps going (EN-44) | `join` without an output |
 
@@ -4190,6 +4251,7 @@ pub trait Execute: Sync {
     type Output: Send;
     type Sum: Default + Send;
 
+    fn told(&mut self, run: RunKind);
     fn needs(&self, threads: usize) -> Needs;
     fn prepare(&mut self, files: &OutputFiles) -> Result<()>;
     fn sink(&self) -> Option<&dyn Ordered>;
@@ -4212,6 +4274,11 @@ pub trait Execute: Sync {
         state: Self::State,
     ) -> Result<Self::Output>;
     fn commit(
+        &self,
+        chunk: &StageChunk,
+        output: &mut Self::Output,
+    ) -> Result<()>;
+    fn merge(
         &self,
         chunk: &StageChunk,
         output: &mut Self::Output,
@@ -4347,17 +4414,20 @@ pub trait Execute: Sync {
   checked before reading. A spill file is made before anything is read (EN-10).
   They lose their name as they are created or, on Windows, when they are closed,
   so that nothing is left of them however the program ends. A per-chunk file is
-  committed when its chunk completes; a merged file at the end of the run.
+  committed when its chunk completes; a merged file, and a VRT with its files
+  (IO-58), at the end of the run.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
   and everything uncommitted is removed, with the directories that were created
   and are empty, unless the user asks to keep partial outputs, which are then
   left under their temporary names. Once the run has ended, nothing is created
-  or committed. A process that is killed (`kill -9`) removes nothing: its `.part`
-  files stay, and the directories it created, but no scratch file, and no
-  incomplete file under a final name. No later run removes a `.part` file, since
-  another run may be writing it.
+  or committed. A process that is killed (`kill -9`) removes nothing: its
+  `.part` files stay, and the directories it created, but no scratch file, and
+  no incomplete file under a final name. The files that a VRT lists are
+  per-chunk files that are committed at the end of the run, with it (IO-58), which
+  says what a process that is killed there leaves. No later run removes a `.part`
+  file, since another run may be writing it.
 
 ### 6.8 Determinism
 
@@ -4510,7 +4580,8 @@ pub trait Execute: Sync {
   has no window: lasR ends the run there with an error of GDAL (D203); no
   point cloud file is written for a chunk without core points (lasR writes one
   of 0 points for a chunk of buffer points, V35); a merged
-  raster covers the grid of DM-27 even when no chunk held a point.
+  raster covers the grid of DM-27 even when no chunk held a point, and also when
+  no query meets a source, so that there is no chunk.
 - **EN-47.** `stop_if` is decided at plan time, from the core box of the
   chunk (`outside_bbox`: the boxes do not meet, with strict comparisons) or
   its index (`chunk_id_below`: the index is less than `index − 1`). When
@@ -4900,6 +4971,31 @@ The stages of phase 3 and later ask them what is near a point or inside a shape:
   whose points are in a few of its cells is a tree in their place. What a query
   finds still takes its time.
 
+### 7.6 Noise
+
+The stages `classify_with_sor` and `classify_with_ipf` give a class to the points
+that `lasr_algo::sor` and `lasr_algo::ipf` find. The neighbours are the points
+that match the filter, and only these are found (V301, V307). A point is no
+neighbour of itself, and another at its place is one. Neither result depends on
+the number of threads (EN-40). Both use the k-d tree of SX-1, and ask it from the
+place of a point as it is stored, so that a point is at 0 from itself.
+
+- **FX-23.** `classify_with_sor` takes the mean distance of each point to its
+  `k` nearest neighbours in space, and finds the points whose mean is above that
+  of all means by more than `m` of their deviations, that of a sample. The mean
+  and the deviation are those of a chunk with its buffer, added up in the order
+  of the points (D254). `m` is used as given, with its decimals (V349, OQ-311).
+  Where there are fewer than `k` others the mean is over those there are, and a
+  point that is alone is not found (V350, OQ-312). A `k` below 2 is an error of
+  the stage, as in lasR. Beside the points it takes at most 34 bytes for each,
+  and in each thread room for 2(`k` + 1) neighbours of 16 bytes, or for all
+  points where there are fewer.
+- **FX-24.** `classify_with_ipf` finds the points that have at most `n`
+  neighbours nearer than `radius`, in the unit of the coordinates (D288); one at
+  the radius itself is outside (D290). A radius that is not above 0 is an error,
+  as in lasR. With a buffer of `radius` the result does not depend on how a run
+  is cut. Beside the points it takes at most 20 bytes for each.
+
 ## 8. Stage catalogue
 
 The phase is the one of the plan in which the stage is delivered. Parameters
@@ -4933,7 +5029,8 @@ this document says otherwise.
 | `focal` | `focal` | 3 | |
 | `pit_fill` | `pit_fill` | 3 | |
 | `spikefree` | `spikefree` | 3 | |
-| `classify_with_sor`, `classify_with_ipf`, `classify_with_ivf` | same | 3 | |
+| `classify_with_sor`, `classify_with_ipf` | same | 3 | |
+| `classify_with_ivf` | same | 3 | |
 | `classify_with_csf` | same | 3 | |
 | `classify_with_ptd` | same | 3 | |
 | `local_maximum` | `local_maximum`, `local_maximum_raster` | 4 | |
@@ -5076,7 +5173,13 @@ is an execution detail and does not change results.
   those that are missing as `u16` with a scale of 1 (lasR adds 16-bit signed
   integers with a scale of 0, V38).
 - **ST-8.** `rasterize`. Cells are computed from the points of DM-32 or
-  DM-33; a `.vrt` output follows IO-58.
+  DM-33; a `.vrt` output follows IO-58. An output with another extension than
+  `.vrt`, `.tif` and `.tiff`, in capitals or not, is refused before the run
+  (V353, OQ-316), and so is a raster that a GeoTIFF cannot hold. The raster of a
+  run is not written when `stop_if` stopped every chunk before the stage
+  (OQ-315), nor when a chunk failed in a run that keeps going and no other gave
+  a value: an earlier file stays under the name then, and a warning says that
+  none was written, as for ST-9.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
   chunk without core points (V35), nor for one of which the condition of the
   stage leaves no point (V253). The file of a run is written also when no chunk
@@ -5302,6 +5405,23 @@ the filters of cells, whose needs are in their own requirements.
   that pass the filter, and only these get the class (EN-29, V301). The mean and
   the deviation of `sor` are those of a chunk with its buffer, as in lasR
   (OQ-254).
+  - `class` is a class from 0 to 255, 18 by default; another is an error at plan
+    time, and so are a `k` below 2 and a `radius` that is not above 0 (FX-23,
+    FX-24). A run whose points have no classification is refused before it reads
+    a point.
+  - The points of the buffer are neighbours, and are judged like the others, so
+    that a later stage finds them as the chunk that owns them leaves them.
+  - With the buffer of `ipf`, `radius`, each point of a chunk has all neighbours
+    that count, and the classes are those of one chunk. With less, as with
+    `independent_files`, points at the edge of a chunk have too few, and more of
+    them are found.
+  - The 10 m of `sor`, converted to the unit of the CRS (D253), hold the `k`
+    neighbours of a point but where it is sparse: there the ones that are found
+    are farther, or fewer (D292), and the point is found sooner. The threshold is
+    that of the chunk with any buffer, so that points near it have another class
+    when the chunks are others, those of an automatic split included (OQ-313).
+  - A run with an `ipf` of another radius than 1 warns once, at its first such
+    stage, that lasR looks as far as the square root of the number (D288).
 - **ST-18.** `classify_with_csf`. The points that pass the filter and have `class`
   already are set to 0 first; ground gets `class`, but for points of class 9,
   which keep it, as in lasR. The classes are those of lasR on one thread
@@ -6159,6 +6279,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V343 | `classify_with_ptd` fails with "Invalid grid dimensions." when the points, or their middle moved by half of `res`, lie on one line along an axis at a whole number of units: 60 points along X at Y = 0 and `res` 5, or at Y = 0.5 (lasR's code compiled alone) | They are classified | Defect |
 | V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las`. Where the points lie at regular places the vertices differ too, 0.8 to 2.1 in 1,000 at steps of 10 cm and 58 to 93 on a grid of 1 m, and are as near to the true ground as lasR's (`docs/benchmarks.md`) | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
 | V345 | With a `res` of more than twice the width of the points and their ring `classify_with_ptd` divides by 0, and the ring loses its points or gets places that are no numbers (`make_buffer`, read) | A ring of at least the four corners | Defect |
+| V349 | `classify_with_sor` reads `m` as a whole number: on the 113 points of `edges/tiles/west.las` with `k` 8, `m` 0.5 and 0.99 classify the 45 points of 0, and 1.5 the 17 of 1 (run in the reference image). Its builder takes a whole number too | `m` as given (FX-23, D291) | A number that is written is used; the pipelines of lasR's builders give the same |
+| V350 | `classify_with_sor` with `k` as large as the number of points or larger classifies none, without a word: of 113 points `k` 112 finds 17, and 113 and 500 none (run in the reference image). The search returns nothing, and the mean of all is not a number | The mean over the neighbours there are (FX-23, D292) | A chunk of few points is not left out silently |
+| V353 | GDAL takes the format of a raster from the extension of its name (`GDALdataset::create_file`): `.img`, `.asc` and many more, and an unknown one ends the run | GeoTIFF for `.tif` and `.tiff`, a VRT for `.vrt`; anything else is refused before the run (ST-8) | The other formats need GDAL |
+| V354 | The files that a VRT lists appear under their names as the chunks are done, and the VRT at the end (`StageRaster::set_chunk`, `finalize`, read). A run that fails leaves new files beside an older VRT, or without one; one without any file ends with an error | All get their names together when the run ends; without any file no VRT is written (IO-58) | An older VRT never shows a part of a new run |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
 | V358 | `transform_with` a matrix that `check` false lets pass can move a coordinate beyond the 32 bits in which it is stored: with every coordinate of `Example.las` doubled, all 30 points get the same Y, 10,852,516.352, for about 10,496,001, and nothing is said (`transform_matrix_unchecked`; run in the reference image) | An error of the run that names the coordinate, the scale and the offset (ST-14) | Silent loss of data |
 | V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
@@ -6365,7 +6489,7 @@ they stay cheap:
 | OQ-235 | Which chunk is refused for a tile of an EPT dataset whose GPS times are of another encoding than those of the dataset (D137). Only the header of the tile says it, so it is found in the middle of the run. Options: (a) every chunk that gives the file a point and for which the reader kept a point of such a tile, as built, also when a stage before `write_las` dropped all points of the tile; (b) only when a point of the tile is written: the source of each point would have to go with it through every stage. Recommendation: (a): it refuses too much only where a stage drops a whole tile, the error says what to do, and `gps_time_type` writes the file. Answered on 2026-12-24 (D297): (a) | Answered; built |
 | OQ-239 | The memory of the store of a merged raster (IO-57), for which the specification has no number. Options: (a) 256 MiB at most for each raster, and a quarter of the budget for all those of a run, at least 2 MiB each, as built (`store_memory`): 8,192 × 8,192 cells of a metric that does not stream, or twice as many of `max`, `min` or `count`, need no scratch file with a budget of 1 GiB or more; (b) a share of the budget without the upper limit: fewer scratch files on large machines, and less for the chunks; (c) an option of the user. Recommendation: (a). Answered on 2026-12-24 (D267): (a) | Answered; built |
 | OQ-240 | A point on the outer edge of a raster that the rounding of the grid leaves outside (V287). Options: (a) it is in the last row or column when it lies less than 1e-6 of a cell beyond the edge, as built: a chunked and an unchunked run agree and no point is lost, and such cells differ from lasR's; (b) as lasR: the point is in no cell. Recommendation: (a). Answered on 2026-12-24 (D268): (a) | Answered; built |
-| OQ-241 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster (EN-44, IO-57). The store cannot take them back. Options: (a) the patches of a chunk that streams are gathered and merged once, when nothing of the chunk can fail any more, so that a failed chunk leaves nothing, as in the files of points; it takes the memory of the cells that the chunk wrote, 4 bytes for each and band; (b) batches are merged as they come, and the report names the chunk whose part of the raster is incomplete. The store takes both. Recommendation: (a). Answered on 2026-12-24 (D269): (a) with `--keep-going`, (b) without | Answered; to be built by P2b-3 |
+| OQ-241 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster (EN-44, IO-57). The store cannot take them back. Options: (a) the patches of a chunk that streams are gathered and merged once, when nothing of the chunk can fail any more, so that a failed chunk leaves nothing, as in the files of points; it takes the memory of the cells that the chunk wrote, 4 bytes for each and band; (b) batches are merged as they come, and the report names the chunk whose part of the raster is incomplete. The store takes both. Recommendation: (a). Answered on 2026-12-24 (D269): (a) with `--keep-going`, (b) without | Answered; built |
 | OQ-244 | How the bands of a raster lie in its file. lasR has them side by side, in tiles of 256 × 256 cells (V291). Options: (a) each band in tiles of its own, as built: a program that shows or reads one band of many reads its tiles alone, a tile of no-data in one band is left out of it, and what a tile takes in memory does not grow with the bands; (b) side by side: a program that wants every band of a few cells reads fewer tiles. Recommendation: (a). Answered on 2026-12-24 (D275): (a) | Answered; built |
 | OQ-245 | What else lies beside a raster that is replaced. IO-56 removes `<name>.tif.aux.xml`. Overviews (`.ovr`) and masks (`.msk`) made for the old raster with another program are taken by GDAL for those of the new one, so that a map shows the old raster when zoomed out; GDAL deletes them when it creates a raster, and so does lasR (V293). Options: (a) the `.aux.xml` alone, since no requirement names the others; (b) the three, as lasR. Recommendation: (b). Answered on 2026-12-24 (D276): (b) | Answered; built |
 | OQ-246 | GeoTIFF keys of a LAS file that do harm in a raster. IO-56 said that they are copied as they are. Key 1025 with the value 2 (`PixelIsPoint`), which says nothing of points, moves the raster by half a cell in GDAL; keys that are damaged in one place make GDAL ignore them all (both run in the reference image). Options: (a) write 1 for key 1025, and for damaged keys the code, when they hold one, else nothing with a warning, as built; (b) copy them all the same. Recommendation: (a). Answered on 2026-12-24 (D277): (a) | Answered; built |
@@ -6381,7 +6505,7 @@ they stay cheap:
 | OQ-256 | `classify_with_csf` in chunks. The cloth starts at the lowest point of the chunk with its buffer, and its grid at the corner of their box, so that every chunk has another cloth: in chunks of 100 m, 3,269 of the 73,403 points of `Topography.las` get another class than in one. A user sees points along a chunk edge, and anywhere in the chunk where the cloth lies close to the threshold, that are ground on one side and not on the other. Options: (a) as lasR; (b) the grid on multiples of the resolution, and a start that the run fixes: neighbouring cloths then have the same particles, but no result is lasR's. Recommendation: (a) for version 1. Answered on 2026-12-24 (D256): (a) | Answered; to be built by P3c-3c |
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
 | OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; built; `focal` and `pit_fill`, which P3b-6 builds, are refused by the kind of their product |
-| OQ-259 | The radius of `classify_with_ipf`, and of the other stages that look for neighbours within one. lasR looks as far as its square root (V305). Options: (a) the radius that the user gives, as lasR documents it: other points are classed than by lasR, but for a radius of 1, its default; (b) the square root, as lasR does. Recommendation: (a). The index takes a true radius, and a stage can give it either. Answered on 2026-12-24 (D288): (a) | Answered; the index built, the warning with the stages |
+| OQ-259 | The radius of `classify_with_ipf`, and of the other stages that look for neighbours within one. lasR looks as far as its square root (V305). Options: (a) the radius that the user gives, as lasR documents it: other points are classed than by lasR, but for a radius of 1, its default; (b) the square root, as lasR does. Recommendation: (a). The index takes a true radius, and a stage can give it either. Answered on 2026-12-24 (D288): (a) | Answered; built |
 | OQ-260 | On which numbers distances between points are computed. Options: (a) on the stored integers, in steps of the finest scale: exact for the scales that files have, the same wherever the cloud lies, and ties are ties; a distance differs from lasR's in its last digits, by up to some 10⁻⁹ m; as built; (b) on coordinates in `f64`, as lasR: the same digits, and rounding decides ties and what is at a radius (V306). Recommendation: (a). Answered on 2026-12-24 (D289): (a) | Answered; built |
 | OQ-261 | Whether a point at the radius itself is within it. Options: (a) no, as lasR's circle and nanoflann have it, as built; with SX-2 this holds exactly, where lasR's rounding lets some in; (b) yes, as lasR's class `Sphere`, which no search uses, and as its boxes and triangles. Recommendation: (a). Answered on 2026-12-24 (D290): (a) | Answered; built |
 | OQ-264 | The heights beside cells without data in `pit_fill`. lasR takes them for spikes, fills them from cells without data, and so removes them along the edge of the data and around each larger gap. With a `dil_radius` of 0 that is a line of cells: 557 of 8,072 cells of `MixedConifer.las`, `max` at 1 m, and 5,655 of 23,156 at 0.5 m, where 5,971 empty ones are filled. The growth takes more: at 1 m 1,986 cells with a `dil_radius` of 1 and 4,761 with 2, more than half. A triangulated surface has no gaps and loses its edge too: of its 8,099 cells 561, 2,609 and 4,861 (all run in the reference image with a buffer of 60 m, V311). Options: (a) as lasR, as built; (b) cells without data are left out of the means, so that the heights there are changed and not lost; (c) as (b), and a Laplacian that has a cell without data around a height that is there finds nothing, so that they stay. Recommendation: (a) for version 1, since the exit of phase 3 compares its surfaces with lasR's; the documentation of the stage warns of the loss, above all at `dil_radius`, and (c) could come later as a parameter. Answered on 2026-12-24 (D261): (a) | Answered; built |
@@ -6411,6 +6535,14 @@ they stay cheap:
 | OQ-303 | The need of `spikefree` for points around a chunk, 2 m in lasR. In chunks of 100 m, of 327,184 cells of 0.5 m of `Topography.las`, 17,814 differ from the whole by more than 1 mm with a buffer of 2 m, 866 of them by more than 1 m; 10,915 and 141 with 5; 1,407 and 142 with 20; none with 160. Which cells are sure cannot be told as for a triangulation (AL-3), since what froze depends on points farther away. Options: (a) 2 m, as lasR; (b) 20 m, as `triangulate`; (c) 2 m and a warning in runs of several chunks. Recommendation: (b). Answered on 2026-12-24 (D307): (b) | Answered; to be built by P3b-6 |
 | OQ-304 | How points of one height are ordered in `spikefree`, once more (D286). By X and then Y the surface is one of the set of points, but flat ground goes in as a sweep, whose time grows far faster than the points. The kernel puts such points in mixed where that cannot show, but not when one of them freezes a triangle, as water beside a canopy has it: then 1,000,000 points of one height, 100 to the square metre, take 22 s in place of 4. Options: (a) as decided and built; (b) by a number that mixes X and Y, the same for the same place: also a function of the set of points, without the special case, and 1.8 to 2.9 s for every such raster that was tried. On the square of `docs/benchmarks.md` 717 cells of 160,000 then differ from lasR in place of 732. Recommendation: (b). Answered on 2026-12-24 (D308): (b) | Answered; built |
 | OQ-306 | How the classes of `classify_with_ptd` are compared with lasR's. The exit asks for all but 1 of 1,000 points, and of the outliers all but 1 of 100. The vertices of the triangulation, ground and outliers together, agree far better than that: 2 points of `Topography.las`, 2 of `MixedConifer.las`, 11 of `Megaplot.las` and 162 of the 1,601,917 of the square are vertices in one only. Which of them are outliers does not agree (V344): 540 of 1,269 on `Topography.las`, which is 7 of 1,000 points. On two of the clouds lasR built with another compiler is as far from itself. Options: (a) the limit of 1 in 1,000 holds for the vertices, and the outliers are compared on points of which none lies on a side, where they agree one by one, as `tests/golden/delaunay/ptd.txt` has it; (b) lasR's lists of triangles by cell and its order of turns are built again, which costs most of its time, 3 times that of lasr-rs, and still follows one build of lasR only; (c) the random planes are seeded from the coordinates of a point, so that no point elsewhere changes an outlier, and no outlier can be compared. Recommendation: (a); (c) is better for users, but gives up the comparison that D257 chose. Answered on 2026-12-24 (D320): (a) | Answered; built |
+| OQ-311 | An `m` of `classify_with_sor` that is no whole number, which lasR cuts (V349). Options: (a) use it as given; (b) cut it, as lasR; (c) refuse it. Recommendation: (a): lasR's builders write whole numbers, for which all are the same. Answered on 2026-12-24 (D291): (a) | Answered; built |
+| OQ-312 | A point of `classify_with_sor` with fewer than `k` neighbours (V350). Options: (a) the mean over those there are, and a point that has none is left out; (b) nothing is classified, as in lasR. Recommendation: (a). Answered on 2026-12-24 (D292): (a) | Answered; built |
+| OQ-313 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split (EN-12). Its mean and deviation are those of a chunk, so that a cut changes the class of points near the threshold. The split target is a fixed number of points, so that the classes are the same on every machine; but they are not those of `chunk` 0 in lasR. Options: (a) it is cut like others, which EN-12 says by not naming it: else a whole EPT dataset is one chunk, and may not fit in memory; (b) it stays whole, as with `summarise`; (c) (a) with a warning when a chunk is cut. Recommendation: (a): with chunks of any kind the threshold is that of each. Built: (a). Answered on 2026-12-24 (D329): (a) | Answered; built |
+| OQ-315 | The raster of a run whose every chunk `stop_if` stopped before the stage. EN-46 writes the raster of a run without a point, all no-data; EN-47 says that a stopped chunk gives nothing and that EN-46 does not apply to it. Options: (a) no file, as `write_las` (ST-9): built; (b) a raster of no-data on the grid of DM-27. Recommendation: (a). Answered on 2026-12-24 (D317): (a) | Answered; built |
+| OQ-316 | The extension of a raster that is no `.vrt`. Options: (a) only `.tif` and `.tiff`, anything else refused before the run: built; (b) a GeoTIFF under any name, with a warning. GDAL reads such a file whatever its name, but a pipeline made for lasR meant another format. Recommendation: (a). Answered on 2026-12-24 (D318): (a) | Answered; built |
+| OQ-317 | A run with `--keep-going` in which chunks failed and no other gave a raster a value. Options: (a) as OQ-199 for `write_las`: no file, an earlier one stays, and a warning: built; (b) a raster of no-data, which cannot be told from one of a place without points. Recommendation: (a). Answered on 2026-12-24 (D319): (a) | Answered; built |
+| OQ-318 | The VRT of a run with `--keep-going` in which some chunks failed. Options: (a) it lists the files of the other chunks, and a warning says that it shows no data where chunks failed: built, as a merged raster holds the values of the others (D319); (b) no VRT, and the files of the others without one; (c) neither. An older file of a failed chunk stays under its name in each, and is not listed. Recommendation: (a). Answered on 2026-12-24 (D327): (a) | Answered; built |
+| OQ-319 | When the files that a VRT lists get their names. Options: (a) with the VRT, when the run ends: built. An older VRT stays whole when the run fails, but a run that is stopped after hours leaves none of its files, and until the end there is room for both on the disk; (b) each when its chunk ends, as other files of chunks (EN-37): a run that is stopped leaves what is done, and an older VRT of the same name then shows old and new files together. Recommendation: (a); who wants to keep what is done can ask for `*_<stem>.tif`. Answered on 2026-12-24 (D328): (a) | Answered; built |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
 | OQ-322 | What a stage that takes a value of a raster file does with a NaN, which the reader keeps when it is not the no-data value of the file (OQ-297). lasR gives it to the point, whose Z is then what the conversion of a NaN to an integer gives. Options: (a) a NaN is no data, as in a file that names it: the point takes the nearest cell with a value (D250); (b) as lasR; (c) an error that names the file. Recommendation: (a), which is built until it is answered: files that hold NaN without saying so are common, and no height is meant by it. Answered on 2026-12-24 (D321): (a) | Answered; built |
@@ -8443,6 +8575,22 @@ P2a-4h, the engine tuned, and the means to measure it (2026-12-24):
 - New: V269, OQ-219 to OQ-223. The measurement of record is still to be made, with
   `tools/bench/engine.sh`.
 
+P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
+
+- IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
+  the last row and column, and which rasters are refused. IO-56 says what is
+  changed in keys that are copied and which are not, that no WKT longer than
+  GDAL reads is written, and when there is no warning. IO-58 says which CRS a
+  VRT carries, how it names its files and when it is refused.
+- `miniz_oxide`, which QR-12 lists, is a dependency of `lasr-io` now, with
+  `adler2` (0BSD, MIT or Apache-2.0), the one crate it brings, and so is `rayon`.
+- After the answers to its questions: what lies beside a raster that is replaced
+  goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
+- New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
+- After the review: keys with a count or a text that GDAL refuses are not
+  copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
+  vertical code that GDAL does not know (IO-58).
+
 P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
 
 - Section 7.5 is new, SX-1 to SX-6: the k-d tree, the partition of the plane and
@@ -8477,22 +8625,6 @@ P2b-1, rasters before `rasterize` is a stage (2026-12-24):
   what ends it. EN-23 counts that memory also when there is a scratch file.
 - EN-12 and EN-27 name what a run with `--keep-going` gathers (D269).
 - New: V287, OQ-239 to OQ-241, answered with OQ-22 by D266 to D269.
-
-P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
-
-- IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
-  the last row and column, and which rasters are refused. IO-56 says what is
-  changed in keys that are copied and which are not, that no WKT longer than
-  GDAL reads is written, and when there is no warning. IO-58 says which CRS a
-  VRT carries, how it names its files and when it is refused.
-- `miniz_oxide`, which QR-12 lists, is a dependency of `lasr-io` now, with
-  `adler2` (0BSD, MIT or Apache-2.0), the one crate it brings, and so is `rayon`.
-- After the answers to its questions: what lies beside a raster that is replaced
-  goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
-- New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
-- After the review: keys with a count or a text that GDAL refuses are not
-  copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
-  vertical code that GDAL does not know (IO-58).
 
 P2a-8b, `lasr run` (2026-12-24):
 
@@ -8538,6 +8670,87 @@ P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
 - DM-39 says when the header of the first file of a VPC is read for its CRS.
 - New: V275 to V278 and OQ-224 to OQ-226.
 
+P2a-4i, chunks wait for the first units (2026-12-24):
+
+- EN-24: a chunk counts with what it may come to keep while no unit has confirmed
+  the declared box (D240, OQ-294, OQ-295).
+- IO-12: the bound of the bytes kept is that of the run, not of each window.
+- EN-22, QR-7: the budget is what the engine plans with. What the allocator of the
+  system keeps can take the process beyond it, and stays open (OQ-296): D223 holds
+  no longer that a run stays within its budget without a setting of the allocator.
+- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296. OQ-191 is built.
+
+P2b-1b, `rasterize` on the engine (2026-12-24):
+
+- ST-8 says which extensions an output can have and when the raster of a run is
+  not written. 6.5 has two more calls of a stage, `told` and `merge`.
+- EN-12 and EN-27 are built: the estimate of a chunk counts the cells of its
+  rasters, and with `--keep-going` those that a streaming chunk gathers.
+- New: V353, OQ-315 to OQ-317.
+
+P2b-3, the `.vrt` output of `rasterize` (2026-12-24):
+
+- IO-58 says that a VRT and its files are one output, what happens to it when
+  chunks fail or are stopped, what an older one leaves, and how the files are
+  named when the VRT is a link. EN-37 and EN-39 name the exception.
+- New: V354, OQ-318 and OQ-319.
+
+The reviews of P2b-1b and P2b-3 (2026-12-24):
+
+- IO-58 follows D328: an older VRT is taken away before a file that it may list
+  is replaced, and it says what a killed run and a failed rename leave. The
+  second text of IO-59, for one band alone, is gone.
+- EN-46 names the raster of a run without a chunk, which is written.
+- 6.5: what goes wrong once a chunk merges ends the run.
+- EN-25: a plan and a run tell the same chunks as too large. EN-26: what a stage
+  may use of the memory of the units.
+
+P3-1, the corpus of phase 3 (2026-12-24):
+
+- New: V329, cells whose centre lies just beside a triangle; V330, heights above
+  a raster at the edge of a chunk; OQ-289, what `load_matrix` adds to the
+  result.
+- EN-9 has the results of the stages of phase 3, and appendix B the shapes of
+  their keys, as lasR's builders write them.
+
+P3a-2, products and connections, and points moved by a matrix (2026-12-24):
+
+- EN-1 and EN-32 say what is checked of a connection and what a product counts
+  in. The table of 8.3 is that of the code: a test compares them. 8.3 says that
+  `transform_with` a matrix can stream, and that a connected `rasterize` cannot.
+- EN-12 and ST-14: no chunk is split in a run where a stage after a matrix asks
+  for one chunk.
+- ST-10 converts needs in metres to degrees, and DM-39 has the CRS that a VPC
+  does not declare read for them (D309).
+- New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
+  product of the old coordinates.
+- After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
+  how a place is sure behind a matrix, and the area of `summarise` follows the
+  points (ST-14, D324). New: V359 and V360, and V358, coordinates that a matrix
+  moves beyond what can be stored, which a case of the corpus showed.
+
+P3c-2, the kernels of noise (2026-12-24), `lasr_algo::sor` and `lasr_algo::ipf`:
+
+- Section 7.6 is new, FX-23 and FX-24.
+- lasR on one thread finds the same points without exception, 34 results on five
+  clouds (`tests/golden/noise`), when its radius is the square of ours.
+- V349 and V350 are new: lasR cuts `m`, and finds nothing where `k` is not below
+  the number of points.
+- New: OQ-311 and OQ-312, answered by D291 and D292.
+
+P3c-2, the stages of noise (2026-12-24), `classify_with_sor` and
+`classify_with_ipf`:
+
+- ST-17 says what the stages refuse, what their buffers hold and what a chunk
+  loses with less, and that a run warns of a radius that lasR takes for a square.
+- EN-15: what stages need that change points by their neighbours adds up; of
+  that and the need of a raster that the stage reads, the larger is added.
+- FX-23 counts the room that each thread takes for the neighbours.
+- V301 and V305 are the deviations of the corpus cases `classify_ipf` and
+  `hw_classify_ipf_filter`. For the radius that lasR looks for, `classify_ipf` and
+  `classify_sor` have its classes without exception.
+- New: OQ-313.
+
 P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
 
 - IO-59 says which layouts, compressions and samples are read, what is refused,
@@ -8563,37 +8776,3 @@ P3a-4, raster files read by window (2026-12-24):
   run with a remote raster.
 - After the review: D346, the cells of points beside the window (EN-33, ST-13),
   and D350, the store of a row of chunks and its warning (EN-23).
-
-P2a-4i, chunks wait for the first units (2026-12-24):
-
-- EN-24: a chunk counts with what it may come to keep while no unit has confirmed
-  the declared box (D240, OQ-294, OQ-295).
-- IO-12: the bound of the bytes kept is that of the run, not of each window.
-- EN-22, QR-7: the budget is what the engine plans with. What the allocator of the
-  system keeps can take the process beyond it, and stays open (OQ-296): D223 holds
-  no longer that a run stays within its budget without a setting of the allocator.
-- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296. OQ-191 is built.
-
-P3-1, the corpus of phase 3 (2026-12-24):
-
-- New: V329, cells whose centre lies just beside a triangle; V330, heights above
-  a raster at the edge of a chunk; OQ-289, what `load_matrix` adds to the
-  result.
-- EN-9 has the results of the stages of phase 3, and appendix B the shapes of
-  their keys, as lasR's builders write them.
-
-P3a-2, products and connections, and points moved by a matrix (2026-12-24):
-
-- EN-1 and EN-32 say what is checked of a connection and what a product counts
-  in. The table of 8.3 is that of the code: a test compares them. 8.3 says that
-  `transform_with` a matrix can stream, and that a connected `rasterize` cannot.
-- EN-12 and ST-14: no chunk is split in a run where a stage after a matrix asks
-  for one chunk.
-- ST-10 converts needs in metres to degrees, and DM-39 has the CRS that a VPC
-  does not declare read for them (D309).
-- New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
-  product of the old coordinates.
-- After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
-  how a place is sure behind a matrix, and the area of `summarise` follows the
-  points (ST-14, D324). New: V359 and V360, and V358, coordinates that a matrix
-  moves beyond what can be stored, which a case of the corpus showed.

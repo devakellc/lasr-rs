@@ -175,6 +175,7 @@ fn files(r: &mut Rng, res: f64) -> (Vec<Source>, Vec<plan::Source>, Vec<[f64; 3]
 
 fn how(r: &mut Rng, chunks: &Chunks) -> How {
     How {
+        product: r.below(2) == 0,
         order: r.shuffled(chunks.len()),
         threads: r.pick(&[1, 4, 8]),
         batch: r.pick(&[0, 0, 3]),

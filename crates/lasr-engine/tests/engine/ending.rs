@@ -19,7 +19,7 @@ use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Call, Dir, Hooked, Input, data, pool, run, tiles};
+use super::made::{Call, Dir, Hooked, Input, data, hooked, pool, run, tiles};
 
 /// How a call goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -472,15 +472,52 @@ fn the_files_of_a_failed_chunk_are_reported() {
         _ => Ok(()),
     };
     files_of_failed(&fails, &["west"], &["east"]);
-    // The last call for a chunk.
+    // The last call in which a chunk can fail alone.
     let panics = |call: &str, _: Option<&StageChunk<'_>>| {
         assert_ne!(
-            call, "held",
+            call, "commit",
             "a panic of the test of what a failed chunk leaves"
         );
         Ok(())
     };
     files_of_failed(&panics, &["west", "east"], &[]);
+}
+
+/// D269: what a chunk has merged is there for good, so that whatever goes wrong from its
+/// first `merge` on ends the run, also one that keeps going, and no merged file gets
+/// its name.
+#[test]
+fn an_error_once_a_chunk_merges_ends_the_run() {
+    for wrong in [Wrong::Fails, Wrong::Panics] {
+        for at in ["merge", "held"] {
+            if (wrong, at) == (Wrong::Fails, "held") {
+                // It gives no error.
+                continue;
+            }
+            for keep_going in [false, true] {
+                let dir = Dir::new();
+                let stages = json!([
+                    {"algoname": "rasterize", "res": 5, "window": 5, "method": ["count"],
+                     "output": dir.text("a.tif")},
+                    {"algoname": "filter"},
+                ]);
+                let input = Input::new(&tiles(), &json!({}), &stages);
+                let plan = input.plan();
+                let call = |call: &'static str, _: Option<&StageChunk<'_>>| match wrong {
+                    _ if call != at => Ok(()),
+                    Wrong::Fails => Err(Error::Stage("no".into())),
+                    Wrong::Panics => panic!("no"),
+                };
+                let files = OutputFiles::new(false, None).unwrap();
+                let engine = hooked(&plan, Needs::default(), &call);
+                let ended = run(engine, &pool(2), &files, |s| s.keep_going = keep_going);
+                let what = format!("{wrong:?} in {at}, {keep_going}: {:?}", ended.message);
+                assert!(ended.error.is_some() && ended.results.is_empty(), "{what}");
+                assert!(ended.message.unwrap().contains("no"), "{what}");
+                assert!(dir.names().is_empty(), "{what}");
+            }
+        }
+    }
 }
 
 /// Runs with a stage of the tests behind one that writes files.

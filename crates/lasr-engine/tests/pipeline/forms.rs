@@ -423,6 +423,34 @@ fn values_that_are_refused() {
             "`iwbin` must be a number above 0",
         ),
         (
+            json!({"algoname": "classify_with_sor", "k": 1}),
+            "`k` must be a number of neighbours from 2",
+        ),
+        (
+            json!({"algoname": "classify_with_sor", "k": -8}),
+            "`k` must be a number of neighbours from 2",
+        ),
+        (
+            json!({"algoname": "classify_with_sor", "k": 2.5}),
+            "`k` must be an integer, and has a fraction",
+        ),
+        (
+            json!({"algoname": "classify_with_ipf", "radius": 0}),
+            "`radius` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ipf", "radius": -1}),
+            "`radius` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ipf", "n": -1}),
+            "`n` must be a number of points from 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ipf", "class": 256}),
+            "`class` must be a class from 0 to 255",
+        ),
+        (
             json!({"algoname": "edit_attribute", "value": 1}),
             "`attribute`, the name of the attribute to edit, is missing",
         ),

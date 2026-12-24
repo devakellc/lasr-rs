@@ -1223,7 +1223,7 @@ written beside it:
 
 ```sh
 . ~/.cargo/env
-export LASR_RS_DATA=/home/ubuntu/lasr-rs/data
+export LASR_RS_DATA=$PWD/data
 export LASR_IMAGE=lasr-rs-reference:c16f7aa9
 cargo build --release -p lasr-io --example readers
 D=/dev/shm/lasr-rs-bench
@@ -3940,6 +3940,30 @@ runs:
   and lasR draws the side between them by its noise.
 - On `Topography.las` no two points share a place and no four lie on one circle,
   and lasR repeats itself. The cells that differ there are those of V329.
+
+## P3c-2: the points of noise
+
+Measured on 2026-12-24 on 200 by 200 m of the first benchmark tile, 1,832,772
+points in an uncompressed file, with 4 threads on the same 4 logical CPUs, twice
+each, one side after the other, on the machine of P3a-1 at a load of 77 to 86.
+For lasR: the time of a pipeline of the reader and the stage, less that of
+one of the reader alone (0.11 s). Seconds.
+
+| | lasr-rs | lasR |
+|---|---|---|
+| `classify_with_sor`, `k` 8, `m` 6 | 0.94, 1.19 | 3.13, 3.33 |
+| `classify_with_ipf`, `radius` 1, `n` 6 | 0.57, 0.40 | 4.88, 5.20 |
+
+- Both find 2,788 points with `classify_with_sor`. With `classify_with_ipf`
+  lasr-rs finds 30,925 and lasR 30,924. The one more has 6 neighbours within the
+  radius and a seventh at 1 m to the step of the scale, which is outside here
+  (D290) and inside for lasR's `f64`.
+- At most 30 bytes a point for `sor` and 19 for `ipf`, the index included.
+- A loop over all points takes 26 ms for one of them, or 13 hours for all.
+
+```sh
+RAYON_NUM_THREADS=4 cargo run --release -p lasr-algo --example noise_speed -- t.las
+```
 
 ## P3a-3: reading GeoTIFF files
 
