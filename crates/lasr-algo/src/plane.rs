@@ -56,9 +56,8 @@ pub type Site = [i32; 2];
 const PARTS: i64 = 1 << 16;
 
 /// A place between the points, such as the centre of a cell, to 1/65536 of a
-/// step: finer than the coordinates of a survey are known in `f64`, and coarse
-/// enough that a place meant to lie on a point, or on a line between points,
-/// does so in spite of the rounding of its coordinates.
+/// step. [`Plane::place`] makes one from coordinates, and [`From`] one that is
+/// exactly that of a point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place([i64; 2]);
 
@@ -155,6 +154,14 @@ impl Plane {
     /// The place of these coordinates, `None` when one is not finite. One that
     /// lies far beyond every number that can be stored is moved nearer, still
     /// beyond them.
+    ///
+    /// Along each axis it is a whole step when it lies as near to one as `f64`
+    /// can tell, so that the coordinates of a point ([`Plane::coordinates`])
+    /// give the place of that point. For that `f64` has to tell the steps apart:
+    /// it does so to a quarter of a step while `4ε (|v| + |offset|)`, `ε` being
+    /// 2⁻⁵², is below that, for a coordinate of 9,000,000 with an offset as large
+    /// down to a scale of 7e-8. A place meant to lie on a line between two points
+    /// that is not along an axis can come to lie beside it by the rounding.
     pub fn place(&self, x: f64, y: f64) -> Option<Place> {
         const BEYOND: f64 = (1u64 << 32) as f64;
         let along = |v: f64, axis: Scaling| {
@@ -164,8 +171,18 @@ impl Plane {
             } else {
                 steps
             };
-            // In range, and rounded: at most 2^48.
-            (steps.clamp(-BEYOND, BEYOND) * PARTS as f64).round() as i64
+            let steps = steps.clamp(-BEYOND, BEYOND);
+            // The products, sums and the quotient that lead from a stored number
+            // to its coordinate and back are together wrong by half of this or
+            // less.
+            let wrong = 4.0 * f64::EPSILON * ((v.abs() + axis.offset().abs()) / axis.scale().abs());
+            let whole = steps.round();
+            if (steps - whole).abs() <= wrong.min(0.25) {
+                whole as i64 * PARTS
+            } else {
+                // At most 2^48.
+                (steps * PARTS as f64).round() as i64
+            }
         };
         (x.is_finite() && y.is_finite())
             .then(|| Place([along(x, self.axes[0]), along(y, self.axes[1])]))
@@ -578,6 +595,25 @@ mod tests {
     }
 
     #[test]
+    fn the_coordinates_of_a_point_give_its_place() {
+        let mut r = Random(5);
+        for scale in [0.01, 1e-3, 1e-4, -1e-4, 1e-5, 1e-6, 1e-7, 0.3, 7.0] {
+            for offset in [0.0, 500_000.0, 9_000_000.0, -9_123_456.7] {
+                let axis = Scaling::new(scale, offset).unwrap();
+                let plane = Plane::new(axis, axis).unwrap();
+                for _ in 0..500 {
+                    let site = r.site(32);
+                    let [x, y] = plane.coordinates(site);
+                    assert_eq!(plane.place(x, y), Some(site.into()), "{scale} {offset}");
+                }
+                // What lies between stays there: half a step is no point.
+                let half = plane.place(offset + 10.5 * scale, offset).unwrap();
+                assert!(half.0[0].rem_euclid(PARTS).abs_diff(PARTS / 2) < 2000);
+            }
+        }
+    }
+
+    #[test]
     fn interpolation_follows_the_plane_and_no_order() {
         let plane = plane(1.0, 1.0);
         let mut r = Random(3);
@@ -612,15 +648,18 @@ mod tests {
 
     #[test]
     fn two_triangles_agree_on_their_side() {
-        // The side from (0, 0) to (3, 7) at each whole part of it.
+        // The side from (0, 0) to (3, 7) at each whole part of it, with a third
+        // corner before, between and behind its ends in the order of the sites.
         let (a, b) = ([0, 0], [3, 7]);
         let [va, vb] = [1.0 / 3.0, 1e3 / 7.0];
         for k in 0..=PARTS {
             let place = Place([3 * k, 7 * k]);
-            let left = interpolate([a, [-5, 2], b], [va, 9e9, vb], place);
-            let right = interpolate([[2, -1], b, a], [f64::NAN, vb, va], place);
-            assert_eq!(left.to_bits(), right.to_bits());
-            assert!((va..=vb).contains(&left));
+            let first = interpolate([a, [-5, 2], b], [va, 9e9, vb], place);
+            for third in [[2, -1], [9, 1], [3, 8]] {
+                let other = interpolate([third, b, a], [f64::NAN, vb, va], place);
+                assert_eq!(first.to_bits(), other.to_bits());
+            }
+            assert!((va..=vb).contains(&first));
         }
         assert!(interpolate([a, b, [6, 14]], [1.0; 3], a.into()).is_nan());
     }

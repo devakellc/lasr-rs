@@ -597,6 +597,14 @@ impl SourceConversion {
         self.map.columns.iter().map(|c| c.carry)
     }
 
+    /// Whether the points of the source lose an attribute, or a flag, that the
+    /// chunk does not have. The warning of a source that was to fill the buffer
+    /// speaks of the buffer alone; where it gives the chunk points of its own after
+    /// all (DM-24), they lose it too.
+    pub fn drops(&self) -> bool {
+        !self.dropped.is_empty()
+    }
+
     /// The conversions of `X`, `Y` and `Z` (DM-14).
     pub fn coordinates(&self) -> &[Conversion; 3] {
         &self.coordinates

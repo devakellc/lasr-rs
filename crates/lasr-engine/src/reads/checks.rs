@@ -47,6 +47,25 @@ impl Outputs {
         let at = files.binary_search_by_key(&Some(place), |(place, _)| *place);
         files.get(at.ok()?).map(|(_, file)| file)
     }
+
+    /// The file that a stage writes for this chunk alone.
+    pub(crate) fn of_chunk(&self, stage: usize, place: usize) -> Option<&OutputPath> {
+        self.of(stage, place)
+            .filter(|_| self.of_run(stage).is_none())
+    }
+
+    /// The one file that a stage writes for the run.
+    pub(crate) fn of_run(&self, stage: usize) -> Option<&OutputPath> {
+        match &self.stages.get(stage)?[..] {
+            [(None, file)] => Some(file),
+            _ => None,
+        }
+    }
+
+    /// All of them.
+    pub fn iter(&self) -> impl Iterator<Item = &OutputPath> {
+        self.stages.iter().flatten().map(|(_, file)| file)
+    }
 }
 
 /// Names a stage for a message.
@@ -171,8 +190,12 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
         if compares && reader.is_none() {
             reader = Some(index);
         }
+        // One that states the encoding says it of all its sources (D140).
         if let Operation::WriteLas {
-            keep_buffer, pdrf, ..
+            keep_buffer,
+            pdrf,
+            gps_time_type: None,
+            ..
         } = stage.operation()
             && pdrf
                 .and_then(PointFormat::new)

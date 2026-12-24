@@ -58,7 +58,7 @@ pub struct Run {
 }
 
 /// The JSON of a case, written by lasR or by hand.
-fn corpus(id: &str) -> PathBuf {
+pub fn corpus(id: &str) -> PathBuf {
     let dir = if id.starts_with("hw_") {
         "tests/corpus/handwritten"
     } else {
@@ -122,7 +122,7 @@ fn plan(
 
 /// Does a stage to the points of a chunk or a batch. A `summarise` is done by
 /// the caller.
-fn apply(stage: &Stage, cloud: &mut PointCloud) {
+pub fn apply(stage: &Stage, cloud: &mut PointCloud) {
     let filter = stage.filter().of_stage();
     match stage.operation() {
         Operation::DeletePoints => {
@@ -484,11 +484,11 @@ impl Pipeline {
 }
 
 /// Whether a stage is a `write_las`, of which no pipeline here has two.
-fn writes(stage: &Stage) -> bool {
+pub fn writes(stage: &Stage) -> bool {
     matches!(stage.operation(), Operation::WriteLas { .. })
 }
 
-fn same_points(found: &[PointCloud], expected: &[PointCloud], id: &str) {
+pub fn same_points(found: &[PointCloud], expected: &[PointCloud], id: &str) {
     assert_eq!(found.len(), expected.len(), "{id}: chunks");
     for (found, expected) in found.iter().zip(expected) {
         assert!(found == expected, "{id}: other points");
@@ -496,7 +496,7 @@ fn same_points(found: &[PointCloud], expected: &[PointCloud], id: &str) {
 }
 
 /// The points of several clouds as one; `None` without cloud.
-fn joined(clouds: Vec<PointCloud>) -> Option<PointCloud> {
+pub fn joined(clouds: Vec<PointCloud>) -> Option<PointCloud> {
     let mut clouds = clouds.into_iter();
     let mut first = clouds.next()?;
     let rest: Vec<PointCloud> = clouds.collect();

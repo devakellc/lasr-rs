@@ -69,7 +69,7 @@ fn generate(kind: &str, n: usize) -> (Vec<i32>, Vec<i32>) {
                     let x = i as f64 - n as f64 / 2.0;
                     (x, x * x / n as f64 * 1000.0)
                 }
-                "outlier" if i == 0 => (side * 20.0, 0.0),
+                "outlier" if i == 0 => (side * 100.0, 0.0),
                 "outlier" => (u * side, v * side),
                 _ => panic!("see the head of the source"),
             };
@@ -127,22 +127,41 @@ fn main() {
     let locator = Locator::new(&d);
     let made = start.elapsed().as_secs_f64();
     // Every point as it comes, moved a little.
-    let start = Instant::now();
-    let mut cursor = locator.cursor();
-    let height = |p: u32| f64::from(x[p as usize]);
-    let mut found = 0;
-    for (&x, &y) in x.iter().zip(&y) {
-        let place = d
-            .plane()
-            .place(f64::from(x) * 0.01 + 0.003, f64::from(y) * 0.01);
-        let place = place.unwrap();
-        let position = cursor.find(place);
-        found += usize::from(d.interpolate(position, place, |_| true, height).is_some());
-    }
-    let points = start.elapsed().as_secs_f64();
     println!(
-        "locator in {made:.3} s; {found} of {} places have a value, in {:.0} ns each",
-        x.len(),
-        points * 1e9 / x.len() as f64
+        "locator in {made:.3} s, {:.0} MB",
+        Locator::memory(x.len() as u64) as f64 / 1e6
     );
+    let height = |p: u32| f64::from(x[p as usize]);
+    let time = |name: &str, places: &mut dyn Iterator<Item = [f64; 2]>| {
+        let mut cursor = locator.cursor();
+        let (mut all, mut found) = (0, 0);
+        let start = Instant::now();
+        for [x, y] in places {
+            let place = d.plane().place(x, y).unwrap();
+            let position = cursor.find(place);
+            all += 1;
+            found += usize::from(d.interpolate(position, place, |_| true, height).is_some());
+        }
+        let each = start.elapsed().as_secs_f64() * 1e9 / f64::from(all);
+        println!("{name}: {found} of {all} places have a value, in {each:.0} ns each");
+    };
+    let points = x.iter().zip(&y);
+    let mut moved = points.map(|(&x, &y)| [f64::from(x) * 0.01 + 0.003, f64::from(y) * 0.01]);
+    time("beside the points", &mut moved);
+    // The box of all points but a few, as a raster of 1000 by 1000 cells.
+    let within = |of: &[i32]| {
+        let mut of = of.to_vec();
+        of.sort_unstable();
+        [of[of.len() / 1000], of[of.len() - 1 - of.len() / 1000]].map(|v| f64::from(v) * 0.01)
+    };
+    let ([west, east], [south, north]) = (within(&x), within(&y));
+    let cell = move |i: i32| {
+        let part = |i: i32| (f64::from(i) + 0.5) / 1000.0;
+        let x = west + part(i % 1000) * (east - west);
+        [x, south + part(i / 1000) * (north - south)]
+    };
+    time("cells, row by row", &mut (0..1_000_000).map(cell));
+    // A step without a divisor in common with the number of cells.
+    let mixed = |i: i32| cell((i64::from(i) * 611_953 % 1_000_000) as i32);
+    time("cells, mixed", &mut (0..1_000_000).map(mixed));
 }

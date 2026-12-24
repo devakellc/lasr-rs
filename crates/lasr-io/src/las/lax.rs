@@ -687,6 +687,33 @@ impl LasFile {
         Ok(cloud)
     }
 
+    /// As [`read_candidates`](Self::read_candidates), from the bytes of the
+    /// [`unit`](CandidateRead::unit) of `read`, which the caller fetched: this
+    /// waits for nothing. Of a sequential unit
+    /// [`UnitCursor::of_candidates`](super::UnitCursor::of_candidates) gives them.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`read_candidates`](Self::read_candidates) but those of the
+    /// source, and those of [`decode`](Self::decode).
+    pub fn decode_candidates(
+        &self,
+        read: &CandidateRead,
+        bytes: &[u8],
+        candidates: &Candidates,
+        selected: &Selected,
+    ) -> Result<PointCloud, Error> {
+        self.check_read(read)?;
+        let cloud = if self.is_compressed() {
+            self.decode_ranges(&read.unit, bytes, &read.records, selected)?
+        } else {
+            // An interval, every record of which is a candidate.
+            self.decode(&read.unit, bytes, selected)?
+        };
+        self.check_candidates(&read.records, &cloud, candidates)?;
+        Ok(cloud)
+    }
+
     /// That `read` was made for this file.
     pub(super) fn check_read(&self, read: &CandidateRead) -> Result<(), Error> {
         if Arc::ptr_eq(&read.file, self.token()) {
