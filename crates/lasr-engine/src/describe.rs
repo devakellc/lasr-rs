@@ -11,14 +11,15 @@
 //! (GPL-3.0, THIRD_PARTY.md), but where the specification says otherwise.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet};
+use lasr_algo::{Function, MetricSet, csf, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
+use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -27,7 +28,8 @@ pub struct Description {
     pub name: &'static str,
     /// Its identifier, always there for a stage of a pipeline (EN-2).
     pub uid: Option<String>,
-    /// The key of its element in the result of a run (EN-9): `None` for a
+    /// The key of its element in the result of a run (EN-9), which is bare for a
+    /// matrix: `None` for that and for a
     /// stage that returns nothing, a `rasterize` without `output` included.
     pub result_key: Option<&'static str>,
     /// What it makes.
@@ -49,6 +51,10 @@ pub struct Description {
     /// Why a chunk must not be cut by the automatic split; `None` when it may
     /// be (EN-12).
     pub keeps_chunks: Option<KeepsChunks>,
+    /// What it has one of for each chunk, when its result depends on the extent of the
+    /// chunk, whatever the buffer; `None` when a buffer that is wide enough makes up
+    /// for it. The run warns when the automatic split cuts a chunk then (D333).
+    pub one_per_chunk: Option<OnePerChunk>,
     /// The memory it needs beside the cloud (EN-24).
     pub memory: Memory,
 }
@@ -62,6 +68,8 @@ pub enum Product {
     Text,
     /// One value for the run, from counts and metrics (ST-3).
     Summary,
+    /// A matrix, for later stages and for the result (ST-14).
+    Matrix,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
     /// A file of points: one for the run, or one for each chunk.
@@ -177,19 +185,51 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
+    /// A cloth is laid on all points at once (ST-18).
+    Cloth,
+    /// What becomes of a point goes by the others around it (FX-23, FX-24).
+    Neighbours,
+    /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
+    Connection,
 }
 
-/// The buffer that a `rasterize` needs (FX-15), in the unit of the
-/// coordinates.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The buffer that a stage needs for itself, in the unit of the coordinates but for
+/// [`metres`](Self::metres). That of the stage whose product it takes comes on top of
+/// it (EN-15, ST-10).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BufferNeed {
     /// For chunks made by query.
     pub by_query: f64,
     /// For chunks made by file, by grid or by a split of a file: the larger
     /// one when the raster is merged and a window reaches beyond a cell (D142).
     pub by_area: f64,
-    /// The size of the cells, of which the tolerance of EN-15 is a part.
+    /// The size of the cells, of which the tolerance of EN-15 is a part. More than 0 says
+    /// that the need is one of cells, or of voxels: it is to hold the whole cells of a
+    /// point, squares along x and y, and grows by √2 where a matrix has turned the
+    /// points (D323). One of a distance around a point, with 0 here, does not.
     pub cell: f64,
+    /// A length in metres, whatever the unit of the coordinates, which is added
+    /// (D253).
+    pub metres: f64,
+}
+
+impl BufferNeed {
+    /// This distance, in the unit of the coordinates.
+    pub fn of(distance: f64) -> Self {
+        Self {
+            by_query: distance,
+            by_area: distance,
+            ..Self::default()
+        }
+    }
+
+    /// This distance in metres (D253).
+    pub fn of_metres(metres: f64) -> Self {
+        Self {
+            metres,
+            ..Self::default()
+        }
+    }
 }
 
 /// Why a chunk must not be cut by the automatic split (EN-12).
@@ -206,6 +246,58 @@ pub enum KeepsChunks {
     StopIf,
     /// It keeps the first points of each chunk (FX-16, D208).
     Head,
+    /// It comes after a matrix that moves the points, and runs over one chunk alone
+    /// (D251).
+    Moved,
+}
+
+/// Why a stage after a matrix runs over one chunk alone (D251, ST-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneChunk {
+    /// It makes or reads a raster: the grid of the run is not known before all points
+    /// are moved.
+    Raster,
+    /// It needs a buffer, and the matrix does not keep distances in x and y: the
+    /// neighbours of a point may be beyond it.
+    Buffer,
+}
+
+/// Whether a stage asks for a run of one chunk because of a matrix before it, and the
+/// stage that moves the points by it.
+pub(crate) fn needs_one_chunk(
+    pipeline: &Pipeline,
+    all: &[Description],
+    stage: usize,
+) -> Option<(usize, OneChunk)> {
+    let is_raster = |of: usize| {
+        let makes = pipeline.stages()[of].operation().links().makes;
+        makes == Some(ProductKind::Raster)
+    };
+    let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
+    if is_raster(stage) || pipeline.connection(stage).is_some_and(is_raster) {
+        return before.next().map(|(at, _)| (at, OneChunk::Raster));
+    }
+    all[stage].buffer?;
+    let (at, _) = before.find(|(_, matrix)| !matrix.keeps_distances())?;
+    Some((at, OneChunk::Buffer))
+}
+
+/// What a stage has one of for each chunk, on which its result depends (D333).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnePerChunk {
+    /// A cloth, which starts at the lowest point of the chunk (ST-18).
+    Cloth,
+    /// A threshold, by the distances of all its points (FX-23).
+    Threshold,
+}
+
+impl fmt::Display for OnePerChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cloth => "a cloth",
+            Self::Threshold => "a threshold",
+        })
+    }
 }
 
 /// An estimate of the memory that a stage needs for a chunk beside its cloud
@@ -222,6 +314,11 @@ pub struct Memory {
     /// For each unit of area, in the square of the unit of the coordinates: the
     /// raster of a chunk that has a file of its own.
     pub per_area: f64,
+    /// The cloth that it lays over the core region and the buffer (ST-18).
+    pub cloth: Option<csf::Parameters>,
+    /// For each unit of area, the raster that it gives to later stages, which stays
+    /// until the chunk ends.
+    pub product_per_area: f64,
     /// For each unit of area, and for each point that the chunk keeps: the cells
     /// that a chunk holds for a merged raster until it has ended, which take the
     /// smaller of the two. A chunk that streams holds them only in a run that keeps
@@ -229,6 +326,9 @@ pub struct Memory {
     pub patch_per_area: f64,
     /// See [`patch_per_area`](Self::patch_per_area).
     pub patch_per_point: f64,
+    /// For each point, the product that it gives to later stages, which stays until
+    /// the chunk ends: beside what every stage after it needs.
+    pub product_per_point: f64,
 }
 
 impl Memory {
@@ -246,11 +346,90 @@ impl Memory {
 
 /// The descriptions of the stages of a pipeline, in order.
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
-    pipeline.stages().iter().map(Description::of).collect()
+    let all = pipeline.stages().iter().enumerate();
+    let mut all: Vec<Description> = all
+        .map(|(index, stage)| {
+            let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
+            let taken = pipeline.connection(index);
+            let mut description = Description::of(stage);
+            let is_connected =
+                taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
+            if is_connected && description.loads.is_none() {
+                description.loads = Some(Loads::Connection);
+                // Alone, it streams, and leaves the cells at the edge to its neighbours.
+                if let Operation::Rasterize { res, window, .. } = stage.operation() {
+                    let files = Files::of(stage.output(), true);
+                    description.buffer = Some(buffer(*res, *window, files));
+                }
+            }
+            if let (true, Operation::Rasterize { res, method, .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                let values = CELL * method.names().len() as f64;
+                description.memory.product_per_area = values / (res * res);
+            }
+            if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
+                if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
+                    let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                    description.attributes.reads = Names::these(coordinates);
+                    description.attributes.writes = set(coordinates);
+                }
+                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                    cell,
+                    ..BufferNeed::of(cell)
+                });
+            }
+            description
+        })
+        .collect();
+    for index in 0..all.len() {
+        if needs_one_chunk(pipeline, &all, index).is_some() {
+            all[index].keeps_chunks.get_or_insert(KeepsChunks::Moved);
+        }
+    }
+    all
+}
+
+/// The size of the cells of the raster that a stage makes, `None` when it makes none.
+///
+/// Every operation is named, so that one that is new and makes a raster cannot be
+/// forgotten here: whoever takes its raster would read no buffer, without an error.
+fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+    let operation = pipeline.stages()[stage].operation();
+    let cell = match operation {
+        Operation::Rasterize { res, .. } => Some(*res),
+        // None of these makes a raster.
+        Operation::Reader(_)
+        | Operation::Info
+        | Operation::Summarise { .. }
+        | Operation::DeletePoints
+        | Operation::EditAttribute { .. }
+        | Operation::AddAttribute(_)
+        | Operation::RemoveAttributes(_)
+        | Operation::KeepAttributes(_)
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::SetCrs { .. }
+        | Operation::StopIf(_)
+        | Operation::Nothing { .. }
+        | Operation::LoadMatrix { .. }
+        | Operation::TransformWith { .. }
+        | Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. }
+        | Operation::WriteLas { .. } => None,
+    };
+    let is_raster = operation.links().makes == Some(ProductKind::Raster);
+    assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
+    cell
 }
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
+
+/// The masks of the points that get a class: all that match, those that lose theirs,
+/// the ground.
+const MASKS: f64 = 3.0;
 
 /// The flags of a point, as they were and as they are written anew
 /// (`lasr_algo::compact`).
@@ -263,6 +442,9 @@ const SAMPLE: f64 = 16.0;
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
 
+/// The coordinates of a point as numbers, and whether it is ground.
+const CLOTHED: f64 = 25.0;
+
 /// A value of a band.
 const CELL: f64 = 4.0;
 
@@ -272,6 +454,9 @@ const CELL_OF_PATCH: f64 = 8.0;
 
 /// The cell of a point with the value that it gives to a metric that streams.
 const PLACED: f64 = 12.0;
+
+/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
+const SOR_BUFFER: f64 = 10.0;
 
 impl Description {
     /// That of a stage.
@@ -291,6 +476,7 @@ impl Description {
             buffer: None,
             needs_order: false,
             keeps_chunks: None,
+            one_per_chunk: None,
             memory: Memory::default(),
         };
         let d = &mut description;
@@ -406,6 +592,16 @@ impl Description {
                     }
                 }
             }
+            Operation::LoadMatrix { .. } => {
+                d.product = Product::Matrix;
+            }
+            Operation::TransformWith { store_in, .. } => {
+                // Those of a raster or a triangulation; `describe` knows of a matrix.
+                let written = store_in.as_deref().unwrap_or(canonical::Z);
+                // A point without a value keeps what it has (ST-13).
+                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                d.attributes.writes = set([written]);
+            }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);
                 d.result_key = Some("write_las");
@@ -413,6 +609,48 @@ impl Description {
                 d.attributes.reads = Names::AllBut(BTreeSet::new());
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
+            }
+            Operation::ClassifyWithCsf { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not ground keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Cloth);
+                d.one_per_chunk = Some(OnePerChunk::Cloth);
+                // As in lasR (`LASRcsf::need_buffer`), and no more: with other points
+                // the cloth is another one.
+                let width = 5.0 * f64::from(parameters.cloth_resolution);
+                d.buffer = Some(BufferNeed::of(width));
+                // The first of points equally near a particle is the ground there.
+                d.needs_order = true;
+                d.memory.per_point += CLOTHED + MASKS * MASK;
+                d.memory.cloth = Some(*parameters);
+            }
+            Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not noise keep theirs.
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
+                d.loads = Some(Loads::Neighbours);
+                // The points that are found.
+                d.memory.per_point += MASK;
+                if let Operation::ClassifyWithIpf { radius, .. } = operation {
+                    d.buffer = Some(BufferNeed {
+                        // For the tolerance: a distance is found without the rounding
+                        // that the region of a chunk has.
+                        cell: *radius,
+                        ..BufferNeed::of(*radius)
+                    });
+                    d.memory.per_point += for_each(|n| ipf::bytes(n, n));
+                } else {
+                    d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    d.one_per_chunk = Some(OnePerChunk::Threshold);
+                    // The mean of all distances (D254).
+                    d.needs_order = true;
+                    // The buffers of the threads are in `Execute::needs`.
+                    d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
+                }
             }
         }
         let added = d.attributes.adds.iter();
@@ -430,6 +668,16 @@ impl Description {
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];
+
+const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// The bytes for each point of what `bytes` says of many points.
+fn for_each(bytes: impl Fn(usize) -> u64) -> f64 {
+    // The largest there are: a tree of just more points than a power of 2 has the most
+    // nodes for each.
+    let points = (1 << 20) + 1;
+    bytes(points) as f64 / points as f64
+}
 
 /// Adds what these metrics read.
 fn read_metrics(description: &mut Description, metrics: &Metrics) {
@@ -473,6 +721,7 @@ fn buffer(res: f64, window: f64, files: Files) -> BufferNeed {
             half + aligned
         },
         cell: res,
+        metres: 0.0,
     }
 }
 

@@ -1,0 +1,12 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/low.tif"
+    ]
+  },
+  {
+    "write_las": [
+      "@OUT@/strip.laz"
+    ]
+  }
+]

@@ -3,7 +3,9 @@
 # request, drafts included, and to main, in many jobs side by side, since how
 # long it takes is what is left to save. A push ends the run of the one before
 # it, but not on main. A change of documents alone runs nothing, unless it is of
-# the specification, whose tables two tests compare with the code. Larger runners
+# the specification, whose tables two tests compare with the code, of the reference
+# of the pipelines or the README, whose examples a test runs, or of the list of
+# translated code, which the program prints. Larger runners
 # are billed for public repositories too: use none. At most 60 jobs run at once
 # for the account, 5 of them on macOS.
 # The caches of main serve every pull request; those of a pull request serve
@@ -16,7 +18,7 @@ name: CI
 on:
   push:
     branches: [main]
-    paths: &paths ['**', '!**.md', 'docs/spec.md']
+    paths: &paths ['**', '!**.md', 'docs/spec.md', 'docs/pipelines.md', 'README.md', 'THIRD_PARTY.md']
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -67,6 +69,9 @@ jobs:
       - run: cargo doc --workspace --no-deps --document-private-items
         env:
           RUSTDOCFLAGS: -D warnings
+      # The licenses that the program prints (D13): fails when the list is stale or
+      # when a dependency has no license text.
+      - run: python3 tools/licenses/notices.py --check
       # The measurement programs of phase 0, a package outside the workspace.
       - run: cargo fmt --manifest-path spikes/Cargo.toml --check
       - run: cargo clippy --manifest-path spikes/Cargo.toml --all-targets -- -D warnings
@@ -85,6 +90,7 @@ jobs:
     steps:
       - *checkout
       - run: python3 tools/fixtures/generate.py --check
+      - run: python3 tools/fixtures/rasters.py --check
       # The seeds of the fuzz targets that no fixture gives, remade; every
       # target is listed in fuzz/Cargo.toml, and its seeds and dictionary are
       # there.

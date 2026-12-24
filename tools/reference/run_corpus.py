@@ -25,6 +25,7 @@ case directory then holds:
     stderr.txt      what it printed on standard error (warnings, progress)
     in/             the links to the inputs, and what lasR wrote beside them
     out/            the files the pipeline wrote
+    again/<n>/      those of its further runs (--ranges)
 
 /runs/manifest.json records the lasR commit, the image, the versions of the
 tools, the number of CPUs the run could use, the SHA-256 of every input and,
@@ -166,6 +167,32 @@ def matches(entry: dict, expect: dict) -> bool:
     return True
 
 
+def repeat(case_id: str, runs: Path, times: int, timeout: float) -> None:
+    """Run a case that has run once `times` times more. The outputs of each
+    time go to again/<n>, for the ranges of golden.py (Runs, corpus README)."""
+    case_dir = runs / case_id
+    out = case_dir / "out"
+    first = case_dir / "first"
+    out.rename(first)
+    try:
+        for n in range(1, times + 1):
+            out.mkdir()
+            subprocess.run(
+                ["lasr-run", str(case_dir / "pipeline.json"),
+                 "-o", str(case_dir / "again.json"),
+                 "--error", str(case_dir / "again.txt")],
+                check=True, timeout=timeout, cwd=case_dir,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            target = case_dir / "again" / str(n)
+            target.parent.mkdir(exist_ok=True)
+            out.rename(target)
+    finally:
+        if out.exists():
+            shutil.rmtree(out)
+        first.rename(out)
+
+
 def outcome(status) -> str:
     """ok, error (lasR reported an error), crash (a signal) or timeout."""
     if status == "timeout":
@@ -246,6 +273,12 @@ def main() -> int:
     parser.add_argument(
         "--timeout", type=float, default=1800, help="seconds allowed per case"
     )
+    parser.add_argument(
+        "--ranges",
+        action="store_true",
+        help="run each case with a Runs line that many times, so that golden.py"
+        " writes the range of each cell anew",
+    )
     args = parser.parse_args()
 
     stale = stale_sources()
@@ -305,6 +338,8 @@ def main() -> int:
         entry["outcome"] = outcome(entry["status"])
         entry["expected"] = by_id[case_id]["expect"]
         entry["as_expected"] = matches(entry, entry["expected"])
+        if args.ranges and entry["as_expected"] and by_id[case_id].get("runs"):
+            repeat(case_id, runs, by_id[case_id]["runs"] - 1, args.timeout)
         mark = entry["outcome"]
         if not entry["as_expected"]:
             mark += f" (expected {entry['expected']['outcome']})"

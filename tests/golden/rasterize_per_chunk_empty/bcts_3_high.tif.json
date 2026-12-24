@@ -12,7 +12,8 @@
       "valid_cells": 0,
       "min": null,
       "max": null,
-      "sum": 0.0
+      "sum": 0.0,
+      "sha256": "df06d517fd9382661199335653d97248777be641fab4cc47a8cd05963698c9b3"
     }
   ],
   "origin": [

@@ -7,3 +7,5 @@ tests/corpus/** -text
 crates/lasr-io/tests/test_server/tls/** -text
 # The seeds of the fuzz targets that no fixture gives.
 fuzz/seeds/** -text
+# The licenses of the dependencies, as a script writes them and the program holds them.
+crates/lasr-cli/licenses/** -text

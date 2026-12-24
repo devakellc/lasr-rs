@@ -5,15 +5,23 @@
 #   sg docker -c 'tools/bench/night.sh OUT [TILES]'
 #
 # First it looks at what the measurements need, and builds, so that what is missing is
-# said in the first minutes. What the requirements ask comes first: OUT/engine is that of
-# tools/bench/engine.sh with the tiles and the memory, OUT/whole that of
-# tools/bench/whole.sh. OUT/rest has the other parts of engine.sh, for its numbers, and
-# OUT/hosts.md comes from tools/bench/hosts.py, which needs no quiet machine. One that
-# fails, as when others use the machine, does not keep the others from running, and a
-# process that hangs is ended within the hour; the last lines say how each ended.
-# OUT must not exist yet. For a trial, ENGINE_PARTS, WHOLE_PARTS and REST_PARTS are the
-# PARTS of the three, ROUNDS, PASSES and CPUS go to them as they are, and HOST_ARGS to
-# hosts.py.
+# said in the first minutes. Then come the PIECES, each into a directory of OUT with its
+# name. Each takes two hours at most and stands for itself, so that a shorter gap in the
+# work of the machine is of use too; those that PIECES names, or without it the first
+# five, which take some six and a half hours:
+#
+# - engine: tools/bench/engine.sh, one tile, the four and the memory;
+# - raster: tools/bench/whole.sh, the raster of the four tiles beside lasR;
+# - remote: tools/bench/whole.sh, the memory of the raster and the remote queries;
+# - dtm: tools/bench/terrain.sh, the ground's surface, heights and canopy models;
+# - ground: tools/bench/terrain.sh, the classes of ground and noise;
+# - rest: the other parts of tools/bench/engine.sh, for its numbers;
+# - hosts: tools/bench/hosts.py, which needs no quiet machine.
+#
+# One that fails, as when others use the machine, does not keep the others from running,
+# and a process that hangs is ended within the hour; the last lines say how each ended.
+# OUT must not exist yet. For a trial, ROUNDS, PASSES and CPUS go to the scripts as they
+# are, HOST_ARGS to hosts.py, and OFFLINE=1 leaves the public datasets out.
 set -euo pipefail
 
 if [ $# -lt 1 ]; then
@@ -25,12 +33,16 @@ OUT=$(cd "$1" && pwd)
 TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
 TILES=$(cd "$TILES" && pwd)
 cd "$(dirname "$0")/../.."
+read -ra pieces <<<"${PIECES:-engine raster remote dtm ground}"
 
 missing() {
     echo "not begun: $1" >&2
     rmdir "$OUT"
     exit 2
 }
+for one in "${pieces[@]}"; do
+    [[ " engine raster remote dtm ground rest hosts " == *" $one "* ]] || missing "no piece $one"
+done
 [ -z "$(git status --porcelain)" ] || missing "commit first, a measurement of record names its commit"
 for tile in 502378 502379 503378 503379; do
     [ -f "$TILES/USGS_LPC_CA_NorthCoastRanges_B23_$tile.laz" ] || missing "no tile $tile in $TILES"
@@ -44,11 +56,13 @@ timeout 180 docker run --rm --network none "${LASR_IMAGE:-lasr-rs-reference:c16f
 [ "$(df --output=avail -B1M /dev/shm | tail -1)" -ge 6000 ] || missing "less than 6 GB free in /dev/shm"
 [ "$(awk '/^MemAvailable/ { print int($2 / 1024) }' /proc/meminfo)" -ge 24000 ] ||
     missing "less than 24 GB of memory available, 6 of them for /dev/shm"
-for dataset in s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_BrawleyRillito_TL_2018 \
-    noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid12b/10418; do
-    curl -sfI --max-time 20 -o /dev/null "https://$dataset/ept.json" ||
-        missing "the dataset $dataset does not answer"
-done
+if [ -z "${OFFLINE:-}" ] && [[ " ${pieces[*]} " =~ " "(remote|hosts)" " ]]; then
+    for dataset in s3-us-west-2.amazonaws.com/usgs-lidar-public/AZ_BrawleyRillito_TL_2018 \
+        noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid12b/10418; do
+        curl -sfI --max-time 20 -o /dev/null "https://$dataset/ept.json" ||
+            missing "the dataset $dataset does not answer"
+    done
+fi
 [ -d "${LASR_RS_DATA:-}/replay" ] || echo "without the replay (QR-4): no \$LASR_RS_DATA/replay" >&2
 
 cargo build --release -p lasr-cli -p lasr-engine -p lasr-io --examples --bins
@@ -56,36 +70,46 @@ cargo test --release -p lasr-engine --test runs --no-run
 cargo test --release -p lasr-io --lib --no-run
 
 status=0
-for one in engine whole rest; do
+for one in "${pieces[@]}"; do
     unset UNCHECKED NO_REPLAY
-    script=$one
+    echo "$one: begun at $(date -u -Is)"
     case $one in
-    engine) parts=${ENGINE_PARTS:-tile tiles memory} ;;
-    whole) parts=${WHOLE_PARTS:-} ;;
+    engine) script=engine parts="tile tiles memory" ;;
+    raster) script=whole parts="cells raster" ;;
+    remote)
+        script=whole parts="memory remote second"
+        [ -z "${OFFLINE:-}" ] || parts=memory
+        ;;
+    dtm) script=terrain parts="dtm surfaces" ;;
+    ground) script=terrain parts="ground noise" ;;
     rest)
-        parts=${REST_PARTS:-most fine beyond small look}
-        script=engine
-        # The first run compared the points of the same program, and has the replay.
+        script=engine parts="most fine beyond small look"
+        # The piece `engine` compares the points of the same program, and has the replay.
         export UNCHECKED=1 NO_REPLAY=1
         ;;
+    hosts)
+        read -ra host_args <<<"${HOST_ARGS:-}"
+        mkdir "$OUT/hosts"
+        if python3 tools/bench/hosts.py run "$OUT/hosts/hosts.log" "${host_args[@]}" 2>&1 | tee "$OUT/hosts.out" &&
+            python3 tools/bench/hosts.py tables "$OUT/hosts/hosts.log" >"$OUT/hosts/tables.md"; then
+            ends+=("hosts: done, $OUT/hosts/tables.md")
+        else
+            ends+=("hosts: FAILED, the end of $OUT/hosts.out says why")
+            status=1
+        fi
+        continue
+        ;;
     esac
-    echo "$one: begun at $(date -u -Is)"
     if PARTS=$parts "tools/bench/$script.sh" "$OUT/$one" "$TILES" 2>&1 | tee "$OUT/$one.out"; then
         ends+=("$one: done, $OUT/$one/tables.md")
-        gone=$(grep "GIVEN UP" "$OUT/$one.out" | cut -c1-200) && ends+=("$gone") && status=1
+        if gone=$(grep "GIVEN UP\|LEFT OUT" "$OUT/$one.out" | cut -c1-200); then
+            ends+=("$gone")
+            status=1
+        fi
     else
         ends+=("$one: FAILED, the end of $OUT/$one.out says why")
         status=1
     fi
 done
-echo "hosts: begun at $(date -u -Is)"
-read -ra host_args <<<"${HOST_ARGS:-}"
-if python3 tools/bench/hosts.py run "$OUT/hosts.log" "${host_args[@]}" 2>&1 | tee "$OUT/hosts.out"; then
-    ends+=("hosts: done, $OUT/hosts.md")
-else
-    ends+=("hosts: FAILED, the end of $OUT/hosts.out says why")
-    status=1
-fi
-python3 tools/bench/hosts.py tables "$OUT/hosts.log" >"$OUT/hosts.md" || status=1
 printf '%s\n' "ended at $(date -u -Is)" "${ends[@]}"
 exit $status

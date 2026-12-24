@@ -12,7 +12,7 @@ use super::*;
 use crate::output::{Claims, OutputFiles, OutputName, ScratchFile};
 
 /// A directory of a test, removed at its end, or by [`ends`] when it hangs.
-pub(super) struct Directory(pub PathBuf);
+pub(crate) struct Directory(pub PathBuf);
 
 impl Directory {
     pub fn new(name: &str) -> Self {
@@ -241,6 +241,33 @@ fn chunks_start_in_order_and_within_the_memory() {
             started[first..first + group.len()].sort_unstable();
         }
         assert_eq!(started, [0, 1, 2, 3, 4, 5, 6]);
+    });
+}
+
+/// D322: one that runs alone may use the whole pool, several share it, and each has one
+/// thread at least.
+#[test]
+fn chunks_that_run_at_once_share_the_threads() {
+    ends(|| {
+        // Of each estimate as many run at once as fit in 60.
+        let estimates = [60, 30, 30, 20, 20, 20, 10, 10, 10, 10, 10, 10];
+        let pool = pool(5);
+        let barriers = [1, 2, 3, 6].map(Barrier::new);
+        let outcome = Runner::new(&pool, 60).run(&estimates, &[], |chunk| {
+            let group = match estimates[chunk.place()] {
+                60 => 0,
+                30 => 1,
+                20 => 2,
+                _ => 3,
+            };
+            barriers[group].wait();
+            let threads = chunk.threads().get();
+            barriers[group].wait();
+            Ok(threads)
+        });
+        assert_eq!(error(&outcome), None);
+        let expected = [5, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1];
+        assert_eq!(outcome.results, expected.map(Some));
     });
 }
 
@@ -1883,39 +1910,62 @@ fn an_estimate_is_revised_until_its_chunk_starts() {
     });
 }
 
-/// Chunk 0 grows before chunk 2 is asked for, which then waits for its end.
+/// EN-24: chunk 0 grows before chunk 1 is asked for, which then waits for its end. Which
+/// chunk may start is asked again and again: a second time only when it was held back.
 #[test]
 fn a_chunk_that_needs_more_keeps_others_from_starting() {
     ends(|| {
         let pool = pool(2);
-        for grows in [false, true] {
+        // Up to a number, or by one more: 10 bytes are there, and chunk 1 takes 3.
+        for (grows, to) in [(false, 7), (true, 8), (false, 4), (true, 5)] {
+            let is_by_more = to < 7;
             let (grown, has_grown) = signal();
+            let (seen, was_seen) = channel();
+            let was_seen = Mutex::new(was_seen);
             let ended = AtomicBool::new(false);
-            let (started, has_started) = signal();
+            let looks = AtomicUsize::new(0);
             let estimate = |of: &Asked<'_>| {
                 if of.place() == 1 {
                     wait(&has_grown);
                 }
                 Ok(3)
             };
-            let outcome = Runner::new(&pool, 10).run_asking(2, estimate, &[], |chunk| {
+            let revise = |place: usize, known: u64| {
+                if place == 1 && looks.fetch_add(1, Ordering::SeqCst) == 1 {
+                    seen.send(false).unwrap();
+                }
+                known
+            };
+            let runner = Runner {
+                revise: &revise,
+                ..Runner::new(&pool, 10)
+            };
+            let outcome = runner.run_asking(2, estimate, &[], |chunk| {
                 if chunk.place() == 1 {
                     let is_ended = ended.load(Ordering::SeqCst);
-                    started.send(()).unwrap();
+                    if !is_ended {
+                        seen.send(true).unwrap();
+                    }
                     return Ok(is_ended);
                 }
-                chunk.needs(if grows { 8 } else { 7 });
-                // Never less than before.
-                chunk.needs(1);
-                grown.send(()).unwrap();
-                if grows {
-                    thread::sleep(Duration::from_millis(20));
+                assert_eq!(chunk.counted(), 3);
+                if is_by_more {
+                    chunk.needs_more(to);
+                    assert_eq!(chunk.counted(), 3 + to);
                 } else {
-                    wait(&has_started);
+                    chunk.needs(to);
+                    // Never less than before.
+                    chunk.needs(1);
+                    assert_eq!(chunk.counted(), to);
                 }
+                grown.send(()).unwrap();
+                // That chunk 1 was held back, or that it runs.
+                let runs = was_seen.lock().unwrap().recv().unwrap();
+                assert_eq!(runs, !grows);
                 ended.store(true, Ordering::SeqCst);
                 Ok(false)
             });
+            assert_eq!(error(&outcome), None);
             assert_eq!(outcome.results, [Some(false), Some(grows)]);
         }
     });

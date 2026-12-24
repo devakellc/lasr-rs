@@ -2,8 +2,11 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cloth;
 mod delete;
 mod info;
+mod matrix;
+mod noise;
 mod rasterize;
 mod summarise;
 mod write_las;
@@ -12,7 +15,7 @@ use std::fmt;
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
-use crate::pipeline::{Operation, StageName};
+use crate::pipeline::{Operation, ProductKind, StageName};
 
 /// Why a stage refuses a run before a point is read (EN-10).
 #[derive(Debug)]
@@ -65,6 +68,20 @@ pub(super) struct Making<'c> {
     files: write_las::Planned<'c>,
     /// What the user should know before the run, each thing once.
     pub(super) warnings: Vec<String>,
+    /// Whether the stages are made to look at the run alone: then one that is not
+    /// built is a warning.
+    #[allow(dead_code, reason = "every stage of this version is built")]
+    looks: bool,
+}
+
+impl Making<'_> {
+    /// For a look at the run without one.
+    pub(super) fn to_look() -> Self {
+        Self {
+            looks: true,
+            ..Self::default()
+        }
+    }
 }
 
 /// Makes the stage of a run. It creates nothing.
@@ -91,6 +108,12 @@ pub(super) fn made<'p, 'c: 'p>(
             })?;
             stage.and_then(some)
         }
+        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+        {
+            some(matrix::transform())
+        }
         Operation::WriteLas { .. } => {
             let Making {
                 files, warnings, ..
@@ -105,5 +128,23 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithCsf { parameters, class } => {
+            some(cloth::ground(setup, *parameters, *class))
+        }
+        Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            some(noise::ipf(setup, *radius, *n, *class))
+        }
+        Operation::TransformWith { .. } => {
+            let refused = Refused {
+                stage: setup.name(),
+                error: "this version of lasr-rs does not run this stage yet".into(),
+            };
+            if !making.looks {
+                return Err(refused);
+            }
+            making.warnings.push(refused.to_string());
+            None
+        }
     })
 }

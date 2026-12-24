@@ -1,0 +1,65 @@
+# Changelog
+
+What each version of lasr-rs has for its users. Versions are numbered by
+[semantic versioning](https://semver.org): before 1.0 the second number goes up
+when something that worked changes.
+
+## 0.1.0 (unreleased)
+
+The first version: pipelines of lasR, run by one program that needs nothing else
+installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
+
+### What it has
+
+- `lasr run` runs a pipeline, a JSON file as lasR writes it, on as many threads
+  as asked for, and plans its chunks by a memory budget, which the process can
+  exceed. The result does not depend on the number of threads.
+- `lasr plan` says what a run would read, and how, with estimates of points,
+  bytes and memory, before anything is read.
+- `lasr info` prints the headers of the sources, as text or as JSON.
+- Sources: LAS 1.0 to 1.4 and LAZ with `.lax` indexes, COPC, EPT datasets, and
+  virtual point clouds (`.vpc`), on this machine, over HTTP and HTTPS, and on
+  S3. Of a remote source only what is needed is fetched, many requests at once;
+  what fails for a moment is tried again.
+- Chunks by file, by squares, or by discs and rectangles, with a buffer.
+- Filters with lasR's conditions and with a subset of the flags of LAStools, and
+  `-depth` for COPC and EPT.
+- The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
+  `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
+  `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
+  and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
+  `classify_with_csf` for the ground; `classify_with_ipf` and `classify_with_sor`
+  for noise; and `load_matrix` with `transform_with`, which moves points by a
+  matrix. The [reference](docs/pipelines.md) describes each, with examples.
+- `--keep-going` for chunks that fail, `--allow-missing` for datasets with
+  holes, a run report, a progress file, a log and timings.
+
+### What differs from lasR
+
+lasr-rs follows lasR 0.23 and is compared with it in continuous integration.
+Where it differs, it does so on purpose; section 12 of the
+[specification](docs/spec.md) has the whole list with the reasons. What a user
+notices first:
+
+- The other stages of lasR are not there yet. A pipeline with one is refused, by
+  its name, before anything is read. Stages that run R or Python code are not
+  planned.
+- A point on an edge between two chunks or tiles belongs to one of them, where
+  lasR counts it in both.
+- What is wrong in a pipeline or missing among the sources is an error before
+  the run starts, where lasR may go on: a wrong condition or flag, a source that
+  is not there or is given twice, a tile of an EPT dataset that cannot be read.
+- Outputs get their names when they are complete, so that a run that fails
+  leaves no half-written file.
+- One number of threads takes the place of the four parallel strategies. The
+  strategies of a pipeline are read and give that number.
+- No `.lax` file is written beside the sources.
+- `classify_with_ipf` looks as far as its `radius`, lasR only as far as the square
+  root of it.
+- `classify_with_csf` gives the same classes for every number of threads.
+- One raster for a run does not depend on how the run is cut into chunks.
+- A name of no attribute in `remove_attribute` or `keep_attributes` is told in a
+  warning.
+- `edit_attribute` keeps the fraction of a value; removing one flag leaves the
+  others; `add_rgb` keeps the colours that are set after it.
+- LAS 1.5 is refused.

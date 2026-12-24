@@ -1,0 +1,21 @@
+[
+  {
+    "summary": {
+      "area": 203.0,
+      "crs": {
+        "epsg": 0,
+        "wkt": ""
+      },
+      "density": 0.0,
+      "i_histogram": [],
+      "npoints": 0,
+      "npoints_per_class": [],
+      "npoints_per_return": [],
+      "nsingle": 0,
+      "nsynthetic": 0,
+      "nwithheld": 0,
+      "pulse_density": 0.0,
+      "z_histogram": []
+    }
+  }
+]

@@ -1,0 +1,112 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "763edc0d5da1"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "f428db5bf48a",
+      "xmax": [
+        273490.0
+      ],
+      "xmin": [
+        273410.0
+      ],
+      "ymax": [
+        5274490.0
+      ],
+      "ymin": [
+        5274410.0
+      ]
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification %in% 2 9"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "500f77e7fe37",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "int",
+      "description": "Height above ground",
+      "filter": [],
+      "name": "HAG",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "ffe2de42c9ee"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "double",
+      "description": "Height of the ground",
+      "filter": [],
+      "name": "ground",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "530cc702519b"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "500f77e7fe37",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "HAG",
+      "uid": "4edce2033e02"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "500f77e7fe37",
+      "filter": [],
+      "operator": "=",
+      "output": "",
+      "store_in_attribute": "ground",
+      "uid": "05853e3a240f"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/hag.laz",
+      "uid": "f1c106a15621"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

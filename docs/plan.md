@@ -139,7 +139,7 @@ GitHub Actions on `devakellc/lasr-rs`.
   arm64 and Windows x86-64, with and without the default features; a compile
   check for Linux arm64 without the `remote` feature; `cargo deny`. The build
   for Linux arm64 with `remote`, whose TLS crypto provider is native code, is
-  checked at each release (P2b-4, QR-9).
+  checked at each release (P2b-4a, QR-9).
 - The repository is public since 2026-12-24, and the standard runners of GitHub
   cost a public one nothing, so that only the time counts: the tests of each
   system run in parts side by side, which `tools/ci/tests.py` cuts by how long
@@ -243,11 +243,11 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in four pull requests. The first half (branch `p1-11a-info`, pull request 23) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half (branch `p1-11b-info-remote`, pull request 43) meets: LAS, LAZ and COPC files, a VPC and an EPT dataset over HTTP and on S3, which give in JSON and in text what they give on disk, with one request for each file read (`every_kind_of_source_gives_what_it_gives_on_disk`); the report on the readable sources beside those that cannot be read, in the form of CL-4 (D104, D150, D164), beside a header that makes a reader panic (D173), beside a directory that is not there or cannot be listed (D167), and beside a server that does not answer, which is given up after 3 files, as is one that redirects to such a server (D168, D170; `crates/lasr-cli/tests/info_remote.rs`, `info.rs`, and `catalog/readable.rs` of lasr-io); and that no query string, credential or hidden name reaches either stream. P1-11c (pull request 48) prepared the measurement of QR-1 and QR-2 on the machine at AWS. The record (branch `p1-11d-record`, pull request 52; section P1-11 of `docs/benchmarks.md`): both are met at 1, 4, 8 and 16 threads, the readers loading the tile 1.27, 1.30, 1.44 and 1.82 times as fast as lasR, and a pruned load being 1.67 to 1.71 times as fast as a whole one, with every round counting. Done 2026-12-23 |
 | P1-12 | Close what an audit of phase 1 found open: small gaps in the tests, and the texts | VF-4, VF-6, IO-4 | The points that the readers of COPC and EPT give are written as LAS and LAZ and read again, with the records that IO-23 keeps, which completes the round trip of VF-4 at the level of sources (`crates/lasr-io/tests/las/writer_sources.rs`). A test holds the default of each setting of the remote stack to the number of the specification, and does not compile once a setting is added without one (`the_defaults_are_those_of_the_specification`). A job of the nightly workflow, `public-server`, runs the test of P1-5 that reads from a public server, which no job ran. The `Debug` of a location shows neither a password nor a signature. What the last reviews of P1-9e and P1-11b found untested has a test. D183, D185 and D188 are recorded, and so are the date and the pull request of each package of phase 1; notes that waited for another package say what it built. Branch `p1-12-close-phase-1`. Done 2026-12-23, pull request 51 |
 
-The open question that phase 1 leaves to P2b-4:
+The open question that phase 1 leaves to P2b-4b:
 
 | Question | Package | What the package does until it is answered |
 |---|---|---|
-| OQ-6 | P1-5, for the defaults only | Builds IO-6 and IO-10 with the values of the specification as settings and tests them against the local server; P2b-4 confirms them on a second host |
+| OQ-6 | P1-5, for the defaults only | Builds IO-6 and IO-10 with the values of the specification as settings and tests them against the local server; P2b-4b confirms them on a second host |
 
 What P1-5 part 1 leaves to the packages that build on it:
 
@@ -348,7 +348,7 @@ What P1-9 leaves:
   waited for, since one that is read shows that the server gives files (IO-45).
   A read given up ends with `Error::Cancelled`, for which `Error::concerns_run`
   is true: a reader that skips missing units (IO-17) must drop it, or it would
-  end a run that goes on. A request in flight ends by itself (D169); P2b-4
+  end a run that goes on. A request in flight ends by itself (D169); P2b-4b
   looks at that again.
 - Remote headers that bring few bytes, or late, at which the rule of the limit
   was slow until P1-5c: `docs/benchmarks.md` has the cases, and `cargo test
@@ -653,7 +653,7 @@ What P1-5 part 2 leaves to the packages that build on it:
   reading, P1-5d). No panic is involved, so the guard of D130 does not cover
   it. A worker kept from taking a job while it is the only one that could
   watch would; it is not built.
-- P2b-4. D80 and D81 rest on a simulation and a local server; one in twenty
+- P2b-4b. D80 and D81 rest on a simulation and a local server; one in twenty
   (`failure_percent`) and three intervals are a first setting. The comparison
   can be run again, with rule E, the runner-up G'w and fixed limits beside the
   rule: `crates/lasr-io/src/scheduler/compare.rs` says how, and
@@ -669,7 +669,7 @@ What P1-5 part 2 leaves to the packages that build on it:
   `--allow-missing` and some objects that are absent or refused, which are
   answers: the limit must not fall. An object that always gets a 500 ends such
   a run now (D149), and is no longer part of this one.
-- P2b-4, two refinements of the reviewer of P1-5c, simulated only and not
+- P2b-4b, two refinements of the reviewer of P1-5c, simulated only and not
   built, to be tried with those runs. Judge the failures over the last 40
   requests or three intervals, whichever is more, and forget them after a
   halving: at 4 % refused, 267 s instead of 560 s, but 20 of 6,000 drawn
@@ -678,12 +678,12 @@ What P1-5 part 2 leaves to the packages that build on it:
   for small reads with broken objects among them, which it cures, but 25 drawn
   workloads instead of 11. Since D149 a run ends at the first broken object, so
   that it helps only with reads that succeed on a later attempt.
-- P2b-4, a third, from the review of the rule as built: at least two failures
+- P2b-4b, a third, from the review of the rule as built: at least two failures
   before the limit is halved or a raise taken back. In a small run a single
   refusal among fewer than 20 answers halves it: 300 tiles with 8 refusals took
   24.8 s, measured, about 4 s at a fixed 64. It helped in some small runs in the
   simulation, and is not built.
-- P2b-4, on the same hosts: how long requests of metadata that nobody waits for
+- P2b-4b, on the same hosts: how long requests of metadata that nobody waits for
   any more stay in flight, and whether a read waits for their places (D169). A
   server that never answers holds one for 30 to 80 s with the defaults. How many
   places they hold belongs to that look: each reader that comes and goes while a
@@ -691,7 +691,7 @@ What P1-5 part 2 leaves to the packages that build on it:
   servers show that this matters, the owner is asked again, with option (c) of
   OQ-120: such a request is closed when it has not ended after some seconds, for
   which the client needs a way to end one request.
-- P2b-4 too: one limit serves every host. A host at 16 KiB/s with 20 tiles
+- P2b-4b too: one limit serves every host. A host at 16 KiB/s with 20 tiles
   beside a fast one with 2,000 had 15 bodies cut, with every rule tried, and
   no read failed (simulated). Whether that asks for a limit per host is for
   the owner, on what the second host shows.
@@ -1055,9 +1055,14 @@ What P2a-4h leaves to the parts that build on it:
 What P2b-4b, the scripts of the measurements, leaves to the rest of P2b-4:
 
 - `tools/bench/night.sh` makes every measurement of record that is left, QR-1 to
-  QR-7 and the runs of OQ-6 but the first two, in some eight hours, of which the
-  first six need a quiet machine; `docs/benchmarks.md`, "The night of the
-  measurements", says what must be there. Nothing was measured for the record.
+  QR-7, those of the exit of phase 3 and the runs of OQ-6 but the first two, in
+  pieces of two hours at most that can each run alone; `docs/benchmarks.md`, "The
+  night of the measurements", says what must be there. Nothing was measured for
+  the record.
+- P3-2. The comparison with lasR runs once, when the stages of phase 3 are in
+  `main`. `tools/bench/terrain.py` leaves out the stages that the program does not
+  have, and says so; `dtm`, `normalize`, `pit_fill`, `spikefree`, `ptd`, `ivf` and
+  `voxels` have not run here yet, so try each once before the night.
 - The runs 1 and 2 of the note on P2b-4 below the table of phase 1 are left out
   of the night. A host that is not S3 is still to be found: D337 names one that
   is.
@@ -1189,7 +1194,8 @@ only when the input heights are already normalised, which needs phase 3.
 | P2b-1b | Rasters in the engine, with P2b-3 or before it: `Chunks`, `Needs` and the scratch file of a store in `prepare`; the places of the sources (`SourcePlaces`) in the reading of a chunk, and their bytes in the estimates; merging from the thread of a chunk; the tiles of a raster to the writer of P2b-2 | IO-57, EN-13, EN-23, DM-29 | Needs P2a-4f and P2a-5b. The corpus cases of P2b-1a give the same rasters through `lasr run`, for every number of threads and with a budget that makes the store use its scratch file; `rasterize_scales_chunks` does so for sources of two scales; a full disk ends the run with status 1 and leaves no file. Done 2026-12-24 for GeoTIFF files, of the run and of each chunk, with every metric, windows, filters and `default_value` (ST-8, FX-13 to FX-15), so that P2b-3 is left with the VRT |
 | P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL, with `GTIFF_REPORT_COMPD_CS=YES` (without it GDAL 3.8 reports keys 3072 and 4096 of revision 1.0 as a projected CRS alone), reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count Corpus cases: `rasterize_vrt`, `rasterize_vrt_empty` and `rasterize_per_chunk_empty` (V34), `rasterize_per_chunk`, `rasterize_tags`, `stop_if_streaming_rasterize` (V18, EN-47), the `crs_*` cases for the CRS of rasters, among them `crs_wkt2_compound_root_code`, whose keys are those of the part codes of D29, 28992 and 5709 (D31, V65). Done 2026-12-24 at the level of the writer: see the note below the table |
 | P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run. The buffer of a window is that of D138 and D142: with cells of 1 m, a window of 3 m and an edge between chunks at 1.25, a `z_mean` whose cell from 1 to 2 is 30 in one chunk is 30 in two, not the 10 that a buffer counted from the core region gives when a point at 2.5 is missed; the same with the edge on each of the four sides, on a cell line, at negative coordinates, and in the files written per chunk Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_window_whole`, `rasterize_window_chunks` (V161: the three chunks agree with `rasterize_window_whole`), `rasterize_l_shape_window`, `rasterize_l_shape_negative_window` and `rasterize_l_shape_window_whole` (V21, V161, V162: by file, `rasterize_l_shape_window` equals `rasterize_l_shape_window_whole` in every cell, the five that only a window reaches and lasR leaves empty included, which a planner without D142 leaves empty too), `rasterize_l_shape_window_chunks` (the same by grid, two such cells), `rasterize_l_shape_negative_window_whole` (what `rasterize_l_shape_negative_window` must equal), `rasterize_l_shape_window_queries` (lasR's cells, none outside the rectangles), `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter`. Done 2026-12-24: all but the VRT with P2b-1b, then the `.vrt` output (IO-58), with `rasterize_vrt` and `rasterize_vrt_empty` through `lasr run` |
-| P2b-4 | Benchmarks, documentation, release | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6) and settles what D80 and D81 left open on the limit of IO-6, by the six runs and the two refinements of the note on P2b-4 below the table of phase 1, before version 0.1.0. The release build for Linux arm64 with the `remote` feature is checked (QR-9). The README covers installation and running a pipeline; a reference describes the JSON format for pipelines written by hand and the supported stages. Binaries are built for the supported platforms, with the license texts of the dependencies and a changelog. Version 0.1.0 is tagged A release binary built with the `remote` feature carries the third-party notices of its dependencies, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13) |
+| P2b-4a | What a release needs besides the measurements: the reference of the JSON of a pipeline, installation, licenses, the workflow of the releases | QR-9, D13 | `docs/pipelines.md` describes the JSON for pipelines written by hand and each stage that runs, and the README installation and a first pipeline; a test runs every example of both and fails when a stage has no section. `lasr version --licenses` prints the third-party notices of the binary, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13), and continuous integration fails when they are stale. A workflow builds, starts and packs the binaries of the four platforms with the `remote` feature, Linux arm64 among them (QR-9), with licenses, a changelog and checksums, and ends in a draft release. Done 2026-12-24 |
+| P2b-4b | Benchmarks and the release itself | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6) and settles what D80 and D81 left open on the limit of IO-6, by the six runs and the two refinements of the note on P2b-4b below the table of phase 1, before version 0.1.0. The version is set to 0.1.0, the changelog names `rasterize` and the date, and version 0.1.0 is tagged; the owner publishes the draft that the workflow makes |
 
 What P2b-2 leaves to the parts that build on it:
 
@@ -1280,24 +1286,24 @@ first stage starts (2.2).
 | ID | Work | Covers | Done when |
 |---|---|---|---|
 | P3-0 | This section: the packages, what decides OQ-8 and OQ-9, the tolerances of the exit | OQ-8, OQ-9, ST-10 to ST-20 | The packages below exist, and lasR's behaviour behind V295 to V304 was run in the reference image. Done 2026-12-24 |
-| P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for |
+| P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for. 63 cases exist; two keep ranges, `chm_tin_first` over ten runs and `dtm_lattice` over 20, each of whose cells has two answers and takes no other (`Runs`, `tests/corpus/README.md`). Three are written by hand, since lasR's builders have no argument for them: `hw_classify_ipf_filter`, `hw_classify_sor_filter`, `hw_sort_not_spatial`. V329, V330 and OQ-289 came of it. Done 2026-12-24 |
 | P3a-1 | Spatial indexes: a 2D partition and a k-d tree in 2D and 3D | EN-18 to EN-21, EN-40 | The answers are those of a search through all points, ties by the number of the point, for every thread count |
-| P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check` |
-| P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `tiff` and `ruzstd` |
+| P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check`, `transform_matrix_unchecked` (the matrix that `load_matrix_check` refuses, with `check` false) |
+| P3a-3 | GeoTIFF reader in `lasr-io` | IO-59, QR-8, QR-12 | Files that GDAL writes with each layout and compression of IO-59 read as GDAL reads them, by window too; what is refused says why. A fuzz target runs. No native code comes in with `ruzstd` and `weezl` |
 | P3a-4 | The stage `load_raster`, by window | EN-33, ST-15 | A raster beside the grid gives each point its own cell (V298). A raster much larger than the memory limit is read by windows within it. Corpus cases: `load_raster_dtm`, `load_raster_band`, `load_raster_outside` |
-| P3b-1 | Batch triangulation, with location, interpolation, hull and `max_edge` | QR-13 | One triangulation for every order of the points, and the same inside a cut set; every circle empty by an exact test; what lasR gives where the triangulation is unique; a test with a time limit over the sets that OQ-8 was measured on (V303) |
+| P3b-1 | Batch triangulation, with location, interpolation, hull and `max_edge` | QR-13 | One triangulation for every order of the points, and the same inside a cut set; every circle empty by an exact test; what lasR gives where the triangulation is unique; a test with a time limit over the sets that OQ-8 was measured on (V303). Ties, four points on one circle and several at one place, are tested by values worked out by hand: lasR's noise decides them anew in each run, so no case of the corpus catches a wrong rule |
 | P3b-2 | Incremental triangulation, for P3b-3b and P3c-3b | QR-13 | Without frozen triangles, that of P3b-1 for every order; frozen triangles stay; the cells that changed are told |
 | P3b-3a | `focal` and `pit_fill` over a slice of cells | EN-15, EN-32 | lasR's rasters bit for bit, but for the deviations it names |
 | P3b-3b | The kernel of `spikefree` | ST-16 | The tolerance of the exit for `spikefree`, on the cloud with distinct heights and on the three of P3-0; the points that go in first are those of ST-16; the same for every thread count |
-| P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `chm_tin_first` |
-| P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_bcts_chunks` |
-| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_chunks`, `spikefree_mixed`, `spikefree_adaptive`, `spikefree_distinct`, the cloud with distinct heights of the exit |
+| P3b-4 | The stages `triangulate` and `rasterize` with `connect` | ST-11, ST-12 | The DTM meets the exit tolerance on the three clouds of P3-0, whole. In chunks with a buffer of 160 `Topography.las` gives the raster of one chunk, and with 20 the warning of ST-11: every cell that differs from the raster of one chunk, or has data in one only (V302), is among those counted. In one chunk there is no warning. The rules for ties are tested on the raster of a chunk by values worked out by hand, both the diagonal of four points on one circle (QR-13) and the point that counts of several at one place (D249): the corpus does not catch a wrong one. In `dtm_lattice` either diagonal passes, and in `chm_tin_first` the lowest return of each place as well as the highest. Corpus cases: `dtm_topography`, `dtm_chunks`, `dtm_collinear`, `dtm_max_edge`, `dtm_no_ground`, `dtm_attribute`, `dtm_lattice` (four points on one circle everywhere), `chm_tin_first` |
+| P3b-5 | `transform_with` a raster or a triangulation | ST-13 | Normalised heights meet the exit tolerance. `HAG` has the scale of Z (ST-13). Chunks with no ground point, with one, and with some on a line give what V336 says. Corpus cases: `normalize_topography`, `normalize_attribute`, `normalize_no_ground`, `normalize_max_edge`, `normalize_raster`, `normalize_raster_nearest`, `normalize_raster_chunks` (V330), `normalize_bcts_chunks`, `normalize_add`, and `normalize_one_point`, `normalize_two_points`, `normalize_collinear` (V336). The case `normalize_raster_chunks` sets a buffer of 5, with which lasR is right: the same run without it must give the same heights here, since the stage asks for its own (V330) |
+| P3b-6 | The stages `focal`, `pit_fill` and `spikefree` | ST-10, ST-16 | A raster in chunks is that of one chunk. Corpus cases: `focal_functions`, `focal_small_cells` (V295), `focal_window`, `pit_fill_chm`, `pit_fill_topography`, `pit_fill_chunks` (V311), `pit_fill_parameters` (no default, `dil_radius` 1), `spikefree_mixed`, `spikefree_adaptive`, `spikefree_filter`, `spikefree_height_buffer`, `spikefree_distinct`, the cloud with distinct heights of the exit |
 | P3c-1a | The kernels on voxels and cells: `filter_grid`, the three `sampling_*`, `classify_with_ivf`, `sort` | EN-29, EN-41 | Counts of voxels and cells are lasR's; the properties of each sample hold on random and nasty points |
-| P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `sampling_voxel`, `sampling_pixel_max`, `sampling_poisson`, `classify_ivf`, `sort_spatial` |
-| P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `classify_ipf_filter` (V301) |
+| P3c-1b | Their stages | ST-17, ST-20, EN-29, EN-41 | The seed is that of EN-41, and the points kept are the same for every thread count. Corpus cases: `filter_grid_min`, `filter_grid_max`, `filter_grid_filter` (V304), `sampling_voxel`, `sampling_voxel_filter`, `sampling_voxel_random` (their number alone), `sampling_pixel_max`, `sampling_pixel_min`, `sampling_poisson`, `sampling_poisson_random` (their number within 1 in 100), `classify_ivf`, `classify_ivf_filter`, `sort_spatial`, `hw_sort_not_spatial` |
+| P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_sor_filter` and `hw_classify_ipf_filter` (V301) |
 | P3c-3a | The kernel of `classify_with_csf` | ST-18 | The classes of lasR on one thread, without exception, for every thread count, on the three clouds of P3-0. The gain of the wavefront is measured against one thread |
 | P3c-3b | The kernel of `classify_with_ptd` | ST-19 | The tolerance of the exit for `classify_with_ptd`; the same for every thread count. Points at one height are taken in lasR's order: with the points of the square in another order lasR itself changes 1 ground point in 27 |
-| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_csf_chunks` |
+| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_ptd_parameters`, `classify_csf_chunks` |
 | P3c-4 | The leading stages of a loaded pipeline that need one point at a time run while batches are decoded | EN-26, EN-28 | Points that they delete never reach the chunk and cost no memory of it (EN-13); results and ordinals (EN-21) are those of the pipeline without it |
 | P3-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
 
@@ -1327,15 +1333,28 @@ the last column names, and add lines of their own there.
 | P3b-6 | P3a-2, P3b-3a, P3b-3b | a stage each | the list of stages |
 | P3-2 | all | | |
 
+What P3a-2 leaves to the packages that build on it, beside what the documentation
+of `lasr_engine::engine::Execute` says under "Products":
+
+- P3b-5, P3b-6. A raster is taken by `StageChunk::connected_raster`, as a
+  `lasr_core::RasterView`, whichever stage made it, and never by its type. The
+  type of each maker (P2b-3, P3a-4, P3b-6) gives one from `Connectable::raster`.
+  A triangulation has one type for all makers.
+- P3c-1b, P3c-3c. The need of a stage of cells or voxels says how large they
+  are, in `BufferNeed::cell`, and then grows behind a turn (D323). One that is a
+  radius leaves it at 0.
+- P3b-4, P3b-5. `Setup::moved` gives the matrix from the coordinates of the
+  chunks to those of the stage, and `Matrix::inverse` the way back, for the
+  places that are sure behind it (ST-11).
+
 So seven can run at once with nothing of phase 2: P3-1, P3a-1, P3b-1, P3b-3a,
 P3c-1a, P3c-3a and, once P3b-1 has its predicates, P3b-2. P3b-3b and P3c-3b follow
 them, and P3a-3 follows P2b-2. When the contract of stages is merged, P3a-2,
 P3c-1b, P3c-2 and P3c-4 can go side by side; the DTM waits for P3a-2 and is the
 longest way: P3b-1, P3a-2, P3b-4, P3b-5.
 
-The corpus cases named above are to be made by P3-1. None was made by P3-0: the
-tests of the engine list the cases that they expect, so that a new one needs a
-change of code.
+The corpus cases named above were made by P3-1. The tests of the engine list the
+cases that they expect, and name for each of these the package that it waits for.
 
 **Exit.** Each number is compared with lasR on one thread, since it differs from
 itself on more (V296, V299, V300). The clouds are `Topography.las`,
@@ -1345,7 +1364,9 @@ heights 9 of 1,601,917 points, by 2 steps; of PTD with 8 threads 25 of 73,403
 points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-0).
 
 - DTM of 0.5 and 1 m: at most 1 cell in 5,000 differs by more than 1 mm or has
-  data in one only, and none by more than 0.1 m.
+  data in one only, and none by more than 0.1 m. With the highest point of each
+  place (D249) and the triangulation of QR-13 it holds: at most 8 of 159,995
+  cells, by 5 mm, and 5 of 40,000, by 18 mm (P3-1).
 - Normalised heights: at most 1 point in 10,000 differs by more than a step of
   the file, and none by more than 0.1 m.
 - Pit-free CHM from `rasterize` with `max` and `pit_fill`, of 0.5 m on
@@ -1363,9 +1384,12 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   cells in 1,000 lie within the range of ten runs of lasR, widened by 1 mm. Two
   of its own runs differ in up to 515 of 160,000 cells, by up to 26 m, and after
   `pit_fill` in 3,419. Its noise has no seed that could be set, so the number of
-  runs is fixed and the range is kept as a golden file. With one point left at
-  each place (OQ-249) the DTM's tolerance should hold; P3-1 checks both, which
-  P3-0 did not.
+  runs is fixed and the range is kept as a golden file. It can be met (P3-1,
+  `docs/benchmarks.md`): of lasR's own further runs at most 0.37 cells in 1,000
+  lie outside, and of the triangulation of QR-13 with the highest point of each
+  place (D249) 0.10, after `pit_fill` 0.50. The DTM's tolerance does not hold
+  here, even against lasR on the same points, one at each place: 37 of 160,000
+  cells differ, by up to 13.5 m, where four points lie on one circle.
 - Ground classification: `classify_with_csf` equal to lasR on one thread in
   every point; `classify_with_ptd` in all but 1 of 1,000, and of the points that
   either makes outliers (class 7) at most 1 in 100, or two where that is fewer,
@@ -1481,6 +1505,7 @@ exits.
 | EN-33 | P3a-4 |
 | FX-1 to FX-12, FX-16 | P2a-2 |
 | FX-13 to FX-15 | P2b-3 |
+| FX-23, FX-24 | P3c-2 |
 | SX-1 to SX-6 | Phase 3a |
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
@@ -1495,17 +1520,19 @@ exits.
 | ST-18, ST-19 | P3c-3a to P3c-3c |
 | ST-20 | P3c-1b |
 | AL-6 to AL-8 | P3b-2 |
+| AL-9 | P3b-3b |
+| AL-10 | P3c-3b |
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |
-| QR-3, QR-5 to QR-7 | P2b-4 |
+| QR-3, QR-5 to QR-7 | P2b-4b |
 | QR-8 | Each parser's work package |
 | QR-9 to QR-12, QR-14, QR-15 | P0-1 |
 | QR-13 | P3b-1, P3b-2 |
 | VF-1, VF-2 | P0-2 |
 | VF-3 | P2a-6 |
 | VF-4 | Exits of phases 1, 2a and 2b |
-| VF-5 | P2b-4 |
+| VF-5 | P2b-4b |
 | VF-6 | P1-5; the replay of recorded traffic: P2a-4 |
 | VF-7 | P0-3 |
 | BN-1 | Phase 6 |

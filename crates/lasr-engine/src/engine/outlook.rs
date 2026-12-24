@@ -29,7 +29,7 @@ impl Outlook {
     ///
     /// What a stage refuses before a point is read (EN-10).
     pub fn new(plan: &ReadPlan<'_>, budget: u64, threads: usize) -> Result<Self, Refused> {
-        let mut making = Making::default();
+        let mut making = Making::to_look();
         let mut needs = Needs::default();
         for index in 0..plan.pipeline().stages().len() {
             if let Some(stage) = made(&Setup::new(plan, index), &mut making)? {

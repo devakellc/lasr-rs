@@ -759,7 +759,7 @@ impl Execute for Rasterize<'_, '_> {
             return Ok(cloud.streamed(matches!(self.to, To::Run(_))));
         }
         let runner = chunk.runner();
-        Ok(vec![cloud.whole(|| runner.check())?])
+        Ok(vec![cloud.whole(chunk.spare(), || runner.check())?])
     }
 
     fn take(
