@@ -121,6 +121,17 @@ impl Patch {
         matches!(&self.place, Place::Block(block) if block == of)
     }
 
+    /// Those of its cells for which this holds, by their slots; none of a block.
+    pub(super) fn which(self, holds: &[bool]) -> Vec<Cell> {
+        let Place::Cells(cells) = self.place else {
+            return Vec::new();
+        };
+        let cells = cells.into_iter().zip(holds);
+        cells
+            .filter_map(|(cell, &holds)| holds.then_some(cell))
+            .collect()
+    }
+
     /// The values of each band, in the order of its cells.
     pub(crate) fn into_values(self) -> impl Iterator<Item = Vec<f32>> {
         let of = |(rule, cells): (Merge, Vec<u32>)| {

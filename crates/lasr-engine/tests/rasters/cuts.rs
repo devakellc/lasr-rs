@@ -101,9 +101,9 @@ fn a_circle_is_masked_whatever_the_metric() {
     assert_eq!(cells.iter().filter(|&&v| v != NODATA).count(), 1600);
 }
 
-/// A point on a south edge that lies on a cell line is in the last row of a
-/// file at a buffer of 0, and with one in a cell of the buffer, so in no file
-/// (DM-33); a point of the buffer is in no cell either.
+/// A point on a south edge that lies on a cell line is in the last row of a file, also
+/// where its window has a cell of the buffer there (DM-29), but not where the file of
+/// another chunk has that cell and its points.
 #[test]
 fn the_cells_of_the_buffer_are_in_no_file() {
     let sources = [source(&[
@@ -122,7 +122,26 @@ fn the_cells_of_the_buffer_are_in_no_file() {
         let chunk = chunks.get(0).unwrap();
         of_file(&chunk, chunks.buffer(), &sources, &raster).unwrap()
     };
-    for (buffer, count) in [(0.0, 2.0), (0.4, 1.0), (3.0, 1.0)] {
+    let place = |buffer: f64, boxes: &[[f64; 4]]| {
+        let cutting = Cutting {
+            buffer: Buffer::new(buffer, []).unwrap(),
+            ..Cutting::default()
+        };
+        let chunks = Chunks::new(declared(boxes), &cutting).unwrap();
+        let chunk = |place| chunks.get(place).unwrap();
+        let files = FileCells::new(chunks.buffer(), 1.0, 1.0);
+        let others: Vec<_> = (1..chunks.len()).map(chunk).collect();
+        let cells = files.of(&chunk(0), &others).unwrap().unwrap();
+        cells.cell(5.5, 10.0).map(|cell| cell.row)
+    };
+    let first = [0.0, 10.0, 10.0, 20.0];
+    for buffer in [0.4, 3.0] {
+        // Beside it, below it, and below it but farther than the buffer reaches.
+        assert_eq!(place(buffer, &[first, [11.0, 0.0, 20.0, 9.9]]), Some(10));
+        assert_eq!(place(buffer, &[first, [0.0, 0.0, 10.0, 9.9]]), None);
+    }
+    assert_eq!(place(0.2, &[first, [0.0, 0.0, 10.0, 9.6]]), Some(10));
+    for (buffer, count) in [(0.0, 2.0), (0.4, 2.0), (3.0, 2.0)] {
         let file = of_buffer(buffer);
         assert_eq!(file.grid().ymin(), 10.0);
         assert_eq!(at(&file, 0, 5.5, 10.5), count, "a buffer of {buffer}");
@@ -282,7 +301,7 @@ fn the_files_of_chunks_and_what_they_share() {
     let chunks = Chunks::new(declared, &cutting).unwrap();
     let chunk = chunks.get(0).unwrap();
     let files = FileCells::new(chunks.buffer(), 1.0, 1.0);
-    assert!(files.of(&chunk).unwrap().is_none());
+    assert!(files.of(&chunk, &[]).unwrap().is_none());
     // A merged raster is that of the catalog, and the chunk writes nothing.
     let cells = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
     assert_eq!(cells.grid().xmax(), 31.0);

@@ -568,7 +568,7 @@ fn stages_that_decide_by_chunk_are_named() {
 }
 
 /// A LAS 1.2 file of points in whole centimetres.
-fn las(points: &[[i32; 3]]) -> Vec<u8> {
+pub fn las(points: &[[i32; 3]]) -> Vec<u8> {
     let mut bytes = vec![0; 227];
     bytes[..4].copy_from_slice(b"LASF");
     bytes[24..26].copy_from_slice(&[1, 2]);

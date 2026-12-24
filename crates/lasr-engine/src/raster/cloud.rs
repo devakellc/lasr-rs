@@ -212,6 +212,52 @@ impl Cloud<'_> {
         parts.filter_map(part).collect()
     }
 
+    /// The cells of a window beyond the aligned region of its query that are the query's:
+    /// a point of it lies in them, on an edge of the query, and where the raster streams
+    /// such points give them the value of the first band, that of the raster of the run.
+    /// Each comes once. `all` are the patches of the window.
+    pub fn beyond(&self, all: &[Patch]) -> Vec<Cell> {
+        if !self.cells.has_region() {
+            return Vec::new();
+        }
+        let passing = self.passing();
+        let flags = self.points.flags();
+        let bands = self.metrics.set.metrics();
+        let values = bands[0].operand().of(self.points);
+        let part = |part: usize| {
+            let points = part * POINTS..self.points.len().min((part + 1) * POINTS);
+            let mut found = Vec::new();
+            self.points.for_each_place(points, |i, x, y| {
+                if flags[i] & REMOVED == 0 && passing.contains(i) {
+                    let cell = self.cells.beyond(x, y);
+                    found.extend(cell.map(|cell| (cell, values.point(i) as f32)));
+                }
+            });
+            found
+        };
+        let parts = (0..self.points.len().div_ceil(POINTS)).into_par_iter();
+        let found: Vec<(Cell, f32)> = parts.flat_map_iter(part).collect();
+        let cells: Vec<Cell> = found.iter().map(|&(cell, _)| cell).collect();
+        let empty = || Patch::of_cells(self.layout, cells.clone());
+        let mut own = empty();
+        if self.metrics.streams() {
+            for &(cell, value) in &found {
+                if let Some(slot) = own.slot(cell) {
+                    own.add(0, slot, value);
+                }
+            }
+            let of_window = all.iter().fold(empty(), |mut to, patch| {
+                to.absorb(self.layout, patch);
+                to
+            });
+            let pairs = own.bits(0).iter().zip(of_window.bits(0));
+            let is_own: Vec<bool> = pairs.map(|(own, all)| own == all).collect();
+            return own.which(&is_own);
+        }
+        let count = own.bits(0).len();
+        own.which(&vec![true; count])
+    }
+
     fn of_part(&self, points: Range<usize>, counts: impl Fn(usize) -> bool) -> Option<Patch> {
         let bands = self.metrics.set.metrics();
         // Every metric that streams is one of Z (FX-13).
