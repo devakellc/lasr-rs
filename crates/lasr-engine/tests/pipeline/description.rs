@@ -387,8 +387,8 @@ fn the_memory_grows_with_what_a_stage_holds() {
         ("remove_rgb", json!({}), 0.0, false),
         ("summarise", json!({}), 0.0, false),
         ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
-        ("rasterize", json!({"method": ["max"]}), 0.0, false),
-        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("rasterize", json!({"method": ["max"]}), 24.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 36.0, false),
         ("write_las", filter.clone(), 0.125, false),
     ] {
         let found = memory(name, more.clone());
@@ -417,8 +417,11 @@ fn the_memory_grows_with_what_a_stage_holds() {
     assert_eq!(deleted.for_schema(&schema), 10.125);
     assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
     let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
-    assert_eq!(raster(1).per_area, 8.0);
-    assert_eq!(raster(2).per_area, 2.0);
+    assert_eq!((raster(1).patch_per_area, raster(1).per_area), (8.0, 0.0));
+    assert_eq!(
+        (raster(2).patch_per_area, raster(2).patch_per_point),
+        (2.0, 16.0)
+    );
 }
 
 /// Every stage of every pipeline of the corpus that can be read, in the

@@ -536,6 +536,77 @@ With any of them it needs a reader before it; with none, no point is read.
 }
 ```
 
+### `rasterize`
+
+Makes a raster: of the points in each cell it computes one value for each
+metric, such as the highest `Z`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of a cell, in the units of the coordinates |
+| `method` | required | One [metric](#metrics) or an array of them; each is a band |
+| `window` | that of `res` | The side of the square around the centre of a cell whose points count for it. One larger than `res` smooths and fills gaps |
+| `default_value` | none | The value of a cell that has points, all of which the `filter` leaves out |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt` |
+| `filter` | none | The points that count |
+
+It needs a reader before it, and reads by itself the buffer that its cells need.
+A cell without a point is no-data. A raster of nothing but `max`, `min` and
+`count`, without a larger window, is made batch by batch in little memory;
+`default_value` has no effect on it.
+
+The name of `output` says how many files there are:
+
+- `top.tif` is one GeoTIFF for the run. It is the same whatever the chunks.
+- `top/*.tif` is one for each chunk, named as those of
+  [`write_las`](#write_las).
+- `top.vrt` is one for each chunk, such as `west_top.tif`, and a virtual raster
+  that shows them as one. All get their names together when the run ends. A run
+  that is killed at that moment can leave new files and no `.vrt`.
+
+The files are read by GDAL and QGIS, and have the CRS of the points as far as a
+GeoTIFF can say it, else a warning.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "count"],
+     "output": "top.tif", "filter": "Classification != 7"}
+  ]
+}
+```
+
+gives the names of the files, in the order of the chunks, and for a `.vrt` that
+name alone:
+
+```json
+[{"rasterize": ["top.tif"]}]
+```
+
+A virtual raster of the mean height, smoothed over 30 units, with a file for each
+square of 50:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "window": 30, "method": "z_mean",
+     "output": "means/mean.vrt"}
+  ]
+}
+```
+
+`lasr plan` shows for these two what the stage costs: the mode `streaming` for
+the first, `loaded` with a buffer for the second, whose chunks are larger by the
+points around them.
+
+Unlike lasR: one raster for the run does not depend on how it is cut into chunks,
+where lasR loses or changes cells along the edges. Other formats of GDAL are not
+written.
+
 ### `remove_attribute`
 
 Removes attributes. A name that no source has nor a stage before it adds is no
@@ -719,9 +790,12 @@ Moves the points by the matrix of an earlier [`load_matrix`](#load_matrix).
 | Key | Default | Meaning |
 |---|---|---|
 | `connect` | required | The `uid` of the stage that has the matrix |
-| `operator` | `-` | For heights, not for a matrix: `-` subtracts them, `+` adds them, `=` stores them |
-| `store_in_attribute` | none | For heights: the attribute that gets the result in place of `Z` |
-| `bilinear` | `true` | For a raster: interpolates between cells |
+| `operator` | `-` | Without effect on a matrix |
+| `store_in_attribute` | none | Without effect on a matrix |
+| `bilinear` | `true` | Without effect on a matrix |
+
+The last three are for the heights of a raster or a triangulation, by which it
+does not move points yet: `lasr run` refuses that.
 
 It needs a reader before it. The new coordinates are rounded to the step of the
 file. After a matrix that tilts, or that `check` of `load_matrix` let pass, no
@@ -845,9 +919,9 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: `load_matrix`, `summarise` and
-`write_las`. A pipeline without such a stage gives `[]`. Progress, warnings, errors and the
-text of `info` go to standard error.
+something, in the order of the pipeline: `load_matrix`, `rasterize`,
+`summarise` and `write_las`. A pipeline without such a stage gives `[]`.
+Progress, warnings, errors and the text of `info` go to standard error.
 
 **The report** says how the run went:
 
@@ -882,7 +956,7 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `rasterize` | `lasr plan` plans it, with a warning; `lasr run` does not run it yet |
+| `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
 | `classify_with_csf`, `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |

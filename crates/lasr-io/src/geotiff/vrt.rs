@@ -121,6 +121,24 @@ impl VrtPlan {
         &self.warnings
     }
 
+    /// Checks the name of a file before there is one: the names that
+    /// [`write`](Self::write) takes.
+    ///
+    /// # Errors
+    ///
+    /// A name that holds `<VRTDataset`, which GDAL would not take for the name of a
+    /// file.
+    pub fn check_name(&self, name: &str) -> Result<(), Error> {
+        if name.contains(TEXT_OF_A_VRT) {
+            let reason = format!(
+                "GDAL takes the name {name:?} for the text of a VRT, for it holds \
+                 {TEXT_OF_A_VRT}: the file needs another name"
+            );
+            return Err(refused(&self.location, reason));
+        }
+        Ok(())
+    }
+
     /// Writes the VRT, from its start to its end, in small pieces. `names` are
     /// the paths of the files from the directory of the VRT, with `/` between
     /// their parts, in the order of the grids of the plan.
@@ -141,14 +159,8 @@ impl VrtPlan {
                 ),
             ));
         }
-        if let Some(name) = names.iter().find(|n| n.as_ref().contains(TEXT_OF_A_VRT)) {
-            return Err(refused(
-                &self.location,
-                format!(
-                    "GDAL takes the name {:?} for the text of a VRT, for it holds {TEXT_OF_A_VRT}",
-                    name.as_ref()
-                ),
-            ));
+        for name in names {
+            self.check_name(name.as_ref())?;
         }
         self.text(names, &mut out).map_err(|error| Error::Output {
             location: self.location.to_string(),

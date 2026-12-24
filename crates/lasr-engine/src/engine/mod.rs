@@ -22,7 +22,7 @@ use std::io::Write;
 use std::time::Instant;
 
 pub use contract::{
-    Connectable, Connection, Execute, Message, Needs, Points, Setup, StageChunk, StageRun,
+    Connectable, Connection, Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun,
 };
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
@@ -216,6 +216,10 @@ impl<'p, 'c> Engine<'p, 'c> {
         for (index, stage) in self.stages.iter_mut().enumerate() {
             let Some(stage) = stage else { continue };
             let prepared = caught(|| {
+                stage.told(RunKind {
+                    budget: settings.budget,
+                    keep_going: settings.keep_going,
+                });
                 let of = stage.needs(threads);
                 stage.prepare(settings.files)?;
                 let links = plan.pipeline().stages()[index].operation().links();
@@ -237,7 +241,8 @@ impl<'p, 'c> Engine<'p, 'c> {
             };
             needs = needs.and(of);
         }
-        let (reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
+        let (mut reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
+        reading.gathers = settings.keep_going;
         let waiting = join::memory(settings.budget);
         let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
@@ -251,6 +256,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         let tell = |message: Message<'_>| telling.message(message);
         let run_of = OfRun {
             crs: plan.catalog().crs(),
+            interrupted: settings.interrupted,
             pool: settings.pool,
             files: settings.files,
             tell: &tell,
@@ -293,8 +299,14 @@ impl<'p, 'c> Engine<'p, 'c> {
                 None => Ok(()),
             };
             let finished = caught(|| joined.finish(check)).flatten();
-            let mut files = (0..self.stages.len()).filter_map(|k| plan.outputs().of_run(k));
-            let is_forgotten = files.any(|file| settings.files.is_unnamed(file));
+            // The file of a VRT whose chunk failed went with the chunk.
+            let failed: HashSet<usize> = (outcome.outcome.failed.iter())
+                .map(|(place, _)| *place)
+                .collect();
+            let mut files = (0..self.stages.len())
+                .flat_map(|k| plan.outputs().at_the_end(k))
+                .filter(|(place, _)| place.is_none_or(|place| !failed.contains(&place)));
+            let is_forgotten = files.any(|(_, file)| settings.files.is_unnamed(file));
             let finished = finished.and_then(|results| match is_forgotten {
                 true => Err(Error::Misused(
                     "a stage neither commits nor discards its file of the run",

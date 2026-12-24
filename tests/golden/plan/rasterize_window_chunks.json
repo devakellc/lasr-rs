@@ -2,13 +2,13 @@
   "attributes": {"decoded":["X","Y","Z"],"left_out":["Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"]},
   "buffer": 12.0,
   "chunks": [
-    {"bounds":[1000.5,2000.5,1010.0,2007.5],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6720,"memory":18737,"points_decoded":240,"points_kept":240},"index":0,"name":"window_0","piece":null,"sources":[0],"stopped_at":null,"whole":"grid"},
-    {"bounds":[1010.0,2000.5,1020.0,2007.5],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6720,"memory":18738,"points_decoded":240,"points_kept":240},"index":1,"name":"window_1","piece":null,"sources":[0],"stopped_at":null,"whole":"grid"},
-    {"bounds":[1020.0,2000.5,1029.5,2007.5],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6720,"memory":18737,"points_decoded":240,"points_kept":240},"index":2,"name":"window_2","piece":null,"sources":[0],"stopped_at":null,"whole":"grid"}
+    {"bounds":[1000.5,2000.5,1010.0,2007.5],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6720,"memory":21617,"points_decoded":240,"points_kept":240},"index":0,"name":"window_0","piece":null,"sources":[0],"stopped_at":null,"whole":"grid"},
+    {"bounds":[1010.0,2000.5,1020.0,2007.5],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6720,"memory":21618,"points_decoded":240,"points_kept":240},"index":1,"name":"window_1","piece":null,"sources":[0],"stopped_at":null,"whole":"grid"},
+    {"bounds":[1020.0,2000.5,1029.5,2007.5],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":6720,"memory":21617,"points_decoded":240,"points_kept":240},"index":2,"name":"window_2","piece":null,"sources":[0],"stopped_at":null,"whole":"grid"}
   ],
-  "estimate": {"bytes":20160,"bytes_once":6720,"chunks_over_memory":0,"largest_memory":18738,"points_decoded":720,"points_kept":720},
+  "estimate": {"bytes":20160,"bytes_once":6720,"chunks_over_memory":0,"largest_memory":21618,"points_decoded":720,"points_kept":720},
   "kept_whole_by": null,
-  "memory": {"budget":4294967296,"chunks":3758096384},
+  "memory": {"budget":4294967296,"chunks":3755999232},
   "mode": "loaded",
   "requested": {"bytes":0,"requests":0},
   "sources": [

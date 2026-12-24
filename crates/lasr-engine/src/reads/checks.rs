@@ -4,7 +4,8 @@
 //! chunk (DM-12), and the files that it writes (EN-34, EN-35).
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
@@ -39,6 +40,8 @@ pub struct Outputs {
     /// For each stage, the file of each chunk by its place, in order, or the
     /// one file of the run at the place `None`.
     pub(super) stages: Vec<Vec<(Option<usize>, OutputPath)>>,
+    /// The VRT of a stage whose files, one for each chunk, are listed in one (IO-58).
+    vrts: BTreeMap<usize, OutputPath>,
 }
 
 impl Outputs {
@@ -54,10 +57,30 @@ impl Outputs {
         files.get(at.ok()?).map(|(_, file)| file)
     }
 
-    /// The file that a stage writes for this chunk alone.
+    /// The file that a stage writes for this chunk alone, and that gets its name when
+    /// the chunk ends: no file of a VRT, which is a part of an output of the run.
     pub(crate) fn of_chunk(&self, stage: usize, place: usize) -> Option<&OutputPath> {
         self.of(stage, place)
-            .filter(|_| self.of_run(stage).is_none())
+            .filter(|_| self.of_run(stage).is_none() && self.vrt(stage).is_none())
+    }
+
+    /// The VRT that lists the files of a stage.
+    pub(crate) fn vrt(&self, stage: usize) -> Option<&OutputPath> {
+        self.vrts.get(&stage)
+    }
+
+    /// The files of a stage that get their names when the run ends, each with the place
+    /// of the chunk that it is made of alone.
+    pub(crate) fn at_the_end(
+        &self,
+        stage: usize,
+    ) -> impl Iterator<Item = (Option<usize>, &OutputPath)> {
+        let vrt = self.vrt(stage);
+        let files = self.stages.get(stage).into_iter().flatten();
+        files
+            .filter(move |(place, _)| place.is_none() || vrt.is_some())
+            .map(|(place, file)| (*place, file))
+            .chain(vrt.map(|file| (None, file)))
     }
 
     /// The one file that a stage writes for the run.
@@ -70,7 +93,8 @@ impl Outputs {
 
     /// All of them.
     pub fn iter(&self) -> impl Iterator<Item = &OutputPath> {
-        self.stages.iter().flatten().map(|(_, file)| file)
+        let files = self.stages.iter().flatten().map(|(_, file)| file);
+        files.chain(self.vrts.values())
     }
 }
 
@@ -629,7 +653,14 @@ pub(super) fn outputs(
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
             let is_raster = matches!(stage.operation(), Operation::Rasterize { .. });
-            let output = if is_raster {
+            let is_vrt = Path::new(output)
+                .extension()
+                .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));
+            let output = if is_raster && is_vrt {
+                let (vrt, files) = OutputName::of_vrt(owner, output)?;
+                outputs.vrts.insert(index, claims.claim(&vrt, None)?);
+                files
+            } else if is_raster {
                 OutputName::new(owner, output)?
             } else {
                 OutputName::of_las(owner, output)?

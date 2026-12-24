@@ -26,16 +26,13 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `-depth` for COPC and EPT.
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
-  `remove_rgb`, `set_crs`, `stop_if`, `nothing` and `write_las`, which writes
-  LAS and LAZ files; for noise `classify_with_ipf` and `classify_with_sor`; and
-  `load_matrix` with `transform_with`, which moves points by a matrix. The [reference](docs/pipelines.md) describes each, with
-  examples.
+  `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
+  and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
+  for noise `classify_with_ipf` and `classify_with_sor`; and `load_matrix` with
+  `transform_with`, which moves points by a matrix. The
+  [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
-
-Still to come before this version is released:
-
-- `rasterize` with metrics, to GeoTIFF files and virtual rasters.
 
 ### What differs from lasR
 
@@ -57,6 +54,9 @@ notices first:
 - One number of threads takes the place of the four parallel strategies. The
   strategies of a pipeline are read and give that number.
 - No `.lax` file is written beside the sources.
+- `classify_with_ipf` looks as far as its `radius`, lasR only as far as the square
+  root of it.
+- One raster for a run does not depend on how the run is cut into chunks.
 - A name of no attribute in `remove_attribute` or `keep_attributes` is told in a
   warning.
 - `edit_attribute` keeps the fraction of a value; removing one flag leaves the
