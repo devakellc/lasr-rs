@@ -234,7 +234,8 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
         };
         let id = UnitId::Records(piece.records().start, piece.records().end);
         let region = chunk.region(source.index);
-        let is_beside = |held: &StoredBox| !plain.boxes().may_touch(held, region.as_ref());
+        let boxes = plain.boxes();
+        let is_beside = |held: &StoredBox| !boxes.may_touch(held, region.as_ref());
         // Another may have seen it since the piece was given to this job.
         let mut seen = self.seen.of(source.index, id);
         let look = || {
@@ -244,20 +245,29 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             let raw = Raw::new(vec![piece.records()], points);
             Some(self.see(source, id, &raw))
         };
-        if seen.is_none() && source.plane.is_some() {
+        // What a chunk took is forgotten there, and its box learned: the piece is needed.
+        if seen.is_none() && source.plane.is_some() && !boxes.is_known(&piece.records()) {
             let most = self.settings.look_below;
             let mut share = source.open.share_in(region.as_ref());
+            let mut others = Vec::new();
             for place in claim.map(Claim::keepers).unwrap_or_default() {
                 if share >= most {
                     break;
                 }
-                let other = window.other(self.plan, place);
-                let region = other.map(|other| other.chunk.region(source.index));
-                share += region.map_or(0.0, |region| source.open.share_in(region.as_ref()));
+                if let Some(other) = window.other(self.plan, place) {
+                    let region = other.chunk.region(source.index);
+                    share += source.open.share_in(region.as_ref());
+                    others.push(region);
+                }
             }
             if share < most && self.seen.pays(source.index) {
                 seen = look();
-                let spared = seen.as_ref().is_some_and(|glance| is_beside(&glance.held));
+                // Another that needs it decodes it all the same.
+                let is_spared = |held: &StoredBox| {
+                    let is_needed = |other: &Option<_>| boxes.may_touch(held, other.as_ref());
+                    is_beside(held) && !others.iter().any(is_needed)
+                };
+                let spared = seen.as_ref().is_some_and(|glance| is_spared(&glance.held));
                 self.seen.has_looked(source.index, spared);
             }
         }

@@ -229,6 +229,7 @@ fn chunks_start_in_order_and_within_the_memory() {
             Ok(())
         });
         assert_eq!(error(&outcome), None);
+        assert_eq!(outcome.peak_estimate, 250);
         let mut started = started.into_inner().unwrap();
         // Two that start together reach the list in any order.
         for group in groups {

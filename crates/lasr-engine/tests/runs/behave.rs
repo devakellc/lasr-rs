@@ -525,6 +525,51 @@ fn failed(input: &Input, is_late: bool, threads: usize) -> (Vec<usize>, Option<u
     (failed.collect(), run.outcome.results[0])
 }
 
+/// A chunk decodes three pieces, and what it saw of them serves another before the
+/// first is taken and their boxes are learned: with no room for points, that one
+/// needs none of them and decodes none.
+#[test]
+fn what_was_seen_of_a_piece_serves_who_comes_next() {
+    let directory = directory();
+    let row = |i: u32| [1000.0 + f64::from(i % 100) * 0.05, 2005.0];
+    let points: Vec<_> = (0..300).map(row).collect();
+    let bounds = [1000.0, 2000.0, 1100.0, 2010.0];
+    let data = extended(las_of(&points, [0.001; 2], [1000.0, 2000.0], bounds));
+    let mut laz = laz_in_chunks(&data, 100);
+    laz[179..187].copy_from_slice(&1100.0f64.to_le_bytes());
+    let path = directory.0.join("seen.laz");
+    std::fs::write(&path, laz).unwrap();
+    let queries = json!({"xmin": [1000.0, 1050.0], "ymin": vec![2000.0; 2],
+        "xmax": [1010.0, 1060.0], "ymax": vec![2010.0; 2]});
+    let files = [path.to_str().unwrap().to_owned()];
+    let input = Input::of(pipeline(&files, &json!({}), &queries, &stages(true, false)));
+    for (look_below, looked) in [(0.0, 0), (0.4, 3)] {
+        let reached = Reached::default();
+        let act = |step: &str, chunk: usize, batch: u64| {
+            match (step, chunk, batch) {
+                // The first piece holds the others back, which are done.
+                ("points", 0, 0) => reached.wait(1, "end"),
+                ("points", 0, 200) => reached.tell(0, "last"),
+                ("begin", 1, _) => reached.wait(0, "last"),
+                ("end", 1, _) => reached.tell(1, "end"),
+                _ => {}
+            }
+            Ok(())
+        };
+        let settings = RunSettings {
+            look_below,
+            shared_bytes: 0,
+            ..RunSettings::default()
+        };
+        let pool = pool(4);
+        let runner = Runner::new(&pool, 1 << 30);
+        let run = run(&input.plan(), &runner, settings, &[], &Do { act });
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        assert_eq!(run.outcome.results, [Some(300), Some(0)]);
+        assert_eq!((run.decoded.units, run.decoded.looked), (3, looked));
+    }
+}
+
 /// A file with an index is damaged somewhere behind the first points. Whether the
 /// first chunk decodes for the others, or reads by itself beside one that does, it
 /// fails only when it needs a batch that cannot be read (EN-43).

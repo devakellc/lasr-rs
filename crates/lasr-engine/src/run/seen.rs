@@ -64,7 +64,7 @@ impl Seen {
         looks.without == 0
     }
 
-    /// Whether a look spared its chunk the piece.
+    /// Whether a look spared its chunk the piece, and those that would have kept it.
     pub(super) fn has_looked(&self, source: usize, spared: bool) {
         let mut all = self.looks();
         let looks = all.entry(source).or_default();
@@ -107,5 +107,15 @@ mod tests {
         }
         assert_eq!(looked, [0, 1, 2, 3, 11, 19, 27, 28, 36, 37, 38, 39, 40, 41]);
         assert!(seen.pays(1), "another file");
+
+        // Where one of four is spared, a look costs more than it gives.
+        let looks = (0..100).filter(|piece| {
+            let pays = seen.pays(2);
+            if pays {
+                seen.has_looked(2, piece % 4 == 3);
+            }
+            pays
+        });
+        assert_eq!(looks.count(), 17);
     }
 }
