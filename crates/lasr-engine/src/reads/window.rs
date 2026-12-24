@@ -42,7 +42,8 @@ pub struct WindowUnit {
     /// Its source, by its place in the catalog.
     pub source: usize,
     /// The unit, whole: of a piece of which an index gives candidates, the
-    /// piece.
+    /// piece. Each chunk checks its points against its own
+    /// [`candidates`](super::SourceUnits::candidates).
     pub unit: ReadUnit,
     /// Its bytes, estimated for a tile (IO-42).
     pub bytes: u64,
@@ -227,7 +228,8 @@ impl ReadPlan<'_> {
 
     /// Whether a unit that a window lists may still hold points of a chunk, now
     /// that others have decoded some of the file: to be asked before it is
-    /// decoded (IO-49). `true` for one that no box is learned of.
+    /// decoded (IO-49). `true` for one that no box is learned of, and for those
+    /// that an index chose, which are checked against it whatever was learned.
     pub fn may_hold(&self, unit: &WindowUnit, place: usize) -> Result<bool, ReadError> {
         let (ReadUnit::Piece(piece), Some(chunk)) = (&unit.unit, self.chunks().get(place)) else {
             return Ok(true);
@@ -236,7 +238,7 @@ impl ReadPlan<'_> {
         Ok(match open.reader() {
             Reader::Plain(plain) => {
                 let region = chunk.region(unit.source);
-                plain.boxes().may_hold(&piece.records(), region.as_ref())
+                plain.lax().is_some() || plain.boxes().may_hold(&piece.records(), region.as_ref())
             }
             _ => true,
         })

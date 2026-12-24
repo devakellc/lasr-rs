@@ -3143,7 +3143,9 @@ a neighbour, or the area of a query.
     V86).
   - Of a LAZ file whose neighbouring chunks are read together (IO-29) the units
     that hold a record of an interval are decoded, whole, and checked against
-    the index as below.
+    the index as below, by each region for itself. The boxes of IO-49 leave out
+    none of them, so that whether a wrong index is found does not depend on the
+    order of the chunks.
   - The first and the last record of each interval of a cell are points of
     that cell. When records are read through an index, those among them that
     do not lie in their cell, by more than one stored unit of the file and
