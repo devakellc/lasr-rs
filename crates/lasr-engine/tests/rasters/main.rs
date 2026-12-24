@@ -22,6 +22,7 @@
 //!   and behind a matrix;
 //! - `gaps`: the same over files that do not touch;
 //! - `windows`: the raster of a chunk that later stages take;
+//! - `woods`: trees and crowns of whole runs in many chunks and in one;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
 
@@ -50,3 +51,4 @@ mod tiff;
 mod users;
 mod vrt;
 mod windows;
+mod woods;

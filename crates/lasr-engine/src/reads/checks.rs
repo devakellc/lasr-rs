@@ -438,6 +438,13 @@ pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
             key: "radius",
             radius: *radius,
         }),
+        Operation::NeighborhoodMetrics { r, .. } if *r > 0.0 && *r != 1.0 => {
+            Some(ReadWarning::Radius {
+                stage: name(pipeline, index),
+                key: "r",
+                radius: *r,
+            })
+        }
         Operation::Svd { r, features, .. } if *r > 0.0 && *r != 1.0 && !features.is_empty() => {
             Some(ReadWarning::Radius {
                 stage: name(pipeline, index),

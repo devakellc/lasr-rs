@@ -1057,8 +1057,7 @@ fn queries_have_the_crowns_of_the_raster_around_them() {
 #[test]
 fn crowns_of_queries_have_the_numbers_of_the_file_of_tops() {
     let reader = json!({"xcenter": [1050, 1070], "ycenter": [2050, 2050], "radius": [30, 30]});
-    // Of points both circles own those that they share, of cells one of them each.
-    for (of_points, shared) in [(true, true), (false, false)] {
+    for of_points in [true, false] {
         let mut before = None;
         for (output, way) in ["tops.geojson", "*_tops.geojson"]
             .into_iter()
@@ -1100,7 +1099,7 @@ fn crowns_of_queries_have_the_numbers_of_the_file_of_tops() {
             let few = cells.iter().filter(|&&cell| cell >= tops.len() as f32);
             assert!(few.count() < cells.len() / 50);
             let twice = tops.values().filter(|&&count| count == 2).count();
-            let expects = shared && output.contains('*');
+            let expects = output.contains('*');
             assert!(
                 (twice > 10) == expects && (expects || twice == 0),
                 "{twice}"

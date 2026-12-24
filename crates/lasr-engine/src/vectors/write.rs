@@ -89,10 +89,9 @@ impl runner::Piece for Encoded {
     }
 }
 
-/// An error of a file, of its chunk alone when the file is that of a chunk: at an ordered
-/// output and in the calls for the run every error ends the run.
+/// An error of a file, that of a chunk too, which ends the run (D419).
 fn of_file(error: OutputError) -> Error {
-    Error::Stage(Box::new(error))
+    Error::Run(Box::new(error))
 }
 
 fn plan_of(path: &OutputPath, layer: &Layer) -> GeoJsonPlan {
@@ -563,6 +562,11 @@ impl VectorOutput {
             grown: Arc::default(),
             target,
         }))
+    }
+
+    /// Whether all chunks write to one file.
+    pub fn is_of_run(&self) -> bool {
+        matches!(self.target, Target::Run { .. })
     }
 
     /// What other programs make of the files, once for the stage: for the setup.

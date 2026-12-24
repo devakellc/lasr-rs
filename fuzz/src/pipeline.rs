@@ -51,17 +51,10 @@ pub const REFUSED: &[&str] = &[
     "summarise_metrics_name_tail",
 ];
 
-/// The cases of the phase of trees, by the stages that they wait for and the
-/// packages of `docs/plan.md` that bring them. Reading one says that a stage is
-/// planned for phase 4; a package that adds a stage takes its cases out.
-pub const WAITING: &[(&str, &[&str])] = &[(
-    "`neighborhood_metrics` (P4c-5)",
-    &[
-        "neighborhood_nearest",
-        "neighborhood_none",
-        "neighborhood_sphere",
-    ],
-)];
+/// The cases of the stages that are not here yet, by the stages that they wait for and
+/// the packages of `docs/plan.md` that bring them. Reading one says that a stage is
+/// planned; a package that adds a stage takes its cases out.
+pub const WAITING: &[(&str, &[&str])] = &[];
 
 /// Whether reading this case of the corpus gives an error.
 pub fn refused(case: &str) -> bool {
@@ -289,6 +282,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::TransformWith { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
+            | Operation::NeighborhoodMetrics { .. }
     ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
@@ -318,6 +312,7 @@ fn check(stage: &Stage, element: &Value) {
     let metrics = match stage.operation() {
         Operation::Summarise { metrics, .. } => Some(metrics),
         Operation::Rasterize { method, .. } => Some(method),
+        Operation::NeighborhoodMetrics { metrics, .. } => Some(metrics),
         _ => None,
     };
     if let Some(metrics) = metrics {
@@ -409,6 +404,13 @@ fn check(stage: &Stage, element: &Value) {
         } => {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
+        }
+        Operation::NeighborhoodMetrics { k, r, metrics } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            assert_eq!(metrics.names(), texts("metrics"));
+            assert!(!metrics.is_empty());
         }
         Operation::LocalMaximum {
             tops,

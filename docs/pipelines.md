@@ -674,6 +674,12 @@ convex hull of the points.
 }
 ```
 
+The outline takes some 120 to 150 bytes of memory for each of its sides, beside
+what `lasr plan` names for a chunk: how many sides there are goes by the points
+on it, and is not known before the run. With a `max_edge` that is just above the
+distance between the points there is almost one side for each point. The run says
+so when that takes a chunk beyond the memory that it was given.
+
 GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
 bytes for each point on it. Of a run in several chunks it is in pieces, one
 feature for each chunk with triangles: for one outline join them in the program
@@ -682,10 +688,12 @@ points, which is one chunk, as far as the memory allows.
 
 Each triangle belongs to one chunk, so that the polygons of neighbouring chunks
 do not overlap, but meet along the sides of triangles and not at the edge of the
-chunk. A warning counts the triangles that points outside the buffer could
-change, and the points at which triangles can be missing, as at a lake that lies
-across the edge of a file and is wider than the buffer: a larger `buffer` makes
-both fewer. Behind a matrix `hulls` needs a `connect`.
+chunk. Where queries overlap it belongs to the first of them; a file for each
+query has all triangles that the query has alone. A warning counts the triangles
+that points outside the buffer could change, and the points at which triangles
+can be missing, as at a lake that lies across the edge of a file and is wider
+than the buffer: a larger `buffer` makes both fewer. Behind a matrix `hulls`
+needs a `connect`.
 
 Unlike lasR: the polygons are valid, with a hole in the part that has it, and
 leave out the triangles of the buffer; a chunk without a triangle has no polygon.
@@ -892,6 +900,50 @@ crowns; a tree at the edge of a chunk is written once; the recorded `gpstime`,
 `Classification` and `ScanAngle` are those of the point, where lasR writes 0;
 and `filter` with `connect` is an error, where lasR filters the cells by X, Y
 and Z.
+
+### `neighborhood_metrics`
+
+Computes metrics of the points around each tree that a `local_maximum` found,
+and writes them as points with an attribute for each metric.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that finds the trees |
+| `metrics` | required | The metrics, those of [`rasterize`](#rasterize), such as `z_mean` or `count`; none of them twice |
+| `k` | 0 | How many of the nearest points count; 0 for all within `r` |
+| `r` | 0 | How near a point is, in the units of the coordinates; 0 for any distance |
+| `filter` | none | The points that count |
+| `output` | none | The file, `.geojson` or `.json`; with a `*` one for each chunk. Without it the stage does nothing |
+
+It needs a stage that finds trees before it, and `k`, `r` or both: with both, the
+nearest `k` of those within `r`. The distance is that in space from the place of
+the tree, the top itself. The `id` of a feature is the number of its tree, the
+`id` that it has in the file of the tops.
+
+A tree without a point near it has a `count` of 0 and no value for the other
+metrics. So has a metric that its points do not define, such as the deviation of
+one point.
+
+It reads a buffer of `r` by itself, and one of 10 m, converted by the CRS, when
+there is no `r`. Where points are so sparse that a neighbour may lie beyond, a
+warning counts the trees; a larger `buffer` helps.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "local_maximum", "uid": "trees", "ws": 5, "min_height": 3},
+    {"algoname": "neighborhood_metrics", "connect": "trees", "k": 20,
+     "metrics": ["z_mean", "z_sd", "i_mean"], "output": "around.geojson"}
+  ]
+}
+```
+
+Unlike lasR: `r` is the distance itself, where lasR looks only as far as its
+square root, features have numbers, a tree at the edge of a chunk has its
+neighbours, and one without any has a `count` of 0, where lasR writes -9999 for
+all metrics.
 
 ### `nothing`
 
@@ -1805,7 +1857,7 @@ and writes no file. Both take these options:
 | `--io-concurrency N` | 64 | The most requests in flight to servers, 1 to 1024 |
 | `--temp-dir DIR` | beside the outputs | The directory of scratch files |
 | `--allow-missing` | off | Leaves out, with a warning, parts of COPC files and EPT datasets that are missing or damaged |
-| `--keep-going` | off | Goes on after a chunk that failed. An output of the whole run that cannot be written ends it, and so does a vector file of a chunk whose features are numbered over the run |
+| `--keep-going` | off | Goes on after a chunk that failed. A file that cannot be written ends the run, that of a chunk too; the files that are there stay |
 | `--keep-partial` | off | Keeps incomplete outputs after a failure |
 | `--report FILE` | none | Writes a report of the run, as JSON |
 | `--result FILE` | standard output | Writes the result to a file |
@@ -1867,7 +1919,6 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `transform_with` a triangulation | planned, phase 3 |
-| `neighborhood_metrics` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |
 | `aggregate`, `callback`, and the readers of R objects | not planned: they run R or Python code |

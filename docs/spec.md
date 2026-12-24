@@ -418,12 +418,15 @@ with evidence; the step is named.
 | D389 | A triangle where the boxes of three files meet | Replaced by D407: the points now say which chunk owns them. It said: by file, with `noprocess` sources or files that share points, a triangle can be missing or be written twice, and `chunk` with a size avoids it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. A file whose features carry no such numbers fails its chunk alone | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. So does any other file of a chunk (D419) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D407 | The chunk that owns a point of the buffer | It is known from the file that gave the point and the coordinates that it gave, and not from the boxes of files: a mark on each point, a byte, made when it is read, in runs of several chunks with a stage that writes the triangles of a chunk (ST-33). No triangle is missing or written twice where boxes overlap. Replaces D389 and answers OQ-347 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D408 | A tree that several queries own | It is one tree. It has one number, the first, in every chunk; a file of the run has it once, as lasR's GeoPackage skips the repeat; files for each chunk have it each, with the same number; and so do the crowns, in one raster or in many. It goes with D403, a point that several queries own counts once. With `independent_files` each file stays a world of its own, with its own trees; if a raster of the run is made of those, the first number holds in a cell (ST-30) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D419 | A file of a chunk that cannot be created, written or given its name | It ends the run, also with `--keep-going`, whatever its format: a disk that is full, or a directory that is gone, fails every later chunk as well, and hours of work would go into nothing. The files that are there stay, and the message names the one and says how many are there. An error of the points of a chunk stays that of the chunk (EN-44) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D420 | A triangle that several queries own | In one file of the run it is there once, from the first query that owns it by its first corner (D388, D407), as D403 has it for points and D408 for trees. Files for each query have it each (D423). What the first owner cannot call sure is counted in its warning and not taken from a later query, so that a run does not depend on the order in which its chunks end | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D423 | The triangles in a file for each query, where queries overlap | Each file has all triangles that its query would have alone. D388 decides the owner within one query and its pieces, and the file of the run has each triangle once (D420). With files for each chunk that are chunks of one area, without queries, nothing changes: a triangle is there once over all files | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4230,7 +4233,11 @@ Before reading any point the planner decides what to read and how.
   can be more, by what the allocator of the system keeps of freed blocks, by
   estimates that fall short (EN-24), by the sides of an outline (ST-33), which
   are known only when its triangles are there, and by what EN-23 does not take
-  off.
+  off. When the sides take a chunk beyond the memory for chunks, the run says so
+  at its end, once for each stage, and names `max_edge` as what makes them many;
+  of a chunk that its estimate already told (EN-25), only when the sides alone
+  need more than that memory. `lasr plan` then says that the outline comes on
+  top of what it names for a chunk, and not "at most".
   With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
   MiB; in those where it was counted, what was allocated at once was within the
   budget (D326).
@@ -4699,8 +4706,10 @@ pub trait Execute: Sync {
   files that it had committed before it failed (OQ-212), in chunk order; the
   other chunks run, and the exit status is 1. A panic in the work of a chunk is
   such a failure (D213); one of an output, or of a stage outside of its chunks
-  (6.5), ends the run. So does a per-chunk vector file with numbers of the run
-  that cannot be written when its turn comes (D393). The result keeps the
+  (6.5), ends the run. So does a file of a chunk, whatever its format, that cannot
+  be created, written or given its name (D393, D419): what fails it, such as a
+  full disk, fails every later chunk as well. The files that are there stay, and
+  the message names the one and says how many are there. The result keeps the
   shape of EN-9: the elements of the
   stages hold what the other chunks produced, a failed chunk listing no file and
   giving the metric values of a chunk without core points (ST-3, D25). No
@@ -6150,7 +6159,11 @@ vectors (DM-34, IO-61).
   - A chunk owns the tops whose point is in its core region (DM-21), and of a
     raster those whose cell it is the first to write (DM-32). So each tree is
     written once, those on an edge and those in cells beyond the box of the
-    catalog too (V383).
+    catalog too (V383). A query, and a file that is run alone
+    (`independent_files`), owns every top whose cell it writes, whatever others
+    write: only the pieces that it was cut into (EN-12) share its cells out.
+    Of a `focal` or a `pit_fill` the cells between files count too (D356), also
+    when no file has them.
   - `region_growing` has two connections. The need of a stage is added to the
     larger of the needs of the stages that it takes from (EN-15): with `ws` 5
     and `max_cr` 20 on a raster of 1 m, 20 + 2.5 + 1 and the need of the raster.
@@ -6247,8 +6260,12 @@ vectors (DM-34, IO-61).
   buffer is found when it is read, from its source and the coordinates that the
   source gives (D407): the boxes of files, which overlap, do not say which file
   has a point, and a matrix moves points. A place where points of several chunks
-  lie, as files can share them, belongs to the first of these chunks. So every
-  triangle that is sure is written once.
+  lie, as files can share them, belongs to the first of these chunks, and in a
+  file of the run so does a point that several queries hold (D420): every
+  triangle that is sure is in it once. One that the first owner cannot call sure
+  is not taken from a later query, but counted in the warning of the first. In
+  a file for each chunk a query has the triangles that it would have alone,
+  whichever other query has them too: D388 decides between its pieces (D423).
 - **ST-34.** `triangulate` with `output`. A feature is a multipolygon with Z, a
   triangle a polygon, counterclockwise, of the kept triangles that the chunk
   owns (ST-33), in the order of their corners. It holds at most 50,000
@@ -6281,9 +6298,17 @@ vectors (DM-34, IO-61).
     that lasR looks as far as the square root of the number (D288).
 - **ST-36.** `neighborhood_metrics`. The metrics (7.3) of the neighbours of each
   tree that the chunk owns, of the points that pass the filter, chosen as in
-  ST-35 and under its need and warning. A feature is the point of the tree with
-  its number (lasR's have none), and a real attribute for each metric, missing
-  when there is none; `count` is then 0 (V395).
+  ST-35 and under its need and warning, which counts trees. A feature is the
+  point of the tree with its number (lasR's have none), and a real attribute for
+  each metric, missing when there is none; `count` is then 0 (V395). A metric
+  that the values do not define, for which a raster has no data (FX-11), is
+  missing too.
+  - The values of the neighbours are taken in the order of the points, so that a
+    metric has the same bits however the run is cut. `r` is the distance (D288),
+    and one other than 1 warns as in ST-35.
+  - `metrics` with no name is an error at plan time, and so is a name that is
+    there twice: a feature cannot have two attributes of one name. Without an
+    `output` the stage does nothing.
 
 ## 9. Command line
 
@@ -9827,6 +9852,8 @@ P4c-1, the stage `local_maximum` (2026-12-24):
 
 - ST-31 has what sources of other scales do to the tops, and that `ws_lut` wins
   over `ws`. Appendix B has the shapes of the four keys that it lacked.
+- ST-30: of a raster too, a query and a file that is run alone have all of their
+  trees, where the first of several alone had them.
 
 P4c-2, the stage `region_growing` (2026-12-24):
 
@@ -9834,6 +9861,13 @@ P4c-2, the stage `region_growing` (2026-12-24):
   product, for `transform_with` alone (D387).
 - FX-33 and D386: the limit of the distance is a millionth lower, so that a cell
   at it is outside from every origin.
+
+P4-2, whole runs of the stages for trees in chunks against one chunk
+(2026-12-24):
+
+- EN-44: a file of a chunk that cannot be written ends the run in every format
+  (D419). A full disk had failed the LAS chunks one after the other, and so a
+  vector file without numbers. D393 follows.
 
 P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
 
@@ -9843,4 +9877,12 @@ P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
 - After the review the points say which chunk owns them (D407, which replaces
   D389 and answers OQ-347), and the warning of ST-11 counts where triangles can
   be missing.
-- New: D389, D407, OQ-347.
+- EN-22: a run says when the sides of an outline took a chunk beyond the memory.
+- ST-33: where queries overlap a file of the run has a triangle once (D420),
+  and one for each query all that the query has alone (D423).
+- New: D389, D407, D420, D423, OQ-347.
+
+P4c-5, the stage `neighborhood_metrics` (2026-12-24):
+
+- ST-36 says in which order the values are taken, and what is an error: no
+  metric, and one that is named twice.

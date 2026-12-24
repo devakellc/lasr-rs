@@ -10730,6 +10730,15 @@
           "fields": [
             "metrics.geojson#ids"
           ]
+        },
+        {
+          "ids": [
+            "V306"
+          ],
+          "touches": "the tenth neighbour of a tree with two at its distance",
+          "fields": [
+            "metrics.geojson#attribute:z_mean"
+          ]
         }
       ],
       "files": [

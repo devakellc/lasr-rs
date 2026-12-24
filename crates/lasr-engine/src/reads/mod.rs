@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::{csf, ptd};
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces, Whose};
+use lasr_core::{BoundingBox, Crs, CrsKind, Owner, Schema, SourcePlaces};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
@@ -329,7 +329,8 @@ fn needs(
 /// How many cells around the region of each chunk a filter of cells writes into the raster
 /// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
 /// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
-/// none. They do not go by the buffer, and are the same when a chunk is split.
+/// none. They do not go by the buffer, and are the same when a chunk is split. A filter in
+/// whose raster `local_maximum` finds the tops of trees counts as one that is written.
 fn cells_beyond(
     pipeline: &Pipeline,
     catalog: &Catalog,
@@ -343,7 +344,12 @@ fn cells_beyond(
             stage.operation(),
             Operation::Focal { .. } | Operation::PitFill { .. }
         );
-        let is_merged = description.product == Product::Raster(Files::Merged);
+        // So do those among whose cells tops of trees are, which one chunk owns each.
+        let has_tops = pipeline.stages().iter().enumerate().any(|(taker, stage)| {
+            matches!(stage.operation(), Operation::LocalMaximum { .. })
+                && pipeline.connection(taker, ConnectKey::Connect) == Some(index)
+        });
+        let is_merged = has_tops || description.product == Product::Raster(Files::Merged);
         // Behind a matrix a run has one chunk (D251).
         let is_moved = pipeline.moved_before(index).is_some();
         let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, cells[index]) else {
@@ -829,6 +835,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
             | Operation::Svd { .. }
+            | Operation::NeighborhoodMetrics { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
             | Operation::ClassifyWithPtd { .. } => false,
@@ -1618,7 +1625,7 @@ impl<'c> ReadPlan<'c> {
             0.0
         };
         let owners = if self.keeps_owners(chunk) {
-            Whose::BYTES as f64
+            Owner::BYTES as f64
         } else {
             0.0
         };

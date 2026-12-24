@@ -81,6 +81,7 @@ pub use self::spill::Spill;
 
 use crate::platform::Signal;
 
+pub(crate) use self::memory::Bytes;
 use self::memory::Peak;
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;
@@ -245,6 +246,7 @@ impl<'a> Runner<'a> {
             seed: self.seed,
             keep_going: self.keep_going,
             stop: Stop::new(),
+            memory: self.memory,
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
             untold: Mutex::new(BTreeMap::new()),
@@ -633,6 +635,8 @@ struct Shared<'r> {
     seed: u64,
     keep_going: bool,
     stop: Stop,
+    /// The memory for chunks.
+    memory: u64,
     /// The chunks that run, with their estimates.
     running: Mutex<BTreeMap<usize, u64>>,
     /// A chunk ended, an estimate is known, or the run stops.
@@ -800,6 +804,11 @@ impl Chunk<'_> {
     pub fn counted(&self) -> u64 {
         let running = lock(&self.shared.running);
         running.get(&self.place).copied().unwrap_or_default()
+    }
+
+    /// The memory for all chunks that run at once (EN-23).
+    pub(crate) fn memory(&self) -> u64 {
+        self.shared.memory
     }
 
     /// The threads of the pool for each chunk that runs just now, one at least: for a

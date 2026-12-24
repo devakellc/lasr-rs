@@ -56,12 +56,16 @@ fn typed(element: &Value) -> StageResult {
             key: "local_maximum",
             files: files(),
         },
+        "hulls" => StageResult::Vectors {
+            key: "hulls",
+            files: files(),
+        },
         "triangulate" => StageResult::Vectors {
             key: "triangulate",
             files: files(),
         },
-        "hulls" => StageResult::Vectors {
-            key: "hulls",
+        "neighborhood_metrics" => StageResult::Vectors {
+            key: "neighborhood_metrics",
             files: files(),
         },
         "summary" => {
@@ -162,6 +166,9 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
+                Operation::NeighborhoodMetrics { .. } if stage.output().is_some() => {
+                    Some("neighborhood_metrics")
+                }
                 Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. }
                     if stage.output().is_some() =>
                 {

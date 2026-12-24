@@ -17,8 +17,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::time::{Duration, Instant};
+use std::time::Duration;
+use std::time::Instant;
 
+#[cfg(unix)]
 use running::Running;
 use serde_json::Value;
 
@@ -30,7 +32,7 @@ const NOT_YET: [&str; 3] = [
 ];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (153, 23);
+const LEAST: (usize, usize) = (157, 23);
 const LEAST_LARGE: (usize, usize) = (125, 24);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
@@ -47,7 +49,14 @@ const REFUSED: [&str; 8] = [
 
 /// The cases whose files agree with lasR's within a tolerance and not to the byte, which
 /// the tests of the engine compare (`points::shape`).
-const WITHIN: [&str; 4] = ["svd_few", "svd_letters", "svd_nearest", "svd_sphere"];
+const WITHIN: [&str; 6] = [
+    "svd_both",
+    "svd_chunks",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
 
 fn repository() -> PathBuf {
     // Not made canonical, which on Windows takes no `/` any more.
@@ -385,6 +394,7 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
 #[test]
 fn the_corpus_gives_what_lasr_gives() {
     let done = corpus(None);
+    println!("{done:?} ran and compared");
     assert!(done.0 >= LEAST.0 && done.1 >= LEAST.1, "{done:?}");
 }
 
@@ -393,6 +403,7 @@ fn the_corpus_gives_what_lasr_gives() {
 fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
     let done = corpus(Some(Path::new(&dir)));
+    println!("{done:?} ran and compared");
     assert!(
         done.0 >= LEAST_LARGE.0 && done.1 >= LEAST_LARGE.1,
         "{done:?}"
