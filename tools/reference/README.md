@@ -19,8 +19,10 @@ without any tool (spec VF-1, VF-2).
 | [raster_filter_cases.cpp](raster_filter_cases.cpp), [raster_filter_cases.py](raster_filter_cases.py) | Filter rasters with lasR's own `focal` and `pit_fill`, into `tests/golden/raster_filters` |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
+| [ptd_cases.cpp](ptd_cases.cpp) | Classifies points with lasR's `PTD`, for `delaunay_cases.py`, and times it |
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
+| [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
@@ -117,6 +119,11 @@ tools/reference/run.sh corpus            # tests/corpus/*.json from the .R
 tools/reference/run.sh corpus --check    # fail if a JSON would change
 tools/reference/run.sh run               # run every case through lasR
 tools/reference/run.sh run summarise_bcts reader_flags   # some cases
+tools/reference/run.sh run --ranges      # also the further runs of cases that
+                                         # lasR does not repeat (Runs), of
+                                         # which `golden` writes the ranges
+                                         # anew and `golden --check` holds
+                                         # each against those committed
 tools/reference/run.sh cells             # tests/corpus/cells from the run
 tools/reference/run.sh cells --check     # fail if a cell list would change
 tools/reference/run.sh golden            # tests/golden from the last run
@@ -141,6 +148,8 @@ tools/reference/run.sh info              # compare lasr info with pdal info
 tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
+tools/reference/run.sh heights           # tests/data/heights from Topography.las
+tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
@@ -173,14 +182,17 @@ the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
 `cells` and `golden`, and commit the results. A full run of the cases
-takes about 40 seconds.
+takes about a minute.
 
 `golden --check` regenerates the golden files into
 `$LASR_RS_RUNS/golden-check/golden` and lists the files that differ in
 `$LASR_RS_RUNS/golden-check/differences.txt`. It compares the numbers of
 `result.json` exactly but for `area`, `density` and `pulse_density`, within a
 relative 1e-12, because lasR merges the areas of chunks in the order threads
-finish or files are listed; every other file is compared byte for byte. A
+finish or files are listed; every other file is compared byte for byte,
+but for the cases with a `Runs` line, whose runs must lie within the committed
+ranges and whose files must be those of the manifest
+([tests/golden](../../tests/golden/README.md)). A
 run on one CPU and a run on 30 CPUs both pass it.
 
 `grid` compiles `grid_cases.cpp` against lasR's `src/LASRcore/Grid.cpp` in
@@ -193,7 +205,9 @@ directory alone. It needs no run of the corpus and takes a few seconds.
 the same way, and writes the triangles that it makes of ground points of
 `Topography.las` and of generated points, 1,480 in six sets (spec AL-1); and
 `frozen_cases.cpp` against its vendored hporro, for triangulations with frozen
-triangles (AL-6). It needs no run of the corpus either.
+triangles (AL-6), `spikefree_cases.cpp` against its vendored Spikefree, for the
+surfaces of `spikefree` (AL-9), and `ptd_cases.cpp` against its vendored PTD, for
+the classes of `classify_with_ptd` (AL-10). It needs no run of the corpus either.
 
 `filters` compiles `raster_filter_cases.cpp` with the same compiler and flags,
 links it with the `lasR.so` of the R package of the image, and calls
@@ -326,5 +340,5 @@ need an index that is missing (spec V4). So that it never writes into
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
 the manifest as `written_beside_inputs`.
 
-A run fails when a case does not give the outcome its header expects: eight
+A run fails when a case does not give the outcome its header expects: ten
 cases document an error of lasR, two a crash.

@@ -854,6 +854,10 @@ PIPELINE = b"""\
 {"algoname": "nothing", "read": true, "stream": true, "loop": false},
 {"algoname": "rasterize", "res": 1, "window": 3.0, "method": ["max", "z_mean"],
  "default_value": -1, "output": "*.tif"},
+{"algoname": "load_matrix", "uid": "m", "check": false,
+ "matrix": [1, 0, 0, 5.5, 0, 2, 0, -1, 0, 0, 1, 0, 0, 0, 0, 1]},
+{"algoname": "transform_with", "connect": "m", "operator": "=",
+ "bilinear": false, "store_in_attribute": "H"},
 {"algoname": "write_las", "output": "{XMIN}.laz", "keep_buffer": true,
  "version": 4, "pdrf": 7.0, "gps_time_type": "week"}]}
 """

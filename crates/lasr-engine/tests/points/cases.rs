@@ -1,6 +1,6 @@
 //! Every case of the corpus whose stages are all point stages, or point stages
 //! and `write_las`: run and compared with its golden file, refused, or named
-//! here with the package that runs it. Each case is with the deviations that
+//! here with the tests that run it. Each case is with the deviations that
 //! touch what is compared, and no other field may differ.
 
 use std::collections::BTreeSet;
@@ -202,41 +202,35 @@ const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streami
 const TEXT: [&str; 1] = ["info_example"];
 
 /// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 2] = [
-    (
-        "files alone, of an EPT dataset (P2a-7b)",
-        &["write_las_ept_query", "write_las_ept_whole"],
-    ),
-    (
-        "files alone, which `tests/write_las` writes until the engine does (P2a-7b)",
-        &[
-            "crs_wkt_and_geotiff_pdrf6",
-            "extrabytes_all_types_write",
-            "extrabytes_datatype0_write",
-            "extrabytes_deprecated_write",
-            "formats_write_las",
-            "formats_write_laz",
-            "hw_defaults_write_las",
-            "set_crs_geokeys_source",
-            "write_las_buffer_only_chunk",
-            "write_las_copc_query",
-            "write_las_drop_buffer",
-            "write_las_filter",
-            "write_las_gps_adjusted_first",
-            "write_las_gps_week_first",
-            "write_las_independent_files",
-            "write_las_keep_buffer",
-            "write_las_megaplot_circle",
-            "write_las_merged_buffer",
-            "write_las_merged_chunks",
-            "write_las_merged_laz",
-            "write_las_pdrf6_laz",
-            "write_las_per_chunk",
-            "write_las_per_chunk_empty",
-            "write_las_version_only",
-            "write_las_version_pdrf",
-        ],
-    ),
+/// The cases that only write point clouds: `tests/write_las` compares the files.
+const FILES_ALONE: [&str; 27] = [
+    "crs_wkt_and_geotiff_pdrf6",
+    "extrabytes_all_types_write",
+    "extrabytes_datatype0_write",
+    "extrabytes_deprecated_write",
+    "formats_write_las",
+    "formats_write_laz",
+    "hw_defaults_write_las",
+    "set_crs_geokeys_source",
+    "write_las_buffer_only_chunk",
+    "write_las_copc_query",
+    "write_las_drop_buffer",
+    "write_las_ept_query",
+    "write_las_ept_whole",
+    "write_las_filter",
+    "write_las_gps_adjusted_first",
+    "write_las_gps_week_first",
+    "write_las_independent_files",
+    "write_las_keep_buffer",
+    "write_las_megaplot_circle",
+    "write_las_merged_buffer",
+    "write_las_merged_chunks",
+    "write_las_merged_laz",
+    "write_las_pdrf6_laz",
+    "write_las_per_chunk",
+    "write_las_per_chunk_empty",
+    "write_las_version_only",
+    "write_las_version_pdrf",
 ];
 
 /// Compares two values, but for the fields that a deviation names, and gives
@@ -325,7 +319,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
-    named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));
+    named.extend(FILES_ALONE);
     named.sort_unstable();
     let index = super::golden::json(&super::golden::path("tests/corpus/index.json"));
     let cases = index["cases"].as_array().unwrap();
@@ -472,6 +466,37 @@ fn the_points_are_those_that_lasr_writes() {
                 assert_eq!(ours.storage(), attribute.storage(), "{id}");
                 assert_eq!(ours.scaling(), attribute.scaling(), "{id}");
             }
+        }
+    }
+}
+
+/// ST-14, V297: lasR cuts coordinates off, so they are within a step of its own. The
+/// scales, the offsets and everything else are the same.
+#[test]
+fn a_matrix_moves_the_points_as_in_lasr() {
+    for (id, file) in [
+        ("transform_matrix_rotate", "rotated.las"),
+        ("transform_matrix_translate", "translated.las"),
+    ] {
+        let case = Manifest::load().case(id);
+        let golden = super::deviating::read(case.dir.join(file));
+        let run = engine::try_run(id, 2).unwrap();
+        let of_lasr = super::golden::json(&case.dir.join("result.json"));
+        assert_eq!(run.results[0], of_lasr[0], "{id}");
+        let cloud = super::pipeline::joined(run.written).unwrap();
+        let scalings = cloud.schema().coordinates();
+        assert_eq!(scalings, golden.schema().coordinates(), "{id}");
+        for attribute in golden.schema().attributes() {
+            let name = attribute.name();
+            let (found, lasr) = (values(&cloud, name), values(&golden, name));
+            let (found, lasr) = (found.unwrap(), lasr.unwrap());
+            assert_eq!(found.len(), lasr.len(), "{id}");
+            let step = match ["X", "Y", "Z"].iter().position(|axis| *axis == name) {
+                Some(axis) => scalings[axis].scale() * 1.001,
+                None => 0.0,
+            };
+            let mut both = found.iter().zip(&lasr);
+            assert!(both.all(|(a, b)| (a - b).abs() <= step), "{id}: {name}");
         }
     }
 }

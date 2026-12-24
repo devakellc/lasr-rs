@@ -62,7 +62,7 @@ mod sink;
 mod spill;
 mod stop;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -137,6 +137,13 @@ pub struct Runner<'a> {
     /// that starts chunks, again whenever a chunk that waits for memory may fit,
     /// and must not wait. When it panics, the estimate stays.
     pub revise: &'a (dyn Fn(usize, u64) -> u64 + Sync),
+    /// Asked together with [`revise`](Self::revise), with the place of the chunk that
+    /// is about to start and of each that runs: the most memory that it may come to
+    /// take while its estimate is not certain, at least that estimate or 0. A chunk
+    /// starts beside others when all of them fit with it. One that is alone starts in
+    /// any case, and no warning speaks of it (EN-24). [`Chunk::learned`] has it asked
+    /// again. When it panics, the estimate counts.
+    pub at_most: &'a (dyn Fn(usize) -> u64 + Sync),
     /// Told of each chunk that ended, by its place, while the run goes on: that its
     /// work was done, or its error in a run that [keeps going](Self::keep_going). It
     /// is called on the thread of the chunk, and not for a chunk that was stopped,
@@ -164,6 +171,7 @@ impl<'a> Runner<'a> {
             release: &|| {},
             warn: &|_| {},
             revise: &|_, known| known,
+            at_most: &|_| 0,
             ended: &|_, _| {},
             look: Duration::from_millis(50),
         }
@@ -238,6 +246,7 @@ impl<'a> Runner<'a> {
         // The errors of estimates, each until its chunk is started, to end with it.
         let unknown = Mutex::new(BTreeMap::new());
         let mut large = Vec::new();
+        let mut most_estimated = 0;
 
         // Every one is marked, so that one given twice is noticed.
         let fresh = sinks.iter().filter(|s| s.use_once(shared.id)).count() == sinks.len();
@@ -286,6 +295,7 @@ impl<'a> Runner<'a> {
                     estimate: &mut *estimate,
                     large: &mut large,
                     peak: &mut peak,
+                    most_estimated: &mut most_estimated,
                 };
                 self.start(&shared, start, |index| {
                     let (shared, results, failed, work) = (&shared, &results, &failed, &work);
@@ -358,6 +368,7 @@ impl<'a> Runner<'a> {
             error,
             warnings,
             peak_memory: peak.end(),
+            peak_estimate: most_estimated.min(u128::from(u64::MAX)) as u64,
         }
     }
 
@@ -374,6 +385,7 @@ impl<'a> Runner<'a> {
             estimate,
             large,
             peak,
+            most_estimated,
         } = start;
         let mut next = 0;
         // The estimate of `next`, once it is known.
@@ -429,8 +441,16 @@ impl<'a> Runner<'a> {
                     .values()
                     .map(|&bytes| u128::from(bytes))
                     .sum::<u128>();
-                let fits = sum + u128::from(bytes) <= u128::from(self.memory);
-                if !fits && !running.is_empty() {
+                let at_most = |place, own: u64| {
+                    let most = caught(|| (self.at_most)(place)).unwrap_or(0);
+                    u128::from(own.max(most))
+                };
+                let fits = running.is_empty() || {
+                    let own = at_most(next, bytes);
+                    let all = running.iter().map(|(&place, &own)| at_most(place, own));
+                    own + all.sum::<u128>() <= u128::from(self.memory)
+                };
+                if !fits {
                     break;
                 }
                 // Once, also when its thread is refused and asked for again.
@@ -448,7 +468,10 @@ impl<'a> Runner<'a> {
                 }
                 running.insert(next, bytes);
                 match spawn(next) {
-                    Ok(()) => (next, known, tries) = (next + 1, None, 0),
+                    Ok(()) => {
+                        (next, known, tries) = (next + 1, None, 0);
+                        *most_estimated = (*most_estimated).max(sum + u128::from(bytes));
+                    }
                     Err(error) => {
                         running.remove(&next);
                         if running.is_empty() && next > 0 && tries < TRIES {
@@ -501,6 +524,8 @@ struct Start<'r> {
     /// Takes the chunks that are too large, with their estimates.
     large: &'r mut Vec<(usize, u64)>,
     peak: &'r mut Peak,
+    /// The highest sum of the estimates of the chunks that ran at once.
+    most_estimated: &'r mut u128,
 }
 
 /// A chunk whose estimate is asked for ([`Runner::run_asking`]).
@@ -577,6 +602,9 @@ pub struct Outcome<T> {
     /// The highest resident memory of the process during the run (EN-28),
     /// `None` when the system does not tell.
     pub peak_memory: Option<u64>,
+    /// The highest sum of the estimates of the chunks that ran at once, as each was
+    /// let in with (EN-24): what stands beside `peak_memory`.
+    pub peak_estimate: u64,
 }
 
 /// The error that ended a run.
@@ -745,6 +773,25 @@ impl Chunk<'_> {
     pub fn needs(&self, bytes: u64) {
         if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
             *own = bytes.max(*own);
+        }
+    }
+
+    /// It found something that [`Runner::at_most`] goes by: the chunks that wait for
+    /// room are looked at again. It does not wait for them.
+    pub fn learned(&self) {
+        self.shared.notify();
+    }
+
+    /// The bytes with which it counts now, among those that run.
+    pub fn counted(&self) -> u64 {
+        let running = lock(&self.shared.running);
+        running.get(&self.place).copied().unwrap_or_default()
+    }
+
+    /// It took so many bytes that no estimate knew of, beside all others.
+    pub(crate) fn needs_more(&self, bytes: u64) {
+        if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
+            *own = own.saturating_add(bytes);
         }
     }
 

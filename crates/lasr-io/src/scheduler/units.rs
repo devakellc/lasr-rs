@@ -16,6 +16,7 @@
 //! may be held while that of the scheduler is taken, never the other way round.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
@@ -35,7 +36,8 @@ pub(crate) struct Store {
     receiver: Mutex<Receiver<Message>>,
     /// What each unit is read from; none for one that is not read here.
     objects: Vec<Option<(Arc<Object>, Asked)>>,
-    /// The most bytes kept for chunks after the first.
+    /// The most bytes kept for chunks after the first, by all stores of the scheduler
+    /// together: those of the windows of a run that live at once.
     most: u64,
     state: Mutex<State>,
     /// Something arrived, or nobody receives any more.
@@ -52,11 +54,36 @@ struct State {
     requests: HashMap<Need, usize>,
     /// The bytes of the units that a chunk has decoded and that are kept, or
     /// are being decoded again.
-    kept: u64,
+    kept: Kept,
     /// Those of them that nobody decodes now, by the next chunk that needs them.
     order: BTreeSet<(usize, usize)>,
     is_receiving: bool,
     is_cancelled: bool,
+}
+
+/// The bytes that a store keeps, which count for all stores of its scheduler. None is
+/// left when the store goes: who needs a unit or decodes it holds the store.
+#[derive(Default)]
+struct Kept {
+    own: u64,
+    all: Arc<AtomicU64>,
+}
+
+impl Kept {
+    fn add(&mut self, bytes: usize) {
+        self.own += bytes as u64;
+        self.all.fetch_add(bytes as u64, Ordering::Relaxed);
+    }
+
+    fn remove(&mut self, bytes: usize) {
+        self.own -= bytes as u64;
+        self.all.fetch_sub(bytes as u64, Ordering::Relaxed);
+    }
+
+    /// Those of all stores.
+    fn all(&self) -> u64 {
+        self.all.load(Ordering::Relaxed)
+    }
 }
 
 struct Unit {
@@ -119,7 +146,7 @@ impl State {
             (_, Some(_)) | (At::Absent | At::Failed(_), None) => {}
             (at @ At::Here(..), None) => {
                 if let At::Here(bytes, None) = std::mem::replace(at, At::Absent) {
-                    self.kept -= bytes.len() as u64;
+                    self.kept.remove(bytes.len());
                 }
             }
             (at @ At::Asked(_), None) => {
@@ -146,13 +173,14 @@ impl State {
         is_last
     }
 
-    /// Drops the units needed last while more than `most` bytes are kept.
+    /// Drops the units of this store needed last while all stores together keep more
+    /// than `most` bytes.
     fn evict(&mut self, most: u64) {
-        while self.kept > most
+        while self.kept.all() > most
             && let Some((_, unit)) = self.order.pop_last()
         {
             if let At::Here(bytes, _) = std::mem::replace(&mut self.units[unit].at, At::Absent) {
-                self.kept -= bytes.len() as u64;
+                self.kept.remove(bytes.len());
             }
         }
     }
@@ -175,7 +203,13 @@ impl Store {
         let scheduler = scheduler.filter(|_| objects.iter().any(Option::is_some))?;
         let (sender, receiver) = mpsc::channel();
         let batch = Arc::<BatchState>::default();
-        let mut state = State::default();
+        let mut state = State {
+            kept: Kept {
+                own: 0,
+                all: scheduler.kept_units(),
+            },
+            ..State::default()
+        };
         state.units.resize_with(units.len(), || Unit {
             needs: BTreeSet::new(),
             at: At::Absent,
@@ -383,7 +417,7 @@ impl Store {
                 At::Here(bytes, Some(held)) => UnitBytes::in_use(bytes, held),
                 At::Here(bytes, None) => {
                     let kept = LastUse {
-                        bytes: bytes.len() as u64,
+                        bytes: bytes.len(),
                         store: Arc::clone(self),
                     };
                     UnitBytes::in_use(bytes, kept)
@@ -426,8 +460,8 @@ impl Drop for InUse {
             && by.is_some()
         {
             held = by.take();
-            let bytes = bytes.len() as u64;
-            state.kept += bytes;
+            let bytes = bytes.len();
+            state.kept.add(bytes);
         }
         state.settle(self.unit, &mut Vec::new());
         state.evict(self.store.most);
@@ -439,12 +473,12 @@ impl Drop for InUse {
 /// A unit kept that its last chunk decodes.
 struct LastUse {
     store: Arc<Store>,
-    bytes: u64,
+    bytes: usize,
 }
 
 impl Drop for LastUse {
     fn drop(&mut self) {
-        self.store.lock().kept -= self.bytes;
+        self.store.lock().kept.remove(self.bytes);
     }
 }
 
@@ -555,6 +589,6 @@ impl Drop for OpenChunk {
 #[cfg(test)]
 impl Store {
     pub(crate) fn kept(&self) -> u64 {
-        self.lock().kept
+        self.lock().kept.own
     }
 }

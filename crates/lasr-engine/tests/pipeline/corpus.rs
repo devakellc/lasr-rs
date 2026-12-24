@@ -3,7 +3,8 @@
 use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
-    CatalogOptions, Document, Operation, Options, Pipeline, Query, Stage, StopCondition, stages,
+    CatalogOptions, Document, Operation, Operator, Options, Pipeline, Query, Stage, StopCondition,
+    stages,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -11,10 +12,14 @@ use serde_json::Value;
 use super::{cases, fuzz_pipeline, load, path, read};
 
 /// The messages of the cases that are refused, in their order.
-const REFUSED: [(&str, &str); 5] = [
+const REFUSED: [(&str, &str); 6] = [
     (
         "filter_text_after_number",
         "stage 3, 'summarise': `filter`: the filter 'Z > 205 & Z < 210' is not a condition: '205 & Z < 210' is not a decimal number; give several conditions as several filters",
+    ),
+    (
+        "load_matrix_check",
+        "stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows",
     ),
     (
         "processing_independent_files_query",
@@ -36,18 +41,28 @@ const REFUSED: [(&str, &str); 5] = [
 
 #[test]
 fn every_pipeline_is_read_without_a_warning() {
-    let mut refused = Vec::new();
+    let (mut refused, mut waiting) = (Vec::new(), Vec::new());
     for (name, file) in cases() {
         match read(&load(&file)) {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
-                refused.push((name, error.to_string()));
+                let error = error.to_string();
+                if error.ends_with("it is planned for phase 3 of lasr-rs") {
+                    waiting.push(name);
+                } else {
+                    refused.push((name, error));
+                }
             }
         }
     }
     let expected = REFUSED.map(|(name, message)| (name.to_owned(), message.to_owned()));
     assert_eq!(refused, expected);
     assert_eq!(REFUSED.map(|(name, _)| name), fuzz_pipeline::REFUSED);
+    let named = fuzz_pipeline::WAITING.iter().flat_map(|(_, cases)| *cases);
+    let mut named: Vec<&str> = named.copied().collect();
+    named.sort_unstable();
+    waiting.sort_unstable();
+    assert_eq!(waiting, named);
 }
 
 fn texts(value: &Value) -> Vec<&str> {
@@ -153,6 +168,21 @@ fn construct(json: &Value) -> Stage {
                 default,
             )
         }
+        "load_matrix" => {
+            let matrix = numbers(take("matrix")).try_into().unwrap();
+            stages::load_matrix(matrix, boolean(take("check")))
+        }
+        "transform_with" => {
+            let operator = match string(take("operator")) {
+                "-" => Operator::Subtract,
+                "+" => Operator::Add,
+                "=" => Operator::Set,
+                other => panic!("{other}"),
+            };
+            let store = Some(string(take("store_in_attribute"))).filter(|name| !name.is_empty());
+            let bilinear = boolean(take("bilinear"));
+            stages::transform_with(string(take("connect")), operator, store, bilinear)
+        }
         "write_las" => {
             let [version, pdrf] =
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
@@ -172,7 +202,7 @@ fn constructors_make_what_the_reader_reads() {
     let mut seen = std::collections::BTreeSet::new();
     for (name, file) in cases() {
         // Those written by hand leave out keys that lasR always writes.
-        if name.starts_with("hw_") || fuzz_pipeline::REFUSED.contains(&&*name) {
+        if name.starts_with("hw_") || fuzz_pipeline::refused(&name) {
             continue;
         }
         println!("{name}");
@@ -219,8 +249,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write.
-    assert_eq!(seen.len(), 15, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, and two of
+    // phase 3.
+    assert_eq!(seen.len(), 17, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
