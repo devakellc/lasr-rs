@@ -19,7 +19,7 @@ mod name;
 
 use std::fmt;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use lasr_io::Location;
 
@@ -97,15 +97,42 @@ impl std::error::Error for OutputError {
     }
 }
 
+/// A full path as people write it, without the start that Windows gives it.
+fn usual(path: &str) -> String {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    }
+}
+
 /// The name of a file that may not be there, for a message: it may be a URL
 /// that lost its scheme, whose signature is not shown (IO-4).
 fn shown(path: &Path) -> String {
-    let whole = path.to_string_lossy();
-    let shown = Location::Local(path.to_owned()).shown_if_absent();
+    let whole = usual(&path.to_string_lossy());
+    let shown = Location::Local(PathBuf::from(&whole)).shown_if_absent();
     let shown = if shown == whole {
         shown
     } else {
         format!("{shown}... (a part that could be a signature or a password is left out)")
     };
     printable(&shown).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_path_of_windows_is_shown_as_people_write_it() {
+        for (path, text) in [
+            (r"\\?\C:\out\a.las", r"C:\out\a.las"),
+            (r"\\?\UNC\nas\out\a.las", r"\\nas\out\a.las"),
+            ("out/a.las", "out/a.las"),
+        ] {
+            assert_eq!(shown(Path::new(path)), text);
+        }
+        let hidden = shown(Path::new(r"\\?\C:\a.las?X-Amz-Signature=SECRET"));
+        assert!(hidden.starts_with(r"C:\a.las... (a part"), "{hidden}");
+        assert!(!hidden.contains("SECRET"));
+    }
 }
