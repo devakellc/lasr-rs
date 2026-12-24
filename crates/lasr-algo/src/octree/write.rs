@@ -222,7 +222,7 @@ impl<S: Store> Input<S> {
     }
 
     /// Begins the first pass, when it is time, and gives it some of the points that
-    /// wait: twice as many bytes as came, and no fewer than [`STEP`].
+    /// wait: twice as many bytes as came, and no fewer than 8 MiB.
     ///
     /// # Errors
     ///
