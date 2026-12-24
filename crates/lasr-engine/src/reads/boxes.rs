@@ -53,8 +53,18 @@ impl StoredBox {
         found
     }
 
-    /// Its edges, in these scales and offsets.
-    fn edges(&self, scaling: [Scaling; 2]) -> Edges {
+    /// Adds the points of another box of the same file.
+    pub fn join(&mut self, other: &Self) {
+        self.points += other.points;
+        for axis in 0..2 {
+            self.edges[axis] = self.edges[axis].min(other.edges[axis]);
+            self.edges[axis + 2] = self.edges[axis + 2].max(other.edges[axis + 2]);
+        }
+    }
+
+    /// Its edges, in these scales and offsets: west, south, east, north. Of no
+    /// point they mean nothing.
+    pub(crate) fn edges(&self, scaling: [Scaling; 2]) -> Edges {
         let along = |axis: usize| {
             let ends = [self.edges[axis], self.edges[axis + 2]];
             let [a, b] = ends.map(|v| scaling[axis].coordinate(v));
@@ -70,7 +80,7 @@ impl StoredBox {
     /// of it this does too: a coordinate grows with the stored number, however
     /// it is rounded, and the nearest place of the box is no farther than the
     /// point.
-    fn may_touch(&self, region: &Region, scaling: [Scaling; 2]) -> bool {
+    pub(crate) fn may_touch(&self, region: &Region, scaling: [Scaling; 2]) -> bool {
         if self.points == 0 {
             return false;
         }

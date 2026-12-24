@@ -23,5 +23,6 @@ mod golden;
 
 mod cases;
 mod deviating;
+mod engine;
 mod pipeline;
 mod pruning;
