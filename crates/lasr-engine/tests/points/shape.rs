@@ -111,6 +111,30 @@ fn neighbours_beyond_the_buffer_are_told() {
     assert_eq!((open(&within), open(&alone)), (vec![], vec![]));
 }
 
+/// D344: behind a stage that removes points by those around them, a neighbour in the strip
+/// along the edge of what a chunk read, where it may be another point, is told too.
+#[test]
+fn neighbours_that_were_judged_are_told() {
+    let mut all = 0;
+    for res in [9, 14] {
+        for k in [6, 9] {
+            let sampled = json!({"algoname": "sampling_pixel", "res": res, "method": "max"});
+            let stages = [sampled, svd(k, 0.0, "E")];
+            let points = sorted(core(&run(&files(&TILES, ONE), &stages, 2).points));
+            for chunk in [0.0, 45.0] {
+                let many = run(&files(&TILES, chunk), &stages, 2);
+                let others = sorted(core(&many.points));
+                let is_other = |row: &&Vec<u8>| points.binary_search(row).is_err();
+                let others = others.iter().filter(is_other).count() as u64;
+                let open = open(&many).first().copied().unwrap_or(0);
+                assert!(others <= open, "{res} {k} {chunk}: {others} {open}");
+                all += others;
+            }
+        }
+    }
+    assert!(all > 0);
+}
+
 /// The same when a matrix turned the points: the chunks are cut in the coordinates of the
 /// files, and the neighbours are looked for in the others.
 #[test]

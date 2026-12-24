@@ -6288,7 +6288,9 @@ vectors (DM-34, IO-61).
     count, so that a chunk gives what the run in one gives. The need where `r`
     is 0 is 10 m (D253), which held the 10 nearest of every point of
     `MixedConifer.las`; lasR has none (V394). Points whose `k`-th neighbour is
-    farther than the edge of what the chunk read are counted in a warning.
+    farther than the edge of what the chunk read are counted in a warning;
+    behind stages that judge points by their neighbours, than the edge of what
+    is sure (D344).
     What lies beyond the box of the catalog is no edge, and a run with
     `independent_files` has none.
   - The points of the buffer get their values like those of the core. Points
@@ -6298,7 +6300,8 @@ vectors (DM-34, IO-61).
     that lasR looks as far as the square root of the number (D288).
 - **ST-36.** `neighborhood_metrics`. The metrics (7.3) of the neighbours of each
   tree that the chunk owns, of the points that pass the filter, chosen as in
-  ST-35 and under its need and warning, which counts trees. A feature is the
+  ST-35 and under its need and warning, which counts trees, one of several
+  queries once (D408). A feature is the
   point of the tree with its number (lasR's have none), and a real attribute for
   each metric, missing when there is none; `count` is then 0 (V395). A metric
   that the values do not define, for which a raster has no data (FX-11), is
@@ -7093,6 +7096,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V442 | `region_growing` compares the squares of two distances as `f64`, from centres that it rounds to 1/10,000 of the unit of the CRS. Whether a cell at half of `max_cr` belongs to a crown then depends on the last bits of its centre, and in degrees the centres lie up to 5 m away. On the two fixtures and 600 made rasters, with seeds in steps of 0.01 of a cell, 2 of 612,041 cells of crowns are at the limit and inside by 10⁻⁹, both in made rasters (318 and 574 of `crown_cases.py --made 600`), none on the fixtures (lasR's code run in the reference image) | The centres as they are, and the squares compared as `f32`, that of the limit less a millionth of itself, since one between two `f32` would leave the cell to the origin of the raster: a cell at the limit is outside (FX-33) | The chunks of a run agree on a cell; no other of these cells differs, and none of 8,000,000 more that were made |
 | V443 | `region_growing` takes a `max_cr` below 0 for one above it, since only its square is used (`regiongrowing.cpp`, read) | An error (FX-33) | A mistyped sign would go unnoticed |
 | V445 | `svd` divides by the number of neighbours less one, whatever that is: of two it gives λ1, half the square of their distance, and ratios from it; of one, the point itself, nothing is a number, λ neither (`svd.cpp`; read, and run in the reference image on `MixedConifer.las` within 1 m). With a radius it also lets in some of the neighbours that are exactly that far, by the rounding of V306, and such a point then has other values | With fewer than three neighbours λ, their sum and omnivariance are 0, and all else is not a number (FX-35) | Two places say nothing of a surface; a λ that is not a number would spoil sums |
+| V446 | `neighborhood_metrics` measures from a place that is cut twice when the trees are the tops of a raster: `local_maximum` cuts the place to steps of 0.001 (V386), and then it is cut, not rounded, to the scale of the file: a cell of 24.14 is measured from 24.13, and a neighbour just beyond `r` counts, or one just within it does not. Of 147 tops of `MixedConifer.las` in cells of 1 m, within 2 m, 5 have a count that is higher by one; with the place cut in this way every count is lasR's, and with it rounded 6 are not (`PointCloud.cpp`, `nnmetrics.cpp`, read; run in the reference image) | From the centre of the cell and its value (ST-31) | The place of the tree is the one that is written |
 | V470 | `spikefree` takes the middle of the box of the points, rounded to a whole number, off every coordinate in double precision (`Spikefree.cpp`; read). The coordinates are rounded before that, at Y 4,379,000 to 2⁻³⁰, some 10⁻⁹. Its tests are exact, but on these numbers: a point that the file has on a side comes to lie beside it, in one triangle or the other, and four points on one circle no longer do. The noise of V296 has no part in it, and the same file gives the same raster. On a strip of a benchmark tile, 425,858 points, lasR's code changes 37 of 33,000 cells of 0.5 m when it gets the stored whole numbers instead. Of the 185 cells there that are more than 1 mm from those of lasr-rs, 18 go by this alone. Exact numbers in the test of the circle alone change 2 cells: nearly all of it is points on a side (lasR's code compiled alone, whose raster is that of the reference image in every cell) | Every test is on the whole numbers that are stored (AL-1, AL-6): a point on a side is on it, and one rule says which triangle is asked (AL-7) | EN-40; `docs/benchmarks.md`, P3b-3b |
 
 A behaviour of lasR that looks like a defect and is not listed here is
@@ -9886,3 +9890,5 @@ P4c-5, the stage `neighborhood_metrics` (2026-12-24):
 
 - ST-36 says in which order the values are taken, and what is an error: no
   metric, and one that is named twice.
+- After the review the warnings of ST-35 and ST-36 go by what is sure (D344),
+  and a tree of several queries counts once. New: V446.

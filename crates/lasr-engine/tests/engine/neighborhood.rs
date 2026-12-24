@@ -155,6 +155,20 @@ fn metrics(
     filter: &str,
     threads: usize,
 ) -> Done {
+    let filter = json!({"algoname": "filter", "filter": filter});
+    let before = (filter["filter"] != "").then_some(filter);
+    metrics_after(before.as_slice(), files, catalog, woods, keys, threads)
+}
+
+/// Runs the stage behind these.
+fn metrics_after(
+    before: &[Value],
+    files: &[String],
+    catalog: &Value,
+    woods: &Woods,
+    keys: &Value,
+    threads: usize,
+) -> Done {
     let dir = Dir::new();
     let mut stage = json!({"algoname": "neighborhood_metrics", "connect": "t",
         "output": dir.text("m.geojson")});
@@ -163,13 +177,9 @@ fn metrics(
     if stage["output"] == "*" {
         stage["output"] = dir.text("*_m.geojson").into();
     }
-    let mut stages = vec![
-        json!({"algoname": "local_maximum", "ws": 1e-6, "uid": "t"}),
-        stage,
-    ];
-    if !filter.is_empty() {
-        stages.insert(0, json!({"algoname": "filter", "filter": filter}));
-    }
+    let mut stages = before.to_vec();
+    stages.push(json!({"algoname": "local_maximum", "ws": 1e-6, "uid": "t"}));
+    stages.push(stage);
     let input = Input::new(files, catalog, &json!(stages));
     let plan = input.plan();
     let warnings = plan.warnings().iter().map(ToString::to_string).collect();
@@ -348,6 +358,70 @@ fn neighbours_beyond_the_buffer_are_told() {
     assert_eq!(last, 0);
     let alone = of(json!({"independent_files": true}));
     assert_eq!(alone.open(), [0; 0]);
+}
+
+/// A tree that two queries own counts once (D408).
+#[test]
+fn a_tree_of_two_queries_is_told_once() {
+    let dir = Dir::new();
+    let of = |queries: usize| {
+        let around = json!([
+            {"algoname": "build_catalog", "files": tiles()},
+            {"algoname": "reader", "xcenter": vec![1040.0; queries],
+             "ycenter": vec![2020.0; queries], "radius": vec![25.0; queries]},
+            {"algoname": "local_maximum", "ws": 4, "min_height": -1e3, "uid": "t"},
+            {"algoname": "neighborhood_metrics", "connect": "t", "k": 500, "metrics": "count",
+             "output": dir.text("m.geojson")},
+        ]);
+        let input = Input::of(json!({ "pipeline": around }).to_string().as_bytes());
+        let (plan, told) = (input.plan(), Mutex::new(Vec::new()));
+        let tell = |message: Message<'_>| {
+            if let Message::Warning(text) = message {
+                told.lock().unwrap().push(text.to_owned());
+            }
+        };
+        let ended = run(
+            Engine::new(&plan).unwrap(),
+            &pool(2),
+            &no_files(),
+            |settings: &mut Settings<'_>| settings.tell = &tell,
+        );
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        drop(ended);
+        let done = Done {
+            files: vec![dir.text("m.geojson")],
+            told: told.into_inner().unwrap(),
+            warnings: Vec::new(),
+            seen: Vec::new(),
+            dir: Dir::new(),
+        };
+        (done.features().len() as u64, done.open())
+    };
+    let (trees, open) = of(1);
+    assert!(trees > 3 && open == [trees], "{trees} {open:?}");
+    assert_eq!(of(2), (trees, open));
+}
+
+/// D344: behind a stage that removes points by those around them, a neighbour in the strip
+/// along the edge of what a chunk read, where it may be another point, is told too.
+#[test]
+fn neighbours_that_were_judged_are_told() {
+    let mut all = 0;
+    for res in [14, 18] {
+        let before = [json!({"algoname": "sampling_pixel", "res": res, "method": "max"})];
+        for k in [6, 8, 10] {
+            let keys = json!({"k": k, "metrics": NAMES});
+            let of = |catalog| metrics_after(&before, &tiles(), &catalog, &Woods::Among, &keys, 2);
+            let one = sorted(of(json!({"chunk": 1e7})).features());
+            let many = of(json!({"chunk": 25}));
+            let is_other = |feature: &&String| one.binary_search(feature).is_err();
+            let others = sorted(many.features()).iter().filter(is_other).count() as u64;
+            let open = many.open().first().copied().unwrap_or(0);
+            assert!(others <= open, "{res} {k}: {others} {open}");
+            all += others;
+        }
+    }
+    assert!(all > 0);
 }
 
 /// A tree without a neighbour has a count of 0 and no other metric (V395), also when its
