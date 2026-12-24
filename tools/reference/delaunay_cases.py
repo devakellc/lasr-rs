@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes tests/golden/delaunay/triangles.txt: triangulations made by lasR's
 own delaunator (spec AL-1), and frozen.txt beside it: triangulations with frozen
-triangles made by lasR's incremental code (AL-6), for the tier 1 tests of
-lasr-algo.
+triangles made by lasR's incremental code (AL-6), and spikefree.txt: surfaces of
+lasR's spikefree (ST-16), for the tier 1 tests of lasr-algo.
 
 Run inside the reference image, through run.sh:
 
@@ -11,7 +11,8 @@ Run inside the reference image, through run.sh:
 
 delaunay_cases.cpp is compiled against src/vendor/delaunator and the predicates
 of src/vendor/hporro of lasR's source in the image (/opt/lasr/src), and
-frozen_cases.cpp against all of the latter, with the compiler and the flags R
+frozen_cases.cpp against all of the latter, spikefree_cases.cpp against
+src/vendor/spikefree too, with the compiler and the flags R
 built lasR with, then run on points of lasR's Topography.las and on generated
 points. The files name no commit: they change only when lasR's results change.
 """
@@ -89,6 +90,56 @@ def frozen_sets(lasr: Path):
                             (50, -100, 20), (40, -10, 10)]
 
 
+def spikefree_sets():
+    """Clouds of a canopy in steps of 0.001: crowns, and pulses that went through
+    them. No two points have one height, and no places are regular, so that nothing
+    is left open to the order of the points."""
+    numbers = random_numbers(3)
+    heights = set()
+
+    def canopy(count: int, side: int, west: int, south: int) -> list:
+        crowns = [(next(numbers) % side, next(numbers) % side,
+                   2000 + next(numbers) % 3000, 8000 + next(numbers) % 12000)
+                  for _ in range(side * side // 20_000_000)]
+        points = []
+        while len(points) < count:
+            x, y = next(numbers) % side, next(numbers) % side
+            top = max([h - 2 * h * ((x - a)**2 + (y - b)**2) // (3 * r * r)
+                       for a, b, r, h in crowns
+                       if (x - a)**2 + (y - b)**2 < r * r], default=0)
+            through = next(numbers) % 4 == 0
+            z = (next(numbers) % (top + 1) if through else top)
+            z += next(numbers) % 400
+            if z in heights:
+                continue
+            heights.add(z)
+            points.append((west + x, south + y, z, int(next(numbers) % 5 > 0)))
+        return points
+
+    yield "short", "0.5", "0.5", canopy(700, 25000, 0, 0)
+    yield "long", "2", "0.5", canopy(700, 25000, -7300, -12600)
+    yield "longest", "8", "3", canopy(400, 25000, 499987654, 5000123456 % 2**31)
+    # So fine that the first points stand in cells of 2.
+    yield "fine", "0.1", "0.01", canopy(900, 15000, 1500, 2700)
+    # The distance from the density, where it changes.
+    yield "adaptive", "0", "0.5", (canopy(700, 20000, 2400, 800)
+                                   + canopy(60, 20000, 22400, 800))
+    # Two points on each side of a box of whole cells of 5 and 10, which show that
+    # those of the south and the east side are in the last cells. More on one side
+    # would be on one line of the hull, where lasR's result is one of several.
+    numbers = random_numbers(46)
+    edges = canopy(300, 15000, 2000, 1000)
+    for k in range(8):
+        along, edge = 1 + next(numbers) % 14998, k // 2 % 2 * 15000
+        x, y = (along, edge) if k % 2 else (edge, along)
+        z = next(numbers) % 20000
+        while z in heights:
+            z += 1
+        heights.add(z)
+        edges.append((2000 + x, 1000 + y, z, 1))
+    yield "edges", "0", "0.5", edges
+
+
 def table(lasr: Path, program: str, sources: list, text: list) -> str:
     vendor = lasr / "src" / "vendor"
     with tempfile.TemporaryDirectory() as tmp:
@@ -116,6 +167,14 @@ def tables(lasr: Path):
     yield "frozen.txt", table(
         lasr, "frozen_cases.cpp",
         ["hporro/delaunay.cpp", "hporro/index.cpp", "hporro/pred3d.cpp"], text)
+    text = []
+    for name, distance, drop, points in spikefree_sets():
+        text.append(f"S {name} {len(points)} {distance} {drop}\n")
+        text.extend(f"P {x} {y} {z} {kept}\n" for x, y, z, kept in points)
+    yield "spikefree.txt", table(
+        lasr, "spikefree_cases.cpp",
+        ["spikefree/Spikefree.cpp", "hporro/delaunay.cpp", "hporro/index.cpp",
+         "hporro/pred3d.cpp"], text)
 
 
 def main() -> int:
@@ -130,9 +189,9 @@ def main() -> int:
     for name, text in tables(Path(args.lasr)):
         output = OUTPUT / name
         count = {tag: sum(line.startswith(tag) for line in text.splitlines())
-                 for tag in "SPT"}
+                 for tag in "SPTR"}
         what = (f"{output.relative_to(ROOT)} %s: {count['S']} sets, "
-                f"{count['P']} points, {count['T']} triangles")
+                f"{count['P']} points, {count['T']} triangles, {count['R']} rows")
         if not args.check:
             OUTPUT.mkdir(parents=True, exist_ok=True)
             output.write_text(text, "utf-8")
