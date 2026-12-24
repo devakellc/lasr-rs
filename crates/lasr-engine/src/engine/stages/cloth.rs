@@ -16,6 +16,7 @@ use rayon::prelude::*;
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
 use crate::pipeline::{Stage, StageName};
 use crate::plan;
+use crate::reads::ReadPlan;
 use crate::result::StageResult;
 use crate::runner::Error;
 
@@ -28,19 +29,21 @@ const WORK: usize = 1 << 16;
 
 /// The stage. The points that its filter leaves out are not under the cloth, and keep
 /// their class.
-pub(super) fn ground<'p>(
-    setup: &Setup<'p, '_>,
+pub(super) fn ground<'p, 'c: 'p>(
+    setup: &Setup<'p, 'c>,
     parameters: csf::Parameters,
     class: u8,
-) -> impl Execute + use<'p> {
+) -> impl Execute + use<'p, 'c> {
     Cloths {
+        plan: setup.plan(),
         stage: setup.stage(),
         parameters,
         class,
     }
 }
 
-struct Cloths<'p> {
+struct Cloths<'p, 'c> {
+    plan: &'p ReadPlan<'c>,
     stage: &'p Stage,
     parameters: csf::Parameters,
     class: u8,
@@ -84,7 +87,7 @@ impl fmt::Display for Warning<'_> {
     }
 }
 
-impl Execute for Cloths<'_> {
+impl Execute for Cloths<'_, '_> {
     /// What the cloth went in its last step, if it still fell.
     type State = Option<f64>;
     type Part = Option<f64>;
@@ -101,6 +104,7 @@ impl Execute for Cloths<'_> {
         points: &mut Arc<PointCloud>,
     ) -> Result<Option<f64>, Error> {
         let Self {
+            plan,
             stage,
             parameters,
             class,
@@ -110,7 +114,7 @@ impl Execute for Cloths<'_> {
         let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
         let columns = columns(cloud, matched.as_ref());
-        make_room(chunk, cloud, &columns, parameters);
+        make_room(chunk, &columns, parameters, plan.cloth_memory(chunk.plan()));
         let [x, y, z] = &columns;
         let runner = chunk.runner();
         let threads = runner.threads();
@@ -201,13 +205,17 @@ fn columns(cloud: &PointCloud, matched: Option<&Mask>) -> [Vec<f64>; 3] {
     })
 }
 
-/// Counts the cloth over the points as they are, which can lie beyond the box that
-/// their source declares, by which the chunk was let in.
+/// Counts what the cloth over the points as they are takes beyond that of the estimate:
+/// they can lie beyond the box that their source declares, by which the chunk was let
+/// in. More points than estimated are counted when they are read, with the columns.
+/// `estimated` is the largest cloth of the chunk. Called once for each cloth: a second
+/// one that is too large adds to the first, which is gone, so that the chunk counts with
+/// too much then.
 fn make_room(
     chunk: &StageChunk<'_>,
-    cloud: &PointCloud,
-    [x, y, z]: &[Vec<f64>; 3],
+    [x, y, _]: &[Vec<f64>; 3],
     parameters: &csf::Parameters,
+    estimated: u64,
 ) {
     let ends = |values: &[f64]| {
         let blocks = values.par_chunks(WORK);
@@ -225,11 +233,7 @@ fn make_room(
     let cloth = csf::memory(&bounds, parameters);
     // Of one that is too large the simulation takes nothing.
     if cloth < u64::MAX {
-        let attributes = cloud.schema().attributes().iter();
-        let width: usize = attributes.map(|a| a.storage().size()).sum();
-        let columns = (x.len() + y.len() + z.len()) * size_of::<f64>() + x.len();
-        let points = cloud.len() * (width + 1) + columns;
-        chunk.runner().needs(cloth.saturating_add(points as u64));
+        chunk.runner().needs_more(cloth.saturating_sub(estimated));
     }
 }
 
