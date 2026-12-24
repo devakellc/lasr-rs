@@ -7,6 +7,7 @@ use lasr_engine::engine::{Ended, Engine, Own, Points, StageChunk};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
 use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::made::{Input, data, no_files, pool, run, tiles};
@@ -180,6 +181,41 @@ fn the_area_goes_along_with_the_points() {
         let larger = of(&[turns(0.7)[0], scaled], metrics);
         assert!(before.area > 0.0 && (larger.area - 6.0 * before.area).abs() < 1e-6);
         assert!((larger.density() * 6.0 - before.density()).abs() < 1e-12);
+    }
+}
+
+/// D192, D324: the area of a chunk that failed is one of the moved points too.
+#[test]
+fn the_area_of_a_chunk_that_fails_is_moved_too() {
+    let mut scaled = IDENTITY;
+    (scaled[0], scaled[5]) = (2.0, 3.0);
+    let of = |matrices: &[Numbers], fails: bool| {
+        let end = [
+            json!({"algoname": "filter"}),
+            json!({"algoname": "summarise", "metrics": []}),
+        ];
+        let input = Input::new(&tiles(), &json!({}), &stages(matrices, &end));
+        let plan = input.plan();
+        let fail = |chunk: &StageChunk<'_>, _: &mut PointCloud| match chunk.plan().place() {
+            0 if fails => Err(Error::Stage("it fails".into())),
+            _ => Ok(()),
+        };
+        let engine = Engine::with(&plan, |setup| {
+            let is_filter = matches!(setup.stage().operation(), Operation::DeletePoints);
+            is_filter.then(|| Own::new(Points(fail)))
+        });
+        let (pool, files) = (pool(2), no_files());
+        let ended = run(engine.unwrap(), &pool, &files, |s| s.keep_going = true);
+        assert_eq!(ended.failed.len(), usize::from(fails));
+        match ended.results.into_iter().last() {
+            Some(StageResult::Summary(summary)) => summary.area,
+            other => panic!("{other:?}"),
+        }
+    };
+    let before = of(&[], false);
+    assert_eq!(of(&[], true), before);
+    for fails in [false, true] {
+        assert!((of(&[scaled], fails) - 6.0 * before).abs() < 1e-6);
     }
 }
 
