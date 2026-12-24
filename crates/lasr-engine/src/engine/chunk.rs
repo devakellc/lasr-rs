@@ -2,14 +2,15 @@
 //! [`run::Stages`](crate::run::Stages) of the engine.
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use lasr_core::PointCloud;
 
 use super::contract::{Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
+use super::telling::Telling;
 use crate::output::OutputFiles;
-use crate::pipeline::{Operation, StageName};
+use crate::pipeline::StageName;
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
 use crate::runner::{Error, OrderedSink};
@@ -93,7 +94,7 @@ pub(super) struct Work<'e, 'c, 's> {
     pub(super) files: &'e OutputFiles,
     /// Takes what each chunk gives.
     pub(super) joined: &'e OrderedSink<'s, OfChunk>,
-    pub(super) start: Instant,
+    pub(super) telling: &'e Telling<'e, 'c>,
 }
 
 /// A chunk while it runs.
@@ -112,6 +113,8 @@ pub(super) enum Passed {
     /// Nothing yet: the points of a loaded chunk.
     Points(Box<PointCloud>),
     Batch {
+        /// The points that it had.
+        read: u64,
         /// The part of each stage that got the batch, by the place of the stage.
         parts: Vec<(usize, Made)>,
         counted: Vec<Counted>,
@@ -128,9 +131,17 @@ impl<'e> Work<'e, '_, '_> {
 
     /// The first stage that gets points: that after the reader.
     fn first(&self) -> usize {
-        let mut stages = self.plan.pipeline().stages().iter();
-        let reader = stages.position(|s| matches!(s.operation(), Operation::Reader(_)));
-        reader.map_or(self.stages.len(), |reader| reader + 1)
+        self.plan
+            .reader()
+            .map_or(self.stages.len(), |reader| reader + 1)
+    }
+
+    /// Counts the points that the reader passed on.
+    fn count_reader(&self, running: &mut Running<'e>, points: u64) {
+        let reader = self.plan.reader();
+        if let Some(counted) = reader.and_then(|reader| running.counted.get_mut(reader)) {
+            counted.points_out += points;
+        }
     }
 
     /// A chunk, as the stage at this place sees it.
@@ -160,9 +171,10 @@ impl<'e> Work<'e, '_, '_> {
         counted: &mut Counted,
         call: impl FnOnce() -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let from = self.start.elapsed();
+        let start = self.telling.start;
+        let from = start.elapsed();
         let result = call();
-        let to = self.start.elapsed();
+        let to = start.elapsed();
         counted.add(&Counted {
             time: to.saturating_sub(from),
             from: Some(from),
@@ -230,6 +242,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
 
     fn begin(&self, chunk: &RunningChunk<'_>) -> Result<Running<'e>, Error> {
         let until = self.until(chunk);
+        self.telling.begin(chunk.plan().place());
         let mut running = Running {
             states: Vec::with_capacity(until),
             points: None,
@@ -264,6 +277,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
             return Ok(Passed::Points(points.into()));
         }
         let until = self.until(chunk);
+        let read = points.len() as u64;
         let mut points = Arc::new(points);
         let mut parts = Vec::new();
         let mut counted = vec![Counted::default(); until];
@@ -280,6 +294,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
             }
         }
         Ok(Passed::Batch {
+            read,
             parts,
             counted,
             warnings: std::mem::take(&mut *lock(&warnings)),
@@ -294,15 +309,23 @@ impl<'e> Stages for Work<'e, '_, '_> {
     ) -> Result<(), Error> {
         let (parts, counted, warnings) = match part {
             Passed::Points(points) => {
+                let read = points.len() as u64;
+                self.telling.read(chunk.plan().place(), read);
+                self.count_reader(running, read);
                 // To the end, when what was read for them is gone.
                 running.points = Some(*points);
                 return Ok(());
             }
             Passed::Batch {
+                read,
                 parts,
                 counted,
                 warnings,
-            } => (parts, counted, warnings),
+            } => {
+                self.telling.read(chunk.plan().place(), read);
+                self.count_reader(running, read);
+                (parts, counted, warnings)
+            }
         };
         lock(&running.warnings).extend(warnings);
         for (sum, counted) in running.counted.iter_mut().zip(&counted) {
@@ -346,6 +369,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 })?;
             }
         }
+        self.telling.stages(chunk.plan().place(), &counted);
         let outputs = states.into_iter();
         let outputs = outputs.map(|state| state.map(InChunk::output).transpose());
         let made = OfChunk {

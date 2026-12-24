@@ -138,16 +138,31 @@ impl OutputFiles {
     ///
     /// What the system refuses; a run that has ended.
     pub fn scratch(&self, output: &OutputPath) -> Result<ScratchFile, OutputError> {
+        let beside = match (&self.0.scratch, output.target().file_name()) {
+            (Some(dir), Some(name)) => dir.join(name),
+            _ => output.target().to_owned(),
+        };
+        self.nameless(output, &beside)
+    }
+
+    /// Makes sure that files can be created in the directory of an output, and
+    /// creates it: a scratch file is made there, and gone. Before anything is read,
+    /// once for each directory (EN-10).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`scratch`](Self::scratch).
+    pub fn probe(&self, output: &OutputPath) -> Result<(), OutputError> {
+        self.nameless(output, output.target()).map(drop)
+    }
+
+    fn nameless(&self, output: &OutputPath, beside: &Path) -> Result<ScratchFile, OutputError> {
         let mut state = self.0.lock();
         if state.ended {
             return Err(OutputError::Ended {
                 name: output.shown(),
             });
         }
-        let beside = match (&self.0.scratch, output.target().file_name()) {
-            (Some(dir), Some(name)) => dir.join(name),
-            _ => output.target().to_owned(),
-        };
         let dir = beside.parent().unwrap_or(Path::new(""));
         let dir = shown(dir);
         let mut options = OpenOptions::new();
@@ -163,7 +178,7 @@ impl OutputFiles {
                 .custom_flags(0x0400_0000 | 0x0000_0100)
                 .share_mode(0);
         }
-        let created = create_new(&beside, &options, &mut state.made, random);
+        let created = create_new(beside, &options, &mut state.made, random);
         #[cfg(not(windows))]
         let created = created.and_then(|(file, path)| {
             fs::remove_file(&path)?;

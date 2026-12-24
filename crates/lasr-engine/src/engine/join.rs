@@ -86,7 +86,7 @@ impl<'e, 'c> Joined<'e, 'c> {
     /// Ends the stages after the last chunk, and gives their results. `check` says
     /// whether the run is to stop, before each file of the run gets its name.
     pub(super) fn finish(
-        mut self,
+        &mut self,
         check: impl Fn() -> Result<(), Error>,
     ) -> Result<Vec<StageResult>, Error> {
         let pipeline = self.plan.pipeline();
