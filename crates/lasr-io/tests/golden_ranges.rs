@@ -16,6 +16,7 @@ fn a_raster_lies_in_its_range_and_a_changed_one_does_not() {
         ("chm_tin_first", "chm.tif", 10),
         ("chm_tin_first", "chm_filled.tif", 10),
         ("dtm_lattice", "lattice_4m.tif", 20),
+        ("dtm_half_metre", "dtm_half_metre.tif", 20),
         // One without a file of ranges, and with cells without data.
         ("dtm_max_edge", "short.tif", 1),
     ] {
@@ -58,7 +59,7 @@ fn a_raster_lies_in_its_range_and_a_changed_one_does_not() {
                 }
             }
             assert!(far > 0, "{id}");
-            let between = if id == "dtm_lattice" { far } else { 0 };
+            let between = if id.starts_with("dtm_") { far } else { 0 };
             assert_eq!(ranges.outside(0, &cells, STEP), between, "{id}");
             for cell in listed {
                 let at = cell[0].as_u64().unwrap() * width + cell[1].as_u64().unwrap();
@@ -81,7 +82,7 @@ fn a_raster_lies_in_its_range_and_a_changed_one_does_not() {
 #[test]
 fn the_manifest_has_the_digests_of_files_that_lasr_does_not_repeat() {
     let manifest = Manifest::load();
-    for id in ["chm_tin_first", "dtm_lattice"] {
+    for id in ["chm_tin_first", "dtm_half_metre", "dtm_lattice"] {
         let case = manifest.case(id);
         let digests = case.sha256.as_object().unwrap();
         assert!(digests.keys().eq(&case.files), "{id}");
