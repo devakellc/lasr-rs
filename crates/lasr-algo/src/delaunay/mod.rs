@@ -31,6 +31,7 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use lasr_core::{BoundingBox, Scaling};
+use rayon::prelude::*;
 
 pub use locate::{Cursor, HullSides, Locator, Position};
 
@@ -194,14 +195,27 @@ impl Delaunay {
             None => order.extend((0..x.len() as u32).map(|p| (0, p))),
             Some(mask) => order.extend(mask.iter().map(|p| (0, p as u32))),
         }
-        let Some(centre) = centre(order.iter().map(|&(_, p)| site(p))) else {
+        let ask = || match stop() {
+            true => Err(Error::Stopped),
+            false => Ok(()),
+        };
+        let extents = order.par_chunks(AT_ONCE).map(|part| {
+            ask()?;
+            Ok::<_, Error>(Extent::of(part.iter().map(|&(_, p)| site(p))))
+        });
+        let extent = extents.try_reduce(Extent::default, |a, b| Ok(a.and(b)))?;
+        let Some(centre) = extent.centre() else {
             return Ok(None);
         };
-        for (distance, p) in &mut order {
-            let [dx, dy] = [0, 1].map(|k| u64::from(site(*p)[k].abs_diff(centre[k])));
-            // At most 2^31 each, as `centre` has it.
-            *distance = dx * dx + dy * dy;
-        }
+        order.par_chunks_mut(AT_ONCE).try_for_each(|part| {
+            ask()?;
+            for (distance, p) in part {
+                let [dx, dy] = [0, 1].map(|k| u64::from(site(*p)[k].abs_diff(centre[k])));
+                // At most 2^31 each, as `centre` has it.
+                *distance = dx * dx + dy * dy;
+            }
+            Ok::<_, Error>(())
+        })?;
         // The order of the sites among those as far, and of the points at one
         // site: no two compare as equal.
         let height = |p: u32| {
@@ -219,20 +233,31 @@ impl Delaunay {
         };
         sort(&mut order, &compare, stop)?;
 
-        let differ = |w: &[(u64, u32)]| site(w[0].1) != site(w[1].1);
-        let kept = 1 + order.windows(2).filter(|w| differ(w)).count();
-        let mut sites = Vec::with_capacity(kept);
-        let mut points = Vec::with_capacity(kept);
-        let mut left_out = Vec::with_capacity(count - kept);
-        for (_, p) in order {
-            match (sites.last(), points.last()) {
-                (Some(&last), Some(&first)) if last == site(p) => left_out.push([p, first]),
-                _ => {
-                    sites.push(site(p));
-                    points.push(p);
+        let mut sites: Vec<Site> = Vec::with_capacity(count);
+        let mut points: Vec<u32> = Vec::with_capacity(count);
+        let mut left_out = Vec::new();
+        // The points lie all over the cloud, which their coordinates take most of the
+        // time here to come from.
+        let mut found = Vec::new();
+        for part in order.chunks(AT_ONCE) {
+            ask()?;
+            part.par_iter()
+                .map(|&(_, p)| site(p))
+                .collect_into_vec(&mut found);
+            for (&(_, p), &site) in part.iter().zip(&found) {
+                match (sites.last(), points.last()) {
+                    (Some(&last), Some(&first)) if last == site => left_out.push([p, first]),
+                    _ => {
+                        sites.push(site);
+                        points.push(p);
+                    }
                 }
             }
         }
+        drop((order, found));
+        sites.shrink_to_fit();
+        points.shrink_to_fit();
+        left_out.shrink_to_fit();
         let Some((triangles, hull)) = sweep::triangles(&plane, &sites, centre, stop)? else {
             return Ok(None);
         };
@@ -440,6 +465,10 @@ impl Delaunay {
     }
 }
 
+/// So many points are sorted, or passed over, in some ten milliseconds at the most;
+/// then it is asked whether to stop.
+const AT_ONCE: usize = 1 << 17;
+
 /// Sorts, in parallel, the parts one after the other so that `stop` can be asked
 /// between them. The order is that of `compare` alone, in which no two are equal.
 fn sort<T: Send>(
@@ -447,8 +476,6 @@ fn sort<T: Send>(
     compare: &(impl Fn(&T, &T) -> Ordering + Sync),
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), Error> {
-    /// So many take some ten milliseconds.
-    const AT_ONCE: usize = 1 << 17;
     if stop() {
         return Err(Error::Stopped);
     }
@@ -470,30 +497,64 @@ fn at_one_site((z, p): (i32, u32), (other_z, q): (i32, u32)) -> Ordering {
     other_z.cmp(&z).then(p.cmp(&q))
 }
 
-/// The centre of the sweep, `None` without sites: their mean, near which most of
-/// them lie even when a few are far away. It is at most 2^31 steps from each
-/// along both axes; where the mean could be farther, the middle is taken.
-fn centre(sites: impl Iterator<Item = Site>) -> Option<Site> {
-    let (mut least, mut greatest) = ([i32::MAX; 2], [i32::MIN; 2]);
-    let (mut sum, mut count) = ([0i64; 2], 0i64);
-    for site in sites {
-        count += 1;
-        for k in 0..2 {
-            least[k] = least[k].min(site[k]);
-            greatest[k] = greatest[k].max(site[k]);
-            sum[k] += i64::from(site[k]);
+/// Where sites lie, of which the parts can be taken one by one.
+#[derive(Clone, Copy)]
+struct Extent {
+    least: [i32; 2],
+    greatest: [i32; 2],
+    sum: [i64; 2],
+    count: i64,
+}
+
+impl Default for Extent {
+    fn default() -> Self {
+        Self {
+            least: [i32::MAX; 2],
+            greatest: [i32::MIN; 2],
+            sum: [0; 2],
+            count: 0,
         }
     }
-    (count > 0).then(|| {
-        [0, 1].map(|k| {
-            if greatest[k].abs_diff(least[k]) <= 1 << 31 {
-                // Between the least and the greatest.
-                sum[k].div_euclid(count) as i32
-            } else {
-                least[k].midpoint(greatest[k])
+}
+
+impl Extent {
+    fn of(sites: impl Iterator<Item = Site>) -> Self {
+        let mut all = Self::default();
+        for site in sites {
+            all.count += 1;
+            for k in 0..2 {
+                all.least[k] = all.least[k].min(site[k]);
+                all.greatest[k] = all.greatest[k].max(site[k]);
+                all.sum[k] += i64::from(site[k]);
             }
+        }
+        all
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self {
+            least: [0, 1].map(|k| self.least[k].min(other.least[k])),
+            greatest: [0, 1].map(|k| self.greatest[k].max(other.greatest[k])),
+            sum: [0, 1].map(|k| self.sum[k] + other.sum[k]),
+            count: self.count + other.count,
+        }
+    }
+
+    /// The centre of the sweep, `None` without sites: their mean, near which most of
+    /// them lie even when a few are far away. It is at most 2^31 steps from each
+    /// along both axes; where the mean could be farther, the middle is taken.
+    fn centre(&self) -> Option<Site> {
+        (self.count > 0).then(|| {
+            [0, 1].map(|k| {
+                if self.greatest[k].abs_diff(self.least[k]) <= 1 << 31 {
+                    // Between the least and the greatest.
+                    self.sum[k].div_euclid(self.count) as i32
+                } else {
+                    self.least[k].midpoint(self.greatest[k])
+                }
+            })
         })
-    })
+    }
 }
 
 #[cfg(test)]

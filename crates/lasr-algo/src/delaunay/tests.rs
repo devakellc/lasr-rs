@@ -878,7 +878,8 @@ fn points_can_be_named_by_themselves() {
 #[test]
 fn it_can_be_stopped_wherever_it_asks() {
     use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-    let sites = Random(3).sites(if cfg!(miri) { 300 } else { 300_000 }, 1 << 20, 1 << 20);
+    // Enough for two parts of all that is done part by part.
+    let sites = Random(3).sites(if cfg!(miri) { 300 } else { 150_000 }, 1 << 20, 1 << 20);
     let [x, y] = [0, 1].map(|k| sites.iter().map(|s| s[k]).collect::<Vec<i32>>());
     let z = vec![0; x.len()];
     let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build();
@@ -891,7 +892,7 @@ fn it_can_be_stopped_wherever_it_asks() {
     };
     let (whole, asks) = run(usize::MAX);
     assert!(whole.is_ok());
-    assert!(asks > if cfg!(miri) { 1 } else { 40 }, "{asks}");
+    assert!(asks > if cfg!(miri) { 4 } else { 60 }, "{asks}");
     for last in (0..asks).step_by(1 + asks / 12) {
         let (made, asked) = run(last);
         assert_eq!(made, Err(Error::Stopped), "{last} of {asks}");
