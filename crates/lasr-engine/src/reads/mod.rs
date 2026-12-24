@@ -1240,6 +1240,12 @@ impl<'c> ReadPlan<'c> {
         })
     }
 
+    /// Whether the chunk of this place gets to a stage and is not stopped before it.
+    pub(crate) fn gets_to(&self, place: usize, stage: usize) -> bool {
+        let chunk = self.chunks.get(place);
+        chunk.is_some_and(|chunk| self.stopped_at(&chunk).is_none_or(|at| at > stage))
+    }
+
     /// Whether points of a chunk are read: a stage needs them, before the one
     /// that stops the chunk (EN-16, EN-47).
     pub fn reads(&self, chunk: &Chunk) -> bool {

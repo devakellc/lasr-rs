@@ -306,7 +306,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             };
             To::Run(Box::new(Merged {
                 cells,
-                neighbours: is_shared.then(|| Neighbours::new(chunks)).flatten(),
+                neighbours: is_shared
+                    .then(|| Neighbours::new(chunks, |place| plan.gets_to(place, index)))
+                    .flatten(),
                 layout,
                 file,
                 path: path.clone(),

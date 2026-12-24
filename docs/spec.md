@@ -427,6 +427,7 @@ with evidence; the step is named.
 | D419 | A file of a chunk that cannot be created, written or given its name | It ends the run, also with `--keep-going`, whatever its format: a disk that is full, or a directory that is gone, fails every later chunk as well, and hours of work would go into nothing. The files that are there stay, and the message names the one and says how many are there. An error of the points of a chunk stays that of the chunk (EN-44) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D420 | A triangle that several queries own | In one file of the run it is there once, from the first query that owns it by its first corner (D388, D407), as D403 has it for points and D408 for trees. Files for each query have it each (D423). What the first owner cannot call sure is counted in its warning and not taken from a later query, so that a run does not depend on the order in which its chunks end | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D423 | The triangles in a file for each query, where queries overlap | Each file has all triangles that its query would have alone. D388 decides the owner within one query and its pieces, and the file of the run has each triangle once (D420). With files for each chunk that are chunks of one area, without queries, nothing changes: a triangle is there once over all files | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D424 | A query that is stopped before it reads (D403) | It owns no points: those that it shares go to the first query that is not stopped, wherever that is known before the chunk reads, as for `stop_if` (EN-47). It is asked for each raster, so that a query that is stopped after one still counts there. In a raster of a triangulation, or of a filter of cells over one, a stopped chunk leaves its cells to the others in the same way. A query that fails under `--keep-going`, or whose points a `head n` cuts off, keeps what it owns: that is known only while the run goes, the run says which chunk failed, and nothing may depend on the order of execution | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -6161,9 +6162,10 @@ vectors (DM-34, IO-61).
     written once, those on an edge and those in cells beyond the box of the
     catalog too (V383). A query, and a file that is run alone
     (`independent_files`), owns every top whose cell it writes, whatever others
-    write: only the pieces that it was cut into (EN-12) share its cells out.
-    Of a `focal` or a `pit_fill` the cells between files count too (D356), also
-    when no file has them.
+    write: only the pieces that it was cut into (EN-12) share its cells out. A
+    chunk that `stop_if` stops before the tops are looked for has none, and its
+    cells go to the others that write them (D424). Of a `focal` or a `pit_fill`
+    the cells between files count too (D356), also when no file has them.
   - `region_growing` has two connections. The need of a stage is added to the
     larger of the needs of the stages that it takes from (EN-15): with `ws` 5
     and `max_cr` 20 on a raster of 1 m, 20 + 2.5 + 1 and the need of the raster.
