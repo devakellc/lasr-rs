@@ -2,7 +2,7 @@
 //! document is read, and what a connection asks of the plan.
 
 use lasr_engine::describe::{Loads, describe};
-use lasr_engine::pipeline::{Operator, Pipeline, stages};
+use lasr_engine::pipeline::{ConnectKey, Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
 use super::specification::least;
@@ -104,7 +104,7 @@ fn a_pipeline_of_the_library_is_checked_too() {
     };
     let transform = |connect| stages::transform_with(connect, Operator::Subtract, None, true);
     let connected = with(transform("m").unwrap()).unwrap();
-    assert_eq!(connected.connection(2), Some(1));
+    assert_eq!(connected.connection(2, ConnectKey::Connect), Some(1));
     assert!(connected.is_taken(1) && !connected.is_taken(2));
     let refused = with(transform("n").unwrap()).unwrap_err().to_string();
     assert!(refused.contains("no stage has this `uid`"), "{refused}");

@@ -73,6 +73,8 @@ pub enum Product {
     Matrix,
     /// The triangles of the points of each chunk, for later stages (ST-11).
     Triangulation,
+    /// The tops of trees of each chunk, for later stages and for the output (ST-30).
+    Trees,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
     /// A file of points: one for the run, or one for each chunk.
@@ -277,7 +279,8 @@ pub(crate) fn needs_one_chunk(
         makes == Some(ProductKind::Raster)
     };
     let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
-    if is_raster(stage) || pipeline.connection(stage).is_some_and(is_raster) {
+    let mut taken = pipeline.connections(stage).iter();
+    if is_raster(stage) || taken.any(|&(_, from)| is_raster(from)) {
         return before.next().map(|(at, _)| (at, OneChunk::Raster));
     }
     all[stage].buffer?;
@@ -353,10 +356,20 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     let mut all: Vec<Description> = all
         .map(|(index, stage)| {
             let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
-            let taken = pipeline.connection(index);
+            let taken = pipeline.connections(index);
             let mut description = Description::of(stage);
-            let is_connected =
-                taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
+            let is_connected = taken.iter().any(|&(_, from)| of_chunk(from))
+                || (pipeline.is_taken(index) && of_chunk(index));
+            // By its raster, not by the points around a point.
+            if let (Operation::LocalMaximum { ws, .. }, &[(_, maker)]) = (stage.operation(), taken)
+            {
+                description.loads = None;
+                description.attributes.reads = Names::default();
+                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                    cell,
+                    ..BufferNeed::of(ws / 2.0 + cell)
+                });
+            }
             if is_connected && description.loads.is_none() {
                 description.loads = Some(Loads::Connection);
                 // Alone, it streams, and leaves the cells at the edge to its neighbours.
@@ -377,7 +390,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                 description.memory.product_per_area = CELL / (res * res);
                 description.memory.per_area += SURE / (res * res);
             }
-            if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
+            if let (Operation::TransformWith { .. }, &[(_, maker)]) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
                     description.attributes.reads = Names::these(coordinates);
@@ -427,6 +440,8 @@ fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
         | Operation::ClassifyWithCsf { .. }
+        | Operation::LocalMaximum { .. }
+        | Operation::RegionGrowing { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
@@ -631,6 +646,20 @@ impl Description {
                 d.buffer = Some(BufferNeed::of_metres(20.0));
                 d.memory.product_per_point = Triangulation::PER_POINT;
                 d.memory.per_point += Triangulation::MAKING;
+            }
+            Operation::LocalMaximum { ws, .. } => {
+                // On the points; `describe` knows of a raster.
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
+                d.product = Product::Trees;
+                d.loads = Some(Loads::Neighbours);
+                d.buffer = Some(BufferNeed::of(ws / 2.0));
+            }
+            Operation::RegionGrowing { max_cr, .. } => {
+                let files = Files::of(stage.output(), true);
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("region_growing");
+                d.loads = Some(Loads::Connection);
+                d.buffer = Some(BufferNeed::of(*max_cr));
             }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;

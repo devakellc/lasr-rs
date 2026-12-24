@@ -23,7 +23,7 @@ use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+    self, ConnectKey, Document, Operation, Operator, Options, Query, Stage, StopCondition,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -316,12 +316,19 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
+            | Operation::RegionGrowing { .. }
     );
     if matches!(
         stage.operation(),
         Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
     ) {
         assert_eq!(stage.connect(), Some(text("connect")));
+    } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
+        assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
+        assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
+    } else if matches!(stage.operation(), Operation::LocalMaximum { .. }) {
+        let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
+        assert_eq!(stage.connect(), named);
     } else {
         assert_eq!(stage.connect(), None);
     }
@@ -431,6 +438,21 @@ fn check(stage: &Stage, element: &Value) {
         } => {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
+        }
+        Operation::LocalMaximum { ws, min_height } => {
+            assert_eq!(*ws, number("ws", 0.0));
+            assert_eq!(*min_height, number("min_height", 2.0));
+        }
+        Operation::RegionGrowing {
+            th_tree,
+            th_seed,
+            th_cr,
+            max_cr,
+        } => {
+            assert_eq!(*th_tree, number("th_tree", 2.0));
+            assert_eq!(*th_seed, number("th_seed", 0.45));
+            assert_eq!(*th_cr, number("th_cr", 0.55));
+            assert_eq!(*max_cr, number("max_cr", 20.0));
         }
         Operation::RasterizeTriangulation { res } => {
             assert_eq!(*res, number("res", 0.0));

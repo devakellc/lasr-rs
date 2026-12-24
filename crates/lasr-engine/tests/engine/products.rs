@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use lasr_core::{Cell, PointCloud, RasterView};
 use lasr_engine::engine::{Connectable, Ended, Engine, Execute, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline::ProductKind;
+use lasr_engine::pipeline::{ConnectKey, ProductKind};
 use lasr_engine::plan;
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
@@ -222,7 +222,7 @@ fn ran_with<'t>(
     interrupted: &'t (dyn Fn() -> Option<Signal> + Sync),
 ) -> Ended {
     let engine = Engine::with(plan, |setup| {
-        let connection = setup.connection();
+        let connection = setup.connection(ConnectKey::Connect);
         match setup.index() {
             1 => {
                 assert!(setup.is_taken() && connection.is_none());
@@ -271,7 +271,7 @@ fn a_product_lives_as_long_as_its_chunk() {
         Ok(())
     };
     let taker = |call: &'static str, chunk: &StageChunk<'_>| {
-        let made: &Made = chunk.connected()?;
+        let made: &Made = chunk.connected(ConnectKey::Connect)?;
         assert_eq!(made.of, chunk.plan().name());
         calls.lock().unwrap().push((chunk.plan().place(), call));
         Ok(())
@@ -294,7 +294,7 @@ fn a_product_of_the_run_is_there_in_every_call() {
     let (alive, calls) = (Alive::default(), AtomicUsize::new(0));
     let made = Made::new("run", ProductKind::Matrix, 1, &alive);
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-        let made: &Made = chunk.connected()?;
+        let made: &Made = chunk.connected(ConnectKey::Connect)?;
         assert_eq!(made.of, "run");
         calls.fetch_add(1, SeqCst);
         Ok(())
@@ -359,7 +359,7 @@ fn a_maker_that_does_wrong_is_told() {
             _ => Ok(()),
         };
         let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-            let _: &Made = chunk.connected()?;
+            let _: &Made = chunk.connected(ConnectKey::Connect)?;
             Ok(())
         };
         let ended = ran(&input, 2, None, &maker, &taker, PLENTY);
@@ -466,7 +466,7 @@ fn a_raster_is_taken_whoever_made_it() {
     assert_eq!(input.pipeline.bands(1).len(), 1);
     let alive = Alive::default();
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-        let raster = chunk.connected_raster()?;
+        let raster = chunk.connected_raster(ConnectKey::Connect)?;
         assert_eq!(raster.value(0, Cell { row: 0, col: 0 }), Some(7.0));
         Ok(())
     };
@@ -567,7 +567,7 @@ fn each_piece_of_a_chunk_has_its_product() {
         _ => Ok(()),
     };
     let taker = |_: &'static str, chunk: &StageChunk<'_>| {
-        let made: &Made = chunk.connected()?;
+        let made: &Made = chunk.connected(ConnectKey::Connect)?;
         let place = chunk.plan().place();
         assert_eq!(made.of, place.to_string());
         taken.lock().unwrap().insert(place);

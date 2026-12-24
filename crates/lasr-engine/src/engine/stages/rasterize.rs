@@ -17,7 +17,7 @@ use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
 use crate::describe::Description;
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
-use crate::pipeline::Operation;
+use crate::pipeline::{ConnectKey, Operation};
 use crate::plan;
 use crate::printable;
 use crate::raster::{
@@ -275,7 +275,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
-        let made = plan.pipeline().connection(index);
+        let made = plan.pipeline().connection(index, ConnectKey::Connect);
         let max_edge = made.and_then(|made| match plan.pipeline().stages()[made].operation() {
             // Behind stages that judge points a larger buffer does not say it.
             Operation::Triangulate { max_edge, .. } if plan.judged(made) == 0.0 => Some(*max_edge),
@@ -349,7 +349,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     /// What the triangulation of a chunk gives to the cells that it writes, and to the
     /// window for later stages.
     fn interpolated(&self, chunk: &StageChunk<'_>, moved: Option<&Matrix>) -> Result<Part, Error> {
-        let made: &Triangulation = chunk.connected()?;
+        let made: &Triangulation = chunk.connected(ConnectKey::Connect)?;
         let check = || chunk.runner().check();
         let mut part = Part::default();
         if let Some(cells) = self.cells(chunk.plan())? {

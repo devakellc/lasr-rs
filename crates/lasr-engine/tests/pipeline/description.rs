@@ -483,7 +483,7 @@ fn the_stages_of_the_corpus_are_described() {
         for (index, (stage, description)) in all.enumerate() {
             stages += 1;
             // What a connection adds is tested in `connect`.
-            if pipeline.connection(index).is_none() && !pipeline.is_taken(index) {
+            if pipeline.connections(index).is_empty() && !pipeline.is_taken(index) {
                 assert_eq!(description, &Description::of(stage), "{name}");
             }
             assert_eq!(description.uid.as_deref(), stage.uid());

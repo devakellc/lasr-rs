@@ -39,6 +39,7 @@ pub mod result;
 pub mod run;
 pub mod runner;
 pub mod summarise;
+pub mod trees;
 pub mod write_las;
 
 pub use describe::Description;

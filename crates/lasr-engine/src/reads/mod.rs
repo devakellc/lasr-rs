@@ -275,7 +275,8 @@ fn needs(
         }));
     }
     let changes = |stage: usize| descriptions[stage].product == Product::None;
-    let (needs, before) = add_up(&own, |stage| pipeline.connection(stage), changes);
+    let sources = |stage| pipeline.connections(stage).iter().map(|&(_, from)| from);
+    let (needs, before) = add_up(&own, sources, changes);
     (needs, before.iter().map(Need::reach).collect())
 }
 
@@ -524,6 +525,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::WriteLas { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::Rasterize { .. }
+            | Operation::LocalMaximum { .. }
+            | Operation::RegionGrowing { .. }
             | Operation::ClassifyWithCsf { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }

@@ -33,7 +33,7 @@ use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
 pub use catalogue::Unsupported;
-pub use connect::{Links, ProductKind};
+pub use connect::{ConnectKey, Links, ProductKind, Takes};
 pub use error::{PipelineError, PipelineWarning, StageName};
 pub use json::{Document, read};
 pub use texts::{Filter, Metrics};
@@ -141,7 +141,8 @@ pub struct Stage {
     uid: Option<Box<str>>,
     filter: Filter,
     output: Option<Box<str>>,
-    connect: Option<Box<str>>,
+    /// What its keys name, one of each at most, in their order.
+    connections: Vec<(ConnectKey, Box<str>)>,
     operation: Operation,
 }
 
@@ -207,7 +208,7 @@ impl Stage {
             uid: None,
             filter,
             output: Some(output).filter(|o| !o.is_empty()).map(Box::from),
-            connect: None,
+            connections: Vec::new(),
             operation,
         })
     }
@@ -223,14 +224,30 @@ impl Stage {
     /// The same stage, which takes the product of the earlier stage that has this
     /// identifier (`connect`, ST-10). [`Pipeline::new`] checks that there is one and
     /// that it makes what this one takes.
-    pub fn with_connect(mut self, uid: &str) -> Self {
-        self.connect = Some(uid).filter(|uid| !uid.is_empty()).map(Box::from);
+    pub fn with_connect(self, uid: &str) -> Self {
+        self.with_connection(ConnectKey::Connect, uid)
+    }
+
+    /// As [`with_connect`](Self::with_connect), by any key: a `region_growing` has two.
+    /// An empty identifier names none.
+    pub fn with_connection(mut self, key: ConnectKey, uid: &str) -> Self {
+        self.connections.retain(|(of, _)| *of != key);
+        if !uid.is_empty() {
+            self.connections.push((key, uid.into()));
+            self.connections.sort_by_key(|(key, _)| *key);
+        }
         self
     }
 
     /// The identifier that `connect` names; [`Pipeline::connection`] is the stage.
     pub fn connect(&self) -> Option<&str> {
-        self.connect.as_deref()
+        self.names(ConnectKey::Connect)
+    }
+
+    /// The identifier that a key names.
+    pub fn names(&self, key: ConnectKey) -> Option<&str> {
+        let found = self.connections.iter().find(|(of, _)| *of == key);
+        found.map(|(_, uid)| &**uid)
     }
 
     /// The identifier: always there in a [`Pipeline`], where several stages
@@ -408,6 +425,25 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `local_maximum` (ST-31). Not run yet, and what else it has is not read.
+    LocalMaximum {
+        /// The diameter of the window.
+        ws: f64,
+        /// The least height of a tree.
+        min_height: f64,
+    },
+    /// `region_growing` (ST-32), whose raster is that of `connect1` and whose seeds are the
+    /// trees of `connect2`. Not run yet.
+    RegionGrowing {
+        /// The least height of a cell of a crown.
+        th_tree: f64,
+        /// The part of the height of the seed that a cell is above.
+        th_seed: f64,
+        /// The part of the mean of the crown that a cell is above.
+        th_cr: f64,
+        /// The largest diameter of a crown.
+        max_cr: f64,
+    },
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -470,6 +506,8 @@ impl Operation {
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
+            Self::LocalMaximum { .. } => "local_maximum",
+            Self::RegionGrowing { .. } => "region_growing",
         }
     }
 
@@ -516,12 +554,17 @@ impl Operation {
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
+                | Self::LocalMaximum { .. }
         )
     }
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        self.makes_raster() || matches!(self, Self::WriteLas { .. })
+        self.makes_raster()
+            || matches!(
+                self,
+                Self::WriteLas { .. } | Self::LocalMaximum { .. } | Self::RegionGrowing { .. }
+            )
     }
 
     /// Checks the parameters alone.
@@ -641,6 +684,27 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
+            Self::LocalMaximum { ws, min_height } => {
+                positive("ws", *ws)?;
+                match min_height.is_finite() {
+                    true => Ok(()),
+                    false => Err("`min_height` must be a number".into()),
+                }
+            }
+            Self::RegionGrowing {
+                th_tree,
+                th_seed,
+                th_cr,
+                max_cr,
+            } => {
+                for (name, value) in [("th_tree", th_tree), ("th_seed", th_seed), ("th_cr", th_cr)]
+                {
+                    if !value.is_finite() {
+                        return Err(format!("`{name}` must be a number"));
+                    }
+                }
+                positive("max_cr", *max_cr)
+            }
             _ => Ok(()),
         }
     }
@@ -685,8 +749,8 @@ pub struct Pipeline {
     catalog: CatalogOptions,
     options: Options,
     stages: Vec<Stage>,
-    /// The place of the stage that each connects to.
-    connections: Vec<Option<usize>>,
+    /// The places of the stages that each connects to.
+    connections: Vec<connect::Connections>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
 }
@@ -779,16 +843,23 @@ impl Pipeline {
         Some(StageName::new(place, stage.operation.algoname()))
     }
 
-    /// The place of the earlier stage whose product the stage at a place takes
+    /// The place of the earlier stage whose product the stage at a place takes by a key
     /// (ST-10).
-    pub fn connection(&self, index: usize) -> Option<usize> {
-        self.connections.get(index).copied().flatten()
+    pub fn connection(&self, index: usize, key: ConnectKey) -> Option<usize> {
+        let mut all = self.connections(index).iter();
+        all.find_map(|&(of, from)| (of == key).then_some(from))
+    }
+
+    /// All the earlier stages whose products the stage at a place takes, by their
+    /// places, each with its key, in the order of the keys.
+    pub fn connections(&self, index: usize) -> &[(ConnectKey, usize)] {
+        self.connections.get(index).map_or(&[], Vec::as_slice)
     }
 
     /// The matrix by which the stage at a place moves the points (ST-14); `None` for
     /// one that does not.
     pub fn moves_by(&self, index: usize) -> Option<&Matrix> {
-        match self.stages[self.connection(index)?].operation() {
+        match self.stages[self.connection(index, ConnectKey::Connect)?].operation() {
             Operation::LoadMatrix { matrix, .. } => Some(matrix),
             _ => None,
         }
@@ -815,7 +886,8 @@ impl Pipeline {
         if !makes_raster(&index) {
             return Vec::new();
         }
-        if let Some(from) = self.connection(index).filter(makes_raster) {
+        let mut taken = self.connections(index).iter().map(|&(_, from)| from);
+        if let Some(from) = taken.find(makes_raster) {
             return self.bands(from);
         }
         match self.stages[index].operation() {
@@ -826,7 +898,8 @@ impl Pipeline {
 
     /// Whether a later stage takes the product of the stage at a place.
     pub fn is_taken(&self, index: usize) -> bool {
-        self.connections.contains(&Some(index))
+        let mut taken = self.connections.iter().flatten();
+        taken.any(|&(_, from)| from == index)
     }
 
     /// The files and how they are cut into chunks.

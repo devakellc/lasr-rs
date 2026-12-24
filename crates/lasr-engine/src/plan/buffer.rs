@@ -26,8 +26,8 @@ impl Need {
     }
 }
 
-/// Adds to the need of each stage that of the stage whose product it takes, which
-/// `connection` gives by its place, always an earlier one: a raster of 1 m made of a
+/// Adds to the need of each stage the largest of the stages whose products it
+/// takes, which `sources` gives by their places, always earlier ones: a raster of 1 m made of a
 /// triangulation needs what both need (ST-10). A stage that changes or removes points,
 /// as `changes` says, leaves the others right only where it had all that it needs: what
 /// a later one needs comes on top of that too (EN-15). Of the two the larger, which
@@ -37,9 +37,9 @@ impl Need {
 /// Besides gives of each stage what the last earlier one that changes points needs, with
 /// all before it: so far from the edge of what a chunk reads the points that the stage
 /// gets can be wrong (D344).
-pub fn add_up(
+pub fn add_up<S: IntoIterator<Item = usize>>(
     own: &[Option<Need>],
-    connection: impl Fn(usize) -> Option<usize>,
+    sources: impl Fn(usize) -> S,
     changes: impl Fn(usize) -> bool,
 ) -> (Vec<Need>, Vec<Need>) {
     let none = Need {
@@ -50,8 +50,12 @@ pub fn add_up(
     let mut all: Vec<Need> = Vec::with_capacity(own.len());
     let mut wrong = Vec::with_capacity(own.len());
     for (stage, own) in own.iter().enumerate() {
-        let from = connection(stage).and_then(|from| all.get(from)).copied();
-        let (own, from) = (own.unwrap_or(none), from.unwrap_or(none));
+        let of_sources = sources(stage).into_iter().filter_map(|from| all.get(from));
+        let from = of_sources.fold(none, |most, need| Need {
+            distance: most.distance.max(need.distance),
+            cell: most.cell.max(need.cell),
+        });
+        let own = own.unwrap_or(none);
         let need = Need {
             distance: own.distance + from.distance.max(before.distance),
             cell: own.cell + from.cell.max(before.cell),

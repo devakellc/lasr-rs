@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use lasr_core::PointCloud;
 use lasr_engine::engine::{Ended, Engine, Execute, Own, StageChunk, StageRun, Triangulation};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::reads::Mode;
 use lasr_engine::result::StageResult;
@@ -31,7 +32,7 @@ impl Execute for Taker<'_> {
     }
 
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<(), Error> {
-        (self.0)(chunk, chunk.connected()?, points);
+        (self.0)(chunk, chunk.connected(ConnectKey::Connect)?, points);
         Ok(())
     }
 

@@ -61,9 +61,7 @@ pub(super) fn unsupported(algoname: &str) -> Unsupported {
         "sort" | "sampling_voxel" | "sampling_pixel" | "sampling_poisson" | "filter_grid"
         | "load_raster" | "focal" | "pit_fill" | "spikefree" | "classify_with_ivf"
         | "classify_with_ptd" => Unsupported::Planned(3),
-        "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
-            Unsupported::Planned(4)
-        }
+        "hulls" | "svd" | "neighborhood_metrics" => Unsupported::Planned(4),
         "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),

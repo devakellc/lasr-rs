@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun, Triangulation};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
@@ -245,7 +246,7 @@ fn chunks_against_one(
     let said: Mutex<BTreeMap<[i64; 2], (bool, usize, bool)>> = Mutex::default();
     let looked = Mutex::new([0_usize; 2]);
     let of_triangles = |chunk: &StageChunk<'_>| {
-        let made: &Triangulation = chunk.connected().unwrap();
+        let made: &Triangulation = chunk.connected(ConnectKey::Connect).unwrap();
         let mut lookup = made.lookup();
         let grid = Grid::aligned(&chunk.plan().frame(), res).unwrap();
         for row in 0..grid.nrows() {
@@ -265,7 +266,7 @@ fn chunks_against_one(
         }
     };
     let of_raster = |chunk: &StageChunk<'_>| {
-        let raster = chunk.connected_raster().unwrap();
+        let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
         let [rows, cols] = raster.complete();
         let mut looked = looked.lock().unwrap();
         looked[1] += raster.rows().len() * raster.cols().len();

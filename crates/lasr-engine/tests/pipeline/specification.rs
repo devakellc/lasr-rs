@@ -31,13 +31,15 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
-/// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 7] = [
+/// The stages of the phases after 2 that are read.
+const OF_LATER: [&str; 9] = [
     "classify_with_csf",
     "classify_with_ipf",
     "classify_with_sor",
     "load_matrix",
+    "local_maximum",
     "rasterize",
+    "region_growing",
     "transform_with",
     "triangulate",
 ];
@@ -59,6 +61,8 @@ pub(super) fn least(algoname: &str) -> Value {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
         "transform_with" => json!({"connect": "m"}),
+        "local_maximum" => json!({"ws": 5}),
+        "region_growing" => json!({"connect1": "r", "connect2": "t"}),
         "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         _ => json!({}),
     };
@@ -75,6 +79,15 @@ pub(super) fn with(stage: Value) -> Value {
             let mut matrix = least("load_matrix");
             matrix["uid"] = "m".into();
             document(json!([{"algoname": "reader"}, matrix, stage]))
+        }
+        "region_growing" => {
+            let of = |algoname, uid: &str| {
+                let mut stage = least(algoname);
+                stage["uid"] = uid.into();
+                stage
+            };
+            let (raster, trees) = (of("rasterize", "r"), of("local_maximum", "t"));
+            document(json!([{"algoname": "reader"}, raster, trees, stage]))
         }
         "rasterize" if stage.get("connect").is_some() => {
             let mut triangulate = least("triangulate");
@@ -109,7 +122,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            if phase == "2" || OF_PHASE_3.contains(&name) {
+            if phase == "2" || OF_LATER.contains(&name) {
                 if cell == "`rasterize` with `connect`" {
                     let mut stage = form.clone();
                     stage["algoname"] = name.into();
@@ -144,8 +157,11 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 25, "the stages of phase 2 and seven of phase 3");
-    assert_eq!(refused.len(), 24, "{refused:?}");
+    assert_eq!(
+        supported, 27,
+        "the stages of phase 2, seven of phase 3 and two of phase 4"
+    );
+    assert_eq!(refused.len(), 22, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
@@ -156,7 +172,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "focal",
         "hulls",
         "load_raster",
-        "local_maximum",
         "neighborhood_metrics",
         "pit_fill",
         "sampling_pixel",
@@ -169,7 +184,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "write_vpc",
         "write_pcd",
         "write_lax",
-        "region_growing",
         "aggregate",
         "callback",
         "xptr",
@@ -279,13 +293,15 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !phase2.contains(&stage) && !OF_PHASE_3.contains(&stage) {
+            if !phase2.contains(&stage) && !OF_LATER.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();
             let mut keys: Vec<&str> = words
                 .filter(|w| w.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
                 .filter(|w| !matches!(*w, "filter" | "connect" | "keep_attributes"))
+                // Not read yet.
+                .filter(|w| stage != "local_maximum" || matches!(*w, "ws" | "min_height"))
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
@@ -314,6 +330,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
                 let expected = expected.replace("2, 'transform", "3, 'transform");
+                let expected = expected.replace("2, 'region", "4, 'region");
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }

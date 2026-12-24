@@ -299,19 +299,24 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
     if !output.is_empty() && !operation.takes_output() {
         warnings.unused_output(&stage_name);
     }
-    let connect = match operation.links().takes {
-        [] => None,
-        _ => object.text("connect").map_err(|r| refused(r.into()))?,
-    };
+    let mut connections = Vec::new();
+    for takes in operation.links().takes {
+        let uid = object.text(takes.key.as_str());
+        if let Some(uid) = uid.map_err(|r| refused(r.into()))? {
+            connections.push((takes.key, uid));
+        }
+    }
     warnings.unknown(Some(&stage_name), object);
-    let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
+    let mut stage = Stage::new(operation, filter, &output).map_err(|error| match error {
         PipelineError::Stage { reason, .. } => refused(reason.into()),
         PipelineError::Unsupported { form, support, .. } => {
             refused(Fault::Unsupported(form, support))
         }
         other => other,
     })?;
-    let stage = stage.with_connect(&connect.unwrap_or_default());
+    for (key, uid) in connections {
+        stage = stage.with_connection(key, &uid);
+    }
     Ok(match uid {
         Some(uid) => stage.with_uid(&uid),
         None => stage,
@@ -541,6 +546,16 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             radius: object.number("radius")?.unwrap_or(1.0),
             n: count(object, "n", 0, "points from 0")?,
             class: class(object, 18)?,
+        },
+        "local_maximum" => Operation::LocalMaximum {
+            ws: object.required("ws", Object::number)?,
+            min_height: object.number("min_height")?.unwrap_or(2.0),
+        },
+        "region_growing" => Operation::RegionGrowing {
+            th_tree: object.number("th_tree")?.unwrap_or(2.0),
+            th_seed: object.number("th_seed")?.unwrap_or(0.45),
+            th_cr: object.number("th_cr")?.unwrap_or(0.55),
+            max_cr: object.number("max_cr")?.unwrap_or(20.0),
         },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());

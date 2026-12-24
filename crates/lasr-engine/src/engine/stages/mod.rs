@@ -19,7 +19,7 @@ pub use triangulate::{Found, Lookup, Triangulation};
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
-use crate::pipeline::{Operation, ProductKind, StageName};
+use crate::pipeline::{ConnectKey, Operation, ProductKind, StageName};
 
 /// Why a stage refuses a run before a point is read (EN-10).
 #[derive(Debug)]
@@ -118,7 +118,8 @@ pub(super) fn made<'p, 'c: 'p>(
         }
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
         Operation::TransformWith { .. }
-            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+            if setup.connection(ConnectKey::Connect).map(|from| from.kind)
+                == Some(ProductKind::Matrix) =>
         {
             some(matrix::transform())
         }
@@ -143,7 +144,9 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
-        Operation::TransformWith { .. } => {
+        Operation::TransformWith { .. }
+        | Operation::LocalMaximum { .. }
+        | Operation::RegionGrowing { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),
