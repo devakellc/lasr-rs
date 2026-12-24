@@ -3624,3 +3624,52 @@ keeps the first point of each height.
 - `max` leaves 61,942 of the 327,184 cells of 0.5 m of `Topography.las` with
   data, `pit_fill` after it 89. At 2 m it is 17,182 and 15,717 of 20,736, and on
   `MixedConifer.las` at 0.5 m 23,156 and 23,472 of 32,400.
+
+## P3-1: the tolerances of rasters of a triangulation
+
+Whether the exit of phase 3 can be met: `spikes/terrain/ranges.sh` in the
+reference image, on 2026-12-24, on the machine of P3-0. lasR ran 13 times, on one
+thread, on each cloud and on the same cloud with one point at each place, the
+highest (D249); the port is `spikes/src/delaunay.rs`, whose triangles were made
+into rasters by the rule of ST-12. "Square" is that of P3-0. Results:
+[p3-1-ranges.log](../spikes/results/p3-1-ranges.log). First returns share a place
+with others on `MixedConifer.las` (37,650 places of 37,657 points) and on the
+square (813,372 of 815,998); of the ground points two on the square do.
+
+Cells outside the range of ten runs of lasR, widened by 1 mm, in 1,000 (plan,
+exit: at most 1). The most of three further runs of lasR; one of lasR with one
+point at each place; the port with one point at each place:
+
+| Raster, 0.5 m | Cells | lasR | lasR, one point | Port |
+|---|---|---|---|---|
+| CHM of first returns, `Topography.las` | 326,914 | 0 | 0 | 0.05 |
+| CHM, `MixedConifer.las` | 32,375 | 0 | 0 | 0.06 |
+| CHM, square | 160,000 | 0.01 | 0.01 | 0.10 |
+| CHM and `pit_fill`, `Topography.las` | 323,972 | 0 | 0 | 0.01 |
+| CHM and `pit_fill`, `MixedConifer.las` | 31,375 | 0 | 0 | 0 |
+| CHM and `pit_fill`, square | 157,265 | 0.37 | 0.24 | 0.50 |
+
+Cells that differ by more than 1 mm or have data in one only, and the largest
+difference (exit for a DTM: 1 in 5,000, and 0.1 m). The port against the worst of
+13 runs of lasR, both with one point at each place, and the worst two of these
+runs:
+
+| Raster | Port and lasR | Two runs of lasR |
+|---|---|---|
+| DTM 1 m, `Topography.las` | 1 of 81,653, 2.3 mm | 0 |
+| DTM 0.5 m, `Topography.las` | 2 of 326,151, 2.0 mm | 0 |
+| DTM 1 m, `MixedConifer.las` | 0 of 8,085 | 0 |
+| DTM 0.5 m, `MixedConifer.las` | 1 of 32,270, 6.4 mm | 1, 6.4 mm |
+| DTM 1 m, square | 5 of 40,000, 18 mm | 4, 18 mm |
+| DTM 0.5 m, square | 8 of 159,995, 5.1 mm | 7, 5.1 mm |
+| CHM 0.5 m, `Topography.las` | 15 of 326,914, 66 mm | 0 |
+| CHM 0.5 m, `MixedConifer.las` | 4 of 32,375, 0.45 m | 4, 3.2 m |
+| CHM 0.5 m, square | 37 of 160,000, 13.5 m | 21, 17 m |
+| CHM and `pit_fill`, square | 311 of 157,259, 11 m | 225, 8.4 m |
+
+- The range holds, with half of what it allows to spare in the worst case.
+- The DTM's tolerance holds for DTMs with one point at each place, and not for
+  canopy models: 1,873 times four first returns of the square lie on one circle,
+  and lasR draws the side between them by its noise.
+- On `Topography.las` no two points share a place and no four lie on one circle,
+  and lasR repeats itself. The cells that differ there are those of V329.

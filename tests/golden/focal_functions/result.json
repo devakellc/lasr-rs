@@ -1,0 +1,32 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/max.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/mean.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/median.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/sum.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/lowest.tif"
+    ]
+  },
+  {
+    "focal": [
+      "@OUT@/highest.tif"
+    ]
+  }
+]

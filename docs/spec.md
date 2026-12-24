@@ -334,6 +334,7 @@ with evidence; the step is named.
 | D290 | A point exactly at the radius | It is outside: circles and spheres are open, boxes and triangles closed. Answers OQ-261 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D303 | What `load_matrix` adds to the result of a run | The bare matrix, four rows of four numbers, as lasR, so that a program that reads lasR's result reads this one. Answers OQ-289 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D311 | Parameters of `classify_with_csf` that make no sense | A `time_step` of 0 or less and a `class_threshold` below 0 are errors before the run; a `class_threshold` of 0 is taken. lasR takes them all. Answers OQ-284 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D312 | A coordinate that is NaN or infinite, for `classify_with_csf` | An error that names the point: the scale or offset of the file is damaged, and nothing else would say so. Answers OQ-285 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D313 | The marks that lasR's search for heights leaves on the cloth | They stay as in lasR, bit for bit being the measure of this stage (D255), though they look like a flag that was not put back. Answers OQ-286 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -3698,7 +3699,7 @@ and optional connections to earlier stages by identifier.
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
-  Shapes for the phase 2 stages:
+  Shapes for the stages of phases 2 and 3:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -3706,6 +3707,9 @@ and optional connections to earlier stages by identifier.
 | `write_las` | `write_las` | Array of the files written, in chunk order |
 | `rasterize` | `rasterize` | Array of the files written, in chunk order; for a `.vrt` output, the VRT path alone. Every chunk's file is listed (EN-46), except those of chunks stopped before the stage (EN-47); lasR lists wrong names when chunks have no point (V34) |
 | others of phase 2 | none | Nothing is returned |
+| `focal`, `pit_fill`, `spikefree` | `focal`, `pit_fill`, `spikefree` | As of `rasterize` |
+| `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (OQ-289) |
+| others of phase 3 | none | Nothing is returned |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
   lasR's (`csf`, `edit`, `voxel_sampling`, `load_matrix`, and so on).
@@ -5862,6 +5866,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V325 | The heights of the cloth of `classify_with_csf` depend on how lasR was compiled: where the compiler fuses multiplications and additions, as GCC does by default on processors that can, their last bits differ in every one of the 7 cases of `tests/golden/csf/large.txt`. No class did there (lasR's code compiled by GCC 15 for x86-64-v3 with and without `-ffp-contract=off`; the second gives the results of the reference image) | Those of the reference image, without fusing (ST-18) | The same on every platform |
 | V326 | A particle whose row and column hold no height makes `classify_with_csf` search among its neighbours, each from scratch over an area that grows with the square of the distance: with two points in opposite corners of a square, 0.15 s for one of 20 m, 2.5 s for 40 m and 24 s for 60 m at 0.5 m, before the first step (lasR's code, compiled for this) | The same heights from one pass over the cloth: 6 ms for 60 m, 1.4 s for 1 km (ST-18) | A chunk with a few points far apart does not hang |
 | V327 | `classify_with_csf` reads memory that is not its own for a point at the end of a box whose width rounds down to a whole number of steps while the place of the point rounds up, such as from 0.1 to 0.1 + 2 steps of 0.1 (its weight is next to nothing), and for a `rigidness` below 0. The count of particles overflows for a `cloth_resolution` of 0 or a box of 10⁹ m (lasR's code run under the sanitizers of GCC) | The last particle is taken for the one beyond; the parameters and such a box are errors (ST-18) | Defect |
+| V329 | A raster of a triangulation counts the centre of a cell as inside a triangle when it lies up to 0.14 mm beside it (`TriangleXYZ::contains`: a squared distance of 2 × 10⁻⁸, in the unit of the coordinates), and takes the plane of whichever such triangle comes last. Of a canopy model of 0.5 m from the first returns of `Topography.las` 15 of 326,914 cells differ by more than 1 mm from the value in the triangle that holds the centre, by up to 66 mm, and one of them lies outside the hull; of a DTM of 1 m 1 of 81,653, by 2 mm (run in the reference image against `spikes/src/delaunay.rs`, each cell checked with exact numbers) | The triangle that holds the centre (ST-12) | No cell depends on the order of the triangles |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 
@@ -6092,6 +6097,7 @@ they stay cheap:
 | OQ-284 | Parameters of `classify_with_csf` that lasR takes and that make no sense: a `time_step` below 0, which counts as its square, or 0, with which nothing falls, and a `class_threshold` below 0, with which nothing is ground. Options: (a) errors, as built, with a `class_threshold` of 0 taken; (b) as lasR. Recommendation: (a). Answered on 2026-12-24 (D311): (a) | Answered; built in the kernel |
 | OQ-285 | A NaN or an infinity among the coordinates for `classify_with_csf`, which only a file with a damaged scale or offset can hold. lasR computes a place in the cloth from it that is not there (read in the code). Options: (a) an error that names the point, as built; (b) such points are not ground, and the cloth is laid on the others. Recommendation: (a): a cloud with such a point is damaged, and nothing else would say so. Answered on 2026-12-24 (D312): (a) | Answered; built in the kernel |
 | OQ-286 | The marks that lasR's search for heights leaves on the cloth of `classify_with_csf`. A marked particle is not smoothed by `slope_smooth`, and stands for the first particle of a group beside it; which are marked depends on the empty rows and columns. It looks like a flag that was not put back. Without the marks the results for `Topography.las` and `MixedConifer.las` are the same to the bit, since only corners have them. Options: (a) as lasR, as built; (b) no marks: simpler, and other classes for clouds with empty rows and columns. Recommendation: (a), bit for bit being the measure. Answered on 2026-12-24 (D313): (a) | Answered; built |
+| OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 
 ## 15. References
 
@@ -6215,6 +6221,12 @@ its stage's parameter needs (phase 3 onwards).
 | `epsg`, `index`, `version`, `pdrf` | integer |
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
+| `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
+| `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
+| `classify_with_ipf`: `radius` | number |
+| `class`, `n`, `k`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
+| `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |
+| `matrix` | array of numbers |
 
 ## Appendix C. Changes since draft 1
 
@@ -7955,19 +7967,6 @@ P3b-2, the triangulation to which points are added one by one (2026-12-24), in
 - New: AL-6 to AL-8; V321 to V324; OQ-279 to OQ-281.
 - QR-13 names it.
 
-P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
-
-- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
-  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
-  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
-- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
-  several.
-- QR-13 says which rule decides four points on one circle and why the
-  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
-  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
-  save; 5.9 no longer promises it.
-- `docs/benchmarks.md` has the figures, `spikes/` the programs.
-
 P2a-7a, what `write_las` writes, before it is a stage of the engine
 (2026-12-24), in `lasr_engine::write_las`:
 
@@ -8123,3 +8122,10 @@ P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
   and which piece of a chunk prints it.
 - DM-39 says when the header of the first file of a VPC is read for its CRS.
 - New: V275 to V278 and OQ-224 to OQ-226.
+
+P3-1, the corpus of phase 3 (2026-12-24):
+
+- New: V329, cells whose centre lies just beside a triangle; OQ-289, what
+  `load_matrix` adds to the result.
+- EN-9 has the results of the stages of phase 3, and appendix B the shapes of
+  their keys, as lasR's builders write them.

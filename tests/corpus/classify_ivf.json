@@ -1,0 +1,61 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "f1856d980e4d"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "b06d5947e3b2"
+    },
+    {
+      "algoname": "classify_with_ivf",
+      "class": 18,
+      "filter": [
+        ""
+      ],
+      "n": 6,
+      "output": "",
+      "res_x": 2.0,
+      "res_y": 2.0,
+      "res_z": 2.0,
+      "uid": "8883dcf684b4"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/ivf.laz",
+      "uid": "3538c89ceaff"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

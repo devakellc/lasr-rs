@@ -85,6 +85,7 @@ case $step in
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
     voxels) cmd="python3 tools/reference/voxels.py"; writable=tests/golden/voxels ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
+    heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac
