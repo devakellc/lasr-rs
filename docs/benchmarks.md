@@ -3431,10 +3431,8 @@ is the order of the cloud, a `shuffle_size` of 0. The program is that of 67d842d
 | `classify_with_ivf` 1 m | 8.25 s | 1.41 s | 10.55 s | 45,243,335 |
 | `sort` | 5.17 s | 1.23 s | 10.66 s | 45,243,335 |
 
-- On one thread lasR is faster in `sampling_poisson`, about twice in either order,
-  in `sampling_voxel` at 2 m and in `sampling_pixel`; lasr-rs in the others. For
-  the first 10,000,000 points the kernel of `sampling_poisson` was the faster one
-  in a random order (P3c-1a), which was not looked into.
+- On one thread lasR is faster in `sampling_poisson`, in `sampling_voxel` at 2 m
+  and in `sampling_pixel`; lasr-rs in the others. The table below says why.
 - On eight threads lasr-rs is faster than lasR on one in every row but
   `sampling_poisson` in the order of the cloud. lasR was not run on eight.
 - The run counted at most 1.9 GB of memory for the stages on cells, 2.2 for
@@ -3447,6 +3445,34 @@ A run is a pipeline of the reader, the stage and `{"algoname": "nothing",
 ```sh
 lasr run pipeline.json --threads 1 --memory 20G --report report.json
 ```
+
+Where the time goes on one thread, as user CPU time on one processor, lasr-rs and
+lasR in turn, the medians of three runs, on 2026-12-24 with a load of 60 to 180.
+The tile was an uncompressed LAS file. The time of lasR is that of a run less that
+of one without the stage. "Pieces" is the default `shuffle_size` of 10,000,
+"whole" the largest, 2,147,483,647; for lasr-rs both are the same random order.
+
+| Stage | lasr-rs | lasR, pieces | lasR, whole |
+|---|---|---|---|
+| `sampling_poisson` 2 m, random | 23.4 s | 9.9 s | 41.2 s |
+| `sampling_voxel` 2 m, random | 10.9 s | 4.9 s | 18.5 s |
+| `sampling_pixel` 0.5 m, random | 10.2 s | 6.9 s | 17.1 s |
+
+- lasR shuffles the points within pieces of the file, so that it goes through them
+  nearly in the order of the file, where neighbours are near in memory. In an order
+  that is random all over it takes more than lasr-rs. The kernels of P3c-1a were
+  most likely compared with that one: of the first 10,000,000 points lasR's
+  `sampling_poisson` takes 2.5 s in pieces and 8.1 s whole (one run), and 7.2 s are
+  in the table there.
+- lasr-rs puts the points together by voxels first, 5 to 6 s in each row, and ranks
+  them in the order of the voxels, some 5 s more. `sampling_poisson` then decides
+  for 9 s: a voxel that has to wait for another is taken up again, 3 to 4 times
+  each, and gathers the points kept around it anew.
+- In the order of the cloud `sampling_poisson` took 16.5 s, 9 of them to decide,
+  where lasR takes 7.0. With fewer than four threads one thread now goes from point
+  to point, and no voxel waits: 9.6 s, in turn with the other two. From four
+  threads on the voxels side by side are as quick or quicker: 3.8 to 4.5 s against
+  5.3 to 6.1 on eight. The table above is of the time before.
 
 ## The triangulation (P3b-1)
 
