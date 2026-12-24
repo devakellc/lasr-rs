@@ -15,7 +15,7 @@ use lasr_engine::report::{MAX_LISTED, Outcome, RunReport, StageReport};
 use lasr_io::copc::{MissingPage, MissingPages, VoxelKey};
 use lasr_io::ept::{EptKey, EptUnit, SkippedUnit, SkippedUnits};
 use lasr_io::{HostCounts, IoCounts};
-use serde_json::Value;
+use serde_json::{Value, json as value};
 
 use super::Dir;
 
@@ -256,8 +256,8 @@ fn the_report_holds_what_en_49_asks_for() {
     report.io = io;
     assert_eq!(json(&report)["outcome"], "completed");
     let signed = Location::parse(SIGNED.replace("user:SECRET@", "").as_str()).unwrap();
-    report.failed_chunk(2, "c", &format!("reading {SIGNED} failed"));
-    report.failed_chunk(0, "a\u{9b}", &"short");
+    report.failed_chunk(2, "c", &format!("reading {SIGNED} failed"), &[]);
+    report.failed_chunk(0, "a\u{9b}", &"short", &["o/a.las".into()]);
     report.outside_bounds(1, &signed, 4, 1);
     report.outside_bounds(0, &signed, 0, 0);
     report.warning(&format!("odd {SIGNED}"));
@@ -276,6 +276,7 @@ fn the_report_holds_what_en_49_asks_for() {
     // In chunk order (EN-44).
     let failed = &made["failed_chunks"];
     assert_eq!(failed["listed"][0]["name"], "a\u{9b}");
+    assert_eq!(failed["listed"][0]["files"], value!(["o/a.las"]));
     assert_eq!(failed["listed"][1]["index"], 2);
     assert_eq!(failed["listed"][1]["error"], "reading https://...");
     assert_eq!(
@@ -339,7 +340,7 @@ fn lists_are_bounded() {
     let mut report = RunReport::default();
     let count = MAX_LISTED + 500;
     for index in (0..count).rev() {
-        report.failed_chunk(index, "c", &"no");
+        report.failed_chunk(index, "c", &"no", &[]);
         report.warning(&index);
         report.partial_file(std::path::Path::new("x"));
         report.outside_bounds(index, &Location::parse("a.las").unwrap(), 2, 1);

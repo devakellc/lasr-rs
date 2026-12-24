@@ -2,14 +2,15 @@
 //! EN-49).
 
 use std::fmt;
+use std::time::Instant;
 
 use lasr_io::MAX_OPEN_FILES;
 
 use super::Settings;
 use super::chunk::Counted;
 use super::contract::name;
-use super::telling::{Telling, shown};
-use crate::output::{Leftovers, OutputFiles, write_text};
+use super::telling::{Telling, begun, shown};
+use crate::output::{Leftovers, write_text};
 use crate::reads::ReadPlan;
 use crate::report::{Outcome, RunReport, StageReport, Volume};
 use crate::result::{StageResult, to_json};
@@ -25,13 +26,18 @@ pub struct FailedChunk {
     pub name: String,
     /// Why.
     pub error: Error,
+    /// The names of the files that it had committed by then, which are there, whole,
+    /// and in no result.
+    pub files: Vec<String>,
 }
 
 /// The message for the user.
 impl fmt::Display for FailedChunk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { index, name, error } = self;
-        write!(f, "chunk {index}, {name}: {error}")
+        let Self {
+            index, name, error, ..
+        } = self;
+        write!(f, "chunk {index}, {name}: {}", shown(error))
     }
 }
 
@@ -50,7 +56,8 @@ pub struct Ended {
     pub message: Option<String>,
     /// The chunks that failed while the run went on, in their order.
     pub failed: Vec<FailedChunk>,
-    /// The report, which was written when it has a file.
+    /// The report, which was written when it has a file, unless `unwritten` says that
+    /// it was not.
     pub report: RunReport,
     /// What the run left that is no output.
     pub leftovers: Leftovers,
@@ -59,18 +66,36 @@ pub struct Ended {
 }
 
 impl Ended {
-    /// A run that did not begin.
-    pub(super) fn before(files: &OutputFiles, error: Error) -> Self {
+    /// A run that did not begin. Its report is written all the same: that of an
+    /// earlier run may be there.
+    pub(super) fn before(
+        plan: &ReadPlan<'_>,
+        settings: &Settings<'_>,
+        start: Instant,
+        error: Error,
+    ) -> Self {
         let message = shown(&error);
-        let mut report = RunReport::default();
+        let mut report = begun(plan, settings);
         report.outcome = Outcome::Failed(message.clone());
-        Self {
-            report,
+        let mut ended = Self {
             error: Some(Failure { chunk: None, error }),
             message: Some(message),
-            leftovers: files.end(),
+            leftovers: settings.files.end(),
             ..Self::default()
+        };
+        ended.reported(report, settings, start);
+        ended
+    }
+
+    /// Takes the report, and writes it when it has a file.
+    fn reported(&mut self, mut report: RunReport, settings: &Settings<'_>, start: Instant) {
+        report.time = start.elapsed();
+        if let Some(file) = settings.report_file
+            && let Err(error) = write_text(file, &report.to_json())
+        {
+            self.unwritten.push(error.to_string());
         }
+        self.report = report;
     }
 }
 
@@ -205,11 +230,16 @@ impl<'t, 'c> Closing<'t, 'c> {
                 index: chunk.index(),
                 name: chunk.name().to_owned(),
                 error,
+                files: (0..plan.pipeline().stages().len())
+                    .filter_map(|stage| plan.outputs().of_chunk(stage, place))
+                    .filter(|file| settings.files.is_named(file))
+                    .map(|file| file.name().to_owned())
+                    .collect(),
             })
         });
         let failed: Vec<FailedChunk> = failed.collect();
         for chunk in &failed {
-            report.failed_chunk(chunk.index, &chunk.name, &chunk.error);
+            report.failed_chunk(chunk.index, &chunk.name, &chunk.error, &chunk.files);
         }
         let mut ended = Ended {
             results: self.results,
@@ -227,13 +257,7 @@ impl<'t, 'c> Closing<'t, 'c> {
             report.warning(&message);
             ended.unwritten.push(message);
         }
-        report.time = telling.start.elapsed();
-        if let Some(file) = settings.report_file
-            && let Err(error) = write_text(file, &report.to_json())
-        {
-            ended.unwritten.push(error.to_string());
-        }
-        ended.report = report;
+        ended.reported(report, settings, telling.start);
         // So that who waits for 100 finds every file (D207).
         telling.finish(ended.error.is_none() && ended.unwritten.is_empty());
         ended

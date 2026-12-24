@@ -96,6 +96,14 @@ impl<K: Ord, T> Listed<K, T> {
     }
 }
 
+/// A chunk that failed (EN-44).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Failed {
+    name: String,
+    error: String,
+    files: Vec<String>,
+}
+
 /// A unit that was left out (IO-17).
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Unit {
@@ -142,7 +150,7 @@ pub struct RunReport {
     pub stages: Vec<StageReport>,
     /// The I/O counters (IO-13).
     pub io: IoCounts,
-    failed: Listed<usize, (String, String)>,
+    failed: Listed<usize, Failed>,
     pages: Listed<u64, Unit>,
     tiles: Listed<u64, Unit>,
     /// The points of the tiles that are counted and not listed.
@@ -155,10 +163,21 @@ pub struct RunReport {
 }
 
 impl RunReport {
-    /// Adds a chunk that failed (EN-44).
-    pub fn failed_chunk(&mut self, index: usize, name: &str, error: &dyn Display) {
-        let error = without_secrets(&error.to_string());
-        self.failed.push(index, (name.to_owned(), error));
+    /// Adds a chunk that failed (EN-44), with the names of the files that it had
+    /// committed before.
+    pub fn failed_chunk(
+        &mut self,
+        index: usize,
+        name: &str,
+        error: &dyn Display,
+        files: &[String],
+    ) {
+        let failed = Failed {
+            name: name.to_owned(),
+            error: without_secrets(&error.to_string()),
+            files: files.to_vec(),
+        };
+        self.failed.push(index, failed);
     }
 
     /// How many chunks failed.
@@ -320,8 +339,9 @@ impl RunReport {
                 "hosts": hosts,
                 "other_hosts": self.io.hosts.len().saturating_sub(MAX_LISTED),
             },
-            "failed_chunks": self.failed.json(|index, (name, error)| {
-                json!({ "index": index, "name": name, "error": error })
+            "failed_chunks": self.failed.json(|index, failed| {
+                let Failed { name, error, files } = failed;
+                json!({ "index": index, "name": name, "error": error, "files": files })
             }),
             "skipped_units": { "pages": self.pages.json(unit), "tiles": tiles },
             "outside_bounds": strays,

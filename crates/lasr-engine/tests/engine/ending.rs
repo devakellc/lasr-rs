@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lasr_core::PointCloud;
-use lasr_engine::engine::{Ended, Engine, Execute, Message, Own, Settings, StageChunk, StageRun};
+use lasr_engine::engine::{
+    Ended, Engine, Execute, Message, Needs, Own, Settings, StageChunk, StageRun,
+};
 use lasr_engine::output::{OutputFile, OutputFiles, OutputPath};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
@@ -17,7 +19,7 @@ use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Dir, Input, data, pool, run, tiles};
+use super::made::{Dir, Hooked, Input, data, pool, run, tiles};
 
 /// How a call goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -452,6 +454,51 @@ fn with_keep_going_the_other_chunks_run() {
             }
         }
     }
+}
+
+/// A chunk that fails when some of its files have their names: they are there, whole,
+/// and the report names them, since no result does (OQ-212).
+#[test]
+fn the_files_of_a_failed_chunk_are_reported() {
+    let dir = Dir::new();
+    let stages = json!([
+        {"algoname": "write_las", "output": dir.text("*.las")}, {"algoname": "filter"},
+        {"algoname": "summarise"},
+    ]);
+    let input = Input::new(&tiles(), &json!({}), &stages);
+    let plan = input.plan();
+    let call = |call: &str, chunk: Option<&StageChunk<'_>>| match chunk {
+        Some(chunk) if call == "commit" && chunk.plan().place() == 0 => {
+            Err(Error::Stage("it has no name to give".into()))
+        }
+        _ => Ok(()),
+    };
+    let engine = Engine::with(&plan, |setup| match setup.index() {
+        1 => Some(Own::new(Counting {
+            all: None,
+            file: Mutex::default(),
+            wrong: None,
+            told: &|_| {},
+            last: Last::Committed,
+        })),
+        2 => Some(Own::new(Hooked {
+            needs: Needs::default(),
+            call: &call,
+        })),
+        _ => None,
+    });
+    let files = OutputFiles::new(false, None).unwrap();
+    let ended = run(engine.unwrap(), &pool(2), &files, |s| s.keep_going = true);
+    assert!(ended.error.is_none());
+    let [StageResult::WriteLas(written), _] = &ended.results[..] else {
+        panic!("a file and a summary: {:?}", ended.results)
+    };
+    assert_eq!(written, &["east"]);
+    assert_eq!(outputs(&dir), ["east.las", "west.las"]);
+    assert_eq!(ended.failed[0].files, [dir.text("west.las")]);
+    let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+    let failed = &report["failed_chunks"]["listed"][0];
+    assert_eq!(failed["files"], json!([dir.text("west.las")]));
 }
 
 /// EN-45, at every call in turn.

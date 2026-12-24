@@ -1823,8 +1823,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   code is not read. The answer is not kept, so that a page is asked for again
   when it is read again, and nor are the other pages of its depth that were
   asked for with it, since the same may come for them. So it is after any error
-  of a page that ends the query, but for that of a hierarchy that is too large,
-  of which no page is read again (D159). The query waits for none of them: those
+  of a page that is of the run. Of a remote dataset the error of a page that is
+  of the unit, one that is not there, may not be read or is damaged, is kept for
+  the run without the page: each later query that needs the page is told the
+  same, and nothing is asked for again (IO-12). The other pages that were asked
+  for with it are read again when a query needs them. Of a hierarchy that is too
+  large no page is read again (D159). The query waits for none of them: those
   that arrived are forgotten, those not yet sent are withdrawn, and what those
   in flight bring goes to nobody, so that the next query is not given it (IO-11).
   Such an answer ends the search for the probe tile too, and the read of a tile
@@ -3830,7 +3834,14 @@ Before reading any point the planner decides what to read and how.
   chunks. What the first take is the sum of three settings, the limits of IO-11,
   IO-12 and IO-14, 1 GiB with the defaults
   (`SchedulerSettings::reserved_bytes`); with a budget of less than 2 GiB they
-  are smaller, so that they take half of it at most (`with_budget`, D222).
+  are smaller, so that they take half of it at most (`with_budget`, D222). The
+  points that wait for chunks of one window (IO-50) are reserved too, 256 MiB or
+  an eighth of the budget. This one is an estimate and not a bound: the lists of
+  the units, of which two windows take another eighth of the budget at most, and
+  the points that wait for a second window, which live beside those of the first
+  only while its last chunks run, are not taken off. Both at their most at once
+  are a quarter of the budget more; no run measured came near it, and to reserve
+  them would take that quarter from the chunks of every run.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -3898,6 +3909,10 @@ A stage provides:
   chunk in the order of the chunks, while others still run (EN-31); after the
   last chunk `finish` of every stage, then `result` of every stage, which gives
   its element of the result (EN-9) and commits its merged file.
+
+A stage commits or discards each file that it creates. One that is forgotten,
+when all else went well, is an error of the chunk or of the run: the result
+would name a file that is not there.
 
 The same calls serve both modes. In loaded mode `points` is called once, with
 the whole chunk, and a stage goes from `begin` to `end` before the next one
@@ -4147,33 +4162,34 @@ pub trait Execute: Sync {
   given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error as it fails and recorded in the run report (EN-49), as an
-  object with its `index`, `name` and `error`, in chunk order; the other chunks
-  run, and the exit status is 1. A panic in the work of a chunk is such a
-  failure (D213); one of an output, or of a stage outside of its chunks (6.5),
-  ends the run. The result keeps the shape of EN-9: the elements of the stages
-  hold what the other chunks produced, a failed chunk listing no file and giving
-  the metric values of a chunk without core points (ST-3, D25). No element is
-  added for failed chunks, because the result is the array of stage results that
-  lasR's front ends read, and an element that is not a stage's would break them.
-  An error that says that the run has ended, by a cancel or by a panic of the
-  scheduler (IO-17, D130), is not that of a chunk: the run stops with it, as
-  EN-43 says, since every later remote read would fail with it too. The same
-  holds for every other error that IO-17 says ends the run: one that leaves open
-  whether the data is there, such as that of a server that is overloaded after
-  all retries or of a machine without a file descriptor left (D145, D149, D162),
-  or an answer that is no tile or page of an EPT dataset (D163, D165, D171) or
-  no LAS or LAZ file (D172) at all; a panic while a header is read (EN-43), a
-  defect of lasr-rs that says nothing of the file; that of an EPT dataset whose
-  tiles do not hold the points of their nodes (IO-40, D132), and that of a COPC
-  file of which a node holds points outside its cube, once a query left nodes
-  out (IO-34, D161), since chunks done before may be short; that of a `.lax`
-  index that the points show to be wrong (IO-48, D191), for the same reason; and
-  that of an EPT dataset whose hierarchy is too large (IO-39, D159), which
-  cannot be read whole whatever comes next. `Error::concerns_run` is true for
-  all of them. A COPC file that is too large (D87) is an error of that file: its
-  hierarchy is read whole before any of its points, so that no chunk was made
-  from it, and each query finds the same. So is one whose hierarchy is damaged
-  (D84).
+  object with its `index`, `name` and `error`, and in `files` the names of the
+  files that it had committed before it failed (OQ-212), in chunk order; the
+  other chunks run, and the exit status is 1. A panic in the work of a chunk is
+  such a failure (D213); one of an output, or of a stage outside of its chunks
+  (6.5), ends the run. The result keeps the shape of EN-9: the elements of the
+  stages hold what the other chunks produced, a failed chunk listing no file and
+  giving the metric values of a chunk without core points (ST-3, D25). No
+  element is added for failed chunks, because the result is the array of stage
+  results that lasR's front ends read, and an element that is not a stage's
+  would break them. An error that says that the run has ended, by a cancel or by
+  a panic of the scheduler (IO-17, D130), is not that of a chunk: the run stops
+  with it, as EN-43 says, since every later remote read would fail with it too.
+  The same holds for every other error that IO-17 says ends the run: one that
+  leaves open whether the data is there, such as that of a server that is
+  overloaded after all retries or of a machine without a file descriptor left
+  (D145, D149, D162), or an answer that is no tile or page of an EPT dataset
+  (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while a header
+  is read (EN-43), a defect of lasr-rs that says nothing of the file; that of an
+  EPT dataset whose tiles do not hold the points of their nodes (IO-40, D132),
+  and that of a COPC file of which a node holds points outside its cube, once a
+  query left nodes out (IO-34, D161), since chunks done before may be short;
+  that of a `.lax` index that the points show to be wrong (IO-48, D191), for the
+  same reason; and that of an EPT dataset whose hierarchy is too large (IO-39,
+  D159), which cannot be read whole whatever comes next. `Error::concerns_run`
+  is true for all of them. A COPC file that is too large (D87) is an error of
+  that file: its hierarchy is read whole before any of its points, so that no
+  chunk was made from it, and each query finds the same. So is one whose
+  hierarchy is damaged (D84).
 - **EN-45.** A signal that asks the program to stop cancels the run at once, the
   chunks before a failed one included: no chunk is started, no piece of an
   output is written and no request is made any more, and running chunks stop at
@@ -4188,8 +4204,10 @@ pub trait Execute: Sync {
   `nohup` or by a shell that starts it in the background, goes on ignoring that
   one. The error of the run is then the signal, the first that came, also when a
   chunk had failed before, and the exit status is 130 for `SIGINT` and on
-  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes
-  after the last chunk ended changes nothing in them.
+  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1). A signal that comes
+  after the last chunk, while the stages finish, ends the run too, as long as no
+  file of the run has its name: from the first on they all get theirs, and a
+  signal changes nothing.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -7351,6 +7369,8 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
   points, a stopped one and a failed one give a stage is in a table.
 - EN-31: the parts of the chunks are added up as they come to their turn, and
   what waits for its turn is bounded by its size.
+- EN-45: a signal while the stages finish leaves all files of the run or none.
+- EN-44: the entry of a failed chunk names the files that it had committed.
 - EN-10: the directory of each output is tried before anything is read.
 - EN-44: a failed chunk is told as it fails. A panic of a stage in the calls of
   the run ends the run.

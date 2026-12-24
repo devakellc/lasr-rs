@@ -173,9 +173,9 @@ pub trait Execute: Sync {
     /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
     /// Called once, after [`commit`](Self::commit).
     ///
-    /// The room is a sixteenth of the budget at most, and less with few chunks: large
-    /// outputs that should not hold the chunks back go through a [sink](Self::sink),
-    /// which has a spill file.
+    /// The room is a sixteenth of the budget: outputs that are large beside it and
+    /// should not hold the chunks back go through a [sink](Self::sink), which has a
+    /// spill file.
     fn held(&self, _output: &Self::Output) -> usize {
         0
     }
@@ -346,6 +346,8 @@ pub struct StageChunk<'c> {
     pub(super) files: &'c OutputFiles,
     /// `None` where the products of the chunk are not made yet.
     pub(super) products: Option<&'c Products>,
+    /// Whether the stage may give its product: not with the points.
+    pub(super) is_giving: bool,
     pub(super) warnings: &'c Mutex<Vec<String>>,
 }
 
@@ -406,7 +408,8 @@ impl<'c> StageChunk<'c> {
     ///
     /// A second one, and one given from [`Execute::points`]: defects of the stage.
     pub fn give<T: Any + Send + Sync>(&self, product: T) -> Result<(), Error> {
-        let slot = self.products.and_then(|all| all.get(self.stage));
+        let products = self.products.filter(|_| self.is_giving);
+        let slot = products.and_then(|all| all.get(self.stage));
         let slot = slot.ok_or(Error::Misused("a product is given with the points"))?;
         slot.set(Box::new(product))
             .map_err(|_| Error::Misused("a stage gives a second product"))
