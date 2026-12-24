@@ -62,7 +62,7 @@ mod sink;
 mod spill;
 mod stop;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -780,6 +780,19 @@ impl Chunk<'_> {
     /// room are looked at again. It does not wait for them.
     pub fn learned(&self) {
         self.shared.notify();
+    }
+
+    /// The bytes with which it counts now, among those that run.
+    pub fn counted(&self) -> u64 {
+        let running = lock(&self.shared.running);
+        running.get(&self.place).copied().unwrap_or_default()
+    }
+
+    /// It took so many bytes that no estimate knew of, beside all others.
+    pub(crate) fn needs_more(&self, bytes: u64) {
+        if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
+            *own = own.saturating_add(bytes);
+        }
     }
 
     /// Whether it is to stop. A long job asks this from time to time, on any

@@ -24,16 +24,17 @@ use serde_json::Value;
 const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (101, 21);
+const LEAST: (usize, usize) = (105, 21);
 const LEAST_LARGE: (usize, usize) = (63, 8);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
-const REFUSED: [&str; 7] = [
+const REFUSED: [&str; 8] = [
     "filter_text_after_number",
     "reader_flag_on_stage",
     "reader_head_on_stage",
     "summarise_las15",
     "summarise_metrics_name_tail",
+    "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
@@ -289,11 +290,12 @@ impl Case<'_> {
                 assert!(deviates, "{id}: lasR fails");
             }
             for stage in found.as_array().unwrap() {
-                let files = stage
+                // One of `load_matrix` is the bare matrix.
+                let values = stage
                     .as_object()
-                    .unwrap()
-                    .values()
-                    .filter_map(Value::as_array);
+                    .into_iter()
+                    .flat_map(|stage| stage.values());
+                let files = values.filter_map(Value::as_array);
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
