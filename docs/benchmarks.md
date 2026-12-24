@@ -4363,26 +4363,32 @@ sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
 sg docker -c 'LASR_RS_DATA=DATA PIECES="rest hosts" tools/bench/night.sh OTHER'
 ```
 
-It is in pieces of two and a half hours at most, each of which can run alone, in
-any order, when the machine is free for so long. Without `PIECES` it runs the
-first five.
+It is in pieces of two hours at most, each of which can run alone, in any order,
+when the machine is free for so long. Without `PIECES` it runs the first seven.
+
+**No case has run on a whole tile yet**, but for lasR's check of the points. On
+cut tiles, on CPUs that others used, each has run once but `normalize` and
+`heights-tiles`, whose stage `transform_with` is not there yet. No log of such a
+run can have a verdict, so "yes" and "no" were seen on made logs alone.
 
 | Piece | Script, parts | For | Length, estimated |
 |---|---|---|---|
 | all | `night.sh`: checks and builds | what is missing is said here | 10 min |
 | `engine` | `engine.sh`: `tile`, `tiles`, `memory`, and the replay | QR-1, QR-2, QR-4, QR-7 | 1 h 55 min |
-| `raster` | `whole.sh`: `cells`, `raster` | QR-3, QR-6 | 2 h 20 min |
-| `remote` | `whole.sh`: `memory`, `remote`, `second`, `cells` | QR-7, QR-5, OQ-6 | 45 min |
-| `dtm` | `terrain.sh`: `dtm`, `surfaces` | the exit of phase 3 | 1 h 15 min |
+| `raster` | `whole.sh`: `cells`, `raster`, on 1 and 16 threads | QR-3, QR-6 | 1 h 45 min |
+| `raster8` | `whole.sh`: the same on 8 threads | QR-3 | 55 min |
+| `remote` | `whole.sh`: `memory`, `remote`, `second`, `cells` | QR-7, QR-5, OQ-6 | 50 min |
+| `dtm` | `terrain.sh`: `dtm`, `surfaces` | the exit of phase 3, QR-3 | 1 h 35 min |
 | `ground` | `terrain.sh`: `ground`, `noise` | the exit of phase 3 | 1 h 30 min |
+| `terrain` | `terrain.sh`: `tiles` | the terrain in chunks | 1 h 35 min |
 | `rest` | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 35 min |
 | `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
 
-The first five take seven and three quarter hours. The lengths follow from the
-CPU time on cut tiles, from the times of P0-6 and P3-0 and from the bounds of
-each run; those of `ivf` and of the voxels are a guess. `hosts` needs no quiet
-machine. The most of `raster` is one thread: with `ROUNDS=5` a piece is shorter
-by two sevenths, but then no round may be disturbed.
+The first seven take ten hours. The lengths follow from the CPU time on cut tiles,
+from the times of P0-6, P3-0 and P3b-4 and from the bounds of each run; those of
+`ivf` and of the voxels are a guess. `hosts` needs no quiet machine. The most of
+`raster` is one thread, which QR-6 needs in the same round as 16: with `ROUNDS=5`
+a piece is shorter by two sevenths, but then no round may be disturbed.
 
 - **Before the night**, at any hour, since nothing is timed: lasR's check of the
   points of the full tiles, without which `engine.sh` measures nothing. It
@@ -4416,19 +4422,29 @@ by two sevenths, but then no round may be disturbed.
 - **lasR on one CPU more**: with N workers it has its main thread beside them.
   Everything with a target also runs on N + 1 CPUs, as in P1-11, where that made
   1.70 of 1.82 at 16 threads, and the faster of the two is what `lasr` is held
-  against.
+  against. The remote query alone runs in turn on 17 CPUs and on 16, not on both
+  in each round, to spare the public server 2.9 GB: lasR's best run of the five
+  is held against `lasr`, and there must be one of each.
 - **No verdict without a comparison that passed**: QR-1 and the engine's QR-7
   need the points of both to be the same, QR-3, QR-6 and the program's QR-7 the
-  cells, and the DTM the tolerance of the exit of phase 3. Nor is there one for
-  a trial on CPUs that were given, for fewer than five rounds that count, or
-  when a peak or the requests of a run are not known; the tables say which it
-  was, and `tools/bench/test_tables.py` tries each on logs with one thing wrong.
+  cells, and the DTM the tolerance of the exit of phase 3; rasters without a
+  cell prove nothing. What also writes LAZ files needs their points to be those
+  of the tiles, by their number and the sum of a hash of every record, and not
+  those of lasR's files, which have the points on the edges twice (V13). Nor is
+  there one for a trial on CPUs that were given, for fewer than five rounds that
+  count or five runs of QR-7, for a missing run on one CPU more, or when a peak
+  or the requests of a run are not known. A log that was added to another is
+  refused; the tables say which it was, and `tools/bench/test_tables.py` tries
+  each on logs with one thing wrong.
 - **A peak counts** whatever disturbed its round. That of lasR includes R, some
   100 MiB before anything runs, and is held against `lasr` with and without it.
 - Every second round runs in the opposite order.
 - **The compression of rasters is not the same**: `lasr` writes Deflate at level
   6, lasR ZSTD at level 9, which its code fixes. The log has the size of both
-  files.
+  files and the CPU time that GDAL takes to write the same cells in each way, and
+  the tables what part of a run that is. For 4 million cells it was 0.46 s with
+  Deflate and 0.55 s with ZSTD, by the review; on cut tiles, 85,253 cells in a
+  larger raster, 0.13 and 0.08 s.
 - **QR-3**: "lasR's best strategy" is the fastest of `concurrent_points(n)`,
   `concurrent_files(n)`, with whole tiles and with chunks of 500 m, and, with
   four files, `nested(4, n / 4)` for the same number of threads, and
@@ -4452,8 +4468,9 @@ by two sevenths, but then no round may be disturbed.
 
 ### The terrain stages beside lasR
 
-`tools/bench/terrain.py` runs the same JSON with both programs, over one file in
-one chunk, on 1, 4 and 16 threads, lasR with `concurrent_points(n)`.
+`tools/bench/terrain.py` runs the same JSON with both programs, but for the last
+two cases over one file in one chunk, on 1, 4 and 16 threads, lasR with
+`concurrent_points(n)`.
 
 | Case | File | Ends in |
 |---|---|---|
@@ -4465,10 +4482,14 @@ one chunk, on 1, 4 and 16 threads, lasR with `concurrent_points(n)`.
 | `ptd`: `classify_with_ptd` | 300 by 300 m | `summarise` |
 | `sor`, `ipf`: `classify_with_sor`, `classify_with_ipf` | 500 by 500 m | `summarise` |
 | `ivf`, `voxels`: `classify_with_ivf`, `sampling_voxel` | a tile | `summarise` |
+| `dtm-tiles`: `dtm` in chunks of 500 m with 25 m of buffer | the four tiles | GeoTIFF |
+| `heights-tiles`: heights above the ground in such chunks | the four tiles | LAZ |
 
 - Only `dtm` has a target: no more time than lasR on 1 and 8 threads, by the
-  exit of phase 3. Of the others the tables give the time, the CPU time and the
-  peak beside lasR's.
+  exit of phase 3, and no more memory, by QR-3. On 8 threads it also runs in
+  chunks of 250 m, lasR with `concurrent_files(8)`. Each of the two ways of
+  `lasr` has a verdict of its own, beside the fastest of lasR's. Of the others
+  the tables give the time, the CPU time and the peak beside lasR's.
 - `summarise` costs little and gives the points of each class. Reading alone
   with it is timed beside, so that the stage's own time can be told: QR-1 and
   QR-2 are measured by the piece `engine`.
@@ -4488,8 +4509,25 @@ one chunk, on 1, 4 and 16 threads, lasR with `concurrent_points(n)`.
     same point each time, ground here and not for lasR, as V335 has it for the
     first seed; the others are not traced one by one, and V322 is what is known
     to be left.
-- Not compared: several chunks at once. lasR reads a buffer around each chunk
-  again, which QR-3 measures already.
+- The four tiles run on 8 threads in five rounds and on one in two. Their stages
+  need 21 m of buffer: with 25 neither program takes another (V370).
+- A trial on 2026-12-24, on strips of 27 by 716 m cut from the tiles, one thread:
+
+  | Case | Cells | Off by more than 1 mm | At most |
+  |---|---|---|---|
+  | `dtm`, in one chunk and in chunks | 20,040 | 7 | 7 mm |
+  | `dtm-tiles` | 105,761 | 20 | 41 mm |
+  | `pit_fill` | 52,378 | 0 | 0 |
+  | `spikefree` | 33,000 | 185 | 25 m |
+
+  The strip of `dtm` is outside the tolerance of the exit, which allows 4 cells
+  there; three runs of lasR differ from each other in 1, 2 and 3 of its cells, by
+  up to 6 mm. Of `spikefree`, 181 cells differ by more than 10⁻⁵, 5.5 in 1,000,
+  where the exit allows 5 on its clouds; lasR repeats itself. Neither is a cloud
+  that the exit names. V296, V329, V323 and V341 may explain them; no cell was
+  traced.
+- One round on 8 busy CPUs, which decides nothing: `lasr` in one chunk took 1.23
+  times as long as lasR in chunks, and in chunks 0.72 times.
 
 ### The hosts of the scheduler (OQ-6)
 

@@ -1056,8 +1056,8 @@ What P2b-4b, the scripts of the measurements, leaves to the rest of P2b-4:
   the record.
 - P3-2. The comparison with lasR runs once, when the stages of phase 3 are in
   `main`. `tools/bench/terrain.py` leaves out the stages that the program does not
-  have, and says so; `dtm`, `normalize`, `pit_fill`, `spikefree`, `ptd`, `ivf` and
-  `voxels` have not run here yet, so try each once before the night.
+  have, and says so; `normalize` and `heights-tiles` wait for `transform_with`
+  and have not run here yet, so try each once before the night.
 - The runs 1 and 2 of the note on P2b-4 below the table of phase 1 are left out
   of the night. A host that is not S3 is still to be found: D337 names one that
   is.
