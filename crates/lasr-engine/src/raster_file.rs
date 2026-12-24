@@ -39,18 +39,8 @@ pub(crate) fn moved(
         return (EVERYWHERE, None);
     }
     let [x0, y0, x1, y1] = area;
-    let mut low = [f64::INFINITY; 3];
-    let mut high = [f64::NEG_INFINITY; 3];
-    for x in [x0, x1] {
-        for y in [y0, y1] {
-            for z in heights.unwrap_or_default() {
-                for (axis, value) in matrix.point([x, y, z]).into_iter().enumerate() {
-                    low[axis] = low[axis].min(value);
-                    high[axis] = high[axis].max(value);
-                }
-            }
-        }
-    }
+    let [z0, z1] = heights.unwrap_or_default();
+    let [low, high] = matrix.bounds([x0, y0, z0], [x1, y1, z1]);
     let area = [low[0], low[1], high[0], high[1]];
     (area, heights.map(|_| [low[2], high[2]]))
 }
@@ -374,6 +364,10 @@ impl crate::engine::Connectable for RasterWindow {
     fn held(&self) -> usize {
         size_of_val(self.cells.as_slice())
     }
+
+    fn raster(&self) -> Option<&dyn RasterView> {
+        Some(self)
+    }
 }
 
 /// Whether two CRS are known to differ in the plane: by their codes when both have one,
@@ -480,6 +474,20 @@ mod tests {
         // Only an edge is shared: lasR refuses such a file.
         assert!(!grid.meets([50.0, 0.0, 60.0, 5.0]) && !grid.meets([0.0, 40.0, 5.0, 45.0]));
         assert!(grid.meets([49.0, 0.0, 60.0, 5.0]) && grid.meets([7.0, 7.0, 7.0, 7.0]));
+    }
+
+    /// D321: a NaN is no value, whether or not the file names one.
+    #[test]
+    fn a_window_has_values_where_the_file_has_some() {
+        let window = RasterWindow {
+            grid: grid(0.0, 40.0, 10.0, 10.0),
+            rows: 1..2,
+            cols: 2..5,
+            cells: vec![f32::NAN, NODATA, 7.5],
+        };
+        let value = |col| window.value(Cell { row: 1, col });
+        assert_eq!([1, 2, 3, 4].map(value), [None, None, None, Some(7.5)]);
+        assert_eq!(window.value(Cell { row: 0, col: 4 }), None);
     }
 
     #[test]

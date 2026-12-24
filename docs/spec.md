@@ -347,6 +347,8 @@ with evidence; the step is named.
 | D315 | A valid cell of exactly -9999 in a file whose no-data value is another | It becomes no-data, as in lasR, without a message: heights and other measures do not reach it. Answers OQ-298 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D316 | A raster whose CRS is only in a file beside it | The reader takes the CRS from the `.aux.xml` that `write_raster` writes (IO-56), so that lasr-rs reads its own rasters whole: `load_raster` compares the CRS with that of the points. A world file is still refused. Answers OQ-299 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D321 | A NaN in a raster file, for a stage that takes a value of it | It is no data, whether or not the file names it: the point takes the nearest cell with a value (D250). Files that hold NaN without saying so are common, and no height is meant by it. The reader keeps it (D314). Answers OQ-322 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D323 | The buffer of a stage of cells behind a matrix that turns | A need of whole cells or voxels, as those of `sampling_voxel`, `sampling_pixel`, `filter_grid` and `classify_with_ivf` are, grows by √2 where the matrices before the stage turn the points by another angle than a multiple of 90 degrees. A turn keeps distances, as D251 has it, but the buffer lies along the axes of what is read and the cells across them: `Topography.las` turned by 45 degrees in 36 chunks with cells and a buffer of 5 m had 78 cells with core points that lacked points, and none with 7.07 m. The need of a stage says whether it is one of cells. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D324 | The area of `summarise` behind a matrix | The area of the core regions times the absolute determinant of the part of the matrices that maps x and y: a scale changes the area and the densities, a turn neither, and one that tilts gives the area as seen from above. The box around the turned region, which lasR takes, holds places that were never read (V359). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3910,6 +3912,10 @@ Before reading any point the planner decides what to read and how.
   the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶ of the
   cell that asks for it when that is more: a point exactly at the end of the
   need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a cell.
+  A need of whole cells, or of voxels, grows by √2 where the matrices before the
+  stage turn the points by another angle than a multiple of 90 degrees (D323):
+  the buffer lies along the axes of what is read, and the cells across them. One
+  of a distance around a point does not.
   The tolerance does not count in the cells of DM-30, nor in which chunks there
   are and how they are named (DM-18, DM-19). With `independent_files`
   the buffer is 0, and the cells that chunks share may miss points.
@@ -5112,9 +5118,17 @@ the filters of cells, whose needs are in their own requirements.
     covered.
 
   All of these can be told from the chunk alone, and err only by calling a place
-  not sure. One warning for the run counts the cells and the points, each in the
-  chunk that writes or owns it, that are not sure, and names the option `buffer`
-  (D250, D252).
+  not sure. The points and the shapes have the coordinates of the stage; the
+  region of the chunk and the box of the catalog have those that were read.
+  Behind a matrix that keeps distances in x and y a shape is taken back first,
+  by the inverse of all matrices before the stage: a circle stays one of its
+  radius, a half plane stays one. The radius, and what a half plane covers, is
+  taken larger by √2 steps of the coordinates for each matrix, by which points
+  are rounded. Behind any other matrix, which D251 lets pass for a run of one
+  chunk alone, no shape stays what it is: a place is then sure when the whole
+  box of the catalog is covered, and else not. One warning for the run counts
+  the cells and the points, each in the chunk that writes or owns it, that are
+  not sure, and names the option `buffer` (D250, D252).
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no
@@ -5157,7 +5171,11 @@ the filters of cells, whose needs are in their own requirements.
   no chunk is split (EN-12), so that a run that begins with one chunk keeps it.
   A raster or a triangulation that a chunk made before the points were moved
   cannot be taken after it, for its coordinates are the old ones: an error at
-  plan time (OQ-321).
+  plan time (OQ-321). The last row of the matrix is `0 0 0 1`, or it is an
+  error at plan time, whatever `check` says (V360). Behind a matrix the area of
+  `summarise` is that of the moved points (D324), and the cells of a raster
+  count in the estimate of a chunk (EN-24) over the box around its moved core
+  region.
 - **ST-15.** `load_raster` gives the cells as the file has them, on the grid of
   the file (V298, D258), and points are looked up in that grid. DM-26 to DM-28
   know one grid for the rasters that a run makes: when the cells of the file are
@@ -5979,6 +5997,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; only the CRS of a local file without GeoTIFF keys comes from its `.aux.xml` (D316). What is not read is refused by name (IO-59) | No native code; what decides the cells and their place is in one file |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
 | V358 | `transform_with` a matrix that `check` false lets pass can move a coordinate beyond the 32 bits in which it is stored: with every coordinate of `Example.las` doubled, all 30 points get the same Y, 10,852,516.352, for about 10,496,001, and nothing is said (`transform_matrix_unchecked`; run in the reference image) | An error of the run that names the coordinate, the scale and the offset (ST-14) | Silent loss of data |
+| V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
+| V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8108,42 +8128,6 @@ P3b-2, the triangulation to which points are added one by one (2026-12-24), in
 - New: AL-6 to AL-8; V321 to V324; OQ-279 to OQ-281.
 - QR-13 names it.
 
-P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
-
-- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
-  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
-  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
-- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
-  several.
-- QR-13 says which rule decides four points on one circle and why the
-  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
-  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
-  save; 5.9 no longer promises it.
-- `docs/benchmarks.md` has the figures, `spikes/` the programs.
-
-P2a-7a, what `write_las` writes, before it is a stage of the engine
-(2026-12-24), in `lasr_engine::write_las`:
-
-- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
-  what the encoding of times is that a stage sets.
-- IO-23: the minimum, the maximum and the no-data value of an attribute whose
-  values a stage wrote are cleared in copied descriptors too. The warnings of an
-  attribute that comes back and of names that PDAL takes for its own (D141) are
-  given, once for a run.
-- IO-25: a file that may receive more points than an old version counts is LAS
-  1.4 by the counts of the catalog (D61).
-- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
-  kept the first alone when one was in an extended record.
-- ST-9 says which files are written without a point, and V253 and V254 what lasR
-  does. After the review: a merged file without a point is not written when
-  chunks failed.
-- After the review: DM-14 says when a source too far for the scale of the first
-  is refused before a point is read. The plan of the run lets sources of both
-  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
-- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
-  the last byte, that of the chunks that did not fail.
-- New: OQ-199 to OQ-201, answered by D237 to D239.
-
 P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 
 - EN-24 says when an estimate is made again, and what a chunk counts that keeps
@@ -8294,6 +8278,42 @@ P3a-4, raster files read by window (2026-12-24):
 - New: OQ-322, a NaN in a raster file, answered by D321; V358, coordinates that
   a matrix moves beyond what can be stored, which a case of the corpus showed.
 
+P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
+
+- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
+  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
+  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
+- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
+  several.
+- QR-13 says which rule decides four points on one circle and why the
+  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
+  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
+  save; 5.9 no longer promises it.
+- `docs/benchmarks.md` has the figures, `spikes/` the programs.
+
+P2a-7a, what `write_las` writes, before it is a stage of the engine
+(2026-12-24), in `lasr_engine::write_las`:
+
+- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
+  what the encoding of times is that a stage sets.
+- IO-23: the minimum, the maximum and the no-data value of an attribute whose
+  values a stage wrote are cleared in copied descriptors too. The warnings of an
+  attribute that comes back and of names that PDAL takes for its own (D141) are
+  given, once for a run.
+- IO-25: a file that may receive more points than an old version counts is LAS
+  1.4 by the counts of the catalog (D61).
+- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
+  kept the first alone when one was in an extended record.
+- ST-9 says which files are written without a point, and V253 and V254 what lasR
+  does. After the review: a merged file without a point is not written when
+  chunks failed.
+- After the review: DM-14 says when a source too far for the scale of the first
+  is refused before a point is read. The plan of the run lets sources of both
+  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
+- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
+  the last byte, that of the chunks that did not fail.
+- New: OQ-199 to OQ-201, answered by D237 to D239.
+
 P3-1, the corpus of phase 3 (2026-12-24):
 
 - New: V329, cells whose centre lies just beside a triangle; V330, heights above
@@ -8313,3 +8333,6 @@ P3a-2, products and connections, and points moved by a matrix (2026-12-24):
   does not declare read for them (D309).
 - New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
   product of the old coordinates.
+- After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
+  how a place is sure behind a matrix, and the area of `summarise` follows the
+  points (ST-14, D324). New: V359 and V360.

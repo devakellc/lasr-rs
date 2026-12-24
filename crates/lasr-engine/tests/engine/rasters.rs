@@ -1,5 +1,6 @@
 //! `load_raster` (EN-33, ST-15), taken by a stage of the tests.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -165,6 +166,23 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
             "{memory}"
         );
     }
+    // Another window is there beside the first; what is read of a file is there once.
+    let taken = json!({"algoname": "transform_with", "connect": "r"});
+    let mut again = load(&path, 1);
+    again["uid"] = "s".into();
+    let stages =
+        json!([load(&path, 1), again, taken, {"algoname": "transform_with", "connect": "s"}]);
+    let twice = Input::new(&tiles(), &json!({"chunk": 25}), &stages);
+    let twice = twice.plan();
+    let memory = |plan: &ReadPlan<'_>| -> Vec<u64> {
+        let chunks = plan.chunks().iter().filter(|chunk| plan.reads(chunk));
+        let of = |chunk| plan.units(&chunk).unwrap().estimate.memory;
+        chunks.map(of).collect()
+    };
+    // Some chunks at the edge are narrow.
+    let both = memory(&twice).into_iter().zip(memory(&plan));
+    let more = both.map(|(twice, once)| twice - once).max().unwrap();
+    assert!(more > 500 * 500 * 4 && more <= of_window, "{more}");
     let (found, bytes, ended) = looked_up(&input, 4, budget);
     assert!(ended.error.is_none(), "{:?}", ended.message);
     assert!(bytes > 500 * 500 * 4 && bytes <= of_window, "{bytes}");
@@ -262,6 +280,20 @@ fn a_raster_of_another_crs_is_told() {
     );
 }
 
+/// What the reader has to say of a file is told once, though two stages read it.
+#[test]
+fn what_is_told_of_a_raster_is_told_once() {
+    let folder = Dir::new();
+    let path = folder.text("large.tif");
+    std::fs::write(&path, tiled(1, 10.0, [500.0, 3000.0])).unwrap();
+    let beside = "<PAMDataset><SRS>no CRS</SRS></PAMDataset>";
+    std::fs::write(format!("{path}.aux.xml"), beside).unwrap();
+    let mut again = load(&path, 1);
+    again["uid"] = "s".into();
+    let told = planned(&tiles(), json!([load(&path, 1), again])).unwrap();
+    assert!(told.len() == 1 && told[0].contains("large.tif"), "{told:?}");
+}
+
 /// ST-14, D310: a raster file is that of the points where they are taken to, whether it
 /// is loaded before or after a matrix moves them.
 #[test]
@@ -352,11 +384,21 @@ fn a_damaged_raster_fails_the_chunk() {
 #[test]
 fn a_cell_beyond_the_window_has_no_value() {
     let points = [data("heights/topography.laz")];
-    let stages = json!([load(&data(BESIDE), 1), {"algoname": "transform_with", "connect": "r"}]);
+    let taken = json!({"algoname": "transform_with", "connect": "r"});
+    let stages = json!([{"algoname": "filter"}, load(&data(BESIDE), 1), taken]);
     let input = Input::new(&points, &json!({"chunk": 60}), &stages);
     let plan = input.plan();
+    let counted = Mutex::new(BTreeMap::new());
+    let count = |chunk: &StageChunk<'_>, _: &mut PointCloud| {
+        let counts = chunk.runner().counted();
+        counted.lock().unwrap().insert(chunk.plan().place(), counts);
+        Ok(())
+    };
     let look = |chunk: &StageChunk<'_>, _: &mut PointCloud| {
-        let window: &RasterWindow = chunk.connected()?;
+        // The estimate knew of the window: the chunk counts with no more than before.
+        let before = counted.lock().unwrap()[&chunk.plan().place()];
+        assert_eq!(chunk.runner().counted(), before);
+        let window = chunk.connected_raster()?;
         let (rows, cols) = (window.rows(), window.cols());
         assert!(rows.len() < 32 || cols.len() < 32);
         for row in 0..33 {
@@ -368,9 +410,10 @@ fn a_cell_beyond_the_window_has_no_value() {
         }
         Ok(())
     };
-    let engine = Engine::with(&plan, |setup| {
-        let is_taker = matches!(setup.stage().operation(), Operation::TransformWith { .. });
-        is_taker.then(|| Own::new(Points(look)))
+    let engine = Engine::with(&plan, |setup| match setup.stage().operation() {
+        _ if setup.index() == 1 => Some(Own::new(Points(count))),
+        Operation::TransformWith { .. } => Some(Own::new(Points(look))),
+        _ => None,
     });
     let (pool, files) = (pool(2), no_files());
     let ended = run(engine.unwrap(), &pool, &files, |_| {});

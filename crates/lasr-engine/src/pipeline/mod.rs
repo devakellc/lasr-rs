@@ -700,6 +700,16 @@ impl Pipeline {
         }
     }
 
+    /// The matrix from the coordinates that are read to those that the points have where
+    /// the stage at a place gets them: that of all the stages before it that move them,
+    /// one after the other. `None` when none does.
+    pub fn moved_before(&self, index: usize) -> Option<Matrix> {
+        let all = (0..index)
+            .filter_map(|before| self.moves_by(before))
+            .copied();
+        all.reduce(|before, next| before.then(&next))
+    }
+
     /// Whether a later stage takes the product of the stage at a place.
     pub fn is_taken(&self, index: usize) -> bool {
         self.connections.contains(&Some(index))
