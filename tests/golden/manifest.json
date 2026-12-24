@@ -25457,7 +25457,17 @@
     "spikefree_adaptive": {
       "description": "spikefree() at 2 m with a freeze distance of 0, adapted to the density.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V367"
+          ],
+          "touches": "145 cells within 7 cells of the edge of the query, where lasr-rs also takes the points between 2 m and 20 m around it",
+          "fields": [
+            "adaptive.tif"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "adaptive.tif.json",

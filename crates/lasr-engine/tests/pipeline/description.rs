@@ -304,6 +304,27 @@ fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
     }
 }
 
+/// The surface of a chunk is made of all its points, with those of 20 m around it
+/// (ST-16, D307).
+#[test]
+fn a_surface_loads_the_points_of_20_metres_around() {
+    let of = |more: Value| form("spikefree", more);
+    let found = of(json!({"res": 2, "output": "a.tif", "filter": ["UserData > 1"]}));
+    assert_eq!(found.loads, Some(Loads::Surface));
+    assert_eq!(found.buffer, Some(BufferNeed::of_metres(20.0)));
+    let read = names(&["X", "Y", "Z", "UserData"]);
+    assert_eq!(found.attributes.reads, read);
+    assert!(!found.needs_order);
+    assert_eq!(found.result_key, Some("spikefree"));
+    assert_eq!((found.memory.per_area, found.keeps_chunks), (2.0, None));
+    // What the kernel says, a coordinate of each axis and the filter.
+    assert_eq!(found.memory.per_point, 285.0 + 12.0 + 0.125);
+    let file = of(json!({"res": 2, "output": "a_*.tif"}));
+    assert_eq!(file.keeps_chunks, Some(KeepsChunks::FilePerChunk));
+    assert_eq!(file.memory.per_area, 3.0);
+    assert_eq!(of(json!({})).result_key, None);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [

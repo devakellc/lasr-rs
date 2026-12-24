@@ -40,7 +40,7 @@ fn main() {
         let scaling = [Scaling::new(0.01, 0.0).unwrap(); 3];
         let start = Instant::now();
         let slices = [0, 1, 2].map(|k| &columns[k][..]);
-        Surface::new(slices, scaling, None, None, parameters).unwrap();
+        Surface::new(slices, scaling, None, None, parameters, &|| false).unwrap();
         println!("flat surface {:.3} s", start.elapsed().as_secs_f64());
         return;
     }
@@ -69,9 +69,9 @@ fn main() {
     };
     let start = Instant::now();
     let slices = [0, 1, 2].map(|k| &columns[k][..]);
-    let surface = Surface::new(slices, scaling, None, None, parameters).unwrap();
+    let surface = Surface::new(slices, scaling, None, None, parameters, &|| false).unwrap();
     let built = start.elapsed().as_secs_f64();
-    surface.fill(&grid, &mut cells);
+    surface.fill(&grid, 0..grid.nrows(), 0..grid.ncols(), &mut cells);
     println!(
         "points {} surface {built:.3} s, {} by {} cells {:.3} s, with data {}",
         columns[0].len(),
@@ -101,7 +101,8 @@ fn main() {
                     .collect();
                 let part = [0, 1, 2].map(|k| kept.iter().map(|&p| columns[k][p]).collect());
                 let [a, b, c]: &[Vec<i32>; 3] = &part;
-                let surface = Surface::new([a, b, c], scaling, None, run, parameters).unwrap();
+                let surface =
+                    Surface::new([a, b, c], scaling, None, run, parameters, &|| false).unwrap();
                 for (k, cell) in whole.iter_mut().enumerate() {
                     let (row, column) = (k / grid.ncols() as usize, k % grid.ncols() as usize);
                     let cx = grid.xmin() + (column as f64 + 0.5) * grid.resolution();

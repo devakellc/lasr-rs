@@ -492,6 +492,12 @@ impl<'c> ReadPlan<'c> {
         Ok(())
     }
 
+    /// The metres in one unit of the coordinates of this CRS, as for the needs of the
+    /// stages (D253, D309).
+    pub(crate) fn metres_of_unit(&self, crs: Option<&Crs>) -> f64 {
+        metres_of_unit(crs, farthest_y(self.catalog, queries(self.pipeline)))
+    }
+
     /// Whether a stage puts the CRS of the catalog in what it gives: one before every
     /// `set_crs`, which replaces it.
     fn uses_crs(&self) -> bool {
@@ -501,7 +507,8 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
-            | Operation::Rasterize { .. } => true,
+            | Operation::Rasterize { .. }
+            | Operation::Spikefree { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
             | Operation::StopIf(_)
@@ -779,13 +786,13 @@ impl<'c> ReadPlan<'c> {
 
     /// Whether the points of a chunk keep the X and Y that their sources give
     /// ([`PointCloud::source_places`](lasr_core::PointCloud::source_places)): a
-    /// stage puts them in cells (DM-29), and a source has another scale or offset
-    /// than the chunk, whose schema this is.
+    /// stage puts them in cells (DM-29) or in the scale of the run (D308), and a source
+    /// has another scale or offset than the chunk, whose schema this is.
     pub fn keeps_places(&self, chunk: &Chunk, of_chunk: &SchemaOfChunk) -> bool {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        before.any(|stage| matches!(stage.operation(), Operation::Rasterize { .. }))
+        before.any(|stage| stage.operation().makes_raster())
             && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 

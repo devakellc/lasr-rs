@@ -460,6 +460,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             bilinear: object.boolean("bilinear")?.unwrap_or(true),
             store_in: (object.text("store_in_attribute")?).filter(|name| !name.is_empty()),
         },
+        // The defaults of the stage; those of lasR's function are 0.5, 1 and 0.5.
+        "spikefree" => Operation::Spikefree {
+            res: object.number("res")?.unwrap_or(1.0),
+            freeze_distance: object.number("freeze_distance")?.unwrap_or(0.5),
+            height_buffer: object.number("height_buffer")?.unwrap_or(0.5),
+        },
         "write_las" => {
             let mut small = |key| -> Result<Option<u8>, String> {
                 // What does not fit is out of the range of both keys too.

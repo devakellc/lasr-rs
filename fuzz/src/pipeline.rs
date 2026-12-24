@@ -85,7 +85,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`focal`, `pit_fill` and `spikefree` (P3b-6)",
+        "`focal` and `pit_fill` (P3b-6)",
         &[
             "focal_functions",
             "focal_small_cells",
@@ -94,11 +94,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "pit_fill_chunks",
             "pit_fill_parameters",
             "pit_fill_topography",
-            "spikefree_adaptive",
-            "spikefree_distinct",
-            "spikefree_filter",
-            "spikefree_height_buffer",
-            "spikefree_mixed",
         ],
     ),
     (
@@ -478,6 +473,15 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(method.names(), texts("method"));
             let expected = element["default_value"].as_f64().map(|v| v as f32);
             assert_eq!(*default_value, expected);
+        }
+        Operation::Spikefree {
+            res,
+            freeze_distance,
+            height_buffer,
+        } => {
+            assert_eq!(*res, number("res", 1.0));
+            assert_eq!(*freeze_distance, number("freeze_distance", 0.5));
+            assert_eq!(*height_buffer, number("height_buffer", 0.5));
         }
         Operation::WriteLas {
             keep_buffer,

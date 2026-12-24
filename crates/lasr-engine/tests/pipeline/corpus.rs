@@ -183,6 +183,11 @@ fn construct(json: &Value) -> Stage {
             let bilinear = boolean(take("bilinear"));
             stages::transform_with(string(take("connect")), operator, store, bilinear)
         }
+        "spikefree" => {
+            let [res, distance, height] =
+                ["res", "freeze_distance", "height_buffer"].map(|k| number(take(k)));
+            stages::spikefree(res, distance, height, &filter, output)
+        }
         "write_las" => {
             let [version, pdrf] =
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
@@ -251,7 +256,7 @@ fn constructors_make_what_the_reader_reads() {
     }
     // Every stage of phase 2 but the names that lasR's builders never write, and two of
     // phase 3.
-    assert_eq!(seen.len(), 17, "{seen:?}");
+    assert_eq!(seen.len(), 18, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
@@ -406,6 +411,23 @@ fn constructors_check_their_arguments() {
             "`window`",
         ),
         (stages::rasterize(1.0, 1.0, &[], &[], "", None), "`method`"),
+        (stages::spikefree(0.0, 1.0, 0.5, &[], ""), "`res`"),
+        (
+            stages::spikefree(1.0, -1.0, 0.5, &[], ""),
+            "`freeze_distance` must be a number of 0 or more",
+        ),
+        (
+            stages::spikefree(1.0, nan, 0.5, &[], ""),
+            "`freeze_distance`",
+        ),
+        (
+            stages::spikefree(1.0, 1.0, 0.0, &[], ""),
+            "`height_buffer` must be a number above 0",
+        ),
+        (
+            stages::spikefree(1.0, 1.0, 1e-60, &[], ""),
+            "`height_buffer` is 0 as a 32-bit number",
+        ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),

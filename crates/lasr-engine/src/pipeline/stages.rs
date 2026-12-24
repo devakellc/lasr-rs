@@ -148,6 +148,33 @@ pub fn rasterize(
     Stage::new(operation, owned(filter), ofile)
 }
 
+/// Makes a raster of the canopy without pits (ST-16), of all points or of the first
+/// returns. lasR's `res` is 0.5, its `freeze_distance` 1, where 0 takes it from the
+/// density, and its `height_buffer` 0.5; without `ofile`, empty, the raster is not
+/// written.
+///
+/// In a run of several chunks, triangles of a chunk can differ from those of the whole
+/// near its edges, and with them some cells: a larger `buffer` of the run brings them
+/// closer.
+///
+/// # Errors
+///
+/// A `res` or a `height_buffer` that is not above 0, a `freeze_distance` below 0.
+pub fn spikefree(
+    res: f64,
+    freeze_distance: f64,
+    height_buffer: f64,
+    filter: &[&str],
+    ofile: &str,
+) -> Result {
+    let operation = Operation::Spikefree {
+        res,
+        freeze_distance,
+        height_buffer,
+    };
+    Stage::new(operation, owned(filter), ofile)
+}
+
 /// Reads the whole catalog (ST-1). A `depth` limits that of octree sources
 /// (FX-6).
 ///

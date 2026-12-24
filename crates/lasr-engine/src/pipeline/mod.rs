@@ -340,6 +340,16 @@ pub enum Operation {
         /// The attribute that takes the value in the place of Z.
         store_in: Option<String>,
     },
+    /// `spikefree` (ST-16).
+    Spikefree {
+        /// The size of a cell.
+        res: f64,
+        /// The longest side of a triangle that can freeze; 0 takes it from the density
+        /// of the points.
+        freeze_distance: f64,
+        /// How far below its corners a point must lie to freeze it.
+        height_buffer: f64,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -407,6 +417,7 @@ impl Operation {
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } => "rasterize",
+            Self::Spikefree { .. } => "spikefree",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
@@ -446,13 +457,19 @@ impl Operation {
                 | Self::DeletePoints
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
+                | Self::Spikefree { .. }
                 | Self::WriteLas { .. }
         )
     }
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+        self.makes_raster() || matches!(self, Self::WriteLas { .. })
+    }
+
+    /// Whether the stage makes a raster, which goes to its output if it has one.
+    pub(crate) fn makes_raster(&self) -> bool {
+        matches!(self, Self::Rasterize { .. } | Self::Spikefree { .. })
     }
 
     /// Checks the parameters alone.
@@ -508,6 +525,21 @@ impl Operation {
                 } else {
                     Ok(())
                 }
+            }
+            Self::Spikefree {
+                res,
+                freeze_distance,
+                height_buffer,
+            } => {
+                positive("res", *res)?;
+                if !(freeze_distance.is_finite() && *freeze_distance >= 0.0) {
+                    return Err("`freeze_distance` must be a number of 0 or more".into());
+                }
+                positive("height_buffer", *height_buffer)?;
+                if *height_buffer as f32 == 0.0 {
+                    return Err("`height_buffer` is 0 as a 32-bit number".into());
+                }
+                Ok(())
             }
             Self::Rasterize {
                 res,

@@ -1,4 +1,4 @@
-//! `rasterize` through `lasr run`: the cases of the corpus, against the cells that
+//! `rasterize` and `spikefree` through `lasr run`: the cases of the corpus, against the cells that
 //! lasR wrote, for several settings of a run, and a disk that is full.
 
 use std::collections::BTreeMap;
@@ -69,6 +69,20 @@ fn document(id: &str, dir: &Scratch, out: &Scratch, change: impl Fn(String) -> S
     path
 }
 
+/// One cell in how many may differ from that of lasR, by the rules of
+/// `tests/golden/README.md`: none of a `rasterize`, whose deviations are named.
+fn one_in(id: &str) -> Option<usize> {
+    match id {
+        "spikefree_mixed" | "spikefree_adaptive" => Some(200),
+        _ => id.starts_with("spikefree_").then_some(10_000),
+    }
+}
+
+/// How many cells within the edge of the query of `spikefree_adaptive` the points count
+/// that lasR does not read, whose buffer is 2 m and not 20 (D307, D330), and how many
+/// cells may differ there: 145 did when this was written.
+const AT_THE_EDGE: (i64, usize) = (7, 150);
+
 /// Compares the cells of a file with those of lasR, but for those that a deviation
 /// names: the tests of `lasr-engine` say what these are.
 fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<u8>>) {
@@ -115,9 +129,23 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
         let field = format!("{name}#band:{of}");
         let skipped = named.iter().filter_map(|d| d["cells"][&field].as_array());
         let skipped: Vec<_> = skipped.flatten().collect();
+        let (mut others, mut at_the_edge) = (0, 0);
         for (i, (&ours, &lasr)) in bands[band].iter().zip(golden).enumerate() {
             let near = (ours - lasr).abs() <= 1e-5 * lasr.abs();
             if near {
+                continue;
+            }
+            if one_in(id).is_some() {
+                // The first row and the last column lie beyond the query of this case.
+                let [row, col, nrows, ncols] =
+                    [i / ncols, i % ncols, nrows, ncols].map(|n| n as i64);
+                let sides = [row - 1, nrows - 1 - row, col, ncols - 2 - col];
+                let is_at = sides.iter().any(|&cells| cells < AT_THE_EDGE.0);
+                if id == "spikefree_adaptive" && is_at {
+                    at_the_edge += 1;
+                } else {
+                    others += 1;
+                }
                 continue;
             }
             let at = serde_json::json!([i / ncols, i % ncols]);
@@ -125,6 +153,19 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
                 skipped.contains(&&at),
                 "{id} {field} {at}: {ours}, lasR {lasr}"
             );
+        }
+        if let Some(share) = one_in(id) {
+            println!(
+                "{id}: {others} of {} cells, {at_the_edge} at the edge",
+                golden.len()
+            );
+            assert!(
+                at_the_edge <= AT_THE_EDGE.1,
+                "{id}: {at_the_edge} at the edge"
+            );
+            let most = (golden.len() / share).max(1);
+            assert!(others <= most, "{id}: {others} cells, {most} may");
+            assert!(golden.iter().any(|&v| v != -9999.0), "{id}");
         }
     }
 }
@@ -168,7 +209,8 @@ fn cases(large: bool) -> Vec<String> {
         text.contains("@DATA@") == large
     });
     let ids = cases.map(|case| case["id"].as_str().unwrap().to_owned());
-    ids.filter(|id| id.starts_with("rasterize_")).collect()
+    ids.filter(|id| id.starts_with("rasterize_") || id.starts_with("spikefree_"))
+        .collect()
 }
 
 /// What a user can give as `--memory` at least.

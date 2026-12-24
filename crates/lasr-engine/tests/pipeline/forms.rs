@@ -533,6 +533,18 @@ fn values_that_are_refused() {
             "`res` must be a number above 0",
         ),
         (
+            json!({"algoname": "spikefree", "res": -1}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "spikefree", "freeze_distance": -0.5}),
+            "`freeze_distance` must be a number of 0 or more",
+        ),
+        (
+            json!({"algoname": "spikefree", "height_buffer": 0}),
+            "`height_buffer` must be a number above 0",
+        ),
+        (
             json!({"algoname": "rasterize", "res": 1, "method": "max", "default_value": 1e300}),
             "`default_value` does not fit in a 32-bit number",
         ),

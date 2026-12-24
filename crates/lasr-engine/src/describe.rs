@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::spikefree::Surface;
 use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
@@ -182,6 +183,9 @@ pub enum Loads {
     Asked,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
+    /// Every point of a chunk, from the highest to the lowest, is in one surface
+    /// (ST-16).
+    Surface,
 }
 
 /// The buffer that a stage needs for itself, in the unit of the coordinates but for
@@ -285,7 +289,8 @@ pub struct Memory {
     /// the other (DM-10).
     pub compacts: bool,
     /// For each unit of area, in the square of the unit of the coordinates: the
-    /// raster of a chunk that has a file of its own.
+    /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
+    /// cells in.
     pub per_area: f64,
     /// For each unit of area, the raster that it gives to later stages, which stays
     /// until the chunk ends.
@@ -339,6 +344,11 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                 let values = CELL * method.names().len() as f64;
                 description.memory.product_per_area = values / (res * res);
             }
+            if let (true, Operation::Spikefree { res, .. }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                description.memory.product_per_area = CELL / (res * res);
+            }
             if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
@@ -368,7 +378,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
-        Operation::Rasterize { res, .. } => Some(*res),
+        Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. } => Some(*res),
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -415,12 +425,23 @@ const CELL_OF_PATCH: f64 = 8.0;
 /// The cell of a point with the value that it gives to a metric that streams.
 const PLACED: f64 = 12.0;
 
+/// A stored coordinate.
+const COORDINATE: f64 = 4.0;
+
+/// How far around a chunk a `spikefree` reads points, in metres (D307).
+pub(crate) const SURFACE_BUFFER: f64 = 20.0;
+
+/// What a `spikefree` holds for each point (AL-9).
+fn of_surface() -> f64 {
+    const MANY: u64 = 1 << 20;
+    (Surface::memory(MANY) as f64 / MANY as f64).ceil()
+}
+
 impl Description {
     /// That of a stage.
     pub fn of(stage: &Stage) -> Self {
         let operation = stage.operation();
-        let is_raster = matches!(operation, Operation::Rasterize { .. });
-        let files = Files::of(stage.output(), is_raster);
+        let files = Files::of(stage.output(), operation.makes_raster());
         let filter = stage.filter();
         let mut description = Self {
             name: operation.algoname(),
@@ -559,6 +580,18 @@ impl Description {
                 // A point without a value keeps what it has (ST-13).
                 d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
                 d.attributes.writes = set([written]);
+            }
+            Operation::Spikefree { res, .. } => {
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("spikefree");
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y, canonical::Z]);
+                d.loads = Some(Loads::Surface);
+                d.buffer = Some(BufferNeed::of_metres(SURFACE_BUFFER));
+                // With the coordinates in the scale of the run.
+                d.memory.per_point += of_surface() + 3.0 * COORDINATE;
+                // The heights, the patch of the chunk and the raster that has a file.
+                let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
+                d.memory.per_area = copies * CELL / (res * res);
             }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);

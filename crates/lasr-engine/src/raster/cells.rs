@@ -133,7 +133,11 @@ impl Moved {
     }
 
     /// The box around what lies in this one before.
-    fn around(&self, b: &BoundingBox) -> Result<BoundingBox, Error> {
+    ///
+    /// # Errors
+    ///
+    /// A box that is none any more: the numbers are too large.
+    pub fn around(&self, b: &BoundingBox) -> Result<BoundingBox, Error> {
         let [z0, z1] = self.heights;
         let [low, high] = self
             .matrix
@@ -147,7 +151,7 @@ fn moved_by(moved: Option<&Moved>, b: &BoundingBox) -> Result<BoundingBox, Error
 }
 
 /// A box with `by` more on each side.
-fn grown(b: &BoundingBox, by: f64) -> Result<BoundingBox, Error> {
+pub(crate) fn grown(b: &BoundingBox, by: f64) -> Result<BoundingBox, Error> {
     BoundingBox::new(b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by)
 }
 
@@ -367,12 +371,21 @@ impl MergedCells {
     ///
     /// Those of [`Grid::aligned`].
     pub fn complete(&self, chunk: &Chunk) -> Result<Block, Error> {
+        self.complete_from(chunk, 0.0)
+    }
+
+    /// The same for a stage whose cells go by the points as far as `reach` around them.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn complete_from(&self, chunk: &Chunk, reach: f64) -> Result<Block, Error> {
         let window = self.around(chunk)?;
         let all = window.hull.clone();
         let Some(core) = chunk.core().bounds() else {
             return Ok(all);
         };
-        let known = grown(&core, self.buffer.width())?;
+        let known = grown(&core, (self.buffer.width() - reach).max(0.0))?;
         let of = &self.catalog;
         // Beyond the box of the catalog there is no point to miss.
         let open = [
