@@ -26,6 +26,10 @@ mod lax_index;
 #[path = "../../../lasr-io/tests/scratch/mod.rs"]
 mod scratch;
 
+#[path = "../../../lasr-io/tests/copc_check/mod.rs"]
+mod copc_check;
+
+mod copc;
 mod corpus;
 mod ends;
 mod engine;
