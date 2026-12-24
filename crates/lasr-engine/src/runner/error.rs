@@ -179,11 +179,11 @@ pub(super) fn panics_so_far() -> u64 {
 }
 
 /// While it lives, the places of panics are noted.
-pub(super) struct Places(());
+pub(crate) struct Places(());
 
 /// Notes the place of each panic while a run goes on, and goes on to the hook
 /// that is there: the one of the program prints it (EN-43).
-pub(super) fn note_places() -> Places {
+pub(crate) fn note_places() -> Places {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let next = panic::take_hook();

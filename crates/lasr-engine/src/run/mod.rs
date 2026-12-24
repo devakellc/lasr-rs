@@ -224,6 +224,8 @@ pub struct RunSettings {
     /// first, where they are stored apart: 0 for never. The points do not depend
     /// on it.
     pub look_below: f64,
+    /// The bytes that every chunk which reads needs beside its estimate (EN-24).
+    pub beside: u64,
 }
 
 impl Default for RunSettings {
@@ -234,6 +236,7 @@ impl Default for RunSettings {
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
             look_below: 0.4,
+            beside: 0,
         }
     }
 }
@@ -278,6 +281,20 @@ pub struct Decoded {
     pub looked: u64,
 }
 
+/// What the chunks of a run were expected to read, added up as each was about to
+/// start (EN-13).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Expected {
+    /// The points to decode, those of a unit once for each chunk that reads it.
+    pub decoded: u64,
+    /// Those that the chunks keep, core and buffer.
+    pub kept: f64,
+    /// The bytes to read.
+    pub bytes: u64,
+    /// The largest memory of a chunk.
+    pub memory: u64,
+}
+
 /// How a run ended.
 #[derive(Debug)]
 pub struct RunOutcome<T> {
@@ -290,6 +307,9 @@ pub struct RunOutcome<T> {
     /// chunks learn where the points of a file lie (IO-49), it depends on the
     /// threads.
     pub decoded: Decoded,
+    /// What was expected of the chunks that the run came to, by what was known when
+    /// it did. In a run that ended early these depend on the threads.
+    pub expected: Expected,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -334,6 +354,7 @@ struct Run<'r, 'c, S> {
     points: AtomicU64,
     looked: AtomicU64,
     seen: Seen,
+    expected: Mutex<Expected>,
 }
 
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
@@ -385,6 +406,7 @@ pub fn run<S: Stages>(
         points: AtomicU64::new(0),
         looked: AtomicU64::new(0),
         seen: Seen::default(),
+        expected: Mutex::default(),
     };
     let release = || plan.sources().cancel();
     let mut runner = *runner;
@@ -411,6 +433,7 @@ pub fn run<S: Stages>(
             points: state.points.load(Ordering::Relaxed),
             looked: state.looked.load(Ordering::Relaxed),
         },
+        expected: *lock(&state.expected),
     }
 }
 
@@ -441,6 +464,13 @@ impl<S: Stages> Run<'_, '_, S> {
         match window.admission(self.plan, place, self.batches, self.memory) {
             Ok(admission) => {
                 lock(&self.started).insert(place, Arc::clone(window));
+                if let Some(estimate) = window.expected(place) {
+                    let sum = &mut *lock(&self.expected);
+                    sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
+                    sum.kept += estimate.reads.kept;
+                    sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
+                    sum.memory = sum.memory.max(estimate.memory);
+                }
                 Ok(admission.estimate)
             }
             Err(error) => {

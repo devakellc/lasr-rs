@@ -519,6 +519,8 @@ fn panics_of_one_text_keep_their_places() {
 /// Chunk 0 leaves a panic on every thread that no job of the runner catches, as
 /// a loop does that hands on one of several. Chunk 1 comes after it and panics
 /// with the same text on another thread than the one of its job.
+/// No other test may use that text: a panic of another run at the same time and
+/// with the same text can be taken for it.
 #[test]
 fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
     ends(|| {
@@ -533,7 +535,12 @@ fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
             chunk.compute(|| {
                 if chunk.place() == 0 {
                     rayon::broadcast(|_| {
-                        assert!(std::panic::catch_unwind(|| nothing().unwrap()).is_err());
+                        assert!(
+                            std::panic::catch_unwind(
+                                || nothing().expect("a text of this test alone")
+                            )
+                            .is_err()
+                        );
                     });
                     return;
                 }
@@ -541,7 +548,7 @@ fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
                 rayon::broadcast(|on| {
                     if on.index() != own {
                         line.store(u64::from(line!()) + 1, SeqCst);
-                        nothing().unwrap();
+                        nothing().expect("a text of this test alone");
                     }
                 });
             })

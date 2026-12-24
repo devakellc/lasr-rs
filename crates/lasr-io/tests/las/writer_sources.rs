@@ -68,6 +68,8 @@ impl Source<'_> {
                     extended_source: format.is_extended(),
                     single_source: self.single,
                     timed_sources: timed.as_slice(),
+                    most_points: None,
+                    changed: &[],
                 },
             )
             .unwrap_or_else(|e| panic!("{what}: {e}"));
