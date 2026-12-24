@@ -452,13 +452,13 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             }
         }
         "classify_with_sor" => Operation::ClassifyWithSor {
-            k: count(object, "k", 10)?,
+            k: count(object, "k", 10, "neighbours from 2")?,
             m: object.number("m")?.unwrap_or(3.0),
             class: class(object)?,
         },
         "classify_with_ipf" => Operation::ClassifyWithIpf {
             radius: object.number("radius")?.unwrap_or(1.0),
-            n: count(object, "n", 0)?,
+            n: count(object, "n", 0, "points from 0")?,
             class: class(object)?,
         },
         "build_catalog" => {
@@ -468,11 +468,11 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
     })
 }
 
-/// A number of points.
-fn count(object: &mut Object<'_>, key: &str, absent: usize) -> Result<usize, Fault> {
+/// A number of points; `what` says of which, and from where on.
+fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Result<usize, Fault> {
     let count = object.integer(key)?.map(usize::try_from);
     let count = count.unwrap_or(Ok(absent));
-    Ok(count.map_err(|_| format!("`{key}` must be a number of points from 0"))?)
+    Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
 }
 
 /// The `class` that a stage gives.

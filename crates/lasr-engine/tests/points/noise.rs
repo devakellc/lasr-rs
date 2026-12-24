@@ -3,15 +3,16 @@
 //! of many, and against what lasR wrote.
 
 use std::num::NonZeroUsize;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use lasr_algo::removal::compact;
 use lasr_algo::{Coordinates, StageFilter};
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
-use lasr_engine::engine::{Engine, Own, Points, Settings, Setup, StageChunk};
+use lasr_engine::engine::{Engine, Message, Own, Points, Settings, Setup, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Operation};
 use lasr_engine::platform::Signal;
@@ -28,7 +29,10 @@ use super::stages::{Keep, Row, rows, sorted};
 
 /// What a run has given.
 struct Done {
+    /// Of the plan.
     warnings: Vec<String>,
+    /// Told by the run.
+    told: Vec<String>,
     buffer: f64,
     /// The points that came to its `write_las`, by chunk, those of the buffer too.
     points: Vec<PointCloud>,
@@ -37,6 +41,17 @@ struct Done {
 /// Runs a pipeline that ends with a `write_las`. The error is of the plan or of the run.
 /// `began` hears of each `nothing` that a chunk comes to.
 fn try_run(
+    all: &[Value],
+    threads: usize,
+    began: &(dyn Fn() + Sync),
+    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
+) -> Result<Done, String> {
+    try_run_in(1 << 32, all, threads, began, interrupted)
+}
+
+/// [`try_run`] with a budget of so many bytes.
+fn try_run_in(
+    budget: u64,
     all: &[Value],
     threads: usize,
     began: &(dyn Fn() + Sync),
@@ -62,8 +77,15 @@ fn try_run(
     let engine = Engine::with(&plan, own).map_err(|error| error.to_string())?;
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();
     let files = OutputFiles::new(false, None).unwrap();
-    let mut settings = Settings::new(&pool, 1 << 32, &files);
+    let mut settings = Settings::new(&pool, budget, &files);
     settings.interrupted = interrupted;
+    let told = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Warning(text) = message {
+            told.lock().unwrap().push(text.to_owned());
+        }
+    };
+    settings.tell = &tell;
     let ended = engine.run(settings);
     if let Some(message) = ended.message {
         return Err(message);
@@ -71,6 +93,7 @@ fn try_run(
     Ok(Done {
         warnings: plan.warnings().iter().map(ToString::to_string).collect(),
         buffer: plan.chunks().buffer().width(),
+        told: told.into_inner().unwrap(),
         points: kept.into_inner().unwrap(),
     })
 }
@@ -191,9 +214,20 @@ fn ipf(radius: f64, n: usize) -> Value {
 /// does; `classify_with_ipf` finds in many chunks what it finds in one.
 #[test]
 fn each_chunk_classifies_what_a_plain_loop_finds() {
-    let mut r = Rng(11);
+    check(6, 11);
+}
+
+#[test]
+#[ignore = "takes a minute without optimizations"]
+fn many_chunks_classify_what_a_plain_loop_finds() {
+    for seed in 12..15 {
+        check(24, seed);
+    }
+}
+
+fn check(rounds: usize, seed: u64) {
+    let mut r = Rng(seed);
     let mut found = [0; 2];
-    let mut looked = 0;
     let filters = [
         json!([]),
         json!(["Classification == 2"]),
@@ -202,7 +236,7 @@ fn each_chunk_classifies_what_a_plain_loop_finds() {
     for (round, (names, cut)) in [(&FILE[..], 16.0), (&TILES[..], 45.0), (&TILES[..], 0.0)]
         .into_iter()
         .cycle()
-        .take(12)
+        .take(rounds)
         .enumerate()
     {
         let is_sor = round % 2 == 0;
@@ -231,7 +265,6 @@ fn each_chunk_classifies_what_a_plain_loop_finds() {
             assert!(done.points.len() > 1 || chunk == ONE);
             for (cloud, before) in done.points.iter().zip(&plain.points) {
                 assert_eq!(cloud.x(), before.x());
-                looked += before.len() * before.len();
                 let noise = model(&stage, before);
                 let expected = classes(before).into_iter().zip(&noise);
                 let expected: Vec<i64> = expected.map(|(c, &n)| if n { 30 } else { c }).collect();
@@ -247,7 +280,6 @@ fn each_chunk_classifies_what_a_plain_loop_finds() {
             assert!(of(cut) == of(ONE), "{stage}: other classes in chunks");
         }
     }
-    println!("{found:?} {looked}");
     assert!(found.iter().all(|&found| found > 100), "{found:?}");
 }
 
@@ -290,6 +322,36 @@ fn neither_threads_nor_a_large_k_change_a_class() {
     assert!(of(1 << 53) == of(1000));
 }
 
+/// EN-24: a chunk counts with the buffer that each thread has for the neighbours of a
+/// point, 16 bytes for each.
+#[test]
+fn the_room_of_a_search_counts() {
+    // Without any memory for chunks the run says what the first needs.
+    let needed = |k: usize, threads: usize| -> f64 {
+        // It counts before the run, and takes long: no point is left for it.
+        let none = json!({"algoname": "filter"});
+        let all = around(&files(&FILE, ONE), &[none, sor(k, 1.0)]);
+        let done = try_run_in(1, &all, threads, &|| {}, &|| None).unwrap();
+        let mut texts = done.told.iter();
+        let needs = texts.find_map(|text| text.strip_prefix("chunk 0 needs "));
+        assert!(needs.is_some(), "{:?}", done.told);
+        let mut words = needs.unwrap().split(' ');
+        let number: f64 = words.next().unwrap().parse().unwrap();
+        match words.next().unwrap() {
+            "KiB" => number / 1024.0,
+            "MiB" => number,
+            unit => panic!("{unit}"),
+        }
+    };
+    let more = |threads| needed(3000, threads) - needed(8, threads);
+    let of_thread = (3000 - 8) as f64 * 16.0 / f64::from(1 << 20);
+    for threads in [8, 32] {
+        let expected = of_thread * threads as f64;
+        let found = more(threads);
+        assert!((found - expected).abs() < 0.15, "{found} {expected}");
+    }
+}
+
 /// ST-10: the buffer of `classify_with_sor` is 10 m in the unit of the CRS where the
 /// stage is, and what stages in a row need adds up: the second sees the classes of the
 /// first.
@@ -299,23 +361,27 @@ fn the_buffer_of_a_run() {
     let raster = json!({"algoname": "rasterize", "res": 2, "method": ["z_mean"]});
     let summary = json!({"algoname": "summarise", "metrics": ["z_mean"]});
     let feet = 10.0 / 0.3048;
-    for (stages, width) in [
-        (vec![sor(8, 6.0)], 10.0),
-        (vec![crs(2222), sor(8, 6.0), crs(2949)], feet),
-        (vec![ipf(3.0, 1)], 3.0),
+    // With the radii whose part is the tolerance of EN-15: they add up too.
+    for (stages, width, radii) in [
+        (vec![sor(8, 6.0)], 10.0, 0.0),
+        (vec![crs(2222), sor(8, 6.0), crs(2949)], feet, 0.0),
+        (vec![ipf(3.0, 1)], 3.0, 3.0),
         // A radius is in the unit of the coordinates.
-        (vec![crs(2222), ipf(3.0, 1)], 3.0),
-        (vec![ipf(3.0, 1), sor(8, 6.0), ipf(1.5, 1)], 14.5),
-        (vec![ipf(3.0, 1), summary, raster.clone()], 5.0),
-        (vec![raster, ipf(1.0, 1)], 2.0),
+        (vec![crs(2222), ipf(3.0, 1)], 3.0, 3.0),
+        (vec![ipf(3.0, 1), sor(8, 6.0), ipf(1.5, 1)], 14.5, 4.5),
+        (vec![ipf(3.0, 1), summary, raster.clone()], 5.0, 5.0),
+        (vec![raster, ipf(1.0, 1)], 2.0, 2.0),
     ] {
         let text = json!({"pipeline": around(&files(&FILE, 0.0), &stages)}).to_string();
         let read = pipeline::read(text.as_bytes()).unwrap().pipeline;
         let sources = ByteSources::new(HttpSettings::default(), Environment::default());
         let catalog = Catalog::build(&read.catalog().files, &sources).unwrap();
         let plan = ReadPlan::new(&read, &catalog, &sources, ReadSettings::default(), &[]);
-        let found = plan.unwrap().chunks().buffer().width();
+        let buffer = plan.unwrap().chunks().buffer();
+        let (found, beyond) = (buffer.width(), buffer.reach() - buffer.width());
         assert!((found - width).abs() < 1e-9, "{stages:?}: {found}");
+        let tolerance = 2e-6 * radii;
+        assert!((beyond - tolerance).abs() < 1e-9, "{stages:?}: {beyond}");
     }
 }
 
@@ -353,6 +419,8 @@ fn a_radius_that_lasr_takes_for_its_square_is_told_once() {
              here with 2"
         ]
     );
+    let below = told(&[ipf(0.25, 2)]);
+    assert!(below.len() == 1 && below[0].contains("with 0.25 is found here with 0.5"));
     assert_eq!(told(&[ipf(1.0, 2), sor(8, 1.0)]), [""; 0]);
 }
 
@@ -454,18 +522,25 @@ fn large_fixtures_a_run_ends_in_the_middle_of_a_chunk() {
         all[2] = stage.clone();
         let mut all = all.clone();
         all.insert(2, json!({"algoname": "nothing", "loop": true}));
-        let began = Mutex::new(None);
-        let begin = || *began.lock().unwrap() = Some(Instant::now());
-        let after = || began.lock().unwrap().map(|began: Instant| began.elapsed());
-        let interrupted = || {
-            let is_late = after().is_some_and(|after| after > Duration::from_secs(2));
-            is_late.then_some(Signal::Interrupt)
-        };
-        let error = try_run(&all, 4, &begin, &interrupted).err();
-        assert!(error.is_some(), "{stage} ended before it was asked to stop");
-        let after = after().unwrap();
-        println!("{stage}: {after:?}");
-        assert!(after < Duration::from_secs(20), "{stage}: {after:?}");
+        let (begins, began) = channel();
+        let (ends, ended) = channel();
+        let asked = Arc::new(AtomicBool::new(false));
+        let is_asked = Arc::clone(&asked);
+        // A thread of its own: a stage that does not stop fails the test, which would
+        // else wait for it for hours.
+        std::thread::spawn(move || {
+            let begin = || begins.send(()).unwrap();
+            let interrupted = || is_asked.load(SeqCst).then_some(Signal::Interrupt);
+            let error = try_run(&all, 4, &begin, &interrupted).err();
+            let _ = ends.send(error);
+        });
+        began.recv_timeout(Duration::from_secs(600)).unwrap();
+        // In the middle of the stage.
+        let early = ended.recv_timeout(Duration::from_secs(2));
+        assert!(early.is_err(), "{stage} ended before it was asked to stop");
+        asked.store(true, SeqCst);
+        let error = ended.recv_timeout(Duration::from_secs(20));
+        assert!(matches!(error, Ok(Some(_))), "{stage}: {error:?}");
     }
     std::fs::remove_dir_all(folder).unwrap();
 }

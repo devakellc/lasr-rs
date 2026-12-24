@@ -428,7 +428,7 @@ fn values_that_are_refused() {
         ),
         (
             json!({"algoname": "classify_with_sor", "k": -8}),
-            "`k` must be a number of points from 0",
+            "`k` must be a number of neighbours from 2",
         ),
         (
             json!({"algoname": "classify_with_sor", "k": 2.5}),
