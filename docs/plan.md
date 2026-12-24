@@ -139,12 +139,14 @@ GitHub Actions on `devakellc/lasr-rs`.
   for Linux arm64 with `remote`, whose TLS crypto provider is native code, is
   checked at each release (P2b-4, QR-9).
 - Its minutes are billed, and the owner asked on 2026-12-24 to spend less on
-  them: 154 runs had cost about 57 dollars in two days, more than half of it
-  for macOS. So a draft runs nothing: the pull request is marked ready after
-  its review and after every check passed on the development machine, which are
-  those of Linux and those of 2.4. A change of documents alone runs nothing
-  here either. Nothing runs again on `main` after a merge that gives the tree
-  that was tested, but for a change of `Cargo.lock`, the toolchain or the
+  them: the 176 runs of the two days before had cost about 60 dollars at list
+  price, half of it for macOS. So a draft runs nothing: the pull request is
+  marked ready after its review and after every check passed on the development
+  machine, which are those of Linux and those of 2.4, and goes back to a draft
+  for a further change. A change of documents alone runs nothing here either. A
+  branch takes in `main` before its run, so that the merge gives the tree that
+  was tested, documents apart; it is not merged otherwise. So nothing runs
+  again on `main`, but for a change of `Cargo.lock`, the toolchain or the
   workflow, on which the caches depend. The workflow can be started by hand for
   a branch that needs macOS or Windows earlier.
 - On request, by the workflow `nightly.yml`: it has no schedule yet, so that
