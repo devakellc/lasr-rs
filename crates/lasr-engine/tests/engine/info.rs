@@ -481,7 +481,8 @@ fn a_first_file_that_cannot_be_read() {
         plan.map(|_| ()).map_err(|error| error.to_string())
     };
     let write = json!({"algoname": "write_las", "output": folder.text("a.las")});
-    for stage in [&summarise, &write] {
+    let ground = json!({"algoname": "classify_with_csf"});
+    for stage in [&summarise, &write, &ground] {
         let error = plan(&[stage.clone(), set.clone()]).unwrap_err();
         assert!(error.contains("broken.las"), "{error}");
     }

@@ -28,9 +28,9 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
   `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes LAS
   and LAZ files; `rasterize` with metrics, to GeoTIFF files and virtual rasters;
-  for noise `classify_with_ipf` and `classify_with_sor`; and `load_matrix` with
-  `transform_with`, which moves points by a matrix. The
-  [reference](docs/pipelines.md) describes each, with examples.
+  `classify_with_csf` for the ground; `classify_with_ipf` and `classify_with_sor`
+  for noise; and `load_matrix` with `transform_with`, which moves points by a
+  matrix. The [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 
@@ -56,6 +56,7 @@ notices first:
 - No `.lax` file is written beside the sources.
 - `classify_with_ipf` looks as far as its `radius`, lasR only as far as the square
   root of it.
+- `classify_with_csf` gives the same classes for every number of threads.
 - One raster for a run does not depend on how the run is cut into chunks.
 - A name of no attribute in `remove_attribute` or `keep_attributes` is told in a
   warning.

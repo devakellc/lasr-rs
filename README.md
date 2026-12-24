@@ -5,10 +5,10 @@ engine in Rust.
 
 Status: the engine and the command line are there, with the stages that read,
 filter, count, describe and write points, that change their attributes or their
-CRS, that find noise, that move them by a matrix and that make rasters of their
-metrics. There is no release yet. A pipeline with a stage that is not there is
-refused before anything is read. The [changelog](CHANGELOG.md) says what the
-first release has.
+CRS, that find noise and the ground, that move points by a matrix and that make
+rasters of their metrics. There is no release yet. A pipeline with a stage that
+is not there is refused before anything is read. The [changelog](CHANGELOG.md)
+says what the first release has.
 
 ## Installing
 

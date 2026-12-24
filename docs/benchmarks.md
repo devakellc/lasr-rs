@@ -3308,6 +3308,118 @@ what would be fetched without a shared cache.
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
 
+## P3c-3a: the cloth of `classify_with_csf`
+
+`lasr_algo::csf::classify` with the default parameters (ST-18), and lasR's class
+`CSF` with one thread, compiled from its source at `c16f7aa9` by GCC 15 with
+`-O2 -ffp-contract=off`. Measured on 2026-12-24 on 36 logical CPUs (18 cores) of
+a Xeon Platinum 8124M at 3.0 GHz, which other jobs shared: the load average was
+30 to 80. Seconds, without the reading of the points; the best of 3 runs for the
+first two clouds, one run for the third. The ground points of lasR and of
+lasr-rs are the same ones for the first two; for the third lasR's were not
+compared.
+
+| Points | Particles | Steps | lasR, 1 thread | 1 thread | 2 | 4 | 8 | 16 |
+|---|---|---|---|---|---|---|---|---|
+| `Topography.las`, 73,403 | 330,625 | up to 500 | 5.11 | 0.99 | 0.56 | 0.35 | | |
+| 200 m square of the first benchmark tile, 2,077,616 | 163,216 | 88 | 2.71 | 0.55 | 0.35 | 0.36 | | |
+| The whole tile, every tenth point, 4,524,333 | 4,016,016 | 173 | 156 | 19.6 | 10.3 | 6.6 | 4.7 | 4.5 |
+
+- One thread is about 5 to 8 times as fast as lasR: 8 rows are worked on side by
+  side, and their particles lie side by side in memory.
+- A thread gets 65,536 particles at least, so that the second cloud uses 2. The
+  wavefront gives 1.9, 2.9 and 4.2 times the speed on 2, 4 and 8 threads for the
+  third, and no more with 16: each thread stays some 100 columns of 2,004 behind
+  the one before.
+- On a machine with several times more work than CPUs, threads that wait for each
+  other lose more than they gain: at a load average of 290 the third cloud took
+  33 s on one thread and 179 s on 4, before the waiting was made more patient.
+  The result is the same.
+
+```sh
+cargo run --release -p lasr-algo --example csf -- <file.las> 2 4 8 16
+```
+
+### In chunks
+
+What a cloth of its own for each chunk of 100 m does to the classes, against one
+chunk, with the default parameters: how many points get another class, and in
+brackets how many of them lie more than 10 m from an edge. "Square" is 400 by
+400 m of the first benchmark tile, every fourth point, 1,957,907 of them;
+`Topography.las` has 73,403. lasR's buffer is 2.5 m. "One start and grid" is an
+experiment, whose changes to the kernel are not kept: every
+cloth starts at the height at which that of the one chunk does, and has its
+particles where that one has them (OQ-287).
+
+| Buffer, m | Points read, square | Square, as lasR | Square, one start and grid | `Topography.las`, as lasR | One start and grid |
+|---|---|---|---|---|---|
+| 0 | 1.00 | 33,224 (17,383) | 1,153 (15) | 3,414 (2,110) | 490 (48) |
+| 2.5 | 1.09 | 31,830 (16,594) | 273 (2) | 3,269 (2,069) | 281 (46) |
+| 5 | 1.18 | 30,997 (15,913) | 62 (1) | 3,316 (2,121) | 202 (37) |
+| 10 | 1.38 | 27,534 (14,647) | 53 (1) | 2,881 (1,827) | 67 (28) |
+| 20 | 1.82 | 23,245 (12,389) | 7 (0) | 2,825 (1,785) | 41 (25) |
+| 40 | 2.90 | 16,913 (9,563) | 0 (0) | 2,643 (1,657) | 6 (2) |
+
+- A wider buffer hardly helps while every cloth starts at the lowest point of its
+  own chunk. Of the points that change on the square with lasR's buffer 94 of
+  100 are ground in one chunk and not in many.
+- One start alone, on `Topography.las` with 2.5 m: 1,610; one grid alone: 2,946.
+  The chunks of the square lie on its grid already. In chunks of 100.3 m, with a
+  buffer of 5 m, as lasR 35,833 of its points change, with one start alone 9,470,
+  with one grid alone 31,024, and with both 273.
+- With a `cloth_resolution` of 1 m on `Topography.las` 5,659 points change with
+  lasR's buffer of 5 m and 4,078 with 40 m; more `iterations` change nothing.
+- `MixedConifer.las`, 37,657 points on nearly level ground, in chunks of 50 m: 9
+  with 2.5 m, and 2 with one start and grid.
+
+How far below its points a cloth starts matters too, when all share a start.
+One chunk against one chunk that starts lower, and what a run of chunks of 100
+m with a buffer of 5 m gets when all its cloths start that much lower than the
+lowest point:
+
+| Start, m lower | Steps, `Topography.las` | One chunk, points that change | Chunks against that one | Steps, square | One chunk, points that change | Chunks against that one |
+|---|---|---|---|---|---|---|
+| 0 | 82 | 0 | 202 | 144 | 0 | 62 |
+| 30 | 91 | 2,542 | | 138 | 20,929 | |
+| 100 | 129 | 4,931 | | 164 | 24,784 | |
+| 300 | 206 | 7,614 | 144 | 234 | 27,929 | 0 |
+| 1,000 | 403 | 9,288 | 136 | 440 | 28,966 | 0 |
+
+- A cloth falls 3.6 m a step at most with the default `time_step`, so 500 steps
+  are used up some 1,430 m away: at 10,000 m no point is ground, without an
+  error. With a `time_step` of 0.4 none is at 300 m.
+- Until it meets a point every particle of a cloth is at the same height. One
+  number computes that part to the bit, at no cost, and it need not count as
+  `iterations`: a start 10,000 m lower then changes 9,537 and 29,675 points
+  instead of taking the ground from all.
+- 14 copies of `Topography.las` in a row on a slope of 0.25, 1.0 km of relief
+  and 1,027,642 points, 164 chunks, a buffer of 5 m: 137,933 points change as
+  lasR, 133,428 with one grid alone, 4,467 with one start and grid. The cloths
+  take 105 steps on average as lasR, and 256 with one start, 441 at most, but
+  only 41 of these after they meet a point: 17.7 s when the others are computed
+  as one number, 84.8 s when not, and 35.7 s as lasR.
+- On a slope of 0.5, 2.0 km, the one chunk itself uses up its 500 steps, and
+  has no ground on the highest part.
+- One noise point 1,000 m below the ground, in one chunk, against one chunk
+  without it: as lasR 3,533 points of `Topography.las` and 83,757 of the square
+  change, and 9,420 and 84,104 when every cloth starts below it.
+- Neither is nearer to the ground class that the files bring. Of
+  `Topography.las` 15,463 points differ from it in one chunk, 14,036 in chunks
+  as lasR and 15,510 with one start and grid; of the square 311,927 in one
+  chunk, 311,327 in chunks as lasR and 311,950 with one start and grid. What one
+  start gives is that chunks do not show.
+
+Four cloths side by side on a pool of 8 threads (`Topography.las`, a
+`cloth_resolution` of 0.25 m, 60 steps, a load of 47 to 97): 2.9 to 3.5 s with one
+thread each, and 1.9 to 4.9 s when each may use all, for some 1.5 times the CPU
+time (D322).
+
+```sh
+cargo run --release -p lasr-algo --example csf -- <file.las> chunks 100 2.5 10 40
+cargo run --release -p lasr-algo --example csf -- <file.las> \
+    resolution=0.25 iterations=60 cloths=4 most=1 8
+```
+
 ## The engine beside lasR (P2a-4h)
 
 The whole engine (`lasr_engine::run`), with a stage that counts the points,

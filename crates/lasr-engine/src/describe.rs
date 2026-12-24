@@ -11,10 +11,11 @@
 //! (GPL-3.0, THIRD_PARTY.md), but where the specification says otherwise.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet, ipf, sor};
+use lasr_algo::{Function, MetricSet, csf, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -50,6 +51,10 @@ pub struct Description {
     /// Why a chunk must not be cut by the automatic split; `None` when it may
     /// be (EN-12).
     pub keeps_chunks: Option<KeepsChunks>,
+    /// What it has one of for each chunk, when its result depends on the extent of the
+    /// chunk, whatever the buffer; `None` when a buffer that is wide enough makes up
+    /// for it. The run warns when the automatic split cuts a chunk then (D333).
+    pub one_per_chunk: Option<OnePerChunk>,
     /// The memory it needs beside the cloud (EN-24).
     pub memory: Memory,
 }
@@ -180,6 +185,8 @@ pub enum Loads {
     Window,
     /// A `nothing` was not told to stream, or was told to loop.
     Asked,
+    /// A cloth is laid on all points at once (ST-18).
+    Cloth,
     /// What becomes of a point goes by the others around it (FX-23, FX-24).
     Neighbours,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
@@ -275,6 +282,24 @@ pub(crate) fn needs_one_chunk(
     Some((at, OneChunk::Buffer))
 }
 
+/// What a stage has one of for each chunk, on which its result depends (D333).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnePerChunk {
+    /// A cloth, which starts at the lowest point of the chunk (ST-18).
+    Cloth,
+    /// A threshold, by the distances of all its points (FX-23).
+    Threshold,
+}
+
+impl fmt::Display for OnePerChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cloth => "a cloth",
+            Self::Threshold => "a threshold",
+        })
+    }
+}
+
 /// An estimate of the memory that a stage needs for a chunk beside its cloud
 /// (EN-24), in bytes. The constants are those of the first build: OQ-7 is
 /// about them.
@@ -289,6 +314,8 @@ pub struct Memory {
     /// For each unit of area, in the square of the unit of the coordinates: the
     /// raster of a chunk that has a file of its own.
     pub per_area: f64,
+    /// The cloth that it lays over the core region and the buffer (ST-18).
+    pub cloth: Option<csf::Parameters>,
     /// For each unit of area, the raster that it gives to later stages, which stays
     /// until the chunk ends.
     pub product_per_area: f64,
@@ -389,6 +416,7 @@ fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
         | Operation::TransformWith { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
@@ -398,6 +426,10 @@ fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
+
+/// The masks of the points that get a class: all that match, those that lose theirs,
+/// the ground.
+const MASKS: f64 = 3.0;
 
 /// The flags of a point, as they were and as they are written anew
 /// (`lasr_algo::compact`).
@@ -409,6 +441,9 @@ const SAMPLE: f64 = 16.0;
 
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
+
+/// The coordinates of a point as numbers, and whether it is ground.
+const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
@@ -441,6 +476,7 @@ impl Description {
             buffer: None,
             needs_order: false,
             keeps_chunks: None,
+            one_per_chunk: None,
             memory: Memory::default(),
         };
         let d = &mut description;
@@ -574,6 +610,23 @@ impl Description {
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
             }
+            Operation::ClassifyWithCsf { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not ground keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Cloth);
+                d.one_per_chunk = Some(OnePerChunk::Cloth);
+                // As in lasR (`LASRcsf::need_buffer`), and no more: with other points
+                // the cloth is another one.
+                let width = 5.0 * f64::from(parameters.cloth_resolution);
+                d.buffer = Some(BufferNeed::of(width));
+                // The first of points equally near a particle is the ground there.
+                d.needs_order = true;
+                d.memory.per_point += CLOTHED + MASKS * MASK;
+                d.memory.cloth = Some(*parameters);
+            }
             Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
                 let class = canonical::CLASSIFICATION;
                 d.attributes.writes = set([class.name()]);
@@ -592,6 +645,7 @@ impl Description {
                     d.memory.per_point += for_each(|n| ipf::bytes(n, n));
                 } else {
                     d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    d.one_per_chunk = Some(OnePerChunk::Threshold);
                     // The mean of all distances (D254).
                     d.needs_order = true;
                     // The buffers of the threads are in `Execute::needs`.

@@ -135,8 +135,10 @@ The points are processed in chunks, several at once. A chunk is, in this order:
 
 Each point belongs to exactly one chunk, also on an edge that two share. A chunk
 without `chunk` or queries that is too large for a COPC file or an EPT dataset
-is cut further along its octree when no stage could tell: the result is the
-same.
+is cut further along its octree, unless a stage gives something for each chunk.
+The result is the same, but for the few stages that judge a chunk as a whole,
+`classify_with_csf` and `classify_with_sor`: a warning names them then, and with
+`chunk` nothing is cut.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
@@ -331,6 +333,48 @@ It has no keys and needs a reader before it.
 ```
 
 Unlike lasR: values that are set later are kept.
+
+### `classify_with_csf`
+
+Gives a class to the ground points. It is the cloth simulation filter (CSF): the
+points are turned upside down, a cloth falls on them, and those near the cloth
+are ground.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `class_threshold` | 0.5 | How near to the cloth a point must be, in height |
+| `cloth_resolution` | 0.5 | The distance between the threads of the cloth; a larger one is quicker and coarser |
+| `rigidness` | 1 | How stiff the cloth is, from 0; steep ground needs a soft one |
+| `iterations` | 500 | The most steps that it falls |
+| `time_step` | 0.65 | The time of a step |
+| `slope_smooth` | `false` | Lays the cloth on steep slopes that it did not reach |
+| `class` | 2 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that the cloth sees and that can get the class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. Points that have `class` already are set to 0
+first, and those of class 9, water, keep it. It reads a buffer of 5 times
+`cloth_resolution` by itself.
+
+Every chunk has a cloth of its own, which starts at its lowest point, so that a
+few classes differ when the chunks are others. Leave noise far below the ground
+out first, by the filter or with a stage for noise: one such point holds the
+cloth up. A warning says when a cloth still fell at the end of its steps, and
+ground is therefore missing.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_csf", "cloth_resolution": 1,
+     "filter": "Classification != 7"},
+    {"algoname": "summarise", "filter": "Classification == 2"}
+  ]
+}
+```
+
+Unlike lasR: the classes do not depend on the number of threads.
 
 ### `classify_with_ipf`
 
@@ -957,7 +1001,7 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
-| `classify_with_csf`, `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
+| `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

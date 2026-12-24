@@ -123,7 +123,9 @@ pub(crate) fn change(
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
         // Of some of the points.
-        Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+        Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. } => {
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
