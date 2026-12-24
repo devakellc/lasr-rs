@@ -617,3 +617,41 @@ impl Merged {
         merged.map_err(|error| Error::Run(Box::new(error)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use lasr_core::BoundingBox;
+
+    use super::*;
+    use crate::platform::Signal;
+
+    /// A signal ends a write at the next tile, with the error of the signal and not
+    /// that of a file.
+    #[test]
+    fn a_raster_is_written_while_the_run_goes_on() {
+        let bounds = BoundingBox::new(0.0, 0.0, 2000.0, 100.0).unwrap();
+        let grid = Grid::aligned(&bounds, 1.0).unwrap();
+        let layout = Layout::new(grid, [("max".to_owned(), crate::raster::Merge::Max)]);
+        let store = Store::in_memory(layout.unwrap());
+        let asked = AtomicU32::new(0);
+        let check = || match asked.fetch_add(1, Ordering::Relaxed) {
+            0 | 1 => Ok(()),
+            _ => Err(Error::Interrupted(Signal::Interrupt)),
+        };
+        let cells = Checked {
+            cells: &store,
+            check: &check,
+            stopped: Mutex::default(),
+        };
+        let location = Location::Local("a.tif".into());
+        let plan = GeoTiffPlan::new(&location, &grid, ["max".to_owned()], None).unwrap();
+        assert!(grid.tile_cols() > 3);
+        let written = plan.write(&cells, None, 2, io::Cursor::new(Vec::new()));
+        assert!(written.is_err());
+        assert_eq!(asked.load(Ordering::Relaxed), 3);
+        let stopped = cells.stopped.into_inner().unwrap();
+        assert!(matches!(stopped, Some(Error::Interrupted(_))));
+    }
+}

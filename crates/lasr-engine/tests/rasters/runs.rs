@@ -4,10 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lasr_engine::engine::{Ended, Engine, Message};
+use lasr_engine::engine::{Ended, Engine, Message, Needs, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::corpus::{self, CASES, Image, LARGE_CASES, is_as_lasr};
@@ -486,6 +487,94 @@ fn an_interrupted_run_leaves_no_raster() {
         assert!(made.ended.message.is_some(), "{most} of {asked}");
         assert_eq!(made.files["a.tif"], b"before");
     }
+}
+
+/// D269: what a chunk that streams has merged could not be taken back, so that with
+/// `--keep-going` a chunk that fails after its last point, or as it commits, has added
+/// nothing yet.
+#[test]
+fn a_chunk_that_fails_late_leaves_nothing_in_the_raster() {
+    let raster = |fails: Option<(&'static str, usize)>, method: &str| {
+        let dir = Dir::new();
+        let stages = json!([
+            {"algoname": "rasterize", "res": 5, "window": 5, "method": [method],
+             "output": dir.text("a.tif")},
+            {"algoname": "filter", "filter": ["Z < 0"]}]);
+        let input = Input::new(&super::made::tiles(), &json!({}), &stages);
+        let plan = input.plan();
+        let call = |call: &'static str, chunk: Option<&StageChunk<'_>>| match chunk {
+            Some(chunk) if fails == Some((call, chunk.plan().place())) => {
+                Err(Error::Stage("it fails".into()))
+            }
+            _ => Ok(()),
+        };
+        let engine = super::made::hooked(&plan, Needs::default(), &call);
+        let (pool, files) = (pool(2), OutputFiles::new(false, None).unwrap());
+        let ended = run(engine, &pool, &files, |settings| settings.keep_going = true);
+        assert_eq!(ended.message, None);
+        assert_eq!(ended.failed.len(), usize::from(fails.is_some()));
+        let image = image(&std::fs::read(dir.0.join("a.tif")).unwrap());
+        // By the side of the edge between the tiles, but for the cells at it.
+        let mut sides = [0, 0];
+        for (i, &value) in image.bands[0].1.iter().enumerate() {
+            let west = image.origin[0] + 5.0 * (i as u64 % image.size[0]) as f64;
+            if value != -9999.0 && !(1095.0..=1100.0).contains(&west) {
+                sides[usize::from(west > 1100.0)] += 1;
+            }
+        }
+        sides
+    };
+    for method in ["count", "z_mean"] {
+        let [west, east] = raster(None, method);
+        assert!(west > 0 && east > 0);
+        for call in ["take", "end", "commit"] {
+            assert_eq!(
+                raster(Some((call, 0)), method),
+                [0, east],
+                "{method}, {call}"
+            );
+            assert_eq!(
+                raster(Some((call, 1)), method),
+                [west, 0],
+                "{method}, {call}"
+            );
+        }
+    }
+}
+
+/// FX-14, and bands of several attributes: a cell whose points the filter rejects all
+/// has the default in every band, one without points none; each band is that of a
+/// raster of its own.
+#[test]
+fn the_default_and_the_attribute_of_each_band() {
+    let of = |methods: &[&str], filter: &str| {
+        let made = in_two_ways(&|dir| {
+            let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+                "method": methods, "filter": [filter], "default_value": -1,
+                "output": dir.text("a.tif")});
+            let text = super::made::text(&super::made::tiles(), &json!({}), &json!([stage]));
+            String::from_utf8(text).unwrap()
+        });
+        made.image("a.tif").bands
+    };
+    let methods = ["z_mean", "gpstime_mean", "count", "z_sum"];
+    let bands = of(&methods, "Z > 110");
+    let every = of(&methods, "");
+    for (band, method) in methods.iter().enumerate() {
+        // With a mean beside it, so that a count does not stream (FX-13).
+        assert!(
+            bands[band] == of(&[method, "z_mean"], "Z > 110")[0],
+            "{method}"
+        );
+        let defaults = bands[band].1.iter().zip(&every[band].1);
+        let mut found = 0;
+        for (&value, &whole) in defaults {
+            assert_eq!(value == -9999.0, whole == -9999.0, "{method}");
+            found += usize::from(value == -1.0);
+        }
+        assert!(found > 0, "{method}");
+    }
+    assert!(bands[0].1 != bands[1].1);
 }
 
 /// IO-56: the file that describes the old raster goes with it.
