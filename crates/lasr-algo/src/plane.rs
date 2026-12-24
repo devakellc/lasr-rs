@@ -69,6 +69,14 @@ impl Place {
         let [x, y] = self.0.map(|v| i32::try_from(v.div_euclid(PARTS)).ok());
         Some([x?, y?])
     }
+
+    /// The same, but beyond the numbers that can be stored the last of them.
+    #[inline]
+    pub(crate) fn nearest(self) -> Site {
+        let (least, most) = (i64::from(i32::MIN), i64::from(i32::MAX));
+        self.0
+            .map(|v| v.div_euclid(PARTS).clamp(least, most) as i32)
+    }
 }
 
 impl From<Site> for Place {

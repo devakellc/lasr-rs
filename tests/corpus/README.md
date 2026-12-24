@@ -149,8 +149,8 @@ check an error or a crash.
   scales in chunks, tiles around an empty corner, points on cell lines,
   negative coordinates, `dsm()`.
 - The stages of phase 3, on one thread. `load_matrix` and `transform_with` a
-  matrix (`transform_matrix_*`, `load_matrix_check`); `load_raster` with a file on
-  the grid, one beside it with two bands, and one that meets no chunk
+  matrix (`transform_matrix_*`, `load_matrix_check`); `load_raster` with a file
+  on the grid, one beside it with two bands, and one that meets no chunk
   (`load_raster_*`); `triangulate` and rasters of it, whole and in chunks, with
   `max_edge` above and below 0, of an attribute, of no ground, on a lattice
   (`dtm_*`, `chm_tin_first`); `transform_with` a triangulation or a raster, also

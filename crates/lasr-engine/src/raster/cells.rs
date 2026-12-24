@@ -792,6 +792,12 @@ impl ChunkCells {
         })
     }
 
+    /// Whether a cell is one of the aligned core region of the chunk, or of the window
+    /// that later stages see.
+    pub fn is_aligned(&self, cell: Cell) -> bool {
+        self.parts.aligned.contains(cell)
+    }
+
     /// Whether the mask of a circle blanks a cell (DM-31): the only cells that a
     /// metric that streams does not write in a merged raster (DM-30).
     pub fn is_blank(&self, cell: Cell) -> bool {

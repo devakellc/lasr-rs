@@ -12,6 +12,7 @@
 //! - `runs`: `rasterize` on the engine of the product: the files that it writes
 //!   for the cases, against those cells and the rasters of `engine`, and how a
 //!   run with rasters ends;
+//! - `dtm`: `rasterize` with `connect`, the values of a triangulation;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
 //! - `spikefree`: that stage against its kernel, in chunks against one, under queries
 //!   and behind a matrix;
@@ -30,6 +31,7 @@ mod golden;
 
 mod corpus;
 mod cuts;
+mod dtm;
 mod engine;
 mod filtered;
 mod gaps;
