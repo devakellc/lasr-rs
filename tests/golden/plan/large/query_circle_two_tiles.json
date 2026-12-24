@@ -8,6 +8,7 @@
   "kept_whole_by": "stage 3, 'write_las': it writes a file for each chunk",
   "memory": {"budget":4294967296,"chunks":3221225472},
   "mode": "loaded",
+  "requested": {"bytes":0,"requests":0},
   "sources": [
     {"kind":"laz","location":"lasr/bcts/bcts_1.laz","point_count":531662},
     {"kind":"laz","location":"lasr/bcts/bcts_2.laz","point_count":823945},

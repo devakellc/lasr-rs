@@ -1,0 +1,37 @@
+mode         loaded, each chunk in memory at once
+threads      1
+memory       4.0 GiB, of which 3.0 GiB for chunks
+buffer       0
+sources      4
+chunks       4
+  whole      4: stage 2, 'stop_if': it tests the index or the box of each chunk
+attributes   X, Y, Z, Intensity, ReturnNumber, NumberOfReturns, Classification, Synthetic, Withheld
+left out     UserData, PointSourceID, ScanAngle, gpstime, EdgeOfFlightline, ScanDirectionFlag, Keypoint
+estimate
+  decoded    823945 points
+  kept       up to 823945 points
+  read       3.5 MiB
+  memory     27.8 MiB at most for a chunk, bcts_2
+chunk 0, bcts_1
+  x          885022.37 to 885210.15
+  y          629157.18 to 629399.99
+  sources    1
+  stopped    at stage 2, 'stop_if'
+  points     none is read
+chunk 1, bcts_2
+  x          885024.09 to 885217.09
+  y          629400 to 629699.99
+  sources    1
+  points     up to 823945, in 27.8 MiB of memory
+chunk 2, bcts_3
+  x          885026.3 to 885223.96
+  y          629700 to 629999.99
+  sources    1
+  stopped    at stage 2, 'stop_if'
+  points     none is read
+chunk 3, bcts_4
+  x          885028.41 to 885228.88
+  y          630000 to 630219.48
+  sources    1
+  stopped    at stage 2, 'stop_if'
+  points     none is read

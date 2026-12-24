@@ -11,6 +11,7 @@
   "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
   "memory": {"budget":4294967296,"chunks":3221225472},
   "mode": "loaded",
+  "requested": {"bytes":0,"requests":0},
   "sources": [
     {"kind":"las","location":"lasr/Topography.las","point_count":73403}
   ],

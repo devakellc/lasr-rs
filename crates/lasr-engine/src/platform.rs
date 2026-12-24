@@ -41,6 +41,12 @@ pub fn available_memory() -> Option<u64> {
     }
 }
 
+/// The physical memory of the machine, whatever a control group leaves of it.
+/// `None` when the system does not tell.
+pub fn total_memory() -> Option<u64> {
+    system::total()
+}
+
 /// What the process holds in physical memory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProcessMemory {
@@ -434,6 +440,10 @@ mod system {
         kilobytes(&fs::read_to_string("/proc/meminfo").ok()?, "MemAvailable")
     }
 
+    pub(super) fn total() -> Option<u64> {
+        kilobytes(&fs::read_to_string("/proc/meminfo").ok()?, "MemTotal")
+    }
+
     pub(super) fn process() -> Option<ProcessMemory> {
         let status = fs::read_to_string("/proc/self/status").ok()?;
         let resident = kilobytes(&status, "VmRSS")?;
@@ -631,6 +641,19 @@ mod system {
     pub(super) use super::signal::Handler;
 
     /// The free, inactive and purgeable pages.
+    pub(super) fn total() -> Option<u64> {
+        // SAFETY: these take a number and give one, -1 when it is not known.
+        let (pages, size) = unsafe {
+            (
+                libc::sysconf(libc::_SC_PHYS_PAGES),
+                libc::sysconf(libc::_SC_PAGESIZE),
+            )
+        };
+        u64::try_from(pages)
+            .ok()?
+            .checked_mul(u64::try_from(size).ok()?)
+    }
+
     pub(super) fn available() -> Option<u64> {
         // The call gives a right to the port each time, which counts: it is
         // asked for once.
@@ -717,12 +740,20 @@ mod system {
     use super::{FIRST, ProcessMemory, Signal};
 
     pub(super) fn available() -> Option<u64> {
+        status().map(|status| status.ullAvailPhys)
+    }
+
+    pub(super) fn total() -> Option<u64> {
+        status().map(|status| status.ullTotalPhys)
+    }
+
+    fn status() -> Option<MEMORYSTATUSEX> {
         // SAFETY: a structure of integers, which zero bytes are a value of.
         let mut status: MEMORYSTATUSEX = unsafe { MaybeUninit::zeroed().assume_init() };
         status.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
         // SAFETY: `status` says how long it is, and lives through the call.
         let done = unsafe { GlobalMemoryStatusEx(&raw mut status) };
-        (done != FALSE).then_some(status.ullAvailPhys)
+        (done != FALSE).then_some(status)
     }
 
     pub(super) fn process() -> Option<ProcessMemory> {

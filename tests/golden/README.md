@@ -33,6 +33,7 @@ tests/golden/
   plan/<case>.json         what lasr plan --json prints for a case of the corpus
   plan/<case>.txt          what lasr plan prints for it, of some cases
   plan/large/<case>.json   the same for a case over the data directory
+  plan/made/<name>.*       both for pipelines that plan.rs makes
   laz/made/<writer>/<name>.laz       a LAZ file laszip or PDAL made (laz.py)
   laz/made/<writer>/<name>.laz.json  its summary, as for <case>/<name>.laz.json
   laz/data/<path>.json     the summary of the LAZ fixture tests/data/<path>

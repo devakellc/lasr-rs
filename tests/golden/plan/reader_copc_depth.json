@@ -8,6 +8,7 @@
   "kept_whole_by": null,
   "memory": {"budget":4294967296,"chunks":3221225472},
   "mode": "streaming",
+  "requested": {"bytes":0,"requests":0},
   "sources": [
     {"kind":"copc","location":"synthetic/pdrf6/dataset.copc.laz","point_count":3002}
   ],

@@ -1,0 +1,19 @@
+mode         loaded, each chunk in memory at once
+threads      1
+memory       4.0 GiB, of which 3.0 GiB for chunks
+buffer       8
+sources      2
+chunks       1
+  whole      1: they own points of several sources
+attributes   X, Y, Z
+left out     Intensity, ReturnNumber, NumberOfReturns, Classification, UserData, PointSourceID, ScanAngle, gpstime, EdgeOfFlightline, ScanDirectionFlag, Synthetic, Keypoint, Withheld
+estimate
+  decoded    225 points
+  kept       up to 188 points
+  read       6.2 KiB
+  memory     13.3 KiB at most for a chunk, west_0
+chunk 0, west_0
+  x          1050 to 1150
+  y          2010 to 2090
+  sources    2
+  points     up to 188, in 13.3 KiB of memory

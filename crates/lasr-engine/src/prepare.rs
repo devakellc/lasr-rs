@@ -92,19 +92,28 @@ pub struct Settings {
     pub progress: bool,
 }
 
+/// What the system says of the machine.
+struct Machine {
+    /// The threads that can run at once.
+    threads: io::Result<NonZeroUsize>,
+    /// The memory that the process may use now.
+    available: Option<u64>,
+    /// The memory that there is.
+    memory: Option<u64>,
+}
+
 impl Settings {
-    /// `available` is what the system says of its threads and of its memory.
     fn new(
         options: &RunOptions,
         pipeline: &Pipeline,
-        available: (io::Result<NonZeroUsize>, Option<u64>),
+        machine: Machine,
         warnings: &mut Vec<String>,
     ) -> Self {
         let mut of_run = pipeline.options().clone();
         if let Some(threads) = options.threads {
             of_run.ncores = NonZeroUsize::new(threads);
         }
-        let (threads, warning) = runner::threads(&of_run, available.0);
+        let (threads, warning) = runner::threads(&of_run, machine.threads);
         warnings.extend(warning.map(|w| w.to_string()));
         if let Some(asked) = options.threads.filter(|&asked| asked > threads.get()) {
             warnings.push(format!(
@@ -113,10 +122,18 @@ impl Settings {
             ));
         }
         let memory = options.memory.unwrap_or_else(|| {
-            let (memory, warning) = runner::default_budget(available.1);
+            let (memory, warning) = runner::default_budget(machine.available);
             warnings.extend(warning.map(|w| w.to_string()));
             memory
         });
+        if let (Some(asked), Some(total)) = (options.memory, machine.memory)
+            && asked > total
+        {
+            warnings.push(format!(
+                "`--memory` gives {asked} bytes, more than the {total} of this machine: the run may \
+                 use more than there is"
+            ));
+        }
         let mut http = HttpSettings::default();
         if let Some(ceiling) = options.io_concurrency {
             http.scheduler.ceiling = ceiling.get();
@@ -249,9 +266,12 @@ impl Prepared {
         let text = text_of(path)?;
         let Document { pipeline, warnings } = pipeline::read(&text)?;
         let mut warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
-        let memory = options.memory.or_else(platform::available_memory);
-        let available = (thread::available_parallelism(), memory);
-        let settings = Settings::new(&options, &pipeline, available, &mut warnings);
+        let machine = Machine {
+            threads: thread::available_parallelism(),
+            available: platform::available_memory(),
+            memory: platform::total_memory(),
+        };
+        let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
         // A pipe holds nothing that an output could replace.
         let is_file = path.metadata().is_ok_and(|m| m.is_file());
         Ok(Self {
@@ -409,13 +429,25 @@ mod tests {
     const TEXT: &[u8] = br#"{"processing": {"ncores": [4]}, "pipeline": [
         {"algoname": "build_catalog", "files": ["a.las"]}, {"algoname": "reader"}]}"#;
 
+    /// The text of a pipeline that has no progress.
+    const QUIET: &[u8] = br#"{"processing": {"progress": false}, "pipeline": [
+        {"algoname": "build_catalog", "files": ["a.las"]}, {"algoname": "reader"}]}"#;
+
     fn settings(options: RunOptions, threads: usize) -> (Settings, Vec<String>) {
-        let pipeline = pipeline::read(TEXT).unwrap().pipeline;
+        settings_of(TEXT, options, threads)
+    }
+
+    fn settings_of(text: &[u8], options: RunOptions, threads: usize) -> (Settings, Vec<String>) {
+        let pipeline = pipeline::read(text).unwrap().pipeline;
         let mut warnings = Vec::new();
         let threads = NonZeroUsize::new(threads);
         let threads = threads.ok_or_else(|| io::Error::other("unknown"));
-        let available = (threads, Some(10 << 30));
-        let settings = Settings::new(&options, &pipeline, available, &mut warnings);
+        let machine = Machine {
+            threads,
+            available: Some(10 << 30),
+            memory: Some(16 << 30),
+        };
+        let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
         (settings, warnings)
     }
 
@@ -448,6 +480,76 @@ mod tests {
         assert_eq!(scheduler.reserved_bytes(), 1 << 29);
         assert_eq!(scheduler.ceiling, 3);
         assert!(settings.reads.allow_missing && settings.keep_going && !settings.progress);
+    }
+
+    #[test]
+    fn progress_is_that_of_the_pipeline_unless_an_option_says() {
+        for (asked, shown) in [(None, false), (Some(true), true), (Some(false), false)] {
+            let options = RunOptions {
+                progress: asked,
+                ..RunOptions::default()
+            };
+            assert_eq!(settings_of(QUIET, options, 1).0.progress, shown);
+        }
+    }
+
+    /// The machine of these tests has 16 GiB.
+    #[test]
+    fn a_budget_beyond_the_machine_is_told() {
+        for (memory, count) in [(16 << 30, 0), ((16 << 30) + 1, 1)] {
+            let options = RunOptions {
+                memory: Some(memory),
+                ..RunOptions::default()
+            };
+            let (settings, warnings) = settings(options, 8);
+            assert_eq!(settings.memory, memory);
+            assert_eq!(warnings.len(), count, "{warnings:?}");
+        }
+    }
+
+    #[test]
+    fn a_pipeline_that_is_too_long() {
+        let path = std::env::temp_dir().join(format!("lasr-long-{}.json", std::process::id()));
+        let file = File::create(&path).unwrap();
+        file.set_len(MAX_PIPELINE_BYTES + 1).unwrap();
+        let too_long = text_of(&path);
+        file.set_len(5).unwrap();
+        let text = text_of(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(too_long, Err(Refused::PipelineTooLong)));
+        assert_eq!(text.unwrap(), [0; 5]);
+    }
+
+    /// `--keep-partial` reaches the files that a run creates.
+    #[test]
+    fn incomplete_files_are_kept_when_asked() {
+        let dir = std::env::temp_dir().join(format!("lasr-prepare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipeline = dir.join("p.json");
+        let las = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/edges/tiles/west.las"
+        );
+        let text = String::from_utf8(TEXT.to_vec()).unwrap();
+        let text = text.replace("a.las", &las.replace('\\', "/"));
+        std::fs::write(&pipeline, text).unwrap();
+        for keep_partial in [false, true] {
+            let options = RunOptions {
+                keep_partial,
+                report: Some(dir.join("r.json")),
+                ..RunOptions::default()
+            };
+            let prepared = Prepared::read(&pipeline, options).unwrap();
+            let catalog = prepared.catalog().unwrap();
+            let planned = prepared.plan(&catalog).unwrap();
+            drop(
+                prepared
+                    .files
+                    .create(planned.texts.report.as_ref().unwrap()),
+            );
+            assert_eq!(prepared.files.end().kept.len(), usize::from(keep_partial));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The number of the command line goes before that of the pipeline, by the

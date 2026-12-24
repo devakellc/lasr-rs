@@ -61,7 +61,11 @@ const LARGE: &[&str] = &[
 ];
 
 /// Those whose text is compared too.
-const TEXTS: &[&str] = &["summarise_l_shape_chunks", "write_las_ept_query"];
+const TEXTS: &[&str] = &[
+    "summarise_l_shape_chunks",
+    "write_las_ept_query",
+    "stop_if_outside",
+];
 
 const MACHINE: [&str; 2] = ["--threads=1", "--memory=4G"];
 
@@ -112,6 +116,20 @@ fn lasr(directory: &Path, arguments: &[&str]) -> Output {
         .stdin(Stdio::null())
         .output()
         .expect("lasr does not start")
+}
+
+/// Copies a directory of files and of directories of files.
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
 }
 
 /// Runs `lasr` in `tests/data`: its exit status, standard output and standard
@@ -220,6 +238,159 @@ fn large_fixtures_have_plans() {
     let data = PathBuf::from(std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA"));
     let golden = repository().join("tests/golden/plan/large");
     compare(LARGE, "@DATA@/", &data, &golden);
+}
+
+/// Plans that no case of the corpus has, in loaded mode with a stage that lets
+/// chunks be cut: a circle, a chunk of several files, one that is small enough,
+/// one that is split, and more chunks than the text lists. The dataset that is
+/// split is one of the fixtures, whose hierarchy says 10,000 times the points of the
+/// tiles that a plan does not open.
+#[test]
+fn plans_of_other_pipelines() {
+    let bless = std::env::var_os("LASR_RS_BLESS").is_some();
+    let golden = repository().join("tests/golden/plan/made");
+    let scratch = Scratch::new();
+    let from = data().join("synthetic/pdrf6/ept");
+    copy_folder(&from, &scratch.0.join("large"));
+    for page in ["0-0-0-0", "1-1-0-0"] {
+        let page = scratch.0.join(format!("large/ept-hierarchy/{page}.json"));
+        let text = fs::read_to_string(&page).unwrap();
+        // Of each line `"<node>": <points>,`, where -1 is a page of its own.
+        let lines = text.lines().map(|line| {
+            let digits = line.trim_end_matches(',');
+            // The tile that is opened for its header keeps its count.
+            if line.contains("0-0-0-0")
+                || digits.ends_with("-1")
+                || !digits.ends_with(|c: char| c.is_ascii_digit())
+            {
+                return line.to_owned();
+            }
+            format!("{digits}0000{}", &line[digits.len()..])
+        });
+        fs::write(&page, lines.collect::<Vec<_>>().join("\n")).unwrap();
+    }
+    let ept = fs::read_to_string(scratch.0.join("large/ept.json")).unwrap();
+    let ept = ept.replace("\"points\": 3002", "\"points\": 29710031");
+    fs::write(scratch.0.join("large/ept.json"), ept).unwrap();
+    for name in ["west.las", "east.las"] {
+        let from = data().join("synthetic/edges/tiles").join(name);
+        fs::copy(from, scratch.0.join(name)).unwrap();
+    }
+    copy_folder(&from, &scratch.0.join("small"));
+
+    let tiles = r#""west.las", "east.las""#;
+    let circle = r#", "xcenter": [1050], "ycenter": [2050], "radius": [20]"#;
+    let both = r#", "xmin": [1050], "ymin": [2010], "xmax": [1150], "ymax": [2090]"#;
+    let mut faults = Vec::new();
+    let mut expected = BTreeSet::new();
+    for (name, files, chunk, reader) in [
+        ("circle", tiles, 0, circle),
+        ("sources", tiles, 0, both),
+        ("fits", r#""small/ept.json""#, 0, ""),
+        ("split", r#""large/ept.json""#, 0, ""),
+        ("many", tiles, 30, ""),
+    ] {
+        let text = format!(
+            r#"{{"pipeline": [
+            {{"algoname": "build_catalog", "files": [{files}], "chunk": {chunk}}},
+            {{"algoname": "reader"{reader}}},
+            {{"algoname": "rasterize", "res": 4, "window": 12, "method": ["z_mean"],
+              "output": "never-made/a.tif"}}]}}"#
+        );
+        let file = scratch.write("pipeline.json", text);
+        for (form, end) in [(&["--json"][..], "json"), (&[], "txt")] {
+            let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..], form].concat());
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
+            let printed = String::from_utf8(output.stdout).unwrap();
+            let path = golden.join(format!("{name}.{end}"));
+            if bless {
+                fs::create_dir_all(&golden).unwrap();
+                fs::write(&path, printed).unwrap();
+            } else if fs::read_to_string(&path).ok().as_ref() != Some(&printed) {
+                faults.push(format!("{} differs: {printed}", path.display()));
+            }
+            expected.insert(format!("{name}.{end}"));
+        }
+    }
+    let there = fs::read_dir(&golden)
+        .unwrap()
+        .map(|e| e.unwrap().file_name());
+    let there: BTreeSet<String> = there.map(|name| name.into_string().unwrap()).collect();
+    assert_eq!(there, expected);
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+/// The other files that a run writes are claimed (EN-35): none replaces an input
+/// or another output.
+#[test]
+fn the_files_of_the_pipeline_replace_nothing() {
+    let scratch = Scratch::new();
+    let good = pipeline(WEST, SUMMARISE);
+    let report = scratch.0.join("r.json");
+    let report = report.to_str().unwrap();
+    let as_json = report.replace('\\', "\\\\");
+    for key in ["log_file", "progress_file", "profile_file"] {
+        for (target, options) in [
+            (WEST, &[][..]),
+            (&format!("\"{as_json}\""), &["--report", report]),
+        ] {
+            let of_run = format!("{{\"processing\": {{\"{key}\": {target}}},");
+            let file = scratch.write("p.json", good.replacen('{', &of_run, 1));
+            for command in ["run", "plan"] {
+                let (status, out, error) = run(&[&[command, &file], options].concat());
+                assert_eq!((status, out.as_str()), (Some(2), ""), "{key}: {error}");
+                assert!(error.contains(key), "{error}");
+            }
+        }
+    }
+}
+
+/// What the catalog warns of is told before the error that refuses the plan.
+#[test]
+fn warnings_come_before_a_refusal() {
+    let scratch = Scratch::new();
+    let source = r#""synthetic/defects/vlr_count_too_large.las""#;
+    let writer = format!(r#", {{"algoname": "write_las", "output": {source}}}"#);
+    let file = scratch.write("p.json", pipeline(source, &writer));
+    let (status, _, error) = run(&["plan", &file]);
+    assert_eq!(status, Some(2));
+    let lines: Vec<&str> = error.lines().collect();
+    assert_eq!(lines.len(), 2, "{error}");
+    assert!(
+        lines[0].starts_with("warning: ") && lines[0].contains("counts 3"),
+        "{error}"
+    );
+    assert!(lines[1].starts_with("error: "), "{error}");
+}
+
+/// A source is closed once no chunk to come reads it: a plan over more files than
+/// the process may have open goes through.
+#[cfg(unix)]
+#[test]
+fn a_plan_over_more_files_than_may_be_open() {
+    let scratch = Scratch::new();
+    let west = fs::read(data().join("synthetic/edges/tiles/west.las")).unwrap();
+    fs::create_dir(scratch.0.join("tiles")).unwrap();
+    for i in 0..400 {
+        scratch.write(&format!("tiles/{i}.las"), &west);
+    }
+    let text = pipeline(r#""tiles""#, SUMMARISE)
+        .replace(r#""files""#, r#""independent_files": true, "files""#);
+    let file = scratch.write("p.json", text);
+    let limited = format!(
+        "ulimit -n 200 && exec '{}' plan '{file}' --json",
+        env!("CARGO_BIN_EXE_lasr")
+    );
+    let output = Command::new("sh")
+        .args(["-c", &limited])
+        .current_dir(&scratch.0)
+        .output()
+        .unwrap();
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(out.matches(r#""index":"#).count(), 400);
 }
 
 /// Every option is taken by both commands, and none of them has a file written.
@@ -333,6 +504,13 @@ fn warnings_of_a_plan() {
         1,
     );
     let file = scratch.write("p.json", text);
+    // More than any machine has.
+    let (_, _, error) = run(&["plan", &file, "--threads=1", "--memory=1000000T"]);
+    let of_memory = error.lines().nth(1).unwrap();
+    assert!(
+        of_memory.starts_with("warning: `--memory` gives "),
+        "{error}"
+    );
     for (command, status, last) in [("plan", 0, 0), ("run", 1, 1)] {
         let (given, out, error) = run(&[command, &file, "--threads", "1000000"]);
         assert_eq!(given, Some(status), "{error}");
@@ -361,6 +539,10 @@ fn a_chunk_beyond_the_budget() {
     assert!(out.contains(r#""chunks_over_memory":1"#), "{out}");
     assert!(
         error.starts_with("warning: 1 of 1 chunks need more memory than the 512.0 KiB"),
+        "{error}"
+    );
+    assert!(
+        error.ends_with("; the `chunk` option makes smaller chunks\n"),
         "{error}"
     );
 }

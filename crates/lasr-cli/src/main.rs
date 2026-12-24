@@ -51,7 +51,8 @@ Options of `run` and `plan`:
                         without it, 60 % of what is available
   --io-concurrency N    most requests in flight, 1 to 1024; without it, 64
   --temp-dir DIR        directory of scratch files, instead of beside the outputs
-  --allow-missing       leave out what a dataset lists and does not have
+  --allow-missing       leave out tiles, nodes and hierarchy pages of EPT and
+                        COPC that are missing, not files of a VPC
   --keep-going          go on after a chunk that failed
   --keep-partial        keep incomplete outputs after a failure
   --report FILE         write a report of the run, as JSON

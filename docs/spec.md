@@ -3471,7 +3471,9 @@ Before reading any point the planner decides what to read and how.
   `-depth` and without (IO-34). They are reported when the units of the chunk
   are listed. What a local source says is known here: a local COPC file is
   opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
-  so that a damaged page is refused.
+  so that a damaged page is refused. Whether a file can be written where an
+  output goes, on a full disk or in a directory without the permission, is not
+  looked at here: only a write shows it, and `lasr plan` makes none.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -3534,7 +3536,9 @@ Before reading any point the planner decides what to read and how.
   needs the whole hierarchy of the region before the first chunk. The hierarchy
   of a local EPT dataset is loaded whole before its first chunk, whatever the
   region (IO-39, D133). The hierarchy of a COPC file is loaded whole before its
-  first chunk, whatever the region (IO-34, D83). The plan reports these costs.
+  first chunk, whatever the region (IO-34, D83). `lasr plan` reports what was
+  asked of servers for all of this, with the headers, as requests and bytes
+  (EN-17).
 - **EN-15.** The buffer of a run is the largest of the user's value and the
   needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`). A
   stage states its need from its parameters. A stage that makes or changes the
@@ -3576,9 +3580,13 @@ Before reading any point the planner decides what to read and how.
     reads no point; and `error`, null unless it failed (EN-44);
   - `kept_whole_by`: the stage for which no chunk was split, and why;
   - `estimate`: the sums over the chunks, in which a unit counts for each chunk
-    that needs it; `bytes_once`, with a unit once among chunks that are listed
-    together; `largest_memory`, of a chunk; and `chunks_over_memory`, the number
+    that needs it; `bytes_once`, with each unit once; `largest_memory`, of a chunk; and `chunks_over_memory`, the number
     of those that need more than there is for chunks, of which it warns.
+    `points_kept`, here and of a chunk, is an upper estimate (EN-13), and points
+    of buffers count for each chunk: it can be more than the points there are;
+  - `requested`: the `requests` made of servers for the plan and the `bytes` that
+    came, for headers, tables of chunks and hierarchies (EN-14); 0 for local
+    sources, whose hierarchies cost no request. A run asks for them again.
 
   Without `--json` it prints text for a person, with the first 20 chunks. The
   layout of the text is not specified, and what an estimate comes to can change
@@ -4364,7 +4372,7 @@ Options common to `run` and `plan`:
 | Option | Meaning |
 |---|---|
 | `--threads N` | Size of the computation pool. Default: the thread count of EN-6, which is one thread when the pipeline has no `ncores`. As there, 0 is every thread available, and no more than these are used, here with a warning (OQ-205) |
-| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB; `1M` at least (OQ-208). Default: EN-22 |
+| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB; `1M` at least, and with a warning when it is more than the memory of the machine (OQ-208). Default: EN-22 |
 | `--io-concurrency N` | Ceiling of the requests in flight (IO-6), 1 to 1,024 (OQ-208). Default: 64 |
 | `--temp-dir DIR` | Directory for spill and scratch files instead of beside the outputs |
 | `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |
@@ -4397,13 +4405,14 @@ writes none of them.
 - **CL-2.** Standard output carries what the command was asked for and nothing
   else: the result JSON of `lasr run`, the plan of `lasr plan`, the JSON or the
   text of `lasr info`, the text of `lasr version` and `lasr help` (D102).
-  Progress, warnings, errors and the text of `info` stages go to standard
-  error. Characters that act on a terminal, the controls and those that change
-  the direction of text, are printed as escapes when they come from a file or
-  a name; in JSON as `\u009b`, which a parser reads as the character. The value
-  of an option that is refused is never repeated. Another argument that is
-  refused is repeated only when it can be the name of a command or an option, up
-  to 20 letters and dashes: another may be a signed URL (IO-4).
+  Progress, warnings, errors and the text of `info` stages go to standard error.
+  Characters that act on a terminal, the controls and those that change the
+  direction of text, are printed as escapes when they come from a file or a
+  name; in JSON as `\u009b`, which a parser reads as the character. A value that
+  an option cannot take, such as a number that is none, is not repeated; the
+  name of a file that cannot be written is, without what IO-4 hides. Another
+  argument that is refused is repeated only when it can be the name of a command
+  or an option, up to 20 letters and dashes: another may be a signed URL (IO-4).
 - **CL-3.** `lasr version` prints the version of the program and the lasR
   commit whose JSON and behaviour it follows, with its tag, and whether
   network access is compiled in (AR-4).
@@ -5145,7 +5154,7 @@ they stay cheap:
 | OQ-205 | What `--threads` says beyond the threads available. EN-6 caps what the pipeline asks for, in silence as lasR does, and lets the command line take precedence without saying whether it is capped. Options: (a) the rules of `ncores`: 0 is every thread available and no more than these are used, with a warning, since a user who typed the number should know, as built; (b) as many threads as asked, which only costs memory for work that is all computation. Recommendation: (a) | Open |
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a) | Open |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a) | Open |
-| OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread, as built; (b) every number from 1. Recommendation: (a) | Open |
+| OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -6965,5 +6974,7 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
   defaults and limits of `--threads`, `--memory` and `--io-concurrency` (OQ-205,
   OQ-208), and that the pipeline is a local file or a pipe.
 - CL-1: a signal goes before every other status, and ends the program at once
-  while a run is planned. CL-2: no value of an option is repeated.
+  while a run is planned. CL-2: a value that an option cannot take is not repeated.
+- EN-10 says that no check tells whether an output can be written, and EN-14 how
+  the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208.

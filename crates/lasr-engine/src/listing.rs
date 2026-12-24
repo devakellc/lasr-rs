@@ -5,7 +5,7 @@
 //! other at a time (EN-42), and keeps the estimates alone. What is printed of a
 //! chunk is made when it is printed, since there can be a million.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 use std::io::{self, Write};
 
@@ -32,8 +32,7 @@ struct Totals {
     kept: f64,
     /// The bytes read, counted so.
     bytes: u64,
-    /// The same with each unit once: for chunks that follow each other, up to
-    /// the length of a window.
+    /// The same with each unit once.
     bytes_once: u64,
     /// The largest memory of a chunk, with its place.
     largest: Option<(u64, usize)>,
@@ -51,6 +50,9 @@ pub struct Listing<'p, 'c> {
     estimates: Vec<Option<ChunkEstimate>>,
     failed: BTreeMap<usize, FailedChunk>,
     totals: Totals,
+    /// The requests made of servers, and the bytes that came, until every chunk
+    /// was listed: for headers, tables of chunks and hierarchies (EN-14).
+    requested: (u64, u64),
 }
 
 impl<'p, 'c> Listing<'p, 'c> {
@@ -71,9 +73,13 @@ impl<'p, 'c> Listing<'p, 'c> {
         let mut estimates = Vec::with_capacity(reads.chunks().len());
         let mut failed = BTreeMap::new();
         let mut totals = Totals::default();
+        // Of the units of all windows, tens of bytes for each.
+        let mut known = HashSet::new();
         while let Some(window) = reads.window(estimates.len(), WindowLimits::default()) {
             for unit in &window.units {
-                totals.bytes_once = totals.bytes_once.saturating_add(unit.bytes);
+                if known.insert((unit.source, unit.unit.id())) {
+                    totals.bytes_once = totals.bytes_once.saturating_add(unit.bytes);
+                }
             }
             for (place, listed) in window.places.clone().zip(window.chunks) {
                 let chunk = reads.chunks().get(place);
@@ -103,12 +109,18 @@ impl<'p, 'c> Listing<'p, 'c> {
                 }
             }
         }
+        let counts = planned.prepared.sources.counts().total;
         Ok(Self {
             planned,
             memory,
             estimates,
             failed,
             totals,
+            // The table of a LAZ file counts among the points, of which none is read.
+            requested: (
+                counts.metadata.requests + counts.points.requests,
+                counts.metadata.bytes + counts.points.bytes,
+            ),
         })
     }
 
@@ -211,6 +223,9 @@ impl<'p, 'c> Listing<'p, 'c> {
         let memory = json!({ "budget": settings.memory, "chunks": self.memory });
         member(out, "memory", &memory)?;
         member(out, "mode", &json!(mode(reads.mode()).0))?;
+        let (requests, bytes) = self.requested;
+        let requested = json!({ "requests": requests, "bytes": bytes });
+        member(out, "requested", &requested)?;
         let sources = self.planned.catalog.sources().iter().map(|source| {
             json!({
                 "location": source.location().to_string(),
@@ -305,11 +320,21 @@ impl<'p, 'c> Listing<'p, 'c> {
         let totals = &self.totals;
         writeln!(out, "estimate")?;
         writeln!(out, "  decoded    {} points", totals.decoded)?;
-        writeln!(out, "  kept       {} points", points(totals.kept))?;
+        writeln!(out, "  kept       up to {} points", points(totals.kept))?;
         writeln!(out, "  read       {}", size(totals.bytes))?;
         if totals.bytes_once != totals.bytes {
             let once = size(totals.bytes_once);
-            writeln!(out, "  once       {once}, what chunks share counted once")?;
+            writeln!(
+                out,
+                "  once       {once}, with what chunks share counted once"
+            )?;
+        }
+        if let (requests @ 1.., bytes) = self.requested {
+            let bytes = size(bytes);
+            writeln!(
+                out,
+                "  planning   {bytes} in {requests} requests, for headers and hierarchies"
+            )?;
         }
         if let Some((bytes, place)) = totals.largest {
             let name = chunks.get(place).map(|c| c.name().to_owned());
@@ -357,7 +382,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         } else if let Some(estimate) = &self.estimates[chunk.place()] {
             let kept = points(estimate.reads.kept);
             let memory = size(estimate.memory);
-            writeln!(out, "  points     {kept}, in {memory} of memory")
+            writeln!(out, "  points     up to {kept}, in {memory} of memory")
         } else {
             writeln!(out, "  points     none is read")
         }
@@ -452,4 +477,47 @@ fn size(bytes: u64) -> String {
         }
     }
     format!("{bytes} bytes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::prepare::{Prepared, RunOptions};
+
+    /// The message of a chunk that failed acts on no terminal, in either form
+    /// (CL-2).
+    #[test]
+    fn the_error_of_a_chunk_is_escaped() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data");
+        let las = format!("{root}/synthetic/edges/tiles/west.las");
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [las]},
+            {"algoname": "reader"}, {"algoname": "summarise"}]});
+        let name = format!("lasr-listing-{}.json", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, text.to_string()).unwrap();
+        let prepared = Prepared::read(&path, RunOptions::default());
+        std::fs::remove_file(&path).unwrap();
+        let prepared = prepared.unwrap();
+        let catalog = prepared.catalog().unwrap();
+        let planned = prepared.plan(&catalog).unwrap();
+        let mut listing = Listing::new(&planned).unwrap();
+        let failed = FailedChunk {
+            index: 0,
+            name: "west".into(),
+            error: "no \u{1b}[2J\u{9b}".into(),
+        };
+        listing.failed.insert(0, failed);
+        let (mut json, mut text) = (Vec::new(), Vec::new());
+        listing.write_json(&mut json).unwrap();
+        listing.write_text(&mut text).unwrap();
+        for (out, shown) in [
+            (json, r#""error":"no \u001b[2J\u009b""#),
+            (text, r"error      no \u{1b}[2J\u{9b}"),
+        ] {
+            let out = String::from_utf8(out).unwrap();
+            assert!(out.contains(shown), "{out}");
+            assert!(!out.contains(['\u{1b}', '\u{9b}']), "{out}");
+        }
+    }
 }

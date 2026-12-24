@@ -642,15 +642,15 @@ What P1-7 leaves to the packages that build on it:
   scale of a chunk would be a margin (D136).
 - P2a-3, whole files. The planner chooses files by their declared box, closed,
   and needs no margin for the scale of the chunk since D136.
-- P2a-3. `CopcFile::nodes` gives, for the selection that will read them and
-  for the region of a chunk grown by its buffer, the nodes with their points,
-  bytes and cubes (EN-13, EN-14), in the order of the file. The first call
-  loads the whole hierarchy (D83): on a coordinator thread (EN-19), and the
-  plan reports its cost, 32 bytes a node; later calls read nothing, take no
-  lock while they search, and any thread can make them. `CopcFile::batch`
-  fetches the nodes and `CopcFile::decode` decodes one, whose points are not
-  tested against the region (DM-23). A node is decoded whole, so its count
-  bounds what it holds. `nodes_but_missing` and `missing` are for
+- P2a-3. `CopcFile::nodes` gives, for the selection that will read them and for
+  the region of a chunk grown by its buffer, the nodes with their points, bytes
+  and cubes (EN-13, EN-14), in the order of the file. The first call loads the
+  whole hierarchy (D83), 32 bytes a node: on a coordinator thread (EN-19); `lasr
+  plan` reports the requests and bytes that it asked of a server; later calls
+  read nothing, take no lock while they search, and any thread can make them.
+  `CopcFile::batch` fetches the nodes and `CopcFile::decode` decodes one, whose
+  points are not tested against the region (DM-23). A node is decoded whole, so
+  its count bounds what it holds. `nodes_but_missing` and `missing` are for
   `--allow-missing` (IO-36). A depth limit on a file that is not COPC has no
   nodes to limit: the planner refuses it.
 - P2a-3, damaged hierarchies (D84). `Error::CopcHierarchy`, and no other error,
@@ -1045,6 +1045,12 @@ What P2a-8a leaves to P2a-8b:
   `EndedBy` is made from a `runner::Error`.
 - The panic hook of the program is set before the first run, which adds its own
   in front.
+- `run` lists no units, so that it passes where `plan` gives 2 for a page of a
+  hierarchy that is gone, and it does not tell `last_warnings` yet: the run has
+  to.
+- The files of the result, the report, the log, the progress and the profile are
+  created before the first point is read (EN-48), so that a run does not find
+  out at its end that one cannot be written.
 - The tests `every_option_is_taken_and_nothing_is_written`, `warnings_of_a_plan`
   and `a_signal_ends_a_plan_that_waits` hold what `run` does today.
 
@@ -1221,6 +1227,9 @@ What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
   not name the file, which `LasWriter` does.
 - P2a-7. A `.lax` file beside an output that takes the place of an existing file
   stays, and a warning names it (D206).
+- P2a-5b. Before the first point is read, a scratch file is made and removed in
+  the directory of each output, so that a run does not find out at its end that
+  nothing can be written there (EN-10 does not look).
 - P2a-5b. `Progress`, `LogFile` and `ProfileFile` give their first error once,
   to be warned of, and then write nothing. `Progress::finish` is called after
   the last commit, also when chunks failed (`--keep-going`), and not when an

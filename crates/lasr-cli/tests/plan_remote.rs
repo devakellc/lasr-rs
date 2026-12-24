@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use test_server::{Seen, TestServer};
+use test_server::{Fault, Seen, TestServer};
 
 /// The sources, each with its other files and the most requests of its plan: one
 /// for each file, and one for the offset of the table of a LAZ file, in its last
@@ -163,8 +163,19 @@ fn every_kind_of_source_has_the_plan_that_it_has_on_disk() {
             assert_eq!((status, error.as_str()), (Some(0), ""), "{given}");
             let start = "\"location\":\"";
             let moved = local.replace(start, &format!("{start}{root}"));
-            assert_eq!(out, moved, "{given}");
             let seen = &server.seen()[before..];
+            // What servers were asked for is all that differs.
+            let (requested, others): (Vec<&str>, Vec<&str>) =
+                out.lines().partition(|line| line.contains("\"requested\""));
+            let none = r#"  "requested": {"bytes":0,"requests":0},"#;
+            let moved: Vec<&str> = moved.lines().filter(|line| *line != none).collect();
+            assert_eq!(others, moved, "{given}");
+            let requests = format!("\"requests\":{}}}", seen.len());
+            assert!(requested[0].contains(&requests), "{given}: {requested:?}");
+            assert!(
+                !requested[0].contains("\"bytes\":0,"),
+                "{given}: {requested:?}"
+            );
             let mut asked: Vec<_> = seen.iter().map(|s| (s.path(), s.header("range"))).collect();
             let count = asked.len();
             asked.sort_unstable();
@@ -259,6 +270,50 @@ fn a_page_that_is_gone() {
     assert!(out.contains(r#""error":null"#), "{out}");
 }
 
+/// An error that concerns the run ends the plan also with `--keep-going` (EN-44,
+/// IO-17): the server refuses a page with 401. What was found before it is told
+/// first, S3 access that was passed over among it (D51).
+#[test]
+fn an_error_of_the_run_ends_a_plan_that_keeps_going() {
+    let server = TestServer::start();
+    let (source, files, _) = SOURCES[4];
+    serve(&server, source);
+    files.iter().for_each(|file| serve(&server, file));
+    let page = "synthetic/pdrf6/ept/ept-hierarchy/1-1-0-0.json";
+    let config = std::env::temp_dir().join(format!("lasr-plan-config-{}", std::process::id()));
+    let profile = "[default]\nsso_session = QZXJ\naws_access_key_id = QZXJID\n\
+                   aws_secret_access_key = QZXJKEY\n";
+    std::fs::write(&config, profile).unwrap();
+    server.faults(&format!("/{page}"), [Fault::Status(401)]);
+    server.faults(&format!("/bucket/{page}"), [Fault::Status(401)]);
+    for given in [signed(&server, source), format!("s3://bucket/{source}")] {
+        let pipeline = Pipeline::new(&[&given], SUMMARISE);
+        let mut command = command(&server, "plan", &pipeline);
+        for name in [
+            "AWS_ACCESS_KEY_ID",
+            "AWS_SECRET_ACCESS_KEY",
+            "AWS_SESSION_TOKEN",
+        ] {
+            command.env(name, "");
+        }
+        command.env("AWS_CONFIG_FILE", &config);
+        let (status, out, error) = ran(command.arg("--keep-going"));
+        assert_eq!((status, out.as_str()), (Some(2), ""), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        let warnings = usize::from(given.starts_with("s3:"));
+        assert_eq!(lines.len(), warnings + 1, "{error}");
+        assert!(
+            lines[..warnings].iter().all(|line| line.contains("sso_")),
+            "{error}"
+        );
+        assert!(
+            lines[warnings].starts_with("error: the request for "),
+            "{error}"
+        );
+    }
+    std::fs::remove_file(&config).unwrap();
+}
+
 /// Files that no chunk reads are not opened, whatever a VPC lists: a query in
 /// one of them asks for the VPC and for that one (EN-14).
 #[test]
@@ -290,7 +345,6 @@ fn a_query_opens_the_files_that_it_meets() {
 #[test]
 fn a_signal_ends_a_plan_that_waits() {
     use std::time::{Duration, Instant};
-    use test_server::Fault;
 
     for (name, signal, status, what) in [
         ("plan", "INT", 130, "was interrupted"),
@@ -301,7 +355,14 @@ fn a_signal_ends_a_plan_that_waits() {
         server.put("/a.las", fixture(WEST));
         server.faults("/a.las", [Fault::Stall]);
         let pipeline = Pipeline::new(&[&signed(&server, "a.las")], SUMMARISE);
-        let child = command(&server, name, &pipeline).spawn().unwrap();
+        let mut command = command(&server, name, &pipeline);
+        // These tests may have been started to ignore a signal, as by `nohup`,
+        // which a child keeps and a shell cannot undo.
+        if ignores(signal) {
+            eprintln!("SIG{signal} is ignored here: not tested");
+            continue;
+        }
+        let child = command.spawn().unwrap();
         let start = Instant::now();
         while server.seen().is_empty() {
             assert!(
@@ -324,4 +385,13 @@ fn a_signal_ends_a_plan_that_waits() {
         );
         assert_eq!(error.lines().count(), 1, "{error}");
     }
+}
+
+/// Whether this process was started to ignore a signal: `trap` in a shell that
+/// it starts changes nothing then, and the shell outlives the signal.
+#[cfg(unix)]
+fn ignores(signal: &str) -> bool {
+    let kill = format!("kill -{signal} $$; exit 0");
+    let status = Command::new("sh").args(["-c", &kill]).status().unwrap();
+    status.code() == Some(0)
 }
