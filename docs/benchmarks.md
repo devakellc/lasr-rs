@@ -4238,3 +4238,31 @@ a row, with and without the store:
 - Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
   in C. Nothing was profiled. That is seconds for 100 million cells, and no
   reason for another dependency now; P2b-4 measures a whole run.
+
+## P5a-1: where the time of a COPC file goes
+
+2026-12-24, the machine of 36 processors, while much other work ran on it, on a
+disk that others wrote to as well. The seconds are therefore of no use beside
+those of another day; the shares are what this is for. A third of the tile 503379
+(1,000 m by 333 m, a LAZ file of 71 MB) was written as one COPC file with
+`--memory=600M`, by a build with timers at 34045ddf. Seconds of wall time, one run
+for each column.
+
+| | 1 thread | 8 threads | 8 threads, scratch file in memory | 8 threads | 8 threads, scratch file in memory | 8 threads |
+|---|---|---|---|---|---|---|
+| Load before the run | 164 | 193 | 127 | 120 | 114 | 116 |
+| The whole run | 44.9 | 23.9 | 18.1 | 18.2 | 16.5 | 16.9 |
+| CPU | 33.7 | 34.2 | 34.1 | 33.6 | 33.9 | 33.8 |
+| Taking the points in, on one thread | 6.9 | 10.8 | 4.4 | 6.5 | 4.9 | 6.1 |
+| of it, writing the scratch file | 3.3 | 7.1 | 0.4 | 2.6 | 0.4 | 2.6 |
+| Reading the scratch file | 0.5 | 0.8 | 0.6 | 1.4 | 0.5 | 0.4 |
+| Sampling subtrees, on all threads | 3.1 | 1.1 | 1.2 | 0.9 | 1.1 | 1.3 |
+| Sorting and encoding nodes, on all threads | 17.2 | 5.7 | 6.5 | 4.6 | 5.6 | 5.3 |
+| Writing the COPC file | 0.7 | 0.4 | 0.4 | 0.4 | 0.2 | 0.2 |
+
+- What is left of the run is mostly reading and decoding the source.
+- With 8 threads the input is 24 to 45 % of the wall time. Its own work, without
+  the scratch file, is 3.5 to 4.5 s, which no second thread shares.
+- With the scratch file in memory the wait for it is gone, and the run is hardly
+  shorter. A thread that writes the scratch file is then not enough: the first
+  pass over the points has to be shared too.
