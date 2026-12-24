@@ -213,6 +213,10 @@ impl Execute for Hooked<'_> {
         (self.call)("commit", Some(chunk))
     }
 
+    fn merge(&self, chunk: &StageChunk<'_>, (): &mut ()) -> Result<(), Error> {
+        (self.call)("merge", Some(chunk))
+    }
+
     fn held(&self, (): &()) -> usize {
         (self.call)("held", None).unwrap();
         0

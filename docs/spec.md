@@ -351,7 +351,7 @@ with evidence; the step is named.
 | D318 | The extension of a raster that is no `.vrt` | Only `.tif` and `.tiff`; any other is refused before the run. A pipeline made for lasR that names another meant another format. Answers OQ-316 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D319 | A run with `--keep-going` in which chunks failed and no other gave the raster a value | No file is written, an earlier one stays, and a warning says so, as OQ-199 for `write_las`: a raster of no-data could not be told from that of a place without points. Answers OQ-317 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D327 | A VRT after chunks failed with `--keep-going` | It lists the files of the other chunks, and a warning says which are missing. When no chunk has a file, no VRT is written and an earlier one stays. Answers OQ-318 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that an older VRT of the same name never shows a mix for longer than the renames take. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that a reader never finds a VRT that shows old and new files together. For that an older VRT of the same name is taken away before the first of the files that it may list is replaced: a run that is killed among the renames, or whose rename fails, then leaves no VRT, and in the second case the error says how many files are new. Where nothing was replaced yet, the older one is put back. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D337 | The second host of the remote benchmark | The coastal lidar of NOAA, an EPT dataset on S3 in us-east-1 (`noaa-nos-coastal-lidar-pds`, `entwine/geoid12b/10418`), a square of about 400 MB, read anonymously by lasr-rs alone. Its terms, read on 2026-12-24 at <https://registry.opendata.aws/noaa-coastal-lidar>: "NOAA data disseminated through NODD are open to the public and can be used as desired"; attribution is requested, and no limit of requests is named. Not the server of the IGN, France, whose terms ban an address for five minutes and do not say what a range request counts as. Answers OQ-344 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D338 | How QR-5 shows that no attempt lasted longer than IO-8 allows | A run that is over within 80 s, the least bound of an attempt without its body, shows it; of a longer one it is not known, and a counter of the longest attempt is added to IO-13 only when a run takes longer. Answers OQ-345 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
@@ -3586,32 +3586,31 @@ of the plan: 4,096 chunks, 128 sources (OQ-9).
 
   The VRT and its files are one output: all of them are claimed (EN-35), and they
   get their names together when the run ends, the files in the order of the
-  chunks and the VRT last (OQ-319). A run that fails or is stopped leaves none of
-  them, and an older VRT with its own files. The files are renamed one after the
-  other: who opens an older VRT of the same name in that moment can see new files
-  through it, but no VRT ever names a file that is not there. An older file that
-  the new VRT does not list, as of a chunk that is no more, stays: nothing says
-  whose it is. What lies beside the VRT and its files goes as IO-56 says.
+  chunks and the VRT last (D328). A run that fails or is stopped before leaves
+  none of them, and an older VRT with its own files. An older VRT of the same name
+  may list the files that are replaced, so it is taken away before the first of
+  them is, under a temporary name beside it (EN-37), and removed at the end. No
+  VRT ever shows old and new files together, or names a file that is not there.
+  What the renames can leave:
+  - a process that is killed among them leaves new files, older ones that were
+    not replaced yet, and no VRT; the older VRT is then a `.part` file. Where no
+    file was there to be replaced, the older VRT has its name until the new one
+    takes it;
+  - a file that cannot get its name ends the run with an error, which says how
+    many of the files are new. The files after it, and the VRT, are not written.
+    The older VRT is put back when no file was replaced, and else removed, as the
+    error says too.
+
+  An older file that the new VRT does not list, as of a chunk that is no more,
+  stays: nothing says whose it is. What lies beside the VRT and its files goes as
+  IO-56 says.
 
   A chunk that failed in a run that keeps going has no file, and the VRT lists
   those of the others: it shows no data there, may be smaller for it, and a
   warning says so (OQ-318). It lists none for a chunk that was stopped before the
   stage (EN-47), nor for one whose core region is empty (EN-46). Without any file
   there is no VRT, and an earlier one stays, with a warning unless all chunks
-  were stopped.
-- **IO-59.** `load_raster` reads single-band GeoTIFF files, with strips or
-  tiles, uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are
-  ZSTD), with or without predictor, classic or BigTIFF. A tile or strip of
-  zero bytes reads as no-data. The no-data tag may hold a number or `nan`.
-  The pixel-is-point convention (key 1025) is honoured. A rotated or sheared
-  raster and any other format are refused with a message that says why. Only
-  the window a chunk needs is read.
-
-  `<chunk>_<stem>.tif` and a VRT file that lists them in chunk order and
-  carries the CRS, as in lasR. Where two of these files overlap, the later
-  one shows, as in lasR. The VRT lists the file of every chunk; when chunks
-  have no point, lasR lists the files of the first chunks instead (V34,
-  `rasterize_vrt_empty`).
+  were stopped; so it is too when no query meets a source.
 - **IO-59.** `load_raster` reads the one band that is asked for from GeoTIFF
   files of one band or more, stored by pixel or by band, with strips or tiles,
   uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are ZSTD), with
@@ -4112,7 +4111,8 @@ A stage provides:
   reading order; `end`; and `commit`, once every stage of the chunk has ended,
   where the files of the chunk get their names (EN-37). `merge` comes last, when
   every stage has committed: what a chunk adds to a product of the run that
-  cannot be taken back, such as the cells of a raster (D269);
+  cannot be taken back, such as the cells of a raster (D269). What goes wrong in
+  a chunk from there on ends the run, with `--keep-going` too;
 - the calls of the run, in a single thread: `join`, with the output of each
   chunk in the order of the chunks, while others still run (EN-31); after the
   last chunk `finish` of every stage, then `result` of every stage, which gives
@@ -4300,8 +4300,9 @@ pub trait Execute: Sync {
   or committed. A process that is killed (`kill -9`) removes nothing: its
   `.part` files stay, and the directories it created, but no scratch file, and
   no incomplete file under a final name. The files that a VRT lists are
-  per-chunk files that are committed at the end of the run, with it (IO-58). No
-  later run removes a `.part` file, since another run may be writing it.
+  per-chunk files that are committed at the end of the run, with it (IO-58), which
+  says what a process that is killed there leaves. No later run removes a `.part`
+  file, since another run may be writing it.
 
 ### 6.8 Determinism
 
@@ -4454,7 +4455,8 @@ pub trait Execute: Sync {
   has no window: lasR ends the run there with an error of GDAL (D203); no
   point cloud file is written for a chunk without core points (lasR writes one
   of 0 points for a chunk of buffer points, V35); a merged
-  raster covers the grid of DM-27 even when no chunk held a point.
+  raster covers the grid of DM-27 even when no chunk held a point, and also when
+  no query meets a source, so that there is no chunk.
 - **EN-47.** `stop_if` is decided at plan time, from the core box of the
   chunk (`outside_bbox`: the boxes do not meet, with strict comparisons) or
   its index (`chunk_id_below`: the index is less than `index − 1`). When
@@ -8354,3 +8356,11 @@ P2b-4b, the scripts of the measurements that end phase 2b (2026-12-24):
 
 - New: OQ-344, the second host of OQ-6, and OQ-345, how QR-5 shows that no attempt
   outlasts IO-8, answered by D337 and D338.
+
+The reviews of P2b-1b and P2b-3 (2026-12-24):
+
+- IO-58 follows D328: an older VRT is taken away before a file that it may list
+  is replaced, and it says what a killed run and a failed rename leave. The
+  second text of IO-59, for one band alone, is gone.
+- EN-46 names the raster of a run without a chunk, which is written.
+- 6.5: what goes wrong once a chunk merges ends the run.

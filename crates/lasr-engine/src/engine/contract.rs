@@ -190,7 +190,7 @@ pub trait Execute: Sync {
     /// bytes, beyond the first KiB or so, which is counted for every chunk. When the
     /// outputs that wait have no room left, a chunk waits with its own, which its
     /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
-    /// Called once, after [`merge`](Self::merge).
+    /// Called once, after [`merge`](Self::merge): a panic ends the run, as there.
     ///
     /// The room is a sixteenth of the budget: outputs that are large beside it and
     /// should not hold the chunks back go through a [sink](Self::sink), which has a

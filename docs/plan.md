@@ -861,9 +861,9 @@ gives the order of a run and why:
   stage in the README. It compares the result, and the point records of the
   files, but for those whose points a deviation names, which are for the tests of
   the engine: `lasr-cli` may not use `lasr-io` (AR-1).
-- P2b-1, the last stage that is refused. `lasr plan` makes the stages through
+- The last stage that is refused. `lasr plan` makes the stages through
   `Outlook`, where one that is not built is a warning, with its memory not
-  counted. Once `rasterize` is built, `Making::looks` goes.
+  counted. Once every stage is built, `Making::looks` goes.
 - Later, small and rare. A log, a timings or a progress file that is a pipe holds
   the run once the pipe is full and its reader, still there, reads no more, also
   against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C
@@ -888,9 +888,6 @@ What P2a-6a leaves to the parts that build on it:
   stage that removes points, the reader included, takes a second copy of the
   widest column and two of the flags while it compacts. A reader that compacts
   each batch before it is assembled needs that for the batches in flight alone.
-
-The X and Y of the source that a raster needs after a conversion (DM-29) are for
-P2b-1.
 
 What P2a-6b leaves to the parts that build on it:
 

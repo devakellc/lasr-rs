@@ -236,17 +236,24 @@ impl PointCloud {
         &self.columns
     }
 
-    /// The values of the column of attribute `index`, mutable.
+    /// The values of the column of attribute `index`, mutable. With those of X or Y the
+    /// [`source_places`](Self::source_places) go: they would be those of other points.
     ///
     /// # Panics
     ///
     /// When `index` is not that of an attribute of the schema.
     pub fn values_mut(&mut self, index: usize) -> ValuesMut<'_> {
+        if index < 2 {
+            self.places = None;
+        }
         self.columns[index].values_mut()
     }
 
-    /// Every column and the flags column, mutable at once.
+    /// Every column and the flags column, mutable at once. The
+    /// [`source_places`](Self::source_places) go: who does not move the points, or moves
+    /// their places along, takes them before and gives them back.
     pub fn parts_mut(&mut self) -> PartsMut<'_> {
+        self.places = None;
         PartsMut {
             columns: self.columns.iter_mut().map(Column::values_mut).collect(),
             flags: &mut self.flags,
@@ -682,8 +689,21 @@ mod tests {
         let one = [Scaling::IDENTITY; 2];
         cloud.set_source_places(Some(SourcePlaces::new(vec![3, 4], vec![5, 6], one)));
         assert_eq!(places(&cloud), [(1, 4.0, 6.0)]);
-        cloud.replace_columns(vec![0; 2], |c| c).unwrap();
-        assert!(cloud.source_places().is_none());
+        // Whatever can move or reorder the points takes them away, and nothing else.
+        let kept = cloud.clone();
+        let kept = |change: &mut dyn FnMut(&mut PointCloud)| {
+            let mut cloud = kept.clone();
+            change(&mut cloud);
+            cloud.source_places().is_some()
+        };
+        assert!(!kept(&mut |c| c
+            .replace_columns(vec![0; 2], |c| c)
+            .unwrap()));
+        assert!(!kept(&mut |c| _ = c.parts_mut()));
+        assert!(!kept(&mut |c| _ = c.values_mut(0)));
+        assert!(!kept(&mut |c| _ = c.values_mut(1)));
+        assert!(kept(&mut |c| _ = c.values_mut(2)));
+        assert!(kept(&mut |c| c.flags_mut().fill(0)));
     }
 
     #[test]

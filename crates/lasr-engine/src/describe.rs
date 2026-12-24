@@ -256,11 +256,12 @@ const MASK: f64 = 1.0 / 8.0;
 /// (`lasr_algo::compact`).
 const FLAGS: f64 = 2.0;
 
-/// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
+/// The values of a metric, and the sorted ones (`lasr_algo::Sample`): the threads of a
+/// raster together hold those of no more points than there are.
 const SAMPLE: f64 = 16.0;
 
-/// The cell of a point and its place among those of the cell.
-const POINT_OF_CELL: f64 = 8.0;
+/// Where a point counts, once whatever the window, and its number among those of a cell.
+const POINT_OF_CELL: f64 = 20.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
