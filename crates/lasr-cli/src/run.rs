@@ -1,7 +1,8 @@
-//! `lasr run` and `lasr plan` (section 9): their options, and what both do
-//! before the first point is read.
+//! `lasr run` and `lasr plan` (section 9): their options, what both do before the
+//! first point is read, and the run.
 
 use std::ffi::OsString;
+use std::io::{self, IsTerminal, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -9,11 +10,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use lasr_engine::Location;
 use lasr_engine::ending::{EndedBy, Ending};
+use lasr_engine::engine::{Ended, Engine, Message, Settings};
 use lasr_engine::listing::Listing;
-use lasr_engine::platform::Interrupt;
+use lasr_engine::output::{OutputPath, held_open, write_text};
+use lasr_engine::platform::{Interrupt, raise_open_files};
 use lasr_engine::prepare::{MAX_IO_CONCURRENCY, MIN_MEMORY, Planned, Prepared, RunOptions};
+use lasr_engine::result::to_json;
+use lasr_engine::runner::Pool;
+use lasr_engine::{Location, printable};
 use lexopt::Parser;
 
 use crate::{Command, Failure, Given, location, next, print_with, say, unknown_option, usage};
@@ -157,58 +162,90 @@ fn size(text: &str) -> Option<u64> {
     number(digits)?.checked_mul(unit)
 }
 
-/// Ends the program with the status of a signal as soon as one comes, while a run
-/// is planned: that writes nothing, so that nothing is to be cleaned up, and
-/// can wait long for a server (EN-45).
+/// Ends the program with the status of a signal as soon as one comes, while there
+/// is nothing to clean up: a run is planned, which can wait long for a server, or
+/// what it made goes to a pipe, which somebody may never read (EN-45).
 struct Watch {
     interrupt: Option<Arc<Interrupt>>,
-    /// Whether the run is still planned.
-    planning: Arc<Mutex<bool>>,
+    /// Whether a signal ends the program.
+    watching: Arc<Mutex<bool>>,
 }
 
 impl Watch {
     /// Listens to the signals from now on, until the program ends. When the
     /// system refuses, a signal ends the program as if nobody listened.
     fn start() -> Self {
-        let planning = Arc::new(Mutex::new(true));
-        let interrupt = Interrupt::listen().ok().map(Arc::new);
+        Self::over(Interrupt::listen().ok().map(Arc::new))
+    }
+
+    /// A signal that came before ends the program here.
+    fn over(interrupt: Option<Arc<Interrupt>>) -> Self {
+        end_by_signal(interrupt.as_deref());
+        let watching = Arc::new(Mutex::new(true));
         if let Some(interrupt) = interrupt.clone() {
-            let planning = Arc::clone(&planning);
+            let watching = Arc::clone(&watching);
             let watch = move || {
                 loop {
                     thread::sleep(Duration::from_millis(50));
                     // Held while the program ends, so that no run starts.
-                    let planning = planning.lock().unwrap_or_else(PoisonError::into_inner);
-                    if !*planning {
+                    let watching = watching.lock().unwrap_or_else(PoisonError::into_inner);
+                    if !*watching {
                         return;
                     }
-                    if let Some(signal) = interrupt.signal() {
-                        process::exit(i32::from(tell(&Ending {
-                            ended_by: Some(EndedBy::Signal(signal)),
-                            ..Ending::default()
-                        })));
-                    }
+                    end_by_signal(Some(&*interrupt));
                 }
             };
             if thread::Builder::new().spawn(watch).is_err() {
                 // Without the watch, a signal must end the program by itself.
                 return Self {
                     interrupt: None,
-                    planning: Arc::new(Mutex::new(false)),
+                    watching: Arc::new(Mutex::new(false)),
                 };
             }
         }
         Self {
             interrupt,
-            planning,
+            watching,
         }
     }
 
     /// Ends the watch before a run starts, which looks for signals itself and
     /// cleans up after one. One that came just before is still there.
     fn end(self) -> Option<Arc<Interrupt>> {
-        *self.planning.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        *self.watching.lock().unwrap_or_else(PoisonError::into_inner) = false;
         self.interrupt
+    }
+}
+
+/// Ends the program when a signal came.
+fn end_by_signal(interrupt: Option<&Interrupt>) {
+    if let Some(signal) = interrupt.and_then(Interrupt::signal) {
+        process::exit(i32::from(tell(&Ending {
+            ended_by: Some(EndedBy::Signal(signal)),
+            ..Ending::default()
+        })));
+    }
+}
+
+/// Warns of what was found before a run, and keeps it for the report (EN-49).
+fn warn(told: &mut Vec<String>, warnings: impl IntoIterator<Item = String>) {
+    for warning in warnings {
+        say(&format!("warning: {warning}"));
+        told.push(warning);
+    }
+}
+
+/// What the engine tells while a run goes on, one message at a time.
+fn tell_of_run(message: Message<'_>) {
+    match message {
+        Message::Text(text) => {
+            let lines: Vec<_> = text.lines().map(printable).collect();
+            let _ = writeln!(io::stderr(), "{}", lines.join("\n"));
+        }
+        Message::Warning(warning) => say(&format!("warning: {warning}")),
+        Message::Failed(error) => say(&format!("error: {error}")),
+        // Whatever comes later is told by those who add it.
+        _ => {}
     }
 }
 
@@ -216,12 +253,6 @@ impl Watch {
 fn tell(ending: &Ending) -> u8 {
     ending.messages().iter().for_each(|line| say(line));
     ending.status()
-}
-
-fn warn(warnings: impl IntoIterator<Item = String>) {
-    for warning in warnings {
-        say(&format!("warning: {warning}"));
-    }
 }
 
 fn ended(ending: &Ending) -> Result<(), Failure> {
@@ -240,19 +271,21 @@ fn refused(error: impl ToString) -> Failure {
 }
 
 /// Makes every check of plan time, tells the warnings, and gives the plan to
-/// `then`.
+/// `then`, with the warnings.
 fn planned(
     pipeline: &Path,
     options: RunOptions,
-    then: impl FnOnce(&Planned<'_>) -> Result<(), Failure>,
+    then: impl FnOnce(&Planned<'_>, Vec<String>) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
+    let mut told = Vec::new();
     let prepared = Prepared::read(pipeline, options).map_err(refused)?;
-    warn(prepared.warnings().iter().cloned());
+    warn(&mut told, prepared.warnings().iter().cloned());
     let catalog = prepared.catalog().map_err(refused)?;
     match prepared.plan(&catalog) {
-        Ok(planned) => then(&planned),
+        Ok(planned) => then(&planned, told),
         Err(error) => {
-            warn(catalog.warnings().iter().map(ToString::to_string));
+            let of_catalog = catalog.warnings();
+            warn(&mut told, of_catalog.iter().map(ToString::to_string));
             Err(refused(error))
         }
     }
@@ -261,13 +294,14 @@ fn planned(
 /// `lasr plan`: prints the plan (EN-17). The watch goes on until it is printed.
 pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(), Failure> {
     let _watch = Watch::start();
-    planned(pipeline, options, |planned| {
-        let (warnings, told) = planned.first_warnings();
-        warn(warnings);
+    raise_open_files();
+    planned(pipeline, options, |planned, mut told| {
+        let (warnings, of_catalog) = planned.first_warnings();
+        warn(&mut told, warnings);
         let listing = Listing::new(planned);
-        warn(planned.last_warnings(told));
+        warn(&mut told, planned.last_warnings(of_catalog));
         let listing = listing.map_err(refused)?;
-        warn(listing.warning());
+        warn(&mut told, listing.warning());
         print_with(|out| match json {
             true => listing.write_json(out),
             false => listing.write_text(out),
@@ -279,24 +313,141 @@ pub(crate) fn plan(pipeline: &Path, options: RunOptions, json: bool) -> Result<(
     })
 }
 
-/// `lasr run`, as far as it is built: every check of plan time.
+/// `lasr run`. The order, from the command line to the end:
+///
+/// 1. `main` sets the hook of panics, before anything can panic; the runner adds
+///    its own in front.
+/// 2. The command line is read: what is wrong there needs nothing of the system.
+/// 3. Signals are listened to, before anything that can take long, and until the
+///    end, since one often comes twice. As long as nothing was created, one ends
+///    the program at once.
+/// 4. The limit of open files is raised, before the first file is opened: what the
+///    system refused once stays the bound.
+/// 5. The pipeline, `--temp-dir`, the catalog, the plan and the names of all files
+///    are checked, then the stages are made: whatever is refused until here is
+///    refused with 2 and leaves nothing on the disk (EN-10).
+/// 6. The pool is started. A log, a progress or a timings file that is a pipe is
+///    opened, which waits for its reader, and held until the engine has run, so that
+///    the engine does not wait.
+/// 7. From here on a signal is the run's, which cleans up after it. The directories
+///    of the result and the report are tried: a name that cannot be written costs
+///    no run.
+/// 8. The engine runs. It makes the files of EN-48 and tries the directories of the
+///    outputs before it reads a point, tells the warnings of the run, ends its
+///    files, and writes the result and the report to theirs before its progress
+///    says 100 (D207).
+/// 9. The user is told how the run ended. After a signal that is all.
+/// 10. What goes to a pipe or a device, or to standard output, comes last, the
+///     result before the report, which says when that could not be written: whoever
+///     reads it may be slow, or gone, and everything else is done. A signal ends the
+///     program at once again, also one that came since the last chunk: so the status
+///     does not depend on how fast the reader is.
 pub(crate) fn run(pipeline: &Path, options: RunOptions) -> Result<(), Failure> {
     let watch = Watch::start();
-    planned(pipeline, options, |planned| {
-        let (warnings, _) = planned.first_warnings();
-        warn(warnings);
-        // P2a-8b: the run, with this for `Runner::interrupted`.
-        let _interrupt = watch.end();
-        ended(&Ending {
-            ended_by: Some(EndedBy::Failed(
-                "this version of lasr-rs does not run pipelines yet: no point was read and no \
-                 file written. The pipeline passed the checks before a run; `lasr plan` prints \
-                 what a run would do"
-                    .into(),
-            )),
-            ..Ending::default()
-        })
+    raise_open_files();
+    planned(pipeline, options, |planned, mut told| {
+        warn(&mut told, planned.first_warnings().0);
+        let engine = Engine::new(&planned.reads).map_err(refused)?;
+        let (settings, files) = (&planned.prepared.settings, &planned.prepared.files);
+        let (pool, warning) = Pool::global(settings.threads).map_err(failed)?;
+        warn(&mut told, warning.map(|warning| warning.to_string()));
+        let texts = &planned.texts;
+        let in_place = |text: &'_ &OutputPath| text.in_place();
+        let logs = [&texts.log, &texts.progress, &texts.profile];
+        let logs = logs.into_iter().flatten().filter(in_place);
+        let held = (logs.map(held_open).collect::<Result<Vec<_>, _>>()).map_err(failed)?;
+        let interrupt = watch.end();
+        let signal = || interrupt.as_ref().and_then(|interrupt| interrupt.signal());
+        for text in [&texts.result, &texts.report].into_iter().flatten() {
+            // A pipe or a device has no directory to try.
+            if !text.in_place()
+                && let Err(error) = files.probe(text)
+            {
+                // Dropped, `files` takes the directories that it made with it.
+                return Err(failed(error));
+            }
+        }
+
+        let mut of_run = Settings::new(&pool, settings.memory, files);
+        of_run.keep_going = settings.keep_going;
+        of_run.interrupted = &signal;
+        of_run.tell = &tell_of_run;
+        of_run.screen = settings.progress.then(|| {
+            let screen = io::stderr();
+            let is_terminal = screen.is_terminal();
+            (Box::new(screen) as Box<dyn Write + Send>, is_terminal)
+        });
+        of_run.progress_file = texts.progress.as_ref();
+        of_run.log_file = texts.log.as_ref();
+        of_run.profile_file = texts.profile.as_ref();
+        of_run.result_file = texts.result.as_ref().filter(|text| !text.in_place());
+        of_run.report_file = texts.report.as_ref().filter(|text| !text.in_place());
+        of_run.warnings = told;
+        let mut ran = engine.run(of_run);
+        // Whoever reads one of them to its end may read the result after it.
+        drop(held);
+
+        let ending = ending(&ran);
+        let mut status = ended(&ending);
+        if matches!(ending.ended_by, Some(EndedBy::Signal(_))) {
+            return status;
+        }
+        let mut to_place = |text: &OutputPath, content: &str| {
+            let watch = Watch::over(interrupt.clone());
+            let error = write_text(text, content).err()?.to_string();
+            watch.end();
+            say(&format!("error: {error}"));
+            status = Err(Failure::Told(1));
+            Some(error)
+        };
+        let result = ending.has_result().then(|| to_json(&ran.results));
+        if let (Some(result), Some(text)) = (&result, texts.result.as_ref().filter(in_place))
+            && let Some(error) = to_place(text, result)
+        {
+            ran.report.warning(&error);
+            // The engine has written it without that, if it could.
+            if ran.unwritten.is_empty()
+                && let Some(report) = texts.report.as_ref().filter(|text| !text.in_place())
+                && let Err(error) = write_text(report, &ran.report.to_json())
+            {
+                say(&format!("error: {error}"));
+            }
+        }
+        if let Some(text) = texts.report.as_ref().filter(in_place) {
+            to_place(text, &ran.report.to_json());
+        }
+        if let Some(result) = result.filter(|_| texts.result.is_none()) {
+            let _watch = Watch::over(interrupt.clone());
+            print_with(|out| out.write_all(result.as_bytes()))?;
+        }
+        status
     })
+}
+
+/// An error before the run started that is of the system, and of nothing that the
+/// user wrote.
+fn failed(error: impl ToString) -> Failure {
+    Failure::Failed(error.to_string())
+}
+
+/// How a run ended, in words.
+fn ending(ran: &Ended) -> Ending {
+    let ended_by = ran.error.as_ref().map(|failure| {
+        match (EndedBy::from(&failure.error), &ran.message) {
+            // The message names the chunk.
+            (EndedBy::Failed(_), Some(message)) => EndedBy::Failed(message.clone()),
+            (by, _) => by,
+        }
+    });
+    let left = &ran.leftovers;
+    Ending {
+        told_of_failed: !ran.failed.is_empty(),
+        ended_by,
+        kept: left.kept.iter().map(|p| p.display().to_string()).collect(),
+        not_removed: left.not_removed.iter().map(ToString::to_string).collect(),
+        unwritten: ran.unwritten.clone(),
+        ..Ending::default()
+    }
 }
 
 #[cfg(test)]

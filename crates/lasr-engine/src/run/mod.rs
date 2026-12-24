@@ -319,7 +319,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// An error of the plan as one of the runner: one of a source is that source's, and
 /// of the others some are of the chunk and some of the run (EN-44).
-fn error_of(error: ReadError) -> Error {
+pub(crate) fn error_of(error: ReadError) -> Error {
     match error {
         ReadError::Source(error) => Error::Io(error),
         ReadError::Unopened(error) => Error::Unopened(error),

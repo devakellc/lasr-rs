@@ -38,6 +38,8 @@ pub struct Done {
 pub struct Progress {
     chunks: usize,
     file: Option<OutputPath>,
+    /// `file` when it is a pipe or a device, open.
+    pipe: Option<LineFile>,
     /// The text that the file holds.
     written: String,
     file_at: Duration,
@@ -75,6 +77,7 @@ impl Progress {
         let mut progress = Self {
             chunks,
             file,
+            pipe: None,
             written: String::new(),
             file_at: Duration::ZERO,
             screen: screen.map(|(out, is_terminal)| Screen {
@@ -151,8 +154,16 @@ impl Progress {
         let Some(file) = self.file.take_if(|_| self.written != percent) else {
             return Ok(());
         };
-        // As lasR: opened and emptied each time, without a line end.
-        LineFile::create(&file)?.add(percent)?;
+        match &self.pipe {
+            Some(pipe) => pipe.add(percent)?,
+            // As lasR: opened and emptied each time, without a line end.
+            None => {
+                let line = LineFile::create(&file)?;
+                line.add(percent)?;
+                // A pipe opened again would wait for ever once its reader left.
+                self.pipe = file.in_place().then_some(line);
+            }
+        }
         percent.clone_into(&mut self.written);
         self.file = Some(file);
         Ok(())

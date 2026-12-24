@@ -20,6 +20,7 @@ mod golden;
 mod contract;
 mod ending;
 mod holds;
+mod info;
 mod late;
 mod made;
 #[cfg(feature = "remote")]

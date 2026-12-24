@@ -197,9 +197,12 @@ const REFUSED: [(&str, &str); 11] = [
 /// first chunk of a streaming run (V18).
 const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streaming"];
 
+/// What it gives is a text (V23): `the_text_is_that_of_lasr_but_for_what_is_named`, of
+/// the tests of the engine, compares it.
+const TEXT: [&str; 1] = ["info_example"];
+
 /// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 3] = [
-    ("the text of `info` (P2a-6b)", &["info_example"]),
+const WAITING: [(&str, &[&str]); 2] = [
     (
         "files alone, of an EPT dataset (P2a-7b)",
         &["write_las_ept_query", "write_las_ept_whole"],
@@ -321,6 +324,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(NOT_IN_LASR);
+    named.extend(TEXT);
     named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));
     named.sort_unstable();
     let index = super::golden::json(&super::golden::path("tests/corpus/index.json"));

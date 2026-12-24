@@ -1,6 +1,6 @@
 mode         loaded, each chunk in memory at once
 threads      1
-memory       4.0 GiB, of which 2.8 GiB for chunks
+memory       4.0 GiB, of which 3.8 GiB for chunks
 buffer       0
 sources      4
 chunks       4

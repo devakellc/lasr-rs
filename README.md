@@ -8,15 +8,35 @@ Status: phase 1 of the plan is done, and phase 2a, the engine, is under way.
 and EPT datasets, on this machine, over HTTP or on S3, and of the files of local
 directories. A file or a directory that is missing or cannot be read is named on
 standard error and does not hide the others; the exit status is then 1.
-`lasr plan` prints what a pipeline would read, and how, with estimates. No
-pipeline runs yet: `lasr run` checks one and says so.
+`lasr plan` prints what a pipeline would read, and how, with estimates, and
+`lasr run` runs one of the stages that are built so far: the reader with its
+queries and flags, those that filter points or stop (`filter`, `stop_if`), that
+change attributes or the CRS (`edit_attribute`, `add_attribute`,
+`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), and
+`summarise`, `info` and `nothing`. A pipeline with another stage is refused
+before anything is read.
 
 ```sh
 lasr info tiles/ --json
 lasr info s3://bucket/tiles.vpc
 lasr plan pipeline.json --memory 16G
+lasr run pipeline.json --memory 16G > result.json
 lasr version
 ```
+
+A pipeline is a JSON file, as lasR writes it:
+
+```json
+{"processing": {"ncores": 8}, "pipeline": [
+  {"algoname": "build_catalog", "files": ["tiles/"], "chunk": 500, "buffer": 0},
+  {"algoname": "reader"},
+  {"algoname": "summarise", "filter": ["Classification == 2"]}]}
+```
+
+The result goes to standard output, or to the file of `--result`; progress,
+warnings and errors go to standard error. The exit status is 0 when all went
+well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
+143 or 129 after a signal. `lasr help` lists the options.
 
 ## Documents
 
