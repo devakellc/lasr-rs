@@ -330,7 +330,9 @@ impl<const D: usize> KdTree<D> {
         let (mut left, mut right) = (away, away);
         left[axis] = away[axis].max((at - f64::from(node.left)) * w);
         right[axis] = away[axis].max((f64::from(node.right) - at) * w);
-        if at - f64::from(node.left) <= f64::from(node.right) - at {
+        // The nearer half first, and the left one when they are as near: of points
+        // at the same coordinate it has those with the lower numbers.
+        if left[axis] <= right[axis] {
             self.descend(from, left_nodes, left_items, left, sink)?;
             self.descend(from, right_nodes, right_items, right, sink)
         } else {
@@ -612,6 +614,23 @@ mod tests {
         }
     }
 
+    /// How many times a search of 10 asks whether a point or a node is wanted.
+    fn asked<const D: usize>(tree: &KdTree<D>, from: [i32; D]) -> (usize, Vec<u32>) {
+        let mut found = Vec::new();
+        let mut sink = Asked(
+            Nearest {
+                k: 10,
+                found: &mut found,
+                squared: f64::INFINITY,
+                point: u32::MAX,
+            },
+            Default::default(),
+        );
+        tree.search(&tree.at_stored(from), &mut sink);
+        let asked = sink.1.get();
+        (asked, found.iter().map(|n| n.point).collect())
+    }
+
     /// Ties are decided by number, and all points that may win one must be looked
     /// at: a search of points that are all as far must not become a loop over them.
     #[test]
@@ -619,20 +638,27 @@ mod tests {
         let zeros = vec![0; 100_000];
         let points = Points::new([&zeros, &zeros], [Scaling::IDENTITY; 2], None).unwrap();
         let tree = KdTree::new(&points);
-        for from in [[0, 0], [3, 4]] {
-            let mut found = Vec::new();
-            let mut sink = Asked(
-                Nearest {
-                    k: 10,
-                    found: &mut found,
-                    squared: f64::INFINITY,
-                    point: u32::MAX,
-                },
-                Default::default(),
-            );
-            tree.search(&tree.at_stored(from), &mut sink);
-            assert!(sink.1.get() < 100, "{}", sink.1.get());
-            assert!(found.iter().map(|n| n.point).eq(0..10));
+        for from in [[0, 0], [3, 4], [-3, 4], [0, -1]] {
+            let (asked, found) = asked(&tree, from);
+            assert!(asked < 100, "{asked}");
+            assert!(found.into_iter().eq(0..10));
         }
+    }
+
+    /// A bound that is too low, or halves that overlap, give the same points in
+    /// more time.
+    #[test]
+    fn a_search_looks_at_few_points() {
+        // Even over a cube around 0, without an order.
+        let column = |factor: u32| -> Vec<i32> {
+            let values = (0..50_000u32).map(|i| i.wrapping_mul(factor) as i32 >> 12);
+            values.collect()
+        };
+        let c = [2_654_435_769, 1_779_033_703, 3_144_134_277].map(column);
+        let points = Points::new([&c[0], &c[1], &c[2]], [Scaling::IDENTITY; 3], None).unwrap();
+        let tree = KdTree::new(&points);
+        let of = |i: usize| asked(&tree, [c[0][i], c[1][i], c[2][i]]).0;
+        let mean = (0..1000).map(|i| of(i * 50)).sum::<usize>() / 1000;
+        assert!(mean < 200, "{mean}");
     }
 }

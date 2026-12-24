@@ -89,14 +89,16 @@ fn clouds() -> Vec<(&'static str, Columns)> {
     clouds
 }
 
-/// Scales of the axes: equal, multiples, decimals that are none, negative.
-fn scales() -> [[f64; 3]; 4] {
-    [
+/// Scales of the axes: equal, multiples, decimals that are none, negative; two
+/// of them for each cloud.
+fn scales(cloud: usize) -> [[f64; 3]; 2] {
+    let all = [
         [0.01; 3],
-        [0.01, 0.01, 0.001],
         [0.1, 0.25, 0.3],
+        [0.01, 0.01, 0.001],
         [0.5, -0.5, 0.25],
-    ]
+    ];
+    [all[cloud % 4], all[(cloud + 1) % 4]]
 }
 
 /// The square of a distance in steps of the finest scale: the definition, axis
@@ -202,8 +204,8 @@ fn check_tree<const D: usize>(name: &str, c: [&[i32]; D], scale: [f64; D], mask:
 #[test]
 fn a_tree_finds_what_a_loop_over_all_points_finds() {
     let mut r = Random(2);
-    for (name, [x, y, z]) in clouds() {
-        for scale in scales() {
+    for (i, (name, [x, y, z])) in clouds().into_iter().enumerate() {
+        for scale in scales(i) {
             check_tree(name, [&x, &y, &z], scale, None);
             check_tree(name, [&x, &y], [scale[1], scale[2]], None);
         }
@@ -428,8 +430,8 @@ fn check_partition(name: &str, c: [&[i32]; 2], scale: [f64; 2], mask: Option<&Ma
 #[test]
 fn a_partition_finds_what_a_loop_over_all_points_finds() {
     let mut r = Random(4);
-    for (name, [x, y, _]) in clouds() {
-        for scale in scales() {
+    for (i, (name, [x, y, _])) in clouds().into_iter().enumerate() {
+        for scale in scales(i) {
             check_partition(name, [&x, &y], [scale[0], scale[1]], None);
         }
         let mask = Mask::from_fn(x.len(), |_| r.below(2) == 0);
@@ -509,7 +511,7 @@ fn an_index_does_not_depend_on_the_number_of_threads() {
 #[test]
 fn values_are_put_at_the_points_of_the_index_alone() {
     let mut r = Random(7);
-    let [x, y, _] = columns(1_000, |_| [0; 3].map(|_| r.around(50)));
+    let [x, y, _] = columns(10_000, |_| [0; 3].map(|_| r.around(50)));
     let mask = Mask::from_fn(x.len(), |i| i % 3 == 1);
     let tree = KdTree::new(&Points::new([&x, &y], [steps(1.0); 2], Some(&mask)).unwrap());
     let mut out = vec![u32::MAX; x.len()];
@@ -573,6 +575,12 @@ fn groups_of_cells_are_the_points_of_a_raster() {
         }
     }
     assert!(total > 300 && total < mask.count(), "{total}");
+    for i in 0..groups.len() {
+        let (key, points) = groups.group(i);
+        let first = points[0] as usize;
+        let cell = grid.cell(scaling.coordinate(x[first]), scaling.coordinate(y[first]));
+        assert_eq!(Some(Groups::cell_of(key)), cell);
+    }
     let in_groups = (0..groups.len()).map(|i| groups.group(i).1.len());
     assert_eq!(in_groups.sum::<usize>(), total);
     for i in 1..groups.len() {

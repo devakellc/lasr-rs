@@ -4136,7 +4136,7 @@ pub trait StreamingStage: Stage {
   entries at most, of skipped units 1,000 pages and 1,000 tiles, the first in the
   order of the chunks or of the catalog, and counts the others.
 
-## 7. Filters and metrics
+## 7. Filters, metrics and spatial indexes
 
 ### 7.1 Conditions
 
@@ -4343,6 +4343,48 @@ added (FX-16).
   rim can miss points (D143). lasR reads the larger of `res` and `h`: with cells
   of 1 m, a window of 3 m and an edge at 1.25, the western chunk reads to 2.25
   and misses a point at 2.5 of the cell from 1 to 2, which it writes (V161).
+
+### 7.4 Spatial indexes
+
+The stages of phase 3 and later ask them what is near a point or inside a shape:
+`lasr_algo::index`. In lasR these are the k-d tree of nanoflann,
+`GridPartition`, `FastGridPartition2D` and `Grouper`.
+
+- **AL-1.** There are three indexes: a k-d tree, in the plane or in space, which
+  finds the nearest point, the `k` nearest, all within a radius, the `k` nearest
+  within a radius, and how many are within a radius, up to a number at which it
+  stops; a partition of the plane, which finds the points of a box, a circle and
+  a triangle; and groups, the points of each cell of a raster (DM-29) or of any
+  other key. They are built from the stored coordinates (DM-13) of all points or
+  of those of a mask, and never find another. A stage with a filter (EN-29)
+  builds its index of the points that match, so that `k` neighbours are `k` that
+  match (V307).
+- **AL-2.** Distances are computed on the stored integers, in steps of the finest
+  scale, and not on coordinates (OQ-260). When the scales are equal or multiples
+  of one another, the square of a distance between two points is exact up to 2⁵³
+  steps, 94 km in steps of 1 mm: points at the same distance are at the same
+  distance wherever the cloud lies, and `0.3` is three steps of `0.1`. A place
+  that is no point of the cloud is given by its coordinates and is as near to its
+  steps as `f64` allows. The points of a box are decided on coordinates (DM-16),
+  those of a triangle, whose corners are points, on integers without rounding.
+- **AL-3.** Circles and spheres are open, a point at the radius itself is
+  outside, and boxes and triangles are closed, as in lasR (OQ-261). A point at
+  the place of the query is found like any other: a point of the cloud is its own
+  neighbour, or a duplicate with a lower number is in its place. A radius that is
+  not above 0, and a place that is not a number, find nothing.
+- **AL-4.** Points at the same distance are in the order of the points, and the
+  first of them are among the `k` nearest. Points within a radius or a shape are
+  given in the order of the points. No result depends on how an index was built
+  or on the number of threads (EN-40).
+- **AL-5.** Indexes are built and used on the pool of EN-18. A query writes into
+  a buffer that its caller keeps. The memory of an index grows with the number of
+  points alone, whatever their box and the number of cells, and is known before
+  it is built (EN-13): at most 14 bytes a point for a tree in the plane, 18 in
+  space, 18 for a partition, and 42 while a partition is built, 44 for groups.
+- **AL-6.** No cloud that a file can hold makes an index slow for its size alone:
+  any number of points on one spot, on a line, or in groups far apart. A partition
+  whose points are in a few of its cells is a tree in their place. What a query
+  finds still takes its time.
 
 ## 8. Stage catalogue
 
@@ -5133,6 +5175,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V305 | A radius given to `query_sphere` and `rknn` (`PointCloud.cpp`) goes to nanoflann as it is, where it is the square of a radius: `classify_with_ipf` with `radius` 20 looks 4.47 m far and classes all 113 points of `edges/tiles/west.las` with `n` 2 as noise, where within 20 m none has so few neighbours (run in the reference image). `geometry_features` and the metrics of neighbourhoods use the same functions (read) | A radius is a radius (AL-1). The stages that take one: OQ-259 | Defect; right only for a radius of 1 |
+| V306 | Distances are computed on coordinates, whose rounding decides whether a point at the radius itself is inside, and which of several at the same distance is nearer: around 10 million points of a benchmark tile, in steps of 0.01, nanoflann finds 5,098 more points within 1 m than are nearer than 1.00 m, and in space the order of ties is that of the tree | Distances are computed on the stored integers (AL-2), and ties are in the order of the points (AL-4) | The result depends on no offset and no order of work |
+| V307 | `knn` with a filter looks for more points until `k` match, but goes on counting from those of the search before: it returns fewer than `k`. `classify_with_sor` with `k` 8, `m` 0 and the filter `Z > 112`, which 41 of the 113 points of `edges/tiles/west.las` match, classes none, where 50 are beyond the mean. When no point matches it doubles what it asks for until the memory is gone: the process was ended at 6 GB (run in the reference image) | The `k` nearest of the points that match, all when they are fewer (AL-1) | Defect |
+| V308 | A point is in a triangle when it is within 0.00014 m of an edge (`EPSILON`, 2e-8, against the square of the distance, `Shape.cpp`) | Decided without rounding on stored integers, edges included (AL-2) | Two triangles that share an edge leave nothing between them, so that no tolerance is needed; with steps from 0.001 a point off an edge by less is rare |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5312,6 +5358,9 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-259 | The radius of `classify_with_ipf`, and of the other stages that look for neighbours within one. lasR looks as far as its square root (V305). Options: (a) the radius that the user gives, as lasR documents it: other points are classed than by lasR, but for a radius of 1, its default; (b) the square root, as lasR does. Recommendation: (a). The index takes a true radius, and a stage can give it either | Phase 3c |
+| OQ-260 | On which numbers distances between points are computed. Options: (a) on the stored integers, in steps of the finest scale: exact for the scales that files have, the same wherever the cloud lies, and ties are ties; a distance differs from lasR's in its last digits, by up to some 10⁻⁹ m; as built; (b) on coordinates in `f64`, as lasR: the same digits, and rounding decides ties and what is at a radius (V306). Recommendation: (a) | Built with (a) |
+| OQ-261 | Whether a point at the radius itself is within it. Options: (a) no, as lasR's circle and nanoflann have it, as built; with AL-2 this holds exactly, where lasR's rounding lets some in; (b) yes, as lasR's class `Sphere`, which no search uses, and as its boxes and triangles. Recommendation: (a) | Built with (a) |
 
 ## 15. References
 
@@ -7161,3 +7210,13 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
 - EN-10 says that no check tells whether an output can be written, and EN-14 how
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
+
+P3a-1, spatial indexes (2026-12-24), `lasr_algo::index`:
+
+- Section 7.4 is new, AL-1 to AL-6: the k-d tree, the partition of the plane and
+  the groups, on which numbers they compute, what is inside, the order of ties
+  and their memory.
+- V305 to V308 are new: the radius that lasR takes for its square, the rounding
+  of its distances, the neighbours that it loses with a filter, and its tolerance
+  around triangles.
+- New: OQ-259 to OQ-261.
