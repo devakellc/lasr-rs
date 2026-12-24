@@ -396,6 +396,8 @@ pub enum ReadWarning {
     Radius {
         /// The first stage with one.
         stage: StageName,
+        /// The key that has it.
+        key: &'static str,
         /// Its radius.
         radius: f64,
     },
@@ -503,9 +505,9 @@ impl fmt::Display for ReadWarning {
                  depends on how the run is cut into chunks, and two on either side of an edge \
                  can be nearer than its distance; a random order avoids both"
             ),
-            Self::Radius { stage, radius } => write!(
+            Self::Radius { stage, key, radius } => write!(
                 f,
-                "{stage} looks for neighbours within its `radius`, {radius}, where lasR looks \
+                "{stage} looks for neighbours within its `{key}`, {radius}, where lasR looks \
                  within the square root of the number: what lasR finds with {radius} is found \
                  here with {}",
                 radius.sqrt()

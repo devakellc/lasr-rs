@@ -738,6 +738,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::Sort { spatial: false }
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
+            | Operation::Svd { .. }
             | Operation::LoadMatrix { .. }
             | Operation::TransformWith { .. }
             | Operation::ClassifyWithPtd { .. } => false,

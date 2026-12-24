@@ -93,17 +93,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "`svd` (P4c-4)",
-        &[
-            "svd_both",
-            "svd_chunks",
-            "svd_few",
-            "svd_letters",
-            "svd_nearest",
-            "svd_sphere",
-        ],
-    ),
-    (
         "`neighborhood_metrics` (P4c-5)",
         &[
             "neighborhood_nearest",
@@ -588,6 +577,37 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*radius, number("radius", 1.0));
             assert_eq!(*n as f64, number("n", 0.0));
             assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Svd {
+            k,
+            r,
+            features,
+            always_up,
+        } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            let letters = text("features");
+            let has = |letter| letters.contains([letter, '*']);
+            for (letter, first, count) in [
+                ('C', "coeff00", 9),
+                ('E', "lambda1", 3),
+                ('a', "anisotropy", 1),
+                ('p', "planarity", 1),
+                ('s', "sphericity", 1),
+                ('l', "linearity", 1),
+                ('o', "omnivariance", 1),
+                ('c', "curvature", 1),
+                ('e', "eigensum", 1),
+                ('i', "inclination", 1),
+                ('n', "normalX", 3),
+            ] {
+                let of = &first[..first.len() - usize::from(count > 1)];
+                let of = if letter == 'C' { "coeff" } else { of };
+                let found = features.names().filter(|name| name.starts_with(of)).count();
+                assert_eq!(found, if has(letter) { count } else { 0 }, "{first}");
+            }
+            assert_eq!(*always_up, boolean("always_up"));
         }
         Operation::LoadMatrix { matrix, check } => {
             let rows = matrix.rows();

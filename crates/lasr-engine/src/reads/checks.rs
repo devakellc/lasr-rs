@@ -201,6 +201,10 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        Operation::Svd { features, .. } => {
+            let every_point = stage.filter().is_empty();
+            attributes::plan_give(schema, &features.attributes(), every_point, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }
@@ -403,8 +407,16 @@ pub(super) fn radius(pipeline: &Pipeline) -> Option<ReadWarning> {
         // Both are the same for 1.
         Operation::ClassifyWithIpf { radius, .. } if *radius != 1.0 => Some(ReadWarning::Radius {
             stage: name(pipeline, index),
+            key: "radius",
             radius: *radius,
         }),
+        Operation::Svd { r, features, .. } if *r > 0.0 && *r != 1.0 && !features.is_empty() => {
+            Some(ReadWarning::Radius {
+                stage: name(pipeline, index),
+                key: "r",
+                radius: *r,
+            })
+        }
         _ => None,
     })
 }

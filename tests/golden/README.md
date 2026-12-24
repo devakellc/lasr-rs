@@ -42,6 +42,7 @@ tests/golden/
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
+  shape/<cloud>.txt        what lasR's svd gives points (shape.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory

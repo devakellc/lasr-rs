@@ -326,10 +326,23 @@ pub const NOISE: [&str; 4] = [
     "hw_classify_sor_filter",
 ];
 
+/// The cases of `svd`, which `shape` compares.
+pub const SHAPES: [&str; 5] = [
+    "svd_both",
+    "svd_few",
+    "svd_letters",
+    "svd_nearest",
+    "svd_sphere",
+];
+
+/// A case that is not compared: lasR has no neighbours from the next chunk (V394). Chunks
+/// are compared with one chunk instead, by `large_fixtures_many_chunks_give_the_shapes_of_one`.
+const WITHOUT_BUFFER: [&str; 1] = ["svd_chunks"];
+
 /// Every case of these stages alone is in one list above.
 #[test]
 fn every_case_of_point_stages_is_named() {
-    const STAGES: [&str; 27] = [
+    const STAGES: [&str; 28] = [
         "add_attribute",
         "add_rgb",
         "build_catalog",
@@ -357,6 +370,7 @@ fn every_case_of_point_stages_is_named() {
         "sort",
         "stop_if",
         "summarise",
+        "svd",
     ];
     let mut named: Vec<&str> = Vec::new();
     named.extend(HERE.iter().chain(&LARGE).map(|(id, _)| id));
@@ -367,6 +381,8 @@ fn every_case_of_point_stages_is_named() {
     named.extend(CELLS);
     named.extend(CLOTH);
     named.extend(NOISE);
+    named.extend(SHAPES);
+    named.extend(WITHOUT_BUFFER);
     named.extend(NOT_IN_LASR);
     named.extend(TEXT);
     named.extend(FILES_ALONE);

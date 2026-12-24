@@ -121,6 +121,8 @@ jobs:
       - run: tools/reference/run.sh csf --check
       # The points that lasR classifies as noise (FX-23, FX-24).
       - run: tools/reference/run.sh noise --check
+      # The shapes of neighbours that lasR's svd finds (FX-35).
+      - run: tools/reference/run.sh shape --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from

@@ -6,8 +6,10 @@
 #![cfg(not(miri))]
 
 use std::hint::black_box;
+use std::num::NonZeroUsize;
 
 use lasr_algo::index::{Groups, KdTree, Partition, Points};
+use lasr_algo::shape::{self, Near, shapes};
 use lasr_algo::{ipf, sor};
 use lasr_core::Scaling;
 use peak_alloc::PeakAlloc;
@@ -69,6 +71,18 @@ fn the_work_takes_the_memory_that_it_says() {
         check("ipf", ipf::bytes(POINTS, POINTS), || {
             ipf::isolated(&space, 1.0, 6).unwrap()
         });
+        let ten = NonZeroUsize::new(10).unwrap();
+        for near in [
+            Near::Nearest(ten),
+            Near::NearestWithin(ten, 1e9),
+            Near::Within(1.0),
+        ] {
+            let buffers = THREADS as u64 * shape::bytes_of_thread(POINTS, near);
+            let said = shape::bytes(POINTS, POINTS, 80) + buffers;
+            check("shapes", said, || {
+                shapes(&space, near, |around| [around.shape.eigensum(); 10]).unwrap()
+            });
+        }
 
         // Few points that count, in a large cloud: the results of all are there.
         let few = 1500;

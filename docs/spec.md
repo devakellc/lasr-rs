@@ -6088,6 +6088,13 @@ vectors (DM-34, IO-61).
     is 0 is 10 m (D253), which held the 10 nearest of every point of
     `MixedConifer.las`; lasR has none (V394). Points whose `k`-th neighbour is
     farther than the edge of what the chunk read are counted in a warning.
+    What lies beyond the box of the catalog is no edge, and a run with
+    `independent_files` has none.
+  - The points of the buffer get their values like those of the core. Points
+    that the filter leaves out keep the values of an attribute that is there
+    already with the same type; one of another type is an error (ST-5). With no
+    `features` the stage does nothing. A run with an `r` other than 1 warns once
+    that lasR looks as far as the square root of the number (D288).
 - **ST-36.** `neighborhood_metrics`. The metrics (7.3) of the neighbours of each
   tree that the chunk owns, of the points that pass the filter, chosen as in
   ST-35 and under its need and warning. A feature is the point of the tree with
@@ -6864,6 +6871,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V431 | What GDAL reads of a GeoJSON file is not always what it says: a number (`id`) above 2⁶³ − 1 becomes that one, an attribute is an integer when no value has a point or an exponent, a text ends at its first NUL, texts that all look like dates are dates, and an attribute without a value is a text (run in the reference image) | A larger number is an error and a real has a point always; texts are written whole | Nobody loses a type by the values that happened to come |
 | V432 | GDAL counts 80 bytes for each position, ring and polygon of a feature and 48 for each of its numbers, and does not open a file with a feature that comes to more than 200 MiB: 1,191,553 positions, 936,220 with Z, or 198,592 triangles with Z, 23 MB of text. `OGR_GEOJSON_MAX_OBJ_SIZE` set to 0 lifts the limit (`limits` in `tests/golden/geojson/gdal.json`). lasR writes the triangles of a chunk as one feature, 11,617 of the ground of `MixedConifer.las` (run in the reference image) | A warning that names the option (IO-62) | The file is sound, and a stage is to make smaller features |
 | V433 | lasR's coordinates have 15 decimals: 3813010.760000000242144 for the `f64` 3813010.7600000002, which is the next one after 3813010.76 and is kept, but 1.23456789012345 × 10⁻⁹ is 0.000000001234568, and 0.30000000000000004 is 0.3, as a coordinate and as a real attribute (run in the reference image) | The shortest decimal that gives the same `f64` back (IO-62) | The same numbers in half the bytes |
+| V445 | `svd` divides by the number of neighbours less one, whatever that is: of two it gives λ1, half the square of their distance, and ratios from it; of one, the point itself, nothing is a number, λ neither (`svd.cpp`; read, and run in the reference image on `MixedConifer.las` within 1 m). With a radius it also lets in some of the neighbours that are exactly that far, by the rounding of V306, and such a point then has other values | With fewer than three neighbours λ, their sum and omnivariance are 0, and all else is not a number (FX-35) | Two places say nothing of a surface; a λ that is not a number would spoil sums |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -9526,3 +9534,18 @@ P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
   EN-44 says what ends the run when that fails.
   A tree of several queries is written as D408 says.
 - Decided: D390, D391, D393.
+
+P4a-5, the shape of neighbours (2026-12-24), in `lasr_algo::shape`:
+
+- The covariance of FX-35 is added up in whole numbers, from the stored
+  coordinates relative to the point. λ3 is 0 to the bit for points in a plane
+  and λ2 too for points on a line, and nothing depends on the order of the
+  neighbours or on where the cloud lies.
+- The cube root and the arc cosine are our own, so that omnivariance and the
+  inclination have the same bits on every processor too.
+- New: V445, what lasR gives with one neighbour and with two (D384).
+
+P4c-4, the stage `svd` (2026-12-24):
+
+- ST-35 says what has no edge, what the points that a filter leaves out keep, and
+  what the warnings are. Appendix B has the shapes of its keys.

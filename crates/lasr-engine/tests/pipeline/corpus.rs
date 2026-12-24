@@ -288,6 +288,17 @@ fn construct(json: &Value) -> Stage {
             let radius = number(take("radius"));
             stages::classify_with_ipf(radius, n as usize, class as u8, &filter)
         }
+        "svd" => {
+            let (k, r) = (take("k").as_u64().unwrap(), number(take("r")));
+            let features = string(take("features")).to_owned();
+            stages::geometry_features(
+                k as usize,
+                r,
+                &features,
+                boolean(take("always_up")),
+                &filter,
+            )
+        }
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -352,9 +363,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and fourteen
-    // of phase 3.
-    assert_eq!(seen.len(), 29, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, fourteen of
+    // phase 3 and one of phase 4.
+    assert_eq!(seen.len(), 30, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
@@ -716,6 +727,13 @@ fn constructors_check_their_arguments() {
         (stages::classify_with_sor(8, nan, 18, &[]), "`m`"),
         (stages::classify_with_ipf(0.0, 1, 18, &[]), "`radius`"),
         (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
+        (stages::geometry_features(0, 0.0, "n", false, &[]), "`k`"),
+        (stages::geometry_features(8, nan, "n", false, &[]), "`r`"),
+        (stages::geometry_features(8, -1.0, "n", false, &[]), "`r`"),
+        (
+            stages::geometry_features(8, 0.0, "nx", false, &[]),
+            "letter 'x'",
+        ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),

@@ -370,8 +370,8 @@ fn every_key_and_default_is_that_of_the_code() {
                         let object = example.0.pointer(&example.1).unwrap();
                         object[key].is_null() || with(example, key, None).is_ok() || alone(example)
                     });
-                    // These two need one of their keys, whichever.
-                    let is_one_of_some = ["remove_attribute", "set_crs"].contains(name);
+                    // These need one of their keys, whichever.
+                    let is_one_of_some = ["remove_attribute", "set_crs", "svd"].contains(name);
                     assert!(
                         (is_optional || is_one_of_some) && !is_later,
                         "{what}: the stage is not read without it: say `required`, or, when it \

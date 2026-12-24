@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use lasr_algo::ptd;
 use lasr_algo::quote;
+use lasr_algo::shape::Features;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
@@ -666,6 +667,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             th_cr: object.number("th_cr")?.unwrap_or(0.55),
             max_cr: object.number("max_cr")?.unwrap_or(20.0),
         },
+        "svd" => Operation::Svd {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            features: features(&object.text("features")?.unwrap_or_default())?,
+            always_up: object.boolean("always_up")?.unwrap_or(false),
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
@@ -694,6 +701,13 @@ fn pixel_method(object: &mut Object<'_>, allowed: &[&str]) -> Result<PixelMethod
 fn shuffle_size(object: &mut Object<'_>) -> Result<i32, Fault> {
     let size = object.integer("shuffle_size")?.unwrap_or(10_000);
     Ok(i32::try_from(size).map_err(|_| "`shuffle_size` is out of range")?)
+}
+
+/// The features of an `svd`, by their letters.
+pub(super) fn features(letters: &str) -> Result<Features, String> {
+    Features::parse(letters).map_err(|unknown| {
+        format!("`features` must hold letters of `CEapslocein`, or `*` for all: {unknown}")
+    })
 }
 
 /// A number of points; `what` says of which, and from where on.

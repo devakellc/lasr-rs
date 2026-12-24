@@ -28,19 +28,19 @@ use super::pruning::Rng;
 use super::stages::{Keep, Row, rows, sorted};
 
 /// What a run has given.
-struct Done {
+pub struct Done {
     /// Of the plan.
-    warnings: Vec<String>,
+    pub warnings: Vec<String>,
     /// Told by the run.
-    told: Vec<String>,
-    buffer: f64,
+    pub told: Vec<String>,
+    pub buffer: f64,
     /// The points that came to its `write_las`, by chunk, those of the buffer too.
-    points: Vec<PointCloud>,
+    pub points: Vec<PointCloud>,
 }
 
 /// Runs a pipeline that ends with a `write_las`. The error is of the plan or of the run.
 /// `began` hears of each `nothing` that a chunk comes to.
-fn try_run(
+pub fn try_run(
     all: &[Value],
     threads: usize,
     began: &(dyn Fn() + Sync),
@@ -99,7 +99,7 @@ fn try_run_in(
 }
 
 /// These stages after a reader and before a `write_las`.
-fn around(catalog: &Value, stages: &[Value]) -> Vec<Value> {
+pub fn around(catalog: &Value, stages: &[Value]) -> Vec<Value> {
     let output = std::env::temp_dir().join("no_file_of_lasr_rs.las");
     let mut all = vec![catalog.clone(), json!({"algoname": "reader"})];
     all.extend(stages.iter().cloned());
@@ -107,18 +107,18 @@ fn around(catalog: &Value, stages: &[Value]) -> Vec<Value> {
     all
 }
 
-fn run(catalog: &Value, stages: &[Value], threads: usize) -> Done {
+pub fn run(catalog: &Value, stages: &[Value], threads: usize) -> Done {
     let done = try_run(&around(catalog, stages), threads, &|| {}, &|| None);
     done.unwrap_or_else(|error| panic!("{}: {error}", json!([catalog, stages])))
 }
 
 /// The points of the core of all chunks, in their order.
-fn core(clouds: &[PointCloud]) -> Vec<Row> {
+pub fn core(clouds: &[PointCloud]) -> Vec<Row> {
     clouds.iter().flat_map(|c| rows(c)[0].clone()).collect()
 }
 
 /// A catalog of fixtures, by file or by a grid of this size.
-fn files(names: &[&str], chunk: f64) -> Value {
+pub fn files(names: &[&str], chunk: f64) -> Value {
     let path = |name: &&str| {
         let path = golden::path(&format!("tests/data/{name}"));
         let path = path.to_str().unwrap();
@@ -129,10 +129,10 @@ fn files(names: &[&str], chunk: f64) -> Value {
 }
 
 /// One chunk, whatever the files.
-const ONE: f64 = 1e7;
+pub const ONE: f64 = 1e7;
 
-const FILE: [&str; 1] = ["synthetic/pdrf6/dataset.las"];
-const TILES: [&str; 2] = [
+pub const FILE: [&str; 1] = ["synthetic/pdrf6/dataset.las"];
+pub const TILES: [&str; 2] = [
     "synthetic/edges/tiles/west.las",
     "synthetic/edges/tiles/east.las",
 ];

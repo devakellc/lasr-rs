@@ -15,7 +15,7 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, shape, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -479,6 +479,7 @@ fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64
         | Operation::ClassifyWithPtd { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
+        | Operation::Svd { .. }
         | Operation::SamplingVoxel { .. }
         | Operation::SamplingPixel { .. }
         | Operation::SamplingPoisson { .. }
@@ -544,8 +545,9 @@ const CELL_OF_PATCH: f64 = 8.0;
 /// The cell of a point with the value that it gives to a metric that streams.
 const PLACED: f64 = 12.0;
 
-/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
-const SOR_BUFFER: f64 = 10.0;
+/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10), and of `svd` for the
+/// nearest neighbours at any distance (D367).
+const NEAREST_BUFFER: f64 = 10.0;
 
 impl Description {
     /// That of a stage.
@@ -853,13 +855,42 @@ impl Description {
                     });
                     d.memory.per_point += for_each(|n| ipf::bytes(n, n));
                 } else {
-                    d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    d.buffer = Some(BufferNeed::of_metres(NEAREST_BUFFER));
                     d.one_per_chunk = Some(OnePerChunk::Threshold);
                     // The mean of all distances (D254).
                     d.needs_order = true;
                     // The buffers of the threads are in `Execute::needs`.
                     d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
                 }
+            }
+            // Without features it does nothing.
+            Operation::Svd { features, .. } if features.is_empty() => {}
+            Operation::Svd { k, r, features, .. } => {
+                d.attributes.adds = features.attributes();
+                d.attributes.writes = features.names().map(str::to_owned).collect();
+                d.attributes.reads = if filter.is_empty() {
+                    Names::these(XYZ)
+                } else {
+                    // The points that do not match keep what they have.
+                    let names: Vec<&str> = XYZ.into_iter().chain(features.names()).collect();
+                    filtered(&names)
+                };
+                d.loads = Some(Loads::Neighbours);
+                d.buffer = Some(if *r > 0.0 {
+                    BufferNeed {
+                        // As that of `classify_with_ipf`.
+                        cell: *r,
+                        ..BufferNeed::of(*r)
+                    }
+                } else {
+                    BufferNeed::of_metres(NEAREST_BUFFER)
+                });
+                // Of equally near points the first are the neighbours. The sums of all
+                // within a radius are exact in any order.
+                d.needs_order = *k > 0;
+                // The buffers of the threads are in `Execute::needs`.
+                let size = features.places() * size_of::<f32>();
+                d.memory.per_point += for_each(|n| shape::bytes(n, n, size));
             }
         }
         let added = d.attributes.adds.iter();
