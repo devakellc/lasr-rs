@@ -2,6 +2,7 @@
 //! centre of each.
 
 use std::f64::consts::FRAC_1_SQRT_2;
+use std::ops::Add;
 
 use lasr_algo::Matrix;
 use lasr_core::{Cell, Grid, NODATA};
@@ -63,8 +64,20 @@ impl Interpolated {
     }
 
     /// How many are not sure.
-    pub(super) fn unsure(&self) -> u64 {
-        self.sure.par_iter().filter(|sure| !**sure).count() as u64
+    pub(super) fn unsure(&self) -> Unsure {
+        let cells = self.values.par_iter().zip(&self.sure);
+        let unsure = cells.filter(|(_, sure)| !**sure);
+        let of = |(value, _): (&f32, &bool)| match *value == NODATA {
+            true => Unsure {
+                valued: 0,
+                empty: 1,
+            },
+            false => Unsure {
+                valued: 1,
+                empty: 0,
+            },
+        };
+        unsure.map(of).reduce(Unsure::default, |a, b| a + b)
     }
 
     /// The largest block of these whose cells are all sure; of several the first by its
@@ -104,6 +117,57 @@ impl Interpolated {
             rows: of.rows.start + rows.start..of.rows.start + rows.end,
             cols: of.cols.start + cols.start..of.cols.start + cols.end,
         }
+    }
+}
+
+/// How many cells are not sure.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Unsure {
+    /// Those with a value, which another could take the place of.
+    pub(super) valued: u64,
+    /// Those without, which could have one.
+    pub(super) empty: u64,
+}
+
+impl Add for Unsure {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            valued: self.valued + other.valued,
+            empty: self.empty + other.empty,
+        }
+    }
+}
+
+impl Unsure {
+    /// What the run says of them, once, with the buffer that it had and the `max_edge` of
+    /// the triangles when a buffer larger than that says which cells have no value
+    /// (D359).
+    pub(super) fn warning(self, width: f64, max_edge: Option<f64>) -> Option<String> {
+        let Self { valued, empty } = self;
+        let helps = match max_edge.filter(|&max_edge| max_edge >= width) {
+            Some(max_edge) => {
+                format!("a `buffer` larger than the `max_edge` of {max_edge} makes them few")
+            }
+            None => format!("a `buffer` larger than {width} makes them fewer"),
+        };
+        let what = match (valued, empty) {
+            (0, 0) => return None,
+            (0, _) => format!(
+                "{empty} cells of the raster have no value, and points that their chunks did not \
+                 read could give them one"
+            ),
+            (_, 0) => format!(
+                "{valued} cells of the raster have a value that points that their chunks did not \
+                 read could change"
+            ),
+            _ => format!(
+                "{valued} cells of the raster have a value that points that their chunks did not \
+                 read could change, and {empty} have none and could have one"
+            ),
+        };
+        Some(format!("{what}; {helps}"))
     }
 }
 
@@ -322,6 +386,72 @@ mod tests {
         assert!(seen.iter().all(|&n| n > least), "{seen:?}");
     }
 
+    /// A cell between two files is written by none (D354), also where it is the one that
+    /// a point counts in on the edge of the first, which is less than 10⁻⁶ of a cell from
+    /// it. The regions reach a cell further where an edge lies on a line between cells.
+    #[test]
+    fn a_cell_in_a_gap_has_no_writer() {
+        let source = |xmin, xmax| Source {
+            stem: "s".into(),
+            bounds: BoundingBox::new(xmin, 0.3, xmax, 3.7).unwrap(),
+        };
+        let cutting = Cutting {
+            chunk: 0.0,
+            queries: &[],
+            noprocess: None,
+            buffer: Buffer::new(2.0, []).unwrap(),
+        };
+        let chunks = Chunks::new(vec![source(0.3, 10.0 - 1e-7), source(12.3, 19.7)], &cutting).unwrap();
+        let merged = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+        let grid = merged.grid();
+        let writer = |chunk| Writer::new(merged.of(&chunk).unwrap(), &chunk);
+        let writers: Vec<Writer> = chunks.iter().map(writer).collect();
+        let (mut beside, mut written) = (0, BTreeMap::new());
+        for (of, other) in [(0, 1), (1, 0)] {
+            let writes = Writes::new(&writers[of], &writers[other..=other], None);
+            for cell in writers[of].cells().block().cells() {
+                let west = grid.centre(cell)[0].floor() as i32;
+                beside += usize::from((10..12).contains(&west));
+                if writes.has(cell) {
+                    *written.entry(west).or_insert(0) += 1;
+                }
+            }
+        }
+        // The block of the first has the cell of a point on its edge.
+        assert!(beside > 0);
+        let expected = (0..20).filter(|west| !(10..12).contains(west));
+        let expected: BTreeMap<i32, i32> = expected.map(|west| (west, 4)).collect();
+        assert_eq!(written, expected);
+    }
+
+    #[test]
+    fn the_warning_says_what_can_change_first() {
+        let of = |valued, empty, max_edge| Unsure { valued, empty }.warning(20.0, max_edge);
+        assert_eq!(of(0, 0, None), None);
+        let both = of(5, 7, None).unwrap();
+        assert!(
+            both.starts_with("5 cells of the raster have a value"),
+            "{both}"
+        );
+        assert!(
+            both.contains("and 7 have none") && both.ends_with("larger than 20 makes them fewer")
+        );
+        let empty = of(0, 7, Some(10.0)).unwrap();
+        assert!(
+            empty.starts_with("7 cells of the raster have no value"),
+            "{empty}"
+        );
+        assert!(
+            empty.ends_with("larger than 20 makes them fewer"),
+            "{empty}"
+        );
+        let edge = of(5, 0, Some(20.0)).unwrap();
+        assert!(
+            !edge.contains("none") && edge.contains("the `max_edge` of 20 "),
+            "{edge}"
+        );
+    }
+
     /// Against all blocks, on small patterns.
     #[test]
     fn the_complete_cells_are_the_largest_sure_block() {
@@ -356,15 +486,21 @@ mod tests {
                     }
                 }
             }
-            let values = vec![NODATA; count];
+            let values = (0..count).map(|_| [NODATA, 1.0][(next() % 2) as usize]);
             let made = Interpolated {
-                values,
+                values: values.collect(),
                 sure: sure.clone(),
             };
             let found = made.complete(&of);
             assert_eq!(found.len(), u64::from(most), "{found:?}");
             assert!(found.cells().all(|cell| is_sure(cell.row, cell.col)));
-            assert_eq!(made.unsure(), sure.iter().filter(|s| !**s).count() as u64);
+            let unsure = |has_value: bool| {
+                let cells = made.values.iter().zip(&sure);
+                let of = cells.filter(|&(&v, &s)| !s && (v != NODATA) == has_value);
+                of.count() as u64
+            };
+            let (valued, empty) = (unsure(true), unsure(false));
+            assert_eq!(made.unsure(), Unsure { valued, empty });
         }
     }
 }

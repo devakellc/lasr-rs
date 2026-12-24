@@ -35,6 +35,7 @@ use std::f64::consts::SQRT_2;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use lasr_algo::csf;
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces};
 use lasr_io::copc::MissingPages;
@@ -435,7 +436,11 @@ impl<'c> ReadPlan<'c> {
         if mode != Mode::NoPoints {
             plan.fill()?;
             if plan.whole.is_none() {
+                let whole = plan.chunks.len();
                 plan.split()?;
+                if plan.chunks.len() > whole {
+                    warnings.extend(plan.cut());
+                }
             }
             plan.count_readers();
             if (0..pipeline.stages().len()).any(|stage| plan.writes_merged(stage)) {
@@ -443,6 +448,8 @@ impl<'c> ReadPlan<'c> {
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
             checks::after_matrix(&plan)?;
+            // Before what reads as 0 because of such a name.
+            checks::names(&plan, &mut warnings);
             checks::chunks(&plan, &mut warnings)?;
             plan.close();
         }
@@ -505,8 +512,9 @@ impl<'c> ReadPlan<'c> {
         Ok(())
     }
 
-    /// Whether a stage puts the CRS of the catalog in what it gives: one before every
-    /// `set_crs`, which replaces it.
+    /// Whether a stage puts the CRS of the catalog in what it gives, or depends on its
+    /// unit, as the cloth of `classify_with_csf` does: one before every `set_crs`, which
+    /// replaces it.
     fn uses_crs(&self) -> bool {
         let operations = self.pipeline.stages().iter().map(Stage::operation);
         let mut before = operations.take_while(|o| !matches!(o, Operation::SetCrs { .. }));
@@ -515,7 +523,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
             | Operation::RasterizeTriangulation { .. }
-            | Operation::Rasterize { .. } => true,
+            | Operation::Rasterize { .. }
+            | Operation::ClassifyWithCsf { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
             | Operation::StopIf(_)
@@ -643,6 +652,19 @@ impl<'c> ReadPlan<'c> {
         )?;
         self.chunks = chunks;
         Ok(())
+    }
+
+    /// The warning that chunks were cut, when a stage has one of something for each
+    /// chunk (D333).
+    fn cut(&self) -> Option<ReadWarning> {
+        let stages = self.descriptions.iter().enumerate();
+        let stages = stages.filter_map(|(index, d)| {
+            let one = d.one_per_chunk?;
+            Some((checks::name(self.pipeline, index), one))
+        });
+        let stages: Vec<_> = stages.collect();
+        let target = self.settings.split.target;
+        (!stages.is_empty()).then_some(ReadWarning::ChunksCut { target, stages })
     }
 
     /// The nodes of a source with an octree, those in a region of a remote
@@ -1008,12 +1030,53 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The bytes that the estimate of a chunk has for its cloths (ST-18): those of the
+    /// largest, since each goes with its stage.
+    pub(crate) fn cloth_memory(&self, chunk: &Chunk) -> u64 {
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let all = self.descriptions.iter().enumerate().take(stopped);
+        let cloths = all.filter_map(|(stage, d)| Some(self.cloth(stage, chunk, &d.memory.cloth?)));
+        cloths.max().unwrap_or(0)
+    }
+
+    /// The bytes of the cloth of the stage at a place over a chunk and its buffer
+    /// (ST-18), where a matrix has moved the points included.
+    fn cloth(&self, stage: usize, chunk: &Chunk, of: &csf::Parameters) -> u64 {
+        // Nothing lies in a core region that is empty.
+        let Some(core) = self.box_at(stage, chunk) else {
+            return 0;
+        };
+        let reach = self.chunks.buffer().reach();
+        let bounds = BoundingBox::new(
+            core.xmin() - reach,
+            core.ymin() - reach,
+            core.xmax() + reach,
+            core.ymax() + reach,
+        );
+        // Of one that is too large the stage makes nothing, and says so.
+        let most = csf::most_memory(of);
+        bounds.map_or(most, |bounds| csf::memory(&bounds, of).min(most))
+    }
+
     /// The area of the cells that the stage at a place has for a chunk: that of the core
     /// region, or, where a matrix has moved the points, of the box that holds it then.
     pub(crate) fn area_at(&self, stage: usize, chunk: &Chunk) -> f64 {
-        let moved = self.pipeline.moved_before(stage);
-        let (Some(matrix), Some(core)) = (moved, chunk.core().bounds()) else {
+        if self.pipeline.moved_before(stage).is_none() {
             return chunk.core().area();
+        }
+        let moved = self.box_at(stage, chunk);
+        moved.map_or_else(
+            || chunk.core().area(),
+            |b| (b.xmax() - b.xmin()) * (b.ymax() - b.ymin()),
+        )
+    }
+
+    /// The box of the core region where the stage at a place is, after the matrices
+    /// before it; `None` without one.
+    fn box_at(&self, stage: usize, chunk: &Chunk) -> Option<BoundingBox> {
+        let core = chunk.core().bounds()?;
+        let Some(matrix) = self.pipeline.moved_before(stage) else {
+            return Some(core);
         };
         // Heights that no header has told count as 0: they matter to a tilt alone.
         let mut heights = [f64::INFINITY, f64::NEG_INFINITY];
@@ -1029,7 +1092,7 @@ impl<'c> ReadPlan<'c> {
             [core.xmin(), core.ymin(), heights[0]],
             [core.xmax(), core.ymax(), heights[1]],
         );
-        (high[0] - low[0]) * (high[1] - low[1])
+        BoundingBox::new(low[0], low[1], high[0], high[1]).ok()
     }
 
     /// The bytes that the product of the stage at a place may hold for a chunk of which it
@@ -1093,7 +1156,7 @@ impl<'c> ReadPlan<'c> {
             Mode::Loaded => reads.kept,
         };
         let batch = points * per_point + decoding;
-        let memory = batch + cells;
+        let memory = batch + cells + self.cloth_memory(chunk) as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),

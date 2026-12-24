@@ -13,7 +13,7 @@ use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
 use super::Triangulation;
-use super::interpolate::{Interpolated, Neighbours, Writer, Writes};
+use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
 use crate::describe::Description;
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
@@ -36,6 +36,9 @@ pub(super) struct Rasterize<'p, 'c> {
     plan: &'p ReadPlan<'c>,
     makes: Makes<'c>,
     crs: Option<Crs>,
+    /// The largest edge of the triangles that count, where it says which cells have no
+    /// value: above 0, and not behind stages that judge points.
+    max_edge: Option<f64>,
     keep_going: bool,
     /// The memory of the store of the run.
     limit: u64,
@@ -272,9 +275,16 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 vrt: vrt.transpose()?,
             }
         };
+        let made = plan.pipeline().connection(index);
+        let max_edge = made.and_then(|made| match plan.pipeline().stages()[made].operation() {
+            // Behind stages that judge points a larger buffer does not say it.
+            Operation::Triangulate { max_edge, .. } if plan.judged(made) == 0.0 => Some(*max_edge),
+            _ => None,
+        });
         Ok(Some(Self {
             plan,
             makes,
+            max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
             crs,
             keep_going: false,
             limit: 0,
@@ -480,7 +490,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 error: error.into_error(),
             })
         })?;
-        sum.files = Some(Files { raster, aux: None });
+        let mut files = Files { raster, aux: None };
+        files.close()?;
+        sum.files = Some(files);
         Ok(())
     }
 
@@ -844,7 +856,7 @@ pub(super) struct State {
     window: Option<RasterWindow>,
     /// Whether points came.
     has_points: bool,
-    unsure: u64,
+    unsure: Unsure,
 }
 
 /// What the points of a call give.
@@ -854,7 +866,7 @@ pub(super) struct Part {
     /// For later stages: that of the whole chunk, whose points come in one call.
     window: Option<RasterWindow>,
     /// The cells of a triangulation that the chunk writes and that are not sure.
-    unsure: u64,
+    unsure: Unsure,
 }
 
 /// What a chunk gives.
@@ -865,7 +877,7 @@ pub(super) struct Made {
     /// The file of the chunk, until it has its name.
     files: Option<Files>,
     name: Option<String>,
-    unsure: u64,
+    unsure: Unsure,
 }
 
 /// What the run made.
@@ -879,7 +891,7 @@ pub(super) struct Sum {
     chunks: u64,
     failed: u64,
     /// The cells of a triangulation that are not sure, in the chunks that write them.
-    unsure: u64,
+    unsure: Unsure,
 }
 
 impl Execute for Rasterize<'_, '_> {
@@ -940,7 +952,7 @@ impl Execute for Rasterize<'_, '_> {
             gathered: Gathered::default(),
             window: None,
             has_points: false,
-            unsure: 0,
+            unsure: Unsure::default(),
         })
     }
 
@@ -964,7 +976,7 @@ impl Execute for Rasterize<'_, '_> {
         Ok(Part {
             patches: patches.transpose()?.unwrap_or_default(),
             window: window.transpose()?,
-            unsure: 0,
+            unsure: Unsure::default(),
         })
     }
 
@@ -975,7 +987,7 @@ impl Execute for Rasterize<'_, '_> {
             unsure,
         } = part;
         state.has_points = true;
-        state.unsure += unsure;
+        state.unsure = state.unsure + unsure;
         // Its points came in one call: the run is loaded.
         state.window = window.or(state.window.take());
         let Some(cells) = &state.cells else {
@@ -1077,7 +1089,7 @@ impl Execute for Rasterize<'_, '_> {
         match made {
             Some(made) => {
                 sum.names.extend(made.name);
-                sum.unsure += made.unsure;
+                sum.unsure = sum.unsure + made.unsure;
                 sum.listed
                     .extend(made.files.map(|files| (chunk.place(), files)));
             }
@@ -1087,14 +1099,9 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
-        if sum.unsure > 0 {
-            let width = self.plan.chunks().buffer().width();
-            run.warn(format!(
-                "{} cells of the raster are not sure: points that their chunks did not read could \
-                 change their values, or that they have none; a `buffer` larger than {width} makes \
-                 them fewer",
-                sum.unsure
-            ));
+        let width = self.plan.chunks().buffer().width();
+        if let Some(warning) = sum.unsure.warning(width, self.max_edge) {
+            run.warn(warning);
         }
         let merged = match &self.to {
             To::Nothing => return Ok(()),
@@ -1122,7 +1129,11 @@ impl Execute for Rasterize<'_, '_> {
         }
         let to = (&merged.path, merged.aux.as_ref());
         let check = || run.check();
-        let (files, _) = self.write(&merged.file, store, to, (run.files(), run.pool()), &check)?;
+        let (mut files, _) =
+            self.write(&merged.file, store, to, (run.files(), run.pool()), &check)?;
+        // Waits for the disk while the run can still be stopped: once the files get their
+        // names it cannot (EN-45).
+        files.close()?;
         sum.files = Some(files);
         Ok(())
     }

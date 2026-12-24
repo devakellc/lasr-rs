@@ -1,7 +1,7 @@
 //! Rules for the limit of requests in flight that `compare` runs beside the
 //! one of the product ([`super::limit::Limit`], H-4w\* in the tables of
 //! `docs/benchmarks.md`), so that the comparison can be made again on a real
-//! host (P2b-4). None is compiled into the product. Those that the owner did
+//! host (P2b-4b). None is compiled into the product. Those that the owner did
 //! not choose and that no later run needs (A to D, F, G, G', H and its
 //! variants, K and N) are in commit f2fe1ee, which printed the tables.
 //!

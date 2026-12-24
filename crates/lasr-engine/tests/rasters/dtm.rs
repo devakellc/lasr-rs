@@ -167,12 +167,31 @@ impl Execute for Taker<'_> {
 /// The number of cells that the warning of ST-11 counts, 0 without one. It names the
 /// option that helps, and is one for the run.
 fn counted(made: &Made) -> u64 {
-    let mut warnings = made.warnings.iter().filter(|w| w.contains("not sure"));
+    let mut warnings = made
+        .warnings
+        .iter()
+        .filter(|w| w.contains("did not read could"));
     let Some(warning) = warnings.next() else {
         return 0;
     };
     assert!(warning.contains("`buffer`") && warnings.next().is_none());
-    warning.split(' ').next().unwrap().parse().unwrap()
+    let what = warning.split(';').next().unwrap();
+    // Those with a value, those without, or both.
+    let numbers = what.split(' ').filter_map(|word| word.parse::<u64>().ok());
+    numbers.sum()
+}
+
+/// A pipeline over files, with the arguments of the catalog and in `reader` those of the
+/// reader.
+fn text_of(files: &[String], arguments: &Value, stages: &Value) -> Vec<u8> {
+    let mut catalog = arguments.clone();
+    let reader = catalog.as_object_mut().unwrap().remove("reader");
+    let mut document: Value = serde_json::from_slice(&text(files, &catalog, stages)).unwrap();
+    if let Some(Value::Object(reader)) = reader {
+        let of_reader = document["pipeline"][1].as_object_mut().unwrap();
+        of_reader.extend(reader);
+    }
+    document.to_string().into_bytes()
 }
 
 /// A run over chunks against one of one chunk: every cell that differs is one of those
@@ -196,7 +215,7 @@ fn chunks_against_one(
         json!([before, made.as_array().unwrap()].concat())
     };
     let of = |catalog: &Value| {
-        let document = |dir: &Dir| text(files, catalog, &stages(&dir.text("a.tif")));
+        let document = |dir: &Dir| text_of(files, catalog, &stages(&dir.text("a.tif")));
         in_ways(&FAR, &|dir| String::from_utf8(document(dir)).unwrap())
     };
     let whole = of(one);
@@ -204,7 +223,11 @@ fn chunks_against_one(
     let whole = whole.image("a.tif");
     let [west, north, _] = whole.origin;
     let value = |x: f64, y: f64| {
-        let [col, row] = [(x - west) / res, (north - y) / res].map(|v| v.floor() as usize);
+        let [col, row] = [(x - west) / res, (north - y) / res].map(f64::floor);
+        if col < 0.0 || row < 0.0 {
+            return None;
+        }
+        let [col, row] = [col as usize, row as usize];
         let across = whole.size[0] as usize;
         (col < across).then(|| whole.bands[0].1.get(row * across + col).copied())?
     };
@@ -215,7 +238,7 @@ fn chunks_against_one(
     let mut all = stages(&dir.text("a.tif")).as_array().unwrap().clone();
     all.push(json!({"algoname": "transform_with", "connect": "t"}));
     all.push(json!({"algoname": "transform_with", "connect": "r"}));
-    let input = Input::new(files, catalog, &json!(all));
+    let input = Input::of(&text_of(files, catalog, &json!(all)));
     let plan = input.plan();
     // What the chunks say of each cell: whether it is sure, of the first whose core region
     // holds the centre, or the first of all.
@@ -354,11 +377,8 @@ fn chunks_say_which_cells_they_do_not_know() {
     assert!(all[0] > 0, "{all:?}");
 }
 
-/// D344: behind stages that judge points by their neighbours a chunk is wrong near the
-/// edge of what it read, and does not call sure what these points say.
-#[test]
-fn what_judged_points_say_is_not_sure() {
-    let mut points = Vec::new();
+/// So many points at random over 100 by 60 m, from 0 up.
+fn scattered(count: usize) -> Vec<[i32; 3]> {
     let mut state = 11_u64;
     let mut next = |below: u64| {
         state = state
@@ -366,11 +386,50 @@ fn what_judged_points_say_is_not_sure() {
             .wrapping_add(1);
         ((state >> 33) % below) as i32
     };
-    for _ in 0..4000 {
-        points.push([next(10_000), next(6000), next(2000)]);
-    }
+    (0..count)
+        .map(|_| [next(10_000), next(6000), next(2000)])
+        .collect()
+}
+
+/// A hole that `max_edge` leaves in the triangles of a chunk is filled in those of all
+/// points where a point that the chunk did not read lies in the circle of its triangle.
+#[test]
+fn a_hole_is_not_sure_when_a_point_could_fill_it() {
     let from = Dir::new();
-    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    std::fs::write(from.0.join("a.las"), las(&scattered(60))).unwrap();
+    let files = [from.text("a.las")];
+    let mut all = [0; 2];
+    for max_edge in [22.0, 28.0] {
+        let (catalog, one) = (json!({"chunk": 15}), json!({}));
+        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], &[], "", max_edge, 0.5);
+        println!("{max_edge}: {unsure} not sure, {differ} differ");
+        all = [all[0] + unsure, all[1] + differ];
+    }
+    assert!(all[0] > all[1] && all[1] > 0, "{all:?}");
+}
+
+/// The chunks of queries, whose windows for later stages begin before the raster of the
+/// run, against one query over all of them.
+#[test]
+fn queries_say_which_cells_they_do_not_know() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(600))).unwrap();
+    let files = [from.text("a.las")];
+    let one = json!({"reader": {"xmin": [30.3], "ymin": [20.7], "xmax": [70.1], "ymax": [40.2]}});
+    let parts = json!({"reader": {"xmin": [30.3, 45.6], "ymin": [20.7, 20.7],
+        "xmax": [45.6, 70.1], "ymax": [40.2, 40.2]}});
+    for res in [0.5, 2.0] {
+        let (unsure, differ) = chunks_against_one(&files, [&parts, &one], &[], "", 0.0, res);
+        println!("{res}: {unsure} not sure, {differ} differ");
+    }
+}
+
+/// D344: behind stages that judge points by their neighbours a chunk is wrong near the
+/// edge of what it read, and does not call sure what these points say.
+#[test]
+fn what_judged_points_say_is_not_sure() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(4000))).unwrap();
     let mut all = [0; 2];
     // The points with few others around them are gone: more where a chunk ends.
     for radius in [2, 6] {

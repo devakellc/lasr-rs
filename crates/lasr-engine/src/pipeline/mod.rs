@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::csf;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -39,6 +40,9 @@ pub use texts::{Filter, Metrics};
 
 // What the filters and the metrics of a pipeline are parsed into.
 pub use lasr_algo::{Matrix, MetricSet, ReaderFilter, StageFilter};
+
+// The parameters of the cloth of `classify_with_csf`.
+pub use lasr_algo::csf::Parameters as Cloth;
 
 /// The files a pipeline runs over, and how they are cut into chunks: what
 /// the stage `build_catalog` of a document holds (EN-7).
@@ -376,6 +380,14 @@ pub enum Operation {
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
     },
+    /// `classify_with_csf` (ST-18): a class for the ground points that a cloth
+    /// simulation finds.
+    ClassifyWithCsf {
+        /// Those of the simulation.
+        parameters: csf::Parameters,
+        /// The class.
+        class: u8,
+    },
     /// `classify_with_sor` (FX-23): a class for the points that are far from their
     /// neighbours.
     ClassifyWithSor {
@@ -455,6 +467,7 @@ impl Operation {
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithCsf { .. } => "classify_with_csf",
             Self::ClassifyWithSor { .. } => "classify_with_sor",
             Self::ClassifyWithIpf { .. } => "classify_with_ipf",
         }
@@ -500,6 +513,7 @@ impl Operation {
                 | Self::Rasterize { .. }
                 | Self::Triangulate { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
                 | Self::ClassifyWithIpf { .. }
         )
@@ -609,6 +623,14 @@ impl Operation {
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithCsf { parameters, .. } => {
+                parameters.check().map_err(|error| match error {
+                    csf::Error::Parameter { name, expected, .. } => {
+                        format!("`{name}` must be a number {expected}")
+                    }
+                    error => error.to_string(),
+                })
+            }
             Self::ClassifyWithSor { k, m, .. } => {
                 if *k < 2 {
                     Err("`k` must be a number of neighbours from 2".into())
@@ -626,7 +648,7 @@ impl Operation {
 
 /// Whether this names a coordinate, which no stage edits or removes; the
 /// aliases of the other attributes are not read here (DM-5).
-fn is_coordinate(name: &str) -> bool {
+pub(crate) fn is_coordinate(name: &str) -> bool {
     matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
 }
 
