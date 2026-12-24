@@ -10,7 +10,8 @@ tools/reference/build.sh          # once
 tools/bindings/run.sh build       # adds testthat, terra, sf, httpuv and pytest
 cargo build --release -p lasr-cli
 tools/bindings/run.sh check target/release/lasr   # against known.tsv
-tools/bindings/run.sh write target/release/lasr   # and makes a new known.tsv
+tools/bindings/run.sh update target/release/lasr  # and makes a new known.tsv
+tools/bindings/run.sh write target/release/lasr   # the same, through lasR first
 ```
 
 | File | Role |
@@ -21,13 +22,33 @@ tools/bindings/run.sh write target/release/lasr   # and makes a new known.tsv
 | [call.py](call.py) | Runs `lasr run`, and gives the result to R in the shape lasR gives it |
 | [known.py](known.py), [known.tsv](known.tsv) | The list of all tests and of what each gives, and the check |
 
-`check` fails when a test gives something else than the list says, when one came
-or went, and when a reason is missing. A test that passes now and did not is
-named, and is no failure. After a change that is meant, `write` makes the list
-anew: it keeps the reasons that still hold and puts `?` where one is to be
-written by hand. So a stage that is added turns its `waits:` into `pass`, or
-into a difference that has to be explained by a deviation of section 12 of the
-specification.
+Beside the class and the reason of a test the list has what the test gives: the
+expectations that fail, with their values, or the text of the error, and of a
+test that passes what lasr-rs told on standard error. Names of temporary files and
+ports are left out, numbers have six digits, and of a long text there is the
+beginning with a sum of the whole.
+
+`check` fails when a test is of another class or gives something else than the
+list says, when one came or went, when a reason is missing, and whenever lasr-rs
+panics, ends by a signal or does not end. A test that passes now and did not is
+named, and is no failure. A reason that begins with `open` is one still to be
+found, and is named each time.
+
+**When a stage is added**, or anything else that is meant changes what a test
+gives:
+
+1. `tools/bindings/run.sh update <lasr>` runs the tests through lasr-rs and
+   rewrites the list. What stays as it was keeps its reason.
+2. Of what it prints, `?` stands for a test that needs a reason, and `?` before
+   a reason for one that differs in another way than before. Find out why, in lasR
+   and in lasr-rs, and write it, by the number of a deviation of section 12 of the
+   specification where there is one; what no deviation covers is a defect or a
+   question. Take the `?` and its space away when the reason still holds.
+3. `check` passes, and the list goes into the commit of the change.
+
+`write` is for a change of the tests or of the image: it asks lasR anew which tests
+pass there. The list belongs to the program of the commit it is in; it was first
+made with that of `8366da33`.
 
 What the check does not see:
 
@@ -35,5 +56,4 @@ What the check does not see:
   `aside` reads its points back with lasR's `callback`, so that lasR alone ran;
 - the tests of class `lasr` do not pass through lasR here: some need the network
   or `lidR`, which Ubuntu does not have, and some skip themselves;
-- a warning of lasr-rs goes to standard error. The list has the first one of
-  each test that passes.
+- a value of a long text that differs in the seventh digit alone.

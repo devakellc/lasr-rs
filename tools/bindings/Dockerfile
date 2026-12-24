@@ -9,7 +9,7 @@ FROM ${REFERENCE}
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      python3-pytest=7.4.4-1 r-cran-httpuv r-cran-sf=1.0-15+dfsg-1build2 \
+      python3-pytest=7.4.4-1 r-cran-httpuv=1.6.14+dfsg-1build2 r-cran-sf=1.0-15+dfsg-1build2 \
       r-cran-terra=1.7-65-1build2 r-cran-testthat=3.2.1-1 \
  && rm -rf /var/lib/apt/lists/* \
  && Rscript -e 'for (p in c("lasR", "testthat", "terra", "sf", "httpuv")) library(p, character.only = TRUE)'

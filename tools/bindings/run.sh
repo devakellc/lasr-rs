@@ -2,6 +2,7 @@
 # lasR's own tests of R and Python against lasr-rs; see README.md here.
 #   run.sh build          the image, on top of the reference image
 #   run.sh check <lasr>   the tests through the program, against known.tsv
+#   run.sh update <lasr>  the same, and a new known.tsv
 #   run.sh write <lasr>   through lasR too, and a new known.tsv
 # LASR_RS_RUNS is an empty or old directory for what the tests write (default
 # data/bindings), JOBS the files that run at once (default 2).
@@ -12,7 +13,7 @@ if [ "${1:-}" = build ]; then
   exec docker build --platform linux/amd64 -t "$image" \
     --build-arg REFERENCE="${LASR_RS_REFERENCE_IMAGE:-lasr-rs-reference:c16f7aa9}" "$here"
 fi
-case ${1:-} in check|write) ;; *) sed -n '2,8p' "$0" >&2; exit 2 ;; esac
+case ${1:-} in check|update|write) ;; *) sed -n '2,9p' "$0" >&2; exit 2 ;; esac
 [ -f "${2:-}" ] && [ -x "$2" ] || { echo "no program: ${2:-}" >&2; exit 2; }
 program=$(realpath "$2"); runs=${LASR_RS_RUNS:-$repo/data/bindings}; mkdir -p "$runs"
 through() {
@@ -20,6 +21,6 @@ through() {
     -e JOBS="${JOBS:-2}" -v "$repo:/work:ro" -v "$program:/lasr/lasr:ro" -v "$runs:/runs" \
     "$image" sh /work/tools/bindings/inside.sh "$1"
 }
-[ "$1" = check ] || through lasr
+[ "$1" != write ] || through lasr
 through ours
 exec python3 "$here/known.py" "$1" "$runs"
