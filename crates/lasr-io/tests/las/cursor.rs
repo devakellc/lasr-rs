@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use lasr_core::cloud::PointCloud;
-use lasr_io::las::{LasFile, Selection, UnitCursor};
+use lasr_io::las::{Decoded, LasFile, Selection, UnitCursor};
 use lasr_io::{Error, Location, MemorySource};
 
 use super::laz_reads::{made, made_bytes, names, set_table_offset, table_offset};
@@ -309,7 +309,26 @@ fn a_local_file_is_read_once_a_mebibyte_at_a_time() {
     let file = Arc::new(LasFile::open(source.clone()).unwrap());
     file.units().unwrap();
     source.clear();
-    compare_batches(&file, &Selection::all(), 700, &whole);
+    let unit = &file.units().unwrap().unwrap()[0];
+    let selected = Arc::new(file.select(&Selection::all()));
+    let mut cursor = UnitCursor::new(Arc::clone(&file), unit, selected, 700).unwrap();
+    let mut next = 0;
+    loop {
+        // Only `fetch` reads: a thread of the pool never waits (EN-19).
+        let reads = source.reads();
+        let decoded = cursor.decode().unwrap();
+        assert_eq!(source.reads(), reads, "`decode` read the file");
+        match decoded {
+            Decoded::Batch(batch) => {
+                let end = next + batch.points.len();
+                same_points(&batch.points, &whole, next..end);
+                next = end;
+            }
+            Decoded::NeedsBytes => cursor.fetch().unwrap(),
+            Decoded::End => break,
+        }
+    }
+    assert_eq!(next, whole.len());
     read_once(&source.clear(), &data);
 
     // Layers, in chunks longer than a range and across them.
@@ -540,7 +559,6 @@ mod remote {
     use std::ops::Range;
     use std::time::Duration;
 
-    use lasr_io::las::Decoded;
     use lasr_io::{ByteSources, Environment, HttpSettings, WarningKind};
 
     use super::super::laz_reads::warnings;
@@ -710,8 +728,8 @@ mod remote {
             }
         }
         assert_eq!(next, CHUNKS * POINTS);
-        // It does read ahead.
-        assert!(most > 8 << 20, "{most}");
+        // It does read ahead: with one request at a time it is 10 MiB.
+        assert!(most > 12 << 20, "{most}");
     }
 
     /// A remote file whose header was read before costs no request until its
