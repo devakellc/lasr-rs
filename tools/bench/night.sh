@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Every measurement of record that is still to be made, one after the other
-# (docs/benchmarks.md, "The night of the measurements"):
+# (docs/benchmarks.md, "The night of the measurements").
+# STILL OWED: the piece `exits` was never run from end to end, on no tiles. Before the
+# first run of record, on the same evening and with the owner's word, comes a trial of it
+# on cut tiles, with ROUNDS=1 PASSES=1 OFFLINE=1, whose tables.md are looked at.
 #
 #   sg docker -c 'tools/bench/night.sh OUT [TILES]'
 #
