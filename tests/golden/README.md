@@ -135,6 +135,8 @@ has:
   - `<file>#records` for the list of records, `<file>#attribute:<name>` for
     one attribute of `points`, `<file>#points` for the count, the bounds and
     the record digests, `<file>#extra_bytes` for the extra-bytes digests;
+  - `<file>#order` for the order of the points: the sorted digests are
+    compared, those in file order are not;
   - `<file>#band:<name>` for cells of a band, with `cells`;
   - `<file>` for the whole output, `stdout.txt` for the printed text;
 - `cells`, for each `#band:` field: the `[row, column]` pairs, from 0, rows
