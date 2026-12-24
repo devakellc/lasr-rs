@@ -19,20 +19,27 @@ if (args[1] == "ours") {
                  "cast_pipeline_to_dataframe_compatible", "cast_pipeline_to_xptr_compatible"))
     assign(name, do.call("$", list(before, name)), operations)
   operations$excecute_pipeline <- function(json) {
-    if (reads_back(paste(readLines(json, warn = FALSE), collapse = "\n"))) return(before$excecute_pipeline(json))
+    if (reads_back(paste(readLines(json, warn = FALSE), collapse = "\n"))) {
+      cat('["', gsub('"', "'", Sys.getenv("TEST")), '", "lasR", 0, ""]\n', sep = "", file = Sys.getenv("CALLS"), append = TRUE)
+      return(before$excecute_pipeline(json))
+    }
     out <- tempfile(fileext = ".R"); told <- tempfile()
     status <- system2("python3", c("/work/tools/bindings/call.py", json, out), stderr = told)
     told <- readLines(told, warn = FALSE)
     if (status != 0) stop(paste(told, collapse = "\n"), call. = FALSE)
+    writeLines(told, stderr())  # warnings, where lasR prints its own
     source(out, local = TRUE)$value
   }
   unlockBinding(".APIOPERATIONS", ns); assign(".APIOPERATIONS", operations, ns); lockBinding(".APIOPERATIONS", ns)
 }
 
 # The name of the test goes to call.py, which writes it beside each run.
+# Some names occur twice in a file.
 Named <- R6::R6Class("Named", inherit = ListReporter, public = list(
+  seen = character(),
   start_test = function(context, test) {
-    Sys.setenv(TEST = paste(of, test, sep = ": "))
+    self$seen <- c(self$seen, test); n <- sum(self$seen == test)
+    Sys.setenv(TEST = paste0(of, ": ", test, if (n > 1) paste0(" #", n)))
     super$start_test(context, test)
   }))
 reporter <- Named$new()

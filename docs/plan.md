@@ -1549,7 +1549,7 @@ owner's to allow, too.
 | P6a-3 | The JSON as an interface | BN-8, BN-9 | `docs/results.md` and four schemas: result, report, the options as JSON (BN-1) and the events (BN-4), of which P6a-1 and P6b-1 take the last two. Every `result.json` of the golden files that lasr-rs gives, and a report of each way that a run can end, are valid; a key that is taken away, renamed or of another type fails a test. The report has `format` |
 | P6a-4 | A stop on Windows while a server hangs (D177, OQ-121) | BN-5, EN-43 | The owner has chosen among the options of OQ-121. With (a) `docs/results.md` says what stays behind; with (b) or (c) a test on Windows stops a run while a server holds a body, and a second later no thread and no connection is left, and no test of the client loses a byte |
 | P6b-1 | The C interface: `lasr-capi` | BN-7, QR-15 | A program in C, built by the compiler of each platform, runs a pipeline, shows its events, which are valid by their schema, stops one, and gets every kind of outcome. Null, text that is not UTF-8, calls in the wrong order and a panic give errors. Its tests run under Miri where no file is read, and under the address sanitizer of the C compiler. The header is checked against the functions |
-| P6c-1 | lasR's own tests, for good | VF-2, VF-5 | A script runs them in a second image, with `testthat`, `terra` and `sf`, through lasR and through `lasr run`. A list in the repository names each test that fails and why: a stage that is not there, a deviation by its number, another text. The nightly run fails when a test is not as the list says, better or worse |
+| P6c-1 | lasR's own tests, for good | VF-2, VF-5 | A script runs them in a second image, with `testthat`, `terra` and `sf`, through lasR and through `lasr run`. A list in the repository names each test that fails and why: a stage that is not there, a deviation by its number, another text. The nightly run fails when a test does not give what the list says; one that passes now is named and is no failure. Built: `tools/bindings`, `docs/benchmarks.md`, P6c-1 |
 | P6c-2 | The same through the C interface | BN-4, BN-7 | The shims call `lasr-capi`, from Python by `ctypes` and from R by a small file in C, and the list is that of P6c-1. An interrupt in R and in Python stops a run, and progress shows in both |
 | P6-1 | Exit: documentation, traceability | | The exit below is met and recorded |
 
@@ -1562,7 +1562,7 @@ What each waits for, and where it works:
 | P6a-3 | Nothing | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
 | P6a-4 | P6a-2, OQ-121 (the owner) | `lasr-io/src/remote` | `Cargo.toml` with (c) |
 | P6b-1 | P6a-2, P6a-4, OQ-401 (the owner) | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
-| P6c-1 | Nothing | `tools/bindings`, from `spikes/bindings` | the nightly workflow |
+| P6c-1 | Nothing | `tools/bindings` | the nightly workflow |
 | P6c-2 | P6b-1, P6c-1 | `tools/bindings` | |
 | P6-1 | all | | |
 

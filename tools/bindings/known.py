@@ -4,10 +4,14 @@ that list anew: known.py check|write <directory of the runs>
 A line of the list has the file, the test, its class and why. The classes:
   pass          with at least one run of lasr-rs
   builds        passes without a run: the test only makes pipelines
-  lasr          does not pass through lasR in this image, so it is not compared
+  aside         passes, but lasR alone ran: what it reads with `callback` is no
+                output of lasr-rs
+  lasr          does not pass through lasR in this image, so it is not compared;
+                a reason that begins with "at times" stays when it passes once
   waits:<stage> the stage is planned and not there yet
   refused:<what> not supported by decision
-  text          fails by the words of an error alone (D402)
+  text          fails by the words of an error alone (D402); the reason holds
+                our words, which `check` looks for, `<name>` standing for any
   differs       anything else; the reason is written by hand
 `check` fails when a test is not of its class any more, unless it passes now, when
 a test came or went, and when a reason is missing. `write` keeps the reasons of the
@@ -35,7 +39,7 @@ def read(path):
 
 def classify(status, why, ran):
     if status == "pass":
-        return "pass" if ran else "builds"
+        return ran or "builds"
     if status == "skip":
         return "skipped"
     if found := re.search(r"'(\w+)' is not supported yet: it is planned", why):
@@ -54,11 +58,27 @@ def classify(status, why, ran):
 
 
 def classes(runs):
-    ran = set()
+    """The class and the text of each test, and the first warning of each that passes."""
+    ran, warned = {}, {}
     for line in open(runs / "calls.jsonl", encoding="utf-8"):
-        ran.add(json.loads(line)[0])
-    return {key: (classify(status, why, f"{key[0]}: {key[1].split(' #')[0]}" in ran), why)
-            for key, (status, why) in read(runs / "ours.tsv").items()}
+        test, stages, status, told = json.loads(line)
+        if stages != "lasR":
+            ran[test] = "pass"
+        ran.setdefault(test, "aside")
+        if status == 0 and "warning: " in told:
+            warned.setdefault(test, "warns: " + told.split("warning: ", 1)[1].split("\n")[0][:200])
+    out = {}
+    for key, (status, why) in read(runs / "ours.tsv").items():
+        test = f"{key[0]}: {key[1]}".replace('"', "'")
+        kind = classify(status, why, ran.get(test))
+        out[key] = (kind, warned.get(test, "") if status == "pass" else why)
+    return out
+
+
+def steady(text):
+    """Without what changes from run to run: temporary names, ports."""
+    text = re.sub(r"/tmp/Rtmp\w+/(file\w+)?", "<tmp>/", text)
+    return re.sub(r"127\.0\.0\.1:\d+", "127.0.0.1", text)
 
 
 def write(runs):
@@ -67,17 +87,19 @@ def write(runs):
     lines = []
     for key in sorted(lasr.keys() | ours.keys()):
         status, why = lasr.get(key, ("missing", ""))
-        if status != "pass":
+        if key in known and known[key][1].startswith("at times"):
+            kind, reason = known[key]
+        elif status != "pass":
             kind, reason = "lasr", f"{status}: {why[:160]}"
         else:
             kind, text = ours.get(key, ("missing", ""))
-            reason = ""
+            reason = text if text.startswith("warns: ") else ""
             if kind in ("differs", "missing", "skipped"):
                 reason = "?"
-                if key in known and known[key][0] in (kind, "text"):
+                if key in known and (known[key][0] == kind or known[key][0] == "text" and kind == "differs"):
                     kind, reason = known[key]
                 print(kind, *key, reason, text[:700], sep=" # ")
-        lines.append("\t".join([*key, kind, reason]) + "\n")
+        lines.append("\t".join([*key, kind, steady(reason)]) + "\n")
     LIST.write_text("".join(lines), encoding="utf-8")
     for kind, n in collections.Counter(line.split("\t")[2] for line in lines).most_common():
         print(f"{n:4} {kind}")
@@ -91,11 +113,13 @@ def check(runs):
         now, text = ours.get(key, ("not run", ""))
         if reason.startswith("?"):
             wrong.append((*key, kind, "no reason in the list", ""))
-        same = kind == now or kind == "text" and now == "differs"
+        same = kind == now or kind == "text" and now == "differs" and all(p in text for p in reason.split("<name>"))
         if kind == "lasr" and now != "not run" or same:
+            if same and text.startswith("warns: ") and not reason:
+                better.append((*key, kind, "with a warning", text))
             continue
         (better if now == "pass" and kind != "builds" and kind != "not listed" else wrong).append((*key, kind, now, text[:500]))
-    for title, tests in (("pass now, and the list may say so (run.sh write)", better), ("not as listed", wrong)):
+    for title, tests in (("pass now, or warn now, which the list may say (run.sh write)", better), ("not as listed", wrong)):
         if tests:
             print(f"{len(tests)} tests {title}:")
             for file, test, kind, now, text in tests:

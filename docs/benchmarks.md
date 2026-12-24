@@ -4188,10 +4188,10 @@ lasR's R tests (`tests/testthat`) and Python tests of the reference commit, run
 in the reference image through lasR itself and again through a shim that takes
 the JSON which lasR's package writes and gives it to `lasr run` of 7ff8c2a7
 (phase 2b and parts of phase 3), with 2 processors and no network
-(`spikes/bindings`, `spikes/results/p6-0-bindings.log`). The image has no
-`testthat`, `terra`, `sf` and `pytest`; small stand-ins replace the first two. A
-test that fails or is skipped through lasR itself says nothing and is not
-counted below.
+(`spikes/results/p6-0-bindings.log`; `tools/bindings` has taken the place of the
+scripts). The image has no `testthat`, `terra`, `sf` and `pytest`; small
+stand-ins replace the first two. A test that fails or is skipped through lasR
+itself says nothing and is not counted below.
 
 | | R | Python |
 |---|---|---|
@@ -4250,3 +4250,33 @@ that stream the core points alone, which for files is made good by the
 neighbour; a query has none. So `max` and `z_mean` of one run are not of the
 same points there, and a buffer even takes three cells from the circle that it
 has without one (284 of `max`; the mask of DM-31).
+
+## P6c-1: the same tests with the real packages
+
+`tools/bindings`: a second image with `testthat` 3.2.1, `terra` 1.7-65, `sf`
+1.0-15, `httpuv` and `pytest`, 539 MB compressed where the reference image has
+510, built in 57 s on top of it. All 406 tests, two files at once with 2
+processors, on a machine that did much else (a load of 150 on 36 processors):
+308 s through lasR, 214 and 228 s through `lasr run`. Two runs of the program
+gave every test the same class. lasr-rs is a5632af9, with the stages of phase 3
+but without those of phase 4 and `triangulate`.
+
+| Class | Tests |
+|---|---|
+| Pass, with a run of lasr-rs | 101 |
+| Pass without one: the test only makes pipelines | 96 |
+| Pass, but lasR alone ran, for `callback` | 20 |
+| Wait for a stage | 63 |
+| Not supported by decision: data of R and its code, PCD, `write_vpc`, `write_lax` | 56 |
+| Another text of an error (D402) | 20 |
+| Another result, or another refusal | 28 |
+| Skipped, for a gap of the front end | 1 |
+| Do not pass through lasR in this image | 21 |
+
+With the stand-ins of P6-0, 75 tests did not pass through lasR. The reasons of
+the 28 are in `known.tsv`. Three of them are a defect of lasr-rs that nothing
+had shown: a raster of `spikefree` on `Megaplot.las` has 8 cells without data
+that lasR fills. Their centres lie on the north side of the outline, on the line
+between two points at the highest Y. The search for the triangle of a place
+takes, on a side, the triangle a little above it (`Incremental::locate_place`),
+which there is an outer one, while SX-2 counts the sides to a triangle.

@@ -16,7 +16,7 @@ case ${1:-} in check|write) ;; *) sed -n '2,8p' "$0" >&2; exit 2 ;; esac
 [ -f "${2:-}" ] && [ -x "$2" ] || { echo "no program: ${2:-}" >&2; exit 2; }
 program=$(realpath "$2"); runs=${LASR_RS_RUNS:-$repo/data/bindings}; mkdir -p "$runs"
 through() {
-  docker run --rm --platform linux/amd64 --network none --cpus "${JOBS:-2}" --user "$(id -u):$(id -g)" \
+  docker run --rm --name "lasr-rs-bindings-$1-$$" --platform linux/amd64 --network none --cpus "${JOBS:-2}" --user "$(id -u):$(id -g)" \
     -e JOBS="${JOBS:-2}" -v "$repo:/work:ro" -v "$program:/lasr/lasr:ro" -v "$runs:/runs" \
     "$image" sh /work/tools/bindings/inside.sh "$1"
 }

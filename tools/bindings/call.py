@@ -17,7 +17,7 @@ def run(path):
     names = [s["algoname"] for s in json.load(open(path)).get("pipeline", [])]
     if LOG:
         with open(LOG, "a") as log:
-            log.write(json.dumps([os.environ.get("TEST", ""), names, ran.returncode, ran.stderr[-600:]]) + "\n")
+            log.write(json.dumps([os.environ.get("TEST", "").replace('"', "'"), names, ran.returncode, ran.stderr[-2000:]]) + "\n")
     return ran.returncode, json.loads(ran.stdout) if ran.returncode == 0 and ran.stdout else [], ran.stderr
 
 

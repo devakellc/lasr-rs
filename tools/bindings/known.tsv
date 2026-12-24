@@ -1,0 +1,406 @@
+test-add_attribute.R	Cannot add an attribute with reserved keyword	text	'angle' cannot be the name of a new attribute
+test-add_attribute.R	add_extrabytes produced writable and readable file (#2)	pass	
+test-add_attribute.R	add_extrabytes work in chain	refused:callback	
+test-add_attribute.R	callback and add_attribute work with EB of any type	refused:callback	
+test-add_attribute.R	callback can add attribute with EB	refused:callback	
+test-add_attribute.R	callback cannot add attribute without EB	aside	
+test-add_attribute.R	hag() on a file with a different HAG fails with an informative error (#332)	waits:triangulate	
+test-add_rgb.R	add rgb works	pass	
+test-add_rgb.R	add rgb works with extra bytes	pass	
+test-add_rgb.R	add rgb works with extra bytes #2	pass	
+test-aggregate.R	aggregate catches params	refused:aggregate	
+test-aggregate.R	aggregate fails with unknown type	refused:aggregate	
+test-aggregate.R	aggregate finds attributes	refused:aggregate	
+test-aggregate.R	aggregate handles explicit errors	refused:aggregate	
+test-aggregate.R	aggregate handles inconsistancies	refused:aggregate	
+test-aggregate.R	aggregate names each band	refused:aggregate	
+test-aggregate.R	aggregate works with a vector instead of a list	refused:aggregate	
+test-aggregate.R	aggregate works with multiple filea	refused:aggregate	
+test-callback.R	callback can return any object	aside	
+test-callback.R	callback can return any object with multiple files #338	aside	
+test-callback.R	callback cannot add an attribute not compatble with the format.	aside	
+test-callback.R	callback coverage	aside	
+test-callback.R	callback creates and exposes data.frame with bbox	aside	
+test-callback.R	callback edits and deletes the points	refused:callback	
+test-callback.R	callback exposes everything	aside	
+test-callback.R	callback exposes extrabytes	aside	
+test-callback.R	callback fails if an attribute is of incorrect type.	lasr	skip: Reason: No longer valid
+test-callback.R	callback fails nicely	refused:callback	
+test-callback.R	callback returns one element per chunk when a chunk is emptied (#249)	refused:callback	
+test-callback.R	callback without ouput and multiple file	aside	
+test-callback.R	callback works if all the points are not exposed	aside	
+test-callback.R	callback works with default args	aside	
+test-callback.R	callback works with many args	aside	
+test-chunk.R	processing by chunks works	waits:local_maximum	
+test-classify_noise.R	classify noise with ipf fails if r < 0	builds	
+test-classify_noise.R	classify noise with ipf works	differs	V305: lasR looks as far as the root of the radius; a radius of 2 here gives its counts for 4
+test-classify_noise.R	classify noise with ivf support filter	pass	
+test-classify_noise.R	classify noise with ivf works	pass	
+test-classify_noise.R	classify noise with ivf works using unorder map	lasr	skip: Reason: Not testable with new API
+test-classify_noise.R	classify noise with ivf works with non cubic voxels	pass	
+test-classify_noise.R	classify noise with ivf works with points on the edge of the grid (#354)	refused:data_frame	
+test-classify_noise.R	classify noise with sor fails if k < 2	builds	
+test-classify_noise.R	classify noise with sor works	pass	
+test-cog.R	write_cog combines the files written per chunk with * or .vrt	waits:write_cog	
+test-cog.R	write_cog fails when the source raster is not on disk or is the same file	waits:write_cog	
+test-cog.R	write_cog fails with invalid arguments	waits:write_cog	
+test-cog.R	write_cog works on a collection of files processed in parallel	waits:write_cog	
+test-cog.R	write_cog works with a raster derived from another raster stage	waits:write_cog	
+test-cog.R	write_cog works with a source raster written in a user defined file	waits:write_cog	
+test-cog.R	write_cog writes a COG identical to the source raster	waits:write_cog	
+test-concurrent-files.R	Running pipelines in parallel works with R-based stages	refused:aggregate	
+test-copc.R	Max depth in COPC	lasr	skip: Reason: COPC file does not exist
+test-copc.R	Write COPC	lasr	skip: Reason: COPC file does not exist
+test-copc.R	rewriting a COPC file does not duplicate the .copc suffix (#330)	waits:write_copc	
+test-copc.R	works with COPC	pass	
+test-copc.R	works with COPC #2	waits:write_copc	
+test-cppapi.R	test1 works	builds	
+test-cppapi.R	test2 works	builds	
+test-crs.R	Object are assigned a CRS	waits:local_maximum	
+test-crs.R	an invalid CRS does not silence the GDAL error messages	skipped	a gap of the front end: messages of GDAL come to R only from lasR's own library
+test-crs.R	set_crs fails with invalid epsg	text	EPSG code 12 is not in the EPSG table
+test-crs.R	set_crs fails with invalid wkt	text	malformed WKT at byte 3
+test-crs.R	set_crs works with epsg	differs	FX-9: `-keep_random_fraction` is refused
+test-crs.R	set_crs works with wkt	differs	FX-9: `-keep_random_fraction` is refused
+test-csf.R	CSF does not read past the ground index vector (#321)	pass	
+test-csf.R	CSF works	pass	
+test-csf.R	CSF works with a filter	pass	
+test-delete_points.R	delete point memory reallocation works	waits:svd	
+test-delete_points.R	delete_points works (batch)	pass	
+test-delete_points.R	delete_points works (streaming)	pass	
+test-delete_points.R	delete_points works when 0 point left # 46 (batch)	pass	
+test-edit.R	Edit attribute fails	text	the points have no attribute 'ABC'
+test-edit.R	Edit attribute works	pass	
+test-ept.R	EPT depth filtering works	pass	
+test-ept.R	EPT local read matches LAS source	pass	
+test-ept.R	EPT pipeline integration works	pass	
+test-ept.R	EPT reader detects non-laszip dataType	pass	
+test-ept.R	EPT spatial query fetches only needed tiles	differs	V2: lasR writes the points of the tiles that lie outside the query
+test-ept.R	Multiple EPT endpoints produce an error	text	a .vpc file or an ept.json is the only input of a run
+test-filter.R	Filters errors	builds	
+test-filter.R	R convient filters work	builds	
+test-filter.R	Usage works	builds	
+test-filter.R	Various filter tests	pass	
+test-filter.R	Various filter tests with extra attributes	pass	warns: the points have no attribute 'Plop'; it reads as 0
+test-filter.R	filter_with_grid works with a point on the edge of the grid (#354)	refused:data_frame	
+test-filter.R	head n reads only the first n points (#245)	pass	
+test-filter.R	rasterize works with a filter (#29)	refused:aggregate	
+test-focal.R	focal works	pass	
+test-focal.R	focal works with 1 pixel	pass	
+test-focal.R	focal works with multibands	pass	
+test-gdaldataset.R	fails if wrong extension	text	a raster is a GeoTIFF, so '<name>.bla' must end in .tif
+test-hulls.R	hulls replaces tags in the file name	waits:hulls	
+test-hulls.R	hulls works with complex shapes	lasr	skip: Reason: Complex shapes for triangulation hulls not supported
+test-hulls.R	hulls works with multiple file and a buffer	waits:hulls	
+test-hulls.R	hulls works with multiple files	waits:hulls	
+test-hulls.R	hulls works with triangulation	lasr	fail: ERROR Error: 'st_exterior_ring' is not an exported object from 'namespace:sf'
+test-lidR-compatibility.R	lasR supports a LAS from lidR	lasr	skip: Reason: lidR cannot be loaded
+test-lidR-compatibility.R	lasR supports a LAScatalog from lidR	lasr	skip: Reason: lidR cannot be loaded
+test-load.R	load raster fails	text	it has 1 band, and band 2 is asked for
+test-load.R	load raster works	pass	
+test-local_maximum.R	.build_ws_lut handles scalar, function, and bad input	builds	
+test-local_maximum.R	local maximum can flag the points	waits:local_maximum	
+test-local_maximum.R	local maximum does not confuse points with negative stored Y	waits:local_maximum	
+test-local_maximum.R	local maximum records use_attribute as a vector field	waits:triangulate	
+test-local_maximum.R	local maximum works	waits:local_maximum	
+test-local_maximum.R	local maximum works with a raster	waits:local_maximum	
+test-local_maximum.R	local maximum works with a raster with multiple files	waits:local_maximum	
+test-local_maximum.R	local maximum works with deleted points	waits:local_maximum	
+test-local_maximum.R	local maximum works with extra bytes	waits:local_maximum	
+test-local_maximum.R	local maximum works with multiple files	waits:local_maximum	
+test-local_maximum.R	local maximum works with wildcard (#62)	waits:local_maximum	
+test-local_maximum.R	variable window function detects tree tops	waits:local_maximum	
+test-local_maximum.R	variable window roughly matches lidR lmf	lasr	skip: Reason: lidR cannot be loaded
+test-local_maximum.R	variable window sets the tile buffer from the widest window	builds	
+test-local_maximum.R	variable window with a constant function equals scalar ws	lasr	at times: lasR gives other tops from run to run, as V380 tells of several threads
+test-local_maximum.R	variable window works on a raster	waits:local_maximum	
+test-metric_engine.R	metric_engine with summarise with multiple file	pass	
+test-metric_engine.R	metric_engine works	pass	warns: the points have no attribute 'R'; it reads as 0
+test-metric_engine.R	metric_engine works with extrabyte	pass	
+test-metric_engine.R	metric_engine works with non existing extrabyte	pass	warns: the points have no attribute 'plop'; it reads as 0
+test-miscellaneous.R	.onLoad	builds	
+test-miscellaneous.R	empty folder #160	text	there is nothing to read: the inputs hold no LAS or LAZ file
+test-miscellaneous.R	miscellaneous	builds	
+test-miscellaneous.R	temp files	builds	
+test-neighborhood_metrics.R	neighborhood metrics works	waits:local_maximum	
+test-noprocess.R	it is possible to flag some files for not being processed	waits:hulls	
+test-noprocess.R	the file not processed is used as buffer	aside	
+test-openmp.R	set_strategy works	builds	
+test-openmp.R	thread tools work	builds	
+test-options.R	Options are working	pass	
+test-options.R	parallel stategy tools are working	builds	
+test-parallel_read.R	LASlib transforms are read sequentially	aside	
+test-parallel_read.R	a truncated file is an R error, not a crash, with every strategy	pass	
+test-parallel_read.R	parallel decoding applies LASlib filters in order	aside	
+test-parallel_read.R	parallel decoding reads only the intervals of a COPC index, in the same order	waits:write_copc	
+test-parallel_read.R	parallel decoding reads only the intervals of a LAX index, in the same order	refused:write_lax	
+test-parallel_read.R	parallel decoding returns the same points in the same order (LAS with LAX)	aside	
+test-parallel_read.R	parallel decoding returns the same points in the same order (LAZ)	aside	
+test-parallel_read.R	parallel decoding works with several files and a buffer	pass	
+test-parallel_read.R	the reader uses threads with concurrent-points only	differs	it looks for a message of lasR on the threads that decode; lasr-rs says none
+test-pipelines.R	buffer tiles	waits:hulls	
+test-pipelines.R	independent_files processes overlapping files separately	refused:data_frame	
+test-pipelines.R	normalize & dtm	waits:triangulate	
+test-pipelines.R	pipleline info works	builds	
+test-pipelines.R	processor does not fails without reader	waits:local_maximum	
+test-pits_fill.R	pits filling works (no streaming)	pass	
+test-pits_fill.R	pits filling works with multiple files	waits:triangulate	
+test-print.R	convenient filters work	builds	
+test-print.R	filter_usage works	builds	
+test-print.R	prints works with complex pipeline	builds	
+test-ptd.R	PTD works	pass	
+test-ptd.R	PTD works with a filter	pass	
+test-queries.R	circle buffer is removed #142	differs	D394: at the rim of a query with a buffer `max` takes the core points alone; to pass once it is built
+test-queries.R	circle buffer is removed #80	pass	
+test-queries.R	circle query larger than the coverage returns the whole coverage #143 #147	pass	
+test-queries.R	circle query partially outside the coverage keeps its center #147	pass	
+test-queries.R	reader_circle creates raster with minimal bbox	pass	
+test-queries.R	reader_circle perform a queries	aside	
+test-queries.R	reader_circle works with a buffer (#141)	pass	
+test-queries.R	reader_circle works with no match	pass	warns: query 1 of the reader, the circle of radius 20 around (280000, 5280000), meets no source: it makes no chunk
+test-rasterize.R	rasterize captures the expression	refused:aggregate	
+test-rasterize.R	rasterize captures the expression and handles error	refused:aggregate	
+test-rasterize.R	rasterize expression works	refused:aggregate	
+test-rasterize.R	rasterize expression works multiband	refused:aggregate	
+test-rasterize.R	rasterize expression works with extrabytes	refused:aggregate	
+test-rasterize.R	rasterize fails	text	invalid metric 'z_p101': a percentile lies between 0 and 100
+test-rasterize.R	rasterize gives the same raster tiled or not when the resolution does not divide the tiles	refused:write_lax	
+test-rasterize.R	rasterize non streamed works	pass	
+test-rasterize.R	rasterize replaces tags in the file name	pass	
+test-rasterize.R	rasterize splits the raster on demand	pass	
+test-rasterize.R	rasterize streamed works	pass	
+test-rasterize.R	rasterize triangulation works with 1 file	waits:triangulate	
+test-rasterize.R	rasterize triangulation works with 4 files	waits:triangulate	
+test-rasterize.R	rasterize works with absolute value	pass	
+test-rasterize.R	rasterize works with extrabyte	waits:triangulate	
+test-rasterize_buffered.R	Rasterize works with a moving window	pass	
+test-rasterize_buffered.R	Rasterize works with a moving window #2	refused:aggregate	
+test-rasterize_buffered.R	Rasterize works with a moving window and multiple files	differs	V42: which points `-keep_every_nth` keeps; without the flag every cell is equal
+test-rasterize_buffered.R	Rasterize works with a moving window and multiple files but is never streamable	builds	
+test-reader_dataframe.R	reader_dataframe propagates the CRS	refused:data_frame	
+test-reader_dataframe.R	reader_dataframe works	refused:data_frame	
+test-reader_dataframe.R	reader_dataframe works with NIR	lasr	skip: Reason: The problem is also in rlas
+test-reader_dataframe.R	reader_dataframe works with RGB	refused:data_frame	
+test-reader_dataframe.R	reader_dataframe works with extrabytes	refused:data_frame	
+test-reader_las.R	raw bytes and deprecated extra bytes do not shift the following attributes (#320)	pass	
+test-reader_las.R	read_las works (in memory)	pass	
+test-reader_las.R	reader can read a folder	waits:hulls	
+test-reader_las.R	reader does not segfault on a malformed Extra Bytes VLR (#117)	aside	
+test-reader_las.R	reader fails if file does not exist	text	cannot open missin.las: No such file or directory
+test-reader_las.R	reader works with multiple files	differs	D73: the same file given twice is refused
+test-reader_las.R	reader works with multiple files and filter	differs	D73: the same file given twice is refused
+test-reader_las.R	reader works with single file	pass	
+test-reader_las.R	reader_las works (filter case sensitive)	pass	
+test-reader_las.R	reader_las works (streamable)	pass	
+test-reader_pcd.R	Fails with collection	refused:pcd	
+test-reader_pcd.R	Fails with mixed format	refused:pcd	
+test-reader_pcd.R	reader_pcd works (ascii in memory)	refused:pcd	
+test-reader_pcd.R	reader_pcd works (binary in memory)	refused:pcd	
+test-reader_pcd.R	reader_pcd works (binary in memory) #2	aside	
+test-reader_pcd.R	reader_pcd works (binary streamable)	refused:pcd	
+test-region_growing.R	growing region works	waits:local_maximum	
+test-region_growing.R	growing region works with multiple files	lasr	fail: sum(is.na(u$region_growing[])) (`actual`) not equal to 15996L (`expected`). `actual`: 15999 `expected`: 15996
+test-remote.R	Build a VPC file from remote file	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho
+test-remote.R	Spatial query from remote copc file	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho
+test-remote.R	public remote COPC endpoint works	lasr	fail: ERROR <std::runtime_error/C++Error/error/condition> Error: In the parser while reading the file collection: cannot open remote file 'https://s3.amazonaws.com/ho
+test-remote.R	remote COPC reads correctly via HTTP	differs	IO-15: the server of the test (httpuv) ignores `Range`, which is refused; lasR reads the whole object
+test-remote.R	remote COPC with copc_depth works	differs	IO-15: the server of the test (httpuv) ignores `Range`, which is refused; lasR reads the whole object
+test-remote.R	remote EPT reads correctly via HTTP	pass	
+test-remote.R	remote EPT with depth works	pass	
+test-remote.R	remote file with invalid URL fails gracefully	pass	
+test-remote.R	remote non-COPC file reads correctly	differs	IO-15: the server of the test (httpuv) ignores `Range`, which is refused; lasR reads the whole object
+test-remove_attribute.R	keep_attributes works	refused:write_pcd	
+test-remove_attribute.R	remove_attribute remving bit field	pass	
+test-remove_attribute.R	remove_attribute works	refused:write_pcd	
+test-remove_attribute.R	remove_attributes works	refused:write_pcd	
+test-sampling.R	pixel sampling respect filter	pass	
+test-sampling.R	pixel sampling using max intensity	pass	
+test-sampling.R	pixel sampling works	differs	FX-18, V374: which point stays is random, by another generator
+test-sampling.R	pixel sampling works with a point on the edge of the grid (#354)	refused:data_frame	
+test-sampling.R	poisson sampling checks neighbour cells on large grids	refused:data_frame	
+test-sampling.R	poisson sampling respect filter	pass	
+test-sampling.R	poisson sampling works	pass	
+test-sampling.R	sampling stages fail with an invalid resolution	text	`res` must be a number above 0
+test-sampling.R	voxel and poisson sampling do not write outside the grid (#354)	refused:data_frame	
+test-sampling.R	voxel sampling does not merge distinct voxels on large grids	refused:data_frame	
+test-sampling.R	voxel sampling respect filter	pass	
+test-sampling.R	voxel sampling works	differs	FX-18, V374: which point stays is random, by another generator
+test-select.R	select with grid works	pass	
+test-sort_points.R	sort works	pass	
+test-spikefree.R	Spikefree works	differs	a defect of lasr-rs: 8 centres of cells on the north side of the outline, between two points on it, have no value (SX-2 says that sides belong to a triangle)
+test-spikefree.R	Spikefree works with a filter	differs	a defect of lasr-rs: 8 centres of cells on the north side of the outline, between two points on it, have no value (SX-2 says that sides belong to a triangle)
+test-spikefree.R	Spikefree works with a filter #2	differs	a defect of lasr-rs: 8 centres of cells on the north side of the outline, between two points on it, have no value (SX-2 says that sides belong to a triangle)
+test-stop_if.R	stop_if works	waits:hulls	
+test-summarise.R	summarise returns one row per chunk when a chunk is emptied (#249)	pass	
+test-summarise.R	summary area ignores circles north or south of the coverage but within the buffer	pass	
+test-summarise.R	summary area ignores queries outside the coverage but within the buffer	pass	
+test-summarise.R	summary area is the disc area for a circular query	pass	
+test-summarise.R	summary area is the rectangle area for a rectangular query	pass	
+test-summarise.R	summary area of a circle crossing the coverage edge is the disc area	pass	
+test-summarise.R	summary area sums the disc areas of multiple circular queries	pass	
+test-summarise.R	summary can compute metrics on multiple file	pass	
+test-summarise.R	summary preserves metric order	lasr	skip: Reason: no implemented
+test-summarise.R	summary pulse density uses first returns on multiple files	pass	
+test-summarise.R	summary reports area, point density and pulse density	pass	
+test-summarise.R	summary works on non streaming mode with buffer	pass	
+test-summarise.R	summary works with 1 file	pass	
+test-summarise.R	summary works with 4 files	pass	
+test-svd.R	geometry_features normals always up	waits:svd	
+test-svd.R	geometry_features overwrites	waits:svd	
+test-svd.R	geometry_features overwrites #2	waits:svd	
+test-svd.R	geometry_features works	waits:svd	
+test-svd.R	geometry_features works with radius	waits:svd	
+test-svd.R	knn with deleted points does not crash	waits:svd	
+test-transform_with.R	hag() does not discard points outside the hull of the ground points (#270)	waits:triangulate	
+test-transform_with.R	tw can normalize	waits:triangulate	
+test-transform_with.R	tw can normalize with a raster	waits:triangulate	
+test-transform_with.R	tw can normalize with extrabyte	waits:triangulate	
+test-transform_with.R	tw can normalize with extrabyte and sets scale and offsets	waits:triangulate	
+test-transform_with.R	tw can rotate with a matrix 	pass	
+test-transform_with.R	tw can translate with a matrix 	pass	
+test-transform_with.R	tw fails with non orthogonal matrix	text	the matrix does not only turn and move points
+test-transform_with.R	tw operator '=' requires store_in_attribute	waits:triangulate	
+test-transform_with.R	tw rejects an unsupported operator	waits:triangulate	
+test-transform_with.R	tw with a raster extrapolates nodata with the nearest valid cell (#270)	refused:data_frame	
+test-transform_with.R	tw with a triangulation extrapolates with the nearest ground point (#270)	refused:data_frame	
+test-transform_with.R	tw with max_edge keeps the holes but extrapolates outside the hull (#270)	refused:data_frame	
+test-transform_with.R	tw with operator '=' stores raster value as-is into a per-point attribute	waits:local_maximum	
+test-triangulation.R	interpolation fails with 0 points	waits:triangulate	
+test-triangulation.R	interpolation ignores degenerated triangles on collinear hull edges (#355)	refused:data_frame	
+test-triangulation.R	triangulate works	waits:triangulate	
+test-triangulation.R	triangulate works with gpstime	differs	FX-9: `-drop_random_fraction` is refused
+test-triangulation.R	triangulate works with intensity	differs	FX-9: `-drop_random_fraction` is refused
+test-triangulation.R	triangulate works with multiple files	differs	FX-9: `-drop_random_fraction` is refused
+test-visual-programming.R	drawflow pipelines works	differs	Drawflow documents are refused by name (1.2)
+test-vpc.R	vpc reader fails	text	it is not JSON
+test-vpc.R	vpc reader works	waits:hulls	
+test-vpc.R	vpc writer does not uses GPS time	refused:write_vpc	
+test-vpc.R	vpc writer fails without CRS	refused:write_vpc	
+test-vpc.R	vpc writer uses GPS time	refused:write_vpc	
+test-vpc.R	vpc writer works	refused:write_vpc	
+test-vrt.R	a .vrt output name cannot contain a wildcard	text	a run writes one VRT, so that its name can hold no * and no tag
+test-vrt.R	a .vrt output works for a raster stage that needs a buffer	differs	D356: one file has the cells between the files that `focal` reaches; the files of the chunks do not
+test-vrt.R	a .vrt output works with files processed in parallel	differs	V8: a cell that two chunks write has the lowest of both in one file; the VRT shows that of one chunk
+test-vrt.R	a .vrt output writes one file per chunk combined into a VRT	differs	V8: a cell that two chunks write has the lowest of both in one file; the VRT shows that of one chunk
+test-vrt.R	two VRTs in the same folder do not overwrite each other	pass	
+test-withheld.R	stages are skipping withhelded points (2) (batch)	waits:local_maximum	
+test-withheld.R	stages are skipping withhelded points (batch)	waits:triangulate	
+test-withheld.R	stages are skipping withhelded points (streaming)	pass	
+test-writelas.R	Cannot overwrite processed file	text	it is there and cannot be replaced
+test-writelas.R	writelas allow controlling format	pass	warns: stage 3, 'write_las': <tmp>/test.las: point format 0 has no field for gpstime, not written
+test-writelas.R	writelas replaces tags in the file name	pass	
+test-writelas.R	writelas works	pass	
+test-writelas.R	writelas writes 1 merged file	pass	
+test-writelas.R	writelas writes 4 files	pass	
+test-writelas.R	writelas writes 4 files with a buffered pipeline	waits:hulls	
+test-writelax.R	write lax works before anything else (not on-the-fly)	refused:write_lax	
+test-writelax.R	write lax works by chunk	differs	V4: no .lax file is written beside an input
+test-writelax.R	write lax works on-the-fly	differs	V4: no .lax file is written beside an input
+test-writepcd.R	Write PCD works ascii	refused:write_pcd	
+test-writepcd.R	Write PCD works binary	refused:write_pcd	
+test-xptr.R	external pointer works	refused:xptr	
+test-zspeed.R	Computation speed is ok	lasr	skip: Reason: Skipping local tests
+test_basic_import.py	TestBasicImport.test_import_success	builds	
+test_basic_import.py	TestBasicImport.test_version_available	builds	
+test_basic_import.py	TestSystemInfo.test_available_threads	builds	
+test_basic_import.py	TestSystemInfo.test_has_omp_support	builds	
+test_basic_import.py	TestSystemInfo.test_memory_info	builds	
+test_basic_import.py	TestUtilityFunctions.test_las_filter_usage	builds	
+test_basic_import.py	TestUtilityFunctions.test_las_transform_usage	builds	
+test_functions.py	TestBasicOperations.test_add_attribute	builds	
+test_functions.py	TestBasicOperations.test_add_rgb	builds	
+test_functions.py	TestBasicOperations.test_info	builds	
+test_functions.py	TestCRSOperations.test_set_crs_epsg	builds	
+test_functions.py	TestCRSOperations.test_set_crs_wkt	builds	
+test_functions.py	TestClassificationFunctions.test_classify_with_csf	builds	
+test_functions.py	TestClassificationFunctions.test_classify_with_ivf	builds	
+test_functions.py	TestClassificationFunctions.test_classify_with_ptd	builds	
+test_functions.py	TestClassificationFunctions.test_classify_with_ptd_defaults	builds	
+test_functions.py	TestClassificationFunctions.test_classify_with_sor	builds	
+test_functions.py	TestControlFlow.test_stop_if_chunk_id_below	builds	
+test_functions.py	TestControlFlow.test_stop_if_outside	builds	
+test_functions.py	TestDataLoading.test_load_matrix	builds	
+test_functions.py	TestDataLoading.test_load_raster	builds	
+test_functions.py	TestFilteringAndSampling.test_filter_with_grid	builds	
+test_functions.py	TestFilteringAndSampling.test_sampling_pixel	builds	
+test_functions.py	TestFilteringAndSampling.test_sampling_poisson	builds	
+test_functions.py	TestFilteringAndSampling.test_sampling_voxel	builds	
+test_functions.py	TestGeometricAnalysis.test_callback	builds	
+test_functions.py	TestGeometricAnalysis.test_geometry_features	builds	
+test_functions.py	TestGeometricAnalysis.test_hull	builds	
+test_functions.py	TestGeometricAnalysis.test_local_maximum	builds	
+test_functions.py	TestGeometricAnalysis.test_triangulate	builds	
+test_functions.py	TestNonAPIFunctions.test_nothing	builds	
+test_functions.py	TestPointOperations.test_delete_points	builds	
+test_functions.py	TestPointOperations.test_edit_attribute	builds	
+test_functions.py	TestPointOperations.test_keep_attributes	builds	
+test_functions.py	TestPointOperations.test_remove_attribute	builds	
+test_functions.py	TestPointOperations.test_remove_attributes	builds	
+test_functions.py	TestPointOperations.test_remove_rgb	builds	
+test_functions.py	TestPointOperations.test_sort_points	builds	
+test_functions.py	TestRasterization.test_focal	builds	
+test_functions.py	TestRasterization.test_pit_fill	builds	
+test_functions.py	TestRasterization.test_rasterize	builds	
+test_functions.py	TestReaders.test_reader_circles	builds	
+test_functions.py	TestReaders.test_reader_coverage	builds	
+test_functions.py	TestReaders.test_reader_rectangles	builds	
+test_functions.py	TestSpikefree.test_spikefree	builds	
+test_functions.py	TestSpikefree.test_spikefree_adaptive	builds	
+test_functions.py	TestSpikefree.test_spikefree_defaults	builds	
+test_functions.py	TestStatistics.test_summarise	builds	
+test_functions.py	TestTransformations.test_transform_with_matrix	builds	
+test_functions.py	TestTransformations.test_transform_with_raster	builds	
+test_functions.py	TestTransformations.test_transform_with_set_operator	builds	
+test_functions.py	TestTransformations.test_transform_with_triangulation	builds	
+test_functions.py	TestWriters.test_write_copc	builds	
+test_functions.py	TestWriters.test_write_las	builds	
+test_functions.py	TestWriters.test_write_lax	builds	
+test_functions.py	TestWriters.test_write_pcd	builds	
+test_functions.py	TestWriters.test_write_vpc	builds	
+test_independent_files.py	TestIndependentFiles.test_json_option	pass	
+test_independent_files.py	TestIndependentFiles.test_reject_json_conflicts	text	`independent_files` requires a `buffer` and a `chunk` of 0
+test_independent_files.py	TestIndependentFiles.test_reject_python_conflicts	text	`independent_files` requires a `buffer` and a `chunk` of 0
+test_independent_files.py	TestIndependentFiles.test_reject_spatial_queries	text	`independent_files` cannot be combined with queries
+test_independent_files.py	TestIndependentFiles.test_summary_and_writers	differs	V13: the points of two files over one place count once
+test_integration.py	TestErrorHandling.test_invalid_stage_parameters	builds	
+test_integration.py	TestIntegrationWorkflows.test_actual_data_processing	pass	
+test_integration.py	TestIntegrationWorkflows.test_attribute_management_workflow	builds	
+test_integration.py	TestIntegrationWorkflows.test_basic_info_pipeline	builds	
+test_integration.py	TestIntegrationWorkflows.test_complex_pipeline_creation	builds	
+test_integration.py	TestIntegrationWorkflows.test_dtm_dsm_workflow	builds	
+test_integration.py	TestIntegrationWorkflows.test_format_conversion_workflow	builds	
+test_integration.py	TestIntegrationWorkflows.test_pipeline_processing_strategies	builds	
+test_integration.py	TestIntegrationWorkflows.test_sampling_workflow	builds	
+test_pipeline.py	TestConvenienceFunctions.test_create_pipeline	builds	
+test_pipeline.py	TestConvenienceFunctions.test_create_stage	builds	
+test_pipeline.py	TestConvenienceFunctions.test_dsm_pipeline	builds	
+test_pipeline.py	TestConvenienceFunctions.test_dtm_pipeline	builds	
+test_pipeline.py	TestPipelineClass.test_empty_pipeline_creation	builds	
+test_pipeline.py	TestPipelineClass.test_pipeline_addition_operators	builds	
+test_pipeline.py	TestPipelineClass.test_pipeline_creation_with_stage	builds	
+test_pipeline.py	TestPipelineClass.test_pipeline_introspection	builds	
+test_pipeline.py	TestPipelineClass.test_pipeline_json_export	builds	
+test_pipeline.py	TestPipelineClass.test_pipeline_options	builds	
+test_pipeline.py	TestPipelineClass.test_pipeline_processing_strategies	builds	
+test_remote.py	test_public_copc_endpoint	lasr	fail: ValueError: Execution failed: In the parser while reading the file collection: LASlib internal error. Cannot open LASreader with https://s3.amazonaws.com/hobu-l
+test_remote.py	test_remote_copc_depth	lasr	fail: ValueError: Execution failed: In the parser while reading the file collection: LASlib internal error. Cannot open LASreader with http://127.0.0.1/example.
+test_remote.py	test_remote_copc_read	lasr	fail: ValueError: Execution failed: In the parser while reading the file collection: LASlib internal error. Cannot open LASreader with http://127.0.0.1/example.
+test_stage_results.py	LasRComprehensiveTestSuite.test_complex_pipeline_json_serialization	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_empty_pipeline_behavior	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_error_file_not_found_exception	text	cannot open nonexistent_file.las: No such file or directory
+test_stage_results.py	LasRComprehensiveTestSuite.test_error_handling_infrastructure_exists	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_error_invalid_las_file_exception	lasr	fail: AssertionError: 'LASlib internal error' not found in 'Execution failed: In the parser while reading the file collection: reading header.project_ID_GUID_data_4' 
+test_stage_results.py	LasRComprehensiveTestSuite.test_error_invalid_output_directory_exception	text	cannot create a scratch file in '/nonexistent/path'
+test_stage_results.py	LasRComprehensiveTestSuite.test_geometry_features_stage	waits:svd	
+test_stage_results.py	LasRComprehensiveTestSuite.test_json_serialization_roundtrip	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_large_pipeline_scalability	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_local_maximum_stage	waits:local_maximum	
+test_stage_results.py	LasRComprehensiveTestSuite.test_memory_efficiency_no_leaks	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_multi_stage_pipeline_comprehensive	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_pipeline_with_invalid_parameters	differs	a cell of -1 is refused; the test itself calls it questionable
+test_stage_results.py	LasRComprehensiveTestSuite.test_processing_stages_no_output	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_rasterize_stage_file_output	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_stage_result_consistency	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_summary_stage_complete_data	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_write_las_stage_file_output	pass	
+test_stage_results.py	LasRComprehensiveTestSuite.test_write_pcd_stage_file_output	refused:write_pcd	
