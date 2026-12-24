@@ -205,6 +205,14 @@ impl Grid {
         Some(Cell { row, col })
     }
 
+    /// The X and Y of the centre of a cell, also of one beyond the last.
+    pub fn centre(&self, cell: Cell) -> [f64; 2] {
+        [
+            self.xmin + (f64::from(cell.col) + 0.5) * self.res,
+            self.ymax - (f64::from(cell.row) + 0.5) * self.res,
+        ]
+    }
+
     /// West edge.
     pub const fn xmin(&self) -> f64 {
         self.xmin
