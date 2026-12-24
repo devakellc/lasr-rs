@@ -260,7 +260,14 @@ fn open_in_a_process_without_descriptors() {
     drop(held);
     assert!(there.concerns_run(), "{there}");
     assert!(absent.is_not_found() && !absent.concerns_run(), "{absent}");
-    assert_eq!(open(path).unwrap().read_all(MOST).unwrap(), bytes);
+    // The lack is over, and did not lower the number of files that stay open.
+    let files: Vec<_> = (0..20).map(|_| open(path.clone()).unwrap()).collect();
+    if let Ok(links) = std::fs::read_dir("/proc/self/fd") {
+        let to = links.filter_map(|link| std::fs::read_link(link.unwrap().path()).ok());
+        let name = path.file_name();
+        assert_eq!(to.filter(|to| to.file_name() == name).count(), files.len());
+    }
+    assert_eq!(files[0].read_all(MOST).unwrap(), bytes);
     println!("found none left: {there}");
 }
 

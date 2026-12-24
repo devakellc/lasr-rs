@@ -1245,7 +1245,13 @@ What P2a-4g leaves:
   connections, 96 outputs reach 256, and 864 reach 1,024.
 - P2a-8b. The program, and not the library, raises its soft limit of open files
   to the hard one when it starts, in the `platform` module (OQ-188), before the
-  first file is opened: `LocalFile` does not ask again once it was refused.
+  first file is opened: a bound that the system lowered rises only when no
+  `LocalFile` is held any more, so not during a run.
+- P2a-5b. A run whose bound was lowered is slower and says nothing of it. The
+  bound is of the process, and no source has a place for such a warning
+  (`ByteSources::warnings` is of S3 access). The report of a run could give it
+  once: `OpenFiles` in `lasr-io` knows when it lowers the bound, and does not
+  tell it yet.
 
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.

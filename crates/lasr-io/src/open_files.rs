@@ -34,8 +34,9 @@ use crate::error::is_of_the_file;
 /// and the libraries.
 ///
 /// It is less once the system refused a descriptor: as many as it gave until
-/// then, for the rest of the process, whatever becomes free later. To ask again
-/// now and then would take from the outputs what they are left.
+/// then, whatever becomes free later, until no [`LocalFile`](crate::LocalFile)
+/// is held any more. To ask again now and then would take from the outputs what
+/// they are left.
 pub const MAX_OPEN_FILES: usize = 96;
 
 /// The open files of the process.
@@ -43,6 +44,8 @@ pub(crate) static OPEN_FILES: OpenFiles = OpenFiles::new(MAX_OPEN_FILES);
 
 /// Files that share a number of descriptors.
 pub(crate) struct OpenFiles {
+    /// `State::most` as long as the system refuses nothing.
+    most: usize,
     /// The clock by which a file knows when it was read last. Only the opening
     /// of a file moves it, by two: the file takes the time between, after the
     /// reads before it and before those that follow. So reads of open files
@@ -57,6 +60,9 @@ pub(crate) struct OpenFiles {
 struct State {
     /// The most `places`: fewer than at first once the system refused one.
     most: usize,
+    /// The files that are held, whether they are open or not, and those that
+    /// are being opened for the first time.
+    held: usize,
     /// The files that are open. Each of them has a place.
     open: Vec<Arc<Slot>>,
     /// The descriptors that are held, or about to be: those of `open`, of files
@@ -103,10 +109,12 @@ fn none_left(error: &io::Error) -> bool {
 impl OpenFiles {
     pub(crate) const fn new(most: usize) -> Self {
         Self {
+            most,
             clock: AtomicU64::new(0),
             queued: AtomicUsize::new(0),
             state: Mutex::new(State {
                 most,
+                held: 0,
                 open: Vec::new(),
                 places: 0,
                 waiting: VecDeque::new(),
@@ -316,6 +324,27 @@ impl Drop for Reading<'_> {
     }
 }
 
+/// One of `State::held`. With the last one a bound that was lowered ends: what
+/// kept the descriptors may be over, and the next run begins as the first did.
+struct Held(&'static OpenFiles);
+
+impl Held {
+    fn new(files: &'static OpenFiles) -> Self {
+        lock(&files.state).held += 1;
+        Self(files)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let mut state = lock(&self.0.state);
+        state.held -= 1;
+        if state.held == 0 {
+            state.most = self.0.most;
+        }
+    }
+}
+
 /// A file that is read for as long as this lives, whether it is open or not.
 pub(crate) struct SharedFile {
     files: &'static OpenFiles,
@@ -327,11 +356,15 @@ pub(crate) struct SharedFile {
     given: Option<PathBuf>,
     seen: Seen,
     slot: Arc<Slot>,
+    /// Dropped after the file is closed.
+    _held: Held,
 }
 
 impl SharedFile {
     /// Opens a file, which the caller knows to be a regular one.
     pub(crate) fn open(files: &'static OpenFiles, path: &Path) -> io::Result<Self> {
+        // Also for an opening that fails, which may have lowered the bound.
+        let held = Held::new(files);
         let slot = Arc::new(Slot {
             file: RwLock::new(None),
             used: AtomicU64::new(0),
@@ -347,6 +380,7 @@ impl SharedFile {
             given: path.is_relative().then(|| path.to_path_buf()),
             seen: Seen::default(),
             slot,
+            _held: held,
         };
         file.seen = Seen::of(&metadata?);
         Ok(file)
@@ -399,11 +433,18 @@ impl SharedFile {
 
     /// Opens the file that was closed.
     fn open_again(&self) -> io::Result<File> {
-        let opened = self.open_at(&self.path, || ());
+        self.open_with(|path| self.open_at(path, || ()))
+    }
+
+    /// Opens with `open` the file that was closed, by its absolute path or else
+    /// as it was given. A refusal of the system is passed on at once, from either
+    /// path: it says nothing of the path.
+    fn open_with(&self, open: impl Fn(&Path) -> io::Result<File>) -> io::Result<File> {
+        let opened = open(&self.path);
         match (&opened, &self.given) {
             (Err(error), Some(given)) if !none_left(error) => {
                 // The first error tells more, unless only the second may pass.
-                let again = self.open_at(given, || ());
+                let again = open(given);
                 if again.as_ref().err().is_none_or(none_left) {
                     again
                 } else {

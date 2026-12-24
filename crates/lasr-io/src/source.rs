@@ -160,6 +160,17 @@ impl LocalFile {
     /// than asked only at the end of the file. The file is looked at after that:
     /// what was written to it since it was opened may be among the bytes.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        self.read_at_then(buf, offset, || ())
+    }
+
+    /// [`LocalFile::read_at`], with `then` between the bytes and the look at the
+    /// file, for the tests.
+    pub(crate) fn read_at_then(
+        &self,
+        buf: &mut [u8],
+        offset: u64,
+        then: impl FnOnce(),
+    ) -> io::Result<usize> {
         if buf.is_empty() {
             return Ok(0);
         }
@@ -173,6 +184,7 @@ impl LocalFile {
                 Err(e) => return Err(e),
             }
         }
+        then();
         self.file.check(&file)?;
         Ok(filled)
     }

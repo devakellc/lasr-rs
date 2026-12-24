@@ -1116,16 +1116,17 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   moment, each by any number of threads. A read of one more waits until one of
   the 96 is no longer in use, and reads that come after it wait behind it.
   Whoever holds a descriptor, to open, read or close a file, holds no other and
-  waits for none, so that the wait ends unless every one of the 96 hangs, as on
-  a network mount that went away.
+  waits for none, so that the wait ends unless every one of the places hangs, 96
+  or fewer, as on a network mount that went away.
 
-  When the system refuses a descriptor, it gives fewer than 96: as many as it gave
-  are the most from then on. An idle file is closed for the one that was refused,
-  or a read in progress is waited for. Only when none of these files holds a
-  descriptor any more is it an error, of the run (IO-17). The bound stays low for
-  the rest of the process, also when descriptors become free, and is then at
-  least 1: asked for again, they would be taken from the outputs and the
-  connections, for which no idle file is closed.
+  When the system refuses a descriptor, it gives fewer than 96: as many as it
+  gave are the most from then on. An idle file is closed for the one that was
+  refused, or a read in progress is waited for. Only when none of these files
+  holds a descriptor any more is it an error, of the run (IO-17). The bound
+  stays low, and is at least 1, also when descriptors become free: asked for
+  again, they would be taken from the outputs and the connections, for which no
+  idle file is closed. It is 96 again once no local file is held any more, open
+  or closed, and so for the next run of a process.
 
   A local file must have the length and the time of modification that it had when
   it was opened first. The open file is asked for them after the bytes of every

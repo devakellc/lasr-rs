@@ -787,6 +787,8 @@ mod tests {
             let source = LocalFile::open(&path).unwrap();
             let mut end = std::fs::File::options().append(true).open(&path).unwrap();
             end.write_all(&vec![8; 2 * most]).unwrap();
+            // Windows may tell of a write only then.
+            drop(end);
             let reason = file.index_bytes(&source).unwrap_err();
             let says = if length <= most {
                 "the file changed while it was read"

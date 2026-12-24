@@ -250,12 +250,19 @@ fn closed_slot(files: &'static OpenFiles, path: &Path) -> Arc<Slot> {
 }
 
 /// A read waits, and the place that it needs comes back from a file that could
-/// not be opened, and from one that is dropped: no read ends that would tell it.
+/// not be opened, or for which the system had no descriptor, and from one that is
+/// dropped: no read ends that would tell it.
 #[test]
 fn a_place_that_is_given_back_goes_to_who_waits() {
     within_a_minute(|| {
         let (dir, paths) = made(2);
-        for dropped in [false, true] {
+        type Failure = fn() -> io::Error;
+        let failures: [Option<Failure>; 3] = [
+            None,
+            Some(|| io::ErrorKind::TimedOut.into()),
+            Some(no_descriptor),
+        ];
+        for failure in failures {
             let files = files_of(1);
             let waits = opened(files, &paths[..1]).remove(0);
             let other = SharedFile::open(files, &paths[1]).unwrap();
@@ -263,7 +270,7 @@ fn a_place_that_is_given_back_goes_to_who_waits() {
             let (started, starts) = std::sync::mpsc::channel();
             let (go, goes) = std::sync::mpsc::channel::<()>();
             thread::scope(|scope| {
-                if dropped {
+                let Some(failure) = failure else {
                     // The file is being closed for as long as this is held.
                     let held = slot.file.read().unwrap();
                     scope.spawn(move || drop(other));
@@ -273,14 +280,16 @@ fn a_place_that_is_given_back_goes_to_who_waits() {
                     scope.spawn(|| drop(waits.reading().unwrap()));
                     until_queued(files, 1);
                     drop(held);
-                } else {
+                    return;
+                };
+                {
                     drop(other);
                     let slot = &slot;
                     scope.spawn(move || {
                         let failed = files.open_into(slot, || {
                             started.send(()).unwrap();
                             goes.recv().unwrap();
-                            Err(io::ErrorKind::TimedOut.into())
+                            Err(failure())
                         });
                         assert!(failed.is_err());
                     });
@@ -448,8 +457,11 @@ fn a_file_that_changed_is_an_error_whether_it_was_open_or_not() {
     let cases = changes.iter().flat_map(|c| [(c, false), (c, true)]);
     for (&(name, says, change), stays_open) in cases {
         let says = match name {
-            // Windows keeps the name of a deleted file until it is closed.
+            // Windows keeps the name of a deleted file until it is closed. Every
+            // change closes the file that it writes to: only then is Windows
+            // sure to tell of it.
             "a directory" if stays_open => continue,
+            "deleted" if stays_open && cfg!(windows) => continue,
             "deleted" if stays_open => None,
             _ => says,
         };
@@ -527,19 +539,84 @@ fn a_file_that_stays_open_may_lose_its_name() {
 /// at again, and one that is gone by then is told as one that was gone before.
 #[test]
 fn a_file_that_changes_while_it_is_opened_again() {
-    let (dir, paths) = made(1);
-    let path = &paths[0];
-    let file = opened(files_of(1), &paths).remove(0);
-    let longer = || std::fs::write(path, [0; 101]).unwrap();
-    let error = file.open_at(path, longer).unwrap_err().to_string();
+    let (dir, paths) = made(3);
+    let all = opened(files_of(1), &paths);
+    // The first two are closed, so that Windows lets go of a name at once.
+    assert_eq!(which(&all), [false, false, true]);
+    let longer = || std::fs::write(&paths[0], [0; 101]).unwrap();
+    let error = all[0].open_at(&paths[0], longer).unwrap_err().to_string();
     assert!(error.contains("100 bytes long and is now 101"), "{error}");
-    std::fs::remove_file(path).unwrap();
-    std::fs::write(path, [0; 100]).unwrap();
-    let file = opened(files_of(1), &paths).remove(0);
-    let deleted = || std::fs::remove_file(path).unwrap();
-    let error = file.open_at(path, deleted).unwrap_err().to_string();
+    let deleted = || std::fs::remove_file(&paths[1]).unwrap();
+    let error = all[1].open_at(&paths[1], deleted).unwrap_err().to_string();
     assert!(error.contains("no longer there"), "{error}");
+    drop(all);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A write between the bytes of a read and its end is noticed: the bytes may be
+/// of two states of the file.
+#[test]
+fn a_file_is_looked_at_after_its_bytes() {
+    let (dir, paths) = made(1);
+    let file = LocalFile::open_among(files_of(1), &paths[0]).unwrap();
+    let mut bytes = [1; 100];
+    let longer = || std::fs::write(&paths[0], [2; 101]).unwrap();
+    let error = file.read_at_then(&mut bytes, 0, longer).unwrap_err();
+    assert_eq!(bytes, [0; 100]);
+    assert!(error.to_string().contains("is now 101"), "{error}");
     drop(file);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A refusal of the system is no error of the path: it is passed on, so that an
+/// idle file is closed for it, and the relative path is not tried after it.
+#[test]
+fn a_refusal_is_passed_on_from_either_path() {
+    let mut file = SharedFile::open(files_of(1), Path::new("Cargo.toml")).unwrap();
+    let absolute = file.path.clone();
+    let refused_first = file.open_with(|path| {
+        assert_eq!(path, absolute, "tried after a refusal");
+        Err(no_descriptor())
+    });
+    assert!(none_left(&refused_first.unwrap_err()));
+    let refused_then = |path: &Path| {
+        Err(if path == absolute {
+            changed("it is no longer there")
+        } else {
+            no_descriptor()
+        })
+    };
+    assert!(none_left(&file.open_with(refused_then).unwrap_err()));
+    file.given = None;
+    assert!(!none_left(&file.open_with(refused_then).unwrap_err()));
+}
+
+/// A bound that was lowered holds until no file is held any more, open or not,
+/// and one that a first opening lowered, which failed, does not outlive it.
+#[test]
+fn a_lowered_bound_ends_with_the_last_file() {
+    let (dir, paths) = made(4);
+    let files = files_of(3);
+    let most = || lock(&files.state).most;
+    let mut all = opened(files, &paths[..3]);
+    let slot = Arc::clone(&all[0].slot);
+    // All three are open: the refusals close them, and nothing is left.
+    let refused = files.open_into(&slot, || Err(no_descriptor()));
+    assert!(none_left(&refused.err().unwrap()));
+    assert_eq!((most(), at_rest(files)), (1, 0));
+    // Files that are closed count too.
+    all.truncate(1);
+    all.extend(opened(files, &paths[3..]));
+    assert_eq!((most(), at_rest(files)), (1, 1));
+    drop(all);
+    assert_eq!((most(), at_rest(files)), (3, 0));
+    // As the first opening of `SharedFile::open`, which holds before it opens.
+    let held = Held::new(files);
+    let refused = files.open_into(&slot, || Err(no_descriptor()));
+    assert!(refused.is_err());
+    assert_eq!(most(), 1);
+    drop(held);
+    assert_eq!((most(), at_rest(files)), (3, 0));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
