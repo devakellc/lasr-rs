@@ -910,6 +910,11 @@ not show that no other point belongs in it, another chunk could have other
 triangles there, and the stage that takes the values says so in a warning: give
 a larger `buffer`, or a `max_edge` that is less than the buffer.
 
+Behind [`classify_with_sor`](#classify_with_sor) or
+[`classify_with_csf`](#classify_with_csf), which decide for each chunk by itself,
+other cells can differ too from a run in one chunk, and are not counted. A
+warning names the stage.
+
 This makes a raster of the intensity, with holes where the points are more than
 30 units apart:
 

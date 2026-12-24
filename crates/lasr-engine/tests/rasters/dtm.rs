@@ -447,6 +447,48 @@ fn what_judged_points_say_is_not_sure() {
     assert!(all[0] > 0, "{all:?}");
 }
 
+/// D254, D256: behind a stage with a rule for each chunk, cells that are called sure can
+/// differ, which a warning says before a run of several chunks, and only then.
+#[test]
+fn stages_that_decide_by_chunk_are_named() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(4000))).unwrap();
+    let files = [from.text("a.las")];
+    let sor = json!({"algoname": "classify_with_sor", "k": 8, "m": 1});
+    let csf = json!({"algoname": "classify_with_csf", "cloth_resolution": 5});
+    let ipf = json!({"algoname": "classify_with_ipf", "radius": 2, "n": 2});
+    let taken = json!({"algoname": "rasterize", "connect": "t", "res": 5, "output": "@"});
+    let of = |catalog: Value, before: &[&Value], after: &[&Value]| {
+        let mut stages: Vec<Value> = before.iter().map(|&stage| stage.clone()).collect();
+        stages.push(
+            json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "uid": "t"}),
+        );
+        stages.extend(after.iter().map(|&stage| stage.clone()));
+        let made = in_ways(&FAR, &|dir| {
+            let text = text_of(&files, &catalog, &json!(stages));
+            String::from_utf8(text)
+                .unwrap()
+                .replace("\"@\"", &json!(dir.text("a.tif")).to_string())
+        });
+        let told = made.warnings.into_iter();
+        told.filter(|w| w.contains("for each chunk by itself"))
+            .collect::<Vec<_>>()
+    };
+    let (chunks, one) = (json!({"chunk": 25}), json!({}));
+    let told = of(chunks.clone(), &[&sor, &csf, &ipf], &[&taken]);
+    assert_eq!(told.len(), 1, "{told:?}");
+    let names = "'classify_with_sor' and 'classify_with_csf' before it";
+    assert!(told[0].contains(names), "{told:?}");
+    assert!(!of(chunks.clone(), &[&csf], &[&taken])[0].contains("sor"));
+    let none = Vec::<String>::new();
+    assert_eq!(of(one, &[&sor], &[&taken]), none);
+    assert_eq!(of(chunks.clone(), &[&ipf], &[&taken]), none);
+    assert_eq!(of(chunks, &[&sor], &[]), none);
+    let alone = json!({"independent_files": true});
+    assert_eq!(of(alone, &[&sor], &[&taken]), none);
+}
+
 /// A LAS 1.2 file of points in whole centimetres.
 fn las(points: &[[i32; 3]]) -> Vec<u8> {
     let mut bytes = vec![0; 227];

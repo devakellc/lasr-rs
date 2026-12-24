@@ -382,7 +382,7 @@ with evidence; the step is named.
 | D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and what the points have that is likely meant: the name under which an attribute of that name is carried, or the full name of a short one; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D344 | How far a chunk's points are right when earlier stages judged them by their neighbours | A place counts as sure (ST-11) only within the region shrunk by the needs of the earlier stages that change or remove points by their neighbours, the same that EN-15 adds up (D339), so that the default buffer, which has that sum in it, loses nothing. Without it, 99 of 765,781 places were sure and wrong, by up to 4.9 m, in two chunks with a buffer of 20 m behind the highest point of each cell of 5 m, and 4,134 of 734,746 with cells of 20 m | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D354 | The cells of the merged raster of a triangulation in the gaps between files | No data, as in lasR, and not counted in the warning of ST-11, whose advice of a larger `buffer` would not help (OQ-339, ST-12). A run in one chunk can fill such a gap, a run by file does not | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, and none that differs | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5340,8 +5340,10 @@ the filters of cells, whose needs are in their own requirements.
   as sure only within the region shrunk by what the last of them needs, with
   what came before it (EN-15, D339). That is in the buffer of the run, so that
   the default buffer loses nothing by it (D344). That says nothing about classes
-  from a cloth or a densification, which can differ between chunks at any
-  distance (D256).
+  from a cloth or a densification (D256), nor from `classify_with_sor`, whose
+  threshold is that of the chunk (D254): they can differ between chunks at any
+  distance, and with them cells that are called sure. Behind one of these, in a
+  run of several chunks, a warning before the run says so.
 
   With `independent_files` each file is a run of its own, and everything is
   covered. A place that no kept triangle holds, though one that `max_edge` leaves

@@ -4153,3 +4153,8 @@ The tile, one run each, pinned to the same CPUs:
   shared theirs, which the wall times show and the CPU times less. This is not
   the measurement of the exit of phase 3.
 - With 8 threads the sweep of the triangulation is still one thread's work.
+- `Topography.las` in chunks of 100 m, `classify_with_sor` with its defaults before
+  the triangulation of the points that are not noise: 3,036 cells that are called
+  sure differ from the run in one chunk, beside 864 that the warning counts
+  (found by the review). The threshold is that of each chunk (D254), which a
+  warning says since.

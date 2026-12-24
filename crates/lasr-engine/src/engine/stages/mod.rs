@@ -107,7 +107,10 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Triangulate {
             max_edge,
             attribute,
-        } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
+        } => {
+            making.warnings.extend(triangulate::by_chunk(setup));
+            some(triangulate::Triangulate::new(setup, *max_edge, attribute))
+        }
         Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
