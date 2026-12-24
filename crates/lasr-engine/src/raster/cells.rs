@@ -150,15 +150,6 @@ impl MergedCells {
         if let Some(core) = chunk.core().bounds() {
             parts = self.parts(chunk, &core, matches!(chunk.core(), Core::Disc { .. }))?;
         }
-        // A piece of a rectangle writes what the rectangle would.
-        let whole = match (chunk.piece(), chunk.query()) {
-            (Some(piece), Some(_)) => Some(self.parts(chunk, &piece.whole, false)?),
-            _ => None,
-        };
-        let mut hull = parts.hull();
-        if let Some(whole) = &whole {
-            hull = hull.shared(&whole.hull());
-        }
         Ok(ChunkCells {
             place: chunk.place(),
             grid,
@@ -166,15 +157,17 @@ impl MergedCells {
             margin: 0,
             half: self.half,
             query: chunk.query().map(|query| region(&query)),
-            hull,
+            hull: parts.hull(),
             parts,
-            whole,
             ranked: self.independent,
             mask: Mask::of(chunk, self.buffer, &grid)?,
         })
     }
 
-    /// The cells that a chunk of this core region writes (DM-30).
+    /// The cells that a chunk of this core region writes (DM-30). A piece of a
+    /// rectangle (EN-12) needs no more: it has no part that a window reaches, and
+    /// the cells of the two others are among those of the rectangle, since no
+    /// edge that lies further in is aligned, or put in a cell, further out.
     fn parts(&self, chunk: &Chunk, core: &BoundingBox, is_disc: bool) -> Result<Parts, Error> {
         let grid = &self.grid;
         let mut parts = Parts {
@@ -267,7 +260,6 @@ impl FileCells {
                 aligned: all,
                 ..Parts::default()
             },
-            whole: None,
             ranked: false,
             mask: Mask::of(chunk, self.buffer, &grid)?,
         }))
@@ -290,8 +282,6 @@ pub struct ChunkCells {
     /// Around every cell that it writes.
     hull: Block,
     parts: Parts,
-    /// What the rectangle writes that the chunk is a piece of.
-    whole: Option<Parts>,
     /// Whether the ranks count.
     ranked: bool,
     mask: Option<Mask>,
@@ -318,11 +308,8 @@ impl ChunkCells {
     /// How the chunk writes a cell for a metric that does not stream, or for any
     /// metric in a file of its own; `None` when it does not (DM-30, DM-31).
     pub fn rank(&self, cell: Cell) -> Option<Rank> {
-        let written = |parts: &Parts| parts.blocks().iter().any(|b| b.contains(cell));
-        let held = self.hull.contains(cell)
-            && written(&self.parts)
-            && self.whole.as_ref().is_none_or(written);
-        if !held || self.is_blank(cell) {
+        let written = self.parts.blocks().iter().any(|b| b.contains(cell));
+        if !written || self.is_blank(cell) {
             return None;
         }
         Some(if self.ranked && !self.parts.aligned.contains(cell) {

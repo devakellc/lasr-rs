@@ -82,6 +82,52 @@ fn a_circle_is_masked_whatever_the_metric() {
         assert_eq!(valid("count", 5.0), expected);
         assert_eq!(valid("max", 0.3), expected);
     }
+    // One that holds the box of the file is that box, without a mask
+    // (DM-19), which would blank a cell at a corner.
+    let queries = [Query::Circle {
+        x: 20.3,
+        y: 11.2,
+        radius: 35.25,
+    }];
+    let cutting = Cutting {
+        queries: &queries,
+        buffer: Buffer::new(5.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(declared, &cutting).unwrap();
+    let raster = Raster::new(1.0, 1.0, &["z_mean"]);
+    let store = merged(&chunks, &sources, &raster, &How::default());
+    let cells = cells_of(&store, 0);
+    assert_eq!(cells.iter().filter(|&&v| v != NODATA).count(), 1600);
+}
+
+/// A point on a south edge that lies on a cell line is in the last row of a
+/// file at a buffer of 0, and with one in a cell of the buffer, so in no file
+/// (DM-33); a point of the buffer is in no cell either.
+#[test]
+fn the_cells_of_the_buffer_are_in_no_file() {
+    let sources = [source(&[
+        [5.5, 10.0, 1.0],
+        [5.5, 10.5, 1.0],
+        [5.5, 15.5, 1.0],
+    ])];
+    let raster = Raster::new(1.0, 1.0, &["count"]);
+    let of_buffer = |buffer: f64| {
+        let cutting = Cutting {
+            buffer: Buffer::new(buffer, []).unwrap(),
+            ..Cutting::default()
+        };
+        let boxes = [[0.0, 10.0, 10.0, 20.0]];
+        let chunks = Chunks::new(declared(&boxes), &cutting).unwrap();
+        let chunk = chunks.get(0).unwrap();
+        of_file(&chunk, chunks.buffer(), &sources, &raster).unwrap()
+    };
+    for (buffer, count) in [(0.0, 2.0), (0.4, 1.0), (3.0, 1.0)] {
+        let file = of_buffer(buffer);
+        assert_eq!(file.grid().ymin(), 10.0);
+        assert_eq!(at(&file, 0, 5.5, 10.5), count, "a buffer of {buffer}");
+        assert_eq!(at(&file, 0, 5.5, 15.5), 1.0);
+    }
 }
 
 /// With `independent_files` a value of an aligned core region wins over one of
