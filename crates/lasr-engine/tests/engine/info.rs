@@ -486,6 +486,19 @@ fn two_copc_files_have_their_own_depths() {
     for (both, each) in both.iter().zip(&each) {
         assert_eq!(nodes(both), nodes(each));
     }
+    // Also when a file comes again after the other.
+    let text = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": files.map(data)},
+        {"algoname": "reader", "xmin": [500016, 1000, 500030], "xmax": [500030, 1020, 500040],
+         "ymin": [4400000, 2000, 4400000], "ymax": [4400030, 2020, 4400030]},
+        {"algoname": "info"},
+    ]});
+    let input = Input::of(text.to_string().as_bytes());
+    let found: Vec<_> = texts(&input.plan(), 1)
+        .iter()
+        .map(|text| nodes(text))
+        .collect();
+    assert_eq!(found, [0, 1, 0].map(|file: usize| nodes(&each[file])));
 }
 
 /// The whole text of a small file, and what is printed of a hostile name.
