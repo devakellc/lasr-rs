@@ -474,9 +474,11 @@ fn what_fails_does_not_depend_on_who_decodes() {
         Input::of(pipeline(&files, &json!({}), &queries, &stages))
     };
     // Read in one pass, and at an end somewhere: other bytes could give points
-    // before they give an error, and those would speak against the index.
+    // before they give an error, and those would speak against the index. The cells
+    // that the first chunk needs end at about a quarter, and a batch is less than
+    // two hundredths.
     let mut sound = BTreeSet::new();
-    for percent in [6, 9, 11, 12, 13, 60] {
+    for percent in (23..29).chain([60]) {
         let cut = &without_table(laz.clone())[..at(percent)];
         let input = write(format!("{percent}.laz"), cut);
         let first = failed(&input, false, 1);
@@ -484,20 +486,12 @@ fn what_fails_does_not_depend_on_who_decodes() {
         assert_eq!(first.1, is_sound.then_some(600), "{percent}");
         assert_eq!(first.0[usize::from(!is_sound)..], [1, 2], "{percent}");
         for (is_late, threads) in [(false, 4), (true, 1), (true, 4)] {
-            if is_late && !is_sound && percent < 10 {
-                // The second has no point to stop at.
-                continue;
-            }
             let other = failed(&input, is_late, threads);
             assert_eq!(first, other, "{percent} {is_late} {threads}");
         }
         sound.insert(is_sound);
     }
-    assert_eq!(
-        sound.len(),
-        2,
-        "the damage was on one side of the edge alone"
-    );
+    assert_eq!(sound.len(), 2, "every end lies on one side of the edge");
     // In one job: the whole piece cannot be decoded, and what the index names for
     // the first chunk can.
     let mut damaged = laz.clone();
