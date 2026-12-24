@@ -27,7 +27,8 @@ that what is compared ran at nearly the same time:
   alone, and the engine with X, Y, Z and the classification alone (QR-1, QR-2);
 - tiles: four tiles, by file, by file with a buffer of 20 m, and by a grid of
   250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads.
-  lasR has an index of each file for the buffer, made before anything is timed;
+  lasR has an index of each file for the buffer, made before anything is timed.
+  Once it runs the grid too, and the squares of `fine`, 8 chunks at once;
 - most: the grid by the most chunks that run at once and by the memory for points
   that wait (D214, OQ-193), with 4 and 16 threads;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
@@ -268,6 +269,13 @@ def tile(bench: Bench, n: int) -> None:
             bench.engine("tile", one, f"{case}-zc", "file", threads, **of)
 
 
+def lasr_by_chunks(bench: Bench, n: int, part: str, cut: str, **what) -> None:
+    """lasR over many chunks: several at once, which suits them, and in the first round
+    alone, since each decodes for itself what others decode too."""
+    if n == 1:
+        bench.lasr(cut, bench.tiles, "stream", cut, 8, "files", part=part, round=n, **what)
+
+
 def tiles(bench: Bench, n: int) -> None:
     for cut in COARSE:
         for case in ("load", "stream"):
@@ -275,6 +283,7 @@ def tiles(bench: Bench, n: int) -> None:
             if cut != "grid":
                 bench.lasr(cut, bench.tiles, case, cut, 8, **of)
             bench.engine(cut, bench.tiles, case, cut, 8, **of)
+    lasr_by_chunks(bench, n, "tiles", "grid")
 
 
 def most(bench: Bench, n: int) -> None:
@@ -300,6 +309,7 @@ def fine(bench: Bench, n: int) -> None:
     for budget in (1024, 4096, 16384):
         bench.engine("fine", bench.tiles, "stream", "fine", 8, f"budget={budget}", part="fine",
                      round=n, budget=budget)
+    lasr_by_chunks(bench, n, "fine", "fine")
 
 
 def beyond(bench: Bench, n: int) -> None:

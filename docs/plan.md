@@ -1017,6 +1017,7 @@ together. The first seven parts need only what phase 1 left.
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24, pull request 59 | P2a-4c |
 | P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
+| P2a-4h | The measurements of the whole engine against lasR, by one command (`tools/bench/engine.py`), QR-1, QR-2, QR-4 and QR-7 through the engine, and its numbers tuned: units shared by file (IO-50), a look at X and Y before a piece is decoded in vain (IO-49), several units at once of a chunk beyond the budget (EN-26). Done 2026-12-24 | P2a-4f |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
 | P2a-8a | `lasr plan`, the options of `lasr run` with their settings and every check before the first point, and the exit status and last messages of a run from plain data (CL-1, CL-2, EN-17). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a |
@@ -1294,9 +1295,16 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 - P2a-5b. `tests/points/engine.rs` runs the cases of the corpus on this engine.
   Those that `WAITING` of its `cases.rs` still names are run by the small engine
   of the tests or by none.
-- P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
-  each neighbour whole once more until its boxes are known (OQ-9); units are
-  decoded in reading order, not as they arrive; and the numbers of D214 (OQ-193).
+- P2a-4h measured what was left: see below.
+
+What P2a-4h leaves to the parts that build on it:
+
+- P2a-5b. `runner::Outcome::peak_estimate` gives the most that the chunks which
+  run at once were estimated to take, beside the peak of the process, and
+  `run::Decoded::looked` the pieces of which X and Y were decoded first (IO-49).
+- P2b-4. `tools/bench/engine.py` runs cases beside lasR in paired rounds,
+  checks that both give the same points, and prints the tables. A pipeline with
+  other stages is a case more: `STAGES`, and its counterpart in `engine.R`.
 
 What P2a-1 leaves to the packages that build on it:
 

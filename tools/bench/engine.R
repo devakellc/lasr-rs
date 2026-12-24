@@ -1,10 +1,12 @@
 # The lasR side of tools/bench/engine.py: one process for each round and case.
 #
 #   Rscript engine.R RLIB time NCORES CASE BUFFER CHUNK FILE...
+#   Rscript engine.R RLIB files NCORES CASE BUFFER CHUNK FILE...
 #   Rscript engine.R RLIB check NCORES CASE BUFFER CHUNK FILE...
 #
 # RLIB is the private library that holds lasR. NCORES 1 runs sequential(), more
-# concurrent_points(NCORES). CASE is `load`, reader() + nothing(read = TRUE), or
+# concurrent_points(NCORES), or with files concurrent_files(NCORES), which runs
+# several chunks at once and is otherwise as time. CASE is `load`, reader() + nothing(read = TRUE), or
 # `stream`, reader() + nothing(stream = TRUE), as in spikes/lasr/decode.R; BUFFER
 # and CHUNK are in metres, 0 for none.
 #
@@ -25,7 +27,13 @@ chunk <- as.numeric(args[6])
 files <- args[-(1:6)]
 
 library(lasR, lib.loc = rlib)
-strategy <- if (ncores == 1) sequential() else concurrent_points(ncores)
+strategy <- if (ncores == 1) {
+  sequential()
+} else if (what == "files") {
+  concurrent_files(ncores)
+} else {
+  concurrent_points(ncores)
+}
 go <- function(p, on, ...) {
   options <- list(p, on = on, ncores = strategy, ...)
   do.call(exec, options)
