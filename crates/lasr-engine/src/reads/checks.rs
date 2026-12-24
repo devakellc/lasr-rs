@@ -23,8 +23,9 @@ use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::{Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, Stage, StageName, is_coordinate};
+use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName, is_coordinate};
 use crate::plan::{Chunk, box_to_read};
+use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
 
 /// How many times as many points as its area says a chunk of a remote source with
@@ -166,6 +167,86 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
             chunks,
         }),
         _ => Ok(()),
+    }
+}
+
+/// Checks the raster files against the points: that each meets a chunk, as lasR asks, and
+/// what is known of the CRS and of the grid (ST-15).
+pub(super) fn rasters(
+    plan: &ReadPlan<'_>,
+    warnings: &mut Vec<ReadWarning>,
+) -> Result<(), ReadError> {
+    for (index, file) in plan.rasters.iter().enumerate() {
+        let Some(file) = file else { continue };
+        // Two stages may read one file.
+        for warning in file.warnings().iter().cloned().map(ReadWarning::Source) {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+        let shown = || file.location().to_string();
+        let mut chunks = plan.chunks.iter();
+        let mut comes_to = false;
+        let meets = chunks.any(|chunk| {
+            if plan.stopped_at(&chunk).is_some_and(|stage| stage <= index) {
+                return false;
+            }
+            comes_to = true;
+            let mut areas = plan.raster_areas(index, &chunk, 0.0);
+            areas.any(|area| file.grid().meets(area))
+        });
+        if comes_to && !meets {
+            return Err(ReadError::RasterBeside {
+                stage: name(plan.pipeline, index),
+                file: shown(),
+            });
+        }
+        let mut crs = None;
+        for taker in plan.takers(index) {
+            let makes = plan.pipeline.stages()[taker].operation().links().makes;
+            if makes == Some(ProductKind::Raster)
+                && let Some(reason) = file.grid().beside()
+            {
+                return Err(ReadError::RasterGrid {
+                    stage: name(plan.pipeline, taker),
+                    file: shown(),
+                    reason,
+                });
+            }
+            let of_points = crs_at(plan, taker);
+            let of_points = of_points.as_ref().map(Crs::info);
+            if let (Some(a), Some(b)) = (file.crs(), of_points)
+                && differ(a, b)
+            {
+                crs.get_or_insert((Shown(a).to_string(), Shown(b).to_string()));
+            }
+        }
+        if let Some((of_file, of_points)) = crs {
+            warnings.push(ReadWarning::RasterCrs {
+                stage: name(plan.pipeline, index),
+                file: shown(),
+                of_file,
+                of_points,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The CRS of the points where a stage is: that of the last `set_crs` before it, else of
+/// the first source (DM-39).
+fn crs_at(plan: &ReadPlan<'_>, stage: usize) -> Option<Crs> {
+    let before = plan.pipeline.stages()[..stage].iter().rev();
+    let set = before
+        .map(Stage::operation)
+        .find_map(|operation| match operation {
+            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
+            _ => None,
+        });
+    match set {
+        // One that cannot be read was refused.
+        Some(given) => given.ok().flatten().map(|given| given.crs),
+        None => plan.catalog.crs().cloned(),
     }
 }
 
@@ -647,7 +728,9 @@ pub(super) fn outputs(
 ) -> Result<(Outputs, Claims), ReadError> {
     let of_catalog = plan.catalog.sources().iter().map(|s| s.location());
     let given = plan.pipeline.catalog().files.iter();
-    let mut claims = Claims::new(inputs.iter().chain(given).chain(of_catalog))?;
+    let rasters = plan.rasters.iter().flatten().map(RasterFile::location);
+    let inputs = inputs.iter().chain(given).chain(of_catalog).chain(rasters);
+    let mut claims = Claims::new(inputs)?;
     let mut outputs = Outputs::default();
     for (index, stage) in plan.pipeline.stages().iter().enumerate() {
         let mut files = Vec::new();

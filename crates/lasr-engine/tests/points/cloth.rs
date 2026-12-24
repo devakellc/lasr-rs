@@ -505,9 +505,19 @@ fn cloths_that_do_not_arrive_are_told_once() {
     assert!(text.contains("by up to 0.071 in the last one"), "{text}");
     let (_, found) = warnings(ONE, json!({"iterations": 2}));
     assert!(found[0].contains("in 1 chunk the cloth"), "{found:?}");
-    // So small that the first step counts as standing still.
-    let (_, found) = warnings(ONE, json!({"time_step": 0.3}));
-    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("more `iterations` let it"), "{found:?}");
+    // So small that the first step counts as standing still, or moves nothing.
+    for time_step in [0.3, 5e-4] {
+        let (_, found) = warnings(ONE, json!({"time_step": time_step}));
+        let [text] = &found[..] else {
+            panic!("{found:?}")
+        };
+        let expected = "stage 3, 'classify_with_csf': in 1 chunk the cloth ended where it began";
+        assert!(text.starts_with(expected), "{text}");
+        assert!(text.contains("a `time_step` of 0.4 or more"), "{text}");
+    }
+    // As is said.
+    assert_eq!(warnings(ONE, json!({"time_step": 0.4})).1, [""; 0]);
     for more in [json!({}), json!({"iterations": 0})] {
         assert_eq!(warnings(12.0, more).1, [""; 0]);
     }
