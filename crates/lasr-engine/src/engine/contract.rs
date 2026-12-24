@@ -227,10 +227,18 @@ pub trait Execute: Sync {
         None
     }
 
+    /// The bytes that the stage holds for the run and that grow with it, so that no
+    /// [need](Self::needs) says them: they are taken off the memory for chunks as they are
+    /// (EN-23). Asked for often, from any thread.
+    fn grown(&self) -> u64 {
+        0
+    }
+
     /// The key by which the stage takes trees whose [`Numbers`] it writes before they are
     /// known: the engine then has the table of them for the run, which
     /// [`StageChunk::numbers`] and [`StageRun::numbers`] give. A stage whose features get
-    /// their numbers when their turn comes needs none.
+    /// their numbers when their turn comes needs none, and counts them with
+    /// [`Features`](crate::trees::Features).
     fn numbers(&self) -> Option<ConnectKey> {
         None
     }
@@ -672,7 +680,7 @@ impl<'c> StageChunk<'c> {
     }
 
     /// Whether the points hold the X and Y that their sources give, which decide on
-    /// their cells ([`PointCloud::source_places`]).
+    /// their cells and are the keys of trees ([`PointCloud::source_places`]).
     pub fn keeps_places(&self) -> bool {
         self.running.keeps_places()
     }

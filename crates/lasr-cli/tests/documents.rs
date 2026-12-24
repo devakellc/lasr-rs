@@ -225,9 +225,17 @@ fn every_stage_has_its_place() {
     let mut count = 0;
     for name in names {
         count += 1;
-        let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"]});
+        let stage = json!({"algoname": name, "output": "o.las", "res": 1, "method": ["max"],
+            "ws": 5, "connect1": "r", "connect2": "t"});
         let catalog = json!({"algoname": "build_catalog", "files": "tiles"});
-        let pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        let mut pipeline = json!({"pipeline": [catalog, {"algoname": "reader"}, stage]});
+        if name == "region_growing" {
+            // It is not refused as one that does not run before it has what it takes.
+            let raster = json!({"algoname": "rasterize", "res": 1, "method": ["max"], "uid": "r"});
+            let trees = json!({"algoname": "local_maximum", "ws": 5, "uid": "t"});
+            let stages = pipeline["pipeline"].as_array_mut().unwrap();
+            stages.splice(2..2, [raster, trees]);
+        }
         fs::write(files.0.join("stage.json"), pipeline.to_string()).unwrap();
         let (_, _, error) = files.lasr(&["run", "stage.json", "--memory=4G"]);
         // A stage that is there may miss a key, or be there twice: another error.
