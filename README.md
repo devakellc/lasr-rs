@@ -10,8 +10,8 @@ directories. A file or a directory that is missing or cannot be read is named on
 standard error and does not hide the others; the exit status is then 1.
 `lasr plan` prints what a pipeline would read, and how, with estimates, and
 `lasr run` runs one of the stages that are built so far: the reader with its
-queries and flags, `filter`, `stop_if`, `set_crs` and `summarise`. A
-pipeline with another stage is refused before anything is read.
+queries and flags, `filter`, `stop_if`, `set_crs`, `summarise` and `write_las`.
+A pipeline with another stage is refused before anything is read.
 
 ```sh
 lasr info tiles/ --json
@@ -28,6 +28,23 @@ A pipeline is a JSON file, as lasR writes it:
   {"algoname": "build_catalog", "files": ["tiles/"], "chunk": 500, "buffer": 0},
   {"algoname": "reader"},
   {"algoname": "summarise", "filter": ["Classification == 2"]}]}
+```
+
+`write_las` writes LAS or LAZ, by the extension: one file for each chunk when
+the name has a `*`, which the name of the chunk replaces, and otherwise one for
+the run. This cuts two files of the repository into chunks of 50 m, and writes a
+LAZ file of each chunk that has points beside noise. `clipped/` is made:
+
+```sh
+cat > clip.json <<'END'
+{"pipeline": [
+  {"algoname": "build_catalog", "files": ["tests/data/synthetic/edges/tiles/"],
+   "chunk": 50},
+  {"algoname": "reader"},
+  {"algoname": "write_las", "filter": ["Classification != 7"],
+   "output": "clipped/*.laz"}]}
+END
+lasr run clip.json
 ```
 
 The result goes to standard output, or to the file of `--result`; progress,
