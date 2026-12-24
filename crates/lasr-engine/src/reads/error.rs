@@ -260,6 +260,13 @@ pub enum ReadWarning {
         /// The sources with times of each.
         sources: GpsSources,
     },
+    /// A radius of a neighbourhood, whose square root lasR takes (D288).
+    Radius {
+        /// The first stage with one.
+        stage: StageName,
+        /// Its radius.
+        radius: f64,
+    },
 }
 
 impl fmt::Display for ReadWarning {
@@ -295,6 +302,13 @@ impl fmt::Display for ReadWarning {
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
+            ),
+            Self::Radius { stage, radius } => write!(
+                f,
+                "{stage} looks for neighbours within its `radius`, {radius}, where lasR looks \
+                 within the square root of the number: what lasR finds with {radius} is found \
+                 here with {}",
+                radius.sqrt()
             ),
         }
     }

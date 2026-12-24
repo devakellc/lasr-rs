@@ -239,18 +239,37 @@ fn stages_that_depend_on_the_chunk_are_told_of_a_split() {
         let warnings: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
         (is_cut, warnings)
     };
-    let two = json!([cloth, load, cloth]);
+    let sor = json!({"algoname": "classify_with_sor"});
+    let two = json!([cloth, load, sor]);
     let (is_cut, found) = warnings(json!({}), two.clone(), 1);
     assert!(is_cut);
     let expected = "chunks of more than 1 points are cut into pieces, on which results depend: \
                     stage 3, 'classify_with_csf' has a cloth of its own for each piece, stage 5, \
-                    'classify_with_csf' has a cloth of its own for each piece; with the option \
+                    'classify_with_sor' has a threshold of its own for each piece; with the option \
                     `chunk` the chunks have the size that you give, and none is cut";
     assert_eq!(found, [expected]);
-    // Another stage, chunks that are small enough, and those of a grid.
-    assert_eq!(warnings(json!({}), json!([load]), 1), (true, vec![]));
+    // Other stages, chunks that are small enough, and those of a grid.
+    let ipf = json!({"algoname": "classify_with_ipf"});
+    assert_eq!(warnings(json!({}), json!([load, ipf]), 1), (true, vec![]));
     assert_eq!(warnings(json!({}), two.clone(), 1 << 40), (false, vec![]));
     assert_eq!(warnings(json!({"chunk": 1e4}), two, 1), (false, vec![]));
+}
+
+/// EN-15: a cloth changes classes by what is around, so that its need adds to that of a
+/// later stage, and that of an earlier one to its own.
+#[test]
+fn the_need_of_a_cloth_adds_up_with_others() {
+    let file = [fixture("synthetic/edges/scales/fine.las")];
+    let cloth = json!({"algoname": "classify_with_csf", "cloth_resolution": 2});
+    let ipf = json!({"algoname": "classify_with_ipf", "radius": 3});
+    let reach = |stages: Value| {
+        let run = run(&file, json!({"chunk": 20.0}), json!({}), stages);
+        run.plan().chunks().buffer().width()
+    };
+    assert_eq!(reach(json!([cloth])), 10.0);
+    assert_eq!(reach(json!([cloth, ipf])), 13.0);
+    assert_eq!(reach(json!([ipf, cloth])), 13.0);
+    assert_eq!(reach(json!([cloth, cloth])), 20.0);
 }
 
 /// A chunk that a `stop_if` stops before any stage needs points reads none, and

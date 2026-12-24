@@ -70,11 +70,12 @@ GOLDEN = REPO / "tests" / "golden"
 # copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py;
 # geotiff: geotiff.py; index:
 # index_cases.py; info: info.py and the tests of lasr-cli; inputs: inputs.py;
-# lax: lax.py; laz: laz.py; plan: the tests of lasr-cli; raster_filters:
-# raster_filter_cases.py; voxels: voxels.py; written: written.py).
-# This script neither compares nor removes them.
+# lax: lax.py; laz: laz.py; noise: noise.py; plan: the tests of lasr-cli;
+# raster_filters: raster_filter_cases.py; voxels: voxels.py; written:
+# written.py). This script neither compares nor removes them.
 OTHER_STEPS = ("copc", "csf", "delaunay", "geotiff", "grid", "index", "info",
-               "inputs", "lax", "laz", "plan", "raster_filters", "voxels", "written")
+               "inputs", "lax", "laz", "noise", "plan", "raster_filters", "voxels",
+               "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).

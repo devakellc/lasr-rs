@@ -317,7 +317,8 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
     let memory = |before: &[Value], resolutions: &[f64]| {
         let mut all = vec![
-            json!({"algoname": "build_catalog", "files": [path], "buffer": 5}),
+            // More than two cloths need together (EN-15).
+            json!({"algoname": "build_catalog", "files": [path], "buffer": 6}),
             json!({"algoname": "reader"}),
             json!({"algoname": "nothing", "loop": true}),
         ];
@@ -336,17 +337,17 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
     };
     let (bounds, without) = memory(&[], &[]);
     let grown = lasr_core::BoundingBox::new(
-        bounds.xmin() - 5.0,
-        bounds.ymin() - 5.0,
-        bounds.xmax() + 5.0,
-        bounds.ymax() + 5.0,
+        bounds.xmin() - 6.0,
+        bounds.ymin() - 6.0,
+        bounds.xmax() + 6.0,
+        bounds.ymax() + 6.0,
     );
     let fine = Cloth {
         cloth_resolution: 0.1,
         ..Cloth::default()
     };
     let expected = csf::memory(&grown.unwrap(), &fine);
-    // 420 particles on a side.
+    // 440 particles on a side.
     assert!(expected > 5_000_000, "{expected}");
     for resolutions in [&[0.1][..], &[0.1, 1.0], &[1.0, 0.1]] {
         // And the columns and masks of 3002 points.
@@ -363,10 +364,10 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
         json!({"algoname": "transform_with", "connect": "m"}),
     ];
     let grown = BoundingBox::new(
-        2.0 * bounds.xmin() - 5.0,
-        bounds.ymin() - 5.0,
-        2.0 * bounds.xmax() + 5.0,
-        bounds.ymax() + 5.0,
+        2.0 * bounds.xmin() - 6.0,
+        bounds.ymin() - 6.0,
+        2.0 * bounds.xmax() + 6.0,
+        bounds.ymax() + 6.0,
     );
     let wide = csf::memory(&grown.unwrap(), &fine);
     let more = memory(&moved, &[0.1]).1 - memory(&moved, &[]).1;

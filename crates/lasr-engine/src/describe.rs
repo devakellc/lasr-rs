@@ -15,8 +15,7 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::csf;
-use lasr_algo::{Function, MetricSet};
+use lasr_algo::{Function, MetricSet, csf, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -188,6 +187,8 @@ pub enum Loads {
     Asked,
     /// A cloth is laid on all points at once (ST-18).
     Cloth,
+    /// What becomes of a point goes by the others around it (FX-23, FX-24).
+    Neighbours,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
 }
@@ -286,12 +287,15 @@ pub(crate) fn needs_one_chunk(
 pub enum OnePerChunk {
     /// A cloth, which starts at the lowest point of the chunk (ST-18).
     Cloth,
+    /// A threshold, by the distances of all its points (FX-23).
+    Threshold,
 }
 
 impl fmt::Display for OnePerChunk {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Cloth => "a cloth",
+            Self::Threshold => "a threshold",
         })
     }
 }
@@ -395,8 +399,10 @@ fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
         | Operation::Nothing { .. }
         | Operation::LoadMatrix { .. }
         | Operation::TransformWith { .. }
-        | Operation::WriteLas { .. }
-        | Operation::ClassifyWithCsf { .. } => None,
+        | Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. }
+        | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
     assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
@@ -425,6 +431,9 @@ const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
+
+/// The buffer of `classify_with_sor`, that of lasR, in metres (ST-10).
+const SOR_BUFFER: f64 = 10.0;
 
 impl Description {
     /// That of a stage.
@@ -578,6 +587,31 @@ impl Description {
                 d.memory.per_point += CLOTHED + MASKS * MASK;
                 d.memory.cloth = Some(*parameters);
             }
+            Operation::ClassifyWithSor { .. } | Operation::ClassifyWithIpf { .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that are not noise keep theirs.
+                d.attributes.reads = filtered(&[XYZ[0], XYZ[1], XYZ[2], class.name()]);
+                d.loads = Some(Loads::Neighbours);
+                // The points that are found.
+                d.memory.per_point += MASK;
+                if let Operation::ClassifyWithIpf { radius, .. } = operation {
+                    d.buffer = Some(BufferNeed {
+                        // For the tolerance: a distance is found without the rounding
+                        // that the region of a chunk has.
+                        cell: *radius,
+                        ..BufferNeed::of(*radius)
+                    });
+                    d.memory.per_point += for_each(|n| ipf::bytes(n, n));
+                } else {
+                    d.buffer = Some(BufferNeed::of_metres(SOR_BUFFER));
+                    d.one_per_chunk = Some(OnePerChunk::Threshold);
+                    // The mean of all distances (D254).
+                    d.needs_order = true;
+                    // The buffers of the threads are in `Execute::needs`.
+                    d.memory.per_point += for_each(|n| sor::bytes(n, n, 0, 0));
+                }
+            }
         }
         let added = d.attributes.adds.iter();
         d.memory.per_point += added.map(|a| width(a.storage())).sum::<f64>();
@@ -594,6 +628,16 @@ impl Description {
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];
+
+const XYZ: [&str; 3] = [canonical::X, canonical::Y, canonical::Z];
+
+/// The bytes for each point of what `bytes` says of many points.
+fn for_each(bytes: impl Fn(usize) -> u64) -> f64 {
+    // The largest there are: a tree of just more points than a power of 2 has the most
+    // nodes for each.
+    let points = (1 << 20) + 1;
+    bytes(points) as f64 / points as f64
+}
 
 /// Adds what these metrics read.
 fn read_metrics(description: &mut Description, metrics: &Metrics) {

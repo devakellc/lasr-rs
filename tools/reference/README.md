@@ -24,6 +24,7 @@ without any tool (spec VF-1, VF-2).
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
 | [spikefree_cases.cpp](spikefree_cases.cpp) | Computes surfaces with lasR's own `spikefree`, for `delaunay_cases.py` |
+| [noise.py](noise.py) | Records the points that lasR's `classify_with_sor` and `classify_with_ipf` classify, into `tests/golden/noise` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
 | [laz.py](laz.py) | Makes LAZ files with LAStools' `laszip` and PDAL from the synthetic LAS fixtures, and records what `laszip` decompresses from them and from every LAZ fixture, into `tests/golden/laz` |
@@ -138,6 +139,8 @@ tools/reference/run.sh filters           # tests/golden/raster_filters from lasR
 tools/reference/run.sh filters --check   # fail if it would change
 tools/reference/run.sh index             # tests/golden/index from lasR's indexes
 tools/reference/run.sh index --check     # fail if it would change
+tools/reference/run.sh noise             # tests/golden/noise from lasR's stages
+tools/reference/run.sh noise --check     # fail if a file would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh lax               # tests/golden/lax from LASlib
@@ -171,7 +174,8 @@ directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/csf` for `csf`, `tests/golden/delaunay` for `delaunay`,
 `tests/golden/raster_filters` for `filters`,
-`tests/golden/index` for `index`, `tests/golden/inputs` for `inputs`,
+`tests/golden/index` for `index`, `tests/golden/noise` for `noise`,
+`tests/golden/inputs` for `inputs`,
 `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
@@ -227,6 +231,11 @@ fixtures, with one thread and the parameters of the stage (spec ST-18). It needs
 no run of the corpus and takes less than a minute. Compiled for a processor with
 fused multiply-add, as the compiler of a newer Ubuntu does unasked, lasR's code
 gives other last bits (V325).
+
+`noise` runs lasR's `classify_with_sor` and `classify_with_ipf` on one thread on
+five clouds and writes which points they classify (spec FX-23, FX-24). Two of
+the clouds are lasR's large fixtures, of the data directory. It needs no run of
+the corpus.
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
 synthetic and lasR's, and writes for each its point count, its bounds and

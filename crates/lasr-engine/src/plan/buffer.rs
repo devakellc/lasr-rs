@@ -18,21 +18,33 @@ pub struct Need {
 
 /// Adds to the need of each stage that of the stage whose product it takes, which
 /// `connection` gives by its place, always an earlier one: a raster of 1 m made of a
-/// triangulation needs what both need (ST-10). `None` is a stage without a need of its
-/// own.
-pub fn add_up(own: &[Option<Need>], connection: impl Fn(usize) -> Option<usize>) -> Vec<Need> {
+/// triangulation needs what both need (ST-10). A stage that changes or removes points,
+/// as `changes` says, leaves the others right only where it had all that it needs: what
+/// a later one needs comes on top of that too (EN-15). Of the two the larger, which
+/// holds the other when the product was made of such points. `None` is a stage without
+/// a need of its own.
+pub fn add_up(
+    own: &[Option<Need>],
+    connection: impl Fn(usize) -> Option<usize>,
+    changes: impl Fn(usize) -> bool,
+) -> Vec<Need> {
     let none = Need {
         distance: 0.0,
         cell: 0.0,
     };
+    let mut before = none;
     let mut all: Vec<Need> = Vec::with_capacity(own.len());
     for (stage, own) in own.iter().enumerate() {
         let from = connection(stage).and_then(|from| all.get(from)).copied();
         let (own, from) = (own.unwrap_or(none), from.unwrap_or(none));
-        all.push(Need {
-            distance: own.distance + from.distance,
-            cell: own.cell + from.cell,
-        });
+        let need = Need {
+            distance: own.distance + from.distance.max(before.distance),
+            cell: own.cell + from.cell.max(before.cell),
+        };
+        if changes(stage) {
+            before = need;
+        }
+        all.push(need);
     }
     all
 }
@@ -109,7 +121,7 @@ mod tests {
             Some(need(4.0, 2.0)),
         ];
         let from = [None, Some(0), Some(0), None, Some(2)];
-        let all = add_up(&own, |stage| from[stage]);
+        let all = add_up(&own, |stage| from[stage], |_| false);
         let expected = [
             (20.0, 0.0),
             (21.0, 1.0),
@@ -119,6 +131,19 @@ mod tests {
         ];
         assert_eq!(all, expected.map(|(distance, cell)| need(distance, cell)));
         assert_eq!(Buffer::new(0.0, all).unwrap().width(), 24.0);
+        // When 3 changes points, 4 needs what is right around it, whichever is farther:
+        // what 3 needs, or what 2 does.
+        for (of_3, of_4) in [(3.0, 24.0), (30.0, 34.0)] {
+            let mut own = own;
+            own[3] = Some(need(of_3, 5.0));
+            let all = add_up(&own, |stage| from[stage], |stage| stage == 3);
+            assert_eq!(all[..3], add_up(&own, |stage| from[stage], |_| false)[..3]);
+            assert_eq!(all[3..], [need(of_3, 5.0), need(of_4, 7.0)]);
+        }
+        // 0 changes them too: 3 comes on top of it, and 1 has it once.
+        let all = add_up(&own, |stage| from[stage], |stage| stage == 0);
+        let distances: Vec<f64> = all.iter().map(|need| need.distance).collect();
+        assert_eq!(distances, [20.0, 21.0, 20.0, 23.0, 24.0]);
     }
 
     #[test]

@@ -365,6 +365,26 @@ pub enum Operation {
         /// The class.
         class: u8,
     },
+    /// `classify_with_sor` (FX-23): a class for the points that are far from their
+    /// neighbours.
+    ClassifyWithSor {
+        /// How many neighbours count.
+        k: usize,
+        /// How many deviations above the mean of all is far, with its decimals (D291).
+        m: f64,
+        /// The class.
+        class: u8,
+    },
+    /// `classify_with_ipf` (FX-24): a class for the points with few others around.
+    ClassifyWithIpf {
+        /// How near a neighbour is, in the unit of the coordinates: the distance
+        /// itself, where lasR looks as far as its square root (D288).
+        radius: f64,
+        /// How many neighbours are few: a point with more keeps its class.
+        n: usize,
+        /// The class.
+        class: u8,
+    },
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -424,6 +444,8 @@ impl Operation {
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
             Self::ClassifyWithCsf { .. } => "classify_with_csf",
+            Self::ClassifyWithSor { .. } => "classify_with_sor",
+            Self::ClassifyWithIpf { .. } => "classify_with_ipf",
         }
     }
 
@@ -462,6 +484,8 @@ impl Operation {
                 | Self::Rasterize { .. }
                 | Self::WriteLas { .. }
                 | Self::ClassifyWithCsf { .. }
+                | Self::ClassifyWithSor { .. }
+                | Self::ClassifyWithIpf { .. }
         )
     }
 
@@ -560,6 +584,16 @@ impl Operation {
                     error => error.to_string(),
                 })
             }
+            Self::ClassifyWithSor { k, m, .. } => {
+                if *k < 2 {
+                    Err("`k` must be a number of neighbours from 2".into())
+                } else if !m.is_finite() {
+                    Err("`m` must be a number".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
             _ => Ok(()),
         }
     }

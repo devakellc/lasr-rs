@@ -116,7 +116,9 @@ pub fn plan(
         Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, descriptors),
         Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
         Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
-        Operation::ClassifyWithCsf { .. } => {
+        Operation::ClassifyWithSor { .. }
+        | Operation::ClassifyWithIpf { .. }
+        | Operation::ClassifyWithCsf { .. } => {
             attributes::plan_edit(schema, "Classification", false, descriptors)
         }
         _ => Ok(Change::default()),

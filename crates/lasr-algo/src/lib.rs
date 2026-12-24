@@ -24,8 +24,8 @@
 //! ST-22). The kernels on voxels and cells of points are [`sampling`],
 //! [`isolated`] and [`sorting`] (FX-17 to FX-22). The spatial indexes of phase 3
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
-//! cell (SX-1 to SX-6).
-//! [`mod@csf`] finds ground points by a cloth simulation (ST-18).
+//! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
+//! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18).
 
 #![forbid(unsafe_code)]
 
@@ -38,6 +38,7 @@ mod error;
 pub mod filter;
 pub mod focal;
 pub mod index;
+pub mod ipf;
 pub mod isolated;
 pub mod mask;
 pub mod matrix;
@@ -49,6 +50,7 @@ pub mod plane;
 pub mod ptd;
 pub mod removal;
 pub mod sampling;
+pub mod sor;
 pub mod sorting;
 pub mod spikefree;
 mod voxels;

@@ -195,7 +195,7 @@ fn stage(r: &mut Rng) -> Value {
     }
 }
 
-fn sorted(mut rows: Vec<Row>) -> Vec<Row> {
+pub fn sorted(mut rows: Vec<Row>) -> Vec<Row> {
     rows.sort_unstable();
     rows
 }

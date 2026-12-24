@@ -202,6 +202,16 @@ fn construct(json: &Value) -> Stage {
             let class = take("class").as_u64().unwrap().try_into().unwrap();
             stages::classify_with_csf(cloth, class, &filter)
         }
+        "classify_with_sor" => {
+            let [k, class] = ["k", "class"].map(|key| take(key).as_u64().unwrap());
+            let m = number(take("m"));
+            stages::classify_with_sor(k as usize, m, class as u8, &filter)
+        }
+        "classify_with_ipf" => {
+            let [n, class] = ["n", "class"].map(|key| take(key).as_u64().unwrap());
+            let radius = number(take("radius"));
+            stages::classify_with_ipf(radius, n as usize, class as u8, &filter)
+        }
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -263,9 +273,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and three
-    // of phase 3.
-    assert_eq!(seen.len(), 18, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, and five of
+    // phase 3.
+    assert_eq!(seen.len(), 20, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.
@@ -343,6 +353,22 @@ fn absent_keys_take_the_defaults_of_lasr() {
     };
     let cloth = stages::classify_with_csf(cloth, 7, &["Z > 1"]).unwrap();
     assert_eq!(of(every), cloth.with_uid("stage-2"));
+    // Those that classify noise have no such case.
+    for (name, made) in [
+        (
+            "classify_with_sor",
+            stages::classify_with_sor(10, 3.0, 18, &[]),
+        ),
+        (
+            "classify_with_ipf",
+            stages::classify_with_ipf(1.0, 0, 18, &[]),
+        ),
+    ] {
+        let stages = json!([{"algoname": "build_catalog", "files": ["a.las"]},
+                            {"algoname": "reader"}, {"algoname": name}]);
+        let read = read(&json!({"pipeline": stages})).unwrap().pipeline;
+        assert_eq!(read.stages()[1], uid(made.unwrap()));
+    }
 
     let both = handwritten("hw_reader_circles_and_rectangles").pipeline;
     let Operation::Reader(queries) = both.stages()[0].operation() else {
@@ -456,6 +482,10 @@ fn constructors_check_their_arguments() {
             ),
             "`cloth_resolution`",
         ),
+        (stages::classify_with_sor(1, 6.0, 18, &[]), "`k`"),
+        (stages::classify_with_sor(8, nan, 18, &[]), "`m`"),
+        (stages::classify_with_ipf(0.0, 1, 18, &[]), "`radius`"),
+        (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),
