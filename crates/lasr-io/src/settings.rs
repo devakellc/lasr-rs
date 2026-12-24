@@ -175,8 +175,9 @@ pub struct SchedulerSettings {
     /// Default 256 MiB.
     pub max_metadata_bytes: u64,
     /// The bytes of read units decoded once and still needed, by other chunks,
-    /// that are kept (IO-12): those needed again last are dropped first and
-    /// fetched again. Default 256 MiB.
+    /// that are kept (IO-12), by all [`Units`](crate::Units) that live at once: of
+    /// each of them those needed again last are dropped first and fetched again.
+    /// Default 256 MiB.
     pub max_shared_bytes: u64,
     /// The longest read unit that is asked for whole on the word of a table of
     /// its file, a node of a COPC file or a LAZ chunk, in bytes (EN-42). A

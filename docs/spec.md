@@ -300,6 +300,12 @@ with evidence; the step is named.
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D296 | The order in which the points of a COPC file are written | By the keys of the nodes, as FX-16 reads them, for every run: one order for COPC and EPT, whichever program wrote the file. lasR writes them as they lie in the file (V283); the points are the same. Answers OQ-234 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D297 | The chunk that is refused for an EPT tile whose GPS times have another encoding than the dataset's | Every chunk that gives the file a point and for which a point of such a tile was read, also when a stage dropped the tile's points before `write_las`. The error names the tile, and `gps_time_type` writes the file. Answers OQ-235 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D298 | When a job looks at X and Y before it decodes a piece whose box is not known | When the chunks that the piece is decoded for take less than 0.4 of the area of the file, and at every eighth piece alone once the looks in vain lead by four. Reading few attributes can cost some 20 % more where about half of the looks pay; squares of 20 m took 403 s of CPU time in place of 469. Answers OQ-220 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D299 | How many units of a chunk that is beyond the budget are in work at once | As many as take an eighth of what the rest of the chunk takes. Such a chunk holds its points whatever it does, and one unit after the other took three times as long with the same peak. Answers OQ-221 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D300 | How many sources a window of the plan has | 128, until a catalog of many large files is measured. Small files in long rows are decoded up to three times, for the same CPU time. Answers OQ-222 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D301 | Whether runs by file with a buffer share the units of neighbours | They share, within the bound of IO-50, which is reserved from the budget of such runs. Follows D241, which left it until it was measured. Answers OQ-223 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D304 | When a chunk waits for the first units of a source whose box may be wrong | Only where the points that it might keep do not fit the budget, not always, as D240 had it: with the wait for every chunk one tile by a grid took 21 s in place of 14 to 15, and 10,000 small files 72 s in place of 12. Answers OQ-294 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D305 | A file that is neither sorted nor mixed, whose first units say nothing of a wrong box | It is left: chunks that start before more is known count too little, and the run can go beyond its budget. Looking at units spread over every file costs large and remote ones a round trip, until such a file is met. Answers OQ-295 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D334 | The oldest glibc that the binaries of a release for Linux run with | 2.35, by building on Ubuntu 22.04. Users of older systems, RHEL 8 and 9 among them, build from source, as the README says. A build in a container of an older system follows when somebody asks for it. Answers OQ-330 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D335 | Whether the binaries of a release are signed | They are not, and the README says what to do on macOS and Windows. A certificate costs money each year and is the owner's to buy. Answers OQ-331 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and the full name where a short one is given; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -1522,10 +1528,12 @@ of tiles, 487 of the 1,592 tiles having more than one request
   Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes are
   kept until the last chunk that needs it, as the plan knows, has decoded it.
-  The bytes so kept are limited (default 256 MiB); beyond the limit the units
+  The bytes so kept are limited (default 256 MiB), those of two windows of the
+  plan together while both live (IO-50); beyond the limit the units
   needed latest are dropped and fetched again when their turn comes. What is
   dropped so is what no chunk decodes at that moment, the unit whose next chunk
-  comes last first. A unit that no chunk has decoded yet counts for IO-14, and
+  comes last first, of the window that adds to them. A unit that no chunk has
+  decoded yet counts for IO-14, and
   for this limit from then on. A unit is asked for in the place of the first
   chunk that needs it, with one request for those of a chunk that lie close
   (IO-10) and none for two chunks together; one that was dropped is asked for
@@ -3382,13 +3390,23 @@ a neighbour, or the area of a query.
     points after the last candidate and the columns of the others, little: over
     the same regions the `bcts` tiles, if they had no chunk table, would decode
     80 to 87 % of their points. Each query costs such a pass.
-- **IO-49.** Otherwise the file is decoded and filtered by position. While
-  doing so the reader records the bounding box of each LAZ chunk and keeps it
-  for the run, so later reads of the same file decode only the chunks that
-  touch the region. The boxes are in the coordinates of the file (DM-16), so
-  that they serve chunks of any scale. An uncompressed file is read in pieces of
-  1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
-  those of chunks that are read together (IO-29).
+- **IO-49.** Otherwise the file is decoded and filtered by position. While doing
+  so the reader records the bounding box of each LAZ chunk and keeps it for the
+  run, so later reads of the same file decode only the chunks that touch the
+  region. The boxes are in the coordinates of the file (DM-16), so that they
+  serve chunks of any scale. An uncompressed file is read in pieces of 1,000,000
+  records, whose boxes are kept in the same way (OQ-178), and so are those of
+  chunks that are read together (IO-29). LAZ stores X and Y of the point formats
+  6 to 10 apart, and they take 40 to 47 % of the time of all attributes, 67 to
+  71 % of that of X, Y, Z and the classification. So where the chunks that a
+  piece of an unknown box is decoded for take less than 0.4 of the area of the
+  file, a job looks at X and Y first, and leaves the piece when they show no
+  point for its chunk. A look spared nothing when its chunk needs the piece, or
+  another one for which it is decoded. Once the looks at a file that spared
+  nothing outnumber the others by four, a job looks at every eighth piece alone,
+  until one is spared again. The points, the strays (DM-24) and the errors
+  (EN-43) are the same with and without a look. Of the formats 0 to 5, whose
+  records are coded in one piece, a piece of an unknown box is decoded whole.
 - **IO-50.** When several query chunks read the same plain file, the file is
   decoded once and its points are routed to those chunks. The same holds for
   every unit that chunks of a grid, of queries or of a split share, an octree node
@@ -3396,14 +3414,15 @@ a neighbour, or the area of a query.
   of the others with its own. What waits for the others is bounded, by 256 MiB or
   an eighth of the budget, and reserved (EN-23): beyond it the points of the
   chunks that come last go, and the unit is decoded again. No chunk waits for a
-  later one that may itself wait. Chunks by file do not share: each decodes its
-  neighbours for the buffer, and passes over their pieces once their boxes are
-  known (OQ-9, OQ-192).
+  later one that may itself wait. Chunks by file with a buffer share in the same
+  way: a file decodes its own pieces and gives its neighbours their strips
+  (OQ-9, OQ-192).
 - **IO-51.** The engine never writes index files next to the inputs unless
   the pipeline contains `write_lax` (section 12, V4).
 
-A later optimisation keeps the edge strips of every decoded file so that each
-file is decoded once per run even with buffers (OQ-9).
+A file is decoded once per run even with buffers as long as the edge strips of
+the running chunks fit what waits (IO-50) and its neighbours are of one window
+of the plan: 4,096 chunks, 128 sources (OQ-9).
 
 ### 5.10 Writing point clouds
 
@@ -3846,7 +3865,13 @@ Before reading any point the planner decides what to read and how.
   `inactive_file` and `active_file` of `memory.stat`; in version 1 they are
   `memory.limit_in_bytes`, `memory.usage_in_bytes`, and `total_inactive_file`
   and `total_active_file`. A group without a limit does not count. When neither
-  can be told the budget is 1 GiB, with a warning (D214).
+  can be told the budget is 1 GiB, with a warning (D214). The budget is what
+  the engine plans with and not a limit that it enforces: the memory resident
+  can be more, by what the allocator of the system keeps of freed blocks, by
+  estimates that fall short (EN-24) and by what EN-23 does not take off.
+  With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
+  MiB; in those where it was counted, what was allocated at once was within the
+  budget (OQ-296).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
@@ -3874,7 +3899,18 @@ Before reading any point the planner decides what to read and how.
   more points than it was estimated to, since a source can declare a box that is
   wrong and possible. A running chunk that keeps more than it was let in with
   counts with what it keeps, so that no other starts beside it; chunks that
-  already run are not stopped (OQ-191). At most two
+  already run are not stopped. As long as the points that a chunk keeps are
+  estimated by the box that a source declares, it counts for what fits, while it
+  waits and while it runs, with what it may come to keep: all points that it
+  decodes, until the first units of the source are decoded, eight of a plain
+  file and one of an octree, and from then on the points by the box that all units
+  decoded so far speak of, where that is smaller than the declared one (D240).
+  It is the box around those units, as many times larger as the file has more
+  points than they have; or just that box, when each unit lies in most of it, as
+  in a file without an order, and for an octree, whose root has points
+  everywhere. So a chunk waits when a wrong box could take the run beyond its
+  budget, and only then (OQ-294); it holds nothing while it waits, and one alone
+  starts in any case. No warning follows from it (EN-25). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -3890,7 +3926,9 @@ Before reading any point the planner decides what to read and how.
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order. As
-  many units are in work at once as the memory for chunks allows, one at least.
+  many units are in work at once as the memory for chunks allows, one at least;
+  of a chunk that is beyond it with one (EN-25), as many as take an eighth of
+  what the rest of the chunk does.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -4160,7 +4198,10 @@ pub trait Execute: Sync {
   whichever chunk decodes it: when one decodes a unit for others (IO-50) and
   what the index names for it (IO-48) is sound, damage behind that is not its
   error, but that of each chunk that needs it, so that with `--keep-going`
-  (EN-44) the same chunks fail for any number of threads. Which of the later
+  (EN-44) the same chunks fail for any number of threads. A piece without an
+  index of which X and Y can be read by themselves (IO-49) is needed by the
+  chunks that these have a point for; any other, whose box is not known, by
+  every chunk that reads the file. Which of the later
   chunks completed, and left their per-chunk files (EN-39), does depend on time.
   The error is reported once, with its context. A panic in a job is reported as
   an internal error with its location, which is that of another panic only when
@@ -4955,7 +4996,10 @@ v0.23 did not change how lasR reads EPT tiles.
   alone, without the engine, on 2026-12-24: 4, 16 and 64 chunks with buffers of
   20 m ask for each of the 1,592 tiles once, 1.00 times their bytes; with a
   limit of 16 MiB, read one after the other, they ask again for 22, 22 and 282
-  tiles, 2, 2 and 17 % more bytes. Baseline, computed from the hierarchy and the
+  tiles, 2, 2 and 17 % more bytes. Through the engine it is the same at the
+  default limit, loaded and streaming, and each tile is decoded once; with 16 MiB
+  one chunk after the other asks again for 20 to 22, 20 to 21 and 270 tiles, all
+  counted (P2a-4h). Baseline, computed from the hierarchy and the
   tile sizes: without a shared cache they would fetch 7, 15 and 62 % more bytes
   than the tiles, 7, 15 and 46 % without buffers, so the target rests on IO-12;
   lasR's
@@ -4980,7 +5024,8 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %. Baseline: not measured in
   phase 0; points held as columns of scaled `i32` take 32 bytes each with
-  every attribute of point format 6, against 44 with `f64` coordinates.
+  every attribute of point format 6, against 44 with `f64` coordinates. It is
+  open whether glibc must be told to give freed blocks back for this (OQ-296).
 
 ### 10.2 Robustness and portability
 
@@ -5349,6 +5394,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
 | V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
 | V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both, but none, with a warning, when no chunk gives a point and one failed (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
+| V269 | With a buffer, lasR v0.23 indexes each file that has no `.lax` beside it before it reads it, says so in a message, and writes the index into the directory of the file; when that cannot be written to, the run ends with an error (`cannot open file … for write`). Reading without a buffer it did neither (run in the reference image on LAZ files without an index, one directory mounted read-only) | Nothing is written beside the inputs, unless the pipeline has `write_lax` (IO-51); a file without an index is read by the boxes of its pieces (IO-49) | Inputs are often read-only or shared |
 | V275 | `info` lists the internal byte `flags` among the attributes and counts it in the bytes of a point: 17 attributes and 31 bytes for a file of format 1. It writes a space after a count below 1,000, and "bytes per points". An attribute that a stage added stands after the flags (run in the reference image) | `flags` is not listed; its byte counts for the flags of the file, which are listed too: 16 and 30 (ST-2). No space follows a count; `Desc:` keeps the one behind it when an attribute has no description. All attributes stand before the flags, added ones too | The list is that of the attributes a pipeline can name |
 | V276 | `info` prints `(null)` for the CRS of a file without one, of one with user-defined GeoTIFF keys and of one with a geographic key alone, with `m` as the unit of all three; for a projected key with a vertical one, the name of the projected CRS alone; `EPTF (v1.4)` for a dataset of EPT, which has no version (run in the reference image on `crs/none.las`, `geotiff_user_defined.las`, `geotiff_geographic.las`, `geotiff_projected_vertical.las` and `pdrf6/ept`) | `none`, `not known`, the name, or both codes; `units` where no unit is known, and for degrees; `EPT` (ST-2) | The text says what is known |
 | V277 | For a query and for a chunk of a grid, `info` prints the box of the chunk with its buffer as the extent, for a chunk by file the box of the file with the buffer around it. As the points it prints those of all files that the chunk reads, whole, and, when no stage needs points or the run streams, those of the whole catalog for every chunk: 225 for each of two tiles of 113 and 112 without a grid, a buffer or a query. A run that loads points prints the count and the box of those that the chunk holds, its buffer included: 121 for each of these tiles, and for a rectangle with 4 points a density of `inf`. The density divides the one by the other: 83.4 for 2.9 with a circle of 3 m, 5.2 to 23.5 with a grid of 20 m and a buffer of 2 m (`pdrf6/dataset.las`), and 2.8e19 per m² for a chunk of a grid that is a point at the corner of the catalog (`edges/tiles`). For a dataset of EPT with a rectangle it prints the extent of the dataset with 748 points, of 3,002. Behind a `filter` that left no point, in a run that loads points, it prints 0 points and an extent of ±1.8e308. An area that prints as 0.0 gives a density all the same: 1066677946.9 points per m² for `scales/coarse.las` (all run in the reference image) | The extent, the count and the density of the source, whatever is left of its points (ST-2, D294); a density of 0 for an area of 0, as in ST-3 | Defect: a density of points that are elsewhere |
@@ -5530,7 +5576,7 @@ they stay cheap:
 | OQ-188 | How many local files are open at once (IO-5). A process may open 256 files on macOS and 1,024 on most Linux systems, connections and outputs included. Options: (a) 96, and no more than the system gave once it refused one, as built: it leaves 160 of the 256, 64 for the connections of IO-6 and 96 for the outputs, the spill files and the libraries; a chunk over 2,000 files opens files again, which made a read of 4 KiB take 6 µs in place of 2 on one thread; (b) a number from the limit that the process has, such as a quarter of it: more files stay open on Linux, and the limit has to be asked through `libc`, for which `lasr-io` has no place (QR-15), so the engine would give it; (c) the program raises its soft limit to the hard one when it starts, in the `platform` module, as some programs do: it helps the outputs and the connections too, which no number here bounds, but a process that uses the library must not have its limits changed for it, and programs that it starts inherit the limit. Recommended: (a), and (c) for the program alone, in P2a-8b. Answered on 2026-12-24 (D230): (a) | Answered; built, the limit of the program too |
 | OQ-189 | The number of a file on file systems that do not keep one. A file that is opened again must have the device and the number that it had (IO-5). Linux makes up the numbers of files on FAT and exFAT, and so do some network and user-space file systems, and may give a file another one once it has forgotten it: a sound file on such a disk would then be an error in a run over more than 96 files. This was not seen in a run, nor could it be tried here. Options: (a) an error, as built; (b) another number is accepted where the length, the time of modification and the time of creation, which Linux and macOS give for most file systems, are all the same: a file put in the place of another with all three the same would be read without a word, as on Windows now. Recommended: (a) until such an error is seen, then (b): the error ends the run and names the file, so no result is wrong. Answered on 2026-12-24 (D231): (a) | Answered; built |
 | OQ-190 | A local file that is written to while a run reads it. As first built it was noticed when the file was closed in between and opened again, so in runs over more than 96 files, and otherwise only when it shrank (IO-1, IO-5); the bytes read may then be of two states of the file. Options: (a) as first built; (b) every read asks the open file for its length and its time of modification after its bytes, one call of the system more for each, which made a read of 4 KiB take 1.5 µs in place of 0.8 on one thread and 3.5 in place of 2.2 on 32, one of 512 KiB on 32 threads no longer than it varies, and the headers of a catalog of 10,000 files 216 ms in place of 205; (c) they are asked when a file is closed for another and when its source is dropped: one call for each opening, but the error comes after the points were used, and a dropped source has nobody to tell. Built: (b), so that whether a change is noticed does not depend on how many files are open. Answered on 2026-12-24 (D232): (b) | Answered; built |
-| OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built. Answered on 2026-12-24 (D240): (c) | Answered; to be built by P2a-4i |
+| OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built. Answered on 2026-12-24 (D240): (c) | Answered; built by P2a-4i |
 | OQ-192 | A run by file with a buffer decodes the pieces of each neighbour once more, or several times, before their boxes are known: on the 4 benchmark tiles with 20 m, 402 million points are decoded for the 196 million that the tiles hold. Options: (a) as it is, and P2a-4h measures it; (b) such chunks share units too, which holds the strips in memory from the first chunk that decodes them to the last neighbour, a long way apart in a catalog of many files; (c) a first look at the X and Y of each file, for the boxes. Recommendation: (a), as built and as OQ-9 has it. Answered on 2026-12-24 (D241): (a) | Answered; built |
 | OQ-193 | How many chunks run at once (D214: two for each thread). Measured once each on a busy machine, 8 threads, the 4 benchmark tiles streaming by a grid of 250 m with 10 m of buffer: 33.4 s with 8 chunks, 25.8 s with 16, 21.0 s with 32. More chunks at once take the points that wait for them sooner, so that fewer units are decoded again: 7,200, 6,515 and 5,387. The peak rises from 392 to 438 MiB. Options: (a) two, until P2a-4h measures it on a quiet machine, with the memory for shared points beside it; (b) four now. Recommendation: (a), as built. Answered on 2026-12-24 (D242): (a) | Answered; built |
 | OQ-199 | What a `write_las` to one file for the run does when no chunk gives it a point. lasR writes a file of 0 points when the condition of the stage leaves none, and none when the reader keeps none (V254). Options: (a) a file of 0 points for both, as built: it has the header and the CRS, and a file of an earlier run does not stay under the name as if it were the result; (b) as lasR; (c) no file, as by chunk (V35), with a warning. Recommendation: (a). Answered on 2026-12-24 (D237): (a) | Answered; built |
@@ -5543,6 +5589,11 @@ they stay cheap:
 | OQ-211 | The files of `--result` and `--report` and the 100 of the `progress_file` (EN-48, D207 speaks of the files of the run). Options: (a) both are written before 100, and 100 does not come when one cannot be written, so that who waits for it finds them, or waits for the end of the process as after any error; (b) 100 comes after the outputs of the stages, and the two follow. Recommendation: (a), as built. Answered on 2026-12-24 (D244): (a) | Answered; built |
 | OQ-212 | A chunk of a pipeline with two stages that write a file for each chunk, when the first has given its file its name and the second cannot. The chunk has failed (EN-44), the result lists none of its files, and the first file is there, whole. All stages of the chunk end before the first file gets its name, so that only the renaming itself can fail. Merged files at the end of a run are in the same place. Options: (a) so, as built; (b) the first file is removed again, but the file that it replaced is gone. Recommendation: (a). Answered on 2026-12-24 (D245): (a) | Answered; built |
 | OQ-213 | The bytes read from local files in the report (EN-49), beside those that the plan expected. Nobody counts them: `null` stands there unless every source is remote. Options: (a) `null`, as built; (b) `LocalFile` counts the bytes of its reads, a counter that all threads write to with every read. Recommendation: (a), and (b) if P2a-4h finds a use for the number. Answered on 2026-12-24 (D246): (a) | Answered; built |
+| OQ-219 | The numbers of D214 and D242 after P2a-4h: the chunks at once, two for each thread, and the memory for points that wait, 256 MiB or an eighth of the budget. More chunks take their points sooner, more memory keeps more of them. Options: (a) as they are; (b) four chunks for each thread; (c) an eighth of the budget without the bound of 256 MiB. Trials on a busy machine say nothing certain: of the four tiles by a grid of 250 m, streaming with 4 threads, 4,500 units were decoded with 8 chunks at once and 5,235 with 16, for 3,919 that the tiles hold, in 177 and 201 s of CPU time (once each). Recommendation: (a) until the measurement of record, whose part `most` compares them (`docs/benchmarks.md`) | Open; to be measured |
+| OQ-220 | When a job looks at X and Y before it decodes a piece whose box is not known (IO-49). A look costs 40 to 47 % of all attributes, and 67 to 71 % of X, Y, Z and the classification. Options: (a) when the chunks that the piece is decoded for take less than 0.4 of the area of the file, and once the looks in vain outnumber the others by four only at every eighth piece, as built: a query of 2 % of a tile took 18 s of CPU time in place of 28, and where no look spares anything a query took 6 to 7 % more with all attributes and 12 to 13 % more with the few, in place of 36 to 41 % and 68 to 69 % without the stop; where about half of the looks spare a piece it goes on, which with the few attributes can cost some 20 % more; (b) bounds that follow from the attributes that are read, which avoids that and needs the cost of each; (c) no look: squares of 20 m with a budget of 1 GiB decoded 10,281 units in place of 6,458 and 4,743 looks, in 469 s of CPU time in place of 403, side by side. Recommendation: (a). Answered on 2026-12-24 (D298): (a) | Answered; built |
+| OQ-221 | How many units of a chunk that is beyond the budget are in work at once (EN-25, EN-26). Options: (a) as many as take an eighth of what the rest of the chunk takes, as built: such a chunk holds its points whatever it does, and with one unit after the other 10 million points took 7.8 s on 4 threads in place of 2.4, with the same peak of 630 MiB; (b) one, which keeps the excess the smallest. A chunk that fits with one unit alone still decodes one at a time, so that it stays in the budget. Recommendation: (a). Answered on 2026-12-24 (D299): (a) | Answered; built |
+| OQ-222 | How many sources a window of the plan has (IO-50): 128. Chunks of two windows share nothing, so a catalog whose rows are longer than that decodes the files at both sides more than once: 10,000 files of 1,000 points in rows of 100, with a buffer, are decoded 3.1 times each, 1.6 times with 512 sources and 1.1 with 2,048. The CPU time of that run did not change, 10 s with each. The hierarchies of as many COPC files would be held at once. Options: (a) 128, as built; (b) 1,024, now that open files are bounded (IO-5). Recommendation: (a) until a catalog of many large files is measured, whose strips along a row may not fit what waits in any case. Answered on 2026-12-24 (D300): (a) | Answered; built |
+| OQ-223 | Whether runs by file with a buffer share the units of neighbours, which D241 left until it was measured. Options: (a) they share within the bound of IO-50, as built: the strips that wait take no more than 256 MiB, the last ones go first, and a look at X and Y (OQ-220) spares most pieces of those that went; on the four tiles with 20 m, 4 threads, a streaming run decoded 3,919 units in place of 4,992, in 152 s of CPU time in place of 180, and a loaded one 4,094 and 2,855 looks in place of 7,208, in 192 to 207 s in place of 260 (busy machine); the 256 MiB are reserved from the budget of such runs; (b) each chunk decodes its neighbours, as before. Recommendation: (a). Answered on 2026-12-24 (D301): (a) | Answered; built |
 | OQ-224 | The unit that `info` prints without a CRS, or with one that gives no unit of length, as a geographic one. lasR prints `m` for each (V276). Options: (a) `units`: the file does not say, and an area in square degrees is none in square metres; (b) `m`, as lasR, whose text most tiles without a CRS would then match. Recommendation: (a), as built. Answered on 2026-12-24 (D280): (a) | Answered; built |
 | OQ-225 | The header of the first file of a VPC cannot be read, the VPC declares no CRS for it, and no chunk of the run reads the file (DM-39). EN-44 is about chunks, and `--allow-missing` about read units (IO-17): neither covers it. Options: (a) an error when the run is planned, with either option too, as for the header of any file that is read, unless a `set_crs` before all stages that use the CRS gives another; (b) a warning, and no CRS in the results and the files, which a program that reads them may not notice. Recommendation: (a), as built. Answered on 2026-12-24 (D293): (a) | Answered; built |
 | OQ-226 | What `info` prints for the chunks of a grid or of a query. lasR prints the box of the chunk with a count of the whole files (V277). Options: (a) the source for each chunk, so that the chunks of a file print the same text; (b) the box of the chunk as the extent, with no count or density, since neither is known before the points are read; (c) one text for each source of the run, not for each chunk. Recommendation: (a), as built: ST-2 describes the source, each chunk has its text as in lasR, and every number is right. Answered on 2026-12-24 (D294): (a) | Answered; built |
@@ -5550,6 +5601,9 @@ they stay cheap:
 | OQ-230 | What a signal does while the result waits for whoever reads standard output. EN-45 says that a signal after the last chunk changes nothing in the status, but a reader that never reads would then hold the program until a second Ctrl-C, and `SIGTERM` would do nothing. Options: (a) it ends the program at once with the status of the signal: every file is written by then, and the result on standard output is not whole, as built; (b) it is ignored, but for a second Ctrl-C. Recommendation: (a). Answered on 2026-12-24 (D248): (a) | Answered; built |
 | OQ-234 | In what order the points of a COPC file are written. The engine reads its nodes by their keys, as FX-16 (D24) asks for `head n`; lasR reads and writes them as they lie in the file. Options: (a) by the keys, as built, for every run: one reading order, the same for COPC and EPT, whichever program wrote the file; (b) in the order of the file as lasR, with FX-16 changed for COPC, so that `head n` of a COPC file and of its EPT twin keep other points; (c) in the order of the file, but for runs with `head n`, so that a filter changes the order of the output. Recommendation: (a), with V283. Answered on 2026-12-24 (D296): (a) | Answered; built |
 | OQ-235 | Which chunk is refused for a tile of an EPT dataset whose GPS times are of another encoding than those of the dataset (D137). Only the header of the tile says it, so it is found in the middle of the run. Options: (a) every chunk that gives the file a point and for which the reader kept a point of such a tile, as built, also when a stage before `write_las` dropped all points of the tile; (b) only when a point of the tile is written: the source of each point would have to go with it through every stage. Recommendation: (a): it refuses too much only where a stage drops a whole tile, the error says what to do, and `gps_time_type` writes the file. Answered on 2026-12-24 (D297): (a) | Answered; built |
+| OQ-294 | D240 holds the chunks that keep the points of a source back until its first units are decoded, all but the one that decodes them. Whether also where there is room for all points that they decode. Options: (a) no: such a chunk cannot take the run beyond its budget, whatever the box, as built; 10,000 files of 1,000 points with a buffer, each a unit, took the same time as without the wait, 9 s on a busy machine, and one file or four by a grid too; (b) yes, to the letter: the same files took 72 s in place of 10, since each chunk waits for the units of the one before it, and by a grid 6.3 s in place of 3.5. Recommendation: (a). Answered on 2026-12-24 (D304): (a) | Answered; built |
+| OQ-295 | How a file is judged that is in no order, but whose units each lie in less than half of what the first eight cover together, with a box that is too wide: such units are taken for those of a sorted file, whose other units lie elsewhere, and the box shows to be wrong only after more of them, one of N when it is N times too large. Chunks that start until then count too low. Options: (a) as built: what was let in is let in, what comes after counts right, and a chunk that keeps more than it was let in with still keeps others out (EN-24); (b) also decode X and Y of a few units spread over the file before others start, which costs each large file some units more, and a remote one a round trip. Recommendation: (a), until such a file is met. Answered on 2026-12-24 (D305): (a) | Answered; built |
+| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer | Open |
 | OQ-330 | The oldest glibc that the binaries of a release for Linux run with. A program needs the version of the machine that links it, or a later one that its functions ask for. Options: (a) 2.35, by building on Ubuntu 22.04, the oldest image of GitHub's runners: Ubuntu 22.04, Debian 12, Fedora 36 and later, but not RHEL 8 and 9, Debian 11 or Ubuntu 20.04, whose users build from source; (b) 2.28, by building in a container of an older system, which adds an image to pin and to keep; (c) no glibc, by linking musl, whose memory allocator is slower with many threads and would have to be measured or replaced by a new dependency. Recommendation: (a) for 0.1.0, as built, and (b) once somebody asks, since clusters often run RHEL. Answered on 2026-12-24 (D334): (a) | Answered; built |
 | OQ-331 | Whether the binaries of a release are signed. They are not: a browser on macOS marks what it fetched, and the system then refuses to start it until the user allows it, and Windows warns of a program that it does not know. `curl` and `tar` do not mark. Options: (a) no signature, and the README says what to do, as built; (b) an Apple developer account and a certificate for Windows, which cost money each year and need secrets in the workflow. Recommendation: (a). Answered on 2026-12-24 (D335): (a) | Answered; built |
 | OQ-332 | A name in `remove_attribute(s)` or `keep_attributes` that is of no attribute. The names are full ones, so that `i` in the first removes nothing, and in the second drops `Intensity`, which reads as 0 from then on; lasR says nothing (V365). Options: (a) as lasR; (b) the result of lasR, with a warning that names the stage and the names; (c) an error at plan time, which stops pipelines that run in lasR, such as one that removes an attribute that only some datasets have. Recommendation: (b). Answered on 2026-12-24 (D341): (b) | Answered; built |
@@ -7476,6 +7530,17 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
   (V18).
 - New: OQ-211 to OQ-213.
 
+P2a-4h, the engine tuned, and the means to measure it (2026-12-24):
+
+- IO-49: a job looks at X and Y first where a piece is likely decoded in vain.
+  EN-43 says which chunks need a damaged piece.
+- IO-50: chunks by file with a buffer share units (OQ-9, OQ-223).
+- EN-26: several units at once of a chunk that is beyond the budget.
+- QR-4 through the engine: at the default limit 1, 4, 16 and 64 chunks with
+  buffers ask for each of the 1,592 tiles once and decode it once.
+- New: V269, OQ-219 to OQ-223. The measurement of record is still to be made, with
+  `tools/bench/engine.sh`.
+
 P2a-8b, `lasr run` (2026-12-24):
 
 - Section 9 gives the order of a run, and CL-1 the status when a file cannot be
@@ -7519,6 +7584,16 @@ P2a-6b, the other point stages, `nothing` and `info` on the engine (2026-12-24):
   and which piece of a chunk prints it.
 - DM-39 says when the header of the first file of a VPC is read for its CRS.
 - New: V275 to V278 and OQ-224 to OQ-226.
+
+P2a-4i, chunks wait for the first units (2026-12-24):
+
+- EN-24: a chunk counts with what it may come to keep while no unit has confirmed
+  the declared box (D240, OQ-294, OQ-295).
+- IO-12: the bound of the bytes kept is that of the run, not of each window.
+- EN-22, QR-7: the budget is what the engine plans with. What the allocator of the
+  system keeps can take the process beyond it, and stays open (OQ-296): D223 holds
+  no longer that a run stays within its budget without a setting of the allocator.
+- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296. OQ-191 is built.
 
 P2b-4a, what a release needs besides the measurements (2026-12-24):
 

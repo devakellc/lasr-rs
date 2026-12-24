@@ -10,6 +10,11 @@
 //! go, and such a chunk decodes the piece again when its turn comes, for itself and
 //! for those after it.
 //!
+//! Until the box of a piece of a file is known, the first chunk may decode it for
+//! nothing: none of the points is its own, and what the others would take finds no
+//! room. Where that is likely it looks at X and Y alone first, and leaves a piece that
+//! it does not need to the others, who then know its box (IO-49).
+//!
 //! No chunk waits for ever. A piece that is one unit is decoded in one job of the
 //! pool, which waits for nothing once the bytes are here. A file read through a
 //! cursor takes many jobs, given by the coordinator of the chunk that claimed it,
@@ -83,6 +88,9 @@ struct State {
     /// The bytes that wait, by the place of their chunk and the piece.
     waiting: BTreeMap<(usize, usize), u64>,
     held: u64,
+    /// The first chunk for which there was no room, until half of it is free again:
+    /// what is decoded for this one and those after it is likely to go.
+    without_room: Option<usize>,
 }
 
 impl State {
@@ -102,14 +110,20 @@ impl State {
         }
     }
 
+    fn lacks_room(&mut self, place: usize) {
+        self.without_room = Some(self.without_room.map_or(place, |first| first.min(place)));
+    }
+
     /// Makes room for a chunk by letting go what chunks after it wait for.
     /// Whether there is enough then.
     fn room(&mut self, place: usize, bytes: u64, most: u64) -> bool {
         while self.held.saturating_add(bytes) > most {
             let last = self.waiting.last_key_value().map(|(&key, _)| key);
             let Some((of, unit)) = last.filter(|&(of, _)| of > place) else {
+                self.lacks_room(place);
                 return false;
             };
+            self.lacks_room(of);
             self.forget(of, unit);
             if let Some(piece) = self.pieces.get_mut(&unit) {
                 piece.without.insert(of);
@@ -309,9 +323,27 @@ impl Claim<'_> {
     /// Whether anything can wait for a chunk: not when what waits for chunks
     /// before it takes all the room.
     pub(super) fn has_room(&self, place: usize) -> bool {
-        let state = self.shared.state();
+        let mut state = self.shared.state();
         let last = state.waiting.last_key_value().map(|(&(of, _), _)| of);
-        state.held < self.shared.most || last.is_some_and(|last| last > place)
+        let has_room = state.held < self.shared.most || last.is_some_and(|last| last > place);
+        if !has_room {
+            state.lacks_room(place);
+        }
+        has_room
+    }
+
+    /// The chunks that would keep what is decoded for them now, as far as can be told.
+    pub(super) fn keepers(&self) -> Vec<usize> {
+        let first = {
+            let mut state = self.shared.state();
+            if state.held < self.shared.most / 2 {
+                state.without_room = None;
+            }
+            state.without_room.unwrap_or(usize::MAX)
+        };
+        let mut others = self.others();
+        others.retain(|&place| place < first);
+        others
     }
 
     /// Gives a chunk nothing of the piece, which it will decode itself.
@@ -372,5 +404,47 @@ impl Drop for Claim<'_> {
         state.tidy(self.unit);
         drop(state);
         self.shared.changed.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lasr_core::{Scaling, Schema};
+
+    use super::*;
+
+    /// Those for which there was no room keep nothing until half of it is free.
+    #[test]
+    fn who_keeps_a_piece_follows_from_the_room() {
+        let scaling = Scaling::new(0.01, 0.0).unwrap();
+        let schema = Schema::new(scaling, scaling, scaling);
+        let part = |points| Part {
+            first: 0,
+            points: PointCloud::new(schema.clone(), points),
+            found: Found::None,
+        };
+        let bytes = part(100).held();
+        let shared = Shared::new(bytes);
+        for unit in 0..3 {
+            shared.add(unit, (0..4).collect(), false, false);
+        }
+        let claimed = |unit| match shared.ask(unit, 0, |_| true, || Ok(())) {
+            Ok(Turn::Claimed(claim)) => claim,
+            _ => panic!("not claimed"),
+        };
+        let first = claimed(0);
+        assert_eq!(first.keepers(), [1, 2, 3]);
+        first.put(1, part(100));
+        first.put(2, part(100));
+        assert_eq!(first.others(), [1, 3]);
+        let second = claimed(1);
+        assert_eq!(second.keepers(), [1]);
+        first.refuse(1);
+        assert_eq!(second.keepers(), [1, 2, 3]);
+        // And what makes room for an earlier one takes it from the last.
+        second.put(3, part(100));
+        second.put(2, part(100));
+        assert_eq!(second.others(), [1, 2]);
+        assert_eq!(claimed(2).keepers(), [1, 2]);
     }
 }

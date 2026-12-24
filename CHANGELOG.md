@@ -12,8 +12,8 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
 ### What it has
 
 - `lasr run` runs a pipeline, a JSON file as lasR writes it, on as many threads
-  as asked for and within a memory budget. The result does not depend on the
-  number of threads.
+  as asked for, and plans its chunks by a memory budget, which the process can
+  exceed. The result does not depend on the number of threads.
 - `lasr plan` says what a run would read, and how, with estimates of points,
   bytes and memory, before anything is read.
 - `lasr info` prints the headers of the sources, as text or as JSON.

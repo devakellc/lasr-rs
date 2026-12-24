@@ -697,7 +697,7 @@ and writes no file. Both take these options:
 | Option | Default | Meaning |
 |---|---|---|
 | `--threads N` | what the pipeline says | Threads that compute; 0 for all that there are |
-| `--memory SIZE` | 60 % of what is free | The memory budget of the whole program, such as `16G`; suffixes `K`, `M`, `G` and `T`, at least `1M` |
+| `--memory SIZE` | 60 % of what is free | The memory that the run plans with, for the whole program, such as `16G`; suffixes `K`, `M`, `G` and `T`, at least `1M` |
 | `--io-concurrency N` | 64 | The most requests in flight to servers, 1 to 1024 |
 | `--temp-dir DIR` | beside the outputs | The directory of scratch files |
 | `--allow-missing` | off | Leaves out, with a warning, parts of COPC files and EPT datasets that are missing or damaged |
@@ -714,6 +714,11 @@ estimates. One that is larger than the budget runs alone, with a warning; a
 smaller `chunk` helps then. A pipeline whose stages all work batch by batch
 needs little memory whatever the size of the chunks: `lasr plan` calls its mode
 `streaming`.
+
+The budget is not a limit that holds. The program can take more, since the
+system's allocator keeps memory that was freed and an estimate can fall short:
+up to a third more of 1 GiB in what was measured. Where a job is stopped at a
+limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
 something, in the order of the pipeline: today `summarise` and `write_las`. A
