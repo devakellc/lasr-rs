@@ -118,7 +118,37 @@ fn lanczos(x: f64) -> f64 {
     }
     let x = PI * x;
     let third = x / 3.0;
-    x.sin() * third.sin() / (x * third)
+    sine(x) * sine(third) / (x * third)
+}
+
+/// The sine of an angle of up to some turns, computed with twice the digits of an `f64`
+/// and then rounded. The libraries of the systems end in another bit at times, that of
+/// Linux in two of a thousand, and with their sines the files would not be the same.
+fn sine(x: f64) -> f64 {
+    /// What π has beyond the digits of [`PI`].
+    const MORE: f64 = 1.224_646_799_147_353_2e-16;
+    type Pair = (f64, f64);
+    let pair = |high: f64, low: f64| {
+        let sum = high + low;
+        (sum, low - (sum - high))
+    };
+    let times = |a: Pair, b: Pair| {
+        let high = a.0 * b.0;
+        pair(high, a.0.mul_add(b.0, -high) + (a.0 * b.1 + a.1 * b.0))
+    };
+    let halves = (x / PI).round();
+    let rest = pair((-halves).mul_add(PI, x), -halves * MORE);
+    let square = times(rest, rest);
+    // The series, from its 15th term to its first.
+    let sum = (1..15).rev().fold((1.0, 0.0), |sum, n| {
+        let term = times(sum, square);
+        let by = f64::from(2 * n * (2 * n + 1));
+        let part = term.0 / by;
+        let left = ((-part).mul_add(by, term.0) + term.1) / by;
+        pair(1.0 - part, (1.0 - (1.0 - part)) - part - left)
+    });
+    let sine = times(rest, sum).0;
+    if halves % 2.0 == 0.0 { sine } else { -sine }
 }
 
 /// The rows and columns of the overviews of a raster, the largest first: each has half
@@ -273,9 +303,11 @@ impl Block<'_> {
     }
 }
 
-/// Neither a cell without data nor one that is no number is a value.
+/// Neither a cell without data nor one that is no number is a value; nor, as for GDAL,
+/// one that is within 0.0047 of the number for no data (`ARE_REAL_EQUAL`).
 fn is_value(value: f32) -> bool {
-    value != NODATA && !value.is_nan()
+    let near = f32::EPSILON * (value + NODATA).abs() * 2.0;
+    !value.is_nan() && value != NODATA && (value - NODATA).abs() >= near
 }
 
 /// What is written for a result: never the number that stands for no data, but the one
@@ -480,6 +512,28 @@ mod tests {
             to[1] as usize,
         );
         all
+    }
+
+    /// Sines to 20 digits, of the angles that these `f64` are, and those of the system,
+    /// which are off by one bit at most.
+    #[test]
+    fn a_sine_is_the_same_everywhere() {
+        assert_eq!(sine(0.5), 0.479_425_538_604_203);
+        assert_eq!(sine(3.0), 0.141_120_008_059_867_22);
+        assert_eq!(sine(PI), 1.224_646_799_147_353_2e-16);
+        assert_eq!(sine(-3.0 * PI), -3.673_940_397_442_059_4e-16);
+        let mut same = 0;
+        for i in 0..20_000 {
+            let x = f64::from(i - 10_000) * 0.000_942_5;
+            let (ours, theirs) = (sine(x), x.sin());
+            let bits = ours.to_bits().abs_diff(theirs.to_bits());
+            assert!(bits <= 1, "{x}: {ours} for {theirs}");
+            same += u32::from(bits == 0);
+        }
+        assert!(same > 15_000, "{same}");
+        if cfg!(all(target_os = "linux", target_env = "gnu")) {
+            assert!(same > 19_900, "{same}");
+        }
     }
 
     #[test]

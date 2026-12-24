@@ -20,7 +20,8 @@ and the resampling method. For each file:
 - `bands`: the name and the SHA-256 of the cells as little-endian f32, row by row
   from the north;
 - `overviews`: the size of each, and for each band the number of cells that have a
-  value, and of those that are `unequal`, bit for bit, to those of the overview that
+  value, of those that GDAL gave the number next to -9999, that are `nan` for
+  GDAL, and of those that are `unequal`, bit for bit, to those of the overview that
   the COG driver of GDAL makes of the same raster with the options of lasR
   (`Raster::to_cog`). The sizes and the number of the overviews are those of the
   driver, or the file has a message.
@@ -65,9 +66,14 @@ def compared(ds, theirs) -> list:
             assert ours.GetNoDataValue() == -9999, "an overview without no-data"
             ours = ours.ReadAsArray()
             made = theirs.GetRasterBand(b).GetOverview(i).ReadAsArray()
+            unequal = ours.view("u4") != made.view("u4")
+            nan = np.isnan(made)
+            replaced = made == np.nextafter(np.float32(-9999), np.float32(-1e9))
             bands.append({"valid": int(np.count_nonzero(ours != -9999)),
-                          "unequal": int(np.count_nonzero(
-                              ours.view("u4") != made.view("u4")))})
+                          "replaced": int(np.count_nonzero(replaced)),
+                          "nan": int(np.count_nonzero(nan)),
+                          "unequal": int(np.count_nonzero(unequal & ~nan)),
+                          "unequal_nan": int(np.count_nonzero(unequal & nan))})
         out.append({"size": list(size), "bands": bands})
     return out
 

@@ -61,6 +61,30 @@ fn rough(ncols: u32, nrows: u32, bands: &[&str]) -> Raster {
     raster
 }
 
+/// Some cells that are not numbers, beside others and beside cells without data.
+fn with_nan() -> Raster {
+    let mut raster = rough(601, 60, &["z"]);
+    for v in raster.bands_mut()[0].cells_mut().iter_mut().step_by(47) {
+        *v = f32::NAN;
+    }
+    raster
+}
+
+/// Values around the one of no data, which many means of them are. GDAL takes those up to
+/// four steps of an `f32` from it, 1/1024 each, for it too.
+fn near_no_data() -> Raster {
+    let mut raster = rough(601, 60, &["z"]);
+    let mut i = 0usize;
+    for v in raster.bands_mut()[0].cells_mut() {
+        if *v != NODATA {
+            i += 1;
+            *v = NODATA
+                + [1024, -1024, 512, -512, 4, -4, 5, -5][*v as usize % 8 ^ i % 2] as f32 / 1024.0;
+        }
+    }
+    raster
+}
+
 /// A raster of which one tile has data.
 struct Lone(Grid, Tile);
 
@@ -94,6 +118,8 @@ fn made() -> Vec<Made> {
     };
     for method in Resampling::ALL {
         add("odd", rough(601, 401, &["z"]), None, method);
+        add("nan", with_nan(), None, method);
+        add("near", near_no_data(), None, method);
     }
     let bilinear = Resampling::Bilinear;
     let fixture = |name| las_crs(&format!("synthetic/crs/{name}.las"));
@@ -200,16 +226,8 @@ fn assert_validated(all: &[Made], is_large: bool) {
     all.par_iter().for_each(|made| {
         let (name, found) = (&made.name, &files[&made.name]);
         let (bytes, _) = write_cog(made, pool(), 4, u64::MAX);
-        // The sine of another system may end in another bit.
-        let same_sine = cfg!(all(
-            target_os = "linux",
-            target_env = "gnu",
-            target_arch = "x86_64"
-        ));
-        if same_sine || made.method != Resampling::Lanczos {
-            let digest = sha256::hex(&sha256::sha256(&bytes));
-            assert_eq!(found["sha256"], digest, "{name}");
-        }
+        let digest = sha256::hex(&sha256::sha256(&bytes));
+        assert_eq!(found["sha256"], digest, "{name}");
         assert_eq!(found["messages"], serde_json::json!([]), "{name}");
         assert_eq!(found["layout"], "COG", "{name}");
         let grid = made.raster.grid();
