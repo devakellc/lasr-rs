@@ -564,6 +564,11 @@ impl VectorOutput {
         }))
     }
 
+    /// Whether all chunks write to one file.
+    pub fn is_of_run(&self) -> bool {
+        matches!(self.target, Target::Run { .. })
+    }
+
     /// What other programs make of the files, once for the stage: for the setup.
     pub fn warnings(&self) -> &[String] {
         &self.warnings

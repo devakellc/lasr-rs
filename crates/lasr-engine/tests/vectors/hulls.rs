@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use lasr_engine::engine::{Ended, Engine, Needs};
+use lasr_engine::engine::{Ended, Engine, Needs, Outlook};
 use lasr_engine::result::StageResult;
 use serde_json::{Value, json};
 
@@ -277,6 +277,120 @@ fn queries_behind_a_matrix_write_each_triangle_once() {
     assert_eq!(of_mesh, of_hulls);
 }
 
+/// D420: queries that overlap write each triangle once into the file of the run, that of the
+/// first query that owns its first corner, whatever the number of threads. D423: a file for
+/// each query has the triangles that the query has alone, those with a corner in it.
+/// Circles are among them.
+#[test]
+fn queries_that_overlap_write_each_triangle_once() {
+    let mut r = Random::new(420);
+    let dir = Dir::new();
+    let points: Vec<_> = (0..3000)
+        .map(|_| [r.below(10_001), r.below(10_001), r.below(500)].map(|v| v as i32))
+        .collect();
+    let file = [write_las(&dir, "all.las", &points)];
+    is_well(&ran_over(&file, &json!({}), &both(&dir, 0.0, "Z"), 2));
+    let all = read(&dir).0;
+    let boxes = |b: &[[f64; 4]]| {
+        let of = |k: usize| b.iter().map(|b| b[k]).collect::<Vec<_>>();
+        json!({"algoname": "reader",
+            "xmin": of(0), "ymin": of(1), "xmax": of(2), "ymax": of(3)})
+    };
+    let discs = |c: &[[f64; 3]]| {
+        let of = |k: usize| c.iter().map(|c| c[k]).collect::<Vec<_>>();
+        json!({"algoname": "reader", "xcenter": of(0), "ycenter": of(1), "radius": of(2)})
+    };
+    type Holds = Box<dyn Fn([f64; 2]) -> bool>;
+    let rectangle = |b: [f64; 4]| -> Holds {
+        Box::new(move |[x, y]| b[0] <= x && x <= b[2] && b[1] <= y && y <= b[3])
+    };
+    let disc = |[cx, cy, radius]: [f64; 3]| -> Holds {
+        Box::new(move |[x, y]| (x - cx).powi(2) + (y - cy).powi(2) <= radius * radius)
+    };
+    let two = [
+        [20.005, 20.005, 60.005, 70.005],
+        [40.005, 30.005, 80.005, 80.005],
+    ];
+    // The last holds the middle of both others.
+    let three = [two[1], two[0], [30.005, 10.005, 70.005, 60.005]];
+    let round = [
+        [35.0, 40.0, 20.005],
+        [55.0, 45.0, 22.005],
+        [45.0, 60.0, 18.005],
+    ];
+    for (reader, queries) in [
+        (boxes(&two), two.map(rectangle).into_iter().collect()),
+        (boxes(&three), three.map(rectangle).into_iter().collect()),
+        (
+            discs(&round),
+            round.map(disc).into_iter().collect::<Vec<Holds>>(),
+        ),
+    ] {
+        let holds = |query: usize, corner: &[i64; 3]| {
+            queries[query]([0, 1].map(|k| corner[k] as f64 * 1e-5))
+        };
+        // The queries that own the first corner that any owns.
+        let owners = |triangle: &Vec<[i64; 3]>| -> Vec<usize> {
+            let mut corners = triangle.clone();
+            corners.sort_unstable();
+            let of = |corner| (0..queries.len()).filter(move |&query| holds(query, corner));
+            let mut owners = corners.iter().map(|corner| of(corner).collect::<Vec<_>>());
+            owners.find(|owners| !owners.is_empty()).unwrap_or_default()
+        };
+        let runs = |stages: &Value, threads: usize| {
+            let mut document = vec![
+                json!({"algoname": "build_catalog", "files": file, "buffer": 200}),
+                reader.clone(),
+            ];
+            document.extend(stages.as_array().unwrap().iter().cloned());
+            let input = Input::of(json!({ "pipeline": document }).to_string().as_bytes());
+            let plan = input.plan();
+            assert_eq!(plan.chunks().len(), queries.len());
+            let files = no_files();
+            let engine = Engine::new(&plan).unwrap();
+            is_well(&run(engine, &pool(threads), &files, |_| {}));
+        };
+        let expected: Vec<_> = all.iter().filter(|t| !owners(t).is_empty()).collect();
+        let several = expected.iter().filter(|t| owners(t).len() > 1).count();
+        assert!(
+            several > 200 && expected.len() < all.len() - 500,
+            "{several}"
+        );
+        for threads in [1, 4] {
+            runs(&both(&dir, 0.0, "Z"), threads);
+            let (found, of_mesh, of_hulls) = read(&dir);
+            assert!(found.iter().eq(expected.iter().copied()), "{}", found.len());
+            assert_eq!(of_mesh, of_hulls);
+        }
+        // A file for each query.
+        let own = Dir::new();
+        let mut stages = both(&own, 0.0, "Z");
+        stages[0]["output"] = own.text("mesh*.geojson").into();
+        stages[1]["output"] = own.text("hulls*.geojson").into();
+        runs(&stages, 4);
+        let names = own.names();
+        let of = |what: &str| -> Vec<&String> {
+            names.iter().filter(|name| name.starts_with(what)).collect()
+        };
+        let (meshes, hulls) = (of("mesh"), of("hulls"));
+        assert_eq!((meshes.len(), hulls.len()), (queries.len(), queries.len()));
+        let mut found = std::collections::BTreeSet::new();
+        for (mesh, hull) in meshes.into_iter().zip(hulls) {
+            for (from, to) in [(mesh, "mesh.geojson"), (hull, "hulls.geojson")] {
+                std::fs::rename(own.0.join(from), own.0.join(to)).unwrap();
+            }
+            let (triangles, of_mesh, of_hulls) = read(&own);
+            assert_eq!(of_mesh, of_hulls);
+            let of = |&query: &usize| {
+                let has = |t: &&Vec<[i64; 3]>| t.iter().any(|corner| holds(query, corner));
+                all.iter().filter(has).eq(triangles.iter())
+            };
+            let query = (0..queries.len()).find(of);
+            assert!(query.is_some_and(|query| found.insert(query)), "{mesh}");
+        }
+    }
+}
+
 /// A lake at the edge of two files: the triangles across it have corners that a chunk does
 /// not read with a small buffer, and are missing. The warning says so, and with the buffer
 /// that it asks for all are there (ST-11).
@@ -366,6 +480,83 @@ fn an_outline_is_counted_in_the_memory_of_its_chunk() {
         sides > 20 && after - before >= 220 * sides as u64,
         "{sides}: {before} {after}"
     );
+}
+
+/// What an outline takes is in no estimate: a chunk that it takes beyond the memory is told
+/// with the option that makes so many sides (EN-22), and one that has room is not.
+#[test]
+fn an_outline_beyond_the_memory_is_told() {
+    let mut r = Random::new(22);
+    let dir = Dir::new();
+    // Two metres apart in the mean.
+    let points: Vec<_> = (0..2500)
+        .map(|_| [r.below(10_001), r.below(10_001), 0].map(|v| v as i32))
+        .collect();
+    let file = [write_las(&dir, "a.las", &points)];
+    let input = |max_edge: f64| {
+        let stages = json!([
+            {"algoname": "triangulate", "uid": "t", "max_edge": max_edge,
+             "use_attribute": "Z"},
+            {"algoname": "filter", "filter": "Z < 0"},
+            {"algoname": "hulls", "connect": "t", "output": dir.text("hulls.geojson")},
+            {"algoname": "filter", "filter": "Z < 0"},
+        ]);
+        Input::new(&file, &json!({}), &stages)
+    };
+    let of = |max_edge: f64, budget: u64| {
+        let input = input(max_edge);
+        let plan = input.plan();
+        let counted = Mutex::new(Vec::new());
+        let call = |name: &'static str, chunk: Option<&lasr_engine::engine::StageChunk<'_>>| {
+            if name == "end" {
+                let counted_with = chunk.unwrap().runner().counted();
+                counted.lock().unwrap().push(counted_with);
+            }
+            Ok(())
+        };
+        let files = no_files();
+        let engine = hooked(&plan, Needs::default(), &call);
+        let ended = run(engine, &pool(1), &files, |settings| {
+            settings.budget = budget;
+        });
+        is_well(&ended);
+        let [before, after] = counted.into_inner().unwrap()[..] else {
+            panic!("two stages end")
+        };
+        let memory = Outlook::new(&plan, budget, 1).unwrap().chunk_memory;
+        (before, after, memory, format!("{:?}", ended.report))
+    };
+    let told = "the outline of the triangles took chunk 0 to ";
+    let (before, after, memory, report) = of(1.5, 1 << 32);
+    assert!(after - before > 100_000, "{before} {after}");
+    assert!(!report.contains(told), "{report}");
+    assert!(after <= memory, "{after} {memory}");
+    // The budget that leaves room for the chunk and for half of its outline.
+    let small = input(1.5);
+    let plan = small.plan();
+    let left = |budget| Outlook::new(&plan, budget, 1).unwrap().chunk_memory;
+    let (mut less, mut budget) = (0_u64, 1 << 32);
+    while budget - less > 1 {
+        let middle = u64::midpoint(less, budget);
+        match left(middle) < u64::midpoint(before, after) {
+            true => less = middle,
+            false => budget = middle,
+        }
+    }
+    let (before, after, memory, report) = of(1.5, budget);
+    assert!(
+        before <= memory && memory < after,
+        "{before} {after} {memory}"
+    );
+    assert!(report.contains(told), "{report}");
+    assert!(
+        report.contains("a `max_edge` that is not much longer"),
+        "{report}"
+    );
+    // The hull of all points has few sides.
+    let (_, after, memory, report) = of(0.0, budget);
+    assert!(after <= memory, "{after} {memory}");
+    assert!(!report.contains(told), "{report}");
 }
 
 /// Without a triangle there is no feature, and no crash as in lasR (V391).

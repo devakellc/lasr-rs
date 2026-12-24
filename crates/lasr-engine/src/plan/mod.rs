@@ -364,6 +364,16 @@ impl Chunks {
         }
     }
 
+    /// Whether a query, by its number, owns a point at this place of a source of this box;
+    /// `false` when the chunks are no queries.
+    fn query_holds(&self, index: u32, [x, y]: [f64; 2], bounds: Edges) -> bool {
+        let Cut::Query { queries, .. } = &self.cut else {
+            return false;
+        };
+        let query = &queries[index as usize];
+        chunk::shape_of(query).contains(x, y) && self.query_reads(query, bounds)
+    }
+
     /// Whether the chunk of a query reads a source of this box.
     fn query_reads(&self, query: &Query, bounds: Edges) -> bool {
         let around = |by| chunk::reach_of(query, by);

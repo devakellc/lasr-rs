@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use lasr_algo::{Mask, removal};
 use lasr_core::flags::BUFFERED;
-use lasr_core::{PointCloud, SourcePlaces, Whose};
+use lasr_core::{PointCloud, SourcePlaces};
 use lasr_io::SourceConversion;
 use lasr_io::las::{Selected, Selection};
 
@@ -373,9 +373,12 @@ impl<S> Run<'_, '_, S> {
         let owners = source.owners.as_ref().map(|owners| {
             let [x, y, _] = points.schema().coordinates();
             let all = points.flags().iter().zip(points.x().iter().zip(points.y()));
-            let whose = all.map(|(flags, (&at_x, &at_y))| match flags & BUFFERED {
-                0 => Whose::Own,
-                _ => owners.whose(source.index, x.coordinate(at_x), y.coordinate(at_y)),
+            let whose = all.map(|(flags, (&at_x, &at_y))| {
+                let [x, y] = [x.coordinate(at_x), y.coordinate(at_y)];
+                match flags & BUFFERED {
+                    0 => owners.of_core(source.index, x, y),
+                    _ => owners.whose(source.index, x, y),
+                }
             });
             whose.collect()
         });
