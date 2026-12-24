@@ -308,6 +308,9 @@ with evidence; the step is named.
 | D259 | The triangulation | A port of lasR's patched delaunator and of its incremental code, with exact predicates and a rule for ties, so that one set of points has one triangulation in whatever order it comes. `spade` has no place for the rule, needs more than twice the memory, and brings a licence that is not on the list. Answers OQ-8 as recommended | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D260 | A cache of edge strips | None. It would save about 0.3 s of a tile whose ground takes many seconds to triangulate. To be looked at again if decoding takes more than a quarter of the time in the benchmark of the phase 3 exit. Answers OQ-9 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D280 | The unit that `info` prints when the CRS gives none | `units`: the file does not say, and an area in square degrees is none in square metres. Answers OQ-224 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D281 | Which triangles points on one circle get | Those that the coordinates give, the first point by X and then Y being joined to the others: all squares of a grid are cut the same way, and a chunk agrees with its neighbour. Answers OQ-274 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D282 | Points whose scales of X and Y differ in a triangulation | The test of the circle takes the ratio of the scales rounded to 22 binary digits, exact for all decimal scales in use; a ratio of 2²² or more is an error. Answers OQ-275 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D283 | A triangle over the cells of a chunk that points beyond its buffer may change | It is used, and one warning for the run counts the chunks, says that the result may differ there from that of one chunk, and names the option `buffer`. No value would leave holes where lasR has none, and reading more has no bound. Answers OQ-276 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D287 | Which of several vertices or cells equally near a point gives it its value | That of the smaller X, then of the smaller Y, as QR-13 settles circles: a rule by the number of the point would depend on the chunk. The specification did not say | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D293 | The first file of a VPC whose header cannot be read when a stage needs its CRS | An error before the run that names the file, as for every source that the plan has to open. A run without the CRS would write files without one. Answers OQ-225 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D294 | What `info` prints for the chunks of a grid or of a query | The source, for each chunk, so that chunks of one file print the same text. lasR prints the box of the chunk with the count of whole files, whose density is wrong (V277). Answers OQ-226 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -4829,6 +4832,52 @@ for the filters of cells, whose needs are in their own requirements.
   D253: 164.04 feet, where lasR has 15.24 (V316, which P3c-1a writes). A stage
   after it sees the new order; ordinals (EN-21) are those after the sort.
 
+### 8.4 Triangulation
+
+`lasr_algo::delaunay` triangulates the points of a cloud for `triangulate` and
+for the stages that use its result, on the exact tests of `lasr_algo::plane`.
+The stages are parts of phase 3.
+
+- **AL-1.** The triangulation is the Delaunay triangulation of the X and Y of
+  the points as they are stored, and depends on the set of these places alone:
+  not on the order of the points, the threads or the chunk (EN-40). Every test
+  is exact, on whole numbers, for every `i32`. Of points on one circle, whose
+  triangulation is not unique, the first by X and then Y counts as lying a
+  little inside, so that such points are cut into a fan from the first
+  (D281). lasR moves every point at random instead (V296). Where the scales of
+  X and Y differ the circles are those of the coordinates, their ratio rounded
+  to 22 binary digits; scales of which one is 2²² times the other or more are an
+  error (D282).
+- **AL-2.** Of several points at one place one is a corner of triangles: the
+  highest, and of these the first of the cloud (D249). The others can be asked
+  for. No triangle is flat, and points along a straight border are on the hull.
+  Fewer than three places, and places on one line, give no triangulation, which
+  is not an error. More than 715,827,882 points are one.
+- **AL-3.** A triangle of the points of a region is one of all points when its
+  circle lies within the region: a function says so, and says no when less than
+  a step of the scale is missing. The need of EN-15 does not ensure it: beside
+  gaps wider than the buffer, and along the edge of what was read, triangles can
+  differ from chunk to chunk (D283); ST-11 says when a place is sure.
+- **AL-4.** The value at a place is that of the plane through the corners of the
+  triangle that holds it. A place given by coordinates is rounded along each
+  axis: to a whole step of the scale when it lies as near to one as `f64` can
+  tell, and else to 1/65536 of a step. The coordinates of a point so give the
+  place of the point, and its value, as long as `f64` tells the steps apart: 4ε
+  times the coordinate and the offset together, ε being 2⁻⁵², is below a quarter
+  of a step, as it is for 9,000,000 m down to a scale of 7 × 10⁻⁸. A place meant
+  to lie on a side that is not along an axis can come to lie beside it by that
+  rounding, with a value that differs as little. On a side the value depends on
+  the two ends alone and at a corner it is the value there, so that it is the
+  same to the last bit in both triangles and in every chunk that has the
+  triangle. Of several triangles that hold a place, that of the smallest corner
+  by X and then Y is told, then of the smallest second and third corner, as in
+  D287. Where some triangles do not count (`max_edge`), a place has a value when
+  one of those that hold it, borders included, does. With a `max_edge` above 0
+  the triangles count whose longest side is shorter, with one below 0 those
+  whose longest side is longer than its amount, and with 0 all, as in lasR.
+- **AL-5.** The memory is known beforehand (EN-13): 72 bytes for each point while
+  the triangles are made, 60 of which stay, and at most 2 more to find places.
+
 ## 9. Command line
 
 ```text
@@ -5243,8 +5292,8 @@ v0.23 did not change how lasR reads EPT tiles.
   a plain floating-point determinant, the defect lasR fixed in its own copy
   (lasR pull request 316) because near-cocircular ground points made the
   triangulation loop for ever (V303). The triangulation is a port of lasR's
-  patched code (OQ-8). Its tests are exact, on the whole numbers that the file
-  stores for the coordinates; `robust` checks them in the tests. lasR first
+  patched code (OQ-8, AL-1). Its tests are exact, on the whole numbers that the
+  file stores for the coordinates; `robust` checks them in the tests. lasR first
   subtracts the centre of the chunk in `f64`, so that what is rounded away
   differs from chunk to chunk, and with it the triangles of points that lie
   almost on one circle. It adds no noise. Four points on one circle are decided
@@ -5496,6 +5545,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V302 | A chunk triangulates what lies within 20 of it, in the unit of the coordinates, and triangles made at its edge without the points beyond are used without a word. `Topography.las` in chunks of 100 m against the whole: a DTM of 1 m differs in 364 of 81,653 cells, by up to 2.74 m, and 162 cells have data in one only; with a buffer of 40 in 34 and 90, with 80 in 0 and 11, with 160 in none (run in the reference image) | 20 m in the unit of the CRS (D253), and a warning that counts the cells and points concerned, the 162 included (ST-11, D252) | The user learns that the buffer is too small |
 | V303 | Until its pull request 316 lasR tested the circle in plain `f64`, and its author saw the triangulation run for ever on ground points of the survey CA_CarrHirzDeltaFires. The input is not published, and it was not found again: that code, built with GCC for x86-64 and partly with fused multiply-add, ended on 9 million small sets made for it, 22,000 of 2,000 to 10,000 points, 1,000,000 ground points of a benchmark tile, and 2,128 runs over 266,029 ground points of 19 places of that survey. No log of these runs was kept, only the counts | Exact tests, for which QR-13 shows that the triangulation ends | An argument instead of a test that would fail on the old code |
 | V304 | `filter_grid` deletes the points that its filter leaves out, though the manual says of every filter that such points are left alone: with ground as the filter and cells of 5 m, 2,578 of the 73,403 points of `Topography.las` remain, all of class 2 (run in the reference image) | The same; EN-29 names the exception | A pipeline that keeps the lowest ground point of each cell means that |
+| V318 | The random amounts of V296 bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 
@@ -5701,6 +5751,9 @@ they stay cheap:
 | OQ-256 | `classify_with_csf` in chunks. The cloth starts at the lowest point of the chunk with its buffer, and its grid at the corner of their box, so that every chunk has another cloth: in chunks of 100 m, 3,269 of the 73,403 points of `Topography.las` get another class than in one. A user sees points along a chunk edge, and anywhere in the chunk where the cloth lies close to the threshold, that are ground on one side and not on the other. Options: (a) as lasR; (b) the grid on multiples of the resolution, and a start that the run fixes: neighbouring cloths then have the same particles, but no result is lasR's. Recommendation: (a) for version 1. Answered on 2026-12-24 (D256): (a) | Answered; to be built by P3c-3c |
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
 | OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; to be built by P3a-4 |
+| OQ-274 | Which triangles points on one circle get (AL-1). On a square of a grid it is the choice between the two diagonals, and with other heights it gives another surface. Options: (a) by the coordinates, the first point by X and then Y being joined to the others, as built: all squares of a grid are cut the same way, and a chunk agrees with its neighbour; (b) by the heights, for example the diagonal between the two whose heights differ least: a ridge along the other direction is kept, but the rule must be shown to fit together on circles of five points and more, and the triangulation is no longer that of the places alone; (c) at random, as lasR. Recommendation: (a). Answered on 2026-12-24 (D281): (a) | Answered; built |
+| OQ-275 | Points whose scales of X and Y differ (AL-1). Options: (a) the test of the circle takes the ratio of the scales rounded to 22 binary digits, which is exact for all decimal scales in use, and refuses a ratio of 2²² or more, as built; (b) an error for every pair of scales that differ; (c) the circles of the stored numbers, which are ellipses on the ground. Recommendation: (a). Answered on 2026-12-24 (D282): (a) | Answered; built |
+| OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a). Answered on 2026-12-24 (D283): (a) | Answered; the warning with the stages |
 
 ## 15. References
 
@@ -7551,6 +7604,13 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
 
+P3b-1, the triangulation of a cloud (2026-12-24), in `lasr_algo::delaunay` and
+`lasr_algo::plane`:
+
+- New: 8.4 with AL-1 to AL-5; V318; OQ-274 to OQ-276, answered by D281 to D283.
+- QR-13 says what the triangulation is a port of and what its tests compute on;
+  `robust` is no longer a dependency of the product (QR-12).
+
 P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
 
 - New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
@@ -7636,6 +7696,19 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 - The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
   (V18).
 - New: OQ-211 to OQ-213.
+
+P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
+
+- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
+  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
+  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
+- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
+  several.
+- QR-13 says which rule decides four points on one circle and why the
+  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
+  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
+  save; 5.9 no longer promises it.
+- `docs/benchmarks.md` has the figures, `spikes/` the programs.
 
 P2a-8b, `lasr run` (2026-12-24):
 

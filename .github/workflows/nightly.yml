@@ -109,6 +109,8 @@ jobs:
       - run: tools/reference/run.sh golden --check
       # Grid alignment and cells computed by lasR's own Grid (DM-28, DM-29).
       - run: tools/reference/run.sh grid --check
+      # Triangulations made by lasR's own delaunator (AL-1).
+      - run: tools/reference/run.sh delaunay --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from

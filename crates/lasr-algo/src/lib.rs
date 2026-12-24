@@ -22,12 +22,14 @@
 
 pub mod attributes;
 pub mod counts;
+pub mod delaunay;
 mod error;
 pub mod filter;
 pub mod mask;
 pub mod metric;
 mod number;
 pub mod operand;
+pub mod plane;
 pub mod removal;
 
 pub use attributes::{AttributeError, Change, Descriptors};

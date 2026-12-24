@@ -1432,6 +1432,7 @@ exits.
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
+| AL-1 to AL-5 | P3b-1 |
 | ST-10, ST-14 | P3a-2 |
 | ST-11, ST-12 | P3b-4 |
 | ST-13 | P3b-5 |

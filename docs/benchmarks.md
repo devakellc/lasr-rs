@@ -3308,6 +3308,47 @@ what would be fetched without a shared cache.
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
 
+## The triangulation (P3b-1)
+
+`lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
+-O2`, without the noise of the stage), on 2026-12-24, both pinned to one and the
+same CPU and one after the other. The machine was very busy (a load of 60 to 170
+on 36 CPUs), so the seconds are rough, and only those of one line can be
+compared. The memory is what the resident set grew by, without the input.
+
+| Points | lasr-rs, s | MB | lasR, s | MB |
+|---|---|---|---|---|
+| 1,000,000 ground points of a benchmark tile, in file order | 0.74 to 0.82 | 65 | 0.86 to 1.00 | 136 |
+| 10,000,000 at random, one for each square metre | 12.5, 14.0 | 640 | 57.8, 33.2 | 1,360 |
+| 1,000,000 on a square grid | 0.89 to 1.83 | 65 | 1.28 to 2.08 | 136 |
+| 1,000,000 nearly on one circle | 3.7, 4.1 | 58 | 48 to 57 | 121 |
+
+- Three more pairs, measured while the load was highest, are not in the table:
+  2.58 against 3.48 s and 1.41 against 2.22 s for the ground points, and 67.9
+  against 85.8 s for those at random.
+- The points are numbered in the order in which they are added, so that the
+  neighbours of a point are near it in memory. That is most of the difference
+  for points that come at random.
+- The tests on whole numbers against the same code on the predicates of `robust`
+  1.2.0, in `f64`: 1.06 against 1.23 s for 1,000,000 points at random, and 1.41
+  against 2.23 s for a grid, where the circles come out even and `robust` goes
+  through all its stages (the least of eight runs, side by side).
+- Finding the triangle of a place and the value there took 0.4 µs for places in
+  the order of the ground points and 1.2 µs for places at random among 2,000,000
+  triangles, which is the time of the caches. With one point 100 widths away from
+  the others it took 5.9 to 6.4 µs at random, and 1.4 to 1.8 since such points do
+  not count for the grid, beside 1.4 without that point. The cells of a raster
+  row by row took 0.6 to 1.0 µs in all of these.
+- Not remedied: points on two lines far apart, where nearly all cells of the grid
+  are empty. Places on the lines took 0.1 ms each among 20,000 points, in an order
+  that jumps from one line to the other. A tree over the triangles in place of the
+  grid took more there, 1.6 ms, and 1.7 times as long for usual points.
+
+```sh
+cargo build --release -p lasr-algo --example delaunay
+RAYON_NUM_THREADS=1 taskset -c 9 target/release/examples/delaunay spread 10000000
+```
+
 ## P3-0: terrain
 
 Measured on 2026-12-24 on a machine of 36 logical CPUs (Intel Xeon Platinum
