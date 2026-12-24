@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The measurement of record of the engine (plan P2a-4h, docs/benchmarks.md):
+#
+#   sg docker -c 'tools/bench/engine.sh OUT [TILES]'
+#
+# TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It takes
+# about two hours, by an estimate from trials, on the machine of docs/benchmarks.md,
+# and needs that machine alone; docker with the image of tools/reference; 5 GB in
+# /dev/shm, where the tiles are copied, and 15 GB of memory. Nothing has to be watched.
+#
+# It writes, and OUT must not exist yet:
+#
+# - OUT/engine.log, the log of tools/bench/engine.py, in which each part is whole
+#   once the script printed its last round: one tile (QR-1, QR-2) and the four tiles
+#   come first, in the first 50 minutes or so;
+# - OUT/replay.log, the replay of the remote query (QR-4), when $LASR_RS_DATA/replay
+#   is there;
+# - OUT/tables.md, the tables for docs/benchmarks.md.
+#
+# Whether the machine was quiet: the script refuses to begin, and waits before each
+# part, while others keep half a CPU busy. The tables say how many rounds count,
+# and give no verdict on fewer than five; when most do not count, measure again.
+# A script that was stopped leaves a log without its end: the tables of what is
+# in it come with
+#
+#   python3 tools/bench/engine.py tables --cut OUT/engine.log
+#
+# PARTS, "tile tiles" for example, and ROUNDS, 5 by default, make it shorter; CPUS, a
+# list for taskset, is for a trial on a machine that others use.
+set -euo pipefail
+
+if [ $# -lt 1 ]; then
+    sed -n '2,/^set -/{/^#/p}' "$0" >&2
+    exit 2
+fi
+mkdir "$1"
+OUT=$(cd "$1" && pwd)
+TILES=${2:-${LASR_RS_DATA:?set it, or give the directory of the tiles}/benchmark}
+cd "$(dirname "$0")/../.."
+if [ -n "$(git status --porcelain)" ]; then
+    echo "commit first: a measurement of record names its commit" >&2
+    exit 2
+fi
+cargo build --release -p lasr-engine --example run -p lasr-io --example readers
+cargo test --release -p lasr-engine --test runs --no-run
+WORK=$(mktemp -d /dev/shm/lasr-rs-engine-XXXXXX)
+trap 'rm -rf "$WORK"' EXIT
+cp "$TILES"/USGS_LPC_CA_NorthCoastRanges_B23_{502378,502379,503378,503379}.laz "$WORK"
+
+read -ra parts <<<"${PARTS:-tile tiles memory most fine beyond small look}"
+python3 tools/bench/engine.py run "$OUT/engine.log" --data "$WORK" --parts "${parts[@]}" \
+    --rounds "${ROUNDS:-5}" ${CPUS:+--cpus "$CPUS"}
+python3 tools/bench/engine.py tables "$OUT/engine.log" >"$OUT/tables.md"
+if [ -d "${LASR_RS_DATA:-}/replay" ]; then
+    time taskset -c "${CPUS:-0-7}" cargo test --release -p lasr-engine --test runs -- \
+        --ignored --nocapture replay >"$OUT/replay.log" 2>&1
+fi
+echo "done: $OUT/tables.md"
