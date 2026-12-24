@@ -324,6 +324,20 @@ pub enum WarningKind {
         /// The scale and offset they are read into, the same way.
         to: [[u64; 2]; 3],
     },
+    /// An attribute of a source that the points of a chunk do not have, since
+    /// the first source of the chunk, or of a merged file, decides what they
+    /// have (DM-9): one for each attribute and run
+    /// ([`ChunkWarnings`](crate::chunk_schema::ChunkWarnings)).
+    AttributeDropped {
+        /// The attribute, as the source names it.
+        attribute: String,
+        /// The first source, as its location prints it (IO-4).
+        first: String,
+        /// Why the attribute does not fit that of the first source, of a source
+        /// that only fills the buffer and whose values nothing uses; `None`
+        /// when the first source has no such attribute.
+        misfit: Option<String>,
+    },
     /// A read unit that a hierarchy lists could not be read and was left out,
     /// as the caller allowed (IO-17): its points are not in what was read.
     UnitSkipped {
@@ -591,6 +605,7 @@ impl WarningKind {
             Self::ChunksBeyondCount { .. } => "ChunksBeyondCount",
             Self::PointDataUncounted { .. } => "PointDataUncounted",
             Self::CoordinatesRounded { .. } => "CoordinatesRounded",
+            Self::AttributeDropped { .. } => "AttributeDropped",
             Self::UnitSkipped { .. } => "UnitSkipped",
             Self::EptFieldIgnored { .. } => "EptFieldIgnored",
             Self::EptCountDiffers { .. } => "EptCountDiffers",
@@ -1049,6 +1064,24 @@ impl fmt::Display for Warning {
                 }
                 write!(f, "; each is rounded to the nearest, halves away from zero")
             }
+            WarningKind::AttributeDropped {
+                attribute,
+                first,
+                misfit: None,
+            } => write!(
+                f,
+                "its attribute {attribute} is dropped where its points are read together with \
+                 those of {first}, the first source, which does not have it"
+            ),
+            WarningKind::AttributeDropped {
+                attribute,
+                first,
+                misfit: Some(misfit),
+            } => write!(
+                f,
+                "its attribute {attribute} reads as 0 in the buffer of the points of {first}, \
+                 where nothing uses it: it {misfit}"
+            ),
             WarningKind::UnitSkipped { points, reason } => {
                 match points {
                     Some(points) => write!(f, "this tile, of {points} points, is left out")?,

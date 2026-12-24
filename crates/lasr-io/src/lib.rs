@@ -18,7 +18,9 @@
 //! of IO-48; the COPC reader of section 5.6 ([`copc`], IO-32 to IO-36); the
 //! reader of EPT datasets of section 5.7 ([`ept`], IO-37 to IO-42); and the
 //! catalog of the sources of a run ([`catalog`], IO-43 to IO-47), for
-//! local files, directories and virtual point clouds. What S3 needs of
+//! local files, directories and virtual point clouds; and the schema of a
+//! chunk of several sources, with the conversion of their points into it
+//! ([`chunk_schema`], DM-9, DM-14). What S3 needs of
 //! section 5.3 before its objects can be opened is in [`s3`] (IO-18 to
 //! IO-21): signed requests, credentials, regions and endpoints.
 
@@ -27,6 +29,7 @@
 mod answer;
 mod batch;
 pub mod catalog;
+pub mod chunk_schema;
 pub mod copc;
 mod counters;
 mod cutoff;
@@ -51,6 +54,7 @@ pub use catalog::{
     Catalog, CatalogOptions, CatalogSource, Readable, RecordHeader, SourceKind, SpatialIndex,
     Unreadable,
 };
+pub use chunk_schema::{Carry, ChunkSchema, ChunkSource, ChunkWarnings, SourceConversion};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
 pub use error::{Error, Failure, ServerFailures};

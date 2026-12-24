@@ -40,7 +40,7 @@ pub(crate) fn offsets_rounding(from: Scaling, to: Scaling) -> f64 {
 /// How the stored coordinates of one axis of a source become those of a
 /// chunk.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Conversion {
+pub enum Conversion {
     /// The same scale and offset: unchanged.
     Same,
     /// The same scale, offsets a whole number of steps apart: the stored
@@ -64,13 +64,14 @@ pub(crate) enum Conversion {
 /// A value that does not fit in the chunk's coordinates: the coordinate it
 /// stands for.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct OutOfRange {
-    pub(crate) coordinate: f64,
+pub struct OutOfRange {
+    /// The coordinate, as the source gives it.
+    pub coordinate: f64,
 }
 
 impl Conversion {
     /// The conversion from the scale and offset `from` to `to`.
-    pub(crate) fn new(from: Scaling, to: Scaling) -> Self {
+    pub fn new(from: Scaling, to: Scaling) -> Self {
         if from == to {
             return Self::Same;
         }
@@ -91,7 +92,7 @@ impl Conversion {
 
     /// Whether the conversion loses nothing: the source gives a warning
     /// otherwise.
-    pub(crate) fn is_exact(self) -> bool {
+    pub fn is_exact(self) -> bool {
         !matches!(self, Self::Rescale { .. })
     }
 
@@ -134,7 +135,12 @@ impl Conversion {
     }
 
     /// Converts stored integers in place.
-    pub(crate) fn apply(self, values: &mut [i32]) -> Result<(), OutOfRange> {
+    ///
+    /// # Errors
+    ///
+    /// The first value that does not fit in `i32`; those before it are
+    /// converted by then.
+    pub fn apply(self, values: &mut [i32]) -> Result<(), OutOfRange> {
         match self {
             Self::Same => Ok(()),
             Self::Shift { steps, from } => {
