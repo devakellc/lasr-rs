@@ -696,6 +696,14 @@ mod remote {
     /// place of the cursor on, as the server sees it.
     #[test]
     fn what_is_asked_for_ahead_is_bounded() {
+        // It does read ahead: with one request at a time it is 10 MiB. A machine under
+        // load may need longer to send the requests.
+        let ahead = |doubled: u32| most_ahead(Duration::from_millis(30_u64 << doubled)) > 12 << 20;
+        assert!((0..6).any(ahead));
+    }
+
+    /// The most that was asked for ahead, with a pause after each fetch.
+    fn most_ahead(pause: Duration) -> u64 {
         const CHUNKS: u32 = 14;
         const LENGTH: u64 = 3 << 20;
         let data = layered(CHUNKS, LENGTH as usize);
@@ -716,7 +724,7 @@ mod remote {
                     // The requests that are on their way. One that comes later
                     // is seen after the next fetch: too short a wait never
                     // makes the test fail.
-                    std::thread::sleep(Duration::from_millis(30));
+                    std::thread::sleep(pause);
                     let asked = asked(&server.seen()[header..]);
                     if fetches == 1 {
                         assert!(asked.len() <= 3, "{asked:?}");
@@ -728,8 +736,7 @@ mod remote {
             }
         }
         assert_eq!(next, CHUNKS * POINTS);
-        // It does read ahead: with one request at a time it is 10 MiB.
-        assert!(most > 12 << 20, "{most}");
+        most
     }
 
     /// A remote file whose header was read before costs no request until its
