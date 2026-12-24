@@ -37,7 +37,7 @@ use boxes::{Edges, edges, grown, touch};
 use owner::Cell;
 use squares::{Lattice, Square};
 
-pub use buffer::{Buffer, Need, add_up};
+pub use buffer::{Buffer, Need, add_up, judged};
 pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
 pub use known::Known;

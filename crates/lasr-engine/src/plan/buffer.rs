@@ -37,6 +37,23 @@ pub fn add_up(own: &[Option<Need>], connection: impl Fn(usize) -> Option<usize>)
     all
 }
 
+/// How far from the edge of what a chunk reads the points can be wrong that each stage
+/// gets: the sum of the needs of the earlier stages that change or remove points by
+/// their neighbours, which `judges` tells by their places (D344). It is a part of the
+/// need of the stage, so that the buffer of a run has it in it (D339).
+pub fn judged(own: &[Option<Need>], judges: impl Fn(usize) -> bool) -> Vec<f64> {
+    let mut sum = 0.0;
+    let own = own.iter().enumerate();
+    own.map(|(stage, own)| {
+        let before = sum;
+        if let Some(own) = own.filter(|_| judges(stage)) {
+            sum += own.distance + TOLERANCE * own.cell;
+        }
+        before
+    })
+    .collect()
+}
+
 /// The buffer of a run (EN-15).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Buffer {
@@ -119,6 +136,15 @@ mod tests {
         ];
         assert_eq!(all, expected.map(|(distance, cell)| need(distance, cell)));
         assert_eq!(Buffer::new(0.0, all).unwrap().width(), 24.0);
+    }
+
+    #[test]
+    fn needs_of_earlier_judges_are_summed() {
+        let need = |distance, cell| Some(Need { distance, cell });
+        let own = [need(1.0, 0.0), need(20.0, 0.0), None, need(4.0, 2.0), None];
+        // The second is a triangulation, which changes no point.
+        let all = judged(&own, |stage| stage != 1);
+        assert_eq!(all, [0.0, 1.0, 1.0, 1.0, 5.0 + 4e-6]);
     }
 
     #[test]

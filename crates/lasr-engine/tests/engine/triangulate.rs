@@ -93,20 +93,25 @@ fn stages(more: &Value) -> Value {
 type Said = Vec<([i32; 2], Option<f64>, bool)>;
 
 fn said(catalog: &Value, more: &Value, threads: usize) -> Said {
+    said_behind([0; 2], catalog, &stages(more), threads)
+}
+
+/// The same of stages that move the points by so much before they are triangulated.
+fn said_behind(by: [i32; 2], catalog: &Value, stages: &Value, threads: usize) -> Said {
     let all = Mutex::new(Vec::new());
     let look = |chunk: &StageChunk<'_>, made: &Triangulation, _: &PointCloud| {
         let mut lookup = made.lookup();
         let core = chunk.plan().frame();
         for x in core.xmin().ceil() as i32..=core.xmax() as i32 {
             for y in core.ymin().ceil() as i32..=core.ymax() as i32 {
-                let found = lookup.find(f64::from(x), f64::from(y));
+                let found = lookup.find(f64::from(x + by[0]), f64::from(y + by[1]));
                 all.lock()
                     .unwrap()
                     .push(([x, y], found.value, found.is_sure));
             }
         }
     };
-    let ended = ran(catalog, &stages(more), threads, &look);
+    let ended = ran(catalog, stages, threads, &look);
     assert!(ended.error.is_none(), "{:?}", ended.message);
     let mut all = all.into_inner().unwrap();
     all.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -134,6 +139,39 @@ fn sure_places_are_those_of_one_chunk() {
     }
     assert!(unsure[0] > 0 && unsure[3] == 0, "{unsure:?}");
     assert!(unsure.is_sorted_by(|a, b| a >= b), "{unsure:?}");
+}
+
+/// Behind matrices a chunk is as sure of the places that they moved, and with
+/// `independent_files`, where each file is a run, of every place without any buffer.
+#[test]
+fn chunks_know_what_the_run_says_of_them() {
+    let catalog = json!({"buffer": 5});
+    let here = said(&catalog, &json!({}), 2);
+    assert!(here.iter().any(|place| place.2) && here.iter().any(|place| !place.2));
+    let matrix = |x: i32, y: i32, uid: &str| {
+        let numbers = [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, 0, 0, 0, 0, 1];
+        json!({"algoname": "load_matrix", "matrix": numbers, "uid": uid})
+    };
+    let mut moved = vec![
+        matrix(3000, 100, "a"),
+        matrix(-1000, 50, "b"),
+        json!({"algoname": "transform_with", "connect": "a"}),
+        json!({"algoname": "transform_with", "connect": "b"}),
+    ];
+    moved.extend(stages(&json!({})).as_array().unwrap().iter().cloned());
+    let there = said_behind([2000, 150], &catalog, &json!(moved), 2);
+    assert_eq!(here.len(), there.len());
+    let mut other = 0;
+    for ((at, value, is_sure), (_, other_value, other_is_sure)) in here.iter().zip(&there) {
+        assert_eq!(value.is_some(), other_value.is_some(), "{at:?}");
+        // The matrices leave more room for the rounding, never less.
+        assert!(!other_is_sure || *is_sure, "{at:?}");
+        other += usize::from(is_sure != other_is_sure);
+    }
+    assert!(other * 50 < here.len(), "{other} of {}", here.len());
+
+    let alone = json!({"independent_files": true});
+    assert!(said(&alone, &json!({}), 2).iter().all(|place| place.2));
 }
 
 /// The filter of the stage chooses the points, and each vertex is one of them. A filter

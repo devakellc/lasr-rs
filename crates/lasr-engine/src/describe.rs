@@ -44,6 +44,9 @@ pub struct Description {
     pub loads: Option<Loads>,
     /// The buffer it needs; `None` for none (EN-15).
     pub buffer: Option<BufferNeed>,
+    /// Whether it changes or removes points by their neighbours: what it leaves is right
+    /// only where it had all that its [`buffer`](Self::buffer) asks for (D344).
+    pub judges: bool,
     /// Whether what it makes depends on the order in which it gets the
     /// points, be it by the last bit of a sum (EN-21), so that the points of a
     /// chunk must come in reading order.
@@ -444,6 +447,7 @@ impl Description {
             attributes: Attributes::default(),
             loads: None,
             buffer: None,
+            judges: false,
             needs_order: false,
             keeps_chunks: None,
             memory: Memory::default(),

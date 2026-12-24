@@ -82,6 +82,7 @@ fn what_is_sure_is_what_all_points_say() {
     let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
     let whole = bounds([0.0, 0.0, 100.0, 100.0]);
     let (mut sure, mut unsure, mut wrong) = ([0; 4], 0, 0);
+    let mut by_edge = 0;
     for round in 0..240 {
         let all = points(&mut r);
         let disc = Query::Circle {
@@ -130,8 +131,34 @@ fn what_is_sure_is_what_all_points_say() {
                     Region::Circle { .. } => region.contains(x, y),
                 }
             };
-            let read: Vec<_> = all.iter().copied().filter(is_in).collect();
-            let known = Known::new(&chunks, &chunk, (both, &matrices), STEP, 0.0);
+            // In some rounds an earlier stage took points out near the edge of the region,
+            // for what it had not read, and left others there that should be gone (D344).
+            let judged = if round % 5 == 0 { 4.0 } else { 0.0 };
+            // Within reach of a place of the catalog that the chunk did not read.
+            let is_near = |(p, _): &([i32; 3], u16)| {
+                let is_missing = |k: u32| {
+                    let (s, c) = (f64::from(k % 32) / 32.0 * std::f64::consts::TAU).sin_cos();
+                    let away = judged * f64::from(1 + k / 32) / 4.0;
+                    let x = f64::from(p[0]) * STEP + c * away;
+                    let y = f64::from(p[1]) * STEP + s * away;
+                    let is_there = [x, y].iter().all(|v| (0.0..=100.0).contains(v));
+                    is_there && !region.contains(x, y)
+                };
+                judged > 0.0 && (0..128).any(is_missing)
+            };
+            let read = all.iter().copied().filter(is_in);
+            let mut read: Vec<_> = read
+                .filter(|p| !is_near(p) || (p.0[0] + p.0[1]) % 3 == 0)
+                .collect();
+            if judged > 0.0 {
+                let anywhere = |_| {
+                    let at = [0; 2].map(|_| r.below(10_001) as i32);
+                    ([at[0], at[1], 0], 0)
+                };
+                let more = (0..2000).map(anywhere);
+                read.extend(more.filter(|p| is_in(p) && is_near(p)));
+            }
+            let known = Known::new(&chunks, &chunk, (both, &matrices), STEP, 0.0, judged);
             let made = made(&moved(&read), "Intensity", max_edge, known);
             let mut lookup = made.lookup();
             let frame = chunk.frame();
@@ -155,9 +182,16 @@ fn what_is_sure_is_what_all_points_say() {
                 let to = |m: &Matrix| m.point([place[0], place[1], 0.0]);
                 let [x, y, _] = both.as_ref().map_or([place[0], place[1], 0.0], to);
                 let (found, right) = (lookup.find(x, y), expected.find(x, y));
-                assert!(right.is_sure);
+                assert!(right.is_sure && right.is_surely_outside == right.is_outside);
+                assert!(found.is_sure || !found.is_surely_outside);
                 if found.is_sure {
-                    assert_eq!(found, right, "{round}: {place:?} in {:?}", chunk.core());
+                    let of = format!("{round}: {place:?} in {:?}", chunk.core());
+                    assert_eq!(found.value, right.value, "{of}");
+                    assert!(found.is_outside || !right.is_outside, "{of}");
+                    if found.is_surely_outside {
+                        assert!(found.is_outside && right.is_outside, "{of}");
+                    }
+                    by_edge += usize::from(found.is_outside && !found.is_surely_outside);
                     let value = usize::from(right.value.is_some());
                     sure[2 * usize::from(right.is_outside) + value] += 1;
                 } else {
@@ -174,6 +208,20 @@ fn what_is_sure_is_what_all_points_say() {
         "{sure:?}"
     );
     assert!(wrong > 1000 && unsure < 8 * wrong, "{unsure} {wrong}");
+    // Without a value because `max_edge` reaches no farther than what was read.
+    assert!(by_edge > 200, "{by_edge}");
+}
+
+/// The steps of a cloud whose axes have scales of their own, with either sign.
+#[test]
+fn the_longer_step_counts() {
+    let mut cloud = cloud(&[([0, 0, 0], 0)]);
+    let [_, _, z] = cloud.schema().coordinates();
+    for (x, y) in [(0.01, 0.1), (0.1, 0.01), (-0.1, 0.01), (0.01, -0.1)] {
+        let [x, y] = [x, y].map(|scale| Scaling::new(scale, 0.0).unwrap());
+        cloud.set_coordinates([x, y, z]);
+        assert_eq!(step(&cloud), 0.1);
+    }
 }
 
 /// D249 and D336: of several points at one place the highest counts, of equally high ones
@@ -234,6 +282,7 @@ fn the_longest_edge_decides_which_triangles_count() {
         value: None,
         is_sure: true,
         is_outside: false,
+        is_surely_outside: false,
     };
     for (max_edge, counts) in [
         (0.0, true),
@@ -249,6 +298,7 @@ fn the_longest_edge_decides_which_triangles_count() {
         assert_eq!(lookup.find(1.0, 1.0), Found { value, ..hole }, "{max_edge}");
         let outside = Found {
             is_outside: true,
+            is_surely_outside: true,
             ..hole
         };
         for [x, y] in [[-1.0, 1.0], [3.0, 4.0], [1e12, 0.0]] {
@@ -295,7 +345,7 @@ fn it_holds_what_the_plan_counts() {
     let making = Delaunay::memory(points.len() as u64) as f64;
     let most = counted + Triangulation::MAKING * points.len() as f64;
     assert!(making <= most && making > 0.95 * most, "{making}");
-    let empty = Triangulation::empty(Known::everything());
+    let empty = Triangulation::empty(0.0, Known::everything());
     assert!(empty.is_empty() && empty.vertices().len() == 0);
     assert_eq!(empty.held(), size_of::<Triangulation>());
 }
@@ -338,6 +388,7 @@ fn a_value_that_is_no_number_is_none() {
         value,
         is_sure: true,
         is_outside: false,
+        is_surely_outside: false,
     };
     assert_eq!(lookup.find(0.5, 0.5), of(None));
     assert_eq!(lookup.find(1.5, 1.5), of(Some(1.0)));

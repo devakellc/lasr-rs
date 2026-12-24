@@ -25,6 +25,7 @@ use crate::runner::Error;
 #[derive(Debug)]
 pub struct Triangulation {
     shape: Shape,
+    max_edge: f64,
     known: Known,
 }
 
@@ -46,7 +47,6 @@ struct Triangles {
     /// It numbers the points by their places in `values`.
     locator: Locator<Delaunay>,
     values: Vec<f64>,
-    max_edge: f64,
     /// The sides of the hull beyond which nothing is that the chunk did not read.
     covered: HullSides,
 }
@@ -63,6 +63,10 @@ pub struct Found {
     /// Whether no triangle at all holds the place, not even one that `max_edge` leaves
     /// out: there `transform_with` takes the value of the nearest vertex (ST-13).
     pub is_outside: bool,
+    /// Whether the points that the chunk did not read could not change that: a place that
+    /// is outside now may lie in a triangle of all points that `max_edge` leaves out, and
+    /// has no value for sure then, but not that of the nearest vertex.
+    pub is_surely_outside: bool,
 }
 
 /// Looks places up in a [`Triangulation`], one after the other: faster when each is near
@@ -74,7 +78,8 @@ pub struct Lookup<'t> {
 }
 
 impl Triangulation {
-    /// The bytes that it holds for each point.
+    /// The bytes that it holds for each point. Points that all lie on the hull, as on a
+    /// circle, take 22 more, which no estimate can know before they are read.
     pub(crate) const PER_POINT: f64 = 70.0;
     /// Those that it takes beside while it is made: the places of the points in the
     /// cloud, until their values are read, and before them the numbers of the hull while
@@ -105,7 +110,6 @@ impl Triangulation {
                         .hull_sides(|ends| known.covers_left(ends)),
                     locator,
                     values: values.all(&places),
-                    max_edge,
                 }))
             }
             None => {
@@ -124,13 +128,32 @@ impl Triangulation {
                 }
             }
         };
-        Ok(Self { shape, known })
+        Ok(Self {
+            shape,
+            max_edge,
+            known,
+        })
     }
 
     /// That of a chunk without points.
-    fn empty(known: Known) -> Self {
+    fn empty(max_edge: f64, known: Known) -> Self {
         let shape = Shape::NoPoint;
-        Self { shape, known }
+        Self {
+            shape,
+            max_edge,
+            known,
+        }
+    }
+
+    /// Whether no triangle of all points that holds this place counts, when none of the
+    /// chunk does: under a `max_edge` above 0 its corners would lie within that of the
+    /// place, the chunk would have read them, and a triangle of all points whose corners
+    /// it read is one of its own, unless it has points that are none of all (AL-3).
+    fn has_none(&self, x: f64, y: f64) -> bool {
+        self.known.is_everything()
+            || (self.max_edge > 0.0
+                && self.known.has_no_other()
+                && self.known.covers_disc(x, y, self.max_edge))
     }
 
     /// Whether no point of the chunk matched the filter.
@@ -185,24 +208,24 @@ impl Triangulation {
 impl Lookup<'_> {
     /// What the triangulation says of the place of these coordinates.
     pub fn find(&mut self, x: f64, y: f64) -> Found {
-        let known = &self.of.known;
-        let nothing = Found {
+        let (known, max_edge) = (&self.of.known, self.of.max_edge);
+        let nothing = |is_surely_outside: bool| Found {
             value: None,
-            is_sure: known.is_everything(),
+            is_sure: is_surely_outside || self.of.has_none(x, y),
             is_outside: true,
+            is_surely_outside,
         };
         let Some((all, cursor)) = &mut self.cursor else {
-            return nothing;
+            return nothing(known.is_everything());
         };
         let delaunay = all.locator.delaunay();
         let Some(place) = delaunay.plane().place(x, y) else {
-            return nothing;
+            return nothing(known.is_everything());
         };
         let position = cursor.find(place);
         if position.is_outside() {
-            let is_sure =
-                known.is_everything() || delaunay.is_beyond(position, place, &all.covered);
-            return Found { is_sure, ..nothing };
+            let is_beyond = || delaunay.is_beyond(position, place, &all.covered);
+            return nothing(known.is_everything() || is_beyond());
         }
         let is_sure = |triangle: u32| {
             known.is_everything() || {
@@ -210,8 +233,8 @@ impl Lookup<'_> {
                 known.covers_disc(circle.x, circle.y, circle.radius)
             }
         };
-        let keeps = |triangle: u32| delaunay.keeps(triangle, all.max_edge);
-        let is_outside = false;
+        let keeps = |triangle: u32| delaunay.keeps(triangle, max_edge);
+        let (is_outside, is_surely_outside) = (false, false);
         if let Some(triangle) = delaunay.holds(position, keeps) {
             let value = |point: u32| all.values[point as usize];
             let value = delaunay.interpolate(position, place, |t| t == triangle, value);
@@ -219,6 +242,7 @@ impl Lookup<'_> {
                 value: value.filter(|value| value.is_finite()),
                 is_sure: is_sure(triangle),
                 is_outside,
+                is_surely_outside,
             };
         }
         // None of those that hold it counts. All of them have to be there in a
@@ -232,8 +256,9 @@ impl Lookup<'_> {
         });
         Found {
             value: None,
-            is_sure: are_sure,
+            is_sure: are_sure || self.of.has_none(x, y),
             is_outside,
+            is_surely_outside,
         }
     }
 }
@@ -343,6 +368,12 @@ impl Connectable for Triangulation {
     }
 }
 
+/// The longer step of X and Y.
+fn step(cloud: &PointCloud) -> f64 {
+    let [x, y, _] = cloud.schema().coordinates();
+    x.scale().abs().max(y.scale().abs())
+}
+
 /// How far from z 0 the points of a cloud were read, before a matrix moved them, at most.
 fn highest(cloud: &PointCloud, moved: &Matrix) -> f64 {
     let Some(back) = moved.inverse() else {
@@ -380,6 +411,8 @@ pub(super) struct Triangulate<'p> {
     /// The matrix from what was read to the points here, and those that it is made of.
     moved: Option<Matrix>,
     matrices: Vec<Matrix>,
+    /// How far from the edge of what a chunk reads the points can be wrong.
+    judged: f64,
 }
 
 impl<'p> Triangulate<'p> {
@@ -397,6 +430,7 @@ impl<'p> Triangulate<'p> {
             matrices: before
                 .filter_map(|at| pipeline.moves_by(at).copied())
                 .collect(),
+            judged: setup.plan().judged(setup.index()),
         }
     }
 
@@ -406,7 +440,10 @@ impl<'p> Triangulate<'p> {
         let of = (self.chunks, chunk.plan());
         match self.is_independent {
             true => Known::everything(),
-            false => Known::new(of.0, of.1, (self.moved, &self.matrices), step, highest),
+            false => {
+                let moved = (self.moved, &self.matrices[..]);
+                Known::new(of.0, of.1, moved, step, highest, self.judged)
+            }
         }
     }
 }
@@ -432,10 +469,8 @@ impl Execute for Triangulate<'_> {
         let cloud: &PointCloud = points;
         let filter = self.stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
-        let [x, y, _] = cloud.schema().coordinates();
-        let step = x.scale().abs().max(y.scale().abs());
         let highest = self.moved.map_or(0.0, |moved| highest(cloud, &moved));
-        let known = self.known(chunk, step, highest);
+        let known = self.known(chunk, step(cloud), highest);
         let runner = chunk.runner();
         let made = Triangulation::new(
             cloud,
@@ -462,7 +497,7 @@ impl Execute for Triangulate<'_> {
         if !self.is_taken {
             return Ok(());
         }
-        let empty = || Triangulation::empty(self.known(chunk, 0.0, 0.0));
+        let empty = || Triangulation::empty(self.max_edge, self.known(chunk, 0.0, 0.0));
         chunk.give(state.unwrap_or_else(empty))
     }
 

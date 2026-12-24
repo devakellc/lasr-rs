@@ -45,7 +45,7 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 use crate::describe::{Description, Files, KeepsChunks, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
-use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up, judged};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -197,6 +197,9 @@ pub struct ReadPlan<'c> {
     sources: &'c ByteSources,
     settings: ReadSettings,
     descriptions: Vec<Description>,
+    /// Of each stage, how far from the edge of what a chunk reads its points can be
+    /// wrong (D344).
+    judged: Vec<f64>,
     mode: Mode,
     decoded: Decoded,
     chunks: Chunks,
@@ -229,14 +232,15 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
 }
 
 /// The buffer that each stage needs, with that of the stages that it reads from
-/// (EN-15, ST-10).
+/// (EN-15, ST-10), and how far from the edge of what a chunk reads the points can be
+/// wrong that it gets (D344).
 /// `latitude` is that farthest from the equator, should the coordinates be angles.
 fn needs(
     pipeline: &Pipeline,
     crs: Option<&Crs>,
     latitude: f64,
     descriptions: &[Description],
-) -> Vec<Need> {
+) -> (Vec<Need>, Vec<f64>) {
     let by_area = queries(pipeline).is_empty();
     // Of the CRS of the first source (DM-39), or of a `set_crs`.
     let mut crs = crs.cloned();
@@ -264,7 +268,8 @@ fn needs(
             }
         }));
     }
-    add_up(&own, |stage| pipeline.connection(stage))
+    let judged = judged(&own, |stage| descriptions[stage].judges);
+    (add_up(&own, |stage| pipeline.connection(stage)), judged)
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -382,16 +387,16 @@ impl<'c> ReadPlan<'c> {
         };
         let options = pipeline.catalog();
         let queries = queries(pipeline);
-        let buffer = if options.independent_files {
-            Buffer::NONE
+        let (buffer, judged) = if options.independent_files {
+            (Buffer::NONE, Vec::new())
         } else {
             // A VPC may leave the CRS to the file (DM-39).
             if converts_by_catalog(pipeline, &descriptions) {
                 catalog.fill_those(sources, |index| index == 0)?;
             }
             let latitude = farthest_y(catalog, queries);
-            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
-            Buffer::new(options.buffer, needs)?
+            let (needs, judged) = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            (Buffer::new(options.buffer, needs)?, judged)
         };
         let cutting = Cutting {
             chunk: options.chunk,
@@ -415,6 +420,7 @@ impl<'c> ReadPlan<'c> {
             sources,
             settings,
             descriptions,
+            judged,
             mode,
             chunks,
         };
@@ -703,6 +709,13 @@ impl<'c> ReadPlan<'c> {
     /// What the stages say of themselves, in order.
     pub fn descriptions(&self) -> &[Description] {
         &self.descriptions
+    }
+
+    /// How far from the edge of what a chunk reads the points that a stage gets can be
+    /// wrong, by the earlier stages that judged them by their neighbours (D344). It is in
+    /// the coordinates that were read.
+    pub(crate) fn judged(&self, stage: usize) -> f64 {
+        self.judged.get(stage).copied().unwrap_or(0.0)
     }
 
     /// The files to write, every one claimed.
@@ -1130,6 +1143,7 @@ mod tests {
                 ..BufferNeed::of_metres(20.0)
             });
         }
+        descriptions[1].judges = true;
         // Geographic, at 60 degrees and beyond the pole; without a CRS; US survey feet.
         let feet = 20.0 * 3937.0 / 1200.0;
         let pole = 20.0 / (111_320.0 * 89.0_f64.to_radians().cos());
@@ -1142,7 +1156,11 @@ mod tests {
             (Some(2229), 60.0, feet),
         ] {
             let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
-            let needs = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            let (needs, judged) = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            // The first of them judges points: what later stages get is right as far from
+            // the edge as it needs.
+            assert_eq!(judged[..2], [0.0; 2]);
+            assert_eq!(judged[2..], [needs[1].distance; 2][..judged.len() - 2]);
             assert!(
                 (needs[1].distance - first - 1.0).abs() < 1e-9,
                 "{epsg:?} {needs:?}"
@@ -1212,7 +1230,7 @@ mod tests {
         };
         let of = |matrices: &[(f64, f64)], need| {
             let (pipeline, descriptions) = behind(&["a.las".into()], matrices, need);
-            *needs(&pipeline, None, 0.0, &descriptions).last().unwrap()
+            *needs(&pipeline, None, 0.0, &descriptions).0.last().unwrap()
         };
         let both = BufferNeed {
             metres: 2.0,

@@ -353,6 +353,7 @@ with evidence; the step is named.
 | D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that an older VRT of the same name never shows a mix for longer than the renames take. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D331 | The outermost cells of the window of a chunk that another stage reads | They are there, as in lasR, also those that hold a part of their points alone, and the window tells which cells are complete. A value that comes from another cell is used and counts as not sure in the warning of ST-13: without it the nearest complete cell would be farther away and no surer. Answers OQ-342 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D336 | Which of several points at one place and one height counts in a triangulation of another attribute than Z | The one with the largest value of the attribute, then the first, so that no order of files decides; one whose value is no number counts after all others. Completes D249, whose first point is that of the order in which a chunk reads its files. Answers OQ-338 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D344 | How far a chunk's points are right when earlier stages judged them by their neighbours | A place counts as sure (ST-11) only within the region shrunk by the needs of the earlier stages that change or remove points by their neighbours, the same that EN-15 adds up (D339), so that the default buffer, which has that sum in it, loses nothing. Without it, 99 of 765,781 places were sure and wrong, by up to 4.9 m, in two chunks with a buffer of 20 m behind the highest point of each cell of 5 m, and 4,134 of 734,746 with cells of 20 m | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5128,7 +5129,8 @@ the filters of cells, whose needs are in their own requirements.
   builders write them. An `output` is an error until phase 4. Nothing is
   triangulated when no stage takes it. A signal ends it while it computes
   (EN-45): the sort, the sweep and the grid by which places are found ask for
-  one every some ten milliseconds.
+  one every some ten milliseconds, but for the first steps of the sort, which
+  take half a second for 20 million points.
 
   When a place is sure, for ST-12 and ST-13. A chunk knows the points of its
   region, the core with the buffer. A shape in the plane is *covered* when the
@@ -5146,7 +5148,21 @@ the filters of cells, whose needs are in their own requirements.
   - outside the hull, for the value of the nearest vertex (ST-13): when besides
     that the circle around it through this vertex is covered;
   - in a chunk without a triangulation: when the whole box of the catalog is
-    covered.
+    covered;
+  - for no value (ST-12), with a `max_edge` above 0, wherever it lies: when the
+    disc of that radius around it is covered. The corners of a triangle that
+    holds a place are no farther from it than its longest edge, so that the chunk
+    would have read those of one that counts, and would have it (AL-3). That
+    says nothing of the nearest vertex (ST-13), nor does it hold behind stages
+    that judged points by their neighbours: a point that they left by mistake,
+    farther away, can lie in the circle of such a triangle.
+
+  Earlier stages that change or remove points by their neighbours were wrong
+  near the edge of the region, for what the chunk had not read. A place counts
+  as sure only within the region shrunk by the sum of their needs, which is in
+  the buffer of the run (EN-15, D339): the default buffer loses nothing by it
+  (D344). That says nothing about classes from a cloth or a densification, which
+  can differ between chunks at any distance (D256).
 
   With `independent_files` each file is a run of its own, and everything is
   covered. A place that no kept triangle holds, though one that `max_edge` leaves
@@ -5163,13 +5179,14 @@ the filters of cells, whose needs are in their own requirements.
   distances does so within 10⁻⁶, each by itself: a circle of 5 km behind a turn
   of 30 degrees written with six decimals is 1.75 mm larger when it is taken
   back. The radius therefore grows by 2·10⁻⁶ of itself for each matrix as well,
-  and every shape by what the tilt of all matrices together makes of the largest
-  |z| that the chunk read, of 10⁵ at the least, as the points that it did not
-  read may be higher. Behind any other matrix, which D251 lets pass for a run of
-  one chunk alone, no shape stays what it is: a place is then sure when the
-  whole box of the catalog is covered, and else not. One warning for the run
-  counts the cells and the points, each in the chunk that writes or owns it,
-  that are not sure, and names the option `buffer` (D250, D252).
+  or by what their product stretches when that is more, as a shear of Z and then
+  a tilt do, and every shape by what the tilt of all matrices together makes of
+  the largest |z| that the chunk read, of 10⁵ at the least, as the points that
+  it did not read may be higher. Behind any other matrix, which D251 lets pass
+  for a run of one chunk alone, no shape stays what it is: a place is then sure
+  when the whole box of the catalog is covered, and else not. One warning for
+  the run counts the cells and the points, each in the chunk that writes or owns
+  it, that are not sure, and names the option `buffer` (D250, D252).
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no
@@ -5183,11 +5200,12 @@ the filters of cells, whose needs are in their own requirements.
   within a cell, and no point says whose the cell is: it is that of the first
   chunk, in the order of the catalog, whose core region holds its centre, and
   otherwise that of the first that has it. Behind a matrix that keeps distances
-  the centre is taken back first, and a chunk has only the cells that touch its
-  core region, not all of the box around it. In files written per chunk every
-  chunk writes and counts all of its own. A cell of a merged raster that lies in
-  the region of no chunk, as in a gap between the files of a run by file, is no
-  data, as in lasR, and is not counted: no buffer would change it (OQ-339).
+  a chunk, the only one then (D251), writes the cells that its core region
+  touches once they are taken back, not all of the box around it. In files
+  written per chunk every chunk writes and counts all of its own. A cell of a
+  merged raster that lies in the region of no chunk, as in a gap between the
+  files of a run by file, is no data, as in lasR, and is not counted: no buffer
+  would change it (OQ-339).
 
   For later stages (EN-32) the window has the value of every cell of the chunk
   with its buffer, the mask of a circle not applied. Its complete cells (DM-30)
@@ -5300,7 +5318,12 @@ The stages are parts of phase 3.
   circle lies within the region: a function says so, and says no when less than
   a step of the scale is missing. The need of EN-15 does not ensure it: beside
   gaps wider than the buffer, and along the edge of what was read, triangles can
-  differ from chunk to chunk (D283); ST-11 says when a place is sure.
+  differ from chunk to chunk (D283); ST-11 says when a place is sure. The other
+  way round, a triangle of all points whose three corners are among some of them
+  is one of these alone too: its circle holds none of all points, and so none of
+  the few; and when others lie on the circle, it is one of the fan from the first
+  of all of them (AL-1), which it has as a corner, and its other two corners
+  follow one another on the circle among the few as well.
 - **AL-4.** The value at a place is that of the plane through the corners of the
   triangle that holds it. A place given by coordinates is rounded along each
   axis: to a whole step of the scale when it lies as near to one as `f64` can
@@ -8405,4 +8428,7 @@ P3b-4, second part, `rasterize` with `connect` (2026-12-24):
 - ST-12 says which chunk writes and counts a cell that several have, what a cell
   between the chunks holds, what a `filter` means there, and what later stages
   see.
+- ST-11, after the review of the first part: what is sure behind stages that
+  judge points by their neighbours (D344), for no value under a `max_edge`, and
+  behind a shear of Z and a tilt. AL-3 has the reason for the second.
 - New: OQ-339, the cells of gaps between files.

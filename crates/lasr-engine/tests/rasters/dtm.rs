@@ -183,12 +183,13 @@ fn chunks_against_one(
     files: &[String],
     [catalog, one]: [&Value; 2],
     filter: &str,
+    max_edge: f64,
     res: f64,
 ) -> (usize, usize) {
     let stages = |output: &str| {
         json!([
-            {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t",
-                "filter": [filter]},
+            {"algoname": "triangulate", "max_edge": max_edge, "use_attribute": "Z",
+                "uid": "t", "filter": [filter]},
             {"algoname": "rasterize", "connect": "t", "res": res, "uid": "r", "output": output},
         ])
     };
@@ -308,14 +309,23 @@ fn large_fixtures_chunks_say_which_cells_they_do_not_know() {
     let dir = std::env::var("LASR_RS_DATA").unwrap();
     let files = [format!("{dir}/lasr/Topography.las")];
     let one = json!({});
-    // With 160 m some cells beside the points are not sure to have no value.
-    for (buffer, expected) in [(160.0, 0), (20.0, 1)] {
+    // With 160 m some cells beside the points are not sure to have no value. With a
+    // `max_edge` that the buffer has, all are sure.
+    for (buffer, max_edge, expected) in [
+        (160.0, 0.0, [1, 0]),
+        (20.0, 0.0, [1, 1]),
+        (20.0, 10.0, [0, 0]),
+        (20.0, -10.0, [1, 1]),
+    ] {
         let catalog = json!({"chunk": 100, "buffer": buffer});
-        let (unsure, differ) =
-            chunks_against_one(&files, [&catalog, &one], "Classification %in% 2 9", 2.0);
-        println!("buffer {buffer}: {unsure} not sure, {differ} differ");
-        assert_eq!(differ.min(1), expected);
-        assert!(unsure >= differ);
+        let ground = "Classification %in% 2 9";
+        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], ground, max_edge, 2.0);
+        println!("buffer {buffer}, {max_edge}: {unsure} not sure, {differ} differ");
+        assert_eq!(
+            [unsure.min(1), differ.min(1)],
+            expected,
+            "{unsure} {differ}"
+        );
     }
 }
 
@@ -331,7 +341,8 @@ fn chunks_say_which_cells_they_do_not_know() {
         json!({"chunk": 20, "buffer": 20}),
         json!({"chunk": 30, "buffer": 1000}),
     ] {
-        let (unsure, differ) = chunks_against_one(&tiles, [&catalog, &one], "", 1.0);
+        let max_edge = 0.0;
+        let (unsure, differ) = chunks_against_one(&tiles, [&catalog, &one], "", max_edge, 1.0);
         println!("{catalog}: {unsure} not sure, {differ} differ");
         all = [all[0] + unsure, all[1] + differ];
     }
@@ -628,4 +639,55 @@ fn cells_of_chunks_without_points_are_counted() {
         let cells = image.size[0] * image.size[1];
         assert_eq!((has_value(&image), counted(&none)), (0, cells));
     }
+}
+
+/// Each cell of a run counts once, however it is cut: here none is sure, since no chunk
+/// has a point.
+#[test]
+fn each_cell_counts_once() {
+    let mut points = Vec::new();
+    for x in (0..=6000).step_by(500) {
+        for y in (0..=4000).step_by(500) {
+            points.push([x, y, 0]);
+        }
+    }
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let count = |chunk: f64| {
+        let dir = Dir::new();
+        let stages = json!([
+            {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t",
+                "filter": ["Classification == 9"]},
+            {"algoname": "rasterize", "connect": "t", "res": 1.7, "output": dir.text("a.tif")},
+        ]);
+        let catalog = json!({"chunk": chunk, "buffer": 1});
+        let document = text(&[from.text("a.las")], &catalog, &stages);
+        let document = std::str::from_utf8(&document).unwrap();
+        let made = made(document, &dir, WAYS[2], &|| false).well();
+        let [cols, rows] = made.image("a.tif").size;
+        (counted(&made), cols * rows)
+    };
+    for chunk in [11.0, 17.0, 25.0] {
+        let (unsure, cells) = count(chunk);
+        assert_eq!(unsure, cells, "{chunk}");
+    }
+
+    // Behind a turn those that a rectangle of 20 by 10 m touches, and not the 420 of the
+    // box around it.
+    let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
+    let matrix = [
+        c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let dir = Dir::new();
+    let document = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [from.text("a.las")]},
+        {"algoname": "reader", "xmin": [15], "ymin": [15], "xmax": [35], "ymax": [25]},
+        {"algoname": "load_matrix", "matrix": matrix, "uid": "m"},
+        {"algoname": "transform_with", "connect": "m"},
+        {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t",
+            "filter": ["Classification == 9"]},
+        {"algoname": "rasterize", "connect": "t", "res": 1, "output": dir.text("a.tif")},
+    ]});
+    let made = made(&document.to_string(), &dir, WAYS[0], &|| false).well();
+    assert!((230..300).contains(&counted(&made)), "{:?}", made.warnings);
 }

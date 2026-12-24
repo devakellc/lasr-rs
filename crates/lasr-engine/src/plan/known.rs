@@ -25,12 +25,19 @@ use super::{Chunk, Chunks};
 /// matrix, which rounds the points. A matrix keeps distances as far as can be told, not
 /// exactly: a disc is also grown by a part of its radius for each, and all shapes by
 /// what a tilt does to the highest point. What is covered is so surely.
+///
+/// Earlier stages that judged points by their neighbours were wrong near the edge of the
+/// region, by what they had not read: only the region without a strip along the sides
+/// that bound it counts (D344).
 #[derive(Clone, Debug)]
 pub struct Known {
     missing: Missing,
     moved: Option<Moved>,
-    /// How much a shape is grown.
+    /// How much a shape is grown, in its coordinates.
     by: f64,
+    /// How wide the strip along the edge of the region is that does not count, in the
+    /// coordinates that were read.
+    judged: f64,
 }
 
 /// What of the box of the catalog the chunk did not read.
@@ -55,7 +62,7 @@ enum Missing {
 struct Moved {
     there: Matrix,
     back: Matrix,
-    /// By what part of itself a length may have changed.
+    /// By what part of itself a length may have changed, there or back.
     stretched: f64,
 }
 
@@ -70,13 +77,16 @@ const STRETCHED: f64 = 2e-6;
 impl Known {
     /// What a chunk of these chunks knows, for shapes in coordinates that the matrices of
     /// `each`, together `moved`, made of those that were read, and whose steps are at most
-    /// `step` long. No point of the chunk was read farther than `highest` from z 0.
+    /// `step` long. No point of the chunk was read farther than `highest` from z 0, and
+    /// what earlier stages made of the points is right but for a strip as wide as `judged`
+    /// along the edge of the region.
     pub(crate) fn new(
         chunks: &Chunks,
         chunk: &Chunk,
         (moved, each): (Option<Matrix>, &[Matrix]),
         step: f64,
         highest: f64,
+        judged: f64,
     ) -> Self {
         let mut missing = match chunk.kept() {
             None => Missing::Any,
@@ -95,10 +105,14 @@ impl Known {
             let keep = each.iter().all(Matrix::keeps_distances);
             let there = there.ok().filter(|_| keep);
             let moved = there.and_then(|there| {
+                let back = there.inverse()?;
+                // A shear of z, which each may have (D251), and then a tilt stretch x and
+                // y by more than either does.
+                let product = most(&there).max(most(&back)) - 1.0;
                 Some(Moved {
                     there,
-                    back: there.inverse()?,
-                    stretched: STRETCHED * each.len() as f64,
+                    back,
+                    stretched: (STRETCHED * each.len() as f64).max(1.001 * product),
                 })
             });
             if moved.is_none() && !matches!(missing, Missing::Nothing) {
@@ -106,7 +120,12 @@ impl Known {
             }
             moved
         });
-        Self { missing, moved, by }
+        Self {
+            missing,
+            moved,
+            by,
+            judged,
+        }
     }
 
     /// For a chunk that is a run of its own, as each file is with `independent_files`:
@@ -116,12 +135,20 @@ impl Known {
             missing: Missing::Nothing,
             moved: None,
             by: 0.0,
+            judged: 0.0,
         }
     }
 
     /// Whether the whole box of the catalog is covered, and so any shape.
     pub fn is_everything(&self) -> bool {
         matches!(self.missing, Missing::Nothing)
+    }
+
+    /// Whether every point that the chunk has is one of all points of the run: not where
+    /// an earlier stage may have left some at the edge that it takes out when it sees
+    /// more (D344).
+    pub fn has_no_other(&self) -> bool {
+        self.is_everything() || self.judged == 0.0
     }
 
     /// Whether a disc is covered.
@@ -137,7 +164,10 @@ impl Known {
             }
         };
         let stretched = self.moved.map_or(0.0, |moved| moved.stretched);
-        let radius = radius * (1.0 + stretched) + self.by + rounding(centre) + rounding([x, y]);
+        let radius = (radius + self.by) * (1.0 + stretched)
+            + self.judged
+            + rounding(centre)
+            + rounding([x, y]);
         match &self.missing {
             Missing::Nothing => true,
             Missing::Any => false,
@@ -202,6 +232,8 @@ impl Known {
         }
         let along = [to[0] - from[0], to[1] - from[1]];
         let length = along[0].hypot(along[1]);
+        let stretched = self.moved.map_or(0.0, |moved| moved.stretched);
+        let by = self.by + self.judged * (1.0 + stretched);
         // How far a place that was read lies to the left.
         let left = |place: [f64; 2]| {
             let [x, y] = match &self.moved {
@@ -212,7 +244,7 @@ impl Known {
                 }
             };
             let across = along[0] * (y - from[1]) - along[1] * (x - from[0]);
-            across / length + self.by + rounding(from) + rounding([x, y])
+            across / length + by + rounding(from) + rounding([x, y])
         };
         match &self.missing {
             Missing::Nothing => true,
@@ -276,6 +308,16 @@ impl Missing {
             }
         }
     }
+}
+
+/// How many times as long a length in x and y is at most once it is moved: the larger
+/// singular value.
+fn most(matrix: &Matrix) -> f64 {
+    let [a, b, ..] = matrix.rows();
+    let squares = a[0] * a[0] + a[1] * a[1] + b[0] * b[0] + b[1] * b[1];
+    let area = a[0] * b[1] - a[1] * b[0];
+    let apart = (squares * squares - 4.0 * area * area).max(0.0).sqrt();
+    f64::midpoint(squares, apart).sqrt()
 }
 
 /// Clockwise from the south-west.
@@ -367,7 +409,10 @@ mod tests {
                 .then(|| turned(7.0 * unit(), round % 3 == 2, [1e5 * unit(), 1e5 * unit()]));
             for chunk in all.iter() {
                 let step = 0.01;
-                let known = Known::new(&all, &chunk, (matrix, matrix.as_slice()), step, 0.0);
+                // What earlier stages spoiled along the edge of the region.
+                let judged = if round % 5 == 0 { 3.0 } else { 0.0 };
+                let known =
+                    Known::new(&all, &chunk, (matrix, matrix.as_slice()), step, 0.0, judged);
                 let kept = chunk.kept().unwrap();
                 let mut missing = Vec::new();
                 for i in 0..=SIDE {
@@ -406,9 +451,9 @@ mod tests {
                     {
                         seen[k][usize::from(is_covered)] += 1;
                         if is_covered {
-                            assert!(distance > 1.4 * step, "{round} {k}: {distance}");
+                            assert!(distance > judged + 1.4 * step, "{round} {k}: {distance}");
                         } else {
-                            assert!(distance < 2.0 * spacing, "{round} {k}: {distance}");
+                            assert!(distance < judged + 2.0 * spacing, "{round} {k}: {distance}");
                         }
                     }
                 }
@@ -437,6 +482,7 @@ mod tests {
                     (Some(matrix), &[matrix]),
                     0.01,
                     0.0,
+                    0.0,
                 );
                 assert_eq!(known.is_everything(), everything);
                 assert_eq!(known.covers_disc(1.0, 5.0, 0.1), everything);
@@ -458,7 +504,7 @@ mod tests {
             chunks(&boxes, 0.0, &[], 1.0),
             chunks(&boxes, 0.0, &[circle], 1.0),
         ] {
-            let known = Known::new(&all, &all.get(0).unwrap(), (None, &[]), 0.01, 0.0);
+            let known = Known::new(&all, &all.get(0).unwrap(), (None, &[]), 0.01, 0.0, 0.0);
             assert!(!known.is_everything() && known.covers_disc(5.0, 5.0, 1.0));
             for [x, y, radius] in [
                 [5.0, 5.0, f64::INFINITY],
@@ -492,7 +538,7 @@ mod tests {
         let boxes = [[0.0, 0.0, 2e4, 2e4], [2e4, 0.0, 4e4, 2e4]];
         let all = chunks(&boxes, 0.0, &[], 0.0);
         let moved = each.iter().copied().reduce(|a, b| a.then(&b));
-        let known = Known::new(&all, &all.get(0).unwrap(), (moved, each), step, 0.0);
+        let known = Known::new(&all, &all.get(0).unwrap(), (moved, each), step, 0.0, 0.0);
         (moved.unwrap(), known)
     }
 
@@ -560,6 +606,28 @@ mod tests {
                 is_covered,
                 "{away}"
             );
+        }
+    }
+
+    /// A shear of z, which `check` false lets pass, and then a tilt within 10⁻⁶ stretch x
+    /// by far more than 10⁻⁶: a circle is stretched as the product does.
+    #[test]
+    fn a_shear_of_z_and_a_tilt_stretch_together() {
+        let mut numbers = flat([1.0, 0.0, 0.0, 1.0], 0.0, [0.0; 3]).rows();
+        numbers[2][0] = 100.0;
+        let shear = Matrix::new(numbers.as_flattened().try_into().unwrap()).unwrap();
+        // x' = x + 0.9e-6 (100 x + z), and the way back shrinks by 9·10⁻⁵, or grows when
+        // the tilt goes the other way.
+        for tilt in [0.9e-6, -0.9e-6] {
+            let each = [shear, flat([1.0, 0.0, 0.0, 1.0], tilt, [0.0; 3])];
+            assert!(each.iter().all(Matrix::keeps_distances));
+            let (moved, known) = known_behind(&each, 0.001);
+            // Of 5 km: 45 cm, and 9 cm for the tilt of what is high.
+            let reach = |away: f64| {
+                let [x, y, _] = moved.point([2e4 - 5000.0 - away, 1e4, 0.0]);
+                known.covers_disc(x, y, 5000.0)
+            };
+            assert!(!reach(0.44) && reach(0.56), "{tilt}");
         }
     }
 }
