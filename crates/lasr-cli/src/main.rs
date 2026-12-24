@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+mod notices;
 mod run;
 
 use std::backtrace::{Backtrace, BacktraceStatus};
@@ -39,8 +40,9 @@ Usage:
                                    estimates, reading no point
   lasr info <source>... [--json]   print the headers of the sources and what
                                    their catalog holds, reading no point
-  lasr version                     print the version, and the lasR commit
-                                   that is followed
+  lasr version [--licenses]        print the version, and the lasR commit
+                                   that is followed; or the licenses of
+                                   this program and of what it holds
   lasr help                        print this text
 
 Options of `run` and `plan`:
@@ -77,6 +79,7 @@ without being asked for.
 enum Command {
     Help,
     Version,
+    Licenses,
     Info {
         sources: Vec<Location>,
         json: bool,
@@ -170,7 +173,7 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Failu
         },
         Some(Given::Value(name)) => match name.to_str() {
             Some("help") => Command::Help,
-            Some("version") => Command::Version,
+            Some("version") => return parse_version(&mut parser),
             Some("info") => return parse_info(&mut parser),
             Some(name @ ("run" | "plan")) => return run::parse(&mut parser, name == "plan"),
             name => {
@@ -186,6 +189,20 @@ fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command, Failu
         None => Ok(command),
         Some(_) => Err(usage("this command takes no argument")),
     }
+}
+
+/// The arguments of `lasr version`.
+fn parse_version(parser: &mut Parser) -> Result<Command, Failure> {
+    let mut command = Command::Version;
+    while let Some(given) = next(parser, &[])? {
+        match given {
+            Given::Option(name) if name == "--licenses" => command = Command::Licenses,
+            Given::Option(name) if name == "-h" || name == "--help" => return Ok(Command::Help),
+            Given::Option(name) | Given::Valued(name, _) => return Err(unknown_option(&name)),
+            Given::Value(_) => return Err(usage("this command takes no argument")),
+        }
+    }
+    Ok(command)
 }
 
 /// The arguments of `lasr info`, in any order.
@@ -227,6 +244,7 @@ enum Given {
 /// The options that take no value.
 const OPTIONS: &[&str] = &[
     "--json",
+    "--licenses",
     "--help",
     "-h",
     "--version",
@@ -306,6 +324,7 @@ fn execute(command: Command) -> Result<(), Failure> {
     match command {
         Command::Help => print(HELP),
         Command::Version => print(&version()),
+        Command::Licenses => print(&notices::text()),
         Command::Run { pipeline, options } => run::run(&pipeline, options),
         Command::Plan {
             pipeline,
@@ -439,6 +458,8 @@ mod tests {
         for version in [["version"], ["--version"], ["-V"]] {
             assert_eq!(parsed(&version), Ok(Command::Version));
         }
+        assert_eq!(parsed(&["version", "--licenses"]), Ok(Command::Licenses));
+        assert_eq!(parsed(&["version", "-h"]), Ok(Command::Help));
         assert_eq!(parsed(&["info", "a.las"]), Ok(info(&["a.las"], false)));
         for json in [
             ["info", "--json", "a.las", "b"],
@@ -502,6 +523,8 @@ mod tests {
                 &["plan", "a", "--thread=secret"],
                 "unknown option `--thread`",
             ),
+            (&["info", "a", "--licenses"], "unknown option `--licenses`"),
+            (&["version", "--json"], "unknown option `--json`"),
             (
                 &["run", "a", "--progress", "--no-progress"],
                 "`--progress` and `--no-progress` exclude each other",

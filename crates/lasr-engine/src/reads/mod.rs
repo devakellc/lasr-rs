@@ -442,6 +442,8 @@ impl<'c> ReadPlan<'c> {
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
             checks::after_matrix(&plan)?;
+            // Before what reads as 0 because of such a name.
+            checks::names(&plan, &mut warnings);
             checks::chunks(&plan, &mut warnings)?;
             plan.close();
         }

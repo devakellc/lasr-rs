@@ -601,7 +601,7 @@ impl Operation {
 
 /// Whether this names a coordinate, which no stage edits or removes; the
 /// aliases of the other attributes are not read here (DM-5).
-fn is_coordinate(name: &str) -> bool {
+pub(crate) fn is_coordinate(name: &str) -> bool {
     matches!(name, "x" | "X" | "y" | "Y" | "z" | "Z")
 }
 

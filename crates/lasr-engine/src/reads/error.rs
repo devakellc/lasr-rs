@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use lasr_algo::{AttributeError, Unread};
+use lasr_algo::{AttributeError, Unread, quote};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Warning};
@@ -225,6 +225,9 @@ impl std::error::Error for ReadError {
     }
 }
 
+/// The most names that a warning lists.
+pub(super) const NAMES_TOLD: usize = 10;
+
 /// What is tolerated while a run is planned and its sources are opened. Its
 /// text is the warning.
 #[derive(Clone, Debug, PartialEq)]
@@ -239,6 +242,18 @@ pub enum ReadWarning {
     Missed(QueryMissed),
     /// An attribute that reads as 0 (DM-6).
     Unread(Unread),
+    /// Names of no attribute, given to a stage that removes or keeps some (ST-6).
+    NoAttributes {
+        /// The stage.
+        stage: StageName,
+        /// Whether it keeps those that it names.
+        keeps: bool,
+        /// The first of them, ten at most, each with the names that the
+        /// points have and that may be meant.
+        names: Vec<(String, Vec<String>)>,
+        /// How many there are beside these.
+        others: usize,
+    },
     /// A code given with a WKT that is not of it (DM-37).
     Crs {
         /// The stage.
@@ -279,6 +294,33 @@ impl fmt::Display for ReadWarning {
             ),
             Self::Missed(missed) => missed.fmt(f),
             Self::Unread(unread) => unread.fmt(f),
+            Self::NoAttributes {
+                stage,
+                keeps,
+                names,
+                others,
+            } => {
+                write!(f, "{stage}")?;
+                // `keep_attributes` is a form of that stage, and has its name.
+                if *keeps {
+                    write!(f, " with `keep`, or 'keep_attributes'")?;
+                }
+                write!(f, ": the points that are read have no attribute")?;
+                for (i, (name, meant)) in names.iter().enumerate() {
+                    write!(f, "{} '{}'", if i > 0 { "," } else { "" }, quote(name))?;
+                    if !meant.is_empty() {
+                        let meant: Vec<_> = meant.iter().map(|m| format!("'{m}'")).collect();
+                        write!(f, " (write {} if that is meant)", meant.join(" or "))?;
+                    }
+                }
+                match others {
+                    0 => {}
+                    1 => write!(f, " and 1 other that it names")?,
+                    _ => write!(f, " and {others} others that it names")?,
+                }
+                let one = names.len() + others == 1;
+                write!(f, "; {} ignored", if one { "it is" } else { "they are" })
+            }
             Self::Crs {
                 stage,
                 disagreement,
