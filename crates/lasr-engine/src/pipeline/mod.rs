@@ -255,7 +255,8 @@ fn ends_with(name: &str, extension: &str) -> bool {
         && name[name.len() - extension.len()..].eq_ignore_ascii_case(extension)
 }
 
-/// What a stage does, with its parameters: the stages of phase 2 (section 8).
+/// What a stage does, with its parameters: the stages of phase 2 (section 8), and
+/// of phase 3 those that are built.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Operation {
@@ -352,6 +353,26 @@ pub enum Operation {
         /// sources say (D140).
         gps_time_type: Option<GpsTimeType>,
     },
+    /// `classify_with_sor` (FX-23): a class for the points that are far from their
+    /// neighbours.
+    ClassifyWithSor {
+        /// How many neighbours count.
+        k: usize,
+        /// How many deviations above the mean of all is far, with its decimals (D291).
+        m: f64,
+        /// The class.
+        class: u8,
+    },
+    /// `classify_with_ipf` (FX-24): a class for the points with few others around.
+    ClassifyWithIpf {
+        /// How near a neighbour is, in the unit of the coordinates: the distance
+        /// itself, where lasR looks as far as its square root (D288).
+        radius: f64,
+        /// How many neighbours are few: a point with more keeps its class.
+        n: usize,
+        /// The class.
+        class: u8,
+    },
 }
 
 /// What `transform_with` does with the value of a raster or a triangulation (ST-13).
@@ -410,6 +431,8 @@ impl Operation {
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
+            Self::ClassifyWithSor { .. } => "classify_with_sor",
+            Self::ClassifyWithIpf { .. } => "classify_with_ipf",
         }
     }
 
@@ -447,6 +470,8 @@ impl Operation {
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
                 | Self::WriteLas { .. }
+                | Self::ClassifyWithSor { .. }
+                | Self::ClassifyWithIpf { .. }
         )
     }
 
@@ -537,6 +562,16 @@ impl Operation {
                 ..
             } => Err("the operator `=` needs `store_in_attribute`".into()),
             Self::WriteLas { version, pdrf, .. } => check_format(*version, *pdrf),
+            Self::ClassifyWithSor { k, m, .. } => {
+                if *k < 2 {
+                    Err("`k` must be a number of neighbours from 2".into())
+                } else if !m.is_finite() {
+                    Err("`m` must be a number".into())
+                } else {
+                    Ok(())
+                }
+            }
+            Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
             _ => Ok(()),
         }
     }

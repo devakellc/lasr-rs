@@ -25,7 +25,7 @@ const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
 const LEAST: (usize, usize) = (105, 21);
-const LEAST_LARGE: (usize, usize) = (63, 8);
+const LEAST_LARGE: (usize, usize) = (67, 9);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -602,6 +602,32 @@ fn every_warning_is_told_once() {
         assert_eq!(held.count(), 1, "{text}: {report}");
     }
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
+}
+
+/// `plan` names the buffer of the stages that find noise and `run` gives the points their
+/// class; both warn of a radius that lasR takes for a square, once (ST-17, D288).
+#[test]
+fn stages_that_find_noise() {
+    let scratch = Scratch::new();
+    let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let stages = r#", {"algoname": "classify_with_sor", "k": 8, "m": 1, "class": 30},
+        {"algoname": "classify_with_ipf", "radius": 14.5, "n": 0, "class": 31},
+        {"algoname": "summarise"}"#;
+    let file = scratch.pipeline(&[&west, &east], stages);
+    let (status, plan, error) = run(&["plan", &file, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert!(plan.contains(r#""buffer": 24.5"#), "{plan}");
+    assert_eq!(error.matches("square root").count(), 1, "{error}");
+    let (status, printed, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert_eq!(error.matches("square root").count(), 1, "{error}");
+    let result: Value = serde_json::from_str(&printed).unwrap();
+    let classes = &result[0]["summary"]["npoints_per_class"];
+    let of = |class: u64| {
+        let classes = classes.as_array().unwrap();
+        classes.iter().any(|entry| entry[0].as_u64() == Some(class))
+    };
+    assert!(of(30) && of(31), "{classes}");
 }
 
 /// A signal while the result waits for its reader ends the program, with nothing left

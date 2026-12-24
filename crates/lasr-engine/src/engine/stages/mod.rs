@@ -5,6 +5,7 @@ mod attributes;
 mod delete;
 mod info;
 mod matrix;
+mod noise;
 mod summarise;
 mod write_las;
 
@@ -116,6 +117,10 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
+        Operation::ClassifyWithIpf { radius, n, class } => {
+            some(noise::ipf(setup, *radius, *n, *class))
+        }
         Operation::TransformWith { .. } | Operation::Rasterize { .. } => {
             let refused = Refused {
                 stage: setup.name(),
