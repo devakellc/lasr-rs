@@ -3,10 +3,8 @@
 //! the ground are laid down too when the ground is about as high there, and so
 //! on from particle to particle.
 
-use std::collections::TryReserveError;
-
-use super::Cloth;
 use super::heights::STUCK;
+use super::{Cloth, Error, Job, filled, room};
 
 /// The most difference in height of the ground from one particle to the next.
 const SMOOTH: f64 = 0.3;
@@ -46,14 +44,11 @@ pub(super) fn run(
     ground: &[f64],
     marks: Vec<u8>,
     cloth: &Cloth,
-) -> Result<(), TryReserveError> {
-    let mut places = Vec::new();
-    places.try_reserve_exact(cloth.len())?;
-    places.resize(cloth.len(), 0);
-    let mut group = Vec::new();
-    group.try_reserve_exact(cloth.len())?;
-    let mut queue = Vec::new();
-    queue.try_reserve_exact(cloth.len())?;
+    job: &Job<'_>,
+) -> Result<(), Error> {
+    let places = filled(cloth, job, || 0)?;
+    let mut group = room(cloth, job)?;
+    let mut queue = room(cloth, job)?;
     let mut smoothing = Smoothing {
         positions,
         movable,
@@ -66,11 +61,12 @@ pub(super) fn run(
     for column in 0..cloth.columns {
         for row in 0..cloth.rows {
             let first = row * cloth.columns + column;
+            job.check_at(column * cloth.rows + row)?;
             if smoothing.movable[first] && smoothing.marks[first] & SEEN == 0 {
-                smoothing.gather(first, &mut group);
+                smoothing.gather(first, &mut group, job)?;
                 if group.len() > SMALL {
-                    smoothing.edges(&group, &mut queue);
-                    smoothing.spread(&group, &mut queue);
+                    smoothing.edges(&group, &mut queue, job)?;
+                    smoothing.spread(&group, &mut queue, job)?;
                 }
             }
         }
@@ -94,13 +90,14 @@ impl Smoothing<'_> {
     }
 
     /// The particles that move and hang together with `first`.
-    fn gather(&mut self, first: usize, group: &mut Vec<u32>) {
+    fn gather(&mut self, first: usize, group: &mut Vec<u32>, job: &Job<'_>) -> Result<(), Error> {
         group.clear();
         group.push(first as u32);
         self.marks[first] |= SEEN;
         let mut next = 0;
         while let Some(&particle) = group.get(next) {
             next += 1;
+            job.check_at(next)?;
             let particle = particle as usize;
             for (side, neighbour) in self.beside(particle) {
                 if self.movable[neighbour] {
@@ -113,6 +110,7 @@ impl Smoothing<'_> {
                 }
             }
         }
+        Ok(())
     }
 
     fn level(&self, a: usize, b: usize) -> bool {
@@ -128,9 +126,10 @@ impl Smoothing<'_> {
 
     /// Lays down those of the group beside one that lies, and those beside them
     /// that come later in the group (`findUnmovablePoint`).
-    fn edges(&mut self, group: &[u32], queue: &mut Vec<u32>) {
+    fn edges(&mut self, group: &[u32], queue: &mut Vec<u32>, job: &Job<'_>) -> Result<(), Error> {
         queue.clear();
-        for &particle in group {
+        for (step, &particle) in group.iter().enumerate() {
+            job.check_at(step)?;
             let at = particle as usize;
             if self.positions[at] - self.ground[at] < HIGH
                 && self
@@ -142,13 +141,15 @@ impl Smoothing<'_> {
                 queue.push(particle);
             }
         }
+        Ok(())
     }
 
     /// Goes on from those (`handle_slop_connected`).
-    fn spread(&mut self, group: &[u32], queue: &mut Vec<u32>) {
+    fn spread(&mut self, group: &[u32], queue: &mut Vec<u32>, job: &Job<'_>) -> Result<(), Error> {
         let mut next = 0;
         while let Some(&particle) = queue.get(next) {
             next += 1;
+            job.check_at(next)?;
             let at = particle as usize;
             for (side, neighbour) in self.beside(at) {
                 if self.marks[at] & side == 0 {
@@ -166,5 +167,6 @@ impl Smoothing<'_> {
                 }
             }
         }
+        Ok(())
     }
 }

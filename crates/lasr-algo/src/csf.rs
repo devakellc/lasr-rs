@@ -29,6 +29,7 @@ mod smoothing;
 mod tests;
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use lasr_core::BoundingBox;
 use rayon::prelude::*;
@@ -142,6 +143,8 @@ pub enum Error {
         /// The bytes that it takes ([`memory`]).
         bytes: u64,
     },
+    /// The caller asked to stop.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -170,6 +173,7 @@ impl fmt::Display for Error {
                 "no memory for the cloth, which takes {bytes} bytes: take a larger \
                  'cloth_resolution' or smaller chunks"
             ),
+            Self::Stopped => f.write_str("the search for the ground was stopped"),
         }
     }
 }
@@ -212,9 +216,14 @@ fn particles(min: f64, max: f64, resolution: f64) -> f64 {
 /// result depends on the order of the points there, as in lasR, and on nothing
 /// else (EN-40). It runs on the current pool of rayon.
 ///
+/// A large cloth takes minutes, so `stop` is asked every few milliseconds, by any
+/// of the threads and by several at a time, whether to give up (EN-45). Once it has
+/// said so it is hardly asked again.
+///
 /// # Errors
 ///
-/// [`Error`], before anything that grows with the cloth is allocated.
+/// [`Error::Stopped`] when `stop` said so. Any other [`Error`] comes before anything
+/// that grows with the cloth is allocated, but for [`Error::Memory`].
 ///
 /// # Panics
 ///
@@ -224,6 +233,7 @@ pub fn classify(
     y: &[f64],
     z: &[f64],
     parameters: &Parameters,
+    stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<Vec<bool>, Error> {
     assert!(
         x.len() == y.len() && y.len() == z.len(),
@@ -235,8 +245,63 @@ pub fn classify(
     }
     let points = Points { x, y, z };
     let cloth = Cloth::of(points, parameters)?;
-    let heights = drape(points, &cloth, parameters)?;
-    Ok(cloth.near(points, &heights, parameters.class_threshold.into()))
+    let job = Job::new(parameters, stop);
+    let heights = drape(points, &cloth, &job)?;
+    let ground = cloth.near(points, &heights, &job);
+    job.check()?;
+    Ok(ground)
+}
+
+/// What is asked for, and whether it still is.
+struct Job<'a> {
+    parameters: &'a Parameters,
+    stop: &'a (dyn Fn() -> bool + Sync),
+    /// Whether `stop` said so.
+    stopped: AtomicBool,
+}
+
+impl<'a> Job<'a> {
+    /// The steps of a loop on one thread after which it asks, a fraction of a
+    /// millisecond.
+    const STEPS: usize = 1 << 14;
+
+    fn new(parameters: &'a Parameters, stop: &'a (dyn Fn() -> bool + Sync)) -> Self {
+        Self {
+            parameters,
+            stop,
+            stopped: AtomicBool::new(false),
+        }
+    }
+
+    /// Whether a thread was told to stop.
+    fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Relaxed)
+    }
+
+    /// Asks whether to stop. What a job does from then on is thrown away.
+    fn asks(&self) -> bool {
+        if !self.is_stopped() && (self.stop)() {
+            self.stopped.store(true, Ordering::Relaxed);
+        }
+        self.is_stopped()
+    }
+
+    fn check(&self) -> Result<(), Error> {
+        if self.asks() {
+            Err(Error::Stopped)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Asks in one of [`STEPS`](Self::STEPS) steps of a loop.
+    fn check_at(&self, step: usize) -> Result<(), Error> {
+        if step.is_multiple_of(Self::STEPS) {
+            self.check()
+        } else {
+            Ok(())
+        }
+    }
 }
 
 /// The columns of the points.
@@ -311,9 +376,10 @@ impl Cloth {
         self.columns * self.rows
     }
 
-    /// Whether each point lies within `threshold` of the cloth, whose height
+    /// Whether each point lies within `class_threshold` of the cloth, whose height
     /// between four particles is bilinear.
-    fn near(&self, points: Points<'_>, heights: &[f64], threshold: f64) -> Vec<bool> {
+    fn near(&self, points: Points<'_>, heights: &[f64], job: &Job<'_>) -> Vec<bool> {
+        let threshold = f64::from(job.parameters.class_threshold);
         let last = heights.len() - 1;
         let near = |i: usize| {
             let (dx, dy) = (points.x[i] - self.x, points.y[i] - self.y);
@@ -331,11 +397,18 @@ impl Cloth {
                 + at(row, column + 1) * right * (1.0 - up);
             (height - -points.z[i]).abs() < threshold
         };
-        (0..points.x.len())
-            .into_par_iter()
-            .with_min_len(WORK)
-            .map(near)
-            .collect()
+        let mut ground = vec![false; points.x.len()];
+        let blocks = ground.par_chunks_mut(WORK).enumerate();
+        blocks.for_each(|(block, ground)| {
+            if !job.asks() {
+                let points = block * WORK..;
+                ground
+                    .iter_mut()
+                    .zip(points)
+                    .for_each(|(g, i)| *g = near(i));
+            }
+        });
+        ground
     }
 }
 
@@ -356,34 +429,36 @@ fn range(values: &[f64]) -> (f64, f64) {
 }
 
 /// The heights of the cloth once it has fallen, upside down.
-fn drape(points: Points<'_>, cloth: &Cloth, parameters: &Parameters) -> Result<Vec<f64>, Error> {
-    let heights::Ground { heights, stuck } = heights::ground(points, cloth, parameters)?;
-    let stuck = parameters.slope_smooth.then_some(stuck);
-    let (mut positions, mut movable) = simulation::run(&heights, cloth, parameters)?;
+fn drape(points: Points<'_>, cloth: &Cloth, job: &Job<'_>) -> Result<Vec<f64>, Error> {
+    let heights::Ground { heights, stuck } = heights::ground(points, cloth, job)?;
+    let stuck = job.parameters.slope_smooth.then_some(stuck);
+    let (mut positions, mut movable) = simulation::run(&heights, cloth, job)?;
     if let Some(stuck) = stuck {
-        smoothing::run(&mut positions, &mut movable, &heights, stuck, cloth)
-            .map_err(|_| no_memory(cloth, parameters))?;
+        smoothing::run(&mut positions, &mut movable, &heights, stuck, cloth, job)?;
     }
     Ok(positions)
 }
 
-fn no_memory(cloth: &Cloth, parameters: &Parameters) -> Error {
-    let bytes = bytes(cloth.len() as u64, parameters);
-    Error::Memory { bytes }
-}
-
-/// As many values as the cloth has particles, or an error when the system has no
-/// memory for them.
-fn filled<T>(
-    cloth: &Cloth,
-    parameters: &Parameters,
-    value: impl FnMut() -> T,
-) -> Result<Vec<T>, Error> {
+/// Room for a value of each particle, or an error when the system has no memory for
+/// them.
+fn room<T>(cloth: &Cloth, job: &Job<'_>) -> Result<Vec<T>, Error> {
     let mut values = Vec::new();
+    let bytes = bytes(cloth.len() as u64, job.parameters);
     values
         .try_reserve_exact(cloth.len())
-        .map_err(|_| no_memory(cloth, parameters))?;
-    values.resize_with(cloth.len(), value);
+        .map_err(|_| Error::Memory { bytes })?;
+    Ok(values)
+}
+
+/// As many values as the cloth has particles.
+fn filled<T>(cloth: &Cloth, job: &Job<'_>, mut value: impl FnMut() -> T) -> Result<Vec<T>, Error> {
+    let mut values = room(cloth, job)?;
+    // The first use of gigabytes takes seconds.
+    while values.len() < cloth.len() {
+        job.check()?;
+        let len = (values.len() + (WORK << 4)).min(cloth.len());
+        values.resize_with(len, &mut value);
+    }
     Ok(values)
 }
 

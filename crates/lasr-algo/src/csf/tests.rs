@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicUsize;
 
 use super::*;
 
@@ -60,14 +61,19 @@ impl Cloud {
     }
 
     fn classify(&self, parameters: &Parameters) -> Result<Vec<bool>, Error> {
-        classify(&self.x, &self.y, &self.z, parameters)
+        classify(&self.x, &self.y, &self.z, parameters, &|| false)
     }
 
     /// The bits of the heights of the cloth.
     fn drape(&self, parameters: &Parameters) -> Vec<u64> {
         let cloth = Cloth::of(self.points(), parameters).unwrap();
-        bits(&drape(self.points(), &cloth, parameters).unwrap())
+        bits(&drape(self.points(), &cloth, &job(parameters)).unwrap())
     }
+}
+
+/// One that nobody stops.
+fn job(parameters: &Parameters) -> Job<'_> {
+    Job::new(parameters, &|| false)
 }
 
 fn bits(values: &[f64]) -> Vec<u64> {
@@ -482,7 +488,15 @@ fn a_small_group_stays() {
         let mut positions: Vec<f64> = movable.iter().map(|&m| m.into()).collect();
         let ground = vec![0.0; cloth.len()];
         let marks = vec![0; cloth.len()];
-        smoothing::run(&mut positions, &mut movable, &ground, marks, &cloth).unwrap();
+        smoothing::run(
+            &mut positions,
+            &mut movable,
+            &ground,
+            marks,
+            &cloth,
+            &job(&Parameters::default()),
+        )
+        .unwrap();
         assert_eq!(positions.contains(&1.0), !laid);
         assert_eq!(movable.contains(&true), !laid);
     }
@@ -495,7 +509,7 @@ fn compare_search(points: &[[f64; 3]]) {
     };
     let cloud = Cloud::new(points);
     let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
-    let found = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
+    let found = heights::ground(cloud.points(), &cloth, &job(&parameters)).unwrap();
     let expected = plain::Plain::new(cloud.points(), &parameters).ground();
     let stuck = found.stuck.iter().map(|&mark| mark != 0).collect();
     let found = (bits(&found.heights), stuck);
@@ -519,7 +533,15 @@ fn a_marked_particle_is_not_smoothed() {
     let mut marks = vec![0; cloth.len()];
     marks[line.start] = heights::STUCK;
     let ground = vec![0.0; cloth.len()];
-    smoothing::run(&mut positions, &mut movable, &ground, marks, &cloth).unwrap();
+    smoothing::run(
+        &mut positions,
+        &mut movable,
+        &ground,
+        marks,
+        &cloth,
+        &job(&Parameters::default()),
+    )
+    .unwrap();
     let up: Vec<usize> = (0..cloth.len()).filter(|&i| positions[i] != 0.0).collect();
     assert_eq!(up, [line.start]);
 }
@@ -594,7 +616,7 @@ fn equally_near_points_give_the_height_of_the_first() {
             ..Parameters::default()
         };
         let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
-        let ground = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
+        let ground = heights::ground(cloud.points(), &cloth, &job(&parameters)).unwrap();
         let particle = 2 * cloth.columns + 3;
         assert_eq!(ground.heights[particle], -expected);
     }
@@ -757,6 +779,53 @@ fn the_memory_of_a_cloth() {
     assert_eq!(memory(&bounds(1.0, 1.0), &refused), u64::MAX);
 }
 
+/// Told to stop at any of the times at which it asks, a run ends with that error,
+/// whatever its threads are at, and asks hardly more.
+#[test]
+fn a_run_can_be_stopped_wherever_it_asks() {
+    let mut random = Random(5);
+    // Rough ground, on which some of the cloth stays loose, with a corner far away
+    // for searches among neighbours.
+    let mut points: Vec<[f64; 3]> = (0..800)
+        .map(|_| {
+            let [x, y] = [(); 2].map(|()| random.below(3000) as f64 / 100.0);
+            [
+                x,
+                y,
+                3.0 * (x / 3.0).sin() + random.below(100) as f64 / 100.0,
+            ]
+        })
+        .collect();
+    points.push([50.0, 45.0, 0.0]);
+    let cloud = Cloud::new(&points);
+    let parameters = Parameters {
+        slope_smooth: true,
+        cloth_resolution: 1.0,
+        iterations: 3,
+        ..Parameters::default()
+    };
+    let run = |threads, last: usize| {
+        let asked = AtomicUsize::new(0);
+        let stop = || asked.fetch_add(1, Ordering::Relaxed) >= last;
+        let result = on_threads(threads, || {
+            classify(&cloud.x, &cloud.y, &cloud.z, &parameters, &stop)
+        });
+        (result, asked.into_inner())
+    };
+    let (whole, asks) = run(1, usize::MAX);
+    assert!(whole.is_ok() && asks > 30, "{asks}");
+    for last in 0..asks {
+        assert_eq!(run(1, last), (Err(Error::Stopped), last + 1));
+    }
+    assert_eq!(run(1, asks), (whole.clone(), asks));
+    for last in (0..asks).step_by(3) {
+        let (result, asked) = run(4, last);
+        assert_eq!(result, Err(Error::Stopped), "{last} of {asks}");
+        assert!(asked <= last + 4, "{asked} after {last}");
+    }
+    assert_eq!(run(4, usize::MAX).0, whole);
+}
+
 /// One line of `tests/golden/csf/cases.txt`.
 struct Case {
     cloud: String,
@@ -799,8 +868,8 @@ fn digest(words: impl Iterator<Item = u64>) -> u64 {
 fn result(cloud: &Cloud, parameters: &Parameters) -> String {
     let points = cloud.points();
     let cloth = Cloth::of(points, parameters).unwrap();
-    let heights = drape(points, &cloth, parameters).unwrap();
-    let classes = cloth.near(points, &heights, parameters.class_threshold.into());
+    let heights = drape(points, &cloth, &job(parameters)).unwrap();
+    let classes = cloth.near(points, &heights, &job(parameters));
     format!(
         "{} {:016x} {} {:016x}",
         heights.len(),

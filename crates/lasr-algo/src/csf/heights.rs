@@ -16,7 +16,7 @@
 
 use std::collections::VecDeque;
 
-use super::{Cloth, Error, Parameters, Points, filled, neighbours};
+use super::{Cloth, Error, Job, Points, filled, neighbours};
 
 /// The height of a particle without one (`MIN_INF`), and the most that counts as
 /// none. A point above 9,999,999,999 is none either.
@@ -42,15 +42,11 @@ pub(super) struct Ground {
 }
 
 /// The ground under the cloth, upside down.
-pub(super) fn ground(
-    points: Points<'_>,
-    cloth: &Cloth,
-    parameters: &Parameters,
-) -> Result<Ground, Error> {
-    let own = nearest(points, cloth, parameters)?;
-    let mut heights = filled(cloth, parameters, || NONE)?;
-    along_lines(&own, &mut heights, cloth.columns);
-    let stuck = filled(cloth, parameters, || 0)?;
+pub(super) fn ground(points: Points<'_>, cloth: &Cloth, job: &Job<'_>) -> Result<Ground, Error> {
+    let own = nearest(points, cloth, job)?;
+    let mut heights = filled(cloth, job, || NONE)?;
+    along_lines(&own, &mut heights, cloth.columns, job)?;
+    let stuck = filled(cloth, job, || 0)?;
     let mut search = Search {
         own: &own,
         marks: stuck,
@@ -58,15 +54,17 @@ pub(super) fn ground(
         distance: Vec::new(),
         ends: Vec::new(),
         cloth,
+        job,
     };
     for (particle, height) in heights.iter_mut().enumerate() {
+        job.check_at(particle)?;
         if *height <= NONE {
             if search.distance.is_empty() {
-                search.distance = filled(cloth, parameters, || u32::MAX)?;
-                search.ends = filled(cloth, parameters, || 0)?;
-                search.measure();
+                search.distance = filled(cloth, job, || u32::MAX)?;
+                search.ends = filled(cloth, job, || 0)?;
+                search.measure()?;
             }
-            *height = search.from(particle);
+            *height = search.from(particle)?;
         }
     }
     let stuck = search.marks;
@@ -76,10 +74,12 @@ pub(super) fn ground(
 
 /// The height of the nearest point of each particle, the first of equally near
 /// ones.
-fn nearest(points: Points<'_>, cloth: &Cloth, parameters: &Parameters) -> Result<Vec<f64>, Error> {
-    let mut own = filled(cloth, parameters, || NONE)?;
-    let mut distance = filled(cloth, parameters, || FAR)?;
-    for ((&x, &y), &z) in points.x.iter().zip(points.y).zip(points.z) {
+fn nearest(points: Points<'_>, cloth: &Cloth, job: &Job<'_>) -> Result<Vec<f64>, Error> {
+    let mut own = filled(cloth, job, || NONE)?;
+    let mut distance = filled(cloth, job, || FAR)?;
+    let columns = points.x.iter().zip(points.y).zip(points.z);
+    for (point, ((&x, &y), &z)) in columns.enumerate() {
+        job.check_at(point)?;
         let column = ((x - cloth.x) / cloth.step + 0.5) as usize;
         let row = ((y - cloth.y) / cloth.step + 0.5) as usize;
         let (dx, dy) = (
@@ -98,14 +98,23 @@ fn nearest(points: Points<'_>, cloth: &Cloth, parameters: &Parameters) -> Result
 
 /// Gives each particle its own height, or the next one of its row, to the right
 /// before the left, or of its column, below before above.
-fn along_lines(own: &[f64], heights: &mut [f64], columns: usize) {
+fn along_lines(
+    own: &[f64],
+    heights: &mut [f64],
+    columns: usize,
+    job: &Job<'_>,
+) -> Result<(), Error> {
+    // A row of the largest cloth can be as long as all of it, but takes a second or
+    // two then.
+    let rows = Job::STEPS.div_ceil(columns);
     // From the last row: the next height above.
     let mut next = vec![NONE; columns];
-    for (own, heights) in own
-        .chunks_exact(columns)
-        .zip(heights.chunks_exact_mut(columns))
-        .rev()
-    {
+    let lines = own.chunks_exact(columns);
+    let lines = lines.zip(heights.chunks_exact_mut(columns));
+    for (row, (own, heights)) in lines.enumerate().rev() {
+        if row % rows == 0 {
+            job.check()?;
+        }
         for ((next, &own), height) in next.iter_mut().zip(own).zip(heights) {
             *height = *next;
             if own > NONE {
@@ -115,10 +124,12 @@ fn along_lines(own: &[f64], heights: &mut [f64], columns: usize) {
     }
     // From the first: the next one below, and those of the row.
     let mut below = vec![NONE; columns];
-    for (own, heights) in own
-        .chunks_exact(columns)
-        .zip(heights.chunks_exact_mut(columns))
-    {
+    let lines = own.chunks_exact(columns);
+    let lines = lines.zip(heights.chunks_exact_mut(columns));
+    for (row, (own, heights)) in lines.enumerate() {
+        if row % rows == 0 {
+            job.check()?;
+        }
         let mut left = NONE;
         for ((&own, height), below) in own.iter().zip(&mut *heights).zip(&mut below) {
             if left > NONE {
@@ -140,6 +151,7 @@ fn along_lines(own: &[f64], heights: &mut [f64], columns: usize) {
             }
         }
     }
+    Ok(())
 }
 
 /// The search for a height among neighbours (`findHeightValByNeighbor`).
@@ -154,6 +166,7 @@ struct Search<'a> {
     /// The particle whose height a search finds when nothing is marked.
     ends: Vec<u32>,
     cloth: &'a Cloth,
+    job: &'a Job<'a>,
 }
 
 impl Search<'_> {
@@ -162,9 +175,10 @@ impl Search<'_> {
         neighbours(particle % columns, particle / columns, columns, rows)
     }
 
-    fn measure(&mut self) {
+    fn measure(&mut self) -> Result<(), Error> {
         let mut queue = VecDeque::new();
         for (particle, &own) in self.own.iter().enumerate() {
+            self.job.check_at(particle)?;
             if own > NONE {
                 self.distance[particle] = 0;
                 self.ends[particle] = particle as u32;
@@ -174,7 +188,10 @@ impl Search<'_> {
                 }
             }
         }
+        let mut steps = 0;
         while let Some(particle) = queue.pop_front() {
+            steps += 1;
+            self.job.check_at(steps)?;
             let distance = self.distance[particle];
             // All that are closer have their ends.
             let closer = self
@@ -190,11 +207,12 @@ impl Search<'_> {
                 }
             }
         }
+        Ok(())
     }
 
     /// The height that lasR finds from a particle without one, and the marks that
     /// it leaves.
-    fn from(&mut self, particle: usize) -> f64 {
+    fn from(&mut self, particle: usize) -> Result<f64, Error> {
         let found = if self.free(particle) {
             self.ends[particle] as usize
         } else if let Some(found) = self.straight(particle) {
@@ -212,7 +230,7 @@ impl Search<'_> {
                 }
             }
         }
-        self.own[found]
+        Ok(self.own[found])
     }
 
     fn stick(&mut self, particle: usize) {
@@ -278,20 +296,21 @@ impl Search<'_> {
     /// and for a cloth without any height. What a search without a result has
     /// seen stays marked, so that all such searches together see each particle
     /// once.
-    fn around(&mut self, particle: usize) -> f64 {
+    fn around(&mut self, particle: usize) -> Result<f64, Error> {
         self.stick(particle);
         // The first ones are not marked, and can come twice.
         let mut seen: Vec<usize> = self.neighbours(particle).collect();
         let mut next = 0;
         while let Some(&at) = seen.get(next) {
             next += 1;
+            self.job.check_at(next)?;
             if self.own[at] > NONE {
                 for particle in seen {
                     self.marks[particle] &= !STUCK;
                 }
                 let marks = &self.marks;
                 self.stuck.retain(|&p| marks[p] & STUCK != 0);
-                return self.own[at];
+                return Ok(self.own[at]);
             }
             for neighbour in self.neighbours(at) {
                 if self.marks[neighbour] & STUCK == 0 {
@@ -300,6 +319,6 @@ impl Search<'_> {
                 }
             }
         }
-        NONE
+        Ok(NONE)
     }
 }

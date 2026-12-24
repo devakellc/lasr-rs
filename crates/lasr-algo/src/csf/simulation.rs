@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
-use super::{Cloth, Error, NEIGHBOURS, Parameters, filled};
+use super::{Cloth, Error, Job, NEIGHBOURS, filled};
 
 /// The particles of a block of work, and the fewest for a thread, about half a
 /// millisecond of a step. With less the threads would wait for each other more
@@ -41,6 +41,9 @@ const REACH: usize = 2 + 2 * LAG;
 /// How many steps a thread goes before it looks at the band before again,
 /// [`REACH`] at least.
 const STRIDE: usize = 64;
+/// How many strides a thread goes before it asks whether to stop, less than a
+/// millisecond.
+const STRIDES: usize = 64;
 
 /// What is kept of the movement from step to step, `1 - DAMPING`.
 const KEPT: f64 = 1.0 - 0.01;
@@ -65,27 +68,29 @@ const ONE: [f64; 15] = [
 pub(super) fn run(
     ground: &[f64],
     cloth: &Cloth,
-    parameters: &Parameters,
+    job: &Job<'_>,
 ) -> Result<(Vec<f64>, Vec<bool>), Error> {
+    let parameters = job.parameters;
     let time = f64::from(parameters.time_step);
     let time = time * time;
     let fall = -GRAVITY * time * time;
     let rigidness = parameters.rigidness as usize;
     let mut fabric = Fabric {
-        positions: filled(cloth, parameters, || AtomicU64::new(cloth.start.to_bits()))?,
-        movable: filled(cloth, parameters, || true)?,
+        positions: filled(cloth, job, || AtomicU64::new(cloth.start.to_bits()))?,
+        movable: filled(cloth, job, || true)?,
         both: *BOTH.get(rigidness).unwrap_or(&0.5),
         one: *ONE.get(rigidness).unwrap_or(&1.0),
         columns: cloth.columns,
         rows: cloth.rows,
     };
-    let mut last = filled(cloth, parameters, || cloth.start)?;
+    let mut last = filled(cloth, job, || cloth.start)?;
 
     let mut still = 0;
     for _ in 0..parameters.iterations {
-        fabric.fall(&mut last, fall);
-        fabric.draw();
-        let (movement, landed) = fabric.land(&last, ground);
+        fabric.fall(&mut last, fall, job);
+        fabric.draw(job);
+        let (movement, landed) = fabric.land(&last, ground, job);
+        job.check()?;
         if movement != 0.0 && movement < STILL {
             break;
         }
@@ -119,12 +124,15 @@ struct Fabric {
 
 impl Fabric {
     /// Moves every particle on, as it moved in the last step, and down.
-    fn fall(&mut self, last: &mut [f64], fall: f64) {
+    fn fall(&mut self, last: &mut [f64], fall: f64, job: &Job<'_>) {
         self.positions
             .par_chunks_mut(WORK)
             .zip(last.par_chunks_mut(WORK))
             .zip(self.movable.par_chunks(WORK))
             .for_each(|((positions, last), movable)| {
+                if job.asks() {
+                    return;
+                }
                 for ((position, last), &movable) in positions.iter_mut().zip(last).zip(movable) {
                     let position = position.get_mut();
                     let now = f64::from_bits(*position);
@@ -137,13 +145,16 @@ impl Fabric {
 
     /// The largest movement of a particle, and whether one met the ground, on
     /// which it then stays.
-    fn land(&mut self, last: &[f64], ground: &[f64]) -> (f64, bool) {
+    fn land(&mut self, last: &[f64], ground: &[f64], job: &Job<'_>) -> (f64, bool) {
         self.positions
             .par_chunks_mut(WORK)
             .zip(self.movable.par_chunks_mut(WORK))
             .zip(last.par_chunks(WORK).zip(ground.par_chunks(WORK)))
             .map(|((positions, movable), (last, ground))| {
                 let (mut largest, mut landed) = (0.0, false);
+                if job.asks() {
+                    return (largest, landed);
+                }
                 for (((position, movable), &last), &ground) in
                     positions.iter_mut().zip(movable).zip(last).zip(ground)
                 {
@@ -171,8 +182,9 @@ impl Fabric {
     }
 
     /// Draws every particle and its neighbours together, with the result of one
-    /// thread that goes row by row.
-    fn draw(&self) {
+    /// thread that goes row by row. When it is to stop, the threads leave their
+    /// bands, which counts as having gone through them, so that none waits.
+    fn draw(&self, job: &Job<'_>) {
         let bands = self.rows.div_ceil(LANES);
         // More would only wait for each other.
         let useful = self.steps().div_ceil(LANES * LAG + REACH + STRIDE);
@@ -193,10 +205,15 @@ impl Fabric {
                 }
                 let _all = All(&done[index]);
                 let mut band = Band::new(index);
+                let mut strides = 0;
                 while let Some(needed) = self.needed(&band) {
                     if index > 0 {
                         wait(&done[index - 1], needed);
                     }
+                    if job.is_stopped() || strides % STRIDES == 0 && job.asks() {
+                        return;
+                    }
+                    strides += 1;
                     let finished = self.advance(&mut band, &mut strip);
                     done[index].store(finished, Ordering::Release);
                 }
@@ -414,6 +431,7 @@ impl Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::csf::Parameters;
 
     /// Threads work on bands at the same time, by chance: here every band goes on
     /// as soon as it may, the last ones first.
@@ -438,8 +456,10 @@ mod tests {
                 positions.map(AtomicU64::into_inner).collect()
             };
             let (one, eager) = (fabric(), fabric());
+            let parameters = Parameters::default();
+            let job = Job::new(&parameters, &|| false);
             let one_pool = rayon::ThreadPoolBuilder::new().num_threads(1);
-            one_pool.build().unwrap().install(|| one.draw());
+            one_pool.build().unwrap().install(|| one.draw(&job));
 
             let bands = rows.div_ceil(LANES);
             let mut work: Vec<_> = (0..bands)

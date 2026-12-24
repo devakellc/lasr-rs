@@ -45,7 +45,7 @@ fn main() -> std::io::Result<()> {
         let pool = pool.build().expect("a pool of threads");
         let start = Instant::now();
         let ground = pool
-            .install(|| classify(&x, &y, &z, &parameters))
+            .install(|| classify(&x, &y, &z, &parameters, &|| false))
             .expect("the ground");
         println!(
             "{threads} threads: {:.3} s, {} of {} points are ground",
