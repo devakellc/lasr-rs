@@ -193,6 +193,7 @@ dependencies = [
  "lasr-engine",
  "lexopt",
  "rustls",
+ "serde_json",
 ]
 
 [[package]]

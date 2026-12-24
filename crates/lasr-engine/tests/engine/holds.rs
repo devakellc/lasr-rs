@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
-use lasr_engine::engine::{Engine, Execute, Needs, Own, StageChunk, StageRun};
+use lasr_engine::engine::{Engine, Execute, Message, Needs, Own, StageChunk, StageRun};
 use lasr_engine::plan;
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::ReadPlan;
@@ -176,6 +176,33 @@ fn what_a_stage_needs_holds_chunks_back() {
     let (run, chunk) = (64 << 20, 64 << 20);
     assert_eq!(at_once(&input, Needs { run, chunk: 0 }, false), 1);
     assert_eq!(at_once(&input, Needs { run: 0, chunk }, false), 1);
+}
+
+/// What a stage needs for a chunk is taken off before it is said how many units of the
+/// chunk are in work at once: else the chunk would not fit for work that can wait.
+#[test]
+fn what_a_stage_needs_leaves_less_work_at_once() {
+    let files = [data("synthetic/pdrf6/ept/ept.json")];
+    let input = Input::new(&files, &json!({}), &stages(false));
+    let plan = input.plan();
+    let told = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Warning(text) = message {
+            told.lock().unwrap().push(text.to_owned());
+        }
+    };
+    let warnings = |chunk| {
+        let engine = hooked(&plan, Needs { run: 0, chunk }, &|_, _| Ok(()));
+        let ended = run(engine, &pool(4), &no_files(), |s| {
+            s.budget = 64 << 20;
+            s.tell = &tell;
+        });
+        assert!(ended.error.is_none());
+        std::mem::take(&mut *told.lock().unwrap()).len()
+    };
+    // There are 60 MiB for chunks, and a unit in work takes 2.5 MiB and more.
+    assert_eq!(warnings(54 << 20), 0);
+    assert_eq!(warnings(59 << 20), 1);
 }
 
 /// What reading remote sources takes is taken off the budget too.
