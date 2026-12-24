@@ -4645,7 +4645,7 @@ processors, on a machine that did much else (a load of 150 on 36 processors):
 step that builds the program and the image and runs them takes 3.8 minutes.
 Three runs of the program gave every test the same class and, but for the names
 of temporary files and ports, the same text. The list is that of lasr-rs at
-42af63f1. At 8366da33, which had no `transform_with` a raster yet, 104 tests
+0b81a458. At 8366da33, which had no `transform_with` a raster yet, 104 tests
 passed with a run and 57 waited.
 
 | Class | Tests |

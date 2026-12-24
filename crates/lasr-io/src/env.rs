@@ -108,13 +108,17 @@ mod tests {
         let env = Environment::from_pairs([("A", ""), ("b", "2"), ("C", "3")]);
         assert_eq!(env.first_set(&["A", "b", "C"]), Some(("b", "2")));
         assert_eq!(env.first_set(&["A", "B"]), None);
-        // A test has no directory, and the process the one that it was in.
+        assert_eq!(env.get("A"), Some(""));
+    }
+
+    #[test]
+    fn files_start_where_the_environment_was_read() {
+        let env = Environment::default();
         assert_eq!(env.file("a.pem"), Path::new("a.pem"));
         let here = std::env::current_dir().unwrap();
         let env = Environment::from_process();
         assert_eq!(env.file("a.pem"), here.join("a.pem"));
         assert_eq!(env.file(&here), here);
-        assert_eq!(env.get("A"), Some(""));
     }
 
     #[test]

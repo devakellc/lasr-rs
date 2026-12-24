@@ -48,7 +48,7 @@ gives:
 
 `write` is for a change of the tests or of the image: it asks lasR anew which tests
 pass there. The list belongs to the program of the commit it is in; it was last
-made with that of `42af63f1`.
+made with that of `0b81a458`.
 
 What the check does not see:
 
