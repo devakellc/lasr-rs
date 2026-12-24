@@ -16,7 +16,7 @@ use lasr_io::{ByteSources, Catalog, Error, Location, SourceKind, Warning};
 use super::boxes::PieceBoxes;
 use super::error::{ReadError, ReadWarning};
 use super::pieces::{FilePiece, pieces};
-use super::share::{Density, Edges, edges, footprint, share};
+use super::share::{Density, Edges, common, edges, footprint, share};
 use crate::plan::{Chunk, CoreArea, box_to_read};
 
 /// By how much the points kept of a plain file read partly are taken for more
@@ -202,6 +202,15 @@ pub struct ChunkUnit {
     /// The bytes to fetch: exact, but for a tile, whose length is estimated
     /// from those opened so far (IO-42).
     pub bytes: u64,
+}
+
+/// Where the points of a source lie, as it says.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Extent {
+    /// The box that it declares; of an octree, the part of it in its root.
+    pub(crate) declared: Edges,
+    pub(crate) points: u64,
+    pub(crate) is_octree: bool,
 }
 
 /// What a chunk reads of a source: points, bytes, and how much of it (EN-13).
@@ -539,6 +548,23 @@ impl<'c> OpenSource<'c> {
             }
         }
         Ok(out)
+    }
+
+    /// The box that it declares, and its points.
+    pub(crate) fn extent(&self) -> Extent {
+        let (points, is_octree) = match &self.reader {
+            Reader::Plain(plain) => (plain.file.point_count(), false),
+            Reader::Copc(file) => (file.las().point_count(), true),
+            Reader::Ept(dataset) => (dataset.info().point_count().unwrap_or(u64::MAX), true),
+        };
+        let declared = self.octree().map_or(self.bounds, |root| {
+            common(edges(&root), self.bounds).unwrap_or(self.bounds)
+        });
+        Extent {
+            declared,
+            points,
+            is_octree,
+        }
     }
 
     /// The share of its points that lie in a region, `None` for everywhere, by the

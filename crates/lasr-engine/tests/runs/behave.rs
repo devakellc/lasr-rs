@@ -2,7 +2,7 @@
 //! their places, cancels, chunks that read nothing, estimates that are wrong.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,7 @@ use super::whole;
 
 /// Points along X, 30 m of it from (990, 1990) on, in columns of 20 points over
 /// 30 m of Y.
-fn strips(points: u32) -> Vec<[f64; 2]> {
+pub fn strips(points: u32) -> Vec<[f64; 2]> {
     let step = 30.0 / f64::from(points.div_ceil(20));
     let of = |i: u32| {
         let column = f64::from(i / 20) + 0.5;
@@ -36,9 +36,9 @@ pub fn strips_file(points: u32) -> Vec<u8> {
 }
 
 /// Counts, and does something where it is told to.
-struct Do<F> {
+pub struct Do<F> {
     /// Told the step, the chunk and the batch.
-    act: F,
+    pub act: F,
 }
 
 impl<F: Fn(&str, usize, u64) -> Result<(), Error> + Sync> Stages for Do<F> {
@@ -738,7 +738,8 @@ fn a_run_is_cancelled_at_any_moment() {
         let path = write_in_chunks(&directory, "s", &data, kind, CUBE, Some(300));
         let files = [path.to_str().unwrap().to_owned()];
         let catalog = json!({"chunk": 5.0, "buffer": 1.0});
-        for streams in [true, false] {
+        // Loaded there is room for some chunks at once, and others wait.
+        for (streams, memory) in [(true, 1 << 30), (false, 16 << 20)] {
             let input = Input::of(pipeline(
                 &files,
                 &catalog,
@@ -753,7 +754,7 @@ fn a_run_is_cancelled_at_any_moment() {
             let pool = pool(3);
             let whole = run(
                 &input.plan(),
-                &Runner::new(&pool, 1 << 30),
+                &Runner::new(&pool, memory),
                 RunSettings::default(),
                 &[],
                 &Do { act: count },
@@ -771,7 +772,7 @@ fn a_run_is_cancelled_at_any_moment() {
                 ));
                 let plan = input.plan();
                 let is_time = || (steps.load(SeqCst) > at).then_some(Signal::Interrupt);
-                let mut runner = Runner::new(&pool, 1 << 30);
+                let mut runner = Runner::new(&pool, memory);
                 runner.interrupted = &is_time;
                 let ended = run(
                     &plan,
@@ -790,7 +791,7 @@ fn a_run_is_cancelled_at_any_moment() {
             }
             let again = run(
                 &input.plan(),
-                &Runner::new(&pool, 1 << 30),
+                &Runner::new(&pool, memory),
                 RunSettings::default(),
                 &[],
                 &Do { act: count },
@@ -828,65 +829,6 @@ fn head_reads_no_further() {
             assert_eq!(points.iter().map(|(_, c)| c.len()).sum::<usize>(), 1250);
         }
     }
-}
-
-/// A box that is far too wide gives estimates that are far too low: they are made
-/// again once the first chunk shows it, and the runner lets no more chunks in than
-/// there is room for.
-#[test]
-fn a_wrong_box_corrects_the_estimates() {
-    let directory = directory();
-    let n = 250_000;
-    let points: Vec<[f64; 2]> = (0..n)
-        .map(|i: u32| [f64::from(i % 1000) * 0.1, f64::from(i / 1000) * 0.1])
-        .collect();
-    let data = las_of(
-        &points,
-        [0.01; 2],
-        [0.0; 2],
-        [-5000.0, -5000.0, 5000.0, 5000.0],
-    );
-    let path = directory.0.join("wide.las");
-    std::fs::write(&path, data).unwrap();
-    let files = [path.to_str().unwrap().to_owned()];
-    // Each has all of the points.
-    let ones = vec![50.0; 6];
-    let reader = json!({"xcenter": ones, "ycenter": ones, "radius": vec![300.0; 6]});
-    let input = Input::of(pipeline(&files, &json!({}), &reader, &stages(false, false)));
-    let plan = input.plan();
-    assert_eq!((plan.mode(), plan.chunks().len()), (Mode::Loaded, 6));
-    let estimate = plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate;
-    assert!(estimate.reads.kept < 10_000.0, "{estimate:?}");
-    let per_chunk = f64::from(n) * estimate.per_point;
-    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let told = Mutex::new(Vec::new());
-    let act = |step: &str, chunk: usize, _: u64| {
-        match step {
-            "points" => {
-                let now = running.fetch_add(1, SeqCst) + 1;
-                // Those that ran before anything was known.
-                if chunk > 2 {
-                    most.fetch_max(now, SeqCst);
-                }
-                std::thread::sleep(Duration::from_millis(5));
-                told.lock().unwrap().push(chunk);
-            }
-            "end" => {
-                running.fetch_sub(1, SeqCst);
-            }
-            _ => {}
-        }
-        Ok(())
-    };
-    let pool = pool(1);
-    // Room for one, and for the units of others.
-    let runner = Runner::new(&pool, ((estimate.memory as f64 + per_chunk) * 1.7) as u64);
-    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
-    assert!(run.outcome.error.is_none());
-    assert!(run.outcome.results.iter().all(|r| *r == Some(u64::from(n))));
-    assert_eq!(most.load(SeqCst), 1);
-    // Those let in with the real size find room one by one, none too large.
-    assert_eq!(run.outcome.warnings, []);
 }
 
 /// A chunk that `stop_if` stops first of all reads nothing; it begins and ends.

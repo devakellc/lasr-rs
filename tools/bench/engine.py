@@ -84,6 +84,9 @@ PARTS = ("tile", "tiles", "memory", "most", "fine", "beyond", "small", "look")
 QUIET, WATCH, PATIENCE = 0.5, 10, 600
 # The scale of the tiles, whose offsets are 0.
 SCALE = 0.01
+# What the sum of a coordinate may be off by, in metres, since R adds it up in floating
+# point: less than the coordinate of any one point.
+ROUNDED = 1
 
 ALL = {"algoname": "write_las", "output": "/nowhere/*_all.las", "keep_buffer": True}
 LOADS = {"algoname": "summarise", "metrics": ["z_p50"]}
@@ -348,9 +351,12 @@ def same_points(bench: Bench, parts: list) -> None:
             ours = [ours[0] + (more if cut == "file" else 0), ours[1] + more,
                     ours[2] + int(twice["doubled_ground"])]
             stored = [a + int(b) for a, b in zip(stored, twice["stored"].split(","))]
+            each = [int(a) + int(b) for a, b in zip(*(twice[key].split(",") for key in ("own", "into")))]
+            if each != [int(a) for a in fields["chunks"].split(",")]:
+                sys.exit(f"{name}: lasR's chunks have {fields['chunks']} points, and not {each}: {twice}")
         theirs = [int(fields[key]) for key in ("all", "core", "ground")]
         sums = zip(stored, (fields[key] for key in "xyz"))
-        if ours != theirs or any(abs(a * SCALE / float(b) - 1) > 1e-9 for a, b in sums):
+        if ours != theirs or any(abs(a * SCALE - float(b)) > ROUNDED for a, b in sums):
             sys.exit(f"{name}: lasR gives other points: {fields}, and not {ours} of {known}")
         print(f"{name}: the points of lasR, in one order", file=sys.stderr)
 

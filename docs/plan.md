@@ -1074,6 +1074,12 @@ text of `Execute` is for the author of a stage):
   no chunk waits for another. An output of more than 1 KiB says what it holds
   (`Execute::held`).
 
+What P2a-4i leaves to the parts that build on it:
+
+- P2a-5b. `runner::Runner::at_most` is set by `run::run`, as `revise` is, and
+  overwrites what a caller sets. `Outcome::peak_estimate` counts the estimates,
+  not what a chunk may come to keep, which makes others wait.
+
 What P2a-1 leaves to the packages that build on it:
 
 - Filters and metrics. `crates/lasr-engine/src/pipeline/texts.rs` is the one

@@ -539,6 +539,8 @@ struct Shared {
     wake: Condvar,
     /// The point data held and in flight (IO-14).
     arrivals: Arrivals,
+    /// The bytes of read units kept, of all stores (IO-12).
+    kept_units: Arc<AtomicU64>,
     rewritten: Mutex<Rewritten>,
     /// Makes the attempts of a URL whose path ends so panic: a fault for
     /// the tests of what a panic does (EN-43).
@@ -678,6 +680,7 @@ impl Scheduler {
             }),
             wake: Condvar::new(),
             arrivals: Arrivals::new(settings.max_held_bytes),
+            kept_units: Arc::default(),
             rewritten: Mutex::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
@@ -912,6 +915,11 @@ impl Scheduler {
     /// The bytes of read units that are kept for other chunks (IO-12).
     pub(crate) fn max_shared_bytes(&self) -> u64 {
         self.shared.settings.max_shared_bytes
+    }
+
+    /// How many are kept now, by all that keep some.
+    pub(crate) fn kept_units(&self) -> Arc<AtomicU64> {
+        Arc::clone(&self.shared.kept_units)
     }
 
     /// A reader blocks, and `ticket` is that of the first read it waits for:

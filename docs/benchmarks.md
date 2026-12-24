@@ -3625,9 +3625,11 @@ sg docker -c 'tools/bench/engine.sh OUT'
   `tools/bench/results`.
 
 Before anything is timed the script holds the points against lasR's: how many of
-the core and of the buffer, the sums of their coordinates and how many are
-ground. In trials all agreed, for one tile and, on parts of them, for the four
-by file with and without a buffer.
+the core and of the buffer, the sums of their coordinates, how many are ground
+and, by file, how many each chunk has. By file lasR gives a point on an edge where
+two tiles touch to both chunks (V13): 953 of the 195,851,148 points of the four
+tiles, too few for a difference in time. `tools/bench/doubled.py` counts them from
+the files, and the script expects those and no other.
 
 ### One tile: QR-1 and QR-2
 

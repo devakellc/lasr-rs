@@ -137,6 +137,13 @@ pub struct Runner<'a> {
     /// that starts chunks, again whenever a chunk that waits for memory may fit,
     /// and must not wait. When it panics, the estimate stays.
     pub revise: &'a (dyn Fn(usize, u64) -> u64 + Sync),
+    /// Asked together with [`revise`](Self::revise), with the place of the chunk that
+    /// is about to start and of each that runs: the most memory that it may come to
+    /// take while its estimate is not certain, at least that estimate or 0. A chunk
+    /// starts beside others when all of them fit with it. One that is alone starts in
+    /// any case, and no warning speaks of it (EN-24). [`Chunk::learned`] has it asked
+    /// again. When it panics, the estimate counts.
+    pub at_most: &'a (dyn Fn(usize) -> u64 + Sync),
     /// Told of each chunk that ended, by its place, while the run goes on: that its
     /// work was done, or its error in a run that [keeps going](Self::keep_going). It
     /// is called on the thread of the chunk, and not for a chunk that was stopped,
@@ -164,6 +171,7 @@ impl<'a> Runner<'a> {
             release: &|| {},
             warn: &|_| {},
             revise: &|_, known| known,
+            at_most: &|_| 0,
             ended: &|_, _| {},
             look: Duration::from_millis(50),
         }
@@ -433,8 +441,16 @@ impl<'a> Runner<'a> {
                     .values()
                     .map(|&bytes| u128::from(bytes))
                     .sum::<u128>();
-                let fits = sum + u128::from(bytes) <= u128::from(self.memory);
-                if !fits && !running.is_empty() {
+                let at_most = |place, own: u64| {
+                    let most = caught(|| (self.at_most)(place)).unwrap_or(0);
+                    u128::from(own.max(most))
+                };
+                let fits = running.is_empty() || {
+                    let own = at_most(next, bytes);
+                    let all = running.iter().map(|(&place, &own)| at_most(place, own));
+                    own + all.sum::<u128>() <= u128::from(self.memory)
+                };
+                if !fits {
                     break;
                 }
                 // Once, also when its thread is refused and asked for again.
@@ -758,6 +774,12 @@ impl Chunk<'_> {
         if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
             *own = bytes.max(*own);
         }
+    }
+
+    /// It found something that [`Runner::at_most`] goes by: the chunks that wait for
+    /// room are looked at again. It does not wait for them.
+    pub fn learned(&self) {
+        self.shared.notify();
     }
 
     /// Whether it is to stop. A long job asks this from time to time, on any

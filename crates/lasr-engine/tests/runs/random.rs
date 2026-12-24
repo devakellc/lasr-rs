@@ -8,7 +8,7 @@ use lasr_engine::run::RunSettings;
 use serde_json::{Value, json};
 
 use super::bytes;
-use super::engine::{Input, keep, pipeline, pool, rows};
+use super::engine::{Input, keep_in, pipeline, pool, rows};
 use super::made::{Cube, Directory, KINDS, Kind, directory, extended, index, las, write_in_chunks};
 use super::whole;
 
@@ -300,7 +300,9 @@ fn check(seed: u64, cuts: usize) {
                             },
                             beside: 0,
                         };
-                        let run = keep(&plan, pool, settings);
+                        // With little of it chunks wait for others, or run alone.
+                        let memory = r.one(&[1, 6 << 20, 1 << 34]);
+                        let run = keep_in(memory, &plan, pool, settings);
                         assert!(
                             run.outcome.error.is_none(),
                             "{what}: {:?}",

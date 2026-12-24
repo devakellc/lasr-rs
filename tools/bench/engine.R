@@ -17,7 +17,7 @@
 # the first exec() of a process starts, then once on the files: the wall time of
 # exec(), the CPU time of the process and its highest resident memory. check gives
 # the points: how many of each chunk with those of the buffer, and of all core
-# points the sums of the coordinates and how many are of class 2.
+# points the sums of the coordinates, how many are of class 2 and how many each chunk has.
 
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) >= 7)
@@ -58,9 +58,10 @@ if (what == "check") {
   r <- r[[2]]
   if (!is.null(names(r))) r <- list(r)
   total <- function(name) sum(vapply(r, function(one) as.numeric(one[[name]]), 0))
-  cat(sprintf("CHECK all=%.0f core=%.0f x=%.3f y=%.3f z=%.3f ground=%.0f\n",
+  each <- vapply(r, function(one) as.numeric(one$core), 0)
+  cat(sprintf("CHECK all=%.0f core=%.0f x=%.3f y=%.3f z=%.3f ground=%.0f chunks=%s\n",
               every, total("core"), total("x"), total("y"), total("z"),
-              total("ground")))
+              total("ground"), paste(sprintf("%.0f", each), collapse = ",")))
 } else {
   pipeline <- function(output) {
     if (startsWith(case, "raster:")) return(reader() + rasterize(1, "max", ofile = output))

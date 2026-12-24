@@ -51,6 +51,7 @@
 mod chunk;
 mod damage;
 mod decode;
+mod first;
 mod join;
 mod memory;
 mod seen;
@@ -72,8 +73,9 @@ use lasr_core::{PointCloud, Schema};
 
 use crate::pipeline::Operation;
 use crate::plan;
-use crate::reads::{ReadError, ReadPlan, WindowLimits};
+use crate::reads::{Mode, ReadError, ReadPlan, WindowLimits};
 use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
+use first::First;
 use memory::Shortfalls;
 use seen::Seen;
 use strays::Tally;
@@ -364,16 +366,22 @@ struct Run<'r, 'c, S> {
     settings: RunSettings,
     /// The memory for chunks.
     memory: u64,
+    /// The share of each chunk of it, when as many run as may.
+    little: u64,
     /// The most units of a chunk in work at once.
     batches: usize,
     filter: ReaderFilter,
-    /// The windows of the chunks that are about to start.
+    /// The windows of the chunks that run or are about to start.
     started: Mutex<BTreeMap<usize, Arc<WindowRun>>>,
     /// Which sources have the same attributes: a number for each, once asked for.
     alike: Vec<OnceLock<usize>>,
     kinds: Mutex<Vec<Arc<Schema>>>,
     tally: Tally,
     shortfalls: Mutex<Shortfalls>,
+    first: First,
+    /// Whether the units decoded are held against the boxes that the sources declare:
+    /// when several chunks keep points of one.
+    compares: bool,
     units: AtomicU64,
     points: AtomicU64,
     looked: AtomicU64,
@@ -384,8 +392,8 @@ struct Run<'r, 'c, S> {
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
 /// outputs that the stages push to.
 ///
-/// [`Runner::release`], [`Runner::cut`] and [`Runner::revise`] are set here. The
-/// memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
+/// [`Runner::release`], [`Runner::cut`], [`Runner::revise`] and [`Runner::at_most`]
+/// are set here. The memory of the runner is the budget less what [`RunSettings::reserved_bytes`],
 /// the outputs and, when a source is remote, the I/O layer
 /// ([`SchedulerSettings::reserved_bytes`](lasr_io::SchedulerSettings::reserved_bytes))
 /// take.
@@ -414,6 +422,7 @@ pub fn run<S: Stages>(
         stages,
         settings,
         memory: runner.memory,
+        little: runner.memory / runner.most.get() as u64,
         batches: runner.pool.threads().get() + 1,
         filter: filter.unwrap_or_default(),
         started: Mutex::default(),
@@ -426,6 +435,8 @@ pub fn run<S: Stages>(
         kinds: Mutex::default(),
         tally: Tally::default(),
         shortfalls: Mutex::default(),
+        first: First::default(),
+        compares: plan.mode() == Mode::Loaded && window::shares(plan),
         units: AtomicU64::new(0),
         points: AtomicU64::new(0),
         looked: AtomicU64::new(0),
@@ -437,6 +448,8 @@ pub fn run<S: Stages>(
     runner.release = &release;
     let revise = |place, known| state.revised(place).unwrap_or(known);
     runner.revise = &revise;
+    let at_most = |place| state.at_most(place);
+    runner.at_most = &at_most;
     runner.cut = plan
         .chunks()
         .iter()
@@ -451,6 +464,8 @@ pub fn run<S: Stages>(
         sinks,
         |chunk| state.chunk(chunk),
     );
+    // The lists of a window go with its last chunk, and not with the run.
+    debug_assert!(outcome.error.is_some() || lock(&state.started).is_empty());
     RunOutcome {
         outcome,
         strays: state.tally.sums(),
@@ -518,6 +533,18 @@ impl<S> Run<'_, '_, S> {
         let (batches, memory) = (self.batches, self.memory);
         let revised = window.revised(self.plan, place, batches, memory, &self.shortfalls);
         revised.map(|admission| admission.estimate)
+    }
+
+    /// The most memory that a chunk may take which runs or is about to start. One
+    /// that streams holds batches, whose size is known.
+    fn at_most(&self, place: usize) -> u64 {
+        if self.plan.mode() != Mode::Loaded {
+            return 0;
+        }
+        let window = lock(&self.started).get(&place).cloned();
+        let most =
+            window.and_then(|w| w.at_most(place, self.little, &self.shortfalls, &self.first));
+        most.unwrap_or(0)
     }
 
     /// The number of the attributes that a source has, the same for all sources
