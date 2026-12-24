@@ -264,18 +264,24 @@ fn as_in_one(seed: u64) -> String {
             json!({"algoname": "rasterize", "res": res, "connect": "m", "uid": "r"}),
         ],
     ]);
-    // Another raster made of that one.
-    let filter = random.one_of(&[
-        None,
-        None,
-        Some(json!({"algoname": "pit_fill", "connect": "r0", "uid": "r"})),
-        Some(
-            json!({"algoname": "focal", "connect": "r0", "uid": "r", "size": 3.0 * res,
-            "fun": "mean"}),
-        ),
+    // Other rasters made of that one, each of the one before it.
+    let focal = json!({"algoname": "focal", "size": 3.0 * res, "fun": "mean"});
+    let wide = json!({"algoname": "focal", "size": 5.0 * res, "fun": "max"});
+    let filled = json!({"algoname": "pit_fill"});
+    let filters = random.one_of(&[
+        vec![],
+        vec![],
+        vec![filled.clone()],
+        vec![focal.clone()],
+        vec![focal.clone(), wide.clone()],
+        vec![filled.clone(), focal],
+        vec![wide, filled],
     ]);
-    if let Some(filter) = filter {
-        stages.last_mut().unwrap()["uid"] = "r0".into();
+    for (at, mut filter) in filters.into_iter().enumerate() {
+        let before = format!("r{at}");
+        stages.last_mut().unwrap()["uid"] = before.as_str().into();
+        filter["connect"] = before.into();
+        filter["uid"] = "r".into();
         stages.push(filter);
     }
     // What a chunk makes of its points before.
