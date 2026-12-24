@@ -159,7 +159,9 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
             wait(1);
             thread::sleep(delay);
             let together = *shared.together.lock().unwrap();
-            let end = Instant::now() + Duration::from_secs(60);
+            // Less than the 30 s after which a client asks again, while the request
+            // that it gave up still counts here.
+            let end = Instant::now() + Duration::from_secs(10);
             while shared.waiting.lock().unwrap()[1] < together && Instant::now() < end {
                 thread::sleep(Duration::from_millis(1));
             }

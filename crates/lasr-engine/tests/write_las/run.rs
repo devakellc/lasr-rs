@@ -325,8 +325,10 @@ fn of_chunk(
         let mut number = 0;
         batches(pipeline, reads, planned, batch, &mut |mut cloud| {
             (how.before)(chunk.place(), number)?;
+            let waits = std::time::Instant::now();
             while how.until_stopped == Some((chunk.place(), number)) {
                 chunk.check()?;
+                assert!(waits.elapsed().as_secs() < 60, "nothing stops the chunk");
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
             number += 1;

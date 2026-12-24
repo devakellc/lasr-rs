@@ -134,8 +134,8 @@ fn a_signal_ends_a_run_that_waits_for_a_server() {
         let took = start.elapsed();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.code(), Some(status), "{error}");
-        // A request ends by itself after 30 s.
-        assert!(took < Duration::from_secs(25), "SIG{signal}: {took:?}");
+        // It takes some 50 ms. A request ends by itself after 30 s.
+        assert!(took < Duration::from_secs(10), "SIG{signal}: {took:?}");
         eprintln!("SIG{signal}: {took:?}");
         assert_eq!(output.stdout, b"");
         assert_eq!(error.lines().count(), 1, "{error}");

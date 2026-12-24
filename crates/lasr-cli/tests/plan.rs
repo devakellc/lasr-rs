@@ -597,6 +597,31 @@ fn a_run_takes_the_memory_that_its_plan_says() {
     assert!(found[1].0 > found[0].0, "{found:?}");
 }
 
+/// Without `--memory` the budget is 60 % of what the machine has available (EN-22), as
+/// much or as little as that is. Others take and free memory between the plan and the
+/// looks at it here, so that half and twice as much will do, and another try.
+#[test]
+fn the_budget_is_a_part_of_what_is_available() {
+    let scratch = Scratch::new();
+    let file = scratch.write("p.json", pipeline(WEST, SUMMARISE));
+    let available = || lasr_engine::platform::available_memory().unwrap() / 10 * 6;
+    let mut seen = Vec::new();
+    for _ in 0..20 {
+        let before = available();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+        let output = piped(command.args(["plan", &file, "--json"]).current_dir(data()));
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let budget = plan["memory"]["budget"].as_u64().unwrap();
+        let after = available();
+        if (before.min(after) / 2..=before.max(after).saturating_mul(2)).contains(&budget) {
+            return;
+        }
+        seen.push([before, budget, after]);
+    }
+    panic!("{seen:?}");
+}
+
 /// A chunk that needs more than the budget is told of (EN-25).
 #[test]
 fn a_chunk_beyond_the_budget() {
