@@ -869,18 +869,17 @@ seven parts need only what phase 1 left.
 What P2a-8b leaves to the parts after it. `run` in `crates/lasr-cli/src/run.rs`
 gives the order of a run and why:
 
-- P2a-6b and P2a-7b. `crates/lasr-cli/tests/run.rs` runs the corpus through the
-  program, and leaves out a case that is refused with `does not run this stage
-  yet`. A new stage brings its cases in: raise `LEAST` and `LEAST_LARGE` there,
-  and name the stage in the README. It compares the result alone, and that the
-  files that it lists are there; what they hold is for the tests of the engine.
+- P2a-6b. `crates/lasr-cli/tests/run.rs` runs the corpus through the program, and
+  leaves out a case that is refused with `does not run this stage yet`. A new
+  stage brings its cases in: raise `LEAST` and `LEAST_LARGE` there, and name the
+  stage in the README. It compares the result, and the point records of the
+  files, but for those whose points a deviation names, which are for the tests of
+  the engine: `lasr-cli` may not use `lasr-io` (AR-1).
+- P2a-6b, with the last stage. `lasr plan` makes the stages through `Outlook`,
+  where one that is not built is a warning, with its memory not counted. Once all
+  are built, `Making::looks` goes.
 - P2a-6b. The text of `info` reaches `tell_of_run`, which prints it on standard
   error with what acts on a terminal escaped, line by line.
-- P2a-7b, with the last stage. `lasr plan` does not make the stages
-  (`Engine::new`), since those that are not built are refused there and a plan of
-  them is of use. Once all are built it should, so that it refuses what
-  `lasr run` refuses. It can then take off the memory that a stage needs for the
-  run (`Needs::run`) too, which the engine alone knows.
 - Later, small and rare. A log, a timings or a progress file that is a pipe holds
   the run once the pipe is full and its reader, still there, reads no more, also
   against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C
@@ -954,11 +953,6 @@ What P2a-7a and P2a-7b leave to the parts that build on them. The code is
 `crates/lasr-engine/src/write_las/`, and its stage
 `crates/lasr-engine/src/engine/stages/write_las.rs`:
 
-- P2a-8b, before the run. `Engine::new` gives the refusals of the stages, those
-  of the files of `write_las` among them, reads headers for that, and creates
-  nothing: `lasr plan` has to make the engine too, to refuse what the run
-  refuses (EN-10). `Engine::warnings` are to be told by both commands, and given
-  to `Settings::warnings` for the report.
 - P2a-4h, memory. `Needs::chunk` is one number for every chunk of the run. For a
   `write_las` it is what waits to be encoded, up to one run of 50,000 points for
   each thread and one more, though a small chunk has fewer points: 32 threads
@@ -1029,7 +1023,8 @@ What P2a-4g leaves:
   thread that reads may wait for reads of others that are in progress, once more
   than 96 files are read at the same moment. The probe `cost_of_many_files` of
   the review of P2a-3b is to be run again with both.
-- P2a-8b. The outputs are not bounded: one file for each running
+- Later. The program raises its limit of open files as far as the system lets
+  it, and no more is done: the outputs are not bounded, one file for each running
   chunk, of which there are two for each thread at most (EN-24), and each
   writer, and one spill file for each merged output. No idle local file is
   closed for an output or a connection that finds no descriptor: only the reads
