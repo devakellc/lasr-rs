@@ -191,6 +191,7 @@ fn vrt() -> (Vec<Raster>, Vec<&'static str>) {
         "é\\f%20.tif",
         "g\n h.tif",
         "/i:\\j.tif",
+        "<GDAL_WMS>.tif",
     ];
     let rasters = (0..names.len()).map(|i| {
         let n = i as f64;
@@ -350,7 +351,7 @@ fn gdal_read_a_bigtiff() {
 #[test]
 fn gdal_shows_the_files_of_a_vrt_in_their_order() {
     let found = &golden::json(&path("gdal.json"))["files"]["vrt.vrt"];
-    let whole = grid(-5.0, -5.0, 14, 8, 0.1);
+    let whole = grid(-5.0, -6.0, 16, 9, 0.1);
     let (rasters, _) = vrt();
     let mut expected = Raster::new(whole, ["z", "n"]).unwrap();
     for raster in &rasters {
@@ -364,7 +365,7 @@ fn gdal_shows_the_files_of_a_vrt_in_their_order() {
                 .enumerate()
                 .filter(|(_, v)| **v != NODATA)
             {
-                to.cells_mut()[(y + i / 4) * 14 + x + i % 4] = v;
+                to.cells_mut()[(y + i / 4) * 16 + x + i % 4] = v;
             }
         }
     }

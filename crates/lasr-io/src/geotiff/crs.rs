@@ -2,12 +2,12 @@
 
 use lasr_core::crs::{
     Crs, CrsInfo, CrsKind, CrsSource, GEO_ASCII_PARAMS, GEO_DOUBLE_PARAMS, GEOGRAPHIC_TYPE,
-    GEOKEY_DIRECTORY, GeoKeyDirectory, LASF_PROJECTION, MAX_PARSED_WKT, MODEL_TYPE,
-    PROJECTED_CS_TYPE, USER_DEFINED, VERTICAL_CS_TYPE,
+    GEOKEY_DIRECTORY, GeoKey, GeoKeyDirectory, LASF_PROJECTION, MAX_PARSED_WKT, MODEL_TYPE,
+    PROJECTED_CS_TYPE, USER_DEFINED, VERTICAL_CS_TYPE, epsg, parse_wkt,
 };
 use lasr_core::record::Record;
 
-use super::{aux_xml_path, xml};
+use super::{aux_xml_path, vertical, xml};
 use crate::location::Location;
 
 /// `GTRasterTypeGeoKey`: 1 when the tie point is a corner of a cell, 2 when it
@@ -27,9 +27,29 @@ pub(super) struct Keys {
 /// revision of the keys is 1.1. Not the codes of GeoTIFF 1.0, among them 5103
 /// for NAVD88, which are no EPSG codes of a vertical CRS: with revision 1.0
 /// GDAL replaces them (5703) when it is asked for the vertical part, with 1.1
-/// it finds nothing. They are 5101 to 5106, 5109 to 5112 and 5171.
+/// it finds nothing.
 fn is_vertical_code(code: u16) -> bool {
-    (1..USER_DEFINED).contains(&code) && !matches!(code, 5101..=5112 | 5171)
+    (1..USER_DEFINED).contains(&code) && vertical::of_geotiff_1_0(code).is_none()
+}
+
+/// Whether EPSG gives this code to a CRS that is not vertical: in key 4096 it
+/// costs the whole CRS in GDAL, which reads one that EPSG does not know as an
+/// unknown vertical CRS. Some codes of GeoTIFF 1.0 are such CRS in EPSG, and
+/// GDAL reads them there as the vertical ones.
+fn is_another_crs(code: u32) -> bool {
+    let old = u16::try_from(code).is_ok_and(|c| vertical::of_geotiff_1_0(c).is_some());
+    !old && epsg::lookup(code).is_some_and(|entry| entry.kind != CrsKind::Vertical)
+}
+
+/// Whether GDAL finds the code of the horizontal part in keys with this
+/// `GTModelTypeGeoKey` (1024), `None` when there is none, when the part is
+/// `projected`, or else geographic.
+fn is_model_of(model: Option<u16>, projected: bool) -> bool {
+    match model {
+        Some(1) | Some(USER_DEFINED) | None => projected,
+        Some(2) => !projected,
+        _ => false,
+    }
 }
 
 /// How a file holds its CRS.
@@ -47,15 +67,15 @@ pub(super) fn projection(location: &Location, crs: Option<&Crs>) -> Projection {
     let Some(crs) = crs else {
         return Projection::default();
     };
+    let info = crs.info();
     if let CrsSource::GeoKeys(records) = crs.source()
-        && let Some(keys) = copied(records)
+        && let Some(keys) = copied(records, info)
     {
         return Projection {
             keys: Some(keys),
             ..Projection::default()
         };
     }
-    let info = crs.info();
     if let Some((keys, warning)) = coded(info) {
         return Projection {
             keys: Some(keys),
@@ -112,9 +132,16 @@ pub(super) fn projection(location: &Location, crs: Option<&Crs>) -> Projection {
     }
 }
 
+/// Whether the keys of a raster hold the EPSG codes of this CRS.
+pub(super) fn has_codes(crs: &Crs) -> bool {
+    coded(crs.info()).is_some()
+}
+
 /// The WKT of a CRS up to its first NUL, when it says something. One that GDAL
-/// refuses for its length is an error, with the reason: GDAL then does not open
-/// the raster for a program that asks for exceptions.
+/// refuses for its length, or that is no WKT that can be read, is an error,
+/// with the reason: GDAL then does not open the raster, or does not give its
+/// CRS, for a program that asks for exceptions; and it would take a path, an
+/// address or a code for the place or the name of a CRS.
 pub(super) fn wkt(crs: &Crs) -> Result<Option<&[u8]>, String> {
     let wkt = crs.wkt().unwrap_or_default();
     let end = wkt.iter().position(|&b| b == 0).unwrap_or(wkt.len());
@@ -126,7 +153,11 @@ pub(super) fn wkt(crs: &Crs) -> Result<Option<&[u8]>, String> {
             wkt.len()
         ));
     }
-    Ok(Some(wkt).filter(|w| !w.is_empty()))
+    if wkt.is_empty() {
+        return Ok(None);
+    }
+    parse_wkt(wkt).map_err(|e| format!("its CRS is not written: {e}"))?;
+    Ok(Some(wkt))
 }
 
 /// The key records of a LAS file as the tags of a raster, but for
@@ -134,9 +165,13 @@ pub(super) fn wkt(crs: &Crs) -> Result<Option<&[u8]>, String> {
 /// this raster is the corner of a cell; and but for the revision, 1.1 at least
 /// when there is a vertical code (see [`is_vertical_code`]). `None` when they are not whole, for
 /// then GDAL reads no CRS, or part of one: a directory with fewer keys than it
-/// declares or with none, values that lie beyond their record or in another,
-/// or a record that was not read.
-fn copied(records: &[Record]) -> Option<Keys> {
+/// declares or with none, a value in the directory that is not one, values that
+/// lie beyond their record, beyond the NUL that ends a text or in another
+/// record, or a record that was not read. Nor when the codes of the CRS are
+/// known (`info`) and GDAL would not find them: for the key of the model, for a
+/// vertical code that is none, or for a key that is there twice with two values,
+/// of which it takes the last and DM-36 the first.
+fn copied(records: &[Record], info: &CrsInfo) -> Option<Keys> {
     let payload = |id| {
         records
             .iter()
@@ -153,18 +188,38 @@ fn copied(records: &[Record]) -> Option<Keys> {
     {
         return None;
     }
+    let twice = |(i, key): (usize, &GeoKey)| {
+        let mut before = parsed.keys()[..i].iter();
+        before.any(|other| other.id == key.id && other != key)
+    };
+    if coded(info).is_some()
+        && (!is_model_of(
+            parsed.short(MODEL_TYPE),
+            info.horizontal_kind == Some(CrsKind::Projected),
+        ) || info.vertical.is_some_and(is_another_crs)
+            || parsed.keys().iter().enumerate().any(twice))
+    {
+        return None;
+    }
     let mut doubles = payload(GEO_DOUBLE_PARAMS).unwrap_or(Some(&[]))?.to_vec();
     doubles.truncate(doubles.len() / 8 * 8);
     let mut ascii = payload(GEO_ASCII_PARAMS).unwrap_or(Some(&[]))?.to_vec();
+    let text = ascii.iter().position(|&b| b == 0).unwrap_or(ascii.len());
     for key in parsed.keys() {
         let held = match key.location {
-            0 => continue,
+            0 if key.count == 1 => continue,
             GEOKEY_DIRECTORY => directory.len() / 2,
             GEO_DOUBLE_PARAMS => doubles.len() / 8,
             GEO_ASCII_PARAMS => ascii.len(),
             _ => return None,
         };
         if usize::from(key.value) + usize::from(key.count) > held {
+            return None;
+        }
+        // What GDAL holds of the texts ends at the first NUL. A key that starts
+        // on it has no text.
+        let start = usize::from(key.value);
+        if key.location == GEO_ASCII_PARAMS && start >= text && (start > text || key.count > 1) {
             return None;
         }
     }
@@ -214,11 +269,16 @@ fn coded(info: &CrsInfo) -> Option<(Keys, Option<String>)> {
         _ => return None,
     };
     let horizontal = key(info.horizontal)?;
-    let vertical = key(info.vertical);
+    let another = info.vertical.filter(|&v| is_another_crs(v));
+    let vertical = key(info.vertical).filter(|_| another.is_none());
     let warning = (vertical.is_none() && info.kind == Some(CrsKind::Compound)).then(|| {
+        let reason = match another {
+            Some(code) => format!("EPSG:{code} is no vertical CRS"),
+            None => "it has no EPSG code that a GeoTIFF key can hold".into(),
+        };
         format!(
-            "the vertical part of its CRS is not written: it has no EPSG code that a GeoTIFF key \
-             can hold; its horizontal part is, as EPSG:{horizontal}"
+            "the vertical part of its CRS is not written: {reason}; its horizontal part is, as \
+             EPSG:{horizontal}"
         )
     });
     let mut keys = vec![

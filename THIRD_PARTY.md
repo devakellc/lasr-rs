@@ -13,7 +13,12 @@ listed here names its origin and license in a comment at its top as well.
 | `crates/lasr-algo/src/filter/flags.rs` | The arguments, the bounds and the combination of the reader flags (spec FX-7): `LASfilter::parse` and the criteria of its flags; `LASpoint::get_scan_angle` | LASlib and LASzip, `src/vendor/LASlib/lasfilter.cpp` and `src/vendor/LASzip/laspoint.hpp` of lasR | `c16f7aa9` (`v0.23`) | LGPL-2.1; Apache-2.0 |
 | `crates/lasr-algo/src/metric.rs` | The names and formulas of the metrics (spec FX-10, FX-11): `MetricManager` | lasR, `src/LASRcore/Metrics.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-algo/src/counts.rs` | What `summarise` counts and the bins of its histograms (spec ST-3): `LASRsummary::process`, `merge` | lasR, `src/LASRstages/summary.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
+| `crates/lasr-algo/src/delaunay/` | The Delaunay triangulation: the sweep by distance from a centre, the hull with its hash and the turning of sides (spec AL-1): `Delaunator::Delaunator`, `legalize`, `hash_key`, `add_triangle`, `link`. The tests of `clockwise` and `in_circle` are not ported; the sweep differs as the head of `sweep.rs` says | delaunator, as patched in lasR, `src/vendor/delaunator/delaunator.cpp` | `c16f7aa9` (`v0.23`) | MIT, Copyright (c) 2018 Volodymyr Bilonenko |
+| `crates/lasr-algo/src/delaunay/incremental.rs` | The Delaunay triangulation to which points are added, with triangles that can be frozen (spec AL-6 to AL-8): the outer square, `addPointInside`, `addPointInEdge`, `legalize`, `flip` and the frozen triangles of `Triangulation`. The tests, the search for a triangle and the notes of changes are not ported | hporro, as changed in lasR, `src/vendor/hporro/delaunay.cpp` and `delaunay.h` | `c16f7aa9` (`v0.23`) | MIT, Copyright (c) 2020 Heinich Porro, Copyright (c) 2026 Jean-Romain Roussel |
 | `crates/lasr-algo/src/attributes.rs` | Which names a stage that adds, edits, keeps or removes attributes accepts, and the value an edit stores (spec ST-4 to ST-7) | lasR, `src/LASRstages/addattribute.cpp`, `edit.cpp` and `addrgb.h`, `src/LASRcore/PointCloud.cpp`, `src/LASRreaders/PointSchema.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
+| `crates/lasr-algo/src/focal.rs` | The window of `focal`, its order and its functions (spec ST-21): `Raster::focal`, `LASRfocal` | lasR, `src/LASRcore/Raster.cpp` and `src/LASRstages/focal.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
+| `crates/lasr-algo/src/pit_fill.rs` | The filling of cavities and spikes (spec ST-22): `chm_prep` and its functions, by Benoît St-Onge, Geophoton inc. | [chm_prep](https://github.com/Geophoton-inc/chm_prep), version of 2 October 2023, with the changes of lasR, `src/vendor/geophoton/chm_prep.cpp` and `src/LASRstages/pitfill.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
+| `crates/lasr-algo/src/sampling.rs`, `sampling/poisson.rs`, `isolated.rs`, `sorting.rs` | Which points the stages on voxels and cells keep, classify and in which order they put them (spec FX-17 to FX-22): `LASRsamplingvoxels`, `LASRsamplingpixels`, `LASRsamplingpoisson`, `LASRfiltergrid`, `LASRivf` and `LASRsort`, but not their registries of voxels nor their random numbers | lasR, `src/LASRstages/sampling.cpp`, `filter.cpp`, `ivf.cpp` and `sort.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-io/src/las/header.rs` | Which faults of a LAS header are errors and which are tolerated (spec IO-22, IO-24): `LASreaderLAS::open` and `LASheader::check` | LASlib, `src/vendor/LASlib/lasreader_las.cpp` and `lasdefinitions.hpp` of lasR | `c16f7aa9` (`v0.23`) | LGPL-2.1 |
 | `crates/lasr-io/src/las/records.rs` | Variable-length records that the header counts but that do not fit before the points, and payloads cut at the point data, with a warning (IO-24) | LASlib, `src/vendor/LASlib/lasreader_las.cpp` of lasR | `c16f7aa9` (`v0.23`) | LGPL-2.1 |
 | `crates/lasr-core/src/attribute.rs` (`extra_bytes_size`) | The size of an extra-bytes descriptor, deprecated and reserved types included (`LASattribute::get_size`) | LASzip, `src/vendor/LASzip/lasattributer.hpp` of lasR | `c16f7aa9` (`v0.23`) | Apache-2.0 |
@@ -26,3 +31,60 @@ listed here names its origin and license in a comment at its top as well.
 | `crates/lasr-engine/src/pipeline/` | The rules of a pipeline document: which stages, keys, defaults and orders are accepted (`Engine::parse`, `api::execute`, `get_vector` and the `set_parameters` of the stages of phase 2), and the arguments and checks of the constructors | lasR, `src/LASRcore/parser.cpp`, `src/LASRcore/Stage.h`, `src/LASRapi/execute.cpp`, `api.h` and `api.cpp`, `src/LASRstages/` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-engine/src/result.rs` | The shape of the result JSON (`Engine::to_json`, `LASRsummary::to_json`, `StageWriter::to_json`) | lasR, `src/LASRcore/Engine.cpp`, `src/LASRcore/Stage.cpp`, `src/LASRstages/summary.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
 | `crates/lasr-engine/src/output/`, `crates/lasr-engine/src/progress.rs` | The tags of output names and their rounding (`StageWriter::make_output_name`, `clean_copc_ext`), the percentage of the progress file, the head of the log and the columns of the timings | lasR, `src/LASRcore/Stage.cpp`, `src/LASRcore/Profiler.cpp`, `src/LASRapi/execute.cpp`, `src/LASRstages/writelas.cpp` | `c16f7aa9` (`v0.23`) | GPL-3.0 |
+
+## Notice of delaunator
+
+Its license asks that this text stays with what was translated from it.
+
+```text
+MIT License
+
+Copyright (c) 2018 Volodymyr Bilonenko
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Notice of hporro
+
+Its license asks the same.
+
+```text
+MIT License
+
+Copyright (c) 2020 Heinich Porro
+Copyright (c) 2026 Jean-Romain Roussel
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

@@ -24,7 +24,8 @@ fn lines(vrt: &str) -> Vec<String> {
                 .strip_prefix("  <GeoTransform>")
                 .and_then(|l| l.strip_suffix("</GeoTransform>"))
             else {
-                return line.replace("\"256\"", "\"512\"");
+                // And the `./` before a name.
+                return line.replace("\"256\"", "\"512\"").replace("\">./", "\">");
             };
             let numbers = numbers
                 .split(',')
@@ -69,7 +70,7 @@ fn each_band_lists_every_file() {
         grid(-2.0, -7.0, 600, 4, 0.1),
         grid(1e6, 1e6, 1, 1, 0.1),
     ];
-    let names = ["a&b.tif", " c.tif", "NITF_IM:0:d.tif"];
+    let names = ["a&b.tif", " c.tif", "NITF_IM:0:\r.tif"];
     let vrt = text(&grids, &names, &["x<y", ""], None);
     assert_eq!(
         vrt.matches("<SourceFilename relativeToVRT=\"1\">").count(),
@@ -79,9 +80,9 @@ fn each_band_lists_every_file() {
     for part in [
         "rasterXSize=\"1000006\" rasterYSize=\"1000008\"",
         "<Description>x&lt;y</Description>",
-        ">a&amp;b.tif<",
-        ">&#32;c.tif<",
-        ">./NITF_IM:0:d.tif<",
+        ">./a&amp;b.tif<",
+        ">./&#32;c.tif<",
+        ">./NITF_IM:0:&#13;.tif<",
         "<DstRect xOff=\"0\" yOff=\"1000004\" xSize=\"3\" ySize=\"2\" />",
         "<DstRect xOff=\"3\" yOff=\"1000004\" xSize=\"600\" ySize=\"4\" />",
         "<DstRect xOff=\"1000005\" yOff=\"0\" xSize=\"1\" ySize=\"1\" />",
@@ -115,6 +116,33 @@ fn the_crs_of_a_vrt_is_a_wkt_or_codes() {
     let user = las_crs("synthetic/crs/geotiff_user_defined.las").unwrap();
     assert_eq!(of(&user), (None, 1));
     assert_eq!(of(&Crs::from_wkt("A".repeat(100_001))), (None, 1));
+    for no_wkt in ["PROJCS[\"a\"", "/etc/passwd", "EPSG:3857", "http://a.b/c"] {
+        assert_eq!(of(&Crs::from_wkt(no_wkt)), (None, 1), "{no_wkt}");
+    }
+    // A vertical code that GDAL does not know would cost the whole CRS.
+    for (vertical, expected, warnings) in [
+        (5703, "EPSG:26917+5703", 0),
+        (5103, "EPSG:26917+5703", 0),
+        (5001, "EPSG:26917", 1),
+        (99_999, "EPSG:26917", 1),
+    ] {
+        let crs = Crs::from_codes(Some(26917), Some(vertical));
+        assert_eq!(of(&crs), (Some(expected.into()), warnings), "{vertical}");
+    }
+    // DM-37: the code given with a WKT, as in the keys of the files.
+    let text = |code| lasr_core::crs::epsg::lookup(code).unwrap().wkt;
+    let given = |code, wkt| {
+        let crs = Crs::given(Some(code), Some(wkt)).unwrap().unwrap().crs;
+        let (srs, warnings) = of(&crs);
+        assert_eq!(warnings, 0);
+        srs.unwrap()
+    };
+    let nad83 = |zone| format!("PROJCS[&quot;NAD83 / UTM zone {zone}");
+    assert!(given(26918, text(26917)).starts_with(&nad83("18N")));
+    assert!(given(26917, text(26917)).starts_with(&nad83("17N")));
+    assert_eq!(given(9473, text(26917)), "EPSG:9473");
+    // No key can hold it: the files have the WKT as well.
+    assert!(given(99_999, text(26917)).starts_with(&nad83("17N")));
     assert_eq!(of(&Crs::from_wkt(" ")), (None, 0));
 }
 
@@ -129,6 +157,10 @@ fn files_that_make_no_raster_are_refused() {
     assert!(new(&[one], &[]).unwrap_err().contains("no raster"));
     let error = new(&[one, grid(0.0, 0.0, 2, 2, 2.0)], &["a"]).unwrap_err();
     assert!(error.contains("do not lie on one grid"), "{error}");
+    // Where an f64 cannot tell two cells.
+    let small = |x| grid(x, 0.0, 2, 2, 1e-4);
+    let error = new(&[small(1e15), small(1e15 + 3.0)], &["a"]).unwrap_err();
+    assert!(error.contains("do not lie on one grid"), "{error}");
     let far = grid(3e9, 0.0, 2, 2, 1.0);
     let error = new(&[one, far], &["a"]).unwrap_err();
     assert!(error.contains("3000000002 cells"), "{error}");
@@ -136,4 +168,7 @@ fn files_that_make_no_raster_are_refused() {
     assert_eq!(plan.size(), [2, 2]);
     let error = plan.write(&["b.tif"], Vec::new()).unwrap_err();
     assert!(error.to_string().contains("planned for 2"), "{error}");
+    let error = plan.write(&["b.tif", "a<VRTDataset.tif"], Vec::new());
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("for the text of a VRT"), "{error}");
 }

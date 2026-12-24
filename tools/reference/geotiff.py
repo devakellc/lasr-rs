@@ -36,6 +36,10 @@ of zeros here, and only that tile is read.
 files that it lists after it made overviews, a mask and statistics of a raster
 of ones; what it reads when they lie beside a raster of twos; and which of them
 are left when it creates a raster in the place of another.
+
+`vertical_codes` holds the first and the last code of each row of codes that are
+vertical CRS of EPSG for GDAL, and the codes of GeoTIFF 1.0 that it reads in key
+4096 as others, which a VRT must name instead.
 """
 
 import argparse
@@ -43,6 +47,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import sys
 import tempfile
 import xml.etree.ElementTree as ElementTree
@@ -53,7 +58,7 @@ sys.path.insert(0, str(HERE))
 import golden  # noqa: E402  (the codes of a CRS)
 
 import numpy as np  # noqa: E402
-from osgeo import gdal  # noqa: E402
+from osgeo import gdal, osr  # noqa: E402
 
 FILES = golden.GOLDEN / "geotiff"
 OUTPUT = FILES / "gdal.json"
@@ -187,6 +192,36 @@ def beside(tmp: Path) -> dict:
             "read_with_those_of_an_old_raster": read, "left_by_create": left}
 
 
+def vertical_codes(tmp: Path) -> dict:
+    rows = []
+    # Most codes are none, which is no error here.
+    osr.DontUseExceptions()
+    gdal.PushErrorHandler("CPLQuietErrorHandler")
+    for code in range(1, 32767):
+        srs = osr.SpatialReference()
+        if srs.ImportFromEPSG(code) == 0 and srs.IsVertical() and not srs.IsCompound():
+            if rows and rows[-1][1] + 1 == code:
+                rows[-1][1] = code
+            else:
+                rows.append([code, code])
+    # The file of keys 3072 and 4096 with other codes in the second.
+    data = (FILES / "crs_keys_old_vertical.tif").read_bytes()
+    key = struct.pack("<4H", 4096, 0, 1, 5103)
+    assert data.count(key) == 1
+    path = tmp / "old.tif"
+    old = []
+    for code in range(5001, 5200):
+        path.write_bytes(data.replace(key, struct.pack("<4H", 4096, 0, 1, code)))
+        # None for two codes, which GDAL then finds no CRS for.
+        srs = gdal.Open(str(path)).GetSpatialRef()
+        today = srs.GetAuthorityCode("VERT_CS") if srs is not None else None
+        if today is not None and int(today) != code:
+            old.append([code, int(today)])
+    gdal.PopErrorHandler()
+    osr.UseExceptions()
+    return {"epsg": rows, "geotiff_1_0": old}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true",
@@ -203,12 +238,16 @@ def main() -> int:
         found["vrt.vrt"] = vrt(tmp)
         found["past_4_gib"] = past_4_gib(tmp)
         companions = beside(tmp)
+        codes = vertical_codes(tmp)
     made = json.dumps({
         "comment": "Written by tools/reference/geotiff.py. Do not edit.",
         "tools": {"gdal": gdal.VersionInfo("RELEASE_NAME")},
         "files": found,
         "beside": companions,
+        "vertical_codes": "CODES",
     }, indent=2) + "\n"
+    # On one line, for they are many.
+    made = made.replace('"CODES"', json.dumps(codes))
     if args.check:
         if not OUTPUT.exists() or OUTPUT.read_text("utf-8") != made:
             print("tests/golden/geotiff/gdal.json would change", file=sys.stderr)

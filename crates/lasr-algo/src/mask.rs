@@ -19,6 +19,24 @@ impl Mask {
         Self { words, len }
     }
 
+    /// No point of `len`.
+    pub(crate) fn none(len: usize) -> Self {
+        let words = vec![0; len.div_ceil(64)];
+        Self { words, len }
+    }
+
+    /// Keeps a point that is below `len`.
+    pub(crate) fn insert(&mut self, point: usize) {
+        debug_assert!(point < self.len);
+        self.words[point / 64] |= 1 << (point % 64);
+    }
+
+    /// Drops a point that is below `len`.
+    pub(crate) fn remove(&mut self, point: usize) {
+        debug_assert!(point < self.len);
+        self.words[point / 64] &= !(1 << (point % 64));
+    }
+
     /// The points for which `keep` is true.
     pub fn from_fn(len: usize, mut keep: impl FnMut(usize) -> bool) -> Self {
         let mut mask = Self {

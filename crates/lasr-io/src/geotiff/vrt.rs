@@ -4,14 +4,17 @@
 use std::io::{self, Write};
 
 use lasr_core::NODATA;
-use lasr_core::crs::Crs;
+use lasr_core::crs::{Crs, CrsSource, parse_wkt};
 use lasr_core::grid::Grid;
 use lasr_core::raster::TILE_SIZE;
 
-use super::{MOST, crs, refused, xml};
+use super::{MOST, crs, refused, vertical, xml};
 use crate::error::Error;
 use crate::location::Location;
 use crate::warning::{Warning, WarningKind};
+
+/// Where GDAL finds this in the name of a file, it reads the name and no file.
+const TEXT_OF_A_VRT: &str = "<VRTDataset";
 
 /// Everything that a VRT says but for the names of its files.
 #[derive(Clone, Debug)]
@@ -86,19 +89,17 @@ impl VrtPlan {
             "<VRTDataset rasterXSize=\"{}\" rasterYSize=\"{}\">\n",
             size[0], size[1]
         );
-        let mut warnings = Vec::new();
-        match srs(crs) {
-            Ok(Some(srs)) => {
-                head += "  <SRS>";
-                xml::push(&mut head, &srs);
-                head += "</SRS>\n";
-            }
-            Ok(None) => {}
-            Err(reason) => warnings.push(Warning {
-                location: location.clone(),
-                kind: WarningKind::CrsNotWritten { reason },
-            }),
+        let (srs, lost) = srs(crs);
+        if let Some(srs) = srs {
+            head += "  <SRS>";
+            xml::push(&mut head, &srs);
+            head += "</SRS>\n";
         }
+        let warning = |reason| Warning {
+            location: location.clone(),
+            kind: WarningKind::CrsNotWritten { reason },
+        };
+        let warnings = lost.map(warning).into_iter().collect();
         head += &format!("  <GeoTransform>{xmin}, {r}, 0, {ymax}, 0, -{r}</GeoTransform>\n");
         Ok(Self {
             location: location.clone(),
@@ -126,8 +127,9 @@ impl VrtPlan {
     ///
     /// # Errors
     ///
-    /// Those of `out`, and another number of names than of grids, a fault of
-    /// the caller.
+    /// Those of `out`; a name that holds `<VRTDataset`, which GDAL would not
+    /// take for the name of a file; and another number of names than of grids,
+    /// a fault of the caller.
     pub fn write<S: AsRef<str>>(&self, names: &[S], mut out: impl Write) -> Result<(), Error> {
         if names.len() != self.places.len() {
             return Err(refused(
@@ -136,6 +138,15 @@ impl VrtPlan {
                     "{} files were named, and it was planned for {}",
                     names.len(),
                     self.places.len()
+                ),
+            ));
+        }
+        if let Some(name) = names.iter().find(|n| n.as_ref().contains(TEXT_OF_A_VRT)) {
+            return Err(refused(
+                &self.location,
+                format!(
+                    "GDAL takes the name {:?} for the text of a VRT, for it holds {TEXT_OF_A_VRT}",
+                    name.as_ref()
                 ),
             ));
         }
@@ -166,11 +177,9 @@ impl VrtPlan {
                 text.clear();
                 text += "    <ComplexSource>\n      <SourceFilename relativeToVRT=\"1\">";
                 let file = file.as_ref();
-                // What GDAL could take for the name of one of its drivers, or
-                // a drive, and not for that of a file.
-                if file.contains(':') {
-                    text += "./";
-                }
+                // Else GDAL could take it for the name of one of its drivers
+                // or for a drive, and not for that of a file.
+                text += "./";
                 xml::push(&mut text, file);
                 text += &format!(
                     "</SourceFilename>\n      <SourceBand>{band}</SourceBand>\n      \
@@ -188,24 +197,50 @@ impl VrtPlan {
     }
 }
 
-/// The CRS as GDAL reads it from a text: its WKT, else its EPSG codes. The
-/// error says why there is none.
-fn srs(crs: Option<&Crs>) -> Result<Option<String>, String> {
+/// The CRS as GDAL reads it from a text: its WKT, else its EPSG codes. And what
+/// is lost of it.
+fn srs(crs: Option<&Crs>) -> (Option<String>, Option<String>) {
     let Some(crs) = crs else {
-        return Ok(None);
+        return (None, None);
     };
-    if let Some(wkt) = crs::wkt(crs)? {
-        return Ok(Some(xml::text(wkt).into_owned()));
-    }
     let info = crs.info();
+    // The code given with a WKT is the one that the files hold as keys (DM-37).
+    let by_code;
+    let crs = match crs.source() {
+        CrsSource::Wkt(wkt)
+            if crs::has_codes(crs)
+                && parse_wkt(wkt).is_ok_and(|of_wkt| {
+                    [of_wkt.horizontal, of_wkt.vertical] != [info.horizontal, info.vertical]
+                }) =>
+        {
+            by_code = Crs::from_codes(info.horizontal, info.vertical);
+            &by_code
+        }
+        _ => crs,
+    };
+    match crs::wkt(crs) {
+        Ok(Some(wkt)) => return (Some(xml::text(wkt).into_owned()), None),
+        Ok(None) => {}
+        Err(reason) => return (None, Some(reason)),
+    }
     match (info.horizontal, info.vertical) {
-        (Some(h), Some(v)) => Ok(Some(format!("EPSG:{h}+{v}"))),
-        (Some(h), None) => Ok(Some(format!("EPSG:{h}"))),
-        (None, _) if info.kind.is_none() => Ok(None),
-        (None, _) => Err(
-            "its CRS is not written: it is known by GeoTIFF keys alone, or by a vertical code; \
-             the files that it lists hold what a GeoTIFF file can"
-                .into(),
-        ),
+        (Some(h), None) => (Some(format!("EPSG:{h}")), None),
+        (Some(h), Some(v)) => match vertical::epsg(v) {
+            Some(v) => (Some(format!("EPSG:{h}+{v}")), None),
+            None => {
+                let lost = format!(
+                    "the vertical part of its CRS is not written: EPSG:{v} is not known to be a \
+                     vertical CRS, and GDAL would read none at all; its horizontal part is, as \
+                     EPSG:{h}"
+                );
+                (Some(format!("EPSG:{h}")), Some(lost))
+            }
+        },
+        (None, _) if info.kind.is_none() => (None, None),
+        (None, _) => {
+            let lost = "its CRS is not written: it is known by GeoTIFF keys alone, or by a \
+                        vertical code; the files that it lists hold what a GeoTIFF file can";
+            (None, Some(lost.into()))
+        }
     }
 }
