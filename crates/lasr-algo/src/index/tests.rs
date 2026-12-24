@@ -113,7 +113,9 @@ fn squared<const D: usize>(scale: [f64; D], from: [f64; D], to: [i32; D]) -> f64
         } else {
             ratio
         };
-        sum += ((from[axis] - f64::from(to[axis])) * ratio).powi(2);
+        // Not `powi`, whose last digit differs between platforms.
+        let d = (from[axis] - f64::from(to[axis])) * ratio;
+        sum += d * d;
     }
     sum
 }
