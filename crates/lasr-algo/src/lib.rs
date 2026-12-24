@@ -56,7 +56,7 @@ pub use filter::{Condition, Head, ReaderFilter, StageFilter};
 pub use mask::Mask;
 pub use metric::{Function, Metric, MetricSet, Sample};
 pub use operand::{Operand, Unread, UnreadOnce};
-pub use voxels::{CellError, Coordinates};
+pub use voxels::{CellError, Coordinates, check_between};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

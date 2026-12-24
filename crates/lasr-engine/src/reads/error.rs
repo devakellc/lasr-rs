@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use lasr_algo::{AttributeError, Unread};
+use lasr_algo::{AttributeError, CellError, Unread};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Warning};
@@ -45,6 +45,15 @@ pub enum ReadError {
         stage: StageName,
         /// Why.
         error: lasr_core::Error,
+    },
+    /// A stage whose voxels or cells are too fine for the points of a source (FX-17).
+    Cells {
+        /// The stage.
+        stage: StageName,
+        /// The source.
+        source: String,
+        /// Why.
+        error: CellError,
     },
     /// A file that would hold GPS times of two encodings, and whose stage states
     /// none (IO-27, D137, D140).
@@ -149,6 +158,11 @@ impl fmt::Display for ReadError {
                 error,
             } => write!(f, "{stage}, on the points of {source}: {error}"),
             Self::Stage { stage, error } => write!(f, "{stage}: {error}"),
+            Self::Cells {
+                stage,
+                source,
+                error,
+            } => write!(f, "{stage}, on the points of {source}: {error}"),
             Self::GpsTimes {
                 stage,
                 chunk,
@@ -187,6 +201,7 @@ impl std::error::Error for ReadError {
             Self::Unopened(error) => Some(&**error),
             Self::Attribute { error, .. } => Some(error),
             Self::Stage { error, .. } => Some(error),
+            Self::Cells { error, .. } => Some(error),
             Self::Output(error) => Some(error),
             _ => None,
         }
@@ -221,13 +236,11 @@ pub enum ReadWarning {
         /// The sources with times of each.
         sources: GpsSources,
     },
-    /// A stage that takes the points in their order in a run of several chunks, and keeps
-    /// other points than in a run of one (D272).
+    /// A `sampling_poisson` that takes the points in their order in a run of several
+    /// chunks, and keeps other points than in a run of one (D272).
     DependsOnChunks {
         /// The stage.
         stage: StageName,
-        /// Whether it is a `sampling_poisson`, which does so whatever the files.
-        is_poisson: bool,
     },
 }
 
@@ -250,20 +263,12 @@ impl fmt::Display for ReadWarning {
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
             ),
-            Self::DependsOnChunks { stage, is_poisson } => {
-                write!(
-                    f,
-                    "{stage} takes the points in their order (`shuffle_size` 0): which ones it \
-                     keeps depends on how the run is cut into chunks, "
-                )?;
-                f.write_str(if *is_poisson {
-                    "and two on either side of an edge can be nearer than its distance; \
-                     a random order avoids both"
-                } else {
-                    "since each reads its own file first, and a voxel or a cell across an edge \
-                     can keep a point of each file; a random order avoids that"
-                })
-            }
+            Self::DependsOnChunks { stage } => write!(
+                f,
+                "{stage} takes the points in their order (`shuffle_size` 0): which ones it keeps \
+                 depends on how the run is cut into chunks, and two on either side of an edge \
+                 can be nearer than its distance; a random order avoids both"
+            ),
         }
     }
 }

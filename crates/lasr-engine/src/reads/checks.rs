@@ -11,7 +11,7 @@ use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::{Crs, Schema};
 use lasr_io::las::PointFormat;
-use lasr_io::{ChunkWarnings, Location};
+use lasr_io::{CatalogSource, ChunkWarnings, Location};
 
 use super::error::{GpsSources, ReadError, ReadWarning};
 use super::far::Fit;
@@ -77,18 +77,54 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
-/// Whether a stage takes the points in their order, of which it keeps the first. What a
-/// `sampling_poisson` leaves then depends on how the run is cut, whatever the buffer
-/// (D272); what the others leave where two chunks read the same files in another order,
-/// as chunks by file do, each its own file first.
-fn keeps_the_first(operation: &Operation) -> bool {
-    matches!(
-        operation,
-        Operation::SamplingPoisson { shuffle_size, .. }
-        | Operation::SamplingVoxel { shuffle_size, .. }
-        | Operation::SamplingPixel { method: PixelMethod::Random, shuffle_size, .. }
-            if *shuffle_size <= 0
-    )
+/// Whether a stage is a `sampling_poisson` in the order of the points: what it leaves
+/// depends on how the run is cut, whatever the buffer (D272).
+fn depends_on_chunks(operation: &Operation) -> bool {
+    matches!(operation, Operation::SamplingPoisson { shuffle_size, .. } if *shuffle_size <= 0)
+}
+
+/// The sizes of the voxels or cells of a stage along X, Y and Z, where it has some whose
+/// number goes by the coordinates (FX-17); a cell has none along Z.
+fn cells(operation: &Operation) -> Option<[Option<f64>; 3]> {
+    match operation {
+        Operation::SamplingVoxel { res, .. } => Some([Some(*res); 3]),
+        Operation::SamplingPixel { res, .. } | Operation::FilterGrid { res, .. } => {
+            Some([Some(*res), Some(*res), None])
+        }
+        Operation::ClassifyWithIvf { res, .. } => Some(res.map(Some)),
+        _ => None,
+    }
+}
+
+/// That the voxels and cells of the stages before `stopped` can be told apart in the box
+/// that a source declares, at one place of it at least (EN-10): what its points say more
+/// is known in the run.
+fn too_fine(
+    plan: &ReadPlan<'_>,
+    source: &CatalogSource,
+    stopped: Option<usize>,
+) -> Result<(), ReadError> {
+    if source.point_count() == Some(0) {
+        return Ok(());
+    }
+    let bounds = source.bounds();
+    let ends = [
+        Some([bounds.xmin(), bounds.xmax()]),
+        Some([bounds.ymin(), bounds.ymax()]),
+        source.z(),
+    ];
+    let before = plan.pipeline.stages().iter().enumerate();
+    for (index, stage) in before.take(stopped.unwrap_or(usize::MAX)) {
+        let sizes = cells(stage.operation()).into_iter().flatten().zip(ends);
+        for (size, ends) in sizes.filter_map(|(size, ends)| size.zip(ends)) {
+            lasr_algo::check_between(size, ends).map_err(|error| ReadError::Cells {
+                stage: name(plan.pipeline, index),
+                source: source.location().to_string(),
+                error,
+            })?;
+        }
+    }
+    Ok(())
 }
 
 /// The value by which a `sampling_pixel` chooses.
@@ -263,13 +299,14 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
-    // The stages that take the points in their order, how many chunks come to each,
-    // and whether one has them in another order than the catalog has the sources.
-    let ordered = (0..).zip(plan.pipeline.stages());
-    let mut ordered: Vec<(usize, &Operation, usize, bool)> = ordered
-        .filter(|(_, stage)| keeps_the_first(stage.operation()))
-        .map(|(index, stage)| (index, stage.operation(), 0, false))
+    // How many chunks come to each stage that depends on them.
+    let depending = (0..).zip(plan.pipeline.stages());
+    let mut depending: Vec<(usize, usize)> = depending
+        .filter(|(_, stage)| depends_on_chunks(stage.operation()))
+        .map(|(index, _)| (index, 0))
         .collect();
+    // The sources whose boxes the voxels and cells were checked for.
+    let mut boxes = HashSet::new();
     let mut fit = Fit::new(plan);
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
@@ -277,14 +314,8 @@ pub(super) fn chunks(
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
-        if !ordered.is_empty() {
-            let is_turned = !chunk.sources().is_sorted_by_key(|source| source.index);
-            for (stage, _, chunks, turned) in &mut ordered {
-                if stopped.is_none_or(|stopped| stopped > *stage) {
-                    *chunks += 1;
-                    *turned |= is_turned;
-                }
-            }
+        for (stage, chunks) in &mut depending {
+            *chunks += usize::from(stopped.is_none_or(|stopped| stopped > *stage));
         }
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
@@ -304,6 +335,9 @@ pub(super) fn chunks(
         }
 
         for source in chunk.sources() {
+            if source.core && boxes.insert((source.index, stopped)) {
+                too_fine(plan, &sources[source.index], stopped)?;
+            }
             read.add(source.index, sources[source.index].gps_encoding());
         }
         for writer in &mut writers {
@@ -355,15 +389,10 @@ pub(super) fn chunks(
             sources,
         });
     }
-    for (stage, operation, chunks, turned) in ordered {
-        let is_poisson = matches!(operation, Operation::SamplingPoisson { .. });
-        if chunks > 1 && (is_poisson || turned) {
-            warnings.push(ReadWarning::DependsOnChunks {
-                stage: name(plan.pipeline, stage),
-                is_poisson,
-            });
-        }
-    }
+    let several = depending.into_iter().filter(|&(_, chunks)| chunks > 1);
+    warnings.extend(several.map(|(stage, _)| ReadWarning::DependsOnChunks {
+        stage: name(plan.pipeline, stage),
+    }));
     warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
     Ok(())
 }

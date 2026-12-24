@@ -41,7 +41,7 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Product, describe};
+use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split};
@@ -672,6 +672,13 @@ impl<'c> ReadPlan<'c> {
     /// The attributes to decode.
     pub fn decoded(&self) -> &Decoded {
         &self.decoded
+    }
+
+    /// Whether a stage goes by the points around a point (FX-17 to FX-21), of equal ones
+    /// by the first.
+    pub(crate) fn goes_by_neighbours(&self) -> bool {
+        let mut loads = self.descriptions.iter().map(|d| d.loads);
+        loads.any(|loads| loads == Some(Loads::Neighbours))
     }
 
     /// What the stages say of themselves, in order.

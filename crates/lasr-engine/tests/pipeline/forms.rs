@@ -464,7 +464,11 @@ fn values_that_are_refused() {
         ),
         (
             json!({"algoname": "classify_with_ivf", "n": -1}),
-            "`n` must be a number of points from 0",
+            "`n` must be a number of points from 0 to 4294967295",
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "n": 5_000_000_000u64}),
+            "`n` must be a number of points from 0 to 4294967295",
         ),
         (
             json!({"algoname": "classify_with_ivf", "class": 256}),

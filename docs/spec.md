@@ -349,6 +349,7 @@ with evidence; the step is named.
 | D325 | The points on the outer edges of the cells of `spikefree` | The kernel takes the box of the run, not its corner alone, and a point on the south or east edge belongs to the last row or column, as in lasR and in a raster of the run (V287). The edges of a chunk change nothing, so that the cut does not matter. In a cell of its own such a point looks like sparse cover and freezes large triangles: 4 of 14,400 cells differed, by up to 5.7 m, with 48 points on these edges. Adds to D306 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D339 | The buffer of a chunk whose pipeline has several stages in a row that look at neighbours | The sum of what the stages need, not the largest as in lasR, so that the last of them sees points that the earlier ones have judged with all their neighbours. On `Topography.las` in chunks of 47 m, `sampling_pixel` and then `classify_with_ivf` give the 3,358 points of one chunk with the sum and 3,355 with the largest. It costs more points to read, never fewer: a larger `buffer` of the user still counts (EN-15). Answers OQ-325 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D340 | The cells at the rim of a circle query, for the stages that keep, drop or judge points by cells | Query chunks ask for the diagonal of a cell, not its side, so that every cell that holds a point of the query is whole (FX-17, V363). A point that is missed there changes which points are kept or how they are classified, not the value of a cell that the query cuts anyway. D143, the owner's decision of 2026-12-22 for the cells of `rasterize`, stands and is not touched. It costs more area to read, 5 to 24 % in the cases of OQ-94; for these stages, computed from the needs, 5 % for a radius of 15 m and cells of 1 m, 4 % for 100 m and 5 m, and 10 % for `classify_with_ivf` with 15 m and 1 m. Queries of rectangles ask for the same | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D345 | Which of several points with the same value a cell keeps | The first in the order of the catalog: the source, then the place in it, whatever chunk looks. Chunks by file, each of which reads its own file first, thus keep the same point as one chunk, and one chunk keeps lasR's. Before, each kept that of its own file, and a cell across the edge of two files two points: overlapping halves of `Topography.las`, `sampling_pixel` at 5 m with `min` of `ReturnNumber`, kept 3,652 where one chunk keeps 3,042, and `MixedConifer.las` in two tiles, `filter_grid` at 20 m with `min`, 28 against 25. A loaded chunk with such a stage has its points in that order (EN-26), so that it holds for a `shuffle_size` of 0 and behind a `sort` too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3793,11 +3794,14 @@ Before reading any point the planner decides what to read and how.
   `-depth` and without (IO-34). They are reported when the units of the chunk
   are listed. What a local source says is known here: a local COPC file is
   opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
-  so that a damaged page is refused. Whether a file can be written where an
-  output goes, on a full disk or in a directory without the permission, is not
-  looked at here: only a write shows it, and `lasr plan` makes none. When a run
-  starts, and before it reads, a file is made in the directory of every output,
-  and is gone at once: this finds the directory, not the disk that fills later.
+  so that a damaged page is refused. So is that the voxels or cells of a stage
+  are too fine (FX-17) for every place in the box that a source declares; when
+  they are for some of its points alone, only the run finds it. Whether a file
+  can be written where an output goes, on a full disk or in a directory without
+  the permission, is not looked at here: only a write shows it, and `lasr plan`
+  makes none. When a run starts, and before it reads, a file is made in the
+  directory of every output, and is gone at once: this finds the directory, not
+  the disk that fills later.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -4004,8 +4008,11 @@ Before reading any point the planner decides what to read and how.
   a chunk ended the run, the chunks after that one do not count; when a signal
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
-  assembled into one point cloud in unit order, then the stages run in order. As
-  many units are in work at once as the memory for chunks allows, one at least.
+  assembled into one point cloud in unit order, then the stages run in order.
+  The sources come in the reading order of FX-16, but in the order of the
+  catalog when a stage goes by the points around a point (FX-17 to FX-21, D345);
+  `head n` counts in the reading order in either case. As many units are in work
+  at once as the memory for chunks allows, one at least.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -4688,27 +4695,27 @@ are marked (DM-10).
   point; beyond 2⁵³ steps the bits of the `f64` count.
 
   Then chunks that share a voxel keep the same point of it, and which points
-  stay does not depend on how the run is cut. It can depend on it where a conversion
-  loses something (DM-14, which warns of it): a rounded point has another rank,
-  and may be in another voxel. So it can where two points at one place come from
-  files that two chunks read in another order. In lasR it does in general
-  (V315).
+  stay does not depend on how the run is cut. It can depend on it where a
+  conversion loses something (DM-14, which warns of it): a rounded point has
+  another rank, and may be in another voxel. In lasR it does in general (V315).
+  The order of the cloud, and that of points at one place, is the same in every
+  chunk (D345).
 - **FX-19.** `filter_grid` keeps the point with the highest or the lowest Z of
   each cell, and `sampling_pixel` with `max` or `min` that with the highest or
-  lowest value of `use_attribute`; of equal ones the first in the cloud, as in
-  lasR. A value that is not a number is kept only where a cell has no number.
-  `filter_grid` also deletes the points that its filter leaves out, as in lasR
-  (OQ-272): of the 73,403 points of `Topography.las` 2,578 remain with a filter
-  for ground, all of class 2. `sampling_pixel` keeps them. The buffer need is
-  that of FX-17. The result does not depend on how the run is cut, but where equal
-  points come from two files that two chunks read in another order.
+  lowest value of `use_attribute`; of several with that value the first in the
+  order of the catalog (D345), which in one chunk is lasR's. A value that is not
+  a number is kept only where a cell has no number. `filter_grid` also deletes
+  the points that its filter leaves out, as in lasR (OQ-272): of the 73,403
+  points of `Topography.las` 2,578 remain with a filter for ground, all of class
+  2. `sampling_pixel` keeps them. The buffer need is that of FX-17. The result
+  does not depend on how the run is cut.
 - **FX-20.** `sampling_poisson` looks at the points in the order of FX-18 and
   keeps each that is not nearer than `distance` to one kept before, in space:
   `(x − x')² + (y − y')² + (z − z')² < distance²` in `f64`, so that two at
   exactly the distance both stay. No two points kept are then nearer to each
   other, and none that went could stay beside them. In the order of the cloud
-  the points kept are lasR's. In a random order their number is that of lasR
-  within some tenths of a percent: any order gives a set that is full in this
+  the points kept are lasR's. In a random order their number is near that of
+  lasR, 0.4 to 1.1 % from it at 3 m: any order gives a set that is full in this
   sense, but a scan in the order of the cloud gives a denser one (4,669 points
   of `Topography.las` at 5 m, where a random order gives about 3,740, and 3,732
   in lasR). The kernel gives the result of one point after the other with any
@@ -4963,8 +4970,8 @@ is an execution detail and does not change results.
   (EN-47) or the query meets no source, which the plan says; and when a chunk
   failed in a run that keeps going (EN-44), since the points may be missing for
   that alone. Points marked as removed are not written, with `keep_buffer`
-  neither. The points of a chunk are written in the reading order of FX-16, those
-  of a COPC file by the keys of its nodes (V283, OQ-234).
+  neither. The points of a chunk are written in the order in which they are read
+  (FX-16, EN-26), those of a COPC file by the keys of its nodes (V283, OQ-234).
 
 ### 8.2 Filters of the cells of a raster
 
@@ -5165,9 +5172,7 @@ requirements, and where the table names another.
   seed of their place (EN-41), and `sampling_pixel` with `max` or `min` reads an
   attribute that a cloud lacks as 0, with the warning of DM-6. In the order of
   the cloud `sampling_poisson` has the warning of D272 when more than one chunk
-  comes to it, and the others one when besides that a chunk reads its sources in
-  another order than the catalog has them, as chunks by file do whose neighbours
-  come before them (FX-18).
+  comes to it.
 
 ### 8.4 Triangulation
 

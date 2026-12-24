@@ -495,7 +495,8 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             object.boolean("force_map")?;
             Operation::ClassifyWithIvf {
                 res,
-                n: u32::try_from(n).map_err(|_| "`n` must be a number of points from 0")?,
+                n: u32::try_from(n)
+                    .map_err(|_| "`n` must be a number of points from 0 to 4294967295")?,
                 class: u8::try_from(class).map_err(|_| "`class` must be a class from 0 to 255")?,
             }
         }

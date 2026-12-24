@@ -175,6 +175,35 @@ pub(crate) fn check_size(size: f64) -> Result<(), CellError> {
     }
 }
 
+/// Whether voxels or cells of this size can be told apart at every coordinate between
+/// these two: what the stages find of their points can be known of a box before.
+///
+/// # Errors
+///
+/// When none of them can be: [`CellError::TooFine`].
+pub fn check_between(size: f64, [a, b]: [f64; 2]) -> Result<(), CellError> {
+    let nearest = if a.min(b) <= 0.0 && a.max(b) >= 0.0 {
+        0.0
+    } else if a.abs() < b.abs() {
+        a
+    } else {
+        b
+    };
+    let axis = Axis {
+        of: 0,
+        size,
+        origin: 0.0,
+        snaps: true,
+    };
+    if axis.number(nearest).abs() > MOST {
+        return Err(CellError::TooFine {
+            size,
+            coordinate: nearest,
+        });
+    }
+    Ok(())
+}
+
 /// The largest number of a voxel: beyond it, the snap of [`Axis::number`]
 /// would take a good part of a voxel.
 const MOST: f64 = (1u64 << 40) as f64;

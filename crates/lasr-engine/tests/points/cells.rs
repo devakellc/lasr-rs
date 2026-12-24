@@ -337,17 +337,6 @@ fn is(stage: &Value, name: &str) -> bool {
     stage["algoname"] == name
 }
 
-/// Whether a stage chooses by the order of the points, or by values that several can
-/// have, and then by the order.
-fn goes_by_order(stage: &Value) -> bool {
-    match stage["algoname"].as_str().unwrap() {
-        "sampling_voxel" => stage["shuffle_size"].as_i64().unwrap() <= 0,
-        "sampling_pixel" => stage["shuffle_size"].as_i64().is_none_or(|size| size <= 0),
-        "filter_grid" => true,
-        _ => false,
-    }
-}
-
 fn check(seeds: std::ops::Range<u64>, threads: &[usize]) {
     let inputs: [&[&str]; 3] = [&FILE, &OCTREE, &TILES];
     let wholes = inputs.map(|names| {
@@ -437,7 +426,8 @@ fn check(seeds: std::ops::Range<u64>, threads: &[usize]) {
             );
             split += 1;
         }
-        if input == 2 && !stages.iter().any(goes_by_order) {
+        // Each chunk loads its own file first, and takes the points as the catalog does.
+        if input == 2 {
             let done = run(&files(names, 0.0), &stages, how);
             assert!(
                 sorted(core(&done.points)) == expected,
@@ -653,46 +643,57 @@ fn a_chunk_has_the_whole_cells_of_its_points() {
     }
 }
 
-/// D272, and what the order of the files does to the other stages.
+/// D272: the points that a `sampling_poisson` keeps in their order.
 #[test]
 fn a_choice_that_depends_on_the_chunks_is_a_warning() {
-    let told = |catalog: &Value, stage: Value| {
-        let mut warnings = run(catalog, &[stage], HOW).warnings;
-        warnings.retain(|warning| warning.contains("shuffle_size"));
-        warnings
-    };
+    let told = |catalog: &Value, stage: Value| run(catalog, &[stage], HOW).warnings;
     let poisson = |size| sampled("sampling_poisson", size);
-    let voxel = |size| sampled("sampling_voxel", size);
-    let grid = files(&FILE, 16.0);
-    let found = told(&grid, poisson(0));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(
-        found[0].starts_with("stage 3, 'sampling_poisson' takes the points in their order"),
-        "{found:?}"
-    );
-    assert!(found[0].contains("nearer than its distance"));
-    // One chunk, or a random order.
-    assert_eq!(told(&files(&FILE, 0.0), poisson(0)), [""; 0]);
-    assert_eq!(told(&grid, poisson(1)), [""; 0]);
-    // In chunks by file the second has its own file first, and the first file after it.
-    let found = told(&files(&TILES, 0.0), voxel(0));
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].contains("reads its own file first"), "{found:?}");
-    assert_eq!(
-        told(&files(&TILES, 0.0), sampled("sampling_pixel", -1)).len(),
-        1
-    );
-    for (catalog, stage) in [
-        (files(&TILES, 50.0), voxel(0)),
-        (files(&TILES, 0.0), voxel(1)),
-        (grid, voxel(0)),
-        (
-            files(&TILES, 0.0),
-            json!({"algoname": "sampling_pixel", "res": 4, "method": "max", "shuffle_size": 0}),
-        ),
-    ] {
-        assert_eq!(told(&catalog, stage.clone()), [""; 0], "{stage}");
+    let (grid, tiles) = (files(&FILE, 16.0), files(&TILES, 0.0));
+    for catalog in [&grid, &tiles] {
+        let found = told(catalog, poisson(0));
+        assert_eq!(found.len(), 1, "{found:?}");
+        let start = "stage 3, 'sampling_poisson' takes the points in their order";
+        assert!(found[0].starts_with(start), "{found:?}");
+        assert!(found[0].contains("nearer than its distance"));
+        assert_eq!(told(catalog, poisson(1)), [""; 0]);
+        // The others keep what one chunk keeps (D345).
+        for name in ["sampling_voxel", "sampling_pixel"] {
+            assert_eq!(told(catalog, sampled(name, 0)), [""; 0]);
+        }
     }
+    assert_eq!(told(&files(&FILE, 0.0), poisson(0)), [""; 0]);
+}
+
+/// D345: files that hold the same points, or points with the same value, keep in chunks by
+/// file the one that comes first in the catalog, as one chunk does, also behind a `sort`;
+/// and the file of the points says which file that is.
+#[test]
+fn of_points_with_one_value_the_first_in_the_catalog_stays_in_chunks_by_file() {
+    let by = |attribute: &str, method: &str| {
+        json!({"algoname": "sampling_pixel", "res": 7, "method": method,
+               "use_attribute": attribute})
+    };
+    let grid = json!({"algoname": "filter_grid", "res": 7, "operator": "min"});
+    let sort = json!({"algoname": "sort"});
+    let mut had_ties = 0;
+    for names in [TILES, [TILES[1], TILES[0]]] {
+        for stages in [
+            vec![by("ReturnNumber", "min")],
+            vec![by("Classification", "max")],
+            vec![by("foo", "max")],
+            vec![sort.clone(), by("ReturnNumber", "min")],
+            vec![grid.clone()],
+            vec![sampled("sampling_voxel", 0)],
+            vec![sampled("sampling_pixel", 0), grid.clone()],
+        ] {
+            let of = |chunk| sorted(core(&run(&files(&names, chunk), &stages, HOW).points));
+            let (one, by_file) = (of(ONE), of(0.0));
+            assert!(!one.is_empty() && one == by_file, "{names:?} {stages:?}");
+            let turned = files(&[names[1], names[0]], ONE);
+            had_ties += usize::from(sorted(core(&run(&turned, &stages, HOW).points)) != one);
+        }
+    }
+    assert!(had_ties >= 6, "{had_ties}");
 }
 
 /// `sort` without `spatial` lets a run stream and leaves the points as they are; with it
@@ -734,13 +735,23 @@ fn what_a_stage_on_cells_cannot_do_is_told() {
     let gone = json!({"algoname": "remove_attributes", "names": ["Classification"]});
     let error = try_run(&all, &[gone, class], HOW).err().unwrap();
     assert!(error.contains("Classification"), "{error}");
-    // Only the points tell.
-    let fine = json!({"algoname": "sampling_voxel", "res": 1e-7});
-    let error = try_run(&all, &[fine], HOW).err().unwrap();
-    assert!(
-        error.contains("sampling_voxel") && error.contains("too fine"),
-        "{error}"
-    );
+    // The box of the file tells before the run (EN-10); that of a cell by X and Y.
+    for name in [
+        "sampling_voxel",
+        "sampling_pixel",
+        "filter_grid",
+        "classify_with_ivf",
+    ] {
+        let fine = json!({"algoname": name, "res": 1e-7});
+        let error = try_run(&all, &[fine], HOW).err().unwrap();
+        assert!(
+            error.starts_with(&format!("stage 3, '{name}', on the points of "))
+                && error.contains("dataset.las: the resolution 0.0000001 is too fine"),
+            "{error}"
+        );
+    }
+    let fine = json!({"algoname": "sampling_poisson", "distance": 1e-7});
+    assert!(try_run(&all, &[fine], HOW).is_ok());
     // An attribute that is not there is 0 (DM-6): the first point of each cell stays.
     let of = |method, attribute| {
         json!({"algoname": "sampling_pixel", "res": 4, "method": method,
