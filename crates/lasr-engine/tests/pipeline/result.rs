@@ -90,6 +90,9 @@ fn typed(element: &Value) -> StageResult {
 fn the_text_is_that_of_the_golden_files() {
     let mut seen = [0; 3];
     for (name, text) in golden() {
+        if super::fuzz_pipeline::waits(&name) {
+            continue;
+        }
         let json: Value = serde_json::from_str(&text).unwrap();
         let results: Vec<StageResult> = json.as_array().unwrap().iter().map(typed).collect();
         for result in &results {
@@ -114,7 +117,7 @@ fn the_text_is_that_of_the_golden_files() {
 fn stages_return_the_elements_of_the_golden_files() {
     for (name, file) in cases() {
         let golden = path(&format!("tests/golden/{name}/result.json"));
-        if !golden.exists() {
+        if !golden.exists() || super::fuzz_pipeline::refused(&name) {
             continue;
         }
         let found: Vec<String> = load(&golden)
@@ -123,9 +126,6 @@ fn stages_return_the_elements_of_the_golden_files() {
             .iter()
             .flat_map(|e| e.as_object().unwrap().keys().cloned())
             .collect();
-        if super::fuzz_pipeline::REFUSED.contains(&&*name) {
-            continue;
-        }
         let pipeline = read(&load(&file)).unwrap().pipeline;
         let expected: Vec<&str> = pipeline
             .stages()

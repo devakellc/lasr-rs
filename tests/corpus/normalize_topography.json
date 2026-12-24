@@ -1,0 +1,80 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "a5104ad197d1"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "65ee8e487279",
+      "xmax": [
+        273500.0
+      ],
+      "xmin": [
+        273400.0
+      ],
+      "ymax": [
+        5274500.0
+      ],
+      "ymin": [
+        5274400.0
+      ]
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification %in% 2 9"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "d472c9b0c7ec",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "d472c9b0c7ec",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "a3de012c26f0"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/normalized.laz",
+      "uid": "7329950fb75e"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

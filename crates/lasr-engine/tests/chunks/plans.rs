@@ -62,9 +62,14 @@ fn planned_cases(large: bool) -> Vec<(String, String)> {
             let data = std::env::var("LASR_RS_DATA").unwrap_or_default();
             text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
             text = text.replace("@DATA@", &quoted(data.into()));
-            let Ok(read) = pipeline::read(text.as_bytes()) else {
-                refused.push((id, "not a pipeline".to_owned()));
-                continue;
+            let read = match pipeline::read(text.as_bytes()) {
+                Ok(read) => read,
+                // `WAITING` of `fuzz/src/pipeline.rs` names them, by package.
+                Err(error) if error.to_string().contains("is planned for phase 3") => continue,
+                Err(error) => {
+                    refused.push((id, format!("not a pipeline: {error}")));
+                    continue;
+                }
             };
             let run = match Run::try_of(read.pipeline) {
                 Ok(run) => run,

@@ -1,0 +1,63 @@
+{
+  "catalog": {
+    "bounds": [
+      273357.14475,
+      5274357.1435,
+      788.99325,
+      273642.8565,
+      5274642.8475,
+      829.75825
+    ],
+    "crs": {
+      "horizontal_epsg": null,
+      "linear_unit": null,
+      "vertical_epsg": null,
+      "wkt": ""
+    },
+    "point_count": 46779,
+    "sources": 1
+  },
+  "sources": [
+    {
+      "bounds": [
+        273357.14475,
+        5274357.1435,
+        788.99325,
+        273642.8565,
+        5274642.8475,
+        829.75825
+      ],
+      "crs": {
+        "horizontal_epsg": null,
+        "linear_unit": null,
+        "vertical_epsg": null,
+        "wkt": ""
+      },
+      "index": "none",
+      "kind": "laz",
+      "location": "heights/topography.laz",
+      "offset": [
+        270000.0,
+        5270000.0,
+        -0.0
+      ],
+      "point_count": 46779,
+      "point_format": 0,
+      "records": [
+        {
+          "description": "by laszip of LAStools (260326)",
+          "length": 40,
+          "record_id": 22204,
+          "user_id": "laszip encoded"
+        }
+      ],
+      "scale": [
+        0.00025,
+        0.00025,
+        0.00025
+      ],
+      "version": "1.2"
+    }
+  ],
+  "unreadable": []
+}

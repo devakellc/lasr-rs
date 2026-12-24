@@ -1,0 +1,57 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/window.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "09d48ce899d8"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "5cc3c9df64f0"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        ""
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "11e796ded5c9",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "rasterize",
+      "connect": "11e796ded5c9",
+      "filter": [],
+      "output": "@OUT@/lattice.tif",
+      "res": 1.0,
+      "uid": "614adb12c8a8"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

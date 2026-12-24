@@ -117,6 +117,11 @@ tools/reference/run.sh corpus            # tests/corpus/*.json from the .R
 tools/reference/run.sh corpus --check    # fail if a JSON would change
 tools/reference/run.sh run               # run every case through lasR
 tools/reference/run.sh run summarise_bcts reader_flags   # some cases
+tools/reference/run.sh run --ranges      # also the further runs of cases that
+                                         # lasR does not repeat (Runs), of
+                                         # which `golden` writes the ranges
+                                         # anew and `golden --check` holds
+                                         # each against those committed
 tools/reference/run.sh cells             # tests/corpus/cells from the run
 tools/reference/run.sh cells --check     # fail if a cell list would change
 tools/reference/run.sh golden            # tests/golden from the last run
@@ -141,6 +146,8 @@ tools/reference/run.sh info              # compare lasr info with pdal info
 tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
+tools/reference/run.sh heights           # tests/data/heights from Topography.las
+tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
@@ -170,14 +177,17 @@ the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
 `cells` and `golden`, and commit the results. A full run of the cases
-takes about 40 seconds.
+takes about a minute.
 
 `golden --check` regenerates the golden files into
 `$LASR_RS_RUNS/golden-check/golden` and lists the files that differ in
 `$LASR_RS_RUNS/golden-check/differences.txt`. It compares the numbers of
 `result.json` exactly but for `area`, `density` and `pulse_density`, within a
 relative 1e-12, because lasR merges the areas of chunks in the order threads
-finish or files are listed; every other file is compared byte for byte. A
+finish or files are listed; every other file is compared byte for byte,
+but for the cases with a `Runs` line, whose runs must lie within the committed
+ranges and whose files must be those of the manifest
+([tests/golden](../../tests/golden/README.md)). A
 run on one CPU and a run on 30 CPUs both pass it.
 
 `grid` compiles `grid_cases.cpp` against lasR's `src/LASRcore/Grid.cpp` in
@@ -318,5 +328,5 @@ need an index that is missing (spec V4). So that it never writes into
 of symbolic links of its own, `<id>/in/`; what lasR adds there is listed in
 the manifest as `written_beside_inputs`.
 
-A run fails when a case does not give the outcome its header expects: eight
+A run fails when a case does not give the outcome its header expects: ten
 cases document an error of lasR, two a crash.
