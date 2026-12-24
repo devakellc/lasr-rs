@@ -241,6 +241,47 @@ fn what_a_store_holds() {
     }
 }
 
+/// Many threads, blocks that fail now and then, and room for few: every read
+/// ends, with the cells or an error.
+#[test]
+fn threads_that_wait_for_each_other_end() {
+    let bytes = raster();
+    let (plain, _) = asked(bytes.clone(), || Ok(()));
+    let whole = window(&plain, 0..1100, 0..1100).unwrap();
+    let count = AtomicUsize::new(0);
+    let far = Location::parse("https://a.example/a.tif").unwrap();
+    let (tiff, _) = asked_at(far, bytes, move || {
+        std::thread::yield_now();
+        if count.fetch_add(1, Ordering::SeqCst) % 3 == 1 {
+            let none = MemorySource::new(Location::Local("a.tif".into()), vec![]);
+            return GeoTiff::open(Arc::new(none)).map(|_| ());
+        }
+        Ok(())
+    });
+    let tiff = tiff.with_store(room(2));
+    let read = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for t in 0..8u32 {
+            let (tiff, whole, read) = (&tiff, &whole, &read);
+            scope.spawn(move || {
+                for i in 0..6 {
+                    // Two by two tiles, about each of the four inner corners.
+                    let (top, left) = ((t + i) % 2 * 512 + 510, (t + i) / 2 % 2 * 512 + 510);
+                    let Ok(cells) = window(tiff, top..top + 4, left..left + 4) else {
+                        continue;
+                    };
+                    read.fetch_add(1, Ordering::SeqCst);
+                    for (row, cells) in cells.chunks(4).enumerate() {
+                        let at = (top as usize + row) * 1100 + left as usize;
+                        assert!(*cells == whole[at..][..4]);
+                    }
+                }
+            });
+        }
+    });
+    assert!(read.load(Ordering::SeqCst) > 0);
+}
+
 /// Of three blocks, a store of two holds those that were used last.
 #[test]
 fn the_block_not_used_for_longest_goes() {
