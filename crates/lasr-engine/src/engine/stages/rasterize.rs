@@ -15,7 +15,7 @@ use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
 use super::Triangulation;
-use super::crowns::{Crowns, Found, Numbered};
+use super::crowns::{Crowns, Found, Numbered, Without};
 use super::filtered::Filtered;
 use super::interpolate::{Interpolated, Neighbours, Unsure, Writer, Writes};
 use super::spikefree::{self, Spikefree};
@@ -190,7 +190,16 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         }
         let crs = setup.crs()?;
         let moved = moved_before(setup)?;
-        let window = match stage.operation() {
+        // The crowns have the cells of the raster in which they grow (ST-32), those included
+        // that lie in the region of no chunk (D142, D356).
+        let cells_of = match stage.operation() {
+            Operation::RegionGrowing { .. } => {
+                let raster = plan.pipeline().connection(index, ConnectKey::Connect1);
+                raster.unwrap_or(index)
+            }
+            _ => index,
+        };
+        let window = match plan.pipeline().stages()[cells_of].operation() {
             Operation::Rasterize { window, .. } => Some(*window),
             _ => None,
         };
@@ -254,9 +263,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let independent = plan.pipeline().catalog().independent_files;
         let of_run = || {
             let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
-            match makes {
-                Makes::Filtered(_) => cells.reaching(plan.cells_beyond(index), chunks),
-                _ => Ok(cells),
+            match plan.cells_beyond(cells_of) {
+                0 => Ok(cells),
+                beyond => cells.reaching(beyond, chunks),
             }
         };
         let windows = match setup.is_taken() {
@@ -1122,7 +1131,7 @@ pub(super) struct Sum {
     /// The cells of a triangulation that are not sure, in the chunks that write them.
     unsure: Unsure,
     /// The trees without a crown.
-    without: u64,
+    without: Without,
     /// Where the cells of each chunk wait for its file, by the places of the chunks.
     waiting: Vec<(usize, u64)>,
 }
@@ -1396,8 +1405,8 @@ impl Execute for Rasterize<'_, '_> {
             Some(made) => {
                 sum.names.extend(made.name);
                 sum.unsure = sum.unsure + made.unsure;
-                if let Some(found) = made.crowns {
-                    sum.without += found.without;
+                if let (Some(found), Makes::Crowns(crowns)) = (made.crowns, &self.makes) {
+                    crowns.count(&mut sum.without, found.without);
                     let waits_at = found.waits_at.map(|at| (chunk.place(), at));
                     sum.waiting.extend(waits_at);
                 }
@@ -1418,7 +1427,7 @@ impl Execute for Rasterize<'_, '_> {
         }
         let numbers = match &self.makes {
             Makes::Crowns(crowns) => {
-                if let Some(warning) = crowns.warning(sum.without) {
+                if let Some(warning) = crowns.warning(&sum.without) {
                     run.warn(format!("{}: {warning}", run.name()));
                 }
                 let numbers = run.numbers(ConnectKey::Connect2)?.finals()?;
