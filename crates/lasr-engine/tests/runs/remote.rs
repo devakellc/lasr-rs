@@ -1,0 +1,433 @@
+//! Runs over sources on a server.
+
+use std::path::Path;
+use std::time::Duration;
+
+use lasr_core::PointCloud;
+use lasr_core::flags::BUFFERED;
+use lasr_engine::platform::Signal;
+use lasr_engine::run::{RunSettings, RunningChunk, Stages, run};
+use lasr_engine::runner::{Commit, Error, OrderedSink, Runner};
+use lasr_io::ept::MissingUnits;
+use lasr_io::{Catalog, CatalogOptions};
+use serde_json::json;
+
+use super::behave::strips_file;
+use super::engine::{Input, Keep, keep, pipeline, pool, rows};
+use super::made::{KINDS, Kind, byte_sources, directory, write_in_chunks};
+use super::random::{CUBE, Rng, cut, files, stages};
+use super::server::Server;
+
+/// Puts every file under a directory on the server.
+fn put(server: &Server, directory: &Path, under: &str) {
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let name = format!("{under}/{}", entry.file_name().to_str().unwrap());
+        if entry.file_type().unwrap().is_dir() {
+            put(server, &entry.path(), &name);
+        } else {
+            server.put(&name, std::fs::read(entry.path()).unwrap());
+        }
+    }
+}
+
+/// The location on the server of a file under a directory.
+fn url(server: &Server, directory: &Path, file: &str, under: &str) -> String {
+    let relative = Path::new(file).strip_prefix(directory).unwrap();
+    let parts = relative.iter().map(|part| part.to_str().unwrap());
+    server.url(&format!("{under}/{}", parts.collect::<Vec<_>>().join("/")))
+}
+
+/// Gives the points of each batch to an output, as bytes, and keeps none.
+struct Push<'s, 'o>(&'s OrderedSink<'o, Vec<u8>>);
+
+impl Stages for Push<'_, '_> {
+    type State = ();
+    type Part = Vec<u8>;
+    type Output = ();
+
+    fn begin(&self, _: &RunningChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, _: &RunningChunk<'_>, _: u64, points: PointCloud) -> Result<Vec<u8>, Error> {
+        let rows = rows(&points);
+        Ok(rows
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect())
+    }
+
+    fn take(&self, chunk: &RunningChunk<'_>, (): &mut (), part: Vec<u8>) -> Result<(), Error> {
+        chunk.runner().push(self.0, part)
+    }
+
+    fn end(&self, _: &RunningChunk<'_>, (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct Written(Vec<u8>);
+
+impl Commit<Vec<u8>> for Written {
+    fn piece(&mut self, _: usize, piece: Vec<u8>) -> Result<(), Error> {
+        self.0.extend(piece);
+        Ok(())
+    }
+
+    fn end_chunk(&mut self, _: usize, _: bool) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// The points of remote sources are those of local ones; also in the order of an
+/// output with hardly any room, on a pool of one thread, where each waits for the
+/// others: the network, the output, and the chunk that decodes a shared piece.
+#[test]
+fn remote_sources_give_the_points_of_local_ones() {
+    check(1..2, 1);
+}
+
+#[test]
+#[ignore = "takes minutes"]
+fn many_remote_sources_give_the_points_of_local_ones() {
+    check(1..100, 4);
+}
+
+fn check(seeds: std::ops::Range<u64>, cuts: usize) {
+    let server = Server::start();
+    let pools = [1, 8].map(pool);
+    let mut points = 0;
+    for seed in seeds {
+        let mut r = Rng::of(seed);
+        // An index is not looked for beside a remote file.
+        for kind in KINDS.into_iter().filter(|k| *k != Kind::LazWithLax) {
+            let (files, directory) = files(&mut r, kind);
+            let under = format!("/{seed}-{kind:?}");
+            put(&server, &directory.0, &under);
+            let urls = files.iter().map(|f| url(&server, &directory.0, f, &under));
+            let urls: Vec<String> = urls.collect();
+            for _ in 0..cuts {
+                let (catalog, reader) = cut(&mut r);
+                let what = format!("{seed} {kind:?} {catalog} {reader}");
+                let streams = r.below(3) > 0;
+                let stages = stages(streams, false);
+                let local = Input::of(pipeline(&files, &catalog, &reader, &stages));
+                let local = keep(&local.plan(), &pools[1], RunSettings::default());
+                assert!(local.outcome.error.is_none());
+                let clouds = local.outcome.results.into_iter().flatten().flatten();
+                let expected: Vec<_> = clouds.flat_map(|(_, cloud)| rows(&cloud)).collect();
+                points += expected.len();
+                let input = Input::of(pipeline(&urls, &catalog, &reader, &stages));
+                for pool in &pools {
+                    let settings = RunSettings {
+                        cursor_points: r.one(&[30, 1 << 18]),
+                        shared_bytes: r.one(&[0, 5000, 1 << 20]),
+                        ..RunSettings::default()
+                    };
+                    let mut written = Written::default();
+                    let sink = OrderedSink::new(&mut written, 1000, None);
+                    let run = run(
+                        &input.plan(),
+                        &Runner::new(pool, 1 << 30),
+                        settings,
+                        &[&sink],
+                        &Push(&sink),
+                    );
+                    drop(sink);
+                    assert!(
+                        run.outcome.error.is_none(),
+                        "{what} {:?}",
+                        run.outcome.error
+                    );
+                    let expected = expected.iter().flatten().flat_map(|v| v.to_le_bytes());
+                    assert!(written.0.into_iter().eq(expected), "{what}");
+                }
+            }
+        }
+    }
+    assert!(points > 500, "{points}");
+}
+
+/// Each unit is asked for once, for all of the chunks that need it (IO-12).
+#[test]
+fn a_remote_unit_is_fetched_once() {
+    let server = Server::start();
+    for kind in [Kind::Las, Kind::Copc, Kind::Ept] {
+        let mut r = Rng::of(3);
+        let (files, directory) = files(&mut r, kind);
+        let under = format!("/{kind:?}");
+        put(&server, &directory.0, &under);
+        let urls = [url(&server, &directory.0, &files[0], &under)];
+        let catalog = json!({"chunk": 3.0, "buffer": 2.0});
+        let input = Input::of(pipeline(&urls, &catalog, &json!({}), &stages(true, false)));
+        let plan = input.plan();
+        assert!(plan.chunks().len() > 9);
+        let run = keep(&plan, &pool(4), RunSettings::default());
+        assert!(run.outcome.error.is_none());
+        let units: std::collections::BTreeSet<_> = plan
+            .chunks()
+            .iter()
+            .flat_map(|c| plan.units(&c).unwrap().sources)
+            .flat_map(|s| s.units)
+            .map(|u| format!("{:?}", u.unit.id()))
+            .collect();
+        // And decoded once.
+        assert_eq!(run.decoded.units, units.len() as u64, "{kind:?}");
+        let asked = server.asked();
+        if kind == Kind::Ept {
+            let tiles = asked.iter().filter(|path| path.contains("ept-data"));
+            let mut tiles: Vec<_> = tiles.collect();
+            let all = tiles.len();
+            tiles.sort();
+            tiles.dedup();
+            // The probe tile was opened with the catalog.
+            assert_eq!(all, tiles.len(), "{tiles:?}");
+        }
+    }
+}
+
+/// A tile that is not there fails the run, with the chunk that needs it, or is left
+/// out with `--allow-missing`, and counted once (IO-17).
+#[test]
+fn a_missing_tile() {
+    let server = Server::start();
+    let mut r = Rng::of(3);
+    let (files, directory) = files(&mut r, Kind::Ept);
+    let ept = Path::new(&files[0]).parent().unwrap().to_owned();
+    let mut tiles: Vec<_> = std::fs::read_dir(ept.join("ept-data")).unwrap().collect();
+    tiles.sort_by_key(|tile| tile.as_ref().unwrap().path());
+    assert!(tiles.len() > 1);
+    let gone = tiles.last().unwrap().as_ref().unwrap().path();
+    std::fs::remove_file(gone).unwrap();
+    put(&server, &directory.0, "/m");
+    let remote = url(&server, &directory.0, &files[0], "/m");
+    for file in [files[0].clone(), remote] {
+        let catalog = json!({"chunk": 5.0, "buffer": 1.0});
+        let of = |streams| {
+            let stages = stages(streams, false);
+            pipeline(std::slice::from_ref(&file), &catalog, &json!({}), &stages)
+        };
+        for streams in [true, false] {
+            for threads in [1, 8] {
+                let input = Input::of(of(streams));
+                let run = keep(&input.plan(), &pool(threads), RunSettings::default());
+                let failure = run.outcome.error.expect("a missing tile");
+                assert!(failure.chunk.is_some());
+
+                let sources = byte_sources();
+                let pipeline = of(streams);
+                let files = &pipeline.catalog().files;
+                let catalog = Catalog::build_with(
+                    files,
+                    &sources,
+                    CatalogOptions {
+                        missing: MissingUnits::Skip,
+                        ..CatalogOptions::default()
+                    },
+                );
+                let input = Input::made(pipeline, catalog.unwrap(), sources);
+                let run = keep(&input.plan(), &pool(threads), RunSettings::default());
+                assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+                let skipped = input.catalog.sources()[0].ept().unwrap().skipped();
+                assert_eq!(skipped.count(), 1);
+            }
+        }
+    }
+}
+
+/// A page of the hierarchy that is damaged, or not there, is the error of every
+/// chunk that needs it, and asked for once.
+#[test]
+fn a_page_that_cannot_be_read_is_asked_for_once() {
+    let server = Server::start();
+    let directory = directory();
+    let data = strips_file(2000);
+    let file = write_in_chunks(&directory, "s", &data, Kind::Ept, CUBE, None);
+    let file = file.to_str().unwrap();
+    let hierarchy = Path::new(file).with_file_name("ept-hierarchy");
+    let root = std::fs::read(hierarchy.join("0-0-0-0.json")).unwrap();
+    let mut root: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&root).unwrap();
+    // A page of its own for each node but the root and one with points, which is
+    // looked for when the dataset is opened.
+    let nodes: Vec<String> = root
+        .keys()
+        .filter(|k| k.starts_with("1-"))
+        .cloned()
+        .collect();
+    let nodes = &nodes[1..];
+    assert!(nodes.len() > 1);
+    for node in nodes {
+        root.insert(node.clone(), json!(-1));
+    }
+    let root = serde_json::Value::Object(root).to_string();
+    for (under, is_there) in [("/damaged", true), ("/gone", false)] {
+        put(&server, &directory.0, under);
+        let remote = url(&server, &directory.0, file, under);
+        let pages = remote.replace("ept.json", "ept-hierarchy/");
+        let pages = &pages[server.url("").len()..];
+        server.put(&format!("{pages}0-0-0-0.json"), root.clone());
+        for node in nodes.iter().filter(|_| is_there) {
+            // It names a node, and says nothing of its own.
+            server.put(&format!("{pages}{node}.json"), "{\"3-0-0-0\": 1}");
+        }
+        let catalog = json!({"chunk": 1.0});
+        let of = pipeline(&[remote], &catalog, &json!({}), &stages(true, false));
+        let input = Input::of(of);
+        let plan = input.plan();
+        server.asked();
+        let pool = pool(4);
+        let mut runner = Runner::new(&pool, 1 << 30);
+        runner.keep_going = true;
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        let failed = run.outcome.failed.len();
+        assert!(failed > 50, "{failed}");
+        let asked = server.asked();
+        let asked = asked
+            .iter()
+            .filter(|p| p.contains("ept-hierarchy/"))
+            .count();
+        // The others that were asked for with one that fails may be again.
+        assert!((1..=16).contains(&asked), "{asked} for {failed} chunks");
+    }
+}
+
+/// The remote benchmark query (plan 2.3) cut into chunks with buffers of 20 m, from
+/// its recording: each tile is asked for once and decoded once (QR-4, IO-12), and
+/// the points are those of the query in one piece.
+#[test]
+#[ignore = "needs the recording: tools/data/fetch.py --group replay, LASR_RS_DATA"]
+fn replay_of_the_remote_benchmark_query() {
+    let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
+    let recording = Path::new(&data).join("replay/AZ_BrawleyRillito_TL_2018");
+    let server = Server::start();
+    put(&server, &recording, "/r");
+    let ept = [server.url("/r/ept.json")];
+    let [xmin, ymin, xmax, ymax] = [-12_416_511.5, 3_755_441.5, -12_410_150.5, 3_761_802.5];
+    let tiles = |asked: Vec<String>| {
+        let tiles = asked.into_iter().filter(|path| path.contains("/ept-data/"));
+        let mut tiles: Vec<_> = tiles.collect();
+        let all = tiles.len();
+        tiles.sort();
+        tiles.dedup();
+        (all, tiles.len())
+    };
+    let mut whole = None;
+    for (cuts, streams) in [(1, true), (4, true), (8, true), (4, false)] {
+        let of = |i: u32| f64::from(i) / f64::from(cuts);
+        let mut sides: [Vec<f64>; 4] = Default::default();
+        for (row, column) in (0..cuts).flat_map(|r| (0..cuts).map(move |c| (r, c))) {
+            sides[0].push(xmin + (xmax - xmin) * of(column));
+            sides[1].push(ymin + (ymax - ymin) * of(row));
+            sides[2].push(xmin + (xmax - xmin) * of(column + 1));
+            sides[3].push(ymin + (ymax - ymin) * of(row + 1));
+        }
+        let [west, south, east, north] = sides;
+        let reader = json!({"xmin": west, "ymin": south, "xmax": east, "ymax": north});
+        let catalog = json!({"buffer": 20.0});
+        let of = pipeline(&ept, &catalog, &reader, &stages(streams, false));
+        server.asked();
+        let input = Input::of(of);
+        let plan = input.plan();
+        let pool = pool(8);
+        let runner = Runner::new(&pool, 4 << 30);
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Core);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        let points: u64 = run.outcome.results.iter().flatten().sum();
+        let (all, once) = tiles(server.asked());
+        let counts = input.sources.counts().total.points;
+        println!(
+            "{} chunks, {:?}: {points} points; {once} tiles, {all} requests, {} decoded, {} \
+             bytes; {} again; peak {:?} MiB",
+            plan.chunks().len(),
+            plan.mode(),
+            run.decoded.units,
+            counts.bytes,
+            counts.refetched,
+            run.outcome.peak_memory.map(|p| p >> 20),
+        );
+        assert_eq!((all, counts.refetched), (once, 0));
+        // Queries hold their edges, and a point on a line between two is of both.
+        let whole = *whole.get_or_insert(points);
+        assert!(
+            (whole..whole + whole / 1000).contains(&points),
+            "{points} of {whole}"
+        );
+    }
+}
+
+/// Counts the core points.
+struct Core;
+
+impl Stages for Core {
+    type State = u64;
+    type Part = u64;
+    type Output = u64;
+
+    fn begin(&self, _: &RunningChunk<'_>) -> Result<u64, Error> {
+        Ok(0)
+    }
+
+    fn points(&self, _: &RunningChunk<'_>, _: u64, points: PointCloud) -> Result<u64, Error> {
+        Ok(points.flags().iter().filter(|&f| f & BUFFERED == 0).count() as u64)
+    }
+
+    fn take(&self, _: &RunningChunk<'_>, state: &mut u64, part: u64) -> Result<(), Error> {
+        *state += part;
+        Ok(())
+    }
+
+    fn end(&self, _: &RunningChunk<'_>, state: u64) -> Result<u64, Error> {
+        Ok(state)
+    }
+}
+
+/// A run that waits for a server ends when it is told to, long before the answers.
+#[test]
+fn a_run_that_waits_for_a_server_is_cancelled() {
+    let server = Server::start();
+    let mut r = Rng::of(5);
+    for kind in [Kind::Las, Kind::Copc, Kind::Ept] {
+        let (files, directory) = files(&mut r, kind);
+        let under = format!("/{kind:?}");
+        put(&server, &directory.0, &under);
+        let urls = files.iter().map(|f| url(&server, &directory.0, f, &under));
+        let urls: Vec<String> = urls.collect();
+        let input = Input::of(pipeline(
+            &urls,
+            &json!({}),
+            &json!({}),
+            &stages(true, false),
+        ));
+        let plan = input.plan();
+        // The hierarchy is there, the points are not.
+        while plan
+            .window(0, Default::default())
+            .unwrap()
+            .places
+            .is_empty()
+        {}
+        server.delay(Duration::from_secs(20));
+        server.asked();
+        let is_asked = || (!server.asked().is_empty()).then_some(Signal::Interrupt);
+        let pool = pool(1);
+        let mut runner = Runner::new(&pool, 1 << 30);
+        runner.interrupted = &is_asked;
+        let start = std::time::Instant::now();
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(matches!(
+            run.outcome.error.unwrap().error,
+            Error::Interrupted(_)
+        ));
+        server.delay(Duration::ZERO);
+    }
+}

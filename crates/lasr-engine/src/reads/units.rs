@@ -527,6 +527,24 @@ impl<'c> OpenSource<'c> {
         Ok(out)
     }
 
+    /// The points that a chunk keeps of this source, by the boxes of its pieces;
+    /// `None` as long as one of them is not known, and for a source that has an
+    /// octree or an index. It waits for nothing.
+    pub(crate) fn kept_by_boxes(&self, chunk: &Chunk, index: usize) -> Option<f64> {
+        let Reader::Plain(plain) = &self.reader else {
+            return None;
+        };
+        let region = chunk.region(index);
+        if plain.lax.is_some() || plain.boxes.known() < plain.pieces.len() {
+            return None;
+        }
+        let of_piece = |(at, piece): (usize, &FilePiece)| {
+            let share = share(plain.boxes.known_box(at)?, region.as_ref()) * UNEVEN;
+            Some(piece.points() as f64 * share.min(1.0))
+        };
+        plain.boxes.holding(region.as_ref()).map(of_piece).sum()
+    }
+
     fn plain_units(
         &self,
         plain: &Plain,

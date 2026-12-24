@@ -1216,6 +1216,39 @@ impl LasFile {
         self.columns(&records.kept, selected)
     }
 
+    /// As [`read_ranges`](Self::read_ranges), from the bytes of the unit.
+    pub(super) fn decode_ranges(
+        &self,
+        unit: &Unit,
+        bytes: &[u8],
+        ranges: &[Range<u64>],
+        selected: &Selected,
+    ) -> Result<PointCloud, Error> {
+        self.check(selected)?;
+        let laz = self.compressed()?;
+        let at = unit.bytes();
+        let expected = at.end.saturating_sub(at.start);
+        if unit.is_sequential() || bytes.len() as u64 != expected {
+            let given = bytes.len();
+            let reason = format!("the unit is {expected} bytes long, and {given} bytes were given");
+            return Err(self.invalid(Some(at.start), reason));
+        }
+        let first = unit.records().start;
+        let wanted: Vec<Range<u64>> = ranges
+            .iter()
+            .map(|r| r.start - first..r.end - first)
+            .collect();
+        let count: u64 = ranges.iter().map(|r| r.end - r.start).sum();
+        // Not allocated: the count may lie.
+        let asked = usize::try_from(count)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(laz.record_size());
+        let mut records = laz::Records::new(asked);
+        laz.decode_unit(unit, bytes, &wanted, selected.layers, &mut records)
+            .map_err(|f| self.invalid(Some(at.start + f.at as u64), f.reason))?;
+        self.columns(&records.kept, selected)
+    }
+
     /// An error of this file.
     pub(super) fn invalid(&self, offset: Option<u64>, reason: String) -> Error {
         Error::InvalidLas {

@@ -23,6 +23,7 @@ pub mod platform;
 
 pub mod describe;
 pub mod ending;
+pub mod engine;
 pub mod info;
 pub mod listing;
 pub mod output;
@@ -34,6 +35,7 @@ pub mod progress;
 pub mod reads;
 pub mod report;
 pub mod result;
+pub mod run;
 pub mod runner;
 pub mod summarise;
 

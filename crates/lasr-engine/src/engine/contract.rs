@@ -1,0 +1,504 @@
+//! What a stage does in a run, and what it is told: [`Execute`].
+
+use std::any::Any;
+use std::fmt;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use lasr_core::{Crs, PointCloud, Schema};
+
+use crate::describe::Description;
+use crate::output::{OutputFiles, OutputPath};
+use crate::pipeline::{self, Operation, Pipeline, StageName};
+use crate::plan;
+use crate::reads::{Outputs, ReadPlan};
+use crate::result::StageResult;
+use crate::run::RunningChunk;
+use crate::runner::{self, Error, Ordered, Pool};
+
+/// How a stage does its work in a run.
+///
+/// # Before the run
+///
+/// The stage is made of a [`Setup`]: a function in `engine/stages` that knows the
+/// pipeline, the catalog, the chunks and the names of the files, all claimed. It
+/// refuses what can be refused without a point (EN-10), and creates nothing, since
+/// `lasr plan` makes the stages too. The object holds parameters. It is shared by
+/// all chunks and never changed: what changes is a [`State`](Self::State), a
+/// [`Sum`](Self::Sum), or behind the [sink](Self::sink) of the stage.
+///
+/// When the run is about to start, [`needs`](Self::needs) says what memory is to be
+/// set aside, and [`prepare`](Self::prepare) creates the files of the run.
+///
+/// # In a chunk
+///
+/// The same calls serve a loaded run and a streaming one:
+///
+/// | Call | Where | Loaded | Streaming |
+/// |---|---|---|---|
+/// | [`begin`](Self::begin) | thread of the chunk | once | once |
+/// | [`points`](Self::points) | pool | once, with all points | for each batch, several at once |
+/// | [`take`](Self::take) | thread of the chunk | after it | for each batch, in reading order |
+/// | [`end`](Self::end) | thread of the chunk | once | once |
+/// | [`commit`](Self::commit) | thread of the chunk | when every stage of the chunk has ended | the same |
+///
+/// On the pool nothing may wait (EN-19): not for a file, not for an output, and not
+/// for the pool itself but through a loop of rayon. The thread of the chunk may; what
+/// takes it long goes through [`StageChunk::runner`] to the pool.
+///
+/// In a loaded run a stage goes from `begin` to `end` before the next begins, so
+/// that what it holds of the points can go, and its
+/// [product](StageChunk::give) is there for every call of the later ones. In a
+/// streaming run all stages begin, then get the batches, then end one after the other:
+/// a product is there for the `end` of the later stages alone. One that needs it with
+/// the points says that it [loads](Description::loads).
+///
+/// # What is not called
+///
+/// - `points` is never given a cloud without points, those of the buffer counted.
+///   When a stage leaves none, those after it do not get the batch, and in a loaded
+///   chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
+///   without points: `summarise` counts its area there, a raster writes its empty
+///   file, and `write_las` nothing.
+/// - A chunk that `stop_if` stops does not exist for the stages from there on: none of
+///   these calls, and no [`join`](Self::join) (EN-47).
+/// - After an error, or a panic, of any stage or of the reader, the chunk ends: no
+///   call follows, and the state is dropped, which removes a file that was not
+///   committed. With `--keep-going` the run goes on, and
+///   [`join`](Self::join) gets `None` for the chunk. Otherwise the run ends without
+///   `finish`.
+///
+/// # After the chunks
+///
+/// [`join`](Self::join) gets the output of each chunk in the order of the chunks,
+/// while the run goes on. When the last has ended and no error ended the run,
+/// [`finish`](Self::finish) is called for each stage, then [`result`](Self::result)
+/// for each, on the thread that started the run.
+///
+/// A stage that changes the points of a chunk and does nothing else is a [`Points`].
+pub trait Execute: Sync {
+    /// What a chunk keeps of the stage on its thread.
+    type State;
+    /// What is made of the points of one call of [`points`](Self::points).
+    type Part: Send + 'static;
+    /// What a chunk gives to the result of the run.
+    type Output: Send + 'static;
+    /// What the outputs of the chunks are joined into.
+    type Sum: Default + Send;
+
+    /// The memory to set aside for the stage in a run with so many threads.
+    fn needs(&self, _threads: usize) -> Needs {
+        Needs::default()
+    }
+
+    /// Creates what is there for the whole run: the merged file, under its temporary
+    /// name, the spill file of its [sink](Self::sink)
+    /// ([`OutputFiles::scratch`]). Before anything is read, not on the pool.
+    ///
+    /// # Errors
+    ///
+    /// What the system refuses.
+    fn prepare(&mut self, _files: &OutputFiles) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// The ordered output of the stage, made in [`prepare`](Self::prepare), with
+    /// [`OrderedSink::owning`](runner::OrderedSink::owning): chunks push pieces to it
+    /// in [`take`](Self::take) and [`end`](Self::end), and it writes them in the order
+    /// of the chunks (EN-30).
+    fn sink(&self) -> Option<&dyn Ordered> {
+        None
+    }
+
+    /// The stage begins with a chunk.
+    ///
+    /// # Errors
+    ///
+    /// Those of the stage, which are the chunk's, as from every call for a chunk.
+    fn begin(&self, chunk: &StageChunk<'_>) -> Result<Self::State, Error>;
+
+    /// Does the work of the stage on points of the chunk, core and buffer, in reading
+    /// order. [`Arc::make_mut`] changes them for the stages after it. A stage that
+    /// needs them on the thread of the chunk, as they are here, clones the `Arc`
+    /// into its part: nothing is copied then, unless a later stage changes the
+    /// batch before the part is taken.
+    ///
+    /// Removed points are gone: a stage that removes some
+    /// [compacts](lasr_algo::removal::compact) before it returns.
+    ///
+    /// # Errors
+    ///
+    /// Those of the stage.
+    fn points(
+        &self,
+        chunk: &StageChunk<'_>,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Self::Part, Error>;
+
+    /// Takes a part, in reading order.
+    ///
+    /// # Errors
+    ///
+    /// Those of the stage, and of [`runner::Chunk::push`].
+    fn take(
+        &self,
+        chunk: &StageChunk<'_>,
+        state: &mut Self::State,
+        part: Self::Part,
+    ) -> Result<(), Error>;
+
+    /// The stage gets no more points of the chunk, or got none. A file of the chunk
+    /// is ended here, and goes with the output, still under its temporary name.
+    ///
+    /// # Errors
+    ///
+    /// Those of the stage.
+    fn end(&self, chunk: &StageChunk<'_>, state: Self::State) -> Result<Self::Output, Error>;
+
+    /// Gives the file of the chunk its name: every stage has ended well, so the chunk
+    /// is complete (EN-37).
+    ///
+    /// # Errors
+    ///
+    /// What the system refuses.
+    fn commit(&self, _chunk: &StageChunk<'_>, _output: &mut Self::Output) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Adds a chunk to the sum. Called for every chunk that comes to the stage, in
+    /// their order, by one thread at a time; `output` is `None` for a chunk that
+    /// failed (EN-44). The other chunks wait for it: it only adds up.
+    ///
+    /// # Errors
+    ///
+    /// Any ends the run, also when it keeps going.
+    fn join(
+        &self,
+        run: &StageRun<'_>,
+        sum: &mut Self::Sum,
+        chunk: &plan::Chunk,
+        output: Option<Self::Output>,
+    ) -> Result<(), Error>;
+
+    /// Every chunk was joined: ends the file of the run, still under its temporary
+    /// name.
+    ///
+    /// # Errors
+    ///
+    /// Any ends the run, and no merged file gets its name.
+    fn finish(&self, _run: &StageRun<'_>, _sum: &mut Self::Sum) -> Result<(), Error> {
+        Ok(())
+    }
+
+    /// Gives the file of the run its name, now that every stage has finished, and the
+    /// element of the stage in the result of the run (EN-9).
+    ///
+    /// # Errors
+    ///
+    /// What the system refuses.
+    fn result(&self, run: &StageRun<'_>, sum: Self::Sum) -> Result<Option<StageResult>, Error>;
+}
+
+/// The memory that a stage has beside the points of the chunks, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Needs {
+    /// For the whole run, taken off the budget before the chunks (EN-23): the pieces
+    /// that wait at its output ([`WAITING_MEMORY`](runner::WAITING_MEMORY)), a store.
+    pub run: u64,
+    /// For each chunk that runs, whatever its size, added to its estimate (EN-24).
+    /// What goes by the points or the area is in [`Description::memory`].
+    pub chunk: u64,
+}
+
+/// A stage that changes the points and does nothing else: a function of a chunk and
+/// its points, on the pool. The types of a closure have to be written out.
+///
+/// ```
+/// use lasr_core::PointCloud;
+/// use lasr_engine::engine::{Execute, Points, StageChunk};
+///
+/// /// Marks every point as withheld.
+/// fn withhold() -> impl Execute {
+///     Points(|_: &StageChunk<'_>, points: &mut PointCloud| {
+///         let flags = points.flags_mut().iter_mut();
+///         flags.for_each(|flags| *flags |= lasr_core::flags::WITHHELD);
+///         Ok(())
+///     })
+/// }
+/// ```
+pub struct Points<F>(pub F);
+
+impl<F> Execute for Points<F>
+where
+    F: Fn(&StageChunk<'_>, &mut PointCloud) -> Result<(), Error> + Sync,
+{
+    type State = ();
+    type Part = ();
+    type Output = ();
+    type Sum = ();
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<(), Error> {
+        self.0(chunk, Arc::make_mut(points))
+    }
+
+    fn take(&self, _: &StageChunk<'_>, (): &mut (), (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn end(&self, _: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+/// What a stage is made of, before a run.
+#[derive(Clone, Copy, Debug)]
+pub struct Setup<'p, 'c> {
+    plan: &'p ReadPlan<'c>,
+    index: usize,
+}
+
+impl<'p, 'c> Setup<'p, 'c> {
+    pub(super) fn new(plan: &'p ReadPlan<'c>, index: usize) -> Self {
+        Self { plan, index }
+    }
+
+    /// The plan of the run: the pipeline, the catalog, the chunks, which of them stop
+    /// before a stage ([`ReadPlan::stopped_at`]), their schemas
+    /// ([`ReadPlan::chunk_schema`]) and the files claimed for them
+    /// ([`ReadPlan::outputs`]).
+    pub fn plan(&self) -> &'p ReadPlan<'c> {
+        self.plan
+    }
+
+    /// The place of the stage in the pipeline, by which plan and outputs know it.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// The stage of the pipeline: its parameters, its filter, its output.
+    pub fn stage(&self) -> &'c pipeline::Stage {
+        &self.plan.pipeline().stages()[self.index]
+    }
+
+    /// What it says of itself.
+    pub fn description(&self) -> &'p Description {
+        &self.plan.descriptions()[self.index]
+    }
+
+    /// Its name, for messages.
+    pub fn name(&self) -> StageName {
+        name(self.plan.pipeline(), self.index)
+    }
+}
+
+pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
+    pipeline.stage_name(stage).unwrap_or(StageName {
+        number: None,
+        algoname: String::new(),
+    })
+}
+
+/// The products of the stages of a chunk, by the places of the stages (EN-32).
+pub(super) type Products = Vec<OnceLock<Box<dyn Any + Send + Sync>>>;
+
+/// A chunk, as a stage sees it.
+#[derive(Clone, Copy)]
+pub struct StageChunk<'c> {
+    pub(super) running: &'c RunningChunk<'c>,
+    /// The place of the stage in the pipeline.
+    pub(super) stage: usize,
+    pub(super) batch: u64,
+    pub(super) outputs: &'c Outputs,
+    pub(super) files: &'c OutputFiles,
+    /// `None` where the products of the chunk are not made yet.
+    pub(super) products: Option<&'c Products>,
+    pub(super) warnings: &'c Mutex<Vec<String>>,
+}
+
+impl<'c> StageChunk<'c> {
+    /// What it asks of the runner: to compute, to push a piece, whether to stop. Work
+    /// that takes long asks [`check`](runner::Chunk::check) now and then.
+    pub fn runner(&self) -> &'c runner::Chunk<'c> {
+        self.running.runner()
+    }
+
+    /// The chunk of the plan: its name, its place, its core region.
+    pub fn plan(&self) -> &'c plan::Chunk {
+        self.running.plan()
+    }
+
+    /// The schema of the points that are read; where the stage is they may have
+    /// another. `None` when none are read.
+    pub fn schema(&self) -> Option<&Arc<Schema>> {
+        self.running.schema()
+    }
+
+    /// The source whose header fields are those of the points, which have none
+    /// themselves, by its place in the catalog. `None` when no points are read.
+    pub fn first(&self) -> Option<usize> {
+        self.running.first()
+    }
+
+    /// The seed of what is drawn at random for the points of this call of
+    /// [`Execute::points`] (EN-41).
+    pub fn seed(&self) -> u64 {
+        self.running.seed(self.batch)
+    }
+
+    /// The file that the stage writes for this chunk, or for the run; `None` when it
+    /// writes none.
+    pub fn output(&self) -> Option<&'c OutputPath> {
+        self.outputs.of(self.stage, self.running.plan().place())
+    }
+
+    /// Creates the files of the run.
+    pub fn files(&self) -> &'c OutputFiles {
+        self.files
+    }
+
+    /// Gives the product of the stage in this chunk to the stages after it (EN-32),
+    /// at the latest in [`Execute::end`]. It lives as long as the chunk, and does not
+    /// change.
+    ///
+    /// # Errors
+    ///
+    /// A second one, and one given from [`Execute::points`]: defects of the stage.
+    pub fn give<T: Any + Send + Sync>(&self, product: T) -> Result<(), Error> {
+        let slot = self.products.and_then(|all| all.get(self.stage));
+        let slot = slot.ok_or(Error::Misused("a product is given with the points"))?;
+        slot.set(Box::new(product))
+            .map_err(|_| Error::Misused("a stage gives a second product"))
+    }
+
+    /// The product of the stage at a place in the pipeline, before this one. Which
+    /// stage it is, and that it makes such a product, is found before the run.
+    ///
+    /// # Errors
+    ///
+    /// There is none, or one of another type: a defect of lasr-rs.
+    pub fn product<T: Any>(&self, stage: usize) -> Result<&'c T, Error> {
+        let slot = self.products.and_then(|all| all.get(stage));
+        let product = slot.and_then(|slot| slot.get()?.downcast_ref());
+        product.ok_or(Error::Misused("a stage reads a product that is not there"))
+    }
+
+    /// Something that the user should know of the chunk, once it has ended. The
+    /// warnings are told in the order of the chunks; one that is true of many should
+    /// come from [`Execute::join`], once.
+    pub fn warn(&self, warning: impl fmt::Display) {
+        lock(self.warnings).push(warning.to_string());
+    }
+}
+
+impl fmt::Debug for StageChunk<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StageChunk")
+            .field("chunk", self.plan())
+            .field("stage", &self.stage)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a run tells the user while it goes on, on standard error (CL-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Message<'m> {
+    /// The text of a stage such as `info` (ST-2), of one or more lines, without a line
+    /// end at its end.
+    Text(&'m str),
+    /// Something to warn of.
+    Warning(&'m str),
+    /// A chunk that failed while the run goes on (EN-44).
+    Failed(&'m str),
+}
+
+/// The run, as a stage sees it beside its chunks.
+#[derive(Clone, Copy)]
+pub struct StageRun<'r> {
+    pub(super) pipeline: &'r Pipeline,
+    pub(super) stage: usize,
+    /// The CRS of the first source (DM-39).
+    pub(super) crs: Option<&'r Crs>,
+    pub(super) pool: &'r Pool,
+    pub(super) files: &'r OutputFiles,
+    pub(super) tell: &'r (dyn Fn(Message<'_>) + Sync),
+}
+
+impl<'r> StageRun<'r> {
+    /// The threads that compute. [`Execute::finish`] gives them what takes long;
+    /// [`Execute::join`] nothing.
+    pub fn pool(&self) -> &'r Pool {
+        self.pool
+    }
+
+    /// Creates the files of the run.
+    pub fn files(&self) -> &'r OutputFiles {
+        self.files
+    }
+
+    /// The name of the stage, for messages.
+    pub fn name(&self) -> StageName {
+        name(self.pipeline, self.stage)
+    }
+
+    /// The CRS of the points where the stage is: that of the first source (DM-39),
+    /// or that of the last `set_crs` before it.
+    ///
+    /// # Errors
+    ///
+    /// None in a pipeline that was planned.
+    pub fn crs(&self) -> Result<Option<Crs>, Error> {
+        let before = self.pipeline.stages().iter().take(self.stage);
+        let set = before.rev().find_map(|stage| match stage.operation() {
+            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
+            _ => None,
+        });
+        match set {
+            Some(given) => {
+                let given = given.map_err(|error| Error::Run(Box::new(error)))?;
+                Ok(given.map(|given| given.crs))
+            }
+            None => Ok(self.crs.cloned()),
+        }
+    }
+
+    /// Prints a text on standard error now, such as that of `info`.
+    pub fn print(&self, text: &str) {
+        (self.tell)(Message::Text(text));
+    }
+
+    /// Warns the user now, and in the report.
+    pub fn warn(&self, warning: impl fmt::Display) {
+        (self.tell)(Message::Warning(&warning.to_string()));
+    }
+}
+
+impl fmt::Debug for StageRun<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StageRun")
+            .field("stage", &self.name())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a list of a mutex holds, whatever happened to its thread.
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
