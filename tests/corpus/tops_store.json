@@ -1,0 +1,72 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "86fbf76ef7f8"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "5272e90f6993"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "int",
+      "description": "tree tops",
+      "filter": [],
+      "name": "top",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "b157eb55cc88"
+    },
+    {
+      "algoname": "local_maximum",
+      "filter": [
+        ""
+      ],
+      "min_height": 2.0,
+      "output": "@OUT@/tops.geojson",
+      "record_attributes": false,
+      "store_in_attribute": "top",
+      "uid": "78324c289a70",
+      "use_attribute": "Z",
+      "ws": 10.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/stored.laz",
+      "uid": "019b0fffee3e"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

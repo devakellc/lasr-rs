@@ -1,0 +1,17 @@
+[
+  {
+    "pit_fill": [
+      "@OUT@/filled.tif"
+    ]
+  },
+  {
+    "local_maximum": [
+      "@OUT@/tops.geojson"
+    ]
+  },
+  {
+    "region_growing": [
+      "@OUT@/crowns.tif"
+    ]
+  }
+]

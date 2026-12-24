@@ -24,10 +24,10 @@ fn both(dir: &Dir, max_edge: f64, attribute: &str) -> Value {
     ])
 }
 
-/// A corner as it is stored: the steps are a hundredth or coarser.
+/// A corner by its steps, of which none is below a hundred-thousandth.
 fn place(position: &Value) -> [i64; 3] {
     let at = |k: usize| position.get(k).and_then(Value::as_f64).unwrap_or(0.0);
-    [0, 1, 2].map(|k| (at(k) * 1000.0).round() as i64)
+    [0, 1, 2].map(|k| (at(k) * 1e5).round() as i64)
 }
 
 /// Twice the area of a ring, above 0 when it is counterclockwise.
@@ -196,4 +196,69 @@ fn boxes_behind_a_matrix_are_refused() {
         "{refused}"
     );
     is_well(&ran(&json!({"chunk": 1000}), &moved("t"), 1));
+}
+
+/// The sides of all rings, each whichever way it goes.
+fn sides(polygons: &[&Vec<Value>]) -> Vec<[[i64; 3]; 2]> {
+    let mut sides = Vec::new();
+    for ring in polygons.iter().copied().flatten() {
+        let ring: Vec<_> = ring.as_array().unwrap().iter().map(place).collect();
+        sides.extend(ring.windows(2).map(|w| [w[0].min(w[1]), w[0].max(w[1])]));
+    }
+    sides
+}
+
+/// What the deviations of `hulls_parts`, `hulls_chunks` and `mesh_chunks` leave open. Of
+/// parts and holes the sides are those of lasR, which puts them into one polygon (V392). In
+/// chunks the hulls cover what one chunk covers, and the triangles are those of one, each
+/// once, but for some of those that points beyond the buffer change (V391, V393).
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_triangles_are_those_of_lasr() {
+    let points = std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
+    let points = [format!("{points}/lasr/Topography.las")];
+    let write = |catalog: &Value, max_edge: f64| {
+        let dir = Dir::new();
+        let mut stages = both(&dir, max_edge, "Z");
+        stages[0]["filter"] = "Classification == 2".into();
+        let input = Input::new(&points, catalog, &stages);
+        let plan = input.plan();
+        let files = no_files();
+        is_well(&run(Engine::new(&plan).unwrap(), &pool(4), &files, |_| {}));
+        dir
+    };
+    let golden = |name: &str| {
+        let path = super::golden::path(&format!("tests/golden/{name}.geojson.json"));
+        features(&std::fs::read_to_string(path).unwrap())
+    };
+    let set = |mut sides: Vec<_>| {
+        sides.sort_unstable();
+        sides.dedup();
+        sides
+    };
+
+    let parts = features(&write(&json!({}), 4.0).read("hulls.geojson"));
+    let found = sides(&polygons(&parts));
+    assert_eq!(set(found.clone()).len(), found.len());
+    let of_lasr = golden("hulls_parts/hulls");
+    let rings = of_lasr[0]["geometry"]["coordinates"].as_array().unwrap();
+    let rings: Vec<&Vec<Value>> = match of_lasr[0]["geometry"]["type"].as_str().unwrap() {
+        "Polygon" => vec![rings],
+        _ => rings.iter().map(|p| p.as_array().unwrap()).collect(),
+    };
+    assert!(found.len() > 6000, "{}", found.len());
+    assert!(set(found) == set(sides(&rings)));
+
+    let squares = json!({"chunk": 100});
+    let covered = |dir: &Dir| read(dir).2;
+    assert_eq!(
+        covered(&write(&squares, 15.0)),
+        covered(&write(&json!({}), 15.0))
+    );
+
+    let [chunks, one] = [&squares, &json!({})].map(|catalog| read(&write(catalog, -12.0)).0);
+    assert!(chunks.windows(2).all(|pair| pair[0] != pair[1]));
+    let shared = chunks.iter().filter(|t| one.binary_search(t).is_ok());
+    let shared = shared.count();
+    assert!(shared * 10 > one.len() * 9, "{shared} of {}", one.len());
 }

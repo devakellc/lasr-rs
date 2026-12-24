@@ -24,6 +24,9 @@ and every digest; in short:
   (run_corpus.py --ranges). Another run agrees with it when all but
   RANGE_SHARE of its cells lie within the ranges, RANGE_STEP to either side;
   then the committed files of the case stay, whose SHA-256 the manifest keeps;
+- <vector>.json for each GeoJSON file: the head of the layer, the kinds of its
+  geometries, the types of its attributes and its features, sorted by their
+  geometry, with one form for each polygon (vector());
 - <cloud>.classes.u8, the class of each point in file order, a byte each, for a
   case with a stage of CLASSES_KEPT;
 - <cloud>.json for each LAS or LAZ file: header fields, the list of records,
@@ -67,14 +70,15 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py; geotiff:
-# geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
-# and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
-# noise.py; outline: outline.py; plan: the tests of lasr-cli; raster_filters:
+# copc: copc.py; csf: csf_cases.py; delaunay: delaunay_cases.py; geojson:
+# geojson.py and the tests of lasr-io; geotiff: geotiff.py; geotiff_read:
+# geotiff_read.py; index: index_cases.py; info: info.py and the tests of
+# lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise: noise.py;
+# outline: outline.py; plan: the tests of lasr-cli; raster_filters:
 # raster_filter_cases.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "csf", "delaunay", "geotiff", "geotiff_read", "grid",
-               "index", "info", "inputs", "lax", "laz", "noise", "outline",
+OTHER_STEPS = ("copc", "csf", "delaunay", "geojson", "geotiff", "geotiff_read",
+               "grid", "index", "info", "inputs", "lax", "laz", "noise", "outline",
                "plan", "raster_filters", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
@@ -83,7 +87,8 @@ REFERENCE_ONLY = ("stdout.txt", "log.txt", "profile.json")
 COPY_LIMIT = 100 * 1000  # LAS and LAZ files under this size are copied
 CELLS_LIMIT = 100 * 1000  # cells of larger rasters: their digest alone
 # Larger ones that tests compare cell by cell, since lasR's differ in some.
-CELLS_KEPT = ("bcts_max_1m.tif", "megaplot_circle_covering.tif", "bcts_metrics_5m.tif")
+CELLS_KEPT = ("bcts_max_1m.tif", "megaplot_circle_covering.tif", "bcts_metrics_5m.tif",
+              "crowns_megaplot.tif")
 # Stages whose classes a test compares point by point, with a tolerance.
 CLASSES_KEPT = ("classify_with_sor", "classify_with_ipf", "classify_with_ptd")
 RANGE_SHARE = 1 / 1000
@@ -468,6 +473,64 @@ def raster(path: Path, target: Path, out_dir: Path) -> list:
         (target / path.name).write_text(vrt, encoding="utf-8")
         files.append(target / path.name)
     return files
+
+
+def ring_form(ring: list) -> list:
+    """A closed ring that starts at its smallest position. Its direction stays."""
+    open_ring = ring[:-1]
+    first = open_ring.index(min(open_ring))
+    turned = open_ring[first:] + open_ring[:first]
+    return turned + turned[:1]
+
+
+def polygon_form(rings: list) -> list:
+    rings = [ring_form(r) for r in rings]
+    return rings[:1] + sorted(rings[1:])
+
+
+def geometry_form(geometry: dict) -> dict:
+    """A geometry whose rings start at their smallest position and whose parts
+    are sorted: lasR starts a triangle at any corner. The first ring
+    of a polygon stays the first, as the outer one, and the others are sorted."""
+    kind, places = geometry["type"], geometry["coordinates"]
+    if kind == "Polygon":
+        places = polygon_form(places)
+    elif kind == "MultiPolygon":
+        places = sorted(polygon_form(polygon) for polygon in places)
+    return {"type": kind, "coordinates": places}
+
+
+def vector(path: Path, target: Path) -> list:
+    """The features of a GeoJSON file, read as JSON: GDAL gives a feature whose
+    number another has a new one (V381)."""
+    layer = json.loads(path.read_text("utf-8"))
+    features = [
+        {"id": f.get("id"), "properties": f["properties"], "geometry": geometry_form(f["geometry"])}
+        for f in layer["features"]
+    ]
+    types = {}
+    for f in features:
+        for name, value in f["properties"].items():
+            types.setdefault(name, set()).add(type(value).__name__)
+    order = [f["id"] for f in features]
+    in_file = {id(f): i for i, f in enumerate(features)}
+    features.sort(key=lambda f: json.dumps([f["geometry"]["coordinates"], f["id"]]))
+    head = {
+        "source": path.name,
+        "name": layer.get("name"),
+        "crs": layer.get("crs"),
+        "geometries": sorted({f["geometry"]["type"] for f in features}),
+        "attributes": {name: sorted(t) for name, t in sorted(types.items())},
+        "count": len(features),
+        "ids_in_file_order": order,
+    }
+    if len(set(order)) < len(order):  # The numbers do not tell the order.
+        head["places_in_file"] = [in_file[id(f)] for f in features]
+    text = json.dumps(head, indent=1)[:-2] + ',\n "features": [\n'
+    text += ",\n".join("  " + json.dumps(f, separators=(",", ":")) for f in features)
+    out = target / (path.name + ".json")
+    out.write_text(text + "\n ]\n}\n", encoding="utf-8")
+    return [out]
 
 
 def read_bands(path: Path) -> np.ndarray:
@@ -907,8 +970,10 @@ def crs_deviations(case: dict, target: Path) -> list:
     # Without build_catalog the files are those of processing (EN-5).
     files = catalog[0]["files"] if catalog else doc["processing"]["files"]
     current = source_crs(files[0])
-    makers = ("rasterize", "focal", "pit_fill", "spikefree")
-    kinds = {"summarise": "summary", "write_las": "write_las", **{m: m for m in makers}}
+    makers = ("rasterize", "focal", "pit_fill", "spikefree", "region_growing")
+    vectors = ("local_maximum", "triangulate", "hulls", "neighborhood_metrics")
+    kinds = {"summarise": "summary", "write_las": "write_las",
+             **{m: m for m in makers + vectors}}
     stages = []
     for stage in pipeline:
         if stage["algoname"] == "set_crs":
@@ -1029,6 +1094,8 @@ def convert(case: dict, runs: Path, target: Path, scratch: Path, committed: dict
             files += cloud(p, target, scratch, keeps_classes(case))
         elif suffix in (".tif", ".tiff", ".vrt"):
             files += raster(p, target, out_dir)
+        elif suffix == ".geojson":
+            files += vector(p, target)
         elif p.stat().st_size < TEXT_LIMIT:
             # Logs, profiles, progress files: kept as text.
             text = p.read_text("utf-8").replace(str(out_dir), "@OUT@")

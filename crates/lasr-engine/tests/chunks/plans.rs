@@ -65,7 +65,13 @@ fn planned_cases(large: bool) -> Vec<(String, String)> {
             let read = match pipeline::read(text.as_bytes()) {
                 Ok(read) => read,
                 // `WAITING` of `fuzz/src/pipeline.rs` names them, by package.
-                Err(error) if error.to_string().contains("is planned for phase 3") => continue,
+                Err(error)
+                    if ["is planned for phase 3", "is planned for phase 4"]
+                        .iter()
+                        .any(|planned| error.to_string().contains(planned)) =>
+                {
+                    continue;
+                }
                 Err(error) => {
                     refused.push((id, format!("not a pipeline: {error}")));
                     continue;

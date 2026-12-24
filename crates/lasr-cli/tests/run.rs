@@ -5,6 +5,7 @@
 //! A case with a stage that this version does not have yet is refused with a
 //! message that says so, and is left out here; it joins once the stage is there.
 
+mod features;
 mod running;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
@@ -21,11 +22,15 @@ use running::Running;
 use serde_json::Value;
 
 /// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+const NOT_YET: [&str; 3] = [
+    "does not run this stage yet",
+    "is planned for phase 3",
+    "is planned for phase 4",
+];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (145, 21);
-const LEAST_LARGE: (usize, usize) = (103, 21);
+const LEAST: (usize, usize) = (147, 21);
+const LEAST_LARGE: (usize, usize) = (108, 21);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -256,6 +261,17 @@ impl Case<'_> {
         true
     }
 
+    /// Compares the features of a written file with those that lasR wrote, but for what
+    /// deviations name.
+    fn compare_features(&self, path: &Path) {
+        let (id, name) = (self.id, path.file_name().unwrap().to_str().unwrap());
+        let golden = repository().join("tests/golden").join(id);
+        let golden = json(&golden.join(format!("{name}.json")));
+        let is_named = |field: &str| self.names(name, field);
+        let compared = features::compare(&fs::read_to_string(path).unwrap(), &golden, &is_named);
+        compared.unwrap_or_else(|difference| panic!("{id}: {name}: {difference}"));
+    }
+
     /// Runs the case, and says whether this version has its stages, and of how many
     /// files it compared the points.
     fn runs(&self, text: &str) -> Option<usize> {
@@ -300,6 +316,10 @@ impl Case<'_> {
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
+                    let is_vector = file.extension().is_some_and(|e| e == "geojson");
+                    if is_vector && self.of["expect"]["outcome"] == "ok" {
+                        self.compare_features(file);
+                    }
                     let is_cloud = file.extension().is_some_and(|e| e == "las" || e == "laz");
                     if is_cloud && self.of["expect"]["outcome"] == "ok" {
                         compared += usize::from(self.compare_points(file));
