@@ -430,7 +430,7 @@ fn unaliased(
 }
 
 /// How a generated name starts.
-const GENERATED: &str = "extrabytes_";
+pub(crate) const GENERATED: &str = "extrabytes_";
 
 /// `extrabytes_<at>`, made unique with underscores.
 fn fallback(

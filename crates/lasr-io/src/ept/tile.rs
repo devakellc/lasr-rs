@@ -14,6 +14,7 @@ use super::ledger::EptUnit;
 use super::reads::Reads;
 use super::{EptDataset, advise, lock};
 use crate::batch::ReadKind;
+use crate::chunk_schema::descriptors_differ;
 use crate::error::Error;
 use crate::las::{LasFile, Selected, Selection};
 use crate::memory::MemorySource;
@@ -444,9 +445,10 @@ impl EptDataset {
 /// That the points of a tile have the attributes of the dataset, in the same
 /// order, stored the same way. Scales and offsets of coordinates may differ,
 /// and so may descriptions, and the descriptors of opaque bytes, which hold
-/// the extremes of each file: of these the type is compared, and of every
-/// attribute the name in its file, which may be carried under a generated one
-/// (DM-9, D125, D179). The flags need no look: they follow from the
+/// the extremes of each file: of these the type, the scale and the offset are
+/// compared, and whether there is one, as for the sources of a chunk, and of
+/// every attribute the name in its file, which may be carried under a generated
+/// one (DM-9, D125, D179, D185). The flags need no look: they follow from the
 /// point format as `ScannerChannel` does, which is an attribute.
 fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
     let refuse = |what: String| {
@@ -483,16 +485,9 @@ fn check_schema(file: &LasFile, dataset: &Schema) -> Result<(), Error> {
                 b.name_in_file()
             ));
         }
-        // The type of LAS, of which `storage` gives the bytes alone.
-        if let (Some(d), Some(e)) = (a.descriptor(), b.descriptor())
-            && d[2] != e[2]
-        {
-            return refuse(format!(
-                "'{}' has the extra-bytes type {}, where that has {}",
-                a.name(),
-                d[2],
-                e[2]
-            ));
+        // What LAS says of opaque bytes, of which `storage` gives the width.
+        if let Some(what) = descriptors_differ(a, b) {
+            return refuse(format!("'{}' {what}", a.name()));
         }
         let (s, t) = (a.scaling(), b.scaling());
         if i >= 3 && s != t {

@@ -24,9 +24,9 @@
 //! proposals of section 12 of the specification.
 
 pub(crate) mod coordinates;
-mod extra_bytes;
+pub(crate) mod extra_bytes;
 mod file;
-mod format;
+pub(crate) mod format;
 mod header;
 mod lax;
 mod laz;
@@ -35,6 +35,7 @@ mod region;
 mod unpack;
 mod writer;
 
+pub use coordinates::{Conversion, OutOfRange};
 pub use extra_bytes::{MAX_DESCRIPTORS, MAX_ZERO_ATTRIBUTES};
 pub use file::{HEADER_READ, LasFile, Selected, Selection};
 pub use format::PointFormat;
