@@ -306,6 +306,7 @@ with evidence; the step is named.
 | D301 | Whether runs by file with a buffer share the units of neighbours | They share, within the bound of IO-50, which is reserved from the budget of such runs. Follows D241, which left it until it was measured. Answers OQ-223 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D304 | When a chunk waits for the first units of a source whose box may be wrong | Only where the points that it might keep do not fit the budget, not always, as D240 had it: with the wait for every chunk one tile by a grid took 21 s in place of 14 to 15, and 10,000 small files 72 s in place of 12. Answers OQ-294 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D305 | A file that is neither sorted nor mixed, whose first units say nothing of a wrong box | It is left: chunks that start before more is known count too little, and the run can go beyond its budget. Looking at units spread over every file costs large and remote ones a round trip, until such a file is met. Answers OQ-295 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D326 | What the allocator of the system keeps of freed memory beside the budget | Nothing for now, in place of what D223 foresaw. With a budget of 4 GiB, 12 runs over the four benchmark tiles by a grid of 250 m peaked at 1,579 to 2,572 MiB, far below the limit of QR-7. What is kept beside the budget grows with the threads and little with the budget: 337 to 652 MiB with 8 and 16 threads and 1 GiB, 522 to 1,128 MiB with 4 GiB; so a run goes beyond a small budget with many threads, by up to a third of 1 GiB, and the specification and the README say so. Thresholds of 128 KiB hold the budget and cost 3 to 12 % of the CPU time, `malloc_trim` each 100 ms doubles the system time, and half as many arenas as threads lower the peak by about an eighth with 16 threads and by nothing certain with 8. The machine was under a load of 46 to 150: the arenas are measured again on a quiet one, and taken up if they cost no time Answers OQ-296 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D334 | The oldest glibc that the binaries of a release for Linux run with | 2.35, by building on Ubuntu 22.04. Users of older systems, RHEL 8 and 9 among them, build from source, as the README says. A build in a container of an older system follows when somebody asks for it. Answers OQ-330 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D335 | Whether the binaries of a release are signed | They are not, and the README says what to do on macOS and Windows. A certificate costs money each year and is the owner's to buy. Answers OQ-331 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and what the points have that is likely meant: the name under which an attribute of that name is carried, or the full name of a short one; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -3871,7 +3872,7 @@ Before reading any point the planner decides what to read and how.
   estimates that fall short (EN-24) and by what EN-23 does not take off.
   With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
   MiB; in those where it was counted, what was allocated at once was within the
-  budget (OQ-296).
+  budget (D326).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
@@ -3910,7 +3911,10 @@ Before reading any point the planner decides what to read and how.
   in a file without an order, and for an octree, whose root has points
   everywhere. So a chunk waits when a wrong box could take the run beyond its
   budget, and only then (OQ-294); it holds nothing while it waits, and one alone
-  starts in any case. No warning follows from it (EN-25). At most two
+  starts in any case. What a stage holds beside the points of the chunk counts
+  too: what it takes for each point, for all points that the chunk decodes, up
+  to the most that it holds at once, as the points that `write_las` has waiting
+  to be encoded. No warning follows from it (EN-25). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again
@@ -5024,8 +5028,8 @@ v0.23 did not change how lasR reads EPT tiles.
 - **QR-7.** Memory: on the four benchmark tiles with a budget of 4 GiB, the
   measured peak stays below the budget plus 15 %. Baseline: not measured in
   phase 0; points held as columns of scaled `i32` take 32 bytes each with
-  every attribute of point format 6, against 44 with `f64` coordinates. It is
-  open whether glibc must be told to give freed blocks back for this (OQ-296).
+  every attribute of point format 6, against 44 with `f64` coordinates. glibc
+  is not told to give freed blocks back for this (D326).
 
 ### 10.2 Robustness and portability
 
@@ -5603,7 +5607,7 @@ they stay cheap:
 | OQ-235 | Which chunk is refused for a tile of an EPT dataset whose GPS times are of another encoding than those of the dataset (D137). Only the header of the tile says it, so it is found in the middle of the run. Options: (a) every chunk that gives the file a point and for which the reader kept a point of such a tile, as built, also when a stage before `write_las` dropped all points of the tile; (b) only when a point of the tile is written: the source of each point would have to go with it through every stage. Recommendation: (a): it refuses too much only where a stage drops a whole tile, the error says what to do, and `gps_time_type` writes the file. Answered on 2026-12-24 (D297): (a) | Answered; built |
 | OQ-294 | D240 holds the chunks that keep the points of a source back until its first units are decoded, all but the one that decodes them. Whether also where there is room for all points that they decode. Options: (a) no: such a chunk cannot take the run beyond its budget, whatever the box, as built; 10,000 files of 1,000 points with a buffer, each a unit, took the same time as without the wait, 9 s on a busy machine, and one file or four by a grid too; (b) yes, to the letter: the same files took 72 s in place of 10, since each chunk waits for the units of the one before it, and by a grid 6.3 s in place of 3.5. Recommendation: (a). Answered on 2026-12-24 (D304): (a) | Answered; built |
 | OQ-295 | How a file is judged that is in no order, but whose units each lie in less than half of what the first eight cover together, with a box that is too wide: such units are taken for those of a sorted file, whose other units lie elsewhere, and the box shows to be wrong only after more of them, one of N when it is N times too large. Chunks that start until then count too low. Options: (a) as built: what was let in is let in, what comes after counts right, and a chunk that keeps more than it was let in with still keeps others out (EN-24); (b) also decode X and Y of a few units spread over the file before others start, which costs each large file some units more, and a remote one a round trip. Recommendation: (a), until such a file is met. Answered on 2026-12-24 (D305): (a) | Answered; built |
-| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer | Open |
+| OQ-296 | What the allocator of the system keeps of freed memory beside the budget of a run (EN-22), as OQ-159 asked before it was measured. A run of 16 overlapping discs over a tile with a budget of 1 GiB took up to 1,337 MiB, 2,966 before chunks waited for the first units (D240); in runs that peaked at 908 to 1,273 MiB no more than 525 to 662 were allocated at once, and glibc kept the rest. With its thresholds for mmap and trim at 128 KiB such runs peaked at 654 to 975 MiB. That is preliminary, on a machine under a load of 46 to 146: the system time of a run rose from 0.1 to 2.2 s to between 0.5 and 4.9 s, which is 2 to 8 % of its CPU time; thresholds of 1 MiB cost half of that and of 4 MiB little, but of five runs with 8 threads the highest took 1,189 and 1,244 MiB. Options: (a) nothing: a run can go beyond its budget by such a part; (b) `lasr`, not the library, sets the thresholds of glibc when it starts; (c) it sets the number of arenas; (d) the engine has glibc give freed memory back (`malloc_trim`) when chunks end. Recommendation: none before (c) and (d) are measured too, and whether the excess grows with the budget or with the threads (QR-7). The number D326 is kept for the answer. Answered on 2026-12-24 (D326): (a) | Answered; no code |
 | OQ-330 | The oldest glibc that the binaries of a release for Linux run with. A program needs the version of the machine that links it, or a later one that its functions ask for. Options: (a) 2.35, by building on Ubuntu 22.04, the oldest image of GitHub's runners: Ubuntu 22.04, Debian 12, Fedora 36 and later, but not RHEL 8 and 9, Debian 11 or Ubuntu 20.04, whose users build from source; (b) 2.28, by building in a container of an older system, which adds an image to pin and to keep; (c) no glibc, by linking musl, whose memory allocator is slower with many threads and would have to be measured or replaced by a new dependency. Recommendation: (a) for 0.1.0, as built, and (b) once somebody asks, since clusters often run RHEL. Answered on 2026-12-24 (D334): (a) | Answered; built |
 | OQ-331 | Whether the binaries of a release are signed. They are not: a browser on macOS marks what it fetched, and the system then refuses to start it until the user allows it, and Windows warns of a program that it does not know. `curl` and `tar` do not mark. Options: (a) no signature, and the README says what to do, as built; (b) an Apple developer account and a certificate for Windows, which cost money each year and need secrets in the workflow. Recommendation: (a). Answered on 2026-12-24 (D335): (a) | Answered; built |
 | OQ-332 | A name in `remove_attribute(s)` or `keep_attributes` that is of no attribute. The names are full ones, so that `i` in the first removes nothing, and in the second drops `Intensity`, which reads as 0 from then on; lasR says nothing (V365). Options: (a) as lasR; (b) the result of lasR, with a warning that names the stage and the names; (c) an error at plan time, which stops pipelines that run in lasR, such as one that removes an attribute that only some datasets have. Recommendation: (b). Answered on 2026-12-24 (D341): (b) | Answered; built |
@@ -7591,9 +7595,15 @@ P2a-4i, chunks wait for the first units (2026-12-24):
   the declared box (D240, OQ-294, OQ-295).
 - IO-12: the bound of the bytes kept is that of the run, not of each window.
 - EN-22, QR-7: the budget is what the engine plans with. What the allocator of the
-  system keeps can take the process beyond it, and stays open (OQ-296): D223 holds
-  no longer that a run stays within its budget without a setting of the allocator.
-- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296. OQ-191 is built.
+  system keeps can take the process beyond it (D326): D223 holds no longer
+  that a run stays within its budget without a setting of the allocator.
+- New: OQ-294, OQ-295, answered by D304 and D305, and OQ-296, answered
+  by D326. OQ-191 is built.
+
+P2a-4j, what a stage takes for the points of a chunk (2026-12-24):
+
+- EN-24: it goes by the points that the chunk decodes, up to a most, and no longer
+  counts with the most for every chunk.
 
 P2b-4a, what a release needs besides the measurements (2026-12-24):
 

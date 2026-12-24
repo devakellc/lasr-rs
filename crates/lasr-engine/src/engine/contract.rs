@@ -12,7 +12,7 @@ use crate::pipeline::{self, Operation, Pipeline, StageName};
 use crate::plan;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
-use crate::run::{RunningChunk, TileTimes};
+use crate::run::{Beside, RunningChunk, TileTimes};
 use crate::runner::{self, Error, Ordered, Pool};
 
 /// How a stage does its work in a run.
@@ -224,16 +224,36 @@ pub struct Needs {
     /// that wait at its output ([`WAITING_MEMORY`](runner::WAITING_MEMORY)), a store.
     pub run: u64,
     /// For each chunk that runs, whatever its size, added to its estimate (EN-24).
-    /// What goes by the points or the area is in [`Description::memory`].
+    /// What goes by the points that a chunk keeps or the area is in
+    /// [`Description::memory`].
     pub chunk: u64,
+    /// For each point that the units of a chunk hold, whether the chunk keeps it or
+    /// not: what a stage takes for a chunk of few points, up to
+    /// [`at_most`](Self::at_most).
+    pub point: u64,
+    /// The most that a chunk takes for its points, however many they are: those
+    /// that a stage holds at once.
+    pub at_most: u64,
 }
 
 impl Needs {
-    /// Those of two stages.
+    /// Those of two stages. For some numbers of points it is more than the two take,
+    /// and for none less.
     pub(super) fn and(self, other: Self) -> Self {
         Self {
             run: self.run.saturating_add(other.run),
             chunk: self.chunk.saturating_add(other.chunk),
+            point: self.point.saturating_add(other.point),
+            at_most: self.at_most.saturating_add(other.at_most),
+        }
+    }
+
+    /// What the chunks count of it.
+    pub(super) fn beside(self) -> Beside {
+        Beside {
+            chunk: self.chunk,
+            point: self.point,
+            at_most: self.at_most,
         }
     }
 }
