@@ -395,7 +395,9 @@ with evidence; the step is named.
 | D355 | The cells that `spikefree`, `focal` and `pit_fill` write behind a matrix | Every cell of the box around the moved region in which they have a value: beside a query that was turned the raster goes on as far as the buffer. The rule of ST-14 would leave holes in what they fill. The documentation of the stages says it. Answers OQ-335 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D358 | What a chunk counts with when stages that lead delete points (EN-26) | As if they deleted nothing, before the chunk and while it runs, as for a filter of the reader. The run stays within its budget, and where most points go fewer chunks run at once than would fit. If a run that matters is seen to wait for it, a chunk counts with less once its points are together, option (c). Answers OQ-314 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, of which one differs from the run in one chunk, and none of the others | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D376 | Which stages of a loaded run lead (EN-26) | Those up to the last one that can delete points, counted before the first that adds an attribute. Where nothing can be deleted nothing leads, and a run is as it was before there were such stages. Only what is deleted makes a chunk smaller; what is added to the batches makes them larger, and the memory that they took stays with the allocator beside the chunk: `add_rgb` on one tile took 2.7 GiB instead of 2.2 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D383 | A `noprocess` source beside files that `focal` and `pit_fill` filter | Its region counts as one where the cells that lie between files are sought (D356): the filters write nothing in it, and read no wider for it. A `rasterize` with a window keeps to D142 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
@@ -4218,7 +4220,11 @@ Before reading any point the planner decides what to read and how.
   more points than it was estimated to, since a source can declare a box that is
   wrong and possible. A running chunk that keeps more than it was let in with
   counts with what it keeps, so that no other starts beside it; chunks that
-  already run are not stopped. As long as the points that a chunk keeps are
+  already run are not stopped. What the stages that lead (EN-26) delete is not
+  known before the run: a chunk is estimated as if they deleted nothing, with the
+  attributes that they leave, by the plan as by the run, and what a chunk says of
+  the estimates of its source goes by the points before these stages. It keeps what
+  they leave (D358). As long as the points that a chunk keeps are
   estimated by the box that a source declares, it counts for what fits, while it
   waits and while it runs, with what it may come to keep: all points that it
   decodes, until the first units of the source are decoded, eight of a plain
@@ -4256,11 +4262,28 @@ Before reading any point the planner decides what to read and how.
   assembled into one point cloud in unit order, then the stages run in order.
   The sources come in the reading order of FX-16, but in the order of the
   catalog when a stage goes by the points around a point (FX-17 to FX-24, ST-19,
-  D345); `head n` counts in the reading order in either case. As many units are
-  in work at once as the memory for chunks allows, one at least; of a chunk that
-  is beyond it with one (EN-25), as many as take an eighth of what the rest of
-  the chunk does. What they took a stage may use once all are decoded:
-  `rasterize` does for cells that hold a large part of the points.
+  D345); `head n` counts in the reading order in either case.
+  The stages at the start of the pipeline that can lead, up to the last of them
+  that can delete points, do their work before that, on each batch as it is
+  decoded, and only what they leave comes into the cloud: a point that
+  `delete_points` removes there costs no more memory than one that the filter of
+  the reader drops. None leads from the first on that adds an attribute, and
+  none at all where nothing can be deleted (D376). A stage can lead when it can
+  stream, its result does not depend on the order of the points, it makes
+  neither a raster nor a file of points, whose bytes would go by the batches,
+  and keeps nothing for each point: `delete_points`, the stages that edit, add
+  and remove attributes, `summarise` without metrics, `info`, `set_crs`,
+  `load_matrix`, `transform_with` a matrix, `stop_if` and a `nothing` that
+  streams. `load_raster` can too, since its raster comes from the file alone;
+  `transform_with` a raster cannot, as it needs all points of the chunk to know
+  which cells beside its window to read (D346). The run gives what it would
+  without this, but for its times, and but for a chunk that has two errors: that
+  of a stage which leads comes before that of a damaged unit behind it.
+  As many units are in work at once as the memory for chunks allows, one at
+  least; of a chunk that is beyond it with one (EN-25), as many as take an
+  eighth of what the rest of the chunk does. What they took a stage may use once
+  all are decoded: `rasterize` does for cells that hold a large part of the
+  points.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -4316,8 +4339,10 @@ would name a file that is not there.
 The same calls serve both modes. In loaded mode `points` is called once, with
 the whole chunk, and a stage goes from `begin` to `end` before the next one
 begins; in streaming mode the stages of a chunk begin together, `points` is
-called for each batch, several at a time, and the stages end in their order. All
-calls of a chunk but `points` are made on its own thread, and may wait.
+called for each batch, several at a time, and the stages end in their order. The
+stages that lead in a loaded run (EN-26) are called as in streaming mode, and have
+ended before the first of the others begins. All calls of a chunk but `points` are
+made on its own thread, and may wait.
 
 | A chunk that | gives a stage |
 |---|---|
@@ -4706,11 +4731,13 @@ pub trait Execute: Sync {
   partial outputs that were kept (EN-39). Each list names 1,000 entries at most,
   of skipped units 1,000 pages and 1,000 tiles, the first in the order of the
   chunks or of the catalog, and counts the others. Of warnings and of failed
-  chunks no more than these are printed either. The points of a stage are those
-  of the chunks that did not fail. A value that is not known is `null`: the
-  bytes read when a source is local (OQ-213), and what a chunk took in truth.
-  The report is the same for any number of threads, but for times, memory and
-  what depends on time by its nature, such as the counters of IO-13.
+  chunks no more than these are printed either. The time of a stage that gets
+  batches (EN-26, EN-27) is the sum over them, several of which run at once. The
+  points of a stage are those of the chunks that did not fail. A value that is
+  not known is `null`: the bytes read when a source is local (OQ-213), and what
+  a chunk took in truth. The report is the same for any number of threads, but
+  for times, memory and what depends on time by its nature, such as the counters
+  of IO-13.
 
 ## 7. Filters, metrics and spatial indexes
 
@@ -6912,6 +6939,7 @@ they stay cheap:
 | OQ-311 | An `m` of `classify_with_sor` that is no whole number, which lasR cuts (V349). Options: (a) use it as given; (b) cut it, as lasR; (c) refuse it. Recommendation: (a): lasR's builders write whole numbers, for which all are the same. Answered on 2026-12-24 (D291): (a) | Answered; built |
 | OQ-312 | A point of `classify_with_sor` with fewer than `k` neighbours (V350). Options: (a) the mean over those there are, and a point that has none is left out; (b) nothing is classified, as in lasR. Recommendation: (a). Answered on 2026-12-24 (D292): (a) | Answered; built |
 | OQ-313 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split (EN-12). Its mean and deviation are those of a chunk, so that a cut changes the class of points near the threshold. The split target is a fixed number of points, so that the classes are the same on every machine; but they are not those of `chunk` 0 in lasR. Options: (a) it is cut like others, which EN-12 says by not naming it: else a whole EPT dataset is one chunk, and may not fit in memory; (b) it stays whole, as with `summarise`; (c) (a) with a warning when a chunk is cut. Recommendation: (a): with chunks of any kind the threshold is that of each. Built: (a). Answered on 2026-12-24 (D329): (a) | Answered; built |
+| OQ-314 | What a chunk counts with when stages lead (EN-26) and delete points. How many is not known before they ran. Options: (a) as if nothing were deleted, before the chunk and while it runs, as for a filter of the reader today: the run stays within its budget, but where most points go it runs fewer chunks at once than would fit, as built; (b) learn the share that is left from the chunks that ended, as is done for a box that is wrong (EN-24): more chunks at once, and a chunk that deletes less than those before it, as one over other land, takes the run beyond its budget; (c) let a chunk count with less once its points are together, since what it holds is then known: safe, and of use where the later stages take longer than the decoding; `rasterize` or `sort` of a few points do not. Recommendation: (a), and (c) if a run that matters is seen to wait for it. Answered on 2026-12-24 (D358): (a) | Answered; built |
 | OQ-315 | The raster of a run whose every chunk `stop_if` stopped before the stage. EN-46 writes the raster of a run without a point, all no-data; EN-47 says that a stopped chunk gives nothing and that EN-46 does not apply to it. Options: (a) no file, as `write_las` (ST-9): built; (b) a raster of no-data on the grid of DM-27. Recommendation: (a). Answered on 2026-12-24 (D317): (a) | Answered; built |
 | OQ-316 | The extension of a raster that is no `.vrt`. Options: (a) only `.tif` and `.tiff`, anything else refused before the run: built; (b) a GeoTIFF under any name, with a warning. GDAL reads such a file whatever its name, but a pipeline made for lasR meant another format. Recommendation: (a). Answered on 2026-12-24 (D318): (a) | Answered; built |
 | OQ-317 | A run with `--keep-going` in which chunks failed and no other gave a raster a value. Options: (a) as OQ-199 for `write_las`: no file, an earlier one stays, and a warning: built; (b) a raster of no-data, which cannot be told from one of a place without points. Recommendation: (a). Answered on 2026-12-24 (D319): (a) | Answered; built |
@@ -9183,6 +9211,13 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
 - After the answers to its questions: a raster without GeoTIFF keys has the CRS
   of the `.aux.xml` beside it (IO-59, D316).
 - New: D295, V337, V338 and V342, OQ-297 to OQ-299.
+
+P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
+
+- EN-26 says which stages lead, and that the result is that without it. EN-24 says
+  what a chunk is estimated to hold then, and 6.5 what calls these stages get.
+- EN-49: the time of a stage that gets batches is a sum over calls at once.
+- New: OQ-314, answered by D358. After the review: D376, how far the stages lead.
 
 P3c-1b, the stages on voxels and cells (2026-12-24):
 

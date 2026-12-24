@@ -960,6 +960,27 @@ impl Description {
     pub fn streams(&self) -> bool {
         self.loads.is_none()
     }
+
+    /// Whether it can lead (EN-26): in a loaded run, take the batches of a chunk while
+    /// they are decoded, before the points come together. Those that stream can,
+    /// but for the ones that make something whose bytes go by the order or by the size
+    /// of what they are given, a file or a raster: these get the chunk. So does one that
+    /// keeps something for each point: a chunk may count with the points that come
+    /// together alone (EN-24). A `load_raster` can too, whose raster has nothing to do with
+    /// the points; what takes that raster gets the chunk.
+    ///
+    /// Which of them do lead is up to the plan
+    /// ([`ReadPlan::in_batches`](crate::reads::ReadPlan::in_batches)).
+    ///
+    /// For the author of a stage: `points` of one that leads is called for each batch, so
+    /// that a warning given there comes once for each. Give it at the end of the chunk.
+    pub fn can_lead(&self) -> bool {
+        let is_file = matches!(self.product, Product::Raster(_) | Product::Points(_));
+        let keeps_points = self.memory.product_per_point > 0.0;
+        // Its raster comes from a file alone, before the points.
+        let is_of_file = self.name == "load_raster";
+        is_of_file || self.streams() && !self.needs_order && !is_file && !keeps_points
+    }
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];

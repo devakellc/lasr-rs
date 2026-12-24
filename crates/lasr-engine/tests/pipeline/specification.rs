@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 18] = [
+pub(super) const OF_PHASE_3: [&str; 18] = [
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",

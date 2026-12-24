@@ -34,6 +34,7 @@ mod window;
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
 use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -45,7 +46,9 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{self, Description, Files, KeepsChunks, Loads, Product, describe_with};
+use crate::describe::{
+    self, Description, Files, KeepsChunks, Loads, Memory, Product, describe_with,
+};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
@@ -1096,6 +1099,33 @@ impl<'c> ReadPlan<'c> {
         &self.chunks
     }
 
+    /// The stages that get the points of a chunk in batches, while these are decoded, by
+    /// their places: every one after the reader in a streaming run, and in a loaded run
+    /// those up to the last that can delete points (EN-26), of those before the first that
+    /// [cannot lead](Description::can_lead) or adds an attribute. The others of a loaded
+    /// run get what these leave of the chunk, at once.
+    ///
+    /// Only what is deleted makes a chunk smaller. An attribute that is added to the
+    /// batches makes them larger, and what they took stays with the allocator beside the
+    /// chunk that is made of them (D376).
+    pub fn in_batches(&self) -> Range<usize> {
+        let first = self.reader().map_or(self.descriptions.len(), |r| r + 1);
+        let after = &self.descriptions[first..];
+        let count = match self.mode {
+            Mode::NoPoints => 0,
+            Mode::Streaming => after.len(),
+            Mode::Loaded => {
+                let stages = self.pipeline.stages()[first..].iter().zip(after);
+                let leading =
+                    stages.take_while(|(_, d)| d.can_lead() && d.attributes.adds.is_empty());
+                let deletes = |stage: &Stage| matches!(stage.operation(), Operation::DeletePoints);
+                let last = leading.enumerate().filter(|(_, (stage, _))| deletes(stage));
+                last.last().map_or(0, |(at, _)| at + 1)
+            }
+        };
+        first..first + count
+    }
+
     /// The attributes to decode.
     pub fn decoded(&self) -> &Decoded {
         &self.decoded
@@ -1551,19 +1581,38 @@ impl<'c> ReadPlan<'c> {
             0.0
         };
         let schema = of_chunk.schema;
-        let mut per_point = width(schema.schema());
+        let schemas = checks::schemas(self.pipeline, schema.schema());
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let stages = schemas.iter().zip(&self.descriptions).take(stopped);
+        let with_stage =
+            |(schema, d): (&Schema, &Description)| width(schema) + d.memory.for_schema(schema);
         // Points are decoded into the attributes of their source that the chunk
         // reads, which are no wider than those of the chunk but where a number
         // is converted.
-        let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
-        let schemas = checks::schemas(self.pipeline, schema.schema());
+        let mut in_unit = width(schema.schema());
+        let mut per_point = in_unit;
+        let leading = self.in_batches();
+        let leading = leading.start..leading.end.min(stopped);
+        if self.mode == Mode::Loaded && !leading.is_empty() {
+            // The stages that lead hold a unit beside what they left of the others: the
+            // points come together, a column at a time, as they leave them. How many
+            // they delete is not known before.
+            let of_units = stages.clone().take(leading.end).skip(leading.start);
+            in_unit = of_units.map(with_stage).fold(in_unit, f64::max) + places;
+            let left = schemas.get(leading.end).unwrap_or(schema.schema());
+            let joining = Memory {
+                compacts: true,
+                ..Memory::default()
+            };
+            let of_chunk = stages.skip(leading.end).map(with_stage);
+            per_point = of_chunk.fold(width(left) + joining.for_schema(left), f64::max);
+        } else {
+            per_point = stages.map(with_stage).fold(per_point, f64::max);
+        }
         let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
         let mut products = 0.0;
         let mut densified = 0;
-        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
-        let all = schemas.iter().zip(&self.descriptions).enumerate();
-        for (index, (schema, d)) in all.take(stopped) {
-            per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
+        for (index, d) in self.descriptions.iter().enumerate().take(stopped) {
             // The area of a region without end is none too.
             let of_area = |bytes: f64| {
                 if bytes > 0.0 {
@@ -1594,6 +1643,7 @@ impl<'c> ReadPlan<'c> {
         }
         // Products stay, whichever stage needs most.
         per_point += held + products + places;
+        let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * in_unit;
         let points = match self.mode {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,
