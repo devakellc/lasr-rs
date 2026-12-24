@@ -3354,9 +3354,10 @@ a neighbour, or the area of a query.
   71 % of that of X, Y, Z and the classification. So where the chunks that a
   piece of an unknown box is decoded for take less than 0.4 of the area of the
   file, a job looks at X and Y first, and leaves the piece when they show no
-  point for its chunk. Once the looks at a file that spared nothing outnumber
-  the others by four, it looks at every eighth piece alone, until one is spared
-  again. The points, the strays (DM-24) and the errors (EN-43) are the same with
+  point for its chunk. A look spared nothing when its chunk needs the piece, or
+  another one for which it is decoded. Once the looks at a file that spared
+  nothing outnumber the others by four, a job looks at every eighth piece alone,
+  until one is spared again. The points, the strays (DM-24) and the errors (EN-43) are the same with
   and without a look. Of the formats 0 to 5, whose records are coded in one
   piece, a piece of an unknown box is decoded whole.
 - **IO-50.** When several query chunks read the same plain file, the file is

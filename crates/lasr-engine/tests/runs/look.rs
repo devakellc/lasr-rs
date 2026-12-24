@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-use lasr_engine::reads::{Reader, WindowLimits};
+use lasr_engine::reads::{OpenSource, Reader, WindowLimits};
 use lasr_engine::run::{RunSettings, run};
 use lasr_engine::runner::Runner;
 use serde_json::{Value, json};
@@ -155,6 +155,14 @@ fn strips(all: &[(f64, f64)]) -> Value {
     json!({"xmin": xmin, "xmax": xmax, "ymin": of(2000.0), "ymax": of(2010.0)})
 }
 
+/// Of how many pieces of a file the box is known.
+fn known(source: &OpenSource) -> usize {
+    match source.reader() {
+        Reader::Plain(plain) => plain.boxes().known(),
+        _ => panic!("no plain file"),
+    }
+}
+
 /// The points outside the box of a file are counted in a piece too that a look
 /// spared the only chunk that asked for it.
 #[test]
@@ -179,11 +187,15 @@ fn strays_of_a_piece_that_is_passed_over_are_counted() {
                 look_below,
                 ..RunSettings::default()
             };
-            let run = keep(&input.plan(), &pool(threads), settings);
+            let plan = input.plan();
+            // Held, so that the boxes stay.
+            let source = plan.source(0).unwrap();
+            let run = keep(&plan, &pool(threads), settings);
             assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
             assert_eq!((run.decoded.units, run.decoded.looked), decoded);
             let outside: Vec<_> = run.strays.iter().map(|(s, n)| (*s, n.outside)).collect();
             assert_eq!(outside, [(0, 10)], "{look_below} {threads}");
+            assert_eq!(known(&source), 2);
         }
     }
 }
@@ -253,10 +265,7 @@ fn looks_stop_where_they_spare_nothing() {
             run.outcome.error
         );
         assert_eq!((run.decoded.units, run.decoded.looked), decoded, "{what}");
-        let Reader::Plain(plain) = source.reader() else {
-            panic!("no plain file");
-        };
-        assert_eq!(plain.boxes().known(), 20, "{what}");
+        assert_eq!(known(&source), 20, "{what}");
     }
 }
 

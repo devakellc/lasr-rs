@@ -3324,7 +3324,7 @@ sg docker -c 'tools/bench/engine.sh OUT'
 
 - `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
   that does not exist yet. The tree must have no changes.
-- It takes about two hours, by an estimate from trials, on the machine of the
+- It takes about three hours, by an estimate from trials, on the machine of the
   other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
   come first. `PARTS="tile tiles"` runs these alone.
 - It needs that machine alone, docker with the image of `tools/reference`, 5 GB
@@ -3332,8 +3332,9 @@ sg docker -c 'tools/bench/engine.sh OUT'
   it does not begin, nor go on with the next part, and it gives up after ten
   minutes.
 - A round counts for a table when neither of its processes was disturbed, by the
-  limits of `tools/bench/readers.py`. The tables say how many count. Fewer than
-  five give no verdict: then the machine was not quiet enough.
+  limits of `tools/bench/readers.py`. On one thread a run that waited for
+  its CPU counts as disturbed too. The tables say how many of the seven count.
+  Fewer than five give no verdict: then the machine was not quiet enough.
 - `OUT/tables.md` holds the tables for the places below, `OUT/engine.log` every
   process, and `OUT/replay.log` the replay of the remote query. The log goes to
   `tools/bench/results`.
@@ -3357,7 +3358,9 @@ Commit, date, machine: to be measured. Table: to be measured (`tile`).
 ### Four tiles
 
 Table: to be measured (`tiles`). lasR has an index beside each file for the
-buffer, whose making is not in its time; the engine has none.
+buffer, whose making is not in its time; the engine has none. "At once" are single
+runs of lasR with `concurrent_files(8)`, the others with `concurrent_points(8)`:
+its best over several files is the faster of the two.
 
 ### The memory: QR-7
 

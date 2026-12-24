@@ -1306,6 +1306,11 @@ What P2a-4h leaves to the parts that build on it:
 - P2b-4. `tools/bench/engine.py` runs cases beside lasR in paired rounds,
   checks that both give the same points, and prints the tables. A pipeline with
   other stages is a case more: `STAGES`, and its counterpart in `engine.R`.
+- Who works on the memory of loaded chunks. The peak of a loaded chunk of 45
+  million points was 2,800 MiB, a third more than its estimate of 2,100, within
+  its budget and beyond it. glibc keeps the pieces of columns that were freed as
+  the chunk was joined: with `MALLOC_MMAP_THRESHOLD_=65536` the peak was
+  2,066 MiB (OQ-159, D223).
 
 What P2a-1 leaves to the packages that build on it:
 

@@ -4,7 +4,7 @@
 //! ```text
 //! cargo run --release -p lasr-engine --example run -- pipeline.json \
 //!     [threads=8] [budget=4096] [times=1] [most=16] [shared=256] [look=0.4] \
-//!     [sources=128] [check=no]
+//!     [sources=128] [check=no] [warm=small.json]
 //! ```
 //!
 //! The budget is in MiB, `most` the most chunks that run at once, and `shared` the
@@ -13,7 +13,9 @@
 //! to a stage that counts them, so that the time is that of the engine: `loaded` or
 //! `streaming` as the stages of the pipeline ask. With `check=yes` it also sums
 //! every attribute of every point by its place in the reading order: the number
-//! is the same for any threads, or the points are not.
+//! is the same for any threads, or the points are not. `warm` names a pipeline that
+//! runs once before, of which nothing is told: what a process does for its first run
+//! alone is then not in the time.
 //!
 //! The last line of a run, `RESULT`, is for `tools/bench/engine.py`. The time of the
 //! CPUs in it is that of the process, on Linux alone.
@@ -173,7 +175,7 @@ fn cpu_seconds() -> f64 {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut path, mut threads, mut budget, mut times) = (None, 8, 4096, 1);
     let (mut most, mut shared, mut checks) = (None, None, false);
-    let (mut look, mut open) = (None, None);
+    let (mut look, mut open, mut warm) = (None, None, None);
     for argument in std::env::args().skip(1) {
         match argument.split_once('=') {
             Some(("threads", n)) => threads = n.parse()?,
@@ -183,22 +185,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Some(("shared", n)) => shared = Some(n.parse::<u64>()?),
             Some(("look", share)) => look = Some(share.parse()?),
             Some(("sources", n)) => open = Some(n.parse()?),
+            Some(("warm", small)) => warm = Some(small.to_owned()),
             Some(("check", answer)) => checks = answer == "yes",
             _ => path = Some(argument),
         }
     }
     let path = path.ok_or("the path of a pipeline is missing")?;
     let budget = budget << 20;
-    let pipeline = pipeline::read(&std::fs::read(path)?)?.pipeline;
+    let read = |path| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(pipeline::read(&std::fs::read(path)?)?.pipeline)
+    };
+    let pipeline = read(path)?;
+    let warm = warm.map(read).transpose()?;
     let pool = Pool::separate(NonZeroUsize::new(threads).ok_or("no threads")?)?;
-    for _ in 0..times {
+    let runs = warm.iter().map(|small| (small, false));
+    for (pipeline, is_told) in runs.chain((0..times).map(|_| (&pipeline, true))) {
         let (start, worked) = (Instant::now(), cpu_seconds());
         let mut http = HttpSettings::default();
         http.scheduler = http.scheduler.with_budget(budget);
         let io = http.scheduler.reserved_bytes();
         let sources = ByteSources::new(http, Environment::default());
         let catalog = Catalog::build(&pipeline.catalog().files, &sources)?;
-        let plan = ReadPlan::new(&pipeline, &catalog, &sources, ReadSettings::default(), &[])?;
+        let plan = ReadPlan::new(pipeline, &catalog, &sources, ReadSettings::default(), &[])?;
         let planned = start.elapsed();
         let mut settings = RunSettings::default().with_budget(budget);
         settings.shared_bytes = shared.map_or(settings.shared_bytes, |mib| mib << 20);
@@ -219,6 +227,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (taken, worked) = (start.elapsed(), cpu_seconds() - worked);
         if let Some(failure) = done.outcome.error {
             return Err(Box::new(failure.error));
+        }
+        if !is_told {
+            continue;
         }
         done.outcome.warnings.into_iter().for_each(warn);
         let chunks = done.outcome.results.iter().flatten();

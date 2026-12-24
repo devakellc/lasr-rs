@@ -3,7 +3,7 @@
 
     tools/bench/engine.sh OUT [TILES]
     python3 tools/bench/engine.py run LOG [--parts tile tiles memory most fine beyond small look]
-        [--rounds 5] [--threads 1 4 8 16] [--data DIRECTORY] [--cpus LIST]
+        [--rounds 7] [--threads 1 4 8 16] [--data DIRECTORY] [--cpus LIST]
     python3 tools/bench/engine.py tables LOG [--all-rounds] [TABLE ...]
 
 engine.sh is the measurement of record: it builds, runs every part and prints the
@@ -32,15 +32,17 @@ that what is compared ran at nearly the same time:
 - tiles: four tiles, by file, by file with a buffer of 20 m, and by a grid of
   250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads.
   lasR has an index of each file for the buffer, made before anything is timed.
-  Once it runs the grid too, and the squares of `fine`, 8 chunks at once;
+  In the first round it also runs them, the grid and the squares of `fine` with 8
+  chunks at once (`concurrent_files`): which of its strategies is the faster over
+  several files depends on them;
 - most: the grid by the most chunks that run at once and by the memory for points
   that wait (D214, OQ-193), with 4 and 16 threads;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
   beside what was estimated, with 1 and 16 threads (QR-7);
 - fine: squares of 20 m with a buffer of 5 m, by the budget: what does not fit in
   the memory for points that wait is decoded again, and is counted;
-- beyond: the four tiles as one loaded chunk, by the budget: beyond it, a chunk
-  decodes one unit at a time (EN-24);
+- beyond: the four tiles as one loaded chunk, by the budget: beyond it, a chunk has
+  fewer units in work at once (EN-26);
 - small: 10,000 files of 1,000 points, by file, there beside lasR, with a buffer,
   and by a grid;
 - look: a query of 2 % and one of 35 % of a tile, with and without the look at X and
@@ -48,7 +50,9 @@ that what is compared ran at nearly the same time:
   points of it whose pieces each lie everywhere, so that no look spares anything.
 
 N threads run on N CPUs, those of tools/bench/readers.sh. What disturbed a process
-is told as there: a round counts for a ratio when neither process was disturbed.
+is told as there, also that a run on one thread waited for its CPU: a round counts
+for a ratio when neither process was disturbed. lasR and the engine each run once
+over the same small file, untimed, before a process times anything.
 Before it begins, and before each part, it waits until others keep fewer than
 QUIET CPUs busy, for PATIENCE seconds at most, and then ends: without --cpus it
 does not measure on a machine that others use.
@@ -97,6 +101,8 @@ STAGES = {
 CUTS = {"file": (0, 0), "buffer": (20, 0), "grid": (10, 250), "fine": (5, 20), "one": (0, 100_000)}
 # Those of the part tiles.
 COARSE = ("file", "buffer", "grid")
+# What warms the engine up: lasR's small example, which warms lasR up.
+SMALL = ROOT / "tests/data/lasr/las14_pdrf6.laz"
 
 
 class Bench:
@@ -165,7 +171,8 @@ class Bench:
     def engine(self, name: str, files: list, stages: str, cut: str, threads: int, *options,
                query=None, **what):
         path = self.pipeline(name, files, stages, CUTS[cut], query or {})
-        command = [TARGET / "run", path, f"threads={threads}", *options]
+        warm = self.pipeline("warm", [str(SMALL)], stages, CUTS["file"], {})
+        command = [TARGET / "run", path, f"threads={threads}", f"warm={warm}", *options]
         run = self.process(command, threads, who="engine", case=f"{name}-{stages}", **what)
         points = [run["fields"][key] for key in ("core", "buffer")]
         if self.points.setdefault(name, points) != points:
@@ -175,6 +182,11 @@ class Bench:
     def lasr(self, name: str, files: list, case: str, cut: str, threads: int, how="time", **what):
         command = ["docker", "run", "--rm", "--network", "none", "--user",
                    f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
+        if how == "check":
+            # What callbacks return for several chunks is not safe from the garbage
+            # collector of R in lasR v0.23, which then ends with an error: it is to
+            # begin only at 12 GB, more than the points of the four tiles are in R.
+            command += ["-e", "R_VSIZE=12G", "-e", "R_NSIZE=20M"]
         # With a buffer lasR writes an index beside each file that has none, and uses
         # it from then on. The engine is not to find it.
         own = self.work / "lasr"
@@ -191,6 +203,14 @@ class Bench:
                     ROOT / "tools/bench/engine.R", "/opt/lasr/rlib", how, threads, case,
                     *CUTS[cut], *files]
         return self.process(command, threads, who="lasr", case=f"{name}-{case}", **what)
+
+    def index(self) -> None:
+        """Has lasR make its index of each tile, which it does in the first run with a
+        buffer, so that no timed run does."""
+        self.lasr("index", self.tiles, "stream", "buffer", 8, part="index")
+        if missing := [path for path in map(Path, self.tiles)
+                       if not (self.work / "lasr" / path.name).with_suffix(".lax").exists()]:
+            sys.exit(f"lasR made no index of {missing}")
 
     def readers(self, threads: int, variant: str, **what):
         """The readers alone. They check their points against a reference that is not
@@ -327,7 +347,9 @@ def lasr_by_chunks(bench: Bench, n: int, part: str, cut: str, **what) -> None:
     """lasR over many chunks: several at once, which suits them, and in the first round
     alone, since each decodes for itself what others decode too."""
     if n == 1:
-        bench.lasr(cut, bench.tiles, "stream", cut, 8, "files", part=part, round=n, **what)
+        for case in ("load", "stream") if cut in ("file", "buffer") else ("stream",):
+            bench.lasr(f"{cut}-at-once", bench.tiles, case, cut, 8, "files", part=part, round=n,
+                       **what)
 
 
 def tiles(bench: Bench, n: int) -> None:
@@ -337,7 +359,7 @@ def tiles(bench: Bench, n: int) -> None:
             if cut != "grid":
                 bench.lasr(cut, bench.tiles, case, cut, 8, **of)
             bench.engine(cut, bench.tiles, case, cut, 8, **of)
-    lasr_by_chunks(bench, n, "tiles", "grid")
+        lasr_by_chunks(bench, n, "tiles", cut)
 
 
 def most(bench: Bench, n: int) -> None:
@@ -428,6 +450,8 @@ def run(arguments) -> None:
             wait_for_quiet()
         if not arguments.unchecked:
             same_points(bench, arguments.parts)
+        if set(arguments.parts) & {"tiles", "fine"}:
+            bench.index()
         for name in arguments.parts:
             if not arguments.cpus:
                 wait_for_quiet()
@@ -456,10 +480,14 @@ class Log:
                 self.runs.setdefault(key, []).append(e)
 
     def disturbed(self, entry: dict) -> bool:
+        if self.every:
+            return False
         watch = entry["watch"]
+        cpu = float(entry["fields"].get("cpu_s", "nan"))
+        if entry["threads"] == 1 and wall(entry) - cpu > readers.WAIT * wall(entry) + readers.ROUNDING:
+            return True
         limit = readers.FOREIGN + readers.FOREIGN_PER_THREAD * entry["threads"]
-        return not self.every and (watch["steal_pct"] > readers.STEAL
-                                   or abs(watch["foreign_cpus"]) > limit)
+        return watch["steal_pct"] > readers.STEAL or abs(watch["foreign_cpus"]) > limit
 
     def field(self, key: tuple, name: str) -> list:
         return [float(e["fields"][name]) for e in self.runs[key] if not self.disturbed(e)]
@@ -548,7 +576,7 @@ def main() -> None:
     one = commands.add_parser("run")
     one.add_argument("log")
     one.add_argument("--parts", nargs="+", choices=PARTS, default=list(PARTS))
-    one.add_argument("--rounds", type=int, default=5)
+    one.add_argument("--rounds", type=int, default=7)
     one.add_argument("--threads", nargs="+", type=int, default=list(readers.JUDGED))
     one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")
