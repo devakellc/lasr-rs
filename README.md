@@ -56,7 +56,9 @@ lasr run clip.json
 The result goes to standard output, or to the file of `--result`; progress,
 warnings and errors go to standard error. The exit status is 0 when all went
 well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
-143 or 129 after a signal. `lasr help` lists the options.
+143 or 129 after a signal. `lasr help` lists the options. `--memory` is what a
+run plans with, not a limit that holds: the process can take more, up to a third
+more of 1 GiB in what was measured.
 
 ## Documents
 

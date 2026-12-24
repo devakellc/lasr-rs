@@ -55,6 +55,8 @@ pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use far::{FarSource, ReadWith};
 pub use pieces::{FilePiece, MAX_PIECES};
+pub(crate) use share::Edges;
+pub(crate) use units::Extent;
 pub use units::{
     BATCH_POINTS, ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource,
     SourceUnits, UnitId,

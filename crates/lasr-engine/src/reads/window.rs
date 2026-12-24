@@ -8,7 +8,7 @@ use std::ops::Range;
 
 use super::error::ReadError;
 use super::units::{ReadUnit, Reader, UnitId};
-use super::{ChunkEstimate, ReadPlan};
+use super::{ChunkEstimate, Estimate, ReadPlan};
 
 /// How far a [`Window`] goes. It ends before the first chunk that would take it
 /// beyond one of these, but holds one chunk at least.
@@ -70,9 +70,9 @@ pub struct Window {
     /// the chunk, or of the run when it says so ([`ReadError::concerns_run`]):
     /// the window then ends with that chunk.
     pub chunks: Vec<Result<(Vec<usize>, ChunkEstimate), ReadError>>,
-    /// For each chunk, the points that it is estimated to keep of each of its
-    /// sources, in their order; none for one without units.
-    pub kept: Vec<Vec<f64>>,
+    /// For each chunk, what it reads of each of its sources, in their order; none for
+    /// one without units.
+    pub of_sources: Vec<Vec<Estimate>>,
 }
 
 /// A plain file that several queries read: it is decoded once, and its points
@@ -99,7 +99,7 @@ impl ReadPlan<'_> {
             places: from..from,
             units: Vec::new(),
             chunks: Vec::new(),
-            kept: Vec::new(),
+            of_sources: Vec::new(),
         };
         let mut known: HashMap<(usize, UnitId), usize> = HashMap::new();
         let mut errors = self.open(&self.ahead(from, limits));
@@ -112,7 +112,7 @@ impl ReadPlan<'_> {
             let place = chunk.place();
             if !self.reads(&chunk) {
                 window.chunks.push(Ok(Default::default()));
-                window.kept.push(Vec::new());
+                window.of_sources.push(Vec::new());
                 window.places.end += 1;
                 continue;
             }
@@ -129,7 +129,7 @@ impl ReadPlan<'_> {
                     // would wait for it as long again.
                     let ends = error.concerns_run();
                     window.chunks.push(Err(error));
-                    window.kept.push(Vec::new());
+                    window.of_sources.push(Vec::new());
                     window.places.end += 1;
                     if ends {
                         break;
@@ -142,8 +142,8 @@ impl ReadPlan<'_> {
                 break;
             }
             listed += count;
-            let kept = reads.sources.iter().map(|s| s.estimate.kept);
-            window.kept.push(kept.collect());
+            let of_sources = reads.sources.iter().map(|s| s.estimate);
+            window.of_sources.push(of_sources.collect());
             let mut units = Vec::with_capacity(count);
             for (source, of_source) in chunk.sources().iter().zip(reads.sources) {
                 for unit in of_source.units {
