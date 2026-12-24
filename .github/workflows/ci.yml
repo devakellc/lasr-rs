@@ -1,13 +1,25 @@
-# Continuous integration of plan 2.5, on every pull request and on pushes to
-# main. A push to a branch with an open pull request would otherwise run
-# everything twice. The toolchain comes from rust-toolchain.toml, installed by
-# the rustup of the hosted runners.
+# Continuous integration of plan 2.5. Its minutes are billed, those of macOS at
+# ten times the price of Linux, so it runs once for a pull request, when that is
+# ready to be merged: a draft runs nothing, and neither does a change of
+# documents alone, which the checks on the development machine cover. A branch
+# takes in main before its run, so that the merge gives the tree that was tested
+# and need not run again. A push to main runs only for the files that the caches
+# depend on, since pull requests can restore the caches of main and not those of
+# each other. By hand, for a branch that needs it earlier, or for main when its
+# caches are gone, which GitHub drops after a week without use:
+#   gh workflow run ci.yml --ref <branch>
+# The toolchain comes from rust-toolchain.toml, installed by the rustup of the
+# hosted runners.
 name: CI
 
 on:
   push:
     branches: [main]
+    paths: [Cargo.lock, rust-toolchain.toml, .github/workflows/ci.yml]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,10 +31,13 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # Enough for the lines of a backtrace, and less to write, link and cache.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   lint:
     name: Format and lints
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -38,8 +53,11 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-${{ github.job }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ github.job }}-
+          # The number goes up when what is built changes without the two files,
+          # as with the debug information above: a cache that is found is not
+          # saved again.
+          key: ${{ runner.os }}-${{ github.job }}-2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-2-
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -61,6 +79,7 @@ jobs:
 
   fixtures:
     name: Synthetic fixtures
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,6 +93,7 @@ jobs:
 
   test:
     name: Test on ${{ matrix.name }}
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
@@ -92,6 +112,7 @@ jobs:
 
   linux-arm64:
     name: Check Linux arm64 without remote
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -102,6 +123,7 @@ jobs:
 
   deny:
     name: cargo deny
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:

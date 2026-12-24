@@ -131,13 +131,24 @@ Reference tooling under `tools/reference/` (its README gives the commands):
 
 GitHub Actions on `devakellc/lasr-rs`.
 
-- On every pull request and on pushes to `main`: format, lints, the
+- On every pull request, once it is ready to be merged: format, lints, the
   documentation of the code (`cargo doc`, private items included, a warning
   such as a broken link being an error); tier 1 tests on Linux x86-64, macOS
-  arm64 and Windows x86-64; a compile check for Linux arm64 without the
-  `remote` feature; `cargo deny`. The build for Linux arm64 with `remote`,
-  whose TLS crypto provider is native code, is checked at each release (P2b-4,
-  QR-9).
+  arm64 and Windows x86-64, with and without the default features; a compile
+  check for Linux arm64 without the `remote` feature; `cargo deny`. The build
+  for Linux arm64 with `remote`, whose TLS crypto provider is native code, is
+  checked at each release (P2b-4, QR-9).
+- Its minutes are billed, and the owner asked on 2026-12-24 to spend less on
+  them: the 176 runs of the two days before had cost about 60 dollars at list
+  price, half of it for macOS. So a draft runs nothing: the pull request is
+  marked ready after its review and after every check passed on the development
+  machine, which are those of Linux and those of 2.4, and goes back to a draft
+  for a further change. A change of documents alone runs nothing here either. A
+  branch takes in `main` before its run, so that the merge gives the tree that
+  was tested, documents apart; it is not merged otherwise. So nothing runs
+  again on `main`, but for a change of `Cargo.lock`, the toolchain or the
+  workflow, on which the caches depend. The workflow can be started by hand for
+  a branch that needs macOS or Windows earlier.
 - On request, by the workflow `nightly.yml`: it has no schedule yet, so that
   nothing runs by itself whatever its name says, and where this plan or the
   specification says that a job is nightly, it is one of this workflow. The
