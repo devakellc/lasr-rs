@@ -3,10 +3,10 @@
 use std::fmt;
 use std::sync::Arc;
 
-use lasr_algo::{AttributeError, Unread, quote};
+use lasr_algo::{AttributeError, CellError, Unread, quote};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
-use lasr_io::{Error, Warning};
+use lasr_io::{Error, Location, Warning};
 
 use super::FarSource;
 use crate::describe::{OneChunk, OnePerChunk};
@@ -48,6 +48,15 @@ pub enum ReadError {
         /// Why.
         error: lasr_core::Error,
     },
+    /// A stage whose voxels or cells are too fine for the points of a source (FX-17).
+    Cells {
+        /// The stage.
+        stage: StageName,
+        /// The source.
+        source: String,
+        /// Why.
+        error: CellError,
+    },
     /// A file that would hold GPS times of two encodings, and whose stage states
     /// none (IO-27, D137, D140).
     GpsTimes {
@@ -79,6 +88,13 @@ pub enum ReadError {
         reason: OneChunk,
         /// How many there are.
         chunks: usize,
+    },
+    /// A stage that measures in space, and points with geographic coordinates (D343).
+    Geographic {
+        /// The stage.
+        stage: StageName,
+        /// The CRS of the points where it is, in a few words.
+        crs: String,
     },
     /// The raster file of a `load_raster` that cannot be read (IO-59).
     RasterFile {
@@ -187,6 +203,11 @@ impl fmt::Display for ReadError {
                 error,
             } => write!(f, "{stage}, on the points of {source}: {error}"),
             Self::Stage { stage, error } => write!(f, "{stage}: {error}"),
+            Self::Cells {
+                stage,
+                source,
+                error,
+            } => write!(f, "{stage}, on the points of {source}: {error}"),
             Self::GpsTimes {
                 stage,
                 chunk,
@@ -211,6 +232,13 @@ impl fmt::Display for ReadError {
                 f,
                 "the chunk {chunk} would hold some {points:.0} points at once, and a chunk holds \
                  at most {MAX_POINTS}: give a `chunk` size, or smaller queries"
+            ),
+            Self::Geographic { stage, crs } => write!(
+                f,
+                "{stage}: the points have geographic coordinates ({crs}), X and Y in degrees \
+                 beside Z in a unit of length, in which the ground cannot be found: project them \
+                 before the run; or, when they do not have this CRS, give theirs with a `set_crs` \
+                 before the stage"
             ),
             Self::AfterMatrix {
                 stage,
@@ -263,6 +291,7 @@ impl std::error::Error for ReadError {
             Self::Unopened(error) => Some(&**error),
             Self::Attribute { error, .. } => Some(error),
             Self::Stage { error, .. } => Some(error),
+            Self::Cells { error, .. } => Some(error),
             Self::RasterFile { error, .. } => Some(&**error),
             Self::Output(error) => Some(error),
             _ => None,
@@ -306,6 +335,18 @@ pub enum ReadWarning {
         /// How they differ.
         disagreement: CodeDisagreement,
     },
+    /// A stage that takes the unit of the heights from the first source, where another
+    /// has a known one that differs (D342).
+    Heights {
+        /// The stage.
+        stage: StageName,
+        /// The first source, and the name of its unit.
+        first: (Location, String),
+        /// The first that differs, and the name of its unit.
+        other: (Location, String),
+        /// How many differ.
+        count: usize,
+    },
     /// A raster file whose CRS is not that of the points (ST-15).
     RasterCrs {
         /// The stage that loads it.
@@ -344,6 +385,12 @@ pub enum ReadWarning {
         stage: StageName,
         /// The sources with times of each.
         sources: GpsSources,
+    },
+    /// A `sampling_poisson` that takes the points in their order in a run of several
+    /// chunks, and keeps other points than in a run of one (D272).
+    DependsOnChunks {
+        /// The stage.
+        stage: StageName,
     },
     /// A radius of a neighbourhood, whose square root lasR takes (D288).
     Radius {
@@ -395,6 +442,16 @@ impl fmt::Display for ReadWarning {
                 stage,
                 disagreement,
             } => write!(f, "{stage}: {disagreement}"),
+            Self::Heights {
+                stage,
+                first: (first, unit),
+                other: (other, others),
+                count,
+            } => write!(
+                f,
+                "{stage} takes all heights as those of the first source, {first}, in {unit}, \
+                 but {count} of the sources have another unit, {other} the first with {others}"
+            ),
             Self::RasterCrs {
                 stage,
                 file,
@@ -439,6 +496,12 @@ impl fmt::Display for ReadWarning {
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \
                  and cannot be compared: {sources}"
+            ),
+            Self::DependsOnChunks { stage } => write!(
+                f,
+                "{stage} takes the points in their order (`shuffle_size` 0): which ones it keeps \
+                 depends on how the run is cut into chunks, and two on either side of an edge \
+                 can be nearer than its distance; a random order avoids both"
             ),
             Self::Radius { stage, radius } => write!(
                 f,

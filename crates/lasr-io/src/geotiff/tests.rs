@@ -96,6 +96,32 @@ fn golden(name: &str) -> PathBuf {
 }
 
 #[test]
+#[cfg(not(miri))]
+fn the_vertical_codes_are_those_that_gdal_knows() {
+    use lasr_core::crs::vertical::{epsg, of_geotiff_1_0};
+    use std::collections::HashMap;
+
+    let found = std::fs::read(golden("gdal.json")).unwrap();
+    let found: serde_json::Value = serde_json::from_slice(&found).unwrap();
+    let pairs = |key: &str| -> Vec<[u16; 2]> {
+        serde_json::from_value(found["vertical_codes"][key].clone()).unwrap()
+    };
+    let (ranges, old) = (pairs("epsg"), pairs("geotiff_1_0"));
+    let old: HashMap<u16, u16> = old.into_iter().map(|[a, b]| (a, b)).collect();
+    for code in 0..=u16::MAX {
+        let known = ranges.iter().any(|&[a, b]| (a..=b).contains(&code));
+        let of_old = old.get(&code).copied();
+        assert_eq!(
+            epsg(code.into()),
+            of_old.or(known.then_some(code)),
+            "{code}"
+        );
+        assert_eq!(of_geotiff_1_0(code), of_old, "{code}");
+    }
+    assert_eq!(epsg(65_536 + 5703), None);
+}
+
+#[test]
 fn tiles_beyond_4_gib_are_found() {
     let (out, summary) = past_4_gib();
     assert_eq!((summary.tiles, summary.omitted), (3750, 0));

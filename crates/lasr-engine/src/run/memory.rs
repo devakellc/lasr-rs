@@ -205,6 +205,7 @@ mod tests {
             decoding: 3 * MIB,
             batch: 10 * MIB,
             per_point: 0.0,
+            laid: 0,
             gathered: 0,
         };
         let of = |mode, units, memory| {

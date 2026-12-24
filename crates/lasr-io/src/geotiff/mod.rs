@@ -33,7 +33,6 @@ mod directory;
 mod overview;
 mod read;
 mod tile;
-mod vertical;
 mod vrt;
 mod xml;
 

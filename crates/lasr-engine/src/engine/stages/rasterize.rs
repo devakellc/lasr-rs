@@ -323,9 +323,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         patches: Vec<Patch>,
     ) -> Result<RasterWindow, Error> {
         let cells = windows.around(chunk).map_err(of_grid)?;
-        let complete = windows.complete(chunk).map_err(of_grid)?;
+        let complete = windows.complete(self.plan.chunks(), chunk, 0.0);
+        let complete = complete.map_err(of_grid)?;
         let layout = self.layout(&cells)?;
-        Ok(RasterWindow::new(&cells, &complete, &layout, patches))
+        Ok(RasterWindow::new(&cells, complete, &layout, patches))
     }
 
     /// Whether chunks add their cells to the raster of the run as they come: in a run
@@ -737,7 +738,10 @@ impl Execute for Rasterize<'_, '_> {
         let merged = self.merged.as_ref();
         let run = merged.map_or(0, |merged| merged.layout.memory(self.limit));
         match &self.to {
-            To::Nothing | To::Run(_) => Needs { run, chunk: 0 },
+            To::Nothing | To::Run(_) => Needs {
+                run,
+                ..Needs::default()
+            },
             To::Chunks { largest, vrt, .. } => Needs {
                 // The names of the files that wait for the VRT.
                 run: run
@@ -745,6 +749,7 @@ impl Execute for Rasterize<'_, '_> {
                         .as_ref()
                         .map_or(0, |_| 1024 * self.plan.chunks().len() as u64),
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
+                ..Needs::default()
             },
         }
     }

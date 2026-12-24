@@ -189,7 +189,7 @@ impl Execute for WriteCog<'_, '_> {
         let merged = self.of_file.as_ref();
         Needs {
             run: merged.map_or(0, |(_, merged)| merged.layout.memory(self.limit)),
-            chunk: 0,
+            ..Needs::default()
         }
     }
 
@@ -269,7 +269,11 @@ impl Execute for WriteCog<'_, '_> {
                 .write(cells, pool, at_once, self.keep, &mut scratch, out)
         })?;
         let aux = write_aux(run.files(), self.aux.as_ref(), self.file.aux_xml())?;
-        sum.files = Some(Files { raster, aux });
+        let mut files = Files { raster, aux };
+        // They wait for the disk while the run can still be stopped: `result` gives them
+        // their names and writes nothing.
+        files.close()?;
+        sum.files = Some(files);
         Ok(())
     }
 
