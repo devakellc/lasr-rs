@@ -7,10 +7,12 @@ mod cloth;
 mod crowns;
 mod delete;
 mod densify;
+mod hulls;
 mod info;
 mod interpolate;
 mod load_raster;
 mod matrix;
+mod mesh;
 mod neighborhood;
 mod noise;
 mod rasterize;
@@ -116,7 +118,12 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Triangulate {
             max_edge,
             attribute,
-        } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
+        } => {
+            let warnings = &mut making.warnings;
+            some(triangulate::Triangulate::new(
+                setup, *max_edge, attribute, warnings,
+            )?)
+        }
         Operation::Rasterize { .. }
         | Operation::RasterizeTriangulation { .. }
         | Operation::RegionGrowing { .. } => {
@@ -171,6 +178,7 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
+        Operation::Hulls => hulls::Hulls::new(setup, &mut making.warnings)?.and_then(some),
         Operation::Svd { features, .. } if features.is_empty() => None,
         Operation::Svd {
             k,

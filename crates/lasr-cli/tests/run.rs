@@ -29,8 +29,8 @@ const NOT_YET: [&str; 3] = [
 ];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (147, 21);
-const LEAST_LARGE: (usize, usize) = (999, 21);
+const LEAST: (usize, usize) = (149, 21);
+const LEAST_LARGE: (usize, usize) = (116, 22);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [

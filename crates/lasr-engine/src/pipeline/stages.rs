@@ -318,18 +318,18 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
 }
 
 /// Triangulates the points that match the filter, for the stages that connect to it
-/// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. It has
-/// no output yet.
+/// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. With
+/// an `ofile` it writes them too (ST-34).
 ///
 /// # Errors
 ///
 /// A `max_edge` that is not finite, no attribute.
-pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str) -> Result {
+pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str, ofile: &str) -> Result {
     let operation = Operation::Triangulate {
         max_edge,
         attribute: use_attribute.to_owned(),
     };
-    Stage::new(operation, owned(filter), "")
+    Stage::new(operation, owned(filter), ofile)
 }
 
 /// Reads the band `band`, lasR's 1, of a GeoTIFF file for a [`transform_with`]
@@ -342,6 +342,17 @@ pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str) -> Resul
 pub fn load_raster(file: &str, band: u32) -> Result {
     let file = Location::parse(file).map_err(|e| refused("load_raster", e.to_string()))?;
     plain(Operation::LoadRaster { file, band })
+}
+
+/// Writes the box of each chunk, or the outline of the triangles of the stage whose
+/// identifier is `connect` (ST-33).
+///
+/// # Errors
+///
+/// None for now.
+pub fn hulls(connect: Option<&str>, ofile: &str) -> Result {
+    let stage = Stage::new(Operation::Hulls, Vec::new(), ofile)?;
+    Ok(stage.with_connect(connect.unwrap_or_default()))
 }
 
 /// Makes a matrix, its 16 numbers given row after row, for a [`transform_with`]

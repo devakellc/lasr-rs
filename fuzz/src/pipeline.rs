@@ -53,39 +53,25 @@ pub const REFUSED: &[&str] = &[
 /// for and the packages of `docs/plan.md` that bring them. Reading one says that a
 /// stage is planned for phase 3 or 4; a package that adds a stage takes its cases
 /// out.
-pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`focal`, `pit_fill` and `spikefree` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "crowns_pit_fill",
-            "focal_functions",
-            "focal_small_cells",
-            "focal_window",
-            "pit_fill_chm",
-            "pit_fill_chunks",
-            "pit_fill_parameters",
-            "pit_fill_topography",
-            "spikefree_adaptive",
-            "spikefree_distinct",
-            "spikefree_filter",
-            "spikefree_height_buffer",
-            "spikefree_mixed",
-        ],
-    ),
-    (
-        "`hulls`, and `triangulate` with `output` (P4c-3)",
-        &[
-            "hulls_chunks",
-            "hulls_files",
-            "hulls_parts",
-            "hulls_topography",
-            "mesh_chunks",
-            "mesh_none",
-            "mesh_topography",
-        ],
-    ),
-];
+pub const WAITING: &[(&str, &[&str])] = &[(
+    "`focal`, `pit_fill` and `spikefree` (P3b-6)",
+    &[
+        "chm_tin_first",
+        "crowns_pit_fill",
+        "focal_functions",
+        "focal_small_cells",
+        "focal_window",
+        "pit_fill_chm",
+        "pit_fill_chunks",
+        "pit_fill_parameters",
+        "pit_fill_topography",
+        "spikefree_adaptive",
+        "spikefree_distinct",
+        "spikefree_filter",
+        "spikefree_height_buffer",
+        "spikefree_mixed",
+    ],
+)];
 
 /// Whether reading this case of the corpus gives an error.
 pub fn refused(case: &str) -> bool {
@@ -302,6 +288,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
+            | Operation::Hulls
             | Operation::RegionGrowing { .. }
     );
     if matches!(
@@ -314,7 +301,10 @@ fn check(stage: &Stage, element: &Value) {
     } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
         assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
         assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
-    } else if matches!(stage.operation(), Operation::LocalMaximum { .. }) {
+    } else if matches!(
+        stage.operation(),
+        Operation::LocalMaximum { .. } | Operation::Hulls
+    ) {
         let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
         assert_eq!(stage.connect(), named);
     } else {
@@ -668,7 +658,11 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
             assert_eq!(f64::from(*class), number("class", 2.0));
         }
-        Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
+        Operation::Info
+        | Operation::DeletePoints
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::Hulls => {}
         other => panic!("an operation that is not compared: {other:?}"),
     }
 }

@@ -681,7 +681,7 @@ fn the_memory_grows_with_what_a_stage_holds() {
             "{name} {more}"
         );
     }
-    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
+    assert_eq!(memory("triangulate", json!({})).product_per_point, 70.25);
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),

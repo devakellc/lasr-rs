@@ -80,6 +80,8 @@ pub enum Product {
     Trees,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
+    /// A file of vectors (DM-34): one for the run, or one for each chunk.
+    Vectors(Files),
     /// A file of points: one for the run, or one for each chunk.
     Points(Files),
 }
@@ -418,6 +420,9 @@ pub fn describe_with(
                     description.memory.per_area = of_cell / (cell * cell);
                 }
             }
+            if is_connected && matches!(stage.operation(), Operation::Hulls) {
+                description.memory.per_point += OWN;
+            }
             if is_connected && description.loads.is_none() {
                 description.loads = Some(Loads::Connection);
                 // Alone, it streams, and leaves the cells at the edge to its neighbours.
@@ -513,6 +518,7 @@ pub(crate) fn cell(
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
         | Operation::ClassifyWithCsf { .. }
+        | Operation::Hulls
         | Operation::LocalMaximum { .. }
         | Operation::WriteLas { .. } => None,
     };
@@ -520,6 +526,11 @@ pub(crate) fn cell(
     assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
     cell
 }
+
+/// Which triangles a chunk owns, a byte for each of the two triangles of a point; and
+/// their numbers, for the stage that writes them.
+const OWN: f64 = 2.0;
+const NUMBERS: f64 = 2.0 * 4.0;
 
 /// A mask of the points: one bit each.
 const MASK: f64 = 1.0 / 8.0;
@@ -744,6 +755,12 @@ impl Description {
                 // (D336).
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
                 d.product = Product::Triangulation;
+                if stage.output().is_some() {
+                    d.result_key = Some("triangulate");
+                    // The heights of its points, unless they are its values.
+                    let heights = if attribute == z { 0.0 } else { 8.0 };
+                    d.memory.per_point += OWN + NUMBERS + heights;
+                }
                 d.loads = Some(Loads::Connection);
                 d.buffer = Some(BufferNeed::of_metres(20.0));
                 d.memory.product_per_point = Triangulation::PER_POINT;
@@ -787,6 +804,11 @@ impl Description {
             // Its window is counted by the plan, which has the file.
             Operation::LoadRaster { .. } => {
                 d.product = Product::Raster(Files::None);
+            }
+            Operation::Hulls => {
+                let files = Files::of(stage.output(), false);
+                d.product = Product::Vectors(files);
+                d.result_key = (files != Files::None).then_some("hulls");
             }
             Operation::LoadMatrix { .. } => {
                 d.product = Product::Matrix;

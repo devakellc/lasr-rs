@@ -5,20 +5,27 @@
 //! has values there. In a run by file no chunk has the cells of the gap: they stay
 //! without data (D354).
 
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use lasr_algo::delaunay::{self, Delaunay, HullSides, Locator};
 use lasr_algo::plane::{Plane, Site};
 use lasr_algo::{Mask, Matrix};
+use lasr_core::attribute::canonical;
+use lasr_core::vector::GeometryType;
 use lasr_core::{AttributeId, PointCloud, RasterView, Scaling};
 use rayon::prelude::*;
 
-use crate::engine::{Connectable, Execute, Setup, StageChunk, StageRun};
+use super::mesh::{self, Own};
+use super::{Refused, hulls};
+use crate::engine::{Connectable, Execute, Needs, Setup, StageChunk, StageRun};
+use crate::output::OutputFiles;
 use crate::pipeline::{ProductKind, Stage};
-use crate::plan::{self, Known};
+use crate::plan::{self, Boxes, Known};
 use crate::result::StageResult;
-use crate::runner::Error;
+use crate::runner::{Error, Ordered};
+use crate::vectors::{ChunkVectors, VectorOutput, VectorsOfChunk};
 
 /// The triangles of the points of a chunk with the values of its points: the product of
 /// `triangulate`, one type whichever stage makes it. [`Triangulation::lookup`] finds the
@@ -53,6 +60,19 @@ struct Triangles {
     values: Vec<f64>,
     /// The sides of the hull beyond which nothing is that the chunk did not read.
     covered: HullSides,
+    /// The vertices that the chunk owns, by the same places.
+    owned: Mask,
+    /// Those that no chunk owns.
+    unowned: Mask,
+}
+
+/// What tells whose a vertex is where the point itself does not.
+trait Owners {
+    /// Whether the chunk has a place where it has a point, and another chunk may too.
+    fn is_first(&self, at: [f64; 3]) -> bool;
+
+    /// Whether another chunk owns a point of the buffer.
+    fn others_own(&self, at: [f64; 3]) -> bool;
 }
 
 /// What a [`Triangulation`] says of a place.
@@ -84,42 +104,60 @@ pub struct Lookup<'t> {
 impl Triangulation {
     /// The bytes that it holds for each point. Points that all lie on the hull, as on a
     /// circle, take 22 more, which no estimate can know before they are read.
-    pub(crate) const PER_POINT: f64 = 70.0;
+    pub(crate) const PER_POINT: f64 = 70.25;
     /// Those that it takes beside while it is made: the places of the points in the
     /// cloud, until their values are read, and before them the numbers of the hull while
     /// it grows, without the values.
     pub(crate) const MAKING: f64 = 4.0;
 
     /// The triangulation of the points of a cloud that `mask` has, with the values of
-    /// `attribute`.
+    /// `attribute`; and the places in the cloud of the points that count.
     fn new(
         cloud: &PointCloud,
         mask: Option<&Mask>,
         attribute: &str,
         max_edge: f64,
         known: Known,
+        owners: &dyn Owners,
         stop: &(dyn Fn() -> bool + Sync),
-    ) -> Result<Self, delaunay::Error> {
+    ) -> Result<(Self, Vec<u32>), delaunay::Error> {
         let columns = [cloud.x(), cloud.y(), cloud.z()];
         let scaling = cloud.schema().coordinates();
         let values = Values::new(cloud, attribute);
         let ties = |a: u32, b: u32| values.ties(a, b);
-        let shape = match Delaunay::with_ties(columns, scaling, mask, &ties, stop)? {
+        let (shape, places) = match Delaunay::with_ties(columns, scaling, mask, &ties, stop)? {
             Some(mut delaunay) => {
+                let shared = shared(cloud, delaunay.left_out());
                 let places = delaunay.renumber();
                 let locator = Locator::new(delaunay, stop)?;
-                Shape::Triangles(Box::new(Triangles {
+                let owned = Mask::from_fn(places.len(), |vertex| {
+                    let point = places[vertex];
+                    match shared.binary_search(&point) {
+                        Ok(_) => owners.is_first(position(cloud, point)),
+                        Err(_) => !cloud.is_buffered(point as usize),
+                    }
+                });
+                let unowned = Mask::from_fn(places.len(), |vertex| {
+                    let point = places[vertex];
+                    !owned.contains(vertex)
+                        && shared.binary_search(&point).is_err()
+                        && !owners.others_own(position(cloud, point))
+                });
+                let shape = Shape::Triangles(Box::new(Triangles {
                     covered: locator
                         .delaunay()
                         .hull_sides(|ends| known.covers_left(ends)),
                     locator,
                     values: values.all(&places),
-                }))
+                    owned,
+                    unowned,
+                }));
+                (shape, places)
             }
             None => {
                 let plane = Plane::new(scaling[0], scaling[1]).map_err(delaunay::Error::from)?;
                 let places = on_a_line(columns, scaling, &plane, mask, &values);
-                if places.is_empty() {
+                let shape = if places.is_empty() {
                     Shape::NoPoint
                 } else {
                     let site =
@@ -129,14 +167,16 @@ impl Triangulation {
                         sites: places.iter().map(site).collect(),
                         values: values.all(&places),
                     }
-                }
+                };
+                (shape, places)
             }
         };
-        Ok(Self {
+        let made = Self {
             shape,
             max_edge,
             known,
-        })
+        };
+        Ok((made, places))
     }
 
     /// That of a chunk without points.
@@ -191,6 +231,45 @@ impl Triangulation {
             let [x, y] = plane.map_or([f64::NAN; 2], |plane| plane.coordinates(site));
             [x, y, value]
         })
+    }
+
+    /// The triangles that count and that the chunk owns: those of which it owns the first
+    /// corner, by X and then Y, of the corners that a chunk owns (ST-33, D388).
+    pub(super) fn own(&self) -> Own<'_> {
+        let of = match &self.shape {
+            Shape::Triangles(all) => Some(&**all),
+            _ => None,
+        };
+        let are_own = of.map_or_else(Vec::new, |all| {
+            let delaunay = all.locator.delaunay();
+            let is_own = |triangle: u32| {
+                let mut corners = delaunay.points(triangle);
+                corners.sort_unstable_by_key(|&corner| delaunay.kept()[corner as usize]);
+                let mut corners = corners.into_iter().map(|corner| corner as usize);
+                let first = corners.find(|&corner| !all.unowned.contains(corner));
+                first.is_some_and(|first| all.owned.contains(first))
+                    && delaunay.keeps(triangle, self.max_edge)
+            };
+            // Of a known length, so that they are gathered in their place.
+            let mut are_own = vec![false; delaunay.len()];
+            let each = are_own.par_iter_mut().enumerate();
+            each.for_each(|(triangle, own)| *own = is_own(triangle as u32));
+            are_own
+        });
+        let is_unsure = |&(triangle, &is_own): &(usize, &bool)| {
+            let circle = |all: &Triangles| all.locator.delaunay().circle(triangle as u32);
+            let circle = of.filter(|_| is_own).map(circle);
+            circle.is_some_and(|c| !self.known.covers_disc(c.x, c.y, c.radius))
+        };
+        let unsure = match self.known.is_everything() {
+            true => 0,
+            false => are_own.par_iter().enumerate().filter(is_unsure).count() as u64,
+        };
+        Own::new(
+            of.map(|all| (all.locator.delaunay(), &all.values[..])),
+            are_own,
+            unsure,
+        )
     }
 
     /// What the chunk knows of the plane, for the shapes of whoever takes it: the circle
@@ -367,8 +446,88 @@ impl Connectable for Triangulation {
                         + all.locator.held()
                         + all.values.capacity() * size_of::<f64>()
                         + all.covered.held()
+                        + 2 * all.owned.len().div_ceil(8)
                 }
             }
+    }
+}
+
+/// The coordinates of a point.
+fn position(cloud: &PointCloud, point: u32) -> [f64; 3] {
+    let scaling = cloud.schema().coordinates();
+    let stored = [cloud.x(), cloud.y(), cloud.z()].map(|column| column[point as usize]);
+    std::array::from_fn(|axis| scaling[axis].coordinate(stored[axis]))
+}
+
+/// The points that count at places with others, where some are of the chunk and some of
+/// its buffer, in the order of their numbers. `left_out` has each point that does not count
+/// with the one that does.
+fn shared(cloud: &PointCloud, left_out: &[[u32; 2]]) -> Vec<u32> {
+    let is_buffered = |point: u32| cloud.is_buffered(point as usize);
+    let differ = left_out
+        .iter()
+        .filter(|[out, counts]| is_buffered(*out) != is_buffered(*counts));
+    let mut shared: Vec<u32> = differ.map(|&[_, counts]| counts).collect();
+    shared.sort_unstable();
+    shared.dedup();
+    shared
+}
+
+/// Which chunk has a place where several chunks have points, so that a triangle whose
+/// first corner is there is of one of them (ST-33): files can have the same point, each
+/// of its own. It is the first whose core region holds the place, which all of them find
+/// from the place alone.
+struct Cores(Boxes);
+
+impl Cores {
+    fn new(chunks: &plan::Chunks, by: f64) -> Self {
+        let core = |chunk: plan::Chunk| match chunk.core().bounds() {
+            Some(b) => [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by],
+            // It touches nothing.
+            None => [
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            ],
+        };
+        Self(Boxes::new(chunks.iter().map(core)))
+    }
+
+    /// Whether the chunk at `own` has a place; also one that lies in no core region, as
+    /// points outside the box of their file do.
+    fn has(&self, own: usize, [x, y]: [f64; 2]) -> bool {
+        let first = self.0.first([x, y, x, y]);
+        first.is_none_or(|first| first as usize == own)
+    }
+}
+
+/// The owners of the vertices of a chunk of the plan.
+struct OfPlan<'c> {
+    chunks: &'c plan::Chunks,
+    chunk: &'c plan::Chunk,
+    /// The way back to the coordinates that were read.
+    back: Option<Matrix>,
+    /// By how much a place can be off.
+    by: f64,
+    cores: OnceCell<Cores>,
+}
+
+impl OfPlan<'_> {
+    fn read(&self, at: [f64; 3]) -> [f64; 2] {
+        let [x, y, _] = self.back.map_or(at, |back| back.point(at));
+        [x, y]
+    }
+}
+
+impl Owners for OfPlan<'_> {
+    fn is_first(&self, at: [f64; 3]) -> bool {
+        let cores = self.cores.get_or_init(|| Cores::new(self.chunks, self.by));
+        cores.has(self.chunk.place(), self.read(at))
+    }
+
+    fn others_own(&self, at: [f64; 3]) -> bool {
+        self.chunks.others_own(self.chunk, self.read(at), self.by)
     }
 }
 
@@ -403,8 +562,17 @@ fn of_run(error: delaunay::Error) -> Error {
     }
 }
 
-/// The stage. It does nothing when no stage takes what it makes.
+/// The triangles of a chunk, and the heights of their points for the output when the
+/// values are others.
+pub(super) struct Made {
+    triangulation: Triangulation,
+    heights: Option<Vec<f64>>,
+}
+
+/// The stage. It does nothing when no stage takes what it makes and it has no output.
 pub(super) struct Triangulate<'p> {
+    /// The file of its triangles (ST-34).
+    vectors: Option<VectorOutput>,
     stage: &'p Stage,
     is_taken: bool,
     attribute: &'p str,
@@ -420,10 +588,17 @@ pub(super) struct Triangulate<'p> {
 }
 
 impl<'p> Triangulate<'p> {
-    pub(super) fn new(setup: &Setup<'p, '_>, max_edge: f64, attribute: &'p str) -> Self {
+    pub(super) fn new(
+        setup: &Setup<'p, '_>,
+        max_edge: f64,
+        attribute: &'p str,
+        warnings: &mut Vec<String>,
+    ) -> Result<Self, Refused> {
+        let vectors = hulls::output(setup, GeometryType::MultiPolygon, true, warnings)?;
         let pipeline = setup.plan().pipeline();
         let before = 0..setup.index();
-        Self {
+        Ok(Self {
+            vectors,
             stage: setup.stage(),
             is_taken: setup.is_taken(),
             attribute,
@@ -435,7 +610,30 @@ impl<'p> Triangulate<'p> {
                 .filter_map(|at| pipeline.moves_by(at).copied())
                 .collect(),
             judged: setup.plan().judged(setup.index()),
+        })
+    }
+
+    /// Whether anybody wants the triangles.
+    fn is_wanted(&self) -> bool {
+        self.is_taken || self.vectors.is_some()
+    }
+
+    /// Writes the triangles that a chunk owns, and says how many are not sure.
+    fn write(
+        &self,
+        chunk: &StageChunk<'_>,
+        vectors: &VectorOutput,
+        made: &Made,
+    ) -> Result<(VectorsOfChunk, u64), Error> {
+        let runner = chunk.runner();
+        let own = runner.compute(|| made.triangulation.own())?;
+        let unsure = own.unsure();
+        let mut state = ChunkVectors::default();
+        let mut meshes = runner.compute(|| own.meshes(made.heights.as_deref()))?;
+        while let Some(mesh) = runner.compute(|| meshes.next())? {
+            vectors.add(chunk, &mut state, vec![hulls::feature(mesh)])?;
         }
+        Ok((vectors.end(chunk, state)?, unsure))
     }
 
     /// What a chunk knows, for coordinates with steps of at most `step`, and points read
@@ -453,10 +651,25 @@ impl<'p> Triangulate<'p> {
 }
 
 impl Execute for Triangulate<'_> {
-    type State = Option<Triangulation>;
-    type Part = Option<Triangulation>;
-    type Output = ();
-    type Sum = ();
+    type State = Option<Made>;
+    type Part = Option<Made>;
+    type Output = Option<(VectorsOfChunk, u64)>;
+    type Sum = hulls::Sum;
+
+    fn needs(&self, threads: usize) -> Needs {
+        let of =
+            |vectors: &VectorOutput| vectors.needs(threads, mesh::POSITIONS).and(mesh::FEATURE);
+        self.vectors.as_ref().map_or_else(Needs::default, of)
+    }
+
+    fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
+        let prepare = |vectors: &mut VectorOutput| vectors.prepare(files);
+        self.vectors.as_mut().map_or(Ok(()), prepare)
+    }
+
+    fn sink(&self) -> Option<&dyn Ordered> {
+        self.vectors.as_ref()?.sink()
+    }
 
     fn begin(&self, _: &StageChunk<'_>) -> Result<Self::State, Error> {
         Ok(None)
@@ -467,7 +680,7 @@ impl Execute for Triangulate<'_> {
         chunk: &StageChunk<'_>,
         points: &mut Arc<PointCloud>,
     ) -> Result<Self::Part, Error> {
-        if !self.is_taken {
+        if !self.is_wanted() {
             return Ok(None);
         }
         let cloud: &PointCloud = points;
@@ -476,15 +689,31 @@ impl Execute for Triangulate<'_> {
         let highest = self.moved.map_or(0.0, |moved| highest(cloud, &moved));
         let known = self.known(chunk, step(cloud), highest);
         let runner = chunk.runner();
+        let owners = OfPlan {
+            chunks: self.chunks,
+            chunk: chunk.plan(),
+            back: self.moved.and_then(|moved| moved.inverse()),
+            // Each matrix rounds.
+            by: 2.0 * step(cloud) * (1 + self.matrices.len()) as f64,
+            cores: OnceCell::new(),
+        };
         let made = Triangulation::new(
             cloud,
             matched.as_ref(),
             self.attribute,
             self.max_edge,
             known,
+            &owners,
             &|| runner.is_stopped(),
         );
-        made.map(Some).map_err(of_run)
+        let (triangulation, places) = made.map_err(of_run)?;
+        let is_height = self.attribute == canonical::Z;
+        let heights = (self.vectors.is_some() && !is_height)
+            .then(|| Values::new(cloud, canonical::Z).all(&places));
+        Ok(Some(Made {
+            triangulation,
+            heights,
+        }))
     }
 
     fn take(
@@ -497,26 +726,59 @@ impl Execute for Triangulate<'_> {
         Ok(())
     }
 
-    fn end(&self, chunk: &StageChunk<'_>, state: Self::State) -> Result<(), Error> {
-        if !self.is_taken {
-            return Ok(());
+    fn end(&self, chunk: &StageChunk<'_>, state: Self::State) -> Result<Self::Output, Error> {
+        if !self.is_wanted() {
+            return Ok(None);
         }
-        let empty = || Triangulation::empty(self.max_edge, self.known(chunk, 0.0, 0.0));
-        chunk.give(state.unwrap_or_else(empty))
+        let made = state.unwrap_or_else(|| Made {
+            triangulation: Triangulation::empty(self.max_edge, self.known(chunk, 0.0, 0.0)),
+            heights: None,
+        });
+        let vectors = self.vectors.as_ref();
+        let written = vectors.map(|vectors| self.write(chunk, vectors, &made));
+        let written = written.transpose()?;
+        if self.is_taken {
+            chunk.give(made.triangulation)?;
+        }
+        Ok(written)
+    }
+
+    fn commit(&self, _: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
+        match (&self.vectors, output) {
+            (Some(vectors), Some((written, _))) => vectors.commit(written),
+            _ => Ok(()),
+        }
     }
 
     fn join(
         &self,
-        _: &StageRun<'_>,
-        (): &mut (),
+        run: &StageRun<'_>,
+        sum: &mut Self::Sum,
         _: &plan::Chunk,
-        _: Option<()>,
+        output: Option<Self::Output>,
     ) -> Result<(), Error> {
-        Ok(())
+        match &self.vectors {
+            Some(vectors) => sum.join(run, vectors, output.flatten()),
+            None => Ok(()),
+        }
     }
 
-    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
-        Ok(None)
+    fn finish(&self, run: &StageRun<'_>, sum: &mut Self::Sum) -> Result<(), Error> {
+        match &self.vectors {
+            Some(vectors) => sum.finish(run, vectors),
+            None => Ok(()),
+        }
+    }
+
+    fn result(&self, run: &StageRun<'_>, sum: Self::Sum) -> Result<Option<StageResult>, Error> {
+        let Some(vectors) = &self.vectors else {
+            return Ok(None);
+        };
+        let files = sum.files(run, vectors, self.chunks.buffer().width())?;
+        Ok(Some(StageResult::Vectors {
+            key: "triangulate",
+            files,
+        }))
     }
 }
 

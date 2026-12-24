@@ -153,6 +153,11 @@ enum Cut {
     },
 }
 
+/// The boxes of queries, made when they are first asked for.
+fn boxes_of<'b>(queries: &[Query], boxes: &'b OnceLock<Boxes>) -> &'b Boxes {
+    boxes.get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))))
+}
+
 /// A chunk, or a piece of one.
 #[derive(Clone, Copy, Debug)]
 struct Entry {
@@ -329,8 +334,7 @@ impl Chunks {
                 }
             }
             Cut::Query { queries, boxes } => {
-                let boxes = boxes
-                    .get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
+                let boxes = boxes_of(queries, boxes);
                 let mut asked = false;
                 let owned = boxes.any([x, y, x, y], |index| {
                     let query = &queries[index as usize];
@@ -344,6 +348,33 @@ impl Chunks {
                     (false, false) => Standing::NotAsked,
                 }
             }
+        }
+    }
+
+    /// Whether another chunk owns a point of the buffer of a chunk, as far as the place of
+    /// the point says it, `by` which it can be off: for the corners of triangles (ST-33),
+    /// whose points no longer say what source they are of. Not so for one that no query
+    /// asks for, nor for one of a source without a chunk (DM-25), unless it lies in the box
+    /// of another source, too: where three boxes meet, a triangle can be missing or written
+    /// twice for that (D389).
+    pub(crate) fn others_own(&self, chunk: &Chunk, [x, y]: [f64; 2], by: f64) -> bool {
+        // Another piece of a chunk that was split has its index.
+        let is_other = |index: u32| index as usize != chunk.index() || chunk.piece().is_some();
+        if self.len() == 1 {
+            return false;
+        }
+        match &self.cut {
+            Cut::File { noprocess: None } => true,
+            Cut::File {
+                noprocess: Some(noprocess),
+            } => {
+                let is_chunk = |source: u32| !noprocess[source as usize] && is_other(source);
+                self.boxes.any(grown([x, y, x, y], by), is_chunk)
+            }
+            Cut::Grid { lattice, squares } => lattice.find(squares, x, y).is_some(),
+            Cut::Query { queries, boxes } => boxes_of(queries, boxes).any([x, y, x, y], |index| {
+                is_other(index) && chunk::shape_of(&queries[index as usize]).contains(x, y)
+            }),
         }
     }
 

@@ -64,6 +64,8 @@ tests/golden/
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
+  outline/outlines.txt     outlines of triangles that lasr-rs made, as WKT
+  outline/gdal.txt         what GDAL finds of them (outline.py)
   geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
   geotiff_read/gdal.json   how, and what GDAL reads from it
   geojson/<name>.geojson   vectors that the writer of lasr-rs wrote
@@ -128,6 +130,11 @@ system has, which the script gives them. `past_4_gib.head` and
 
 Nor are those of `geojson/`: a test of `lasr-io`
 ([files.rs](../../crates/lasr-io/tests/geojson/files.rs)) writes them, as above.
+
+Nor is `outline/outlines.txt`: a test of `lasr-algo`
+([outline_golden.rs](../../crates/lasr-algo/tests/outline_golden.rs)) writes it,
+and checks that GDAL found each polygon valid, with the parts, the holes and the
+area of its triangles.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

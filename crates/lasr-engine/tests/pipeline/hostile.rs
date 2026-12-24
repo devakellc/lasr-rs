@@ -114,7 +114,13 @@ fn texts_made_to_cost() {
                 )
             })
             .collect();
+        // None of them twice, which is looked for.
+        let metrics: String = (0..n / 16).map(|i| format!("\"z_above{i}\",")).collect();
+        let trees = "{\"algoname\":\"local_maximum\",\"ws\":3,\"uid\":\"t\"}";
+        let around = "\"algoname\":\"neighborhood_metrics\",\"connect\":\"t\",\"k\":1";
+        let around = format!("{{{around},\"metrics\":[{metrics}\"count\"]}}");
         [
+            (document("", &format!("{reader},{trees},{around}")), true),
             // What is not asked for.
             (with(&format!("\"x\":{deep}")), true),
             (with(&format!("\"x\":[{zeros}]")), true),

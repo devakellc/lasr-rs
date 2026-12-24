@@ -4393,3 +4393,25 @@ FX-30, and of lasR's `local_maximum`, which is what its run took beyond one of
 export RAYON_NUM_THREADS=8
 cargo run --release -p lasr-algo --example tops_speed -- t.las 5 0
 ```
+
+## P4c-3: the memory of outlines and triangles
+
+What `hulls` with `connect` and `triangulate` with `output` take beside the
+triangulation, counted by the allocator on 2026-12-24: 2,000 to 300,000 points,
+random, on a shaken lattice and in a strip of two rows, with `max_edge` from 0.8
+times the spacing up, just above it where most holes are, below 0 and 0.
+Coordinates had two decimals. A temporary test made them, which is not kept.
+
+| What | Measured at most | Counted |
+|---|---|---|
+| Which triangles a chunk owns | 2.07 bytes a point | 2 |
+| The numbers of these triangles, for `triangulate` | 8.07 bytes a point | 8 |
+| Making an outline, its places as positions included | 71 bytes a side | 156 |
+| An outline as a feature, and its text | 146 bytes a side | 220 |
+| A feature of 50,000 triangles, and its text | 26 MB | 36 MB on one thread, more on others |
+| The same in a chunk of fewer triangles | 1,144 bytes a point | 1,212 |
+
+The sides of an outline are up to 0.97 a point, most where `max_edge` is just
+above the spacing. No plan knows them: they are counted when the triangles are
+there. A side counts more than was measured since a coordinate can have 20
+characters.

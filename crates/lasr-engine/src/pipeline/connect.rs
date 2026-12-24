@@ -157,6 +157,13 @@ pub(super) const LINKS: &[(&str, Links)] = {
                 ..makes(Matrix)
             },
         ),
+        (
+            "hulls",
+            Links {
+                takes: &[connect(&[Triangulation])],
+                ..NONE
+            },
+        ),
         ("focal", FILTER_OF_CELLS),
         ("pit_fill", FILTER_OF_CELLS),
         ("spikefree", makes(Raster)),
@@ -478,7 +485,7 @@ mod tests {
                     assert_eq!(made, expected.collect::<Vec<_>>(), "{line}");
                     assert_eq!(found.of_run, makes.contains("of the run"), "{line}");
                     // These have a form without `connect` too.
-                    let has_two = ["rasterize", "local_maximum"].contains(&name);
+                    let has_two = ["rasterize", "local_maximum", "hulls"].contains(&name);
                     assert_eq!(found.alone, found.takes.is_empty() || has_two, "{line}");
                     listed.push(name);
                 }

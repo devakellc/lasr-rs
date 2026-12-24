@@ -202,6 +202,7 @@ impl<'p> LocalMaximum<'p> {
                 values.of(point as u32)
             }),
         }?;
+        self.count(chunk, top.count(), recorded.len());
         let mut trees = Vec::with_capacity(top.count());
         for point in top.iter() {
             // The same whatever source the chunk begins with.
@@ -244,6 +245,15 @@ impl<'p> LocalMaximum<'p> {
         let columns = [cloud.x(), cloud.y()];
         let go_on = || !chunk.runner().is_stopped();
         of_tops((self.tops).of_points_while(columns, [x, y], matched, value, go_on))
+    }
+
+    /// Counts trees that are about to be written, each with so many recorded values: the
+    /// plan cannot know how many there are. Those that are given are counted there too.
+    fn count(&self, chunk: &StageChunk<'_>, trees: usize, values: usize) {
+        if self.vectors.is_some() {
+            let each = size_of::<Tree>() + values * size_of::<f64>();
+            chunk.runner().needs_more((trees * each) as u64);
+        }
     }
 
     /// The feature of a tree.
@@ -391,7 +401,13 @@ impl<'p> Raster<'p> {
     }
 
     /// The trees among the cells that a chunk has, its buffer included.
-    fn trees(&self, chunk: &StageChunk<'_>, tops: &Tops) -> Result<Trees, Error> {
+    /// `count` is told how many, before they are there.
+    fn trees(
+        &self,
+        chunk: &StageChunk<'_>,
+        tops: &Tops,
+        count: impl Fn(usize) + Sync,
+    ) -> Result<Trees, Error> {
         let raster = chunk.connected_raster(ConnectKey::Connect)?;
         let (rows, cols) = (raster.rows(), raster.cols());
         let (nrows, ncols) = (rows.len(), cols.len());
@@ -402,6 +418,7 @@ impl<'p> Raster<'p> {
             raster.copy_block(0, rows.clone(), cols.clone(), &mut values);
             let cells = Cells::new(&values, ncols, nrows, NODATA).map_err(failed)?;
             let top = of_tops(tops.of_cells_while(&cells, self.size, go_on))?;
+            count(top.count());
             let tree = |at: usize| {
                 // Within the window, whose numbers are `u32`.
                 let cell = Cell {
@@ -417,7 +434,10 @@ impl<'p> Raster<'p> {
                     is_owned: owner.has([x, y]),
                 }
             };
-            Ok(Trees::new(top.iter().map(tree).collect()))
+            // As many as were counted, where growing takes up to twice that.
+            let mut trees = Vec::with_capacity(top.count());
+            trees.extend(top.iter().map(tree));
+            Ok(Trees::new(trees))
         })?
     }
 
@@ -562,7 +582,17 @@ impl Execute for LocalMaximum<'_> {
 
     fn needs(&self, threads: usize) -> Needs {
         let vectors = self.vectors.as_ref();
-        vectors.map_or_else(Needs::default, |vectors| vectors.needs(threads, 1))
+        vectors.map_or_else(Needs::default, |vectors| {
+            let mut needs = vectors.needs(threads, 1);
+            // Those that are made at a time.
+            let values = match &self.of {
+                Among::Points { recorded, .. } => recorded.len(),
+                Among::Cells(_) => 0,
+            };
+            let each = size_of::<(TreeKey, Feature)>() + values * size_of::<FieldValue>();
+            needs.chunk += (FEATURES * each) as u64;
+            needs
+        })
     }
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
@@ -618,7 +648,9 @@ impl Execute for LocalMaximum<'_> {
         }
         let trees = match &self.of {
             Among::Points { .. } => state,
-            Among::Cells(raster) => raster.trees(chunk, self.tops)?,
+            Among::Cells(raster) => {
+                raster.trees(chunk, self.tops, |trees| self.count(chunk, trees, 0))?
+            }
         };
         let written = match &self.vectors {
             Some(vectors) => self.write(chunk, vectors, &trees)?,
