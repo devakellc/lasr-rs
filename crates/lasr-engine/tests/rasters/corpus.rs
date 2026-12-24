@@ -417,7 +417,7 @@ fn large_fixtures_bcts_at_7_m() {
 /// Not on GitHub, which has not these tiles.
 #[test]
 #[ignore = "needs the benchmark tiles in the data directory LASR_RS_DATA"]
-fn benchmark_tiles_at_7_m() {
+fn large_fixtures_benchmark_tiles_at_7_m() {
     let data = PathBuf::from(std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA"));
     let entries = std::fs::read_dir(data.join("benchmark")).unwrap();
     let paths = entries.map(|entry| entry.unwrap().path());
