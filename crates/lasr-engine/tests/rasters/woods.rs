@@ -109,6 +109,27 @@ struct Found {
     crowns: Option<(String, Vec<Option<[u64; 3]>>)>,
 }
 
+impl Found {
+    /// What another has that this one has not, for the message of a test.
+    fn unlike(&self, other: &Self) -> String {
+        let less = |a: &Self, b: &Self| a.tops.iter().filter(|t| !b.tops.contains(t)).count();
+        let tops = [less(self, other), less(other, self)];
+        let (Some(one), Some(two)) = (&self.crowns, &other.crowns) else {
+            return format!("{tops:?} tops of one alone");
+        };
+        let place = |tree: Option<[u64; 3]>| tree.map(|tree| tree.map(f64::from_bits));
+        let cells = one.1.iter().zip(&two.1).enumerate();
+        let cells = cells.filter(|(_, (a, b))| a != b);
+        let cells: Vec<_> = (cells.map(|(at, (a, b))| (at, place(*a), place(*b)))).collect();
+        let some = &cells[..cells.len().min(5)];
+        let (one, two) = (&one.0, &two.0);
+        format!(
+            "{tops:?} tops of one alone, {one}, {two}, {} cells: {some:?}",
+            cells.len()
+        )
+    }
+}
+
 /// One thread and up to 16, also with a budget that holds back whatever can wait.
 const MANY: [Way; 4] = [
     way(1, 1 << 32),
@@ -262,10 +283,8 @@ fn as_in_one(seed: u64) -> String {
     let catalog = json!({"chunk": chunk, "buffer": buffer});
     let of = format!("seed {seed}: {catalog} {}", stages(&dir));
     assert!(one == found(&[whole], &catalog, &stages, &FAR), "{of}");
-    assert!(
-        one == found(&two, &json!({}), &stages, &FAR[1..]),
-        "by file, {of}"
-    );
+    let by_file = found(&two, &json!({}), &stages, &FAR[1..]);
+    assert!(one == by_file, "by file, {of}: {}", one.unlike(&by_file));
     assert!(one.tops.len() > 10, "{} tops, {of}", one.tops.len());
     of
 }
@@ -311,6 +330,38 @@ fn crowns_on_a_raster_of_a_file_are_those_of_one_chunk() {
             assert!(loaded == expected, "{connected} {catalog}");
         }
     }
+}
+
+/// The cells that only the window of the raster reaches (D142), here north of the lower of
+/// two files, have crowns as they have heights.
+#[test]
+fn crowns_have_the_cells_of_a_window() {
+    let dir = Dir::new();
+    let points: Vec<[f64; 3]> = (0..=40)
+        .flat_map(|x| (0..=20).map(move |y| [f64::from(x) / 2.0, f64::from(y) / 2.0]))
+        .filter(|[x, y]| *x < 10.0 || *y < 9.0)
+        .map(|[x, y]| [x, y, 20.0 - (x - 15.0).hypot(y - 8.0)])
+        .collect();
+    let west = points.partition_point(|p| p[0] < 10.0);
+    let names = ["whole.las", "west.las", "east.las"].map(|name| dir.text(name));
+    for (name, points) in names
+        .iter()
+        .zip([&points[..], &points[..west], &points[west..]])
+    {
+        std::fs::write(name, las(points, 0.01, 0.0)).unwrap();
+    }
+    let stages = |dir: &Dir| {
+        json!([
+            {"algoname": "rasterize", "res": 1, "window": 4, "method": "max", "uid": "r"},
+            {"algoname": "local_maximum", "ws": 5, "min_height": 2, "uid": "t",
+                "output": dir.text("tops.geojson")},
+            {"algoname": "region_growing", "connect1": "r", "connect2": "t", "max_cr": 10,
+                "output": dir.text("crowns.tif")},
+        ])
+    };
+    let one = found(&names[..1], &json!({}), &stages, &FAR[..1]);
+    let by_file = found(&names[1..], &json!({}), &stages, &FAR);
+    assert!(one == by_file, "{}", one.unlike(&by_file));
 }
 
 /// Behind a matrix that turns the points, trees of points are those of one chunk, each owned
