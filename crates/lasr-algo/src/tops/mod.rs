@@ -209,7 +209,7 @@ impl Tops {
 }
 
 /// The memory that the tops of a cloud of `cloud` points take at most, in bytes, when
-/// `points` of them count: some 50 for each. Those of a raster take 8 more for each
+/// `points` of them count: some 45 for each. Those of a raster take 8 more for each
 /// cell, and all cells may count.
 pub const fn bytes(cloud: usize, points: usize) -> u64 {
     // The highest of the cells are gone when the partition is built.

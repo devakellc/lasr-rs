@@ -121,6 +121,8 @@ jobs:
       - run: tools/reference/run.sh csf --check
       # The points that lasR classifies as noise (FX-23, FX-24).
       - run: tools/reference/run.sh noise --check
+      # The tops that lasR finds on points and on cells (FX-30 to FX-32).
+      - run: tools/reference/run.sh tops --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from
