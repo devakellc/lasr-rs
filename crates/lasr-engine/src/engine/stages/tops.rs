@@ -628,10 +628,6 @@ impl Execute for LocalMaximum<'_> {
         self.vectors.as_ref().map_or(Ok(()), |v| v.commit(output))
     }
 
-    fn held(&self, output: &VectorsOfChunk) -> usize {
-        self.vectors.as_ref().map_or(0, |v| v.held(output))
-    }
-
     fn join(
         &self,
         run: &StageRun<'_>,
