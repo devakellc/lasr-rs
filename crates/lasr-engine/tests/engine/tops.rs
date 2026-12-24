@@ -575,3 +575,55 @@ fn tops_that_are_written_are_counted() {
         assert_eq!(all.0 - none.0, all.1 * each);
     }
 }
+
+/// Points that a matrix turned are known by the places that they had, and are where they
+/// are now.
+#[test]
+fn turned_chunks_have_the_tops_of_one_chunk() {
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
+    let (sin, cos) = 0.5_f64.sin_cos();
+    let matrix = json!([cos, -sin, 0, 1000, sin, cos, 0, 500, 0, 0, 1, 0, 0, 0, 0, 1]);
+    let turn = [
+        json!({"algoname": "load_matrix", "matrix": matrix, "uid": "m"}),
+        json!({"algoname": "transform_with", "connect": "m"}),
+    ];
+    let ran = |pipeline: Vec<Value>| {
+        let input = Input::of(json!({"pipeline": pipeline}).to_string().as_bytes());
+        let plan = input.plan();
+        let (threads, to) = (pool(4), no_files());
+        let ended = run(Engine::new(&plan).unwrap(), &threads, &to, |_| {});
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        features(&dir, "a.geojson").0
+    };
+    let output = json!({"output": dir.text("a.geojson")});
+    let of_points = |chunk: u32| {
+        let catalog = json!({"algoname": "build_catalog", "files": files, "chunk": chunk});
+        let reader = json!({"algoname": "reader"});
+        let stages = [&[catalog, reader], &turn[..], &[tops(&output)]].concat();
+        let places = ran(stages).into_iter().map(|f| f["geometry"].to_string());
+        let mut places: Vec<String> = places.collect();
+        places.sort();
+        places
+    };
+    let one = of_points(0);
+    assert!(one.len() > 300, "{}", one.len());
+    assert_eq!(one, of_points(37));
+
+    // Of the cells of one chunk those are its own that its region touches.
+    let query = [40.0, 30.0, 90.0, 80.0];
+    let [xmin, ymin, xmax, ymax] = query.map(|edge| json!([edge]));
+    let reader = json!({"algoname": "reader", "xmin": xmin, "ymin": ymin, "xmax": xmax,
+        "ymax": ymax});
+    let catalog = json!({"algoname": "build_catalog", "files": files});
+    let stage = with(tops(&output), &json!({"connect": "r"}));
+    let found = ran([&[catalog, reader], &turn[..], &[raster(&json!({})), stage]].concat());
+    assert!(found.len() > 40, "{}", found.len());
+    for feature in found {
+        let at = |axis: usize| feature["geometry"]["coordinates"][axis].as_f64().unwrap();
+        let (x, y) = (at(0) - 1000.0, at(1) - 500.0);
+        let (x, y) = (cos * x + sin * y, cos * y - sin * x);
+        let half = 0.5_f64.sqrt() + 1e-9;
+        assert!(x > 40.0 - half && x < 90.0 + half, "{x} {y}");
+        assert!(y > 30.0 - half && y < 80.0 + half, "{x} {y}");
+    }
+}
