@@ -33,6 +33,8 @@ struct Heights<'t> {
     cells: MergedCells,
     chunks: &'t Chunks,
     of: fn([f64; 2]) -> f32,
+    /// A chunk that has none.
+    empty: Option<usize>,
 }
 
 /// The stage in the place of `local_maximum`: in each chunk those of these tops that lie
@@ -107,9 +109,11 @@ impl Execute for Heights<'_> {
         let cells = self.cells.around(chunk.plan()).unwrap();
         let layout = Layout::new(*cells.grid(), [("max", Merge::Max)]).unwrap();
         let block = cells.block().clone();
-        let values = block
-            .cells()
-            .map(|cell| (self.of)(cells.grid().centre(cell)));
+        let is_empty = self.empty == Some(chunk.plan().place());
+        let values = block.cells().map(|cell| match is_empty {
+            true => NODATA,
+            false => (self.of)(cells.grid().centre(cell)),
+        });
         let patch = Patch::of_values(&layout, block.clone(), values.collect());
         chunk.give(RasterWindow::new(&cells, &block, &layout, vec![patch]))
     }
@@ -198,6 +202,8 @@ struct Runs<'t> {
     finds: bool,
     /// The chunk whose stage finds none.
     blind: Option<usize>,
+    /// The chunk whose raster holds no height.
+    empty: Option<usize>,
 }
 
 impl Runs<'_> {
@@ -212,6 +218,7 @@ impl Runs<'_> {
             counted: None,
             finds: false,
             blind: None,
+            empty: None,
         }
     }
 
@@ -231,6 +238,7 @@ impl Runs<'_> {
                         cells: MergedCells::new(plan.chunks(), *res, *res, independent).unwrap(),
                         chunks: plan.chunks(),
                         of,
+                        empty: self.empty,
                     }))
                 }
                 (Operation::LocalMaximum { .. }, _) if !self.finds => Some(Own::new(Tops {
@@ -1199,6 +1207,75 @@ fn crowns_have_the_cells_beyond_the_files() {
             let (by_file, crowns) = cells(&[&points[..west], &points[west..]], way);
             assert!(by_file == heights, "{window} {filter:?}");
             assert!(crowns == one, "{window} {filter:?}");
+        }
+    }
+}
+
+/// Of two queries that overlap one has no height there: the crowns of the other hold,
+/// whichever comes first (DM-32).
+#[test]
+fn a_query_without_heights_takes_no_crown_away() {
+    let grid = grid_of(&document(&json!({}), "a.tif"));
+    let tops = tops_of(bumps, &grid);
+    let [x, y] = grid.centre(Cell {
+        row: grid.nrows() / 2,
+        col: grid.ncols() / 2,
+    });
+    let boxes = [[x - 20.2, y - 9.7], [x - 4.3, y - 7.2]];
+    let image = |order: &[usize], empty: Option<usize>| {
+        let of = |axis: usize, more: f64| -> Vec<f64> {
+            order.iter().map(|&i| boxes[i][axis] + more).collect()
+        };
+        let reader = json!({"xmin": of(0, 0.0), "ymin": of(1, 0.0), "xmax": of(0, 24.6),
+            "ymax": of(1, 17.1)});
+        let dir = Dir::new();
+        let mut runs = Runs::new(From::Function(bumps), &tops, WAYS[2]);
+        runs.empty = empty.and_then(|empty| order.iter().position(|&i| i == empty));
+        let mut owned = Vec::new();
+        let made = runs.with(&queried(&reader, &dir.text("a.tif")), &dir, |chunks| {
+            let numbers = numbers(chunks, &tops);
+            let all = tops.iter().zip(numbers);
+            let all = all.filter(|&(&top, _)| Some(owner(chunks, top)) == runs.empty);
+            owned.extend(all.map(|(_, number)| number));
+        });
+        let made = made.well();
+        let image = made.image("a.tif");
+        // Those that the query without heights owns, but for those whose crown the other has.
+        let cells = &image.bands[0].1;
+        let without = owned
+            .iter()
+            .filter(|number| !cells.contains(number))
+            .count();
+        let told = format!("{without} trees have no crown");
+        let warned = warned(&made);
+        assert!(empty.is_none() || without > 1 && warned.iter().any(|w| w.contains(&told)));
+        assert!(runs.empty != Some(0) || without < owned.len(), "{without}");
+        image
+    };
+    for empty in [0, 1] {
+        let alone = image(&[1 - empty], None);
+        let shown = |image: &Image| {
+            let [west, north, res] = image.origin;
+            let cells = (0..).zip(&image.bands[0].1);
+            let cells = cells.filter(|&(_, &value)| value != NODATA);
+            let cells = cells.map(|(at, _): (u64, _)| {
+                let (row, col) = (at / image.size[0], at % image.size[0]);
+                [west + col as f64 * res, north - row as f64 * res].map(f64::to_bits)
+            });
+            cells.collect::<BTreeSet<_>>()
+        };
+        let expected = shown(&alone);
+        let overlap = |cell: &&[u64; 2]| {
+            let [x, y] = cell.map(f64::from_bits);
+            let [west, south] = boxes[empty];
+            x > west && x < west + 24.0 && y > south + 1.0 && y < south + 17.0
+        };
+        assert!(expected.iter().filter(overlap).count() > 20);
+        for order in [[0, 1], [1, 0]] {
+            assert!(
+                shown(&image(&order, Some(empty))) == expected,
+                "{order:?}, {empty}"
+            );
         }
     }
 }

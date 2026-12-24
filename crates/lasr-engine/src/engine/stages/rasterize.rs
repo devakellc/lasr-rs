@@ -1427,10 +1427,11 @@ impl Execute for Rasterize<'_, '_> {
         }
         let numbers = match &self.makes {
             Makes::Crowns(crowns) => {
-                if let Some(warning) = crowns.warning(&sum.without) {
+                let numbers = run.numbers(ConnectKey::Connect2)?;
+                if let Some(warning) = crowns.warning(&sum.without, numbers) {
                     run.warn(format!("{}: {warning}", run.name()));
                 }
-                let numbers = run.numbers(ConnectKey::Connect2)?.finals()?;
+                let numbers = numbers.finals()?;
                 self.write_waiting(crowns, &numbers, run, sum)?;
                 Some(numbers)
             }
