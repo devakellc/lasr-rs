@@ -18,8 +18,9 @@ use std::io::{Cursor, Seek, SeekFrom, Write};
 
 use copc_reader::{BoundsSelection, CopcReader, LodSelection};
 use lasr_core::attribute::{Scaling, StorageType, canonical};
+use lasr_core::cloud::GpsTimeType;
 use lasr_core::column::ValuesMut;
-use lasr_core::schema::Schema;
+use lasr_core::schema::{AttributeId, Schema};
 use lasr_io::copc::{CopcPlan, CopcWriter, EncodedNode, Octree, VoxelKey};
 use lasr_io::las::{LasOptions, LasWriter};
 
@@ -45,6 +46,8 @@ fn sorted(records: &[u8], len: usize) -> Vec<&[u8]> {
 #[track_caller]
 fn holds_the_points(input: &Input, plan: &CopcPlan, data: &[u8]) -> Report {
     let report = check(data).holds();
+    let adjusted = input.header.gps_time_type == GpsTimeType::AdjustedStandard;
+    assert_eq!(report.adjusted_times, adjusted);
     let len = usize::from(plan.las().record_length());
     let given = input.records(plan);
     let held: Vec<u8> = report.records.values().flatten().copied().collect();
@@ -119,32 +122,35 @@ fn the_assertions_on_files_of_others() {
     use Rule::*;
     let broken = |path: &str| -> Vec<Rule> { check(&bytes(path)).broken().into_iter().collect() };
     let of = |name: &str| broken(&made(name));
+    // The density of PDAL is 147, none of those of `write_las`.
     for name in ["pdal-pdrf7", "pdal-pdrf8", "pdal-extra"] {
-        assert_eq!(of(name), [], "{name}");
+        assert_eq!(of(name), [Spacing], "{name}");
     }
-    // PDAL does not sort the points of a node.
-    assert_eq!(broken(DATASET), [Order]);
+    // PDAL sorts neither the points of a node nor the entries of a page.
+    assert_eq!(broken(DATASET), [Order, Entries, Spacing]);
     // It chooses the node of a point, and the bounds, before it rounds the
     // coordinates.
-    assert_eq!(of("coarse"), [Points, Ranges]);
-    // Those of `tools/reference/copc.py`, which does not sort them either; the
-    // points of the first are in their order already.
-    assert_eq!(of("pages"), []);
-    assert_eq!(of("small"), [Order]);
+    assert_eq!(of("coarse"), [Points, Ranges, Entries, Spacing]);
+    // Those of `tools/reference/copc.py`, which writes the pointers of a
+    // page after its nodes, and does not sort the points; those of the first are in their
+    // order already.
+    assert_eq!(of("pages"), [Entries]);
+    assert_eq!(of("small"), [Order, Entries]);
     assert_eq!(of("clamped"), [Cube, Points, Order]);
-    // lasR's writer says that its chunks, of any number of points, have 0.
-    assert_eq!(of("lasr"), [Laszip]);
+    // lasR's writer says that its chunks, of any number of points, have 0, and
+    // gives the entries in no order.
+    assert_eq!(of("lasr"), [Laszip, Entries]);
 
     for (name, wanted) in [
         ("info-second", vec![Info]),
-        ("node-left-out", vec![Chunks, Counts, Order]),
+        ("node-left-out", vec![Chunks, Counts, Order, Entries]),
         (
             "node-left-out-of-a-page",
-            vec![Chunks, Counts, Ranges, Order],
+            vec![Chunks, Counts, Ranges, Order, Entries],
         ),
-        ("parent-left-out", vec![Keys, Order]),
-        ("foreign-node", vec![Pages, Points, Order]),
-        ("nodes-swapped", vec![Points, Order]),
+        ("parent-left-out", vec![Keys, Order, Entries]),
+        ("foreign-node", vec![Pages, Points, Order, Entries]),
+        ("nodes-swapped", vec![Points, Order, Entries]),
     ] {
         assert_eq!(of(&format!("damaged/{name}")), wanted, "{name}");
     }
@@ -173,6 +179,24 @@ fn each_assertion_is_made() {
         (Rule::Header, 24, vec![1, 3]),
         (Rule::Header, 107, vec![1]),
         (Rule::Header, 6, vec![0]),
+        // Reserved bits, and one and the place of waveforms.
+        (Rule::Header, 7, vec![0x80]),
+        (Rule::Header, 6, vec![data[6] | 2]),
+        (Rule::Header, 227, vec![1]),
+        (Rule::Info, 375, vec![1]),
+        (Rule::Laszip, laszip - 54, vec![1]),
+        // Options, special records, and more items than the record holds.
+        (Rule::Laszip, laszip + 8, vec![1]),
+        (Rule::Laszip, laszip + 16, vec![0]),
+        (Rule::Laszip, laszip + 24, vec![0]),
+        (Rule::Laszip, laszip + 32, vec![0xFF; 2]),
+        // The record cut: the length of its header.
+        (Rule::Laszip, laszip - 34, vec![20]),
+        (Rule::Spacing, 429 + 32, 7f64.to_le_bytes().to_vec()),
+        // More points than any memory holds.
+        (Rule::Chunks, root + 28, i32::MAX.to_le_bytes().to_vec()),
+        // The version of the chunk table.
+        (Rule::Chunks, u64_at(laszip + 40), vec![1]),
         (Rule::Info, 429 + 72, vec![1]),
         (Rule::Info, 429 + 159, vec![1]),
         (Rule::Info, 377, b"Copc".to_vec()),
@@ -205,10 +229,67 @@ fn each_assertion_is_made() {
         let report = check(&changed);
         assert!(report.broken().contains(&rule), "{rule:?} {at}: {report:?}");
     }
+    // Entries of a page that change places.
+    let mut swapped = data.clone();
+    swapped.copy_within(second..second + 32, second + 32);
+    swapped[second..second + 32].copy_from_slice(&data[second + 32..second + 64]);
+    assert_eq!(check(&swapped).broken(), BTreeSet::from([Rule::Entries]));
     // Bytes after the last record.
     let mut longer = data.clone();
     longer.push(0);
     assert_eq!(check(&longer).broken(), BTreeSet::from([Rule::Layout]));
+}
+
+/// Every byte of a file but those of its points, changed in two ways, and the
+/// file cut at every length: a fault, not a panic, but for the bytes that
+/// nothing in the file contradicts.
+#[test]
+fn each_byte_of_the_frame_is_looked_at() {
+    let (input, plan) = scattered(3);
+    let data = Tree::of(&input, &plan, 2, 1).write(&plan);
+    assert!(check(&data).holds().records.len() > 1);
+    let u64_at = |at: usize| u64::from_le_bytes(data[at..at + 8].try_into().unwrap()) as usize;
+    let points = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
+    let (table, evlr) = (u64_at(points), u64_at(235));
+    // The info record is the first, and the LASzip record the last.
+    let laszip = points - 54 - 40;
+    let free = |at: usize, change: u8| match at {
+        // The kind of the GPS times, which the report gives, and that of the
+        // return numbers.
+        6 => change == 1,
+        // The source ID, the GUID, the names of the programs, the date.
+        4..6 | 8..24 | 26..94 => true,
+        // The last digits of the scales, the offsets and the cube, which move
+        // no coordinate enough.
+        131..155 => (at - 131) % 8 < 6,
+        // Offsets of 0.
+        155..179 => change == 1 || (at - 155) % 8 < 7,
+        // The centre, within the room that its points have in the cube.
+        429..453 => (at - 429) % 8 < 7,
+        453..461 => at < 459,
+        // The version of LASzip.
+        _ if (laszip + 58..laszip + 62).contains(&at) => true,
+        // The last bytes of what compresses the chunk table.
+        _ if at < evlr => at + 4 >= evlr,
+        _ => false,
+    };
+    // Descriptions.
+    let is_text = |at: usize| {
+        [375 + 22, laszip + 22, evlr + 28]
+            .iter()
+            .any(|&from| (from..from + 32).contains(&at))
+    };
+    for at in (0..points + 8).chain(table..data.len()) {
+        for change in [0xFF, 0x01] {
+            let mut changed = data.clone();
+            changed[at] ^= change;
+            let found = !check(&changed).faults.is_empty();
+            assert!(found || is_text(at) || free(at, change), "{at} {change:#x}");
+        }
+    }
+    for end in 0..data.len() {
+        assert!(!check(&data[..end]).faults.is_empty(), "{end}");
+    }
 }
 
 /// Every point format, extra bytes, every kind of CRS record, and records of
@@ -255,6 +336,66 @@ fn files_of_every_format_hold_their_points() {
     }
     assert_eq!(formats, BTreeSet::from([6, 7, 8]));
     assert!(written > 35, "{written} of {}", paths.len());
+}
+
+/// Waveforms are not kept (DM-4): of a source that has them the file holds no
+/// place, no bit of the global encoding, no record and no packet.
+#[test]
+fn waveforms_are_left_out() {
+    let mut data = bytes(&format!("{FORMATS}/las1.4_pdrf9.las"));
+    let end = data.len() as u64;
+    // They are in the file, and in another one.
+    data[6] |= 0b110;
+    data[227..235].copy_from_slice(&end.to_le_bytes());
+    data[235..243].copy_from_slice(&end.to_le_bytes());
+    data[243..247].copy_from_slice(&1u32.to_le_bytes());
+    let mut record = [0; 60 + 100];
+    record[2..11].copy_from_slice(b"LASF_Spec");
+    record[18..20].copy_from_slice(&65535u16.to_le_bytes());
+    record[20] = 100;
+    record[60..].fill(7);
+    data.extend(record);
+    let input = Input::of(data);
+    assert_eq!(
+        input.header.records.iter().filter(|r| r.extended).count(),
+        1
+    );
+    let plan = input.plan(&COPC).unwrap();
+    assert_eq!(
+        (plan.las().format().id(), plan.las().record_length()),
+        (6, 30)
+    );
+    let data = Tree::of(&input, &plan, 20, 2).write(&plan);
+    holds_the_points(&input, &plan, &data);
+    let file = open_bytes(data).unwrap();
+    let records = file.las().extended_records().unwrap();
+    assert_eq!(records.len(), 1);
+}
+
+/// The range of the GPS times is that of all points: a time of 0 counts
+/// (D392), and one that is not a number does not.
+#[test]
+fn a_gps_time_of_0_counts() {
+    let mut input = input(&format!("{FORMATS}/las1.4_pdrf6.las"));
+    let column = input.cloud.schema().find(canonical::GPS_TIME.name());
+    let Some(AttributeId::Column(column)) = column else {
+        panic!("no GPS time");
+    };
+    let mut range = |first: f64| {
+        let ValuesMut::F64(times) = input.cloud.values_mut(column) else {
+            panic!("GPS times that are no f64");
+        };
+        times[0] = first;
+        let least = times[1..].iter().copied().fold(f64::INFINITY, f64::min);
+        let data = input.copc(100, 0);
+        check(&data).holds();
+        let info = open_bytes(data).unwrap().info().gps_time();
+        (info[0], least)
+    };
+    let (low, least) = range(0.0);
+    assert!(low == 0.0 && least > 0.0, "{low} {least}");
+    let (low, _) = range(-1.0);
+    assert_eq!(low, -1.0);
 }
 
 #[test]
@@ -387,7 +528,7 @@ fn scattered(points: usize) -> (Input, CopcPlan) {
 const UNIT: Octree = Octree {
     center: [500.0; 3],
     halfsize: 500.0,
-    spacing: 1.0,
+    spacing: 1000.0 / 128.0,
 };
 
 /// A file without a point: a root of no point, bounds and times of 0.

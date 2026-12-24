@@ -1457,13 +1457,16 @@ The structural assertions of IO-65, which the checker of P5a-1b makes of any
 file, from its bytes and not through our reader:
 
 1. The file is LAS 1.4 with a header of 375 bytes, point format 6, 7 or 8 with
-   the compression bit, the bit of WKT in the global encoding, and legacy counts
-   of 0.
+   the compression bit and legacy counts of 0. The global encoding has the bit of
+   WKT and beside it at most those of the GPS time, which the checker reports, and
+   of synthetic return numbers; there is no place of waveforms.
 2. The first variable-length record begins at byte 375, is `copc` 1 and holds
    160 bytes, the last 88 of them 0; there is no second one, and one extended
-   record `copc` 1000, the hierarchy, and no ordinary one.
-3. The LASzip record has the layered compressor, chunks of variable size and
-   the items of the point format with its extra bytes.
+   record `copc` 1000, the hierarchy, and no ordinary one. The reserved field of
+   each is 0.
+3. The LASzip record has the layered compressor, no options, chunks of variable
+   size, no special records, and the items of the point format with its extra
+   bytes and nothing after them.
 4. The cube has a finite centre and a finite half side above 0, and holds the
    bounds of the header; the spacing is finite and above 0.
 5. The root page, as every page that a pointer names, lies in the hierarchy
@@ -1475,7 +1478,8 @@ file, from its bytes and not through our reader:
    header they fill the record.
 8. An entry with points names one chunk of the chunk table, by place, size and
    number of points, and each chunk is named once; an entry without points has
-   place and size 0.
+   place and size 0. The chunk table has the version 0. Only a chunk that its
+   entry and the table give alike is decoded.
 9. The variable-length records end where the point data begins; the chunks
    follow one another from there to the chunk table, which ends where the
    extended records begin, and these end with the file.
@@ -1484,17 +1488,22 @@ file, from its bytes and not through our reader:
 11. Each chunk decodes to its number of points; each point lies in the cube of
     its node, sides included, but for the rounding of `f64`.
 12. The bounds of the header are those of the points, to the bit, and the
-    smallest and largest GPS time of the info record those of the times that
-    are not 0, or 0 when there are none.
+    smallest and largest GPS time of the info record those of all points, a time
+    of 0 too (D392), or 0 when there is no point.
 13. The points of a node are in increasing order of GPS time, channel and return
     number (IO-69).
+14. The entries of a page are in increasing order of depth, X, Y and Z.
+15. The side of the cube is 64, 128, 256 or 512 times the spacing (IO-64).
 
-The checker is `crates/lasr-io/tests/copc_check`, which tests of other crates
-take in with `#[path]`. It is held itself against files of others: those of PDAL
-in formats 7 and 8 and with extra bytes meet every assertion, its largest all
-but 13, one that it wrote in another scale breaks 11 and 12, that of lasR breaks
-3 (V424), and each of the damaged files of `tests/golden/copc` breaks what was
-damaged.
+The last three are of our files; COPC does not ask for them. The checker is
+`crates/lasr-io/tests/copc_check`, which tests of other crates take in with
+`#[path]`. It is held itself against files of others: those of PDAL in formats 7
+and 8 and with extra bytes meet every assertion but 15, its largest all but 13
+to 15, one that it wrote in another scale breaks 11, 12, 14 and 15, that of lasR
+breaks 3 (V424) and 14, and each of the damaged files of `tests/golden/copc`
+breaks what was damaged. Of a file of our own every byte outside the points is
+changed, and the file is cut at every length: each is a fault but where nothing
+in the file says otherwise, and none ends the checker.
 
 The nodes have the density of those of lasR's writer when it has memory for all
 points; IO-63 says what differs. The time and the memory of the whole tile
