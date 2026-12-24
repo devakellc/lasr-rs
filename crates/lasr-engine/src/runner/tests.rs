@@ -555,13 +555,14 @@ fn start<'r>(
     count: usize,
     estimate: &'r mut dyn FnMut(usize) -> Option<u64>,
     large: &'r mut Vec<(usize, u64)>,
-    peak: &'r mut Peak,
+    (peak, most_estimated): (&'r mut Peak, &'r mut u128),
 ) -> Start<'r> {
     Start {
         count,
         estimate,
         large,
         peak,
+        most_estimated,
     }
 }
 
@@ -594,7 +595,12 @@ fn a_run_asks_again_for_a_thread() {
         thread::scope(|scope| {
             runner.start(
                 &shared,
-                start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                start(
+                    9,
+                    &mut |_| Some(1),
+                    &mut Vec::new(),
+                    (&mut Peak::start(), &mut 0),
+                ),
                 |index| {
                     if index == 2 && !refused.swap(true, SeqCst) {
                         both.wait();
@@ -632,7 +638,12 @@ fn a_run_asks_again_for_a_thread() {
         thread::scope(|scope| {
             runner.start(
                 &shared,
-                start(41, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                start(
+                    41,
+                    &mut |_| Some(1),
+                    &mut Vec::new(),
+                    (&mut Peak::start(), &mut 0),
+                ),
                 |index| {
                     if index > 0 && asked.fetch_add(1, SeqCst) % 4 < 3 {
                         return none();
@@ -662,7 +673,12 @@ fn a_run_asks_again_for_a_thread() {
         thread::scope(|scope| {
             runner.start(
                 &ended,
-                start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+                start(
+                    9,
+                    &mut |_| Some(1),
+                    &mut Vec::new(),
+                    (&mut Peak::start(), &mut 0),
+                ),
                 |index| {
                     if index > 0 {
                         return none();
@@ -677,7 +693,12 @@ fn a_run_asks_again_for_a_thread() {
         let asked = AtomicUsize::new(0);
         runner.start(
             &shared,
-            start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
+            start(
+                9,
+                &mut |_| Some(1),
+                &mut Vec::new(),
+                (&mut Peak::start(), &mut 0),
+            ),
             |_| {
                 asked.fetch_add(1, SeqCst);
                 none()

@@ -27,6 +27,7 @@ mod made;
 mod behave;
 mod corpus;
 mod engine;
+mod look;
 mod memory;
 mod random;
 #[cfg(feature = "remote")]

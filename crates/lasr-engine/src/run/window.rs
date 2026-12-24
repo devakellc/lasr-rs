@@ -1,7 +1,7 @@
 //! A window of the plan while its chunks run: the reads of its remote units, and
 //! the pieces that its chunks share.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -125,12 +125,15 @@ pub(super) struct WindowRun {
     /// its number among them.
     ahead: Units,
     numbers: Vec<Option<usize>>,
+    /// The other way round: the unit of each number.
+    fetched: Vec<usize>,
+    /// Of the remote units that a chunk reads in several batches, whose bytes are
+    /// not kept, those that one began with.
+    streamed: Mutex<HashSet<usize>>,
+    is_remote: Vec<bool>,
     /// The units that several chunks need, and which these are.
     pub(super) shared: Shared,
     is_shared: Vec<bool>,
-    /// The first chunk that needs a shared piece of a plain file, which alone its
-    /// bytes come to.
-    first: Vec<Option<usize>>,
     others: Vec<OnceLock<Option<Other>>>,
 }
 
@@ -177,9 +180,7 @@ impl WindowRun {
         let mut numbers = Vec::with_capacity(units.len());
         let mut is_shared = vec![false; units.len()];
         let mut is_serial_unit = vec![false; units.len()];
-        // Of a piece of a plain file the bytes come to one chunk alone; those of a
-        // node or a tile are kept for the others beside their points (IO-12).
-        let mut is_plain = vec![false; units.len()];
+        let mut fetched = Vec::new();
         let mut is_remote = vec![false; units.len()];
         for (at, unit) in units.iter().enumerate() {
             let open = sources
@@ -192,7 +193,6 @@ impl WindowRun {
             is_shared[at] = shares && unit.chunks > 1;
             is_remote[at] = open.location().is_remote();
             if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &unit.unit) {
-                is_plain[at] = true;
                 is_serial_unit[at] = is_serial(plain.file(), piece, settings.record_bytes);
             }
             let read =
@@ -200,25 +200,24 @@ impl WindowRun {
             let read = read.and_then(Result::ok).flatten();
             numbers.push(read.map(|read| {
                 reads.push(read);
+                fetched.push(at);
                 reads.len() - 1
             }));
         }
         let mut needed: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); units.len()];
         let mut ahead = Vec::with_capacity(chunks.len());
         for (place, listed) in places.clone().zip(&chunks) {
+            // The bytes are kept for the others beside their points, for which there
+            // may be no room (IO-12).
             let mut own = Vec::new();
             for &unit in listed.iter().flat_map(|(units, _)| units) {
-                let is_first = !is_shared[unit] || !is_plain[unit] || needed[unit].is_empty();
-                own.extend(numbers[unit].filter(|_| is_first));
+                own.extend(numbers[unit]);
                 if is_shared[unit] {
                     needed[unit].insert(place);
                 }
             }
             ahead.push(own);
         }
-        let of_plain = needed.iter().zip(&is_plain);
-        let first = of_plain.map(|(p, plain)| p.first().copied().filter(|_| *plain));
-        let first = first.collect();
         let shared = Shared::new(settings.shared_bytes);
         for (unit, places) in needed.into_iter().enumerate() {
             if is_shared[unit] {
@@ -254,7 +253,9 @@ impl WindowRun {
             numbers,
             shared,
             is_shared,
-            first,
+            fetched,
+            streamed: Mutex::default(),
+            is_remote,
         }
     }
 
@@ -266,11 +267,15 @@ impl WindowRun {
         &self.units[unit]
     }
 
-    /// The number of a unit among those that are fetched ahead, when it comes to
-    /// this chunk.
-    pub(super) fn number(&self, unit: usize, place: usize) -> Option<usize> {
-        let is_here = self.first[unit].is_none_or(|first| first == place);
-        self.numbers[unit].filter(|_| is_here)
+    /// The number of a unit among those that are fetched ahead.
+    pub(super) fn number(&self, unit: usize) -> Option<usize> {
+        self.numbers[unit]
+    }
+
+    /// A chunk begins with a unit that is read in several batches: whether it comes
+    /// over the network once more.
+    pub(super) fn is_read_again(&self, unit: usize) -> bool {
+        self.is_remote[unit] && !lock(&self.streamed).insert(unit)
     }
 
     pub(super) fn is_shared(&self, unit: usize) -> bool {
@@ -373,9 +378,15 @@ impl WindowRun {
         }
     }
 
-    /// The units of a chunk that are fetched ahead, as they arrive.
+    /// The units of a chunk that are fetched ahead, as they arrive. Bytes that were
+    /// dropped are not fetched again for a chunk whose points wait.
     pub(super) fn arrivals(&self, place: usize) -> lasr_io::ChunkUnits {
-        self.ahead.chunk(place - self.places.start)
+        let start = self.places.start;
+        let has_points = |chunk: usize, number: usize| {
+            let unit = self.fetched[number];
+            self.is_shared[unit] && self.shared.has_points(unit, start + chunk)
+        };
+        self.ahead.chunk_with(place - start, has_points)
     }
 
     /// The chunk will not read, or no more.

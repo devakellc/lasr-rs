@@ -15,7 +15,7 @@ use serde_json::json;
 use super::behave::strips_file;
 use super::engine::{Input, Keep, keep, pipeline, pool, rows};
 use super::made::{KINDS, Kind, byte_sources, directory, write_in_chunks};
-use super::random::{CUBE, Rng, cut, files, stages};
+use super::random::{CUBE, Rng, cut, files, stages, without_table};
 use super::server::Server;
 
 /// Puts every file under a directory on the server.
@@ -186,6 +186,86 @@ fn a_remote_unit_is_fetched_once() {
             // The probe tile was opened with the catalog.
             assert_eq!(all, tiles.len(), "{tiles:?}");
         }
+    }
+}
+
+/// The bytes of a unit are kept for each chunk that needs it, whatever its source,
+/// so that they are not asked for again when there is no room for the points
+/// (IO-12). When there is none for the bytes either they are, and that is counted
+/// (IO-13); they are not when the points wait.
+#[test]
+fn units_are_not_fetched_again_for_want_of_room_for_points() {
+    let server = Server::start();
+    let directory = directory();
+    let data = strips_file(1200);
+    // Every strip crosses all of the file.
+    let y: Vec<f64> = (0..8).map(|i| 1990.0 + 3.75 * f64::from(i)).collect();
+    let reader = json!({"xmin": vec![990.0; 8], "xmax": vec![1020.0; 8],
+        "ymin": y, "ymax": y.iter().map(|y| y + 3.7).collect::<Vec<_>>()});
+    for (kind, has_table, threads) in [
+        (Kind::Las, true, 1),
+        (Kind::Laz, true, 8),
+        (Kind::Laz, false, 1),
+        (Kind::Copc, true, 8),
+    ] {
+        let name = format!("{kind:?}{has_table}");
+        let file = write_in_chunks(&directory, &name, &data, kind, CUBE, Some(300));
+        let mut bytes = std::fs::read(&file).unwrap();
+        if !has_table {
+            bytes = without_table(bytes);
+        }
+        let path = format!("/{}", file.file_name().unwrap().to_str().unwrap());
+        server.put(&path, bytes);
+        let streams = threads == 1;
+        let run = |points: u64, bytes: u64, threads: usize| {
+            let mut settings = HttpSettings::default();
+            settings.scheduler.max_shared_bytes = bytes;
+            let sources = ByteSources::new(settings, Environment::default());
+            let stages = stages(streams, false);
+            let of = pipeline(&[server.url(&path)], &json!({}), &reader, &stages);
+            let input = Input::with(of, sources);
+            let settings = RunSettings {
+                shared_bytes: points,
+                ..RunSettings::default()
+            };
+            let plan = input.plan();
+            let of = || {
+                let total = input.sources.counts().total;
+                (total.points, total.metadata.requests)
+            };
+            let before = of();
+            server.asked();
+            let run = keep(&plan, &pool(threads), settings);
+            assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+            let clouds = run.outcome.results.iter().flatten().flatten();
+            let found: usize = clouds.map(|(_, cloud)| cloud.len()).sum();
+            assert_eq!(found, 1200, "{name}");
+            let counts = of();
+            let requests = counts.0.requests - before.0.requests;
+            // The pages of a hierarchy are not among the points.
+            let pages = counts.1 - before.1;
+            assert_eq!(server.asked().len() as u64, requests + pages, "{name}");
+            let bytes = counts.0.bytes - before.0.bytes;
+            (requests, bytes, counts.0.refetched, run.decoded.units)
+        };
+        let all = 1 << 20;
+        let first = run(all, all, threads);
+        assert_eq!(first.2, 0, "{name}");
+        let what = format!("{name} {streams} {threads}");
+        // The points wait: no bytes are needed again, also when none are kept.
+        assert_eq!(run(all, 0, threads), first, "{what}");
+        let without = run(0, all, threads);
+        assert!(without.3 > first.3, "{what} {without:?}");
+        if has_table {
+            assert_eq!((without.0, without.1, without.2), (first.0, first.1, 0));
+        } else {
+            // One pass through the file, which nothing keeps, for each.
+            assert_eq!(without.2, 7, "{what}");
+        }
+        // On one thread, where no two decode a unit at the same time.
+        let nothing = run(0, 0, 1);
+        assert!(nothing.0 > first.0 && nothing.1 > first.1, "{what}");
+        assert!(nothing.2 > 0, "{what}");
     }
 }
 

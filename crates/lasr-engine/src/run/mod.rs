@@ -49,9 +49,11 @@
 //! [`SourceConversion::convert`]: lasr_io::SourceConversion::convert
 
 mod chunk;
+mod damage;
 mod decode;
 mod join;
 mod memory;
+mod seen;
 mod shared;
 mod strays;
 mod supply;
@@ -72,6 +74,7 @@ use crate::plan;
 use crate::reads::{ReadError, ReadPlan, WindowLimits};
 use crate::runner::{self, Asked, Error, Ordered, Outcome, Runner};
 use memory::Shortfalls;
+use seen::Seen;
 use strays::Tally;
 use window::WindowRun;
 
@@ -216,6 +219,11 @@ pub struct RunSettings {
     /// read together; one with longer records is read in several batches, on which
     /// it bears as [`cursor_points`](Self::cursor_points) does.
     pub record_bytes: u64,
+    /// Below which part of a file, by the area of its box, that the chunks take which
+    /// a piece is decoded for, a job looks at X and Y of a piece of an unknown box
+    /// first, where they are stored apart: 0 for never. The points do not depend
+    /// on it.
+    pub look_below: f64,
 }
 
 impl Default for RunSettings {
@@ -225,6 +233,7 @@ impl Default for RunSettings {
             window: WindowLimits::default(),
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
+            look_below: 0.4,
         }
     }
 }
@@ -261,8 +270,8 @@ pub struct Decoded {
     pub units: u64,
     /// Their points, before any was dropped.
     pub points: u64,
-    /// The pieces of files of which X and Y alone were decoded, to see where their
-    /// points lie, and which the chunk that did so did not need (IO-49).
+    /// The pieces of files of which X and Y were decoded first, to see where their
+    /// points lie (IO-49). Those that the chunk needs count among the units too.
     pub looked: u64,
 }
 
@@ -321,6 +330,7 @@ struct Run<'r, 'c, S> {
     units: AtomicU64,
     points: AtomicU64,
     looked: AtomicU64,
+    seen: Seen,
 }
 
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
@@ -371,6 +381,7 @@ pub fn run<S: Stages>(
         units: AtomicU64::new(0),
         points: AtomicU64::new(0),
         looked: AtomicU64::new(0),
+        seen: Seen::default(),
     };
     let release = || plan.sources().cancel();
     let mut runner = *runner;

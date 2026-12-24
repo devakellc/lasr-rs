@@ -707,22 +707,22 @@ Ownership decides which chunk a point is a core point of.
   units whose points could enter the region by being converted (IO-34, IO-48)
   reads more than this needs, and loses nothing.
 - **DM-24.** A point of a source that lies outside the declared bounds of that
-  source (a stale header, or EPT bounds tighter than the data) is kept and
-  owned as DM-20 and DM-21 say. The run report counts such points per source.
-  Chunks are planned from declared boxes, so two things can still go wrong with
-  one (`summarise_strays_chunks`). By grid, it can have no owner: when it lies
-  in a square that no declared box touches, which is left out (DM-18), or in
-  one that is a chunk but does not read its file, whose declared box does not
-  touch the chunk's region. DM-23 asks for the units of such a file, and only
-  its data would say so. By query, a point in the shape of a query has no owner
-  either when the box of its file does not touch that of the query grown by the
-  buffer; one in no query, or of a source flagged `noprocess`, was not asked for
-  and does not count (OQ-145). And in a merged raster of metrics that do not stream,
+  source (a stale header, or EPT bounds tighter than the data) is kept and owned
+  as DM-20 and DM-21 say. The run report counts such points per source. Chunks
+  are planned from declared boxes, so two things can still go wrong with one
+  (`summarise_strays_chunks`). By grid, it can have no owner: when it lies in a
+  square that no declared box touches, which is left out (DM-18), or in one that
+  is a chunk but does not read its file, whose declared box does not touch the
+  chunk's region. DM-23 asks for the units of such a file, and only its data
+  would say so. By query, a point in the shape of a query has no owner either
+  when the box of its file does not touch that of the query grown by the buffer;
+  one in no query, or of a source flagged `noprocess`, was not asked for and
+  does not count (OQ-145). And in a merged raster of metrics that do not stream,
   its cell can be one that no chunk writes (DM-30, D144). The report counts the
   points outside their box, by more than half a stored step, and those of them
-  without an owner, each point
-  once: the points of a read unit are counted when the run first decodes it. A
-  unit that no chunk reads is not counted.
+  without an owner, each point once: the points of a read unit are counted when
+  the run first decodes it. In a file with an index, of which chunks read other
+  parts, each record is counted once. A unit that no chunk reads is not counted.
 - **DM-25.** With a buffer of 0, a by-file chunk reads no other source. lasR
   reads every source whose box meets the box of the chunk, even with a buffer
   of 0, and counts their points inside that box (V13,
@@ -1483,21 +1483,25 @@ of tiles, 487 of the 1,592 tiles having more than one request
   withdrawn in the same way when that reader goes or no longer needs them.
 
   Point data is never kept but by the cache of read units (IO-12).
-- **IO-12.** A read unit that several chunks need is fetched once: its bytes
-  are kept until the last chunk that needs it, as the plan knows, has decoded
-  it. The bytes so kept are limited (default 256 MiB); beyond the limit the
-  units needed latest are dropped and fetched again when their turn comes. What
-  is dropped so is what no chunk decodes at that moment, the unit whose next
-  chunk comes last first. A unit that no chunk has decoded yet counts for IO-14,
-  and for this limit from then on. A unit is asked for in the place of the first
+- **IO-12.** A read unit that several chunks need is fetched once: its bytes are
+  kept until the last chunk that needs it, as the plan knows, has decoded it.
+  The bytes so kept are limited (default 256 MiB); beyond the limit the units
+  needed latest are dropped and fetched again when their turn comes. What is
+  dropped so is what no chunk decodes at that moment, the unit whose next chunk
+  comes last first. A unit that no chunk has decoded yet counts for IO-14, and
+  for this limit from then on. A unit is asked for in the place of the first
   chunk that needs it, with one request for those of a chunk that lie close
   (IO-10) and none for two chunks together; one that was dropped is asked for
-  again when the chunk that needs it starts, or the one before it. A unit that
-  cannot be read is not asked for again: each chunk that needs it is told the
-  same (IO-17). What only chunks need that are not read, or not to their end, is
-  not fetched. The bytes of local files are not kept: the system does that. When
-  chunks cut their sources, by a grid, by queries or by themselves (EN-12), a unit
-  is also decoded once for all of them, as IO-50 says.
+  again when the chunk that needs it starts, or the one before it, or, while the
+  points of that chunk wait for it (IO-50), only once they were let go and it
+  comes to the unit. A unit that cannot be read is not asked for again: each
+  chunk that needs it is told the same (IO-17). What only chunks need that are
+  not read, or not to their end, is not fetched. The bytes of local files are
+  not kept: the system does that. Nor are those of a piece that is read in
+  several batches, a LAZ file without a usable chunk table (IO-29) or records of
+  more than 64 MiB: they are fetched in each pass, which the count of IO-13
+  tells. When chunks cut their sources, by a grid, by queries or by themselves
+  (EN-12), a unit is also decoded once for all of them, as IO-50 says.
 - **IO-13.** The scheduler counts, per host and in total: requests, bytes
   received, connections opened, retries, read units fetched again after IO-12
   dropped them, throttling answers, attempts stopped by IO-14, and time waiting;
@@ -1523,7 +1527,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   a retry, and the request made again for it counts as a request, as its bytes
   do. A read unit fetched again is
   counted when the cache of read units of IO-12, which alone knows that it
-  dropped it, asks for it again and says so. Time waiting is the time requests
+  dropped it, asks for it again and says so, or when a chunk begins another
+  pass through a piece that is read in several batches. Time waiting is
+  the time requests
   spend in the scheduler without being in flight: queued for a place under the
   limit of IO-6, held back by the bytes not decoded yet (IO-14), or
   waiting out a back-off, summed over requests; a wait ends when the attempt it
@@ -3996,19 +4002,24 @@ pub trait StreamingStage: Stage {
   output before the error are written, since the output may refuse one. No chunk
   is started any more, and those after the one that failed stop at their next
   check; once none before it runs, the I/O of the run is cancelled (5.2), which
-  ends what they wait for. Which of the later chunks completed, and left their
-  per-chunk files (EN-39), does depend on time. The error is reported once, with
-  its context. A panic in a job is reported as an internal error with its
-  location, which is that of another panic only when two of the same text come
-  in jobs that run at the same time and one was in a parallel loop, which hands
-  it to another thread; one of a thread that reads headers for the catalog, or
-  that opens an EPT dataset, names the file that was read: the `ept.json`, or
-  the tile when it came while a probe tile was opened. The message says that it
-  is a defect of lasr-rs to be reported. The catalog of a run ends with it, and
-  it is not taken for an error of that file, for which something could be left
-  out (EN-44); `lasr info` names the source and prints the others (D173, CL-4).
-  The thread goes on with the next file. The text of such a panic, and of one in
-  an attempt of a request (5.2), is repeated only when it is a literal of the
+  ends what they wait for. What a chunk fails by is what it needs itself,
+  whichever chunk decodes it: when one decodes a unit for others (IO-50) and
+  what the index names for it (IO-48) is sound, damage behind that is not its
+  error, but that of each chunk that needs it, so that with `--keep-going`
+  (EN-44) the same chunks fail for any number of threads. Which of the later
+  chunks completed, and left their per-chunk files (EN-39), does depend on time.
+  The error is reported once, with its context. A panic in a job is reported as
+  an internal error with its location, which is that of another panic only when
+  two of the same text come in jobs that run at the same time and one was in a
+  parallel loop, which hands it to another thread; one of a thread that reads
+  headers for the catalog, or that opens an EPT dataset, names the file that was
+  read: the `ept.json`, or the tile when it came while a probe tile was opened.
+  The message says that it is a defect of lasr-rs to be reported. The catalog of
+  a run ends with it, and it is not taken for an error of that file, for which
+  something could be left out (EN-44); `lasr info` names the source and prints
+  the others (D173, CL-4). The thread goes on with the next file. The text of
+  such a panic, and of one in an attempt of a request (5.2), is repeated only
+  when it is a literal of the
 
   code: one made as the program ran may hold a part of a location that no
   message shows (IO-4). The program prints on standard error the place of each
@@ -7134,4 +7145,5 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 - QR-4 through the engine: the remote benchmark query, from its recording, in 1,
   16 and 64 chunks with 20 m of buffer asked for each of its 1,592 tiles once
   and decoded it once.
+- EN-43 says what a chunk fails by when it decodes for others.
 - New: OQ-191 to OQ-193.

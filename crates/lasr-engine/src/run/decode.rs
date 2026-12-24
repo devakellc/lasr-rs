@@ -10,12 +10,13 @@ use lasr_core::flags::BUFFERED;
 use lasr_io::SourceConversion;
 use lasr_io::las::{Selected, Selection};
 
+use super::seen::Glance;
 use super::shared::{Claim, Part};
 use super::strays::{self, Found};
 use super::window::{Indexed, WindowRun};
 use super::{Run, of_cloud};
 use crate::plan::{Chunk, Place};
-use crate::reads::{Reader, SharedSource, StoredBox, UnitId};
+use crate::reads::{Plain, Reader, SharedSource, StoredBox, UnitId};
 use crate::runner::Error;
 
 /// The bits of the number of a batch that hold its first record: a file of more
@@ -56,6 +57,8 @@ pub(super) struct Raw {
     pub(super) points: PointCloud,
     /// The box of all of them.
     pub(super) held: StoredBox,
+    /// Whether they are all of the batch, and not those alone that an index names.
+    pub(super) is_whole: bool,
 }
 
 impl Raw {
@@ -65,6 +68,7 @@ impl Raw {
             records,
             points,
             held,
+            is_whole: true,
         }
     }
 
@@ -77,19 +81,19 @@ impl Raw {
 
 /// What a job read of a unit.
 pub(super) enum Read {
-    Points(Raw),
-    /// X and Y alone: none of its points lies where the chunk needs any.
-    Beside(Raw),
+    Points(Box<Raw>),
+    /// None of its points lies where the chunk needs any: X and Y say so, which this
+    /// chunk or another looked at.
+    Beside(Glance),
     /// Nothing: a tile that is left out.
     LeftOut,
 }
 
-/// What a chunk decoded of a batch.
+/// What a chunk decoded of a batch, or saw of it.
 pub(super) struct DecodedBatch {
-    pub(super) points: u64,
+    /// How many points it decoded; `None` when all that is known is the box.
+    pub(super) points: Option<u64>,
     pub(super) held: StoredBox,
-    /// Whether it was X and Y alone.
-    pub(super) is_look: bool,
 }
 
 /// What a job gives of a batch.
@@ -101,6 +105,25 @@ pub(super) struct Taken<T> {
     pub(super) stripped: u64,
     /// What this chunk decoded, when no other did.
     pub(super) decoded: Option<DecodedBatch>,
+}
+
+impl<T> Taken<T> {
+    /// What a batch without points gives.
+    pub(super) const NOTHING: Self = Self {
+        points: None,
+        found: Found::None,
+        stripped: 0,
+        decoded: None,
+    };
+
+    /// What a piece gives of which the chunk needs nothing.
+    pub(super) fn beside(Glance { held, found }: Glance) -> Self {
+        Self {
+            found,
+            decoded: Some(DecodedBatch { points: None, held }),
+            ..Self::NOTHING
+        }
+    }
 }
 
 /// Which points of a batch a chunk keeps, and as what.
@@ -157,16 +180,24 @@ impl<S> Run<'_, '_, S> {
         Some(Picked { mask, places })
     }
 
-    /// The strays among the points that a chunk decodes, or would by itself.
+    /// The strays among the points that a chunk decodes, or would by itself. Those of
+    /// a file with an index are told by their records, also for a chunk that reads
+    /// all of it: others read some of them.
     pub(super) fn strays(
         &self,
-        source: usize,
+        source: &Source<'_, '_>,
         id: UnitId,
         raw: &Raw,
         candidates: Option<&Mask>,
     ) -> Found {
+        let is_plain = |plain: &Plain| plain.lax().is_none();
+        let by_unit = match source.open.reader() {
+            Reader::Plain(plain) => is_plain(plain),
+            _ => true,
+        };
+        let source = source.index;
         let chunks = self.plan.chunks();
-        let Some(candidates) = candidates else {
+        if by_unit {
             let (mut outside, mut without) = (0, 0);
             strays::each(chunks, source, &raw.points, &raw.held, |_, is_lost| {
                 outside += 1;
@@ -186,7 +217,7 @@ impl<S> Run<'_, '_, S> {
                     lost: without,
                 }
             };
-        };
+        }
         // The places in the cloud and the records go up together.
         let mut ranges = raw.records.iter().peekable();
         let mut before = 0;
@@ -196,7 +227,7 @@ impl<S> Run<'_, '_, S> {
             while let Some(r) = ranges.next_if(|r| before + (r.end - r.start) <= point) {
                 before += r.end - r.start;
             }
-            if candidates.contains(point as usize)
+            if candidates.is_none_or(|candidates| candidates.contains(point as usize))
                 && let Some(range) = ranges.peek()
             {
                 records.push((range.start + point - before, is_lost));
@@ -262,7 +293,7 @@ impl<S> Run<'_, '_, S> {
         source: &Source<'_, '_>,
         id: UnitId,
         raw: &Raw,
-    ) -> Result<(), Error> {
+    ) {
         for place in claim.others() {
             let other = window.other(self.plan, place);
             let Some(other) = other.filter(|_| claim.has_room(place)) else {
@@ -275,14 +306,17 @@ impl<S> Run<'_, '_, S> {
                 claim.refuse(place);
                 continue;
             };
-            let found = self.strays(source.index, id, raw, candidates.as_ref());
-            let part = self.part(&other.chunk, source.index, raw, (found, candidates))?;
+            let found = self.strays(source, id, raw, candidates.as_ref());
+            let part = self.part(&other.chunk, source.index, raw, (found, candidates));
+            let Ok(part) = part else {
+                claim.refuse(place);
+                continue;
+            };
             if !part.points.is_empty() || part.found != Found::None {
                 claim.put(place, part);
             }
         }
         claim.is_done();
-        Ok(())
     }
 
     /// The part of the chunk that decoded the points.
@@ -294,7 +328,7 @@ impl<S> Run<'_, '_, S> {
         mut raw: Raw,
     ) -> Result<Part, Error> {
         let candidates = Self::candidates(source, source.indexed.as_deref(), &raw)?;
-        let found = self.strays(source.index, id, &raw, candidates.as_ref());
+        let found = self.strays(source, id, &raw, candidates.as_ref());
         match self.pick(chunk, source.index, &raw, candidates.as_ref()) {
             Some(Picked { mask, places }) => {
                 if !places.is_empty() {

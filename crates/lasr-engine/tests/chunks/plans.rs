@@ -10,6 +10,7 @@ use lasr_io::LocalFile;
 use lasr_io::las::{LasFile, MAX_READ, Selection};
 use serde_json::{Value, json};
 
+use super::corpus::quoted;
 use super::made::{Cube, Kind, directory, places, write};
 use super::planned::{Run, Units, counts, pipeline as of_stages};
 use super::{bytes, golden};
@@ -59,12 +60,8 @@ fn planned_cases(large: bool) -> Vec<(String, String)> {
                 continue;
             }
             let data = std::env::var("LASR_RS_DATA").unwrap_or_default();
-            let quoted = |path: &str| {
-                let text = json!(path).to_string();
-                text[1..text.len() - 1].to_owned()
-            };
-            text = text.replace("@TESTDATA@", &quoted(fixture("").to_str().unwrap()));
-            text = text.replace("@DATA@", &quoted(&data));
+            text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
+            text = text.replace("@DATA@", &quoted(data.into()));
             let Ok(read) = pipeline::read(text.as_bytes()) else {
                 refused.push((id, "not a pipeline".to_owned()));
                 continue;

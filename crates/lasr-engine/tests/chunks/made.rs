@@ -107,6 +107,7 @@ pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
 }
 
 /// The points of a LAS file in point format 6, whose records LAZ stores in layers.
+#[allow(dead_code, reason = "the tests of the runs alone use it")]
 pub fn extended(data: Vec<u8>) -> Vec<u8> {
     written(data, Some(6), false)
 }
@@ -298,9 +299,15 @@ pub fn write_in_chunks(
     cube: Cube,
     chunk: Option<u32>,
 ) -> PathBuf {
-    let laz = |data: Vec<u8>, pdrf| match chunk {
-        Some(points) => laz_in_chunks(&data, points),
-        None => laz(data, pdrf),
+    let laz = |data: Vec<u8>, pdrf| {
+        let mut out = match chunk {
+            Some(points) => laz_in_chunks(&data, points),
+            None => laz(data.clone(), pdrf),
+        };
+        // The writer declares the box of the points: here it is that of the file,
+        // right or wrong.
+        out[179..211].copy_from_slice(&data[179..211]);
+        out
     };
     let path = |ending: &str| directory.0.join(format!("{name}{ending}"));
     let (path, bytes) = match kind {

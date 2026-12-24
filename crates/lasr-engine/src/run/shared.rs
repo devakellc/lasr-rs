@@ -21,8 +21,8 @@
 //! which may itself wait for its turn in an output: only later chunks wait for it,
 //! and an earlier one, for which it may be waiting, reads the piece by itself, as
 //! it does when a later chunk still waits for the network. The bytes of a remote
-//! piece of a plain file come to the first chunk that needs it, and only later ones
-//! wait for that.
+//! piece are asked for in the place of the first chunk that needs it, for which
+//! later ones wait; they are kept for the others beside their points (IO-12).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -72,7 +72,8 @@ struct Piece {
     /// Whether who claimed it may still wait: for the network, or, when it takes
     /// many jobs, for anything.
     may_wait: bool,
-    /// The chunk that its bytes come to, until that has used them or ended.
+    /// The chunk in whose place its bytes are asked for, until that has used them or
+    /// ended.
     first: Option<usize>,
     /// Whether it takes many jobs to decode.
     is_serial: bool,
@@ -164,7 +165,7 @@ impl Shared {
     }
 
     /// Adds a piece that these chunks need, by its index in the window. `is_remote`
-    /// says that its bytes come over the network, to the first of them at first.
+    /// says that its bytes come over the network, in the place of the first of them.
     pub(super) fn add(&self, unit: usize, places: BTreeSet<usize>, is_remote: bool, serial: bool) {
         let piece = Piece {
             first: places.first().copied().filter(|_| is_remote),
@@ -228,6 +229,16 @@ impl Shared {
             state = looked.unwrap_or_else(PoisonError::into_inner).0;
             check()?;
         }
+    }
+
+    /// Whether the points of a chunk wait here, or are being decoded.
+    pub(super) fn has_points(&self, unit: usize, place: usize) -> bool {
+        let state = self.state();
+        state.pieces.get(&unit).is_none_or(|piece| {
+            let claimed = piece.claimed.as_ref();
+            !piece.without.contains(&place)
+                || claimed.is_some_and(|(_, targets)| targets.contains(&place))
+        })
     }
 
     /// A chunk does not need a piece, or not any more.

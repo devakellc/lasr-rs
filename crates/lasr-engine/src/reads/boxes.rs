@@ -152,10 +152,10 @@ impl PieceBoxes {
         }
     }
 
-    /// Whether the box of the piece of these records is known.
-    pub fn knows(&self, records: &Range<u64>) -> bool {
-        self.find(records)
-            .is_some_and(|(at, _)| self.boxes[at].get().is_some())
+    /// Whether a box of points of this file, whose own is not learned yet, may hold a
+    /// point of a region, `None` for everywhere.
+    pub(crate) fn may_touch(&self, held: &StoredBox, region: Option<&Region>) -> bool {
+        region.is_none_or(|region| held.may_touch(region, self.scaling))
     }
 
     /// Whether the piece of these records may hold a point of a region, `None`
