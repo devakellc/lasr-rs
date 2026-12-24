@@ -17,6 +17,9 @@
 //! and both name attributes the same way ([`operand`], DM-5, DM-6). The
 //! engine gives them the text of a pipeline, which its model carries as it
 //! is.
+//!
+//! The spatial indexes of phase 3 are in [`index`]: a k-d tree, a partition of
+//! the plane and the points of each cell (AL-1 to AL-6).
 
 #![forbid(unsafe_code)]
 
@@ -24,6 +27,7 @@ pub mod attributes;
 pub mod counts;
 mod error;
 pub mod filter;
+pub mod index;
 pub mod mask;
 pub mod metric;
 mod number;
