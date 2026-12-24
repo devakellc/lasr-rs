@@ -47,6 +47,11 @@ impl Outputs {
         let at = files.binary_search_by_key(&Some(place), |(place, _)| *place);
         files.get(at.ok()?).map(|(_, file)| file)
     }
+
+    /// All of them.
+    pub fn iter(&self) -> impl Iterator<Item = &OutputPath> {
+        self.stages.iter().flatten().map(|(_, file)| file)
+    }
 }
 
 /// Names a stage for a message.

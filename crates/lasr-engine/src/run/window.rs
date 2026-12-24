@@ -264,6 +264,14 @@ impl WindowRun {
         &self.places
     }
 
+    /// What a chunk is expected to read, when it was listed.
+    pub(super) fn expected(&self, place: usize) -> Option<ChunkEstimate> {
+        match lock(&self.chunks).get(place.checked_sub(self.places.start)?)? {
+            Some(Ok(listed)) => Some(listed.estimate),
+            _ => None,
+        }
+    }
+
     pub(super) fn unit(&self, unit: usize) -> &WindowUnit {
         &self.units[unit]
     }

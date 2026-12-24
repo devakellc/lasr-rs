@@ -343,6 +343,7 @@ fn counts(host: &HostCounts) -> Value {
             "retries": counts.retries,
             "throttled": counts.throttled,
             "refetched": counts.refetched,
+            "stopped": counts.stopped,
             "seconds_waiting": counts.waiting.as_secs_f64(),
         })
     };

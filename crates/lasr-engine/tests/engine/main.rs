@@ -2,6 +2,8 @@
 //! leaves and tells.
 //!
 //! - `contract`: the order of the calls, products, chunks that are stopped or empty;
+//! - `ending`: the files that a run writes and leaves, its result, report, progress and
+//!   logs, with everything that can fail;
 //! - `made`: what the tests run.
 
 // Miri isolates the tests from the file system.
@@ -11,4 +13,5 @@
 mod golden;
 
 mod contract;
+mod ending;
 mod made;

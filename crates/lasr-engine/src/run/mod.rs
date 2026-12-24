@@ -266,6 +266,20 @@ pub struct Decoded {
     pub points: u64,
 }
 
+/// What the chunks of a run were expected to read, added up as each was about to
+/// start (EN-13).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Expected {
+    /// The points to decode, those of a unit once for each chunk that reads it.
+    pub decoded: u64,
+    /// Those that the chunks keep, core and buffer.
+    pub kept: f64,
+    /// The bytes to read.
+    pub bytes: u64,
+    /// The largest memory of a chunk.
+    pub memory: u64,
+}
+
 /// How a run ended.
 #[derive(Debug)]
 pub struct RunOutcome<T> {
@@ -278,6 +292,9 @@ pub struct RunOutcome<T> {
     /// chunks learn where the points of a file lie (IO-49), it depends on the
     /// threads.
     pub decoded: Decoded,
+    /// What was expected of the chunks that the run came to, by what was known when
+    /// it did. In a run that ended early these depend on the threads.
+    pub expected: Expected,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -320,6 +337,7 @@ struct Run<'r, 'c, S> {
     shortfalls: Mutex<Shortfalls>,
     units: AtomicU64,
     points: AtomicU64,
+    expected: Mutex<Expected>,
 }
 
 /// Runs a plan: `stages` get the points of its chunks. `sinks` are the ordered
@@ -369,6 +387,7 @@ pub fn run<S: Stages>(
         shortfalls: Mutex::default(),
         units: AtomicU64::new(0),
         points: AtomicU64::new(0),
+        expected: Mutex::default(),
     };
     let release = || plan.sources().cancel();
     let mut runner = *runner;
@@ -394,6 +413,7 @@ pub fn run<S: Stages>(
             units: state.units.load(Ordering::Relaxed),
             points: state.points.load(Ordering::Relaxed),
         },
+        expected: *lock(&state.expected),
     }
 }
 
@@ -424,6 +444,13 @@ impl<S: Stages> Run<'_, '_, S> {
         match window.admission(self.plan, place, self.batches, self.memory) {
             Ok(admission) => {
                 lock(&self.started).insert(place, Arc::clone(window));
+                if let Some(estimate) = window.expected(place) {
+                    let sum = &mut *lock(&self.expected);
+                    sum.decoded = sum.decoded.saturating_add(estimate.reads.decoded);
+                    sum.kept += estimate.reads.kept;
+                    sum.bytes = sum.bytes.saturating_add(estimate.reads.bytes);
+                    sum.memory = sum.memory.max(estimate.memory);
+                }
                 Ok(admission.estimate)
             }
             Err(error) => {

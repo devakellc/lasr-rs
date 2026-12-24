@@ -119,6 +119,17 @@ impl Progress {
         writeln!(screen.out, "{text}").is_ok()
     }
 
+    /// Calls `print`, which prints something on the same terminal, without mixing it
+    /// with the progress. The line of the progress is there again with the next
+    /// [`update`](Self::update).
+    pub fn aside(&mut self, print: impl FnOnce()) {
+        if let Some(screen) = &mut self.screen {
+            screen.clear();
+            let _ = screen.out.flush();
+        }
+        print();
+    }
+
     /// Ends the progress of a run that went through its chunks, once its files
     /// have their names: 100 is written here alone, so that whoever waits for it
     /// finds them. Chunks that failed (`--keep-going`) are no reason to leave it

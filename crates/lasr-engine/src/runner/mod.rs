@@ -73,6 +73,7 @@ use std::thread;
 use std::time::Duration;
 
 pub use self::error::Error;
+pub(crate) use self::error::note_places;
 pub use self::memory::{UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
@@ -136,6 +137,11 @@ pub struct Runner<'a> {
     /// that starts chunks, again whenever a chunk that waits for memory may fit,
     /// and must not wait. When it panics, the estimate stays.
     pub revise: &'a (dyn Fn(usize, u64) -> u64 + Sync),
+    /// Told of each chunk that ended, by its place, while the run goes on: that its
+    /// work was done, or its error in a run that [keeps going](Self::keep_going). It
+    /// is called on the thread of the chunk, and not for a chunk that was stopped,
+    /// nor for the one whose error ends the run.
+    pub ended: &'a (dyn Fn(usize, Result<(), &Error>) + Sync),
     /// How often the thread that started a run looks for a signal, and at the
     /// memory, when nothing else happens.
     look: Duration,
@@ -158,6 +164,7 @@ impl<'a> Runner<'a> {
             release: &|| {},
             warn: &|_| {},
             revise: &|_, known| known,
+            ended: &|_, _| {},
             look: Duration::from_millis(50),
         }
     }
@@ -296,7 +303,16 @@ impl<'a> Runner<'a> {
                                     None => work(chunk),
                                 }
                             };
-                            match shared.coordinate(index, work) {
+                            let result = shared.coordinate(index, work);
+                            if let Some(result) = &result {
+                                let told =
+                                    caught(|| (self.ended)(index, result.as_ref().map(drop)));
+                                if let Err(error) = told {
+                                    let step = u64::MAX;
+                                    shared.fail(Place { chunk: index, step }, error);
+                                }
+                            }
+                            match result {
                                 Some(Ok(result)) => lock(results)[index] = Some(result),
                                 Some(Err(error)) => lock(failed).push((index, error)),
                                 None => {}
