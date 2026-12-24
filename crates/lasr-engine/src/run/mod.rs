@@ -202,8 +202,8 @@ impl<'r> RunningChunk<'r> {
     }
 
     /// Whether its points hold the X and Y that their sources give
-    /// ([`PointCloud::source_places`]): a stage puts them in cells, and a source has
-    /// another scale or offset than the chunk.
+    /// ([`PointCloud::source_places`]): a stage puts them in cells or makes trees,
+    /// and a source has another scale or offset than the chunk.
     pub fn keeps_places(&self) -> bool {
         self.keeps_places
     }

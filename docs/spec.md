@@ -410,6 +410,7 @@ with evidence; the step is named.
 | D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. A file whose features carry no such numbers fails its chunk alone | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D408 | A tree that several queries own | It is one tree. It has one number, the first, in every chunk; a file of the run has it once, as lasR's GeoPackage skips the repeat; files for each chunk have it each, with the same number; and so do the crowns, in one raster or in many. It goes with D403, a point that several queries own counts once. With `independent_files` each file stays a world of its own, with its own trees; if a raster of the run is made of those, the first number holds in a cell (ST-30) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4222,8 +4223,11 @@ Before reading any point the planner decides what to read and how.
   A run with a remote raster takes the settings of the I/O layer off like one
   with a remote point cloud.
   The table of the numbers of trees (ST-30) grows with the trees that are found.
-  It is not reserved but counted as it is, 25 to 57 bytes for each tree: a chunk
-  starts beside others when it fits with them and with the table.
+  It is not reserved but counted as it is, 25 to 57 bytes for each tree, and up
+  to 140 with `independent_files`, where each file has numbers of its own. So is
+  the table by which files leave out the trees that several queries own, up to 57
+  bytes for each tree more. A chunk starts beside others when it fits with them
+  and with the tables.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -5137,7 +5141,7 @@ stages are in 8.6.
   value have one window, which FX-30 relies on.
 - **FX-32.** *Tops of a raster.* The points are the centres of the cells with
   data, their values those of the cells as `f32`, in rows from the north and in
-  each row from the west. lasR rounds the values to 1/1000 first (V386).
+  each row from the west. lasR cuts the values to 1/1000 first (V386).
 - **FX-33.** *Crowns*, after Dalponte and Coomes (2016), as lasR grows them.
   Each seed has a height, and the region of its cell. In rounds, the regions are
   gone over in the order of the cells of their seeds, row by row from the
@@ -5999,10 +6003,17 @@ vectors (DM-34, IO-61).
     of the run, but have no feature, because it lies beyond that region or its
     chunk failed, come after all others, in the order of their keys: from the
     west, then from the south, and of cells from the north, then from the west.
-    Trees that only failed chunks saw have none. Where queries overlap, or
-    with `independent_files`, several chunks can own one tree. Each writes a
-    feature with a number of its own, which the tree also has in the cells of
-    that chunk; in those of the others it has the first of these numbers.
+    Trees that only failed chunks saw have none.
+  - A tree that several queries own is one tree (D408), as a point that several
+    own counts once (D403). It has one number, the first, in every chunk. A file
+    of the run holds its feature once, as lasR's GeoPackage skips the repeat,
+    and the numbers of the features have no gap. Files for each chunk hold it
+    each, with the same number, and so do the crowns, in one raster or in many.
+    Where the first chunk that owns it failed, the next counts as the first.
+  - With `independent_files` each file is a world of its own, with its own
+    trees: one that two files hold is a feature of each, with two numbers, and
+    in the cells of each it has the number of the feature there. In a cell that
+    several files write into a raster of the run, the first number holds.
   - A number is known when the chunks before have ended, and a crown can belong
     to a tree of a later chunk. Until the end of the run cells therefore hold a
     provisional number, given at first sight, and the files of `region_growing`
@@ -6015,7 +6026,9 @@ vectors (DM-34, IO-61).
   the unit of the values.
   - `record_attributes` adds `Intensity`, `gpstime`, `ReturnNumber`,
     `Classification` and `ScanAngle` of the point, their true values (V385),
-    those that the points have, and `use_attribute` when it is none of them.
+    those that the points have, and `use_attribute` when it is none of them. The
+    layer has the type of an attribute that holds its values; `ScanAngle`, which
+    is whole in some point formats only, is a real one in all, as in lasR.
   - `store_in_attribute` names an attribute that the points have, which gets 1
     at a top and 0 at all other points. The stage then changes points by their
     neighbours, and its need is added to those of later stages.
@@ -6856,7 +6869,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V383 | A top on the edge of two chunks is written by both, twice in a GeoJSON file: the point (50, 20) with chunks of 50. A top in a cell of a raster whose centre lies beyond the box of the chunk is written by none: `Megaplot.las`, 1 m, `ws` 5, 8 of 954, whose crowns are in the raster (run in the reference image) | Each tree is written once, by the chunk that owns it (ST-30) | Defect |
 | V384 | Two copies of a point are two tops with one number (run in the reference image) | One top (FX-30) | One tree |
 | V385 | `record_attributes` writes 0 for `gpstime` and `Classification` of every top: `MixedConifer.las` has times of 149,928 and more, and classes 1, 2 and 11 (run in the reference image) | The values of the point (ST-31) | Defect |
-| V386 | `local_maximum` on a raster makes a cloud of it whose scale is 0.001, so that heights that differ by less count as equal, and the feature has the rounded one (`localmaximum.cpp`, read). Of two cells side by side, 16.62236 and 16.62295, on a pit-filled raster of a triangulation of `MixedConifer.las`, the lower one was the top, the first of the two, and all heights were cut so (run in the reference image; no golden file has it, since lasR does not repeat such a raster, V296) | The cells as they are (FX-32) | Defect; the same for files in steps of 0.001 or more |
+| V386 | `local_maximum` on a raster makes a cloud of it whose scale is 0.001, and cuts the heights to that, so that some that differ by less count as equal, and the feature has the lower one: 20.399 for a cell of 20.4, in 75 of 169 tops of `MixedConifer.las` in cells of 1 m (`tops_raster`) (`localmaximum.cpp`, read). Of two cells side by side, 16.62236 and 16.62295, on a pit-filled raster of a triangulation of `MixedConifer.las`, the lower one was the top, the first of the two, and all heights were cut so (run in the reference image) | The cells as they are (FX-32) | Defect |
 | V387 | `region_growing` takes a cell that is above the *lower* of `th_seed` × the height of the seed and `th_cr` × the mean of the region (`regiongrowing.cpp`), where its documentation asks for both. With both, 118 of the 6,236 cells of crowns of `MixedConifer.las` and 975 of the 35,886 of `Megaplot.las` differ, 1 m, `ws` 5 (the rule of FX-33, which gives lasR's crowns without exception, against that of the documentation) | As lasR does, not as it says (FX-33, OQ-353) | The results of lasR; the documentation of the stage says which |
 | V388 | The buffer of `region_growing` is 10, whatever `max_cr` is, and the seeds of a crown that comes over the edge can lie farther away. `Megaplot.las`, chunks of 50 m, seeds of points: 4 of 35,951 cells differ from one chunk with `max_cr` 20 and `ws` 5, 258 of 35,198 with 40 and 10; with a buffer of 20 none and 4, with 30 none (run in the reference image) | A need of `max_cr` (ST-32, OQ-354) | Defect |
 | V389 | Of two seeds in one cell of `region_growing` the last has the crown, and the other tree none, without a word. `MixedConifer.las`, seeds of points with `ws` 2, cells of 5 m: 296 of 771 trees have a crown (run in the reference image) | The higher one has it, of equal ones the first (FX-33, OQ-356) | The tree that is seen from above |
@@ -9531,6 +9544,16 @@ P4b-1, the contract of stages for trees (2026-12-24):
 - ST-30 has the key of a tree (D385), and the numbers of one that several chunks
   own; EN-1 the two keys of `region_growing`, EN-15 the larger need of the two,
   EN-23 the table of the numbers, EN-32 trees among the products.
+- After its review: a tree of several queries has one number and not one for each
+  (ST-30, D408); the points keep the places of their sources in every run that
+  makes trees, and not only beside a `rasterize` of points, without which files
+  with two offsets had trees with a second number; and EN-23 says what the table
+  takes with `independent_files`.
+
+P4c-1, the stage `local_maximum` (2026-12-24):
+
+- ST-31 has what sources of other scales do to the tops, and that `ws_lut` wins
+  over `ws`. Appendix B has the shapes of the four keys that it lacked.
 
 P4a-5, the shape of neighbours (2026-12-24), in `lasr_algo::shape`:
 

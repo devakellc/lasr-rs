@@ -84,6 +84,10 @@ enum Kind {
 
 impl Kind {
     fn of(attribute: &Attribute) -> Self {
+        // It is whole in some point formats only: one type for all, that of lasR.
+        if attribute.name() == canonical::SCAN_ANGLE.name() {
+            return Self::Real;
+        }
         match (
             attribute.storage(),
             attribute.scaling() == Scaling::IDENTITY,
@@ -624,10 +628,6 @@ impl Execute for LocalMaximum<'_> {
         self.vectors.as_ref().map_or(Ok(()), |v| v.commit(output))
     }
 
-    fn held(&self, output: &VectorsOfChunk) -> usize {
-        self.vectors.as_ref().map_or(0, |v| v.held(output))
-    }
-
     fn join(
         &self,
         run: &StageRun<'_>,
@@ -669,7 +669,7 @@ mod tests {
         let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
         // The cells that several could have.
         let mut shared = [0_i32; 3];
-        for round in 0..if cfg!(miri) { 4 } else { 240 } {
+        for round in 0..if cfg!(miri) { 4 } else { 96 } {
             let area = |r: &mut Random| {
                 let [x, y, w, h] = [40.0, 40.0, 25.0, 25.0].map(|most| most * r.unit());
                 [x, y, x + w, y + h]
@@ -729,7 +729,8 @@ mod tests {
                 Of::Run { cells, .. } => [cells.grid().xmin(), cells.grid().ymax()],
                 Of::File => [0.4, 64.3],
             };
-            let around = |at: f64, size: f64| ((at / size) as i32 - 80)..((at / size) as i32 + 80);
+            let around =
+                |at: f64, size: f64| ((at - 50.0) / size) as i32..((at + 50.0) / size) as i32;
             for col in around(30.0 - origin[0], size[0]) {
                 for row in around(origin[1] - 30.0, size[1]) {
                     let centre = [

@@ -1049,7 +1049,17 @@
     "crowns_label": {
       "description": "transform_with() that gives each point the number of the tree whose crown is over it, as the help of lasR shows.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "crowns.tif.json",
@@ -1083,6 +1093,15 @@
           "fields": [
             "crowns_megaplot.tif"
           ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
         }
       ],
       "files": [
@@ -1097,7 +1116,17 @@
     "crowns_parameters": {
       "description": "region_growing() with other limits and small crowns.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "crowns.tif.json",
@@ -1128,6 +1157,15 @@
           "touches": "their crowns, and the numbers after them",
           "fields": [
             "crowns.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
           ]
         }
       ],
@@ -1176,7 +1214,17 @@
     "crowns_raster": {
       "description": "region_growing() from the tops of the raster that it grows on.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "crowns.tif.json",
@@ -1208,6 +1256,15 @@
           "touches": "crowns with the number of another tree",
           "fields": [
             "crowns.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
           ]
         }
       ],
@@ -10533,6 +10590,16 @@
           "fields": [
             "metrics.geojson#attribute:count",
             "metrics.geojson#attribute:z_mean"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "metrics.geojson#z",
+            "tops.geojson#z"
           ]
         }
       ],
@@ -27382,7 +27449,17 @@
     "tops_raster": {
       "description": "local_maximum_raster() on the highest Z of cells of 1 m.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "tops.geojson.json"

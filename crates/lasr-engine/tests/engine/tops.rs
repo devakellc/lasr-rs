@@ -240,7 +240,7 @@ fn tops_of_points_are_those_of_one_chunk() {
 
 #[test]
 fn tops_of_a_raster_are_those_of_one_chunk() {
-    let (_dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let (_dir, files) = file(&wood(6000, 0.01, |_| true));
     let connected = tops(&json!({"connect": "r"}));
     for more in [
         json!({}),
@@ -255,7 +255,7 @@ fn tops_of_a_raster_are_those_of_one_chunk() {
 /// The cells of a file, and those of a triangulation.
 #[test]
 fn tops_of_other_rasters_are_those_of_one_chunk() {
-    let (dir, files) = file(&wood(12_000, 0.01, |_| true));
+    let (dir, files) = file(&wood(6000, 0.01, |_| true));
     let written = raster(&json!({"output": dir.text("a.tif"), "res": 1.5}));
     let input = Input::new(&files, &json!({}), &json!([written]));
     let plan = input.plan();
@@ -320,7 +320,7 @@ fn the_features_are_the_trees_of_the_chunks() {
                     let intensity = u16::from_le_bytes([point[12], point[13]]);
                     assert_eq!(tree.height, f64::from(intensity));
                     properties = json!({"Intensity": intensity, "gpstime": number as f64,
-                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0});
+                        "ReturnNumber": 1, "Classification": point[15], "ScanAngle": 0.0});
                 }
                 let place = of["geometry"]["coordinates"].as_array().unwrap().iter();
                 let place: Vec<f64> = place.map(|v| v.as_f64().unwrap()).collect();

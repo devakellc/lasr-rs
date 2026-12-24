@@ -572,7 +572,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ]
     },
     {
       "id": "crowns_megaplot",
@@ -606,6 +616,15 @@
           "fields": [
             "crowns_megaplot.tif"
           ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
         }
       ]
     },
@@ -621,7 +640,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ]
     },
     {
       "id": "crowns_pit_fill",
@@ -653,6 +682,15 @@
           "touches": "their crowns, and the numbers after them",
           "fields": [
             "crowns.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
           ]
         }
       ]
@@ -703,7 +741,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ]
     },
     {
       "id": "crowns_raster_chunks",
@@ -736,6 +784,15 @@
           "touches": "crowns with the number of another tree",
           "fields": [
             "crowns.tif"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
           ]
         }
       ]
@@ -3329,6 +3386,16 @@
           "fields": [
             "metrics.geojson#attribute:count",
             "metrics.geojson#attribute:z_mean"
+          ]
+        },
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "metrics.geojson#z",
+            "tops.geojson#z"
           ]
         }
       ]
@@ -6885,7 +6952,17 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V386"
+          ],
+          "touches": "the heights of cells, cut to 1/1000",
+          "fields": [
+            "tops.geojson#z"
+          ]
+        }
+      ]
     },
     {
       "id": "tops_record",
