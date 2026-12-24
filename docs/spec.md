@@ -3972,7 +3972,8 @@ and optional connections to earlier stages by identifier.
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
-  Shapes for the stages of phases 2 and 3:
+  Shapes for the stages of phases 2 and 3, and of those of phase 4 that are
+  built:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -3983,6 +3984,7 @@ and optional connections to earlier stages by identifier.
 | `focal`, `pit_fill`, `spikefree` | `focal`, `pit_fill`, `spikefree` | As of `rasterize` |
 | `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (D303) |
 | others of phase 3 | none | Nothing is returned |
+| `hulls`, and `triangulate` with an `output` | `hulls`, `triangulate` | Array of the vector files written, in chunk order. Every chunk's file is listed, also one without a feature (EN-46), except those of chunks stopped before the stage (EN-47) |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
   lasR's (`csf`, `edit`, `voxel_sampling`, `load_matrix`, and so on).
@@ -7253,14 +7255,14 @@ its stage's parameter needs (phase 3 onwards).
 | `reader`: `xcenter`, `ycenter`, `radius`, `xmin`, `xmax`, `ymin`, `ymax` | array of numbers |
 | `stop_if`: `xmin`, `xmax`, `ymin`, `ymax` | number |
 | `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
-| `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `rotation`, `buffer_size`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
-| `connect1`, `connect2` | string |
-| `ws`, `min_height`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
-| `bilinear`, `check`, `spatial`, `slope_smooth`, `force_map` | boolean |
-| `matrix` | array of numbers |
+| `bilinear`, `check`, `spatial`, `slope_smooth`, `always_up`, `record_attributes`, `force_map` | boolean |
+| `matrix`, `ws_lut` | array of numbers |
+| `ws`, `min_height`, `ws_lut_min`, `ws_lut_step`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `svd`, `neighborhood_metrics`: `r` | number |
+| `connect1`, `connect2`, `features` | string |
 
 ## Appendix C. Changes since draft 1
 
