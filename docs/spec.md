@@ -3760,19 +3760,24 @@ decoded once per run even with buffers, saves little (OQ-9).
   once, and else once for every chunk.
 
   Damage is an error that names the file and the strip or tile, as far as the
-  file can tell it. A compressed strip or tile is read to the end of its data,
-  also when that holds more than the cells, which some programs write: what is
-  beyond them is thrown away, at most as much as a whole strip or tile and
-  1 MiB. What each compression can tell:
+  file can tell it. A strip or tile with Deflate or ZSTD is read to the end of
+  its data, also when that holds more than the cells, which some programs write:
+  what is beyond them is thrown away, at most as much as a whole strip or tile
+  and 1 MiB. Data that just stops behind the cells, without its end or its
+  checksum, is read, as by GDAL. What each compression can tell:
 
   - Deflate ends with a checksum of all its bytes, which is compared. A wrong
-    one, data without its end, or more of it than that is an error.
+    one is an error, and so is data that goes on after the cells and does not
+    end; GDAL looks at neither once it has the cells, but no program is known
+    that writes such, and a changed byte does.
   - A ZSTD frame can have a checksum, which is compared, and can say its length,
-    which has to be right. GDAL and lasR write no checksum: of such a frame
-    about a fifth of the changed bytes in the test give other cells unseen.
-  - LZW has no checksum: codes that cannot be are an error, and more than half of
-    the changed bytes give other cells. Data without the code that ends it is
-    read, as libtiff does.
+    which has to be right; otherwise as with Deflate. GDAL and lasR write no
+    checksum: of such a frame about a fifth of the changed bytes in the test
+    give other cells unseen.
+  - LZW has no checksum: codes that cannot be are an error, and more than half
+    of the changed bytes give other cells. What follows the cells is not looked
+    at: libtiff wrote the code that ends the data a bit too short until version
+    4.0.7, where the code before it filled a width.
   - Cells that are not compressed, and the tags, have nothing that tells damage.
 
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
@@ -5800,7 +5805,7 @@ The stages are parts of phase 3.
   stage that goes over the points in passes leaves out those for which nothing
   changed since the start of the pass before, which gives the result of going
   over all of them, whatever the size of the cells in which the changes are
-  noted. The memory is known beforehand (EN-13): at most 156 bytes for each
+  noted. The memory is known beforehand (EN-13): at most 160 bytes for each
   point, of which 64 are for the cells.
 - **AL-9.** `lasr_algo::spikefree` gives the surface of `spikefree` as heights
   at places or at the centres of the cells of a grid. First goes in the highest
@@ -5830,8 +5835,8 @@ The stages are parts of phase 3.
   point beyond the box, as one of a buffer around a query, is in a cell beyond:
   it does not make the last one denser.
   The points go in on one thread; sorting them and filling the cells use all.
-  The memory is known beforehand (EN-13) by the points and the area: at most 268
-  bytes for each point, those of AL-8 included, and 116 where many lie in a
+  The memory is known beforehand (EN-13) by the points and the area: at most 272
+  bytes for each point, those of AL-8 included, and 120 where many lie in a
   square metre. So much is taken when every point becomes a vertex, as on flat
   ground. In a forest most fall into frozen triangles and a third to two thirds
   is taken; how many do is not known before the points are read, so that the
@@ -5857,12 +5862,12 @@ The stages are parts of phase 3.
   matters (V322), the classes are lasR's (V344, D320). On points
   that lie at regular places many do, and more ground points differ than the 1 in
   1,000 of D320, though the ground is as good. A caller can stop it. The memory
-  is known beforehand (EN-13): at most 274 bytes for each candidate, of which
-  there is one in a cell of `spacing`, and 210 where many lie in a square metre;
+  is known beforehand (EN-13): at most 278 bytes for each candidate, of which
+  there is one in a cell of `spacing`, and 214 where many lie in a square metre;
   108 for each seed where that is more than the search for outliers takes; and
   as much for 4,000 virtual points; or 24 bytes for each point and 8 for each
   candidate where that is more. The 45,243,335 points of a benchmark tile of 1
-  km² so take 3.4 GB at 0.25 m, not the 9.6 GB of as many candidates. It is
+  km² so take 3.5 GB at 0.25 m, not the 9.7 GB of as many candidates. It is
   taken when every candidate is ground, as on a bare slope, which only the
   points can tell.
 

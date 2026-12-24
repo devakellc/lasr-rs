@@ -606,9 +606,8 @@ fn compressed_strips_that_are_damaged() {
         for end in 1..data.len() {
             let made = Made::new().packed(compression, data[..end].to_vec());
             match made.cells() {
-                // All cells are there, and what ends them is not: only LZW is
-                // read without it.
-                Ok(cells) => assert_eq!((cells, compression), (counted(), 5)),
+                // All cells are there, and what ends them is not.
+                Ok(cells) => assert_eq!(cells, counted()),
                 Err(e) => assert!(e.contains("its strip 0, at byte 4096: "), "{e}"),
             }
             assert!(

@@ -99,6 +99,9 @@ pub(super) struct Block {
 /// How far back a copy of Deflate reaches.
 const REACH: usize = 32 << 10;
 
+/// The last block of a ZSTD frame, without bytes.
+const LAST_BLOCK: &[u8] = &[1, 0, 0];
+
 /// Why a stream is refused whose cells are all there: another end than its own means that
 /// some of its bytes are not those that were written.
 const NO_END: &str = "its data goes on after its cells and does not end as it should";
@@ -117,8 +120,9 @@ impl Block {
 
     /// Unpacks the `whole` bytes of a block. More are thrown away: a last strip may be
     /// written with the rows of the others, up to `full` bytes, and some programs write
-    /// more. The stream is read to its end all the same, where its checksum is. What
-    /// follows the stream is not looked at, as in libtiff.
+    /// more. A stream that can have a checksum is read to its end all the same, where that
+    /// is; one that just stops behind the cells is taken, as by GDAL. What follows the
+    /// stream is not looked at, as in libtiff.
     pub(super) fn unpack(
         &mut self,
         stored: &[u8],
@@ -138,7 +142,7 @@ impl Block {
         let filled = match self.codec {
             Codec::None => unreachable!("read as it is"),
             Codec::Deflate => self.inflate(stored, full)?,
-            Codec::Lzw => lzw(stored, &mut self.bytes, full)?,
+            Codec::Lzw => lzw(stored, &mut self.bytes)?,
             Codec::Zstd => self.zstd(stored, full)?,
         };
         if filled < whole {
@@ -154,18 +158,23 @@ impl Block {
             | TINFL_FLAG_COMPUTE_ADLER32
             | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
         let (mut status, read, n) = decompress(state, stored, &mut self.bytes, 0, flags);
+        // The bytes beyond the cells.
+        let mut beyond = 0;
         if status == TINFLStatus::HasMoreOutput {
             // All cells are there, and the stream may be at its end or go on.
             let mut from = &stored[read..];
             let kept = n.min(REACH);
             self.beyond.resize(4 * REACH, 0);
             self.beyond[..kept].copy_from_slice(&self.bytes[n - kept..]);
-            let (mut at, mut left) = (kept, most_beyond(full));
+            let mut at = kept;
             while status == TINFLStatus::HasMoreOutput {
                 let (read, n);
                 (status, read, n) = decompress(state, from, &mut self.beyond, at, flags);
                 from = &from[read..];
-                left = left.checked_sub(n).ok_or(NO_END)?;
+                beyond += n;
+                if beyond > most_beyond(full) {
+                    return Err(NO_END.into());
+                }
                 // Full: a copy may reach back into the last of it.
                 at += n;
                 if status == TINFLStatus::HasMoreOutput {
@@ -175,13 +184,17 @@ impl Block {
             }
         }
         let has_cells = n == self.bytes.len();
+        let is_cut = matches!(
+            status,
+            TINFLStatus::FailedCannotMakeProgress | TINFLStatus::NeedsMoreInput
+        );
         match status {
             TINFLStatus::Done => Ok(n),
             TINFLStatus::Adler32Mismatch => Err("its checksum is wrong".into()),
+            // Just the cells, and no end.
+            _ if has_cells && beyond == 0 && is_cut => Ok(n),
             _ if has_cells => Err(NO_END.into()),
-            TINFLStatus::FailedCannotMakeProgress | TINFLStatus::NeedsMoreInput => {
-                Err(format!("its Deflate data ends after {n} bytes of cells"))
-            }
+            _ if is_cut => Err(format!("its Deflate data ends after {n} bytes of cells")),
             _ => Err(format!(
                 "its Deflate data is damaged after {n} bytes of cells"
             )),
@@ -204,13 +217,19 @@ impl Block {
             let least = ((window.trailing_zeros() - 10) << 3) as u8;
             *size = (*size).min(least);
         }
+        // The checksum is compared here: the decoder is not to ask for it (RFC 8878,
+        // 3.1.1.1.1).
+        let mut hash = None;
+        if let Some(flags) = start.get_mut(4)
+            && *flags & 1 << 2 != 0
+        {
+            *flags ^= 1 << 2;
+            hash = Some(Xxh64::default());
+        }
         self.zstd.set_max_window_size(window);
         let mut from = std::io::Read::chain(&start[..], rest);
         self.zstd.reset(&mut from).map_err(|e| fault(&e))?;
-        // By the descriptor of the frame (RFC 8878, 3.1.1.1.1), which `reset` has checked.
-        let has_checksum = start[4] & 1 << 2 != 0;
-        let mut hash = has_checksum.then(Xxh64::default);
-        let (mut filled, mut beyond) = (0, 0);
+        let (mut filled, mut beyond, mut is_cut) = (0, 0, false);
         self.beyond.resize(4 * REACH, 0);
         // The whole frame: its end tells whether all of it was as it was written.
         loop {
@@ -238,9 +257,26 @@ impl Block {
             if self.zstd.is_finished() {
                 break;
             }
-            self.zstd
-                .decode_blocks(&mut from, BlockDecodingStrategy::UptoBlocks(1))
-                .map_err(|e| fault(&e))?;
+            let (head, rest) = from.get_ref();
+            let read = if head.is_empty() && rest.is_empty() {
+                // A writer that did not finish its frame. The decoder gives the last bytes
+                // of one that is finished only.
+                is_cut = true;
+                let mut end = LAST_BLOCK;
+                self.zstd
+                    .decode_blocks(&mut end, BlockDecodingStrategy::UptoBlocks(1))
+            } else {
+                self.zstd
+                    .decode_blocks(&mut from, BlockDecodingStrategy::UptoBlocks(1))
+            };
+            read.map_err(|e| fault(&e))?;
+        }
+        if is_cut {
+            return match filled == self.bytes.len() {
+                true if beyond == 0 => Ok(filled),
+                true => Err(NO_END.into()),
+                false => Err(fault(&format!("it ends after {filled} bytes of cells"))),
+            };
         }
         // 0 where the frame does not say it.
         let said = self.zstd.content_size();
@@ -248,9 +284,18 @@ impl Block {
             let found = filled + beyond;
             return Err(fault(&format!("it says {said} bytes and has {found}")));
         }
+        let Some(hash) = hash else { return Ok(filled) };
+        let (head, rest) = from.into_inner();
+        let checksum: Vec<u8> = head.iter().chain(rest).take(4).copied().collect();
+        if checksum.len() < 4 {
+            return if beyond == 0 {
+                Ok(filled)
+            } else {
+                Err(NO_END.into())
+            };
+        }
         // The lowest 32 bits.
-        let is_other = |hash: Xxh64| self.zstd.get_checksum_from_data() != Some(hash.end() as u32);
-        if hash.is_some_and(is_other) {
+        if checksum != (hash.end() as u32).to_le_bytes() {
             return Err("its checksum is wrong".into());
         }
         Ok(filled)
@@ -332,35 +377,26 @@ fn most_beyond(full: usize) -> usize {
 }
 
 /// LZW as TIFF writes it since version 6: codes from their highest bit, which
-/// grow one code early.
-fn lzw(stored: &[u8], bytes: &mut [u8], full: usize) -> Result<usize, String> {
+/// grow one code early. What follows the cells is not looked at: nothing there tells
+/// damage, and libtiff wrote the code that ends it a bit too short until version 4.0.7,
+/// where the code before it filled a width.
+fn lzw(stored: &[u8], bytes: &mut [u8]) -> Result<usize, String> {
     // Before, codes were written from their lowest bit: the first one, 256, is
     // then these two bytes, and 0x80 when it starts at the highest.
     if stored.len() >= 2 && stored[0] == 0 && stored[1] & 1 == 1 {
         return Err("its LZW data is in the form of before TIFF 6, which is not read".into());
     }
     let mut decoder = weezl::decode::Configuration::with_tiff_size_switch(BitOrder::Msb, 8).build();
-    let (mut from, mut filled, mut left) = (stored, 0, most_beyond(full));
-    let mut beyond = [0; 4096];
-    loop {
-        let has_cells = filled == bytes.len();
-        let to = if has_cells {
-            &mut beyond[..]
-        } else {
-            &mut bytes[filled..]
-        };
-        let step = decoder.decode_bytes(from, to);
+    let (mut from, mut filled) = (stored, 0);
+    while filled < bytes.len() {
+        let step = decoder.decode_bytes(from, &mut bytes[filled..]);
         from = &from[step.consumed_in..];
-        if has_cells {
-            left = left.checked_sub(step.consumed_out).ok_or(NO_END)?;
-        } else {
-            filled += step.consumed_out;
-        }
+        filled += step.consumed_out;
         match step.status {
             Ok(LzwStatus::Ok) => {}
-            // Without a code that ends it too: libtiff does not ask for one.
-            Ok(LzwStatus::Done | LzwStatus::NoProgress) => return Ok(filled),
-            Err(_) if has_cells => return Err(NO_END.into()),
+            Ok(LzwStatus::Done | LzwStatus::NoProgress) => break,
+            // The decoder looks at some codes at once, also behind the cells.
+            Err(_) if filled == bytes.len() => break,
             Err(e) => {
                 return Err(format!(
                     "its LZW data is damaged after {filled} bytes of cells: {e}"
@@ -368,6 +404,7 @@ fn lzw(stored: &[u8], bytes: &mut [u8], full: usize) -> Result<usize, String> {
             }
         }
     }
+    Ok(filled)
 }
 
 /// The hash of the bytes of a ZSTD frame, XXH64 with a seed of 0, of which the frame may
@@ -740,20 +777,29 @@ mod tests {
         }
     }
 
-    /// A stream that ends behind its cells but before its own end is damaged, and one with
-    /// more than the cells take is not; what follows a stream is not looked at.
+    /// A stream with more than the cells that ends before its own end is damaged, and one
+    /// with an end is not; what follows a stream is not looked at.
     #[test]
     fn a_stream_is_read_to_its_end() {
         let all = heights();
-        for (codec, stream) in [
-            (Codec::Deflate, compress_to_vec_zlib(&all, 6)),
-            (Codec::Zstd, with_checksum()),
-            (Codec::Zstd, without_checksum()),
+        for (codec, stream, checksum) in [
+            (Codec::Deflate, compress_to_vec_zlib(&all, 6), 4),
+            (Codec::Zstd, with_checksum(), 4),
+            (Codec::Zstd, without_checksum(), 0),
         ] {
             for whole in [all.len(), 1024, 1] {
                 for end in 0..stream.len() {
                     let found = unpacked(codec, &stream[..end], whole);
-                    assert!(found.is_err(), "{codec:?} {whole} {end}");
+                    // It may just stop behind the cells, as GDAL has it.
+                    if let Ok(found) = &found {
+                        assert_eq!(*found, all[..whole], "{codec:?} {whole} {end}");
+                    }
+                    let is_near_end = end + checksum >= stream.len();
+                    let expected = is_near_end && whole == all.len();
+                    assert!(
+                        !is_near_end || found.is_ok() == expected,
+                        "{codec:?} {whole} {end}"
+                    );
                 }
                 let followed = [&stream[..], &[7; 9]].concat();
                 assert_eq!(unpacked(codec, &followed, whole).unwrap(), all[..whole]);
@@ -772,7 +818,7 @@ mod tests {
     }
 
     /// What tells damage without a checksum, behind the cells too: a frame of ZSTD that
-    /// has other than the bytes that it says, and a code of LZW that cannot be.
+    /// has other than the bytes that it says. An end that is not there tells none.
     #[test]
     fn what_cannot_be_is_damage_without_a_checksum() {
         let mut frame = without_checksum();
@@ -783,14 +829,29 @@ mod tests {
         let error = block.unpack(&frame, 1024, 4096).unwrap_err();
         assert!(error.contains("it says 1028 bytes and has 1027"), "{error}");
 
-        // Codes of 9 bits: clear, 100 bytes, and one far beyond those that there are.
+        // Codes of 9 bits: clear, 100 bytes, and one far beyond those that there are. It
+        // matters where it stands for cells.
         let codes = [256].into_iter().chain(0..100).chain([500, 257]);
         let bits: Vec<u8> = codes
             .flat_map(|code: u16| (0..9).rev().map(move |bit| (code >> bit & 1) as u8))
             .collect();
         let byte = |bits: &[u8]| (0..8).fold(0, |v, k| v << 1 | bits.get(k).unwrap_or(&0));
         let stream: Vec<u8> = bits.chunks(8).map(byte).collect();
-        assert_eq!(unpacked(Codec::Lzw, &stream, 12).unwrap_err(), NO_END);
+        let cells: Vec<u8> = (0..100).collect();
+        for whole in [12, 99, 100] {
+            assert_eq!(
+                unpacked(Codec::Lzw, &stream, whole).unwrap(),
+                cells[..whole]
+            );
+        }
+        let error = unpacked(Codec::Lzw, &stream, 101).unwrap_err();
+        assert!(error.contains("damaged after 100 bytes"), "{error}");
+
+        // A frame that was flushed and not ended, with just the cells and with more.
+        let mut frame = vec![0x28, 0xB5, 0x2F, 0xFD, 0, 3 << 3, 0x20, 0x03, 0];
+        frame.extend(&cells);
+        assert_eq!(unpacked(Codec::Zstd, &frame, 100).unwrap(), cells);
+        assert!(unpacked(Codec::Zstd, &frame, 99).is_err());
     }
 
     /// Copies that reach far back come right beyond the cells too, or the checksum would
@@ -812,16 +873,9 @@ mod tests {
             assert!(found == long[..whole], "{whole}");
         }
         let endless = vec![0; 3 << 20];
-        let lzw = weezl::encode::Encoder::with_tiff_size_switch(BitOrder::Msb, 8)
-            .encode(&endless)
-            .unwrap();
-        for (codec, stream) in [
-            (Codec::Deflate, compress_to_vec_zlib(&endless, 6)),
-            (Codec::Lzw, lzw),
-        ] {
-            assert_eq!(unpacked(codec, &stream, 100).unwrap_err(), NO_END);
-            assert!(unpacked(codec, &stream, 2 << 20).is_ok());
-        }
+        let stream = compress_to_vec_zlib(&endless, 6);
+        assert_eq!(unpacked(Codec::Deflate, &stream, 100).unwrap_err(), NO_END);
+        assert!(unpacked(Codec::Deflate, &stream, 2 << 20).is_ok());
     }
 
     /// The values of the reference implementation, however the bytes are cut.

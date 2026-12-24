@@ -2094,6 +2094,23 @@
     "e2c950674db69c537e8925777623b2584e270eb8381c07f909043d8237801c85"
    ]
   },
+  "lzw_short_end.tif": {
+   "options": [],
+   "width": 4189,
+   "height": 1,
+   "geotransform": [
+    0.0,
+    1.0,
+    0.0,
+    1.0,
+    0.0,
+    -1.0
+   ],
+   "epsg": null,
+   "sha256": [
+    "74e5e14e7279015839e3327b8dc1722c3ca741cf90fdb9adbcf75a33f87bc860"
+   ]
+  },
   "no_data_nan.tif": {
    "options": [],
    "width": 37,
