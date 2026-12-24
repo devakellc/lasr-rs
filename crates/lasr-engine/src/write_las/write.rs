@@ -9,7 +9,7 @@ use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_io::las::{LasWriter, Mark, Piece, Run, Written};
 
-use super::copc::{Copc, CopcMemory, Records};
+use super::copc::{Copc, CopcMemory, Points, Records};
 use super::gather::{self, Held};
 use super::plan::LasFile;
 use super::{WriteError, WriteWarning};
@@ -48,9 +48,17 @@ impl Writer {
         Ok(Self::Las(Box::new(LasWriter::create(&file.plan, out)?)))
     }
 
-    fn write(&mut self, points: &Encoded) -> Result<(), Error> {
+    /// What takes the points of a COPC file.
+    fn points(&self) -> Option<Arc<Points>> {
+        match self {
+            Self::Las(_) => None,
+            Self::Copc(copc) => Some(Arc::clone(copc.points())),
+        }
+    }
+
+    fn write(&mut self, points: Encoded) -> Result<(), Error> {
         match (self, points) {
-            (Self::Las(writer), Encoded::Run(run)) => Ok(writer.write(run)?),
+            (Self::Las(writer), Encoded::Run(run)) => Ok(writer.write(&run)?),
             (Self::Copc(copc), Encoded::Records(records)) => copc.add(records),
             _ => Err(Error::Misused("points were encoded for another file")),
         }
@@ -84,6 +92,7 @@ impl Writer {
 #[derive(Debug)]
 enum Encoded {
     Run(Run),
+    /// Those that a COPC file has already, but does not count.
     Records(Records),
 }
 
@@ -115,7 +124,7 @@ impl runner::Piece for LasPiece {
         match &mut self.0 {
             Part::Points(points) => match &mut **points {
                 Encoded::Run(run) => run.take_bytes(),
-                Encoded::Records(records) => std::mem::take(&mut records.bytes),
+                Encoded::Records(_) => Vec::new(),
             },
             Part::Begins | Part::Ends => Vec::new(),
         }
@@ -125,7 +134,7 @@ impl runner::Piece for LasPiece {
         if let Part::Points(points) = &mut self.0 {
             match &mut **points {
                 Encoded::Run(run) => run.put_bytes(bytes),
-                Encoded::Records(records) => records.bytes = bytes,
+                Encoded::Records(_) => {}
             }
         }
     }
@@ -134,7 +143,7 @@ impl runner::Piece for LasPiece {
         match &self.0 {
             Part::Points(points) => match &**points {
                 Encoded::Run(run) => run.held(),
-                Encoded::Records(records) => records.bytes.capacity(),
+                Encoded::Records(_) => 0,
             },
             Part::Begins | Part::Ends => 0,
         }
@@ -293,6 +302,11 @@ impl MergedLas {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// What takes the points of a COPC file.
+    fn points(&self) -> Result<Option<Arc<Points>>, Error> {
+        Ok(self.file().as_ref().ok_or(FINISHED)?.writer.points())
+    }
+
     /// Ends the file after the run. `points` is the sum of
     /// [`ChunkEnd::points`] over the chunks that did not fail: a file that holds
     /// others is a defect of lasr-rs that is found here (IO-31). A COPC file is
@@ -343,7 +357,7 @@ impl Commit<LasPiece> for MergedLas {
         if let (Writer::Las(writer), None) = (&file.writer, &file.mark) {
             file.mark = Some(writer.mark());
         }
-        file.writer.write(&run)
+        file.writer.write(*run)
     }
 
     fn end_chunk(&mut self, _chunk: usize, complete: bool) -> Result<(), Error> {
@@ -365,8 +379,9 @@ impl Commit<LasPiece> for MergedLas {
 /// chunk: the same for every call for one chunk.
 #[derive(Clone, Copy, Debug)]
 pub enum LasOutput<'a, 's> {
-    /// The ordered output of the [`MergedLas`] of the run.
-    Run(&'a OrderedSink<'s, LasPiece>),
+    /// The file of the run, and its ordered output. The points of a COPC file go to
+    /// the file itself, and what the output orders is only what it counts.
+    Run(&'a MergedLas, &'a OrderedSink<'s, LasPiece>),
     /// A file of the chunk, which is made here with its first point.
     Chunk(&'a OutputFiles),
 }
@@ -532,6 +547,17 @@ impl<'c> ChunkWriter<'c> {
         } else {
             runs.pop_if(|run| run.points() < most)
         };
+        let copc = match (&file.copc, to) {
+            (None, _) => None,
+            (Some(_), LasOutput::Run(merged, _)) => merged.points()?,
+            (Some(_), LasOutput::Chunk(files)) => {
+                let writer = match &mut self.own {
+                    Some(writer) => writer,
+                    own => own.insert(Writer::create(file, files, self.memory, false)?),
+                };
+                writer.points()
+            }
+        };
         let (place, first) = (chunk.place() as u64, self.runs);
         self.runs += runs.len() as u64;
         let mut runs = runs.into_iter();
@@ -539,9 +565,9 @@ impl<'c> ChunkWriter<'c> {
             || Ok(runs.next()),
             |number, run| {
                 let points = gather::cloud(&run).map_err(damaged)?;
-                if let Some(copc) = &file.copc {
-                    let records = copc.plan.records(&points, 0..points.len(), times)?;
-                    return Ok(Encoded::Records(Records::of(&points, records)));
+                if let (Some(planned), Some(copc)) = (&file.copc, &copc) {
+                    let records = planned.plan.records(&points, 0..points.len(), times)?;
+                    return Ok(Encoded::Records(copc.take(&points, records)?));
                 }
                 let piece = Piece::new(place, first + number as u64);
                 let run = plan.encode_timed(piece, &points, 0..points.len(), times)?;
@@ -549,14 +575,19 @@ impl<'c> ChunkWriter<'c> {
             },
             |_, run| {
                 self.written += run.points();
+                if let Some(copc) = &copc {
+                    copc.settle()?;
+                }
                 match to {
-                    LasOutput::Run(sink) => chunk.push(sink, LasPiece(Part::Points(Box::new(run)))),
+                    LasOutput::Run(_, sink) => {
+                        chunk.push(sink, LasPiece(Part::Points(Box::new(run))))
+                    }
                     LasOutput::Chunk(files) => {
                         let writer = match &mut self.own {
                             Some(writer) => writer,
                             own => own.insert(Writer::create(file, files, self.memory, false)?),
                         };
-                        writer.write(&run)
+                        writer.write(run)
                     }
                 }
             },
@@ -574,7 +605,7 @@ impl<'c> ChunkWriter<'c> {
                 "a file that lost points to an error goes on",
             ));
         }
-        if self.file.is_merged != matches!(to, LasOutput::Run(_)) {
+        if self.file.is_merged != matches!(to, LasOutput::Run(..)) {
             return Err(Error::Misused(
                 "the file of the run and one of a chunk are taken for each other",
             ));
@@ -652,7 +683,7 @@ impl<'c> ChunkWriter<'c> {
 /// Tells the file of the run where a chunk is.
 fn tell(chunk: &Chunk<'_>, to: LasOutput<'_, '_>, part: Part) -> Result<(), Error> {
     match to {
-        LasOutput::Run(sink) => chunk.push(sink, LasPiece(part)),
+        LasOutput::Run(_, sink) => chunk.push(sink, LasPiece(part)),
         LasOutput::Chunk(_) => Ok(()),
     }
 }

@@ -78,7 +78,7 @@ impl<'p, 'c> WriteLas<'p, 'c> {
 
     fn to<'a>(&'a self, chunk: &StageChunk<'a>) -> LasOutput<'a, 'static> {
         match &self.merged {
-            Some((_, sink)) => LasOutput::Run(sink),
+            Some((merged, sink)) => LasOutput::Run(merged, sink),
             None => LasOutput::Chunk(chunk.files()),
         }
     }

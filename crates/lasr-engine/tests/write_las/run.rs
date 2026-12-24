@@ -19,7 +19,7 @@ use lasr_engine::reads::{ReadPlan, ReadSettings, Reader};
 use lasr_engine::run::TileTimes;
 use lasr_engine::runner::{self, Error, Ordered, OrderedSink, Pool, Runner, Spill, WAITING_MEMORY};
 use lasr_engine::write_las::{
-    ChunkWriter, CopcMemory, LasFile, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas,
+    ChunkWriter, CopcMemory, LasFile, LasOutput, LasOutputs, MergedEnd, MergedLas,
 };
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, LocalFile, las};
 use serde_json::Value;
@@ -144,10 +144,7 @@ pub fn data() -> Option<PathBuf> {
 }
 
 /// The place, the file and the kind of a stage that writes.
-type Writing<'a, 'c, 's> = (
-    usize,
-    Option<(&'a Arc<LasFile<'c>>, &'a OrderedSink<'s, LasPiece>)>,
-);
+type Writing<'a, 'c, 's> = (usize, Option<(&'a Arc<LasFile<'c>>, LasOutput<'a, 's>)>);
 
 /// Plans a pipeline and the files that it writes, and gives them to `then`.
 ///
@@ -246,8 +243,14 @@ fn run_planned(
     let ordered: Vec<&dyn Ordered> = sinks.iter().flatten().map(|s| s as &dyn Ordered).collect();
     let writing: Vec<Writing<'_, '_, '_>> = stages
         .iter()
-        .zip(planned.iter().zip(&sinks))
-        .map(|(&stage, (file, sink))| (stage, file.zip(sink.as_ref())))
+        .zip(planned.iter().zip(merged.iter().zip(&sinks)))
+        .map(|(&stage, (file, (merged, sink)))| {
+            let to = merged.as_ref().zip(sink.as_ref());
+            (
+                stage,
+                file.zip(to.map(|(file, sink)| LasOutput::Run(file, sink))),
+            )
+        })
         .collect();
 
     let pool = Pool::separate(NonZeroUsize::new(how.threads).unwrap()).unwrap();
@@ -319,9 +322,7 @@ fn of_chunk(
     let mut writers = Vec::new();
     for ((index, to), own) in writing.iter().zip(own) {
         let writer = match (to, own) {
-            (Some((file, sink)), _) => {
-                Some((ChunkWriter::new(Arc::clone(file)), LasOutput::Run(sink)))
-            }
+            (Some((file, to)), _) => Some((ChunkWriter::new(Arc::clone(file)), *to)),
             (None, Some(file)) => {
                 let writer = ChunkWriter::within(file, how.copc);
                 Some((writer, LasOutput::Chunk(files)))

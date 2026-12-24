@@ -2,10 +2,11 @@
 //! chunk receives wait here until all have come, and are then sampled into the
 //! nodes of the octree ([`lasr_algo::octree`]), which are written as they are made.
 
-use std::collections::VecDeque;
-use std::io::BufWriter;
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{self, BufWriter};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::{self, JoinHandle};
 
 use lasr_algo::octree::{Check, Input, Key, LEAST, Nodes, Pass, Sampling, Space, Store, Tree};
 use lasr_core::PointCloud;
@@ -27,8 +28,12 @@ const BLOCK: usize = 64 << 10;
 pub(super) const LEAST_MEMORY: u64 = 16 << 20;
 /// The depths that the first pass over the points samples.
 const DEPTHS: u32 = 3;
-/// The blocks that fill while a pass goes on, one for each octant below it.
-const FILLING: u64 = 8u64.pow(DEPTHS) * BLOCK as u64;
+/// The blocks that fill while a pass goes on, one for each octant below it, and those
+/// that wait for the disk.
+const FILLING: u64 = 8u64.pow(DEPTHS) * BLOCK as u64 + BESIDE;
+/// The bytes that may wait for the thread that writes the scratch file, beside what the
+/// jobs give that run then.
+const BESIDE: u64 = 8 << 20;
 
 /// What a COPC file is, beside what its [`CopcPlan`] says.
 #[derive(Clone, Debug)]
@@ -66,6 +71,10 @@ impl Expected {
 pub struct CopcMemory {
     /// For the points that wait. More of them go to the scratch file.
     pub waiting: u64,
+    /// The points that wait, in bytes, when the first pass over them begins, at most
+    /// `waiting`. The jobs that make the records share the pass, so that early is
+    /// quick; but it takes more memory than a small file does without one.
+    pub begins: u64,
     /// For the subtrees that are sampled together once all points have come.
     pub sampling: u64,
     /// For the whole process then, beside what it had when the file was created: the
@@ -77,6 +86,7 @@ impl Default for CopcMemory {
     fn default() -> Self {
         Self {
             waiting: 64 << 20,
+            begins: 64 << 20,
             sampling: 128 << 20,
             all: u64::MAX,
         }
@@ -88,8 +98,10 @@ impl CopcMemory {
     /// that of a chunk, of which several are written at once.
     pub fn of(budget: u64, is_merged: bool) -> Self {
         let part = if is_merged { 8 } else { 32 };
+        let waiting = (budget / part).max(LEAST_MEMORY);
         Self {
-            waiting: (budget / part).max(LEAST_MEMORY),
+            waiting,
+            begins: if is_merged { LEAST_MEMORY } else { waiting },
             sampling: (budget / part * 3).max(LEAST_MEMORY),
             // The runner counts the files of the chunks that run at once.
             all: if is_merged { budget } else { u64::MAX },
@@ -141,7 +153,7 @@ impl CopcFile {
             let sampling = Tree::sampling_memory(most);
             most.saturating_mul(record).saturating_add(sampling)
         });
-        if all <= share.waiting.min(share.sampling) {
+        if all <= share.begins.min(share.waiting).min(share.sampling) {
             // No pass is needed.
             return (all, all);
         }
@@ -165,6 +177,12 @@ impl CopcFile {
         2 * (u64::from(self.plan.las().record_length()) + Tree::sampling_memory(1))
     }
 
+    /// What a job takes for each point that it gives to the first pass: the record and
+    /// what [`Pass`] needs to follow it.
+    pub(super) fn pass_memory(&self) -> u64 {
+        u64::from(self.plan.las().record_length()) + Pass::POINT
+    }
+
     /// What encoding nodes takes on so many threads: for each the records of a node
     /// and what compresses them, and the nodes that wait for those before them. A
     /// file of few points has neither full nodes nor one for each thread.
@@ -177,12 +195,14 @@ impl CopcFile {
     }
 }
 
-/// Points as the file will hold them, in the order in which they came.
+/// Points that were given to a file ([`Points::take`]).
 #[derive(Debug)]
 pub(super) struct Records {
-    pub(super) bytes: Vec<u8>,
     points: u64,
     extent: Extents,
+    /// They themselves, when the file is not to have them before their chunk is
+    /// complete.
+    apart: Option<Apart>,
 }
 
 /// The smallest and largest stored X, Y and Z, `None` for no point.
@@ -199,8 +219,42 @@ fn join(a: Extents, b: Extents) -> Extents {
 }
 
 impl Records {
-    /// The records `bytes` of all points of a cloud.
-    pub(super) fn of(cloud: &PointCloud, bytes: Vec<u8>) -> Self {
+    pub(super) fn points(&self) -> u64 {
+        self.points
+    }
+}
+
+/// Where the points of a file wait: apart from the file itself, so that the threads of
+/// the pool give them while others say which chunks are complete.
+#[derive(Debug)]
+pub(super) struct Points {
+    input: Input<Blocks>,
+    /// Whether the points of a chunk wait apart until it is complete: only in a run
+    /// that goes on after one that failed (EN-44).
+    by_chunk: bool,
+}
+
+/// Points of a chunk that wait apart. Dropped, they are gone.
+#[derive(Debug)]
+struct Apart {
+    list: List,
+    of: Arc<Points>,
+}
+
+impl Drop for Apart {
+    fn drop(&mut self) {
+        self.of.input.store().forget(std::mem::take(&mut self.list));
+    }
+}
+
+impl Points {
+    /// Takes all points of a cloud, whose records these are. For the pool: this waits
+    /// for no disk, but whoever has the result calls [`settle`](Self::settle).
+    pub(super) fn take(
+        self: &Arc<Self>,
+        cloud: &PointCloud,
+        mut records: Vec<u8>,
+    ) -> Result<Records, Error> {
         let axes = [cloud.x(), cloud.y(), cloud.z()];
         let least = axes.map(|axis| axis.iter().min().copied());
         let most = axes.map(|axis| axis.iter().max().copied());
@@ -210,15 +264,27 @@ impl Records {
             }
             _ => None,
         };
-        Self {
-            bytes,
+        let mut apart = None;
+        if self.by_chunk {
+            let apart = apart.insert(Apart {
+                list: List::default(),
+                of: Arc::clone(self),
+            });
+            self.input.store().put(&mut apart.list, &records)?;
+        } else {
+            self.input.add(&mut records)?;
+        }
+        Ok(Records {
             points: cloud.len() as u64,
             extent,
-        }
+            apart,
+        })
     }
 
-    pub(super) fn points(&self) -> u64 {
-        self.points
+    /// Waits until no more waits for the disk than may. Not for a thread of the pool
+    /// (EN-19).
+    pub(super) fn settle(&self) -> Result<(), Error> {
+        self.input.store().settle()
     }
 }
 
@@ -228,15 +294,14 @@ pub(super) struct Copc {
     file: CopcFile,
     out: CopcWriter<BufWriter<OutputFile>>,
     path: OutputPath,
-    input: Input<Blocks>,
+    input: Arc<Points>,
     points: u64,
     extent: Extents,
     memory: CopcMemory,
     /// What the process held when the file was created.
     before: u64,
-    /// The points of the chunk that comes, apart until it is complete: only in a
-    /// run that goes on after one that failed (EN-44).
-    of_chunk: Option<(List, u64, Extents)>,
+    /// Of the chunk that comes, when its points wait apart.
+    of_chunk: (Option<Apart>, u64, Extents),
 }
 
 impl Copc {
@@ -255,46 +320,61 @@ impl Copc {
         Ok(Self {
             out: CopcWriter::create(&file.plan, BufWriter::with_capacity(BUFFER, out))?,
             path: path.clone(),
-            input: Input::new(blocks, record, memory.waiting, file.guess()),
+            input: Arc::new(Points {
+                input: Input::new(
+                    blocks,
+                    record,
+                    memory.begins.min(memory.waiting),
+                    file.guess(),
+                ),
+                by_chunk: keep_going,
+            }),
             points: 0,
             extent: None,
             memory,
             before: resident().unwrap_or(0),
-            of_chunk: keep_going.then(Default::default),
+            of_chunk: Default::default(),
             file: file.clone(),
         })
     }
 
-    /// Takes the next points.
-    pub(super) fn add(&mut self, records: &Records) -> Result<(), Error> {
-        match &mut self.of_chunk {
-            Some((list, points, extent)) => {
-                *points += records.points;
-                *extent = join(*extent, records.extent);
-                self.input.store().put(list, &records.bytes)?;
-                self.input.go_on(records.bytes.len() as u64)
+    /// What takes the points.
+    pub(super) fn points(&self) -> &Arc<Points> {
+        &self.input
+    }
+
+    /// Notes points that [`points`](Self::points) took.
+    pub(super) fn add(&mut self, records: Records) -> Result<(), Error> {
+        let Some(mut apart) = records.apart else {
+            self.points += records.points;
+            self.extent = join(self.extent, records.extent);
+            return Ok(());
+        };
+        let (all, points, extent) = &mut self.of_chunk;
+        *points += records.points;
+        *extent = join(*extent, records.extent);
+        match all {
+            Some(all) => {
+                let list = std::mem::take(&mut apart.list);
+                self.input.input.store().append(&mut all.list, list)
             }
             None => {
-                self.points += records.points;
-                self.extent = join(self.extent, records.extent);
-                self.input.add(&records.bytes)
+                *all = Some(apart);
+                Ok(())
             }
         }
     }
 
-    /// Ends the points of a chunk, which are left out when it failed.
+    /// Ends the points of a chunk. Those that waited apart are left out when it
+    /// failed.
     pub(super) fn end_chunk(&mut self, complete: bool) -> Result<(), Error> {
-        let Some(of_chunk) = &mut self.of_chunk else {
+        let (apart, points, extent) = std::mem::take(&mut self.of_chunk);
+        let Some(mut apart) = apart.filter(|_| complete) else {
             return Ok(());
         };
-        let (list, points, extent) = std::mem::take(of_chunk);
-        if !complete {
-            self.input.store().forget(list);
-            return Ok(());
-        }
         self.points += points;
         self.extent = join(self.extent, extent);
-        self.input.append(list)
+        self.input.input.append(std::mem::take(&mut apart.list))
     }
 
     /// Samples the points and writes the file. Not on the pool, which does the
@@ -309,11 +389,14 @@ impl Copc {
         self.check_box(bounds)?;
         let tree = self.file.tree(self.points, bounds);
         let memory = self.sampling(&tree, bounds, pool.threads().get() as u64);
-        let mut nodes = File {
+        // Every chunk has ended, and with it what gave points.
+        let input = Arc::into_inner(self.input);
+        let input = input.ok_or(Error::Misused("points come to a file that ends"))?;
+        let nodes = File {
             plan: &self.file.plan,
-            out: &mut self.out,
+            out: Mutex::new(&mut self.out),
         };
-        let over = (self.input).finish(&tree, memory, pool.own(), &mut nodes, check)?;
+        let over = (input.input).finish(&tree, memory, pool.own(), &nodes, check)?;
         let octree = Octree {
             center: tree.space().center(),
             halfsize: tree.space().halfsize(),
@@ -331,8 +414,8 @@ impl Copc {
     fn sampling(&self, tree: &Tree, bounds: [f64; 6], threads: u64) -> Sampling {
         // Beside the first pass, which is one of those that `all` is for.
         let beside = match resident() {
-            Some(now) => (now.saturating_sub(self.before)).saturating_sub(self.input.held()),
-            None => (self.input.store().held.load(Ordering::Relaxed)).saturating_add(FILLING),
+            Some(now) => (now.saturating_sub(self.before)).saturating_sub(self.input.input.held()),
+            None => (self.input.input.store().held.load(Ordering::Relaxed)).saturating_add(FILLING),
         };
         let beside = beside.saturating_add(self.file.encoding_memory(threads, self.points));
         let first = Pass::memory(tree, DEPTHS, bounds);
@@ -388,7 +471,7 @@ fn resident() -> Option<u64> {
 /// The nodes of a file, on their way to it.
 struct File<'a> {
     plan: &'a CopcPlan,
-    out: &'a mut CopcWriter<BufWriter<OutputFile>>,
+    out: Mutex<&'a mut CopcWriter<BufWriter<OutputFile>>>,
 }
 
 impl Nodes<Error> for File<'_> {
@@ -412,22 +495,33 @@ impl Nodes<Error> for File<'_> {
         Ok(node.end()?)
     }
 
-    fn write(&mut self, node: EncodedNode) -> Result<(), Error> {
-        Ok(self.out.write(&node)?)
+    fn held(&self, node: &EncodedNode) -> u64 {
+        // Its layers, and the chunk that was made of them.
+        2 * node.held() as u64
+    }
+
+    fn write(&self, node: EncodedNode) -> Result<(), Error> {
+        Ok(lock(&self.out).write(&node)?)
     }
 }
 
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A panic ends the run, or the chunk that has it.
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Records in blocks, in memory up to a limit and then in a scratch file, whose
-/// blocks are used again once they were read.
+/// blocks are used again once they were read. The file is written beside, by a thread
+/// that begins with the first block for it.
 #[derive(Debug)]
 struct Blocks {
-    file: ScratchFile,
+    disk: Arc<Disk>,
+    writer: OnceLock<Option<JoinHandle<()>>>,
     /// The bytes of a full block, whole records.
     block: usize,
     most: u64,
-    /// The bytes of the full blocks in memory.
+    /// The bytes of the blocks in memory.
     held: AtomicU64,
-    free: Mutex<Free>,
 }
 
 /// Some of them.
@@ -442,22 +536,107 @@ struct List {
 #[derive(Debug)]
 enum Block {
     Held(Vec<u8>),
+    /// In the scratch file, or on the way to it.
     Written(Extent),
+}
+
+/// The scratch file, and the blocks on their way to it.
+#[derive(Debug)]
+struct Disk {
+    file: ScratchFile,
+    queue: Mutex<Queue>,
+    /// A block came or was written, or the file ends.
+    changed: Condvar,
+}
+
+#[derive(Debug, Default)]
+struct Queue {
+    free: Free,
+    /// Blocks by their places.
+    waiting: BTreeMap<u64, Vec<u8>>,
+    /// The places of those that are written now, with that of one that nobody needs
+    /// any more.
+    writing: BTreeMap<u64, Option<Extent>>,
+    /// The bytes of both.
+    bytes: u64,
+    /// Why a block could not be written.
+    failed: Option<(io::ErrorKind, String)>,
+    ended: bool,
+}
+
+impl Queue {
+    fn check(&self) -> Result<(), Error> {
+        match &self.failed {
+            None => Ok(()),
+            Some((kind, text)) => Err(Error::Spill(io::Error::new(*kind, text.clone()))),
+        }
+    }
+}
+
+impl Disk {
+    fn wait<'a>(&self, queue: MutexGuard<'a, Queue>) -> MutexGuard<'a, Queue> {
+        let queue = self.changed.wait(queue);
+        queue.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes the next block, if there is one. The queue is not locked meanwhile.
+    fn write<'a>(&'a self, mut queue: MutexGuard<'a, Queue>) -> MutexGuard<'a, Queue> {
+        let Some((at, bytes)) = queue.waiting.pop_first() else {
+            return queue;
+        };
+        queue.writing.insert(at, None);
+        drop(queue);
+        let written = self.file.write_all_at(&bytes, at);
+        let mut queue = lock(&self.queue);
+        queue.bytes -= bytes.len() as u64;
+        if let Some(place) = queue.writing.remove(&at).flatten() {
+            queue.free.give_back(&place);
+        }
+        if let Err(error) = written {
+            let failed = (error.kind(), error.to_string());
+            queue.failed.get_or_insert(failed);
+        }
+        self.changed.notify_all();
+        queue
+    }
+
+    /// Writes the blocks that come, until the file ends or one cannot be written.
+    fn write_all(&self) {
+        let mut queue = lock(&self.queue);
+        while !queue.ended && queue.failed.is_none() {
+            queue = if queue.waiting.is_empty() {
+                self.wait(queue)
+            } else {
+                self.write(queue)
+            };
+        }
+    }
+}
+
+impl Drop for Blocks {
+    fn drop(&mut self) {
+        lock(&self.disk.queue).ended = true;
+        self.disk.changed.notify_all();
+        if let Some(writer) = self.writer.take().flatten() {
+            // It does not panic, and the run ends if it did.
+            let _ = writer.join();
+        }
+    }
 }
 
 impl Blocks {
     fn new(file: ScratchFile, record: usize, most: u64) -> Self {
         Self {
-            file,
+            disk: Arc::new(Disk {
+                file,
+                queue: Mutex::default(),
+                changed: Condvar::new(),
+            }),
+            writer: OnceLock::new(),
             block: (BLOCK / record).max(1) * record,
             most,
             held: AtomicU64::new(0),
-            free: Mutex::default(),
         }
-    }
-
-    fn free(&self) -> MutexGuard<'_, Free> {
-        self.free.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Puts a block where there is room.
@@ -468,23 +647,65 @@ impl Blocks {
             return Ok(Block::Held(bytes));
         }
         self.held.fetch_sub(length, Ordering::Relaxed);
-        let place = self.free().take(bytes.len(), u64::MAX);
+        let mut queue = lock(&self.disk.queue);
+        queue.check()?;
+        let place = queue.free.take(bytes.len(), u64::MAX);
         let place = place.ok_or(Error::Misused("a scratch file is longer than any"))?;
-        let written = self.file.write_all_at(&bytes, place.start());
-        written.map_err(Error::Spill)?;
+        queue.bytes += length;
+        queue.waiting.insert(place.start(), bytes);
+        drop(queue);
+        self.disk.changed.notify_all();
+        self.writer.get_or_init(|| {
+            let disk = Arc::clone(&self.disk);
+            let thread = thread::Builder::new().name("lasr-scratch".into());
+            // Without it `settle` writes.
+            thread.spawn(move || disk.write_all()).ok()
+        });
         Ok(Block::Written(place))
     }
 
-    /// Drops a list.
+    /// Drops a list, and waits for nothing.
     fn forget(&self, list: List) {
         for block in list.blocks {
             match block {
                 Block::Held(bytes) => {
                     self.held.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
                 }
-                Block::Written(place) => self.free().give_back(&place),
+                Block::Written(place) => {
+                    let mut queue = lock(&self.disk.queue);
+                    if let Some(dropped) = queue.writing.get_mut(&place.start()) {
+                        *dropped = Some(place);
+                        continue;
+                    }
+                    if let Some(bytes) = queue.waiting.remove(&place.start()) {
+                        queue.bytes -= bytes.len() as u64;
+                    }
+                    queue.free.give_back(&place);
+                }
             }
         }
+    }
+
+    /// Reads a block, from the queue when it was not written yet.
+    fn read(&self, place: &Extent, records: &mut Vec<u8>) -> Result<(), Error> {
+        let mut queue = lock(&self.disk.queue);
+        while queue.writing.contains_key(&place.start()) {
+            queue = self.disk.wait(queue);
+        }
+        queue.check()?;
+        if let Some(bytes) = queue.waiting.remove(&place.start()) {
+            queue.bytes -= bytes.len() as u64;
+            *records = bytes;
+        } else {
+            drop(queue);
+            records.clear();
+            records.resize(place.length(), 0);
+            let read = self.disk.file.read_exact_at(records, place.start());
+            read.map_err(Error::Spill)?;
+            queue = lock(&self.disk.queue);
+        }
+        queue.free.give_back(place);
+        Ok(())
     }
 }
 
@@ -510,15 +731,25 @@ impl Store for Blocks {
         Ok(())
     }
 
-    fn append(&self, list: &mut List, more: List) -> Result<(), Error> {
-        if !list.last.is_empty() {
-            let last = std::mem::take(&mut list.last);
-            list.blocks.push_back(self.keep(last)?);
+    fn append(&self, list: &mut List, mut more: List) -> Result<(), Error> {
+        list.blocks.append(&mut more.blocks);
+        list.bytes += more.bytes - more.last.len() as u64;
+        self.put(list, &more.last)
+    }
+
+    fn settle(&self) -> Result<(), Error> {
+        let mut queue = lock(&self.disk.queue);
+        loop {
+            queue.check()?;
+            if queue.bytes <= BESIDE {
+                return Ok(());
+            }
+            queue = if queue.waiting.is_empty() {
+                self.disk.wait(queue)
+            } else {
+                self.disk.write(queue)
+            };
         }
-        list.blocks.extend(more.blocks);
-        list.last = more.last;
-        list.bytes += more.bytes;
-        Ok(())
     }
 
     fn bytes(&self, list: &List) -> u64 {
@@ -531,13 +762,7 @@ impl Store for Blocks {
                 self.held.fetch_sub(bytes.len() as u64, Ordering::Relaxed);
                 *records = bytes;
             }
-            Some(Block::Written(place)) => {
-                records.clear();
-                records.resize(place.length(), 0);
-                let read = self.file.read_exact_at(records, place.start());
-                read.map_err(Error::Spill)?;
-                self.free().give_back(&place);
-            }
+            Some(Block::Written(place)) => self.read(&place, records)?,
             None => *records = std::mem::take(&mut list.last),
         }
         list.bytes -= records.len() as u64;
@@ -554,14 +779,10 @@ mod tests {
     /// is the memory of one that waited there.
     #[test]
     fn blocks_are_used_again() {
-        let output = std::env::temp_dir().join(format!("lasr-rs-blocks-{}", std::process::id()));
-        let output = OutputName::new("test", output.to_str().unwrap()).unwrap();
-        let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
-        let files = OutputFiles::new(false, None).unwrap();
         // Two blocks of whole records in memory.
         let record = 30;
         let full = BLOCK / record * record;
-        let blocks = Blocks::new(files.scratch(&output).unwrap(), record, 2 * full as u64);
+        let blocks = blocks("again", record, 2 * full as u64);
         for round in 0..5_u8 {
             let mut list = List::default();
             let mut given = Vec::new();
@@ -579,6 +800,12 @@ mod tests {
             assert_eq!(ends.iter().max(), Some(&(3 * full as u64)), "round {round}");
             if round == 2 {
                 blocks.forget(list);
+                // The place of one that is written now is free after that.
+                let mut queue = lock(&blocks.disk.queue);
+                while !queue.writing.is_empty() {
+                    queue = blocks.disk.wait(queue);
+                }
+                assert_eq!((queue.bytes, queue.waiting.len()), (0, 0));
                 continue;
             }
             let (mut all, mut some) = (Vec::new(), Vec::new());
@@ -591,6 +818,66 @@ mod tests {
             }
             assert!(all == given && list.bytes == 0);
         }
-        assert_eq!(blocks.held.into_inner(), 0);
+        assert_eq!(blocks.held.load(Ordering::Relaxed), 0);
+    }
+
+    /// Blocks for a scratch file of this test.
+    fn blocks(test: &str, record: usize, most: u64) -> Blocks {
+        let output = format!("lasr-rs-blocks-{test}-{}", std::process::id());
+        let output = std::env::temp_dir().join(output);
+        let output = OutputName::new("test", output.to_str().unwrap()).unwrap();
+        let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
+        let files = OutputFiles::new(false, None).unwrap();
+        Blocks::new(files.scratch(&output).unwrap(), record, most)
+    }
+
+    /// Several threads give, take and forget at once, and each has what it gave.
+    #[test]
+    fn threads_share_the_scratch_file() {
+        let blocks = blocks("share", 32, 0);
+        thread::scope(|scope| {
+            for by in 0..4_u8 {
+                let blocks = &blocks;
+                scope.spawn(move || {
+                    for round in 0..20_u8 {
+                        let mut list = List::default();
+                        let given = vec![by * 20 + round; 3 * BLOCK + 32];
+                        blocks.put(&mut list, &given).unwrap();
+                        if round % 3 == 0 {
+                            blocks.forget(list);
+                            continue;
+                        }
+                        blocks.settle().unwrap();
+                        let (mut all, mut some) = (Vec::new(), Vec::new());
+                        while blocks.bytes(&list) > 0 {
+                            blocks.take(&mut list, &mut some).unwrap();
+                            all.extend_from_slice(&some);
+                        }
+                        assert!(all == given);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Whoever comes next learns that a block could not be written.
+    #[test]
+    fn a_full_disk_is_told() {
+        let blocks = blocks("full", 32, 0);
+        let mut list = List::default();
+        blocks.put(&mut list, &vec![1; BLOCK]).unwrap();
+        let full = (io::ErrorKind::StorageFull, "full".into());
+        lock(&blocks.disk.queue).failed = Some(full);
+        let ends = [
+            blocks.put(&mut List::default(), &vec![2; BLOCK]),
+            blocks.settle(),
+            blocks.take(&mut list, &mut Vec::new()),
+        ];
+        for end in ends {
+            let Err(Error::Spill(error)) = end else {
+                panic!("{end:?}");
+            };
+            assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+        }
     }
 }

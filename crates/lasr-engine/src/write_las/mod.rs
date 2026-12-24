@@ -14,7 +14,8 @@
 //!    takes out what a chunk gave that failed (D212).
 //!
 //! A COPC file keeps the points that come, packed into records, until it is
-//! finished ([`CopcMemory`]).
+//! finished ([`CopcMemory`]). It takes them from the jobs on the pool, in any order,
+//! so that they do not pass through the ordered output.
 //!
 //! The bytes of a file follow from the points of its chunks alone: neither the
 //! threads nor the batches change them (EN-40).

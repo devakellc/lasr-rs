@@ -3833,7 +3833,15 @@ needs no native code (section 12, V5).
   not fit. A run that is stopped ends within a second or so also while the
   points are sampled. Points beyond the memory go to a
   scratch file beside the output, without a name where the system allows that;
-  the disk needed is about the uncompressed size of the points.
+  the disk needed is about the uncompressed size of the points. The threads that
+  encode the points of a chunk also take them into the octree, all into the same
+  one, in whatever order they come; what that needs for each thread counts too.
+  The scratch file is written by a thread of its own, for which at most 8 MiB
+  wait beside what these threads gave last; a chunk that gives more is held back.
+  An error of that thread ends the run.
+  A node of more points than `max_points_per_chunk`, as a small `max_depth` makes
+  it, counts in full, and its compressed form is held until it is written: the
+  warning says by how much that was more than there is.
 - **IO-67.** The level of detail does not depend on the order of the input.
   For the same points in file order, sorted by GPS time, and shuffled, each
   with a tight budget: the cumulative point count per depth agrees within
@@ -9460,3 +9468,12 @@ P5a-1b, the file of the COPC writer (2026-12-24):
 - After the review the range of GPS times is that of all points (D392).
 - New: D392, V423, V424, OQ-397 to OQ-399. The list of assertions in section 10a
   of the plan has the numbers of the checker, `crates/lasr-io/tests/copc_check`.
+
+P5a-1c, the input of the octree (2026-12-24):
+
+- IO-66 says which threads take the points of a COPC file and which one writes
+  its scratch file, and what of that counts in the memory. The points no longer
+  pass through the ordered output of the run (EN-30): the octree is the same in
+  any order. No byte of a file changes.
+- IO-66 also counts a node of more points than `max_points_per_chunk` in full, and
+  the run says when the budget does not hold it.

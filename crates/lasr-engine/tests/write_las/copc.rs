@@ -16,6 +16,7 @@ use super::run::{Dir, How, run};
 /// No memory for points that wait, and the least for sampling.
 const NONE: CopcMemory = CopcMemory {
     waiting: 0,
+    begins: 0,
     sampling: 0,
     all: u64::MAX,
 };
