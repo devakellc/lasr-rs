@@ -1,6 +1,6 @@
 //! What is found wrong with a run before it reads a point (EN-10): what its
 //! stages do to the attributes of the points, how the sources of a chunk go
-//! together (DM-9), GPS times of two encodings (D137), the most points of a
+//! together (DM-9, DM-14), GPS times of two encodings (D137), the most points of a
 //! chunk (DM-12), and the files that it writes (EN-34, EN-35).
 
 use std::collections::hash_map::Entry;
@@ -14,6 +14,7 @@ use lasr_io::las::PointFormat;
 use lasr_io::{ChunkWarnings, Location};
 
 use super::error::{GpsSources, ReadError, ReadWarning};
+use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
@@ -231,13 +232,16 @@ pub(super) fn chunks(
     // The points that the stages were checked for.
     let mut checked = HashSet::new();
     let told = UnreadOnce::default();
+    let mut fit = Fit::new(plan);
     for chunk in plan.chunks.iter() {
         if !plan.reads(&chunk) {
+            fit.passes_over();
             continue;
         }
         let stopped = plan.stopped_at(&chunk);
         let schema = plan.chunk_schema(&chunk)?;
         of_schemas.add(&schema.schema);
+        fit.chunk(&chunk, schema.first)?;
 
         let unread = chunk
             .sources()
@@ -288,6 +292,7 @@ pub(super) fn chunks(
             most_points(plan, &chunk, &mut densities)?;
         }
     }
+    fit.end()?;
     for writer in &writers {
         if let Some(sources) = writer.of_run.mixed(plan) {
             return Err(ReadError::GpsTimes {
