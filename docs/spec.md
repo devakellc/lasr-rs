@@ -239,6 +239,11 @@ with evidence; the step is named.
 | D190 | The box of a source whose VPC declares another than the header of its file | The VPC's stands, with the warning that IO-47 gives once the file is opened: it decides the chunks, the box of the catalog, the area and which sources a query or a buffer reads, as in lasR (V107), and the chunks of a run do not depend on whether the files were opened before planning. DM-24 keeps the points outside it, of the files and units that are read. A query that meets the box of the file and not that of the VPC never opens the file, as in lasR: it gives neither its points nor the warning. Looked at again when a VPC whose boxes are in degrees is met, where the rounding of lasR's writer matters. Answers OQ-53 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D191 | An index found wrong while points are read | The run ends with an error that names the file, its index and the record, and says to delete the index or to write it again, also with the option to keep going (EN-44): chunks that finished through the index may have lost points, as with a misplaced node (D132, D161). OQ-44 recommended to drop the index and to read those chunks again where their results are not out yet. Per-chunk files go out as their chunks complete, so that the same run would then fail or not by the number of threads (EN-40), and for the other pipelines it would need a run that takes chunks back, for a case that deleting one file repairs. Answers OQ-44 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D192 | Which chunks count in the `area` of `summarise` | As lasR: every chunk that was set up, those without a core point included, but not those stopped by `stop_if` nor the sources flagged `noprocess`. The area is that of the regions processed, and the rows of the metrics are those of the same chunks (D25, ST-3). So a chunk that fails while the run keeps going counts too, since it has its row (EN-44). Answers OQ-15 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D193 | A source that gives a chunk only buffer points | It is held to the rules of DM-9 only for the attributes that something looks at in buffer points, the filter of the reader included, and for every one with `keep_buffer`; it does not decide the schema of the chunk, so that a neighbour takes no attribute from it. A point of the chunk's own that it gives after all and that does not fit fails that chunk alone. lasR takes the first file that meets the box with its buffer. Answers OQ-146 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D194 | An attribute that differs between sources and is not read | Not checked, since no result depends on it. A run that writes points reads every attribute, and so checks all. Answers OQ-147 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D195 | The schema of the chunks of a run that writes a merged file | That of chunk 0, scale and offset included: every chunk is read in it, so that an attribute which chunk 0 has is not lost through a chunk whose first source lacks it, two types that do not fit stop the run (D179), and a value is rounded once. The other stages of the run then see the numbers of chunk 0. Answers OQ-148 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D196 | Undocumented extra bytes of type 0 without a name in one source, bytes without a descriptor in another | An error, as for every descriptor that only one of two sources has (D185). Answers OQ-149 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D197 | Names of extra bytes that are not UTF-8 | Compared as the reader gives them, with the bytes replaced that are not, so that two names that differ in them alone are one. Refusing them would stop runs over tiles that all have one Latin-1 name. Answers OQ-150 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -396,41 +401,43 @@ A point cloud holds the points of one chunk as one column per attribute.
   writes back for a by-file chunk, and the records that are passed through,
   IO-23).
 - **DM-9.** The schema of a chunk is the schema of its first source: its own
-  source for a by-file chunk, else the first in catalog order of those that give
-  it more than buffer points, by the boxes known before reading (OQ-146). It is
-  cut to the attributes that the run reads (EN-11), and what is not read is not
-  checked (OQ-147). A source that lacks an attribute of that schema yields 0 for
-  it. An attribute that only other sources have is dropped, with one warning per
-  attribute and run. A built-in attribute that another source stores with
-  another type, scale or offset (`ScanAngle` as `i8` degrees in formats 0 to 5
-  and as `i16` steps of 0.006 degree in 6 to 10) is converted to the storage of
-  the chunk's schema when it is decoded, rounded to the nearest value, halves
-  away from zero, as IO-25 rounds a value written into a field; a value that
-  does not fit is an error that names the source, the attribute and the value.
-  Attributes are the same when they have the same name; an extra-bytes attribute
-  with a generated name (DM-3) is matched by the name that it has in its own
-  file, the first of that name with the first, and takes the name that the first
-  source gives it; one without a name of its own, and bytes that no descriptor
-  covers, by their place among the extra bytes (D125).
+  source for a by-file chunk, else the first in catalog order of those that
+  give it more than buffer points, by the boxes known before reading (D193); in
+  a run that writes a merged file, that of chunk 0 for every chunk (D195). It
+  is cut to the attributes that the run reads (EN-11), and what is not read is
+  not checked (D194). A source that lacks an attribute of that schema yields 0
+  for it. An attribute that only other sources have is dropped, with one
+  warning per attribute and run. A built-in attribute that another source
+  stores with another type, scale or offset (`ScanAngle` as `i8` degrees in
+  formats 0 to 5 and as `i16` steps of 0.006 degree in 6 to 10) is converted to
+  the storage of the chunk's schema when it is decoded, rounded to the nearest
+  value, halves away from zero, as IO-25 rounds a value written into a field; a
+  value that does not fit is an error that names the source, the attribute and
+  the value. Attributes are the same when they have the same name; an
+  extra-bytes attribute with a generated name (DM-3) is matched by the name
+  that it has in its own file, the first of that name with the first, and takes
+  the name that the first source gives it; one without a name of its own, and
+  bytes that no descriptor covers, by their place among the extra bytes (D125).
 
   A source of which a chunk takes only buffer points cannot stop a run for an
-  attribute that nothing looks at (OQ-146). These rules hold for it in the
+  attribute that nothing looks at (D193). These rules hold for it in the
   attributes whose values of buffer points something uses: the filter and the
-  flags of the reader, which are tested on buffer points after the conversion, the
-  conditions of the stages, and what the stages read; and in every one when buffer
-  points are written (`keep_buffer`, IO-53). Another extra-bytes attribute of it
-  that does not fit reads as 0, with one warning per attribute and run, and so
-  does, without one, a value of a built-in attribute that does not. When such a
-  source gives the chunk a point of its own after all, outside the box it
-  declares (DM-24), what does not fit is the error that it is of any other
-  source.
+  flags of the reader, which are tested on buffer points after the conversion,
+  the conditions of the stages, and what the stages read; and in every one when
+  buffer points are written (`keep_buffer`, IO-53). Another extra-bytes
+  attribute of it that does not fit reads as 0, with one warning per attribute
+  and run, and so does, without one, a value of a built-in attribute that does
+  not. When such a source gives the chunk a point of its own after all, outside
+  the box it declares (DM-24), what does not fit is the error that it is of any
+  other source.
 
   A warning says whether points of a chunk lose the attribute or, by the boxes
-  known before reading, buffer points alone, and each of the two is given once per
-  attribute and run, so that the harmless one never hides the other. The names of
-  what a run reads are those of the first source: an attribute that has a
-  generated name in a later one, and no counterpart in the first, is looked at
-  only when the run reads every attribute, as it does for `write_las`.
+  known before reading, buffer points alone, and each of the two is given once
+  per attribute and run, so that the harmless one never hides the other. The
+  names of what a run reads are those of the first source: an attribute that
+  has a generated name in a later one, and no counterpart in the first, is
+  looked at only when the run reads every attribute, as it does for
+  `write_las`.
 
   A typed extra-bytes attribute that another source stores with another type,
   scale or offset is converted only where the headers show that no value can
@@ -467,11 +474,11 @@ A point cloud holds the points of one chunk as one column per attribute.
   where the first source has none, which are not dropped as an attribute with a
   name of its own is. Where the later source has fewer, zeros follow, but only
   for bytes without a descriptor and for undocumented bytes (type 0), which
-  count as bytes without one here; beside bytes without a descriptor they are an
-  error, as every descriptor that only one of two sources has (OQ-149). So are
+  count as bytes without one here; beside bytes without a descriptor they are
+  an error, as every descriptor that only one of two sources has (D196). So are
   extra bytes without a name that have none at their place in the first source.
-  The scale and the offset of a descriptor are those of each of its elements, one
-  that is not set being 1 and 0; type 0 has none.
+  The scale and the offset of a descriptor are those of each of its elements,
+  one that is not set being 1 and 0; type 0 has none.
 
   The errors of extra bytes come before anything is written: the catalog has
   the header of every source. Of an EPT dataset it has that of the probe tile
@@ -2143,14 +2150,15 @@ proxy; and URLs with their query string at the trace level of its logs
   none for user-defined keys or no CRS (V25, V30). It never writes GeoTIFF
   keys of its own, and copies the source's whatever the format, also after
   `set_crs` (V31, V37, V52).
-- **IO-27.** Bounds and point counts in a written header are computed from
-  the points written. A merged file takes its scale, offset and schema from
-  chunk 0, the first chunk of the plan, whatever the chunk that writes
-  first; points of later chunks are converted (DM-14), a built-in attribute
-  that they store differently is converted to the field of the file with the
-  rounding of IO-25, an extra-bytes attribute only where no value can change,
-  and is otherwise an error before anything is written (DM-9, D179, D184, D185),
-  and attributes that chunk 0 lacks are dropped with a warning.
+- **IO-27.** Bounds and point counts in a written header are computed from the
+  points written. A merged file takes its scale, offset and schema from chunk
+  0, the first chunk of the plan, whatever the chunk that writes first. Every
+  chunk of such a run is read in that schema (D195), by the rules of DM-9: a
+  built-in attribute that a source stores differently is converted to the field
+  of the file with the rounding of IO-25, an extra-bytes attribute only where
+  no value can change, and is otherwise an error before anything is written
+  (D179, D184, D185), and attributes that chunk 0 lacks are dropped with a
+  warning.
 
   The GPS times of a file are of one encoding, which bit 0 of its global
   encoding names: GPS week time or adjusted standard GPS time. When a file
@@ -4744,11 +4752,11 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
-| OQ-146 | A source of which a chunk takes only buffer points (DM-9). As DM-9 was written, it could stop a run whose files are each written by themselves, for an attribute that no stage uses; and by grid the first source in catalog order that meets the buffer gave the chunk its schema and scale, so that a chunk could lose an attribute of its own points to a neighbour, and a larger buffer could change its values. lasR opens its reader on the first file that meets the box with its buffer (`FileCollection::get_chunk_with_query`, read, not run). Options: (a) every source counts alike, as it was written; (b) such a source is held to the rules only for the attributes that stages use of buffer points, which the filter of the reader counts among, all of them with `keep_buffer`, the rest reading as 0 with a warning; it decides the schema only when no source gives more; and if it gives a point of the chunk after all and does not fit, that chunk fails: those done before are whole, so that a run with `--keep-going` goes on (EN-44). Built: (b), which is recommended | To be decided |
-| OQ-147 | An extra-bytes attribute that differs between the sources of a chunk and that the run does not read (EN-11), as in a `summarise` without metrics of it. D179 and D184 speak of merged files, which hold every attribute. Options: (a) it is not checked, since no result depends on it; (b) it is an error as in a merged file. Built: (a), which is recommended | To be decided |
-| OQ-148 | A merged file of chunks that have different first sources. The points of a later chunk are converted to the schema of their chunk, then to that of chunk 0 (IO-27): an attribute that chunk 0 and a source of the later chunk have, and the first source of that chunk lacks, is lost on the way, with the warning of DM-9, also when the types of the two do not fit, where D179 demands a stop; coordinates and scan angles can be rounded twice. Options: (a) so, as IO-27 has it; (b) when a run writes a merged file, every chunk is read in the schema and scale of chunk 0, so that nothing is lost and all is rounded once, but the numbers that the other stages of the run see are then those of chunk 0 too. `ChunkSchema` serves both; P2a-4f and P2a-7 build one. Recommendation: (b) | To be decided |
-| OQ-149 | Undocumented extra bytes without a name (type 0) in one source, and bytes that no descriptor covers at the same place in another. DM-9 says that undocumented bytes count as bytes without a descriptor, D185 that a descriptor which only one of two sources has is an error. Options: (a) an error; (b) they go together, since type 0 says nothing that could be read wrongly. Built: (a), the stricter, which is recommended: such files are rare, and the message says what differs | To be decided |
-| OQ-150 | Names of typed extra-bytes attributes that are not UTF-8. The reader replaces the bytes that are not, so that two names which differ only in them are one for DM-9, and values of two fields could go into one. Options: (a) as built, since two such names of one type and scale in the files of one run are hardly met; (b) an attribute keeps the bytes of its name, and these are compared; (c) such a name is an error in a chunk of several sources, which would refuse tiles that all have one Latin-1 name. Recommendation: (a) | To be decided |
+| OQ-146 | A source of which a chunk takes only buffer points (DM-9). As DM-9 was written, it could stop a run whose files are each written by themselves, for an attribute that no stage uses; and by grid the first source in catalog order that meets the buffer gave the chunk its schema and scale, so that a chunk could lose an attribute of its own points to a neighbour, and a larger buffer could change its values. lasR opens its reader on the first file that meets the box with its buffer (`FileCollection::get_chunk_with_query`, read, not run). Options: (a) every source counts alike, as it was written; (b) such a source is held to the rules only for the attributes that stages use of buffer points, which the filter of the reader counts among, all of them with `keep_buffer`, the rest reading as 0 with a warning; it decides the schema only when no source gives more; and if it gives a point of the chunk after all and does not fit, that chunk fails: those done before are whole, so that a run with `--keep-going` goes on (EN-44). Built: (b), which is recommended. Answered on 2026-12-24 (D193): (b) | Answered |
+| OQ-147 | An extra-bytes attribute that differs between the sources of a chunk and that the run does not read (EN-11), as in a `summarise` without metrics of it. D179 and D184 speak of merged files, which hold every attribute. Options: (a) it is not checked, since no result depends on it; (b) it is an error as in a merged file. Built: (a), which is recommended. Answered on 2026-12-24 (D194): (a) | Answered |
+| OQ-148 | A merged file of chunks that have different first sources. The points of a later chunk are converted to the schema of their chunk, then to that of chunk 0 (IO-27): an attribute that chunk 0 and a source of the later chunk have, and the first source of that chunk lacks, is lost on the way, with the warning of DM-9, also when the types of the two do not fit, where D179 demands a stop; coordinates and scan angles can be rounded twice. Options: (a) so, as IO-27 has it; (b) when a run writes a merged file, every chunk is read in the schema and scale of chunk 0, so that nothing is lost and all is rounded once, but the numbers that the other stages of the run see are then those of chunk 0 too. `ChunkSchema` serves both; P2a-4f and P2a-7 build one. Recommendation: (b). Answered on 2026-12-24 (D195): (b) | Answered; built by P2a-3b, P2a-4f and P2a-7 |
+| OQ-149 | Undocumented extra bytes without a name (type 0) in one source, and bytes that no descriptor covers at the same place in another. DM-9 says that undocumented bytes count as bytes without a descriptor, D185 that a descriptor which only one of two sources has is an error. Options: (a) an error; (b) they go together, since type 0 says nothing that could be read wrongly. Built: (a), the stricter, which is recommended: such files are rare, and the message says what differs. Answered on 2026-12-24 (D196): (a) | Answered |
+| OQ-150 | Names of typed extra-bytes attributes that are not UTF-8. The reader replaces the bytes that are not, so that two names which differ only in them are one for DM-9, and values of two fields could go into one. Options: (a) as built, since two such names of one type and scale in the files of one run are hardly met; (b) an attribute keeps the bytes of its name, and these are compared; (c) such a name is an error in a chunk of several sources, which would refuse tiles that all have one Latin-1 name. Recommendation: (a). Answered on 2026-12-24 (D197): (a) | Answered |
 
 ## 15. References
 
@@ -6434,8 +6442,10 @@ P2a-4a, the schema of a chunk of several sources (2026-12-24):
 - `lasr_io::chunk_schema` builds DM-9 and the conversion of DM-14, from the
   schemas of the catalog, and IO-40 compares what descriptors say of opaque
   bytes (D185).
-- DM-9 says what holds for a source that only fills the buffer (OQ-146) and for
-  attributes that are not read (OQ-147), that extra bytes without a name need a
-  place in the first source, and which scales of a descriptor are compared.
-- OQ-148 asks how a merged file is made of chunks with different first sources,
-  OQ-149 and OQ-150 two rare cases of undocumented bytes and of names.
+- DM-9 says what holds for a source that only fills the buffer (D193, OQ-146)
+  and for attributes that are not read (D194, OQ-147), that extra bytes without
+  a name need a place in the first source, and which scales of a descriptor are
+  compared.
+- The chunks of a merged file are read in the schema of chunk 0 (D195, OQ-148).
+  D196 and D197 settle two rare cases of undocumented bytes and of names
+  (OQ-149, OQ-150).

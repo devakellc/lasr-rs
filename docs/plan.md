@@ -1082,20 +1082,25 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   which could not name what only a later source has under a generated name.
   `ChunkSchema::first` is the source that decides, also for the header fields
   and the scale; P2a-3a and P2a-3b must not take another.
-- P2a-3b, P2a-4b and P2a-4f: a `ChunkSchema` of sources whose headers list 5,461
-  attributes each takes megabytes, so the plan checks each chunk, adds its
-  warnings and drops it, and the chunk makes it again when it runs. Estimates of
-  memory take the width of a point from the schema of the chunk, not from that of
-  its source: a first source with 60,000 bytes without a descriptor makes each
-  point of every other as wide.
+- P2a-3b, P2a-4b and P2a-4f: a `ChunkSchema` of sources whose headers list
+  5,461 attributes each takes megabytes, so the plan checks each chunk, adds
+  its warnings and drops it, and the chunk makes it again when it runs.
+  Estimates of memory take the width of a point from the schema of the chunk,
+  not from that of its source: a first source with 60,000 bytes without a
+  descriptor makes each point of every other as wide.
 - P2a-4f reads each source with `SourceConversion::selection`, in the scale of
-  the source, decides on those coordinates which points it keeps, marks those of
-  the buffer, and then calls `convert` (D136), whose errors for a buffer point
-  depend on the mark. Filters are tested after it (P2a-2). A raster takes the X
-  and Y of the source before it (DM-29, P2b-1).
-- P2a-7 makes one more `ChunkSchema`, of the schemas of the chunks as they are
-  when they are written, that of chunk 0 first, for a merged file, unless OQ-148
-  is answered with (b).
+  the source, decides on those coordinates which points it keeps, marks those
+  of the buffer, and then calls `convert` (D136), whose errors for a buffer
+  point depend on the mark. Filters are tested after it (P2a-2). A raster takes
+  the X and Y of the source before it (DM-29, P2b-1).
+- P2a-3b, P2a-4f and P2a-7: a run that writes a merged file reads every chunk
+  in the schema of chunk 0 (D195). `ChunkSchema::new` takes the source that
+  decides first, so that the plan puts the first source of chunk 0 before the
+  sources of each chunk, or an equal way; IO-27 follows.
+- P2a-4f: an attribute that the first source lacks is dropped from a source
+  that only fills the buffer with a warning that speaks of the buffer alone.
+  Where such a source gives a point of the chunk after all (DM-24), the count
+  of those points says so too.
 
 What P2a-1 leaves to the packages that build on it:
 

@@ -27,7 +27,7 @@
 //! (IO-53). A source of which a chunk takes only such points is therefore held
 //! to the rules only for the attributes that a stage uses there; another that
 //! does not fit reads as 0, with a warning, and does not stop the run, since
-//! nothing looks at it. Nor does such a source decide the schema (OQ-146).
+//! nothing looks at it. Nor does such a source decide the schema (D193).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
