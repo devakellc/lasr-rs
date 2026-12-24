@@ -33,7 +33,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///
 /// The same calls serve a loaded run and a streaming one:
 ///
-/// | Call | Where | Loaded | Streaming |
+/// | Call | Where | Loaded, not leading | Streaming, or leading |
 /// |---|---|---|---|
 /// | [`begin`](Self::begin) | thread of the chunk | once | once |
 /// | [`points`](Self::points) | pool | once, with all points | for each batch, several at once |
@@ -52,11 +52,20 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// a product is there for the `end` of the later stages alone. One that needs it with
 /// the points says that it [loads](Description::loads).
 ///
+/// The stages of a loaded run up to the first that
+/// [cannot lead](Description::can_lead) get their calls as in a streaming run, with the
+/// batches as these are decoded, so that what they remove never comes into the chunk
+/// (EN-26). They have ended, and their products are there, before the first of the
+/// others begins with what they left. So a stage that streams has to give the same
+/// whether its points come at once or in batches, and says so in its description when
+/// it does not: that it needs their order, or what it makes. A
+/// [warning](StageChunk::warn) from `points` would come for each batch.
+///
 /// # What is not called
 ///
 /// - `points` is never given a cloud without points, those of the buffer counted.
-///   When a stage leaves none, those after it do not get the batch, and in a loaded
-///   chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
+///   When a stage leaves none, those after it do not get the batch, and those that get
+///   the whole chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
 ///   without points: `summarise` counts its area there, a raster writes its empty
 ///   file, and `write_las` nothing.
 /// - A chunk that `stop_if` stops does not exist for the stages from there on: none of

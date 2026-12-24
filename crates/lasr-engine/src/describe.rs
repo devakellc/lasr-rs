@@ -394,6 +394,15 @@ impl Description {
     pub fn streams(&self) -> bool {
         self.loads.is_none()
     }
+
+    /// Whether it can lead (EN-26): in a loaded run, take the batches of a chunk while
+    /// they are decoded, before the points come together. Those that stream can,
+    /// but for the ones that make something whose bytes go by the order or by the size
+    /// of what they are given, a file or a raster: these get the chunk.
+    pub fn can_lead(&self) -> bool {
+        let is_file = matches!(self.product, Product::Raster(_) | Product::Points(_));
+        self.streams() && !self.needs_order && !is_file
+    }
 }
 
 const RGB: [&str; 3] = ["R", "G", "B"];

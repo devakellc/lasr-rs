@@ -259,7 +259,20 @@ fn check(seeds: std::ops::Range<u64>) {
             let expected = on_whole_files(&text, &clouds[input]);
             for threads in [1, 2, 8] {
                 let (found, expected) = match (on_the_engine(&text, threads, loaded), &expected) {
-                    (Ok(found), Ok(expected)) => (found, expected),
+                    (Ok(found), Ok(expected)) => {
+                        if loaded {
+                            // The same without a stage that leads (EN-26).
+                            let mut plain = all.clone();
+                            plain.insert(2, json!({"algoname": "nothing", "loop": true}));
+                            let text = json!({ "pipeline": plain }).to_string();
+                            let plain = on_the_engine(&text, threads, true).unwrap();
+                            let of = |clouds: &[PointCloud]| -> Vec<_> {
+                                clouds.iter().map(rows).collect()
+                            };
+                            assert!(of(&plain) == of(&found), "{text}: not as without");
+                        }
+                        (found, expected)
+                    }
                     // The plan refuses what the functions do, and nothing else.
                     (Err(_), Err(_)) => {
                         refused += 1;

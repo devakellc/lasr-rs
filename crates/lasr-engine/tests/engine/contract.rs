@@ -132,23 +132,33 @@ fn engine_with<'p, 'c>(plan: &'p ReadPlan<'c>, stages: [(usize, Noted<'p>); 2]) 
     Engine::with(plan, |setup| stages.remove(&setup.index()).map(Own::new)).unwrap()
 }
 
-/// Two stages `a` and `b` in the places 1 and 2 of a pipeline over two chunks, with
-/// one after them that has the run loaded or not. Gives the calls of each chunk, those
-/// of the run, and what the stages took of each chunk.
+/// How the stages of a test get their points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Way {
+    Streaming,
+    /// In a loaded run, before the first stage that needs the whole chunk.
+    Leading,
+    /// In a loaded run, after it.
+    Loaded,
+}
+const WAYS: [Way; 3] = [Way::Streaming, Way::Leading, Way::Loaded];
+
+/// Two stages `a` and `b`, in the places 2 and 3 of a pipeline over two chunks. Gives
+/// the calls of each chunk, those of the run, and what the stages took of each chunk.
 fn calls(
-    loaded: bool,
+    way: Way,
     catalog: &Value,
     change: impl FnOnce(&mut [Noted<'_>; 2]),
     keep_going: bool,
 ) -> (Vec<String>, Vec<String>, Vec<String>, Vec<Vec<String>>) {
-    let metrics = if loaded { json!(["z_max"]) } else { json!([]) };
+    let needs_chunk = |is_so: bool| json!({"algoname": "nothing", "stream": !is_so, "loop": is_so});
     let stages = json!([
-        {"algoname": "filter"}, {"algoname": "filter"},
-        {"algoname": "summarise", "metrics": metrics},
+        needs_chunk(way == Way::Loaded), {"algoname": "filter"}, {"algoname": "filter"},
+        needs_chunk(way == Way::Leading),
     ]);
     let input = Input::new(&tiles(), catalog, &stages);
     let plan = input.plan();
-    assert_eq!(plan.mode() == Mode::Loaded, loaded);
+    assert_eq!(plan.mode() == Mode::Streaming, way == Way::Streaming);
     let noted = Mutex::default();
     let new = |name| Noted {
         name,
@@ -160,7 +170,7 @@ fn calls(
     let mut stages = [new("a"), new("b")];
     change(&mut stages);
     let [a, b] = stages;
-    let engine = engine_with(&plan, [(1, a), (2, b)]);
+    let engine = engine_with(&plan, [(2, a), (3, b)]);
     let (pool, files) = (pool(2), no_files());
     let ended = run(engine, &pool, &files, |s| s.keep_going = keep_going);
     if keep_going {
@@ -188,9 +198,9 @@ const OF_RUN: [&str; 4] = ["a finish", "b finish", "a result", "b result"];
 #[test]
 fn a_loaded_stage_ends_before_the_next_begins() {
     let (first, second, run, taken) = calls(
-        true,
+        Way::Loaded,
         &json!({}),
-        |[_, b]| b.reads = Some((1, "points")),
+        |[_, b]| b.reads = Some((2, "points")),
         false,
     );
     let expected = [
@@ -206,26 +216,61 @@ fn a_loaded_stage_ends_before_the_next_begins() {
 
 #[test]
 fn a_streaming_stage_begins_and_ends_with_the_others() {
-    let (first, _, run, _) = calls(
-        false,
-        &json!({}),
-        |[_, b]| b.reads = Some((1, "end")),
-        false,
-    );
-    // One batch: each file is one unit.
-    let expected = [
-        "a begin", "b begin", "a points", "b points", "a take", "b take", "a end", "b end",
-        "a commit", "b commit", "a join", "b join",
-    ];
-    assert_eq!(first, expected);
-    assert_eq!(run, OF_RUN);
+    // Those that lead in a loaded run too (EN-26).
+    for way in [Way::Streaming, Way::Leading] {
+        let reads = |[_, b]: &mut [Noted<'_>; 2]| b.reads = Some((2, "end"));
+        let (first, _, run, _) = calls(way, &json!({}), reads, false);
+        // One batch: each file is one unit.
+        let expected = [
+            "a begin", "b begin", "a points", "b points", "a take", "b take", "a end", "b end",
+            "a commit", "b commit", "a join", "b join",
+        ];
+        assert_eq!(first, expected, "{way:?}");
+        assert_eq!(run, OF_RUN);
+    }
 }
 
-/// EN-46, in both modes.
+/// The stages that lead have ended before the first that gets the whole chunk begins,
+/// with their products.
+#[test]
+fn what_leads_ends_before_the_chunk_is_there() {
+    let stages = json!([
+        {"algoname": "filter"}, {"algoname": "nothing", "loop": true}, {"algoname": "filter"},
+    ]);
+    let input = Input::new(&tiles(), &json!({}), &stages);
+    let plan = input.plan();
+    assert_eq!(plan.in_batches(), 1..2);
+    let noted = Mutex::default();
+    let new = |name, reads| Noted {
+        name,
+        calls: &noted,
+        reads,
+        empties: false,
+        fails: None,
+    };
+    let (a, b) = (new("a", None), new("b", Some((1, "points"))));
+    let ended = run(
+        engine_with(&plan, [(1, a), (3, b)]),
+        &pool(2),
+        &no_files(),
+        |_| {},
+    );
+    assert!(ended.error.is_none(), "{:?}", ended.error);
+    let noted = noted.into_inner().unwrap();
+    let of_first = noted.iter().filter(|(chunk, _)| *chunk == 0);
+    let of_first: Vec<&String> = of_first.map(|(_, call)| call).collect();
+    let expected = [
+        "a begin", "a points", "a take", "a end", "b begin", "b points", "b take", "b end",
+        "a commit", "b commit", "a join", "b join",
+    ];
+    assert_eq!(of_first, expected);
+}
+
+/// EN-46, whichever way.
 #[test]
 fn a_stage_behind_one_that_leaves_no_point_begins_and_ends() {
-    for loaded in [false, true] {
-        let (first, _, _, taken) = calls(loaded, &json!({}), |[a, _]| a.empties = true, false);
+    for way in WAYS {
+        let (first, _, _, taken) = calls(way, &json!({}), |[a, _]| a.empties = true, false);
         let of_b: Vec<&String> = first.iter().filter(|call| call.starts_with('b')).collect();
         assert_eq!(of_b, ["b begin", "b end", "b commit", "b join"]);
         assert_eq!(taken[1], ["Some(0)", "Some(0)"]);
@@ -236,10 +281,10 @@ fn a_stage_behind_one_that_leaves_no_point_begins_and_ends() {
 /// EN-44: nothing is committed, and the stages are told.
 #[test]
 fn a_chunk_that_fails_is_joined_without_output() {
-    for loaded in [false, true] {
+    for way in WAYS {
         for call in ["begin", "points", "take", "end"] {
             let fails = |[_, b]: &mut [Noted<'_>; 2]| b.fails = Some((0, call));
-            let (first, second, run, taken) = calls(loaded, &json!({}), fails, true);
+            let (first, second, run, taken) = calls(way, &json!({}), fails, true);
             assert!(first.ends_with(&["a join".into(), "b join".into()]));
             assert!(!first.iter().any(|call| call.ends_with("commit")));
             assert!(second.contains(&"b commit".into()));
