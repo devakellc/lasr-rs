@@ -965,15 +965,15 @@ ymax' = round((ymax − r/2) / r) × r + r
     window of a `rasterize`, and as many more as the filters of the chain need
     (D356). It is 0 where the regions of the chunks leave no cell out. A gap
     wider than twice the reach keeps cells that nobody writes, and these have no
-    value in a run of one chunk either. The region of a `noprocess` source counts
-    as one of a chunk here, and these cells are not written in it (D383). A
-    `spikefree` writes the cells of its region alone, and its window has no data
-    in the cells of no region (D357). A filter of a `load_raster`, be it through
-    others, writes the cells of the regions alone: a file has values everywhere,
-    and a run in one chunk, whose region is the box around all files, has them
-    between the files too (D431). The region is here the block around the cells of the
-    first two items, whose corners these can leave out: a filter can have a
-    value there.
+    value in a run of one chunk either. The region of a `noprocess` source
+    counts as one of a chunk here, and these cells are not written in it (D383).
+    A `spikefree` writes the cells of its region alone, and its window has no
+    data in the cells of no region (D357). A filter of a `load_raster`, be it
+    through others, writes the cells of the regions alone: a file has values
+    everywhere, and a run in one chunk, whose region is the box around all
+    files, has them between the files too (D431). The region is here the block
+    around the cells of the first two items, whose corners these can leave out:
+    a filter can have a value there.
 
   The last two do not apply to queries: a rectangle or a circle writes the cells
   of its own region, and the chunks that an automatic split makes of a
