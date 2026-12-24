@@ -488,24 +488,49 @@ fn a_small_group_stays() {
     }
 }
 
+fn compare_search(points: &[[f64; 3]]) {
+    let parameters = Parameters {
+        cloth_resolution: 1.0,
+        ..Parameters::default()
+    };
+    let cloud = Cloud::new(points);
+    let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+    let found = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
+    let expected = plain::Plain::new(cloud.points(), &parameters).ground();
+    let stuck = found.stuck.iter().map(|&mark| mark != 0).collect();
+    let found = (bits(&found.heights), stuck);
+    assert!(found == expected, "{points:?}");
+}
+
 /// Points in a few rows and columns, so that most particles search among their
 /// neighbours, past marks that others left. The heights tell which point a
 /// search found.
 #[test]
 fn the_search_among_neighbours_is_that_of_lasr() {
+    // A mark in the way sends a search to another height, 4 steps away and more
+    // in the last.
+    compare_search(&[
+        [7.0, 8.0, 0.0],
+        [8.0, 7.0, 1.0],
+        [10.0, 12.0, 2.0],
+        [8.0, 9.0, 3.0],
+    ]);
+    let far = [
+        [14.0, 10.0, 0.0],
+        [20.0, 13.0, 1.0],
+        [11.0, 8.0, 2.0],
+        [13.0, 5.0, 3.0],
+    ];
+    compare_search(&far);
     let mut random = Random(2);
-    let parameters = Parameters {
-        cloth_resolution: 1.0,
-        ..Parameters::default()
-    };
-    let rounds = if cfg!(debug_assertions) { 400 } else { 20_000 };
-    for round in 0..rounds {
+    let rounds = if cfg!(debug_assertions) { 400 } else { 40_000 };
+    for _ in 0..rounds {
         let mut lines = |side: usize| -> Vec<usize> {
-            let count = 1 + random.below(4);
+            let count = 1 + random.below(9);
             (0..count).map(|_| random.below(side)).collect()
         };
         let (columns, rows) = (lines(22), lines(18));
-        let points = 1 + random.below(7);
+        let points = 1 + random.below(12);
         let points: Vec<_> = (0..points)
             .map(|i| {
                 [
@@ -515,13 +540,7 @@ fn the_search_among_neighbours_is_that_of_lasr() {
                 ]
             })
             .collect();
-        let cloud = Cloud::new(&points);
-        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
-        let found = heights::ground(cloud.points(), &cloth, &parameters).unwrap();
-        let expected = plain::Plain::new(cloud.points(), &parameters).ground();
-        let stuck = found.stuck.iter().map(|&mark| mark != 0).collect();
-        let found = (bits(&found.heights), stuck);
-        assert!(found == expected, "round {round}, {points:?}");
+        compare_search(&points);
     }
 }
 
@@ -780,10 +799,8 @@ fn made(bytes: &[u8]) -> Vec<Cloud> {
     };
     while let Some(count) = take(4) {
         let count = i32::from_le_bytes(count.try_into().unwrap()) as usize;
-        let real = take(32).unwrap().chunks_exact(8);
-        let real: Vec<f64> = real
-            .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
-            .collect();
+        let (reals, _) = take(32).unwrap().as_chunks::<8>();
+        let real: Vec<f64> = reals.iter().map(|&b| f64::from_le_bytes(b)).collect();
         clouds.push(stored(
             take(12 * count).unwrap(),
             12,

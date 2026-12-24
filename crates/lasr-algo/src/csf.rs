@@ -19,8 +19,8 @@
 //! threads (EN-40). A particle is drawn with its neighbours, one particle after
 //! the other, so that the order decides the result; lasR runs that loop on
 //! several threads without a lock, and its result with them is another one from
-//! run to run. Here the threads keep the order wherever it matters
-//! ([`simulation`]).
+//! run to run. Here the threads keep the order wherever it matters (the module
+//! `simulation`).
 
 mod heights;
 mod simulation;

@@ -187,12 +187,19 @@ impl Fabric {
         let work = || {
             let mut strip = Strip::new();
             loop {
-                let band = taken.fetch_add(1, Ordering::Relaxed);
-                if band >= bands {
+                let index = taken.fetch_add(1, Ordering::Relaxed);
+                if index >= bands {
                     break;
                 }
-                let before = band.checked_sub(1).map(|b| &done[b]);
-                self.band(&mut strip, band * LANES, before, &done[band]);
+                let _all = All(&done[index]);
+                let mut band = Band::new(index);
+                while let Some(needed) = self.needed(&band) {
+                    if index > 0 {
+                        wait(&done[index - 1], needed);
+                    }
+                    let finished = self.advance(&mut band, &mut strip);
+                    done[index].store(finished, Ordering::Release);
+                }
             }
         };
         if threads < 2 {
@@ -207,51 +214,44 @@ impl Fabric {
         self.columns + (LANES - 1) * LAG
     }
 
-    /// Works on the rows from `first` on, behind the band before. `done` counts
-    /// the slanted columns that this band has finished with.
-    fn band(
-        &self,
-        strip: &mut Strip,
-        first: usize,
-        before: Option<&AtomicUsize>,
-        done: &AtomicUsize,
-    ) {
-        let _all = All(done);
+    /// How many slanted columns the band before must have finished with before
+    /// this band goes on; `None` at its end.
+    fn needed(&self, band: &Band) -> Option<usize> {
         let steps = self.steps();
-        let mut from = 0;
+        // The steps to come reach the columns before `to + REACH`, and column s
+        // of this band is s + LANES * LAG of the band before.
+        let to = (band.from + STRIDE).min(steps);
+        (band.from < steps).then_some(to + REACH + LANES * LAG)
+    }
+
+    /// The next steps of a band, [`STRIDE`] at most. Gives how many slanted
+    /// columns, from the first of the cloth on, the band has finished with.
+    fn advance(&self, band: &mut Band, strip: &mut Strip) -> usize {
+        let steps = self.steps();
+        let &mut Band { first, from, held } = band;
+        let to = (from + STRIDE).min(steps);
         // The slanted column s of the cloth is column s + REACH - from of the
-        // strip, which holds those that the steps up to `to` reach.
-        let mut held = 0;
-        while from < steps {
-            let to = (from + STRIDE).min(steps);
-            if let Some(before) = before {
-                // Column s of this band is s + LANES * LAG of the band before.
-                wait(before, to + REACH + LANES * LAG);
-            }
-            let width = to - from + 2 * REACH;
-            self.exchange(strip, first, from, held..width, true);
-            let whole = first >= 2
-                && first + LANES + 2 <= self.rows
-                && from >= (LANES - 1) * LAG + 2
-                && to + 2 <= self.columns;
-            let columns = REACH..REACH + to - from;
-            match (whole, self.both == self.one) {
-                (true, true) => columns.for_each(|c| self.step::<false, true>(strip, c)),
-                (true, false) => columns.for_each(|c| self.step::<false, false>(strip, c)),
-                (false, _) => columns.for_each(|c| self.step::<true, false>(strip, c)),
-            }
-            // The steps after these reach no farther back than REACH.
-            let finished = if to == steps { width } else { to - from };
-            self.exchange(strip, first, from, 0..finished, false);
-            if to < steps {
-                done.store(to - REACH, Ordering::Release);
-            }
-            strip.heights.copy_within(finished..width, 0);
-            strip.moves.copy_within(finished..width, 0);
-            strip.there.copy_within(finished..width, 0);
-            held = width - finished;
-            from = to;
+        // strip, which holds those that the steps reach.
+        let width = to - from + 2 * REACH;
+        self.exchange(strip, first, from, held..width, true);
+        let whole = first >= 2
+            && first + LANES + 2 <= self.rows
+            && from >= (LANES - 1) * LAG + 2
+            && to + 2 <= self.columns;
+        let columns = REACH..REACH + to - from;
+        match (whole, self.both == self.one) {
+            (true, true) => columns.for_each(|c| self.step::<false, true>(strip, c)),
+            (true, false) => columns.for_each(|c| self.step::<false, false>(strip, c)),
+            (false, _) => columns.for_each(|c| self.step::<true, false>(strip, c)),
         }
+        // The steps after these reach no farther back than REACH.
+        let finished = if to == steps { width } else { to - from };
+        self.exchange(strip, first, from, 0..finished, false);
+        strip.heights.copy_within(finished..width, 0);
+        strip.moves.copy_within(finished..width, 0);
+        strip.there.copy_within(finished..width, 0);
+        (band.from, band.held) = (to, width - finished);
+        if to == steps { usize::MAX } else { to - REACH }
     }
 
     /// Copies slanted columns from the cloth into the strip, or their heights
@@ -368,6 +368,26 @@ fn wait(done: &AtomicUsize, needed: usize) {
     }
 }
 
+/// [`LANES`] rows, and how far the work on them is.
+struct Band {
+    /// The first row.
+    first: usize,
+    /// The next step.
+    from: usize,
+    /// The columns of the strip that are loaded.
+    held: usize,
+}
+
+impl Band {
+    fn new(index: usize) -> Self {
+        Self {
+            first: index * LANES,
+            from: 0,
+            held: 0,
+        }
+    }
+}
+
 /// A piece of a band with the 2 rows before and after it, in slanted columns, in
 /// which each row is [`LAG`] columns behind the row before: the particles that a
 /// step works on lie side by side, and so do their neighbours of one kind.
@@ -385,6 +405,63 @@ impl Strip {
             heights: vec![[0.0; ROWS]; columns],
             moves: vec![[0; ROWS]; columns],
             there: vec![[0; ROWS]; columns],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Threads work on bands at the same time, by chance: here every band goes on
+    /// as soon as it may, the last ones first.
+    #[test]
+    fn a_band_that_goes_on_as_soon_as_it_may_changes_nothing() {
+        for (columns, rows) in [(4, 40), (63, 24), (400, 47)] {
+            let fabric = || {
+                let height = |i: usize| (i * 2_654_435_761 % 1000) as f64 / 1000.0;
+                Fabric {
+                    positions: (0..columns * rows)
+                        .map(|i| AtomicU64::new(height(i).to_bits()))
+                        .collect(),
+                    movable: (0..columns * rows).map(|i| i % 11 != 3).collect(),
+                    both: 0.3,
+                    one: 0.3,
+                    columns,
+                    rows,
+                }
+            };
+            let bits = |fabric: Fabric| -> Vec<u64> {
+                let positions = fabric.positions.into_iter();
+                positions.map(AtomicU64::into_inner).collect()
+            };
+            let (one, eager) = (fabric(), fabric());
+            let one_pool = rayon::ThreadPoolBuilder::new().num_threads(1);
+            one_pool.build().unwrap().install(|| one.draw());
+
+            let bands = rows.div_ceil(LANES);
+            let mut work: Vec<_> = (0..bands)
+                .map(|i| (Band::new(i), Strip::new(), 0))
+                .collect();
+            let mut together = 0;
+            loop {
+                let may = |i: usize| {
+                    let needed = eager.needed(&work[i].0);
+                    needed.is_some_and(|needed| i == 0 || work[i - 1].2 >= needed)
+                };
+                let Some(next) = (0..bands).rev().find(|&i| may(i)) else {
+                    break;
+                };
+                let (band, strip, done) = &mut work[next];
+                *done = eager.advance(band, strip);
+                let open = |(band, ..): &(Band, Strip, usize)| {
+                    band.from > 0 && eager.needed(band).is_some()
+                };
+                together = together.max(work.iter().filter(|w| open(w)).count());
+            }
+            assert!(work.iter().all(|(_, _, done)| *done == usize::MAX));
+            assert!(columns < 400 || together > 2, "{together} bands at a time");
+            assert!(bits(one) == bits(eager), "{columns} by {rows}");
         }
     }
 }

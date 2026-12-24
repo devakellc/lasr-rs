@@ -59,14 +59,14 @@ pub(super) fn ground(
         ends: Vec::new(),
         cloth,
     };
-    for particle in 0..heights.len() {
-        if heights[particle] <= NONE {
+    for (particle, height) in heights.iter_mut().enumerate() {
+        if *height <= NONE {
             if search.distance.is_empty() {
                 search.distance = filled(cloth, parameters, || u32::MAX)?;
                 search.ends = filled(cloth, parameters, || 0)?;
                 search.measure();
             }
-            heights[particle] = search.from(particle);
+            *height = search.from(particle);
         }
     }
     let stuck = search.marks;

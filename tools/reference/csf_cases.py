@@ -92,7 +92,9 @@ MADE = (
     # Rows and columns without points, whose particles search their neighbours.
     (0.01, (0, 0, 0), terrain(120, 16, 13, 3, corners), (
         DEFAULT, SMOOTH, but(smooth=1, resolution=0.7))),
-    (0.01, (0, 0, 0), terrain(150, 14, 12, 4, others), (DEFAULT, SMOOTH)),
+    # Heights about 0, so that a height minus the way to it is not that height.
+    (0.01, (0, 0, -102), terrain(150, 14, 12, 4, others), (DEFAULT, SMOOTH)),
+    (0.01, (0, 0, -102), terrain(500, 12, 12, 6), (SMOOTH,)),
     (0.01, (0, 0, 0), terrain(5, 12, 12, 5), (DEFAULT, SMOOTH)),
     (0.01, (0, 0, 0), [(0, 0, 0), (1000, 900, 100)], (DEFAULT, SMOOTH)),
     # One place, one line along each axis, a plane.
