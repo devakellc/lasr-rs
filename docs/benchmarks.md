@@ -3343,6 +3343,15 @@ a `shuffle_size` of 0. The points kept are equal in number but for
   are compared, which costs time and changes nothing. Those of `sampling_voxel`
   have 64 bits since v0.23, `classify_with_ivf` compares the three numbers, and
   a grid of more cells than an `int` counts is refused (V63). Here none collide.
+- The table is older than two changes of the same day. `filter_grid` now takes an
+  array of the cells of the box where it has at most four for each point and
+  thread: beside the older kernel, each run in turn with 140 to 190 runnable
+  threads, 0.69 against 1.35 s at 0.5 m and 0.78 against 1.14 s at 2 m on one
+  thread, 0.32 against 0.41 s and 0.19 against 0.40 s on eight. The rank that a
+  conversion without loss keeps (FX-18) costs time: `sampling_voxel` at 0.5 m,
+  random, 3.2 against 2.9 s on one thread and 0.76 against 0.52 s on eight. The
+  points kept in a random order are others, 1,759,461 for `sampling_poisson` at
+  0.5 m.
 - A map of voxels filled one point after the other, the obvious way, took
   1.44 s for the first point of each voxel of 0.5 m, about as long as the kernel
   on one thread, and 4.9 s for `sampling_poisson` at 2 m, where the kernel took
