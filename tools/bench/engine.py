@@ -398,7 +398,7 @@ def small(bench: Bench, n: int) -> None:
 
 
 def look(bench: Bench, n: int) -> None:
-    for name, path in {"sorted": bench.tiles[0], "mixed": bench.mixed()}.items():
+    for name, path in {"sorted": bench.tiles[0], "mixed": str(bench.mixed())}.items():
         with open(path, "rb") as file:
             xmax, xmin, ymax, ymin = struct.unpack("<4d", file.read(211)[179:])
         west = xmin + 0.3 * (xmax - xmin)

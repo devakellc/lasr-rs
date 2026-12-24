@@ -20,18 +20,20 @@ pub(super) struct Glance {
     pub(super) found: Found,
 }
 
-/// So many looks at a file in a row that spared nothing end them ...
+/// So many looks at a file in vain, beyond those that spared a piece, end them ...
 const IN_VAIN: u32 = 4;
 /// ... but for one piece of so many: the pieces of a file lie side by side, and the
-/// next ones may be beside the chunk. A file whose pieces lie everywhere then costs a
-/// tenth more at most, where a look at each would cost two fifths to seven tenths.
+/// next ones may be beside the chunk. A look costs two fifths to seven tenths of what
+/// it can spare. So looks go on only where about half of them spare a piece, and
+/// where none does, a file costs those four and then a tenth more at most.
 const STILL: u32 = 8;
 
-/// The looks at a file: those in vain since the last that spared a piece, and the
-/// pieces that were not looked at since.
+/// The looks at a file.
 #[derive(Default)]
 struct Looks {
+    /// Those in vain less those that spared a piece, from 0 to [`IN_VAIN`].
     in_vain: u32,
+    /// The pieces that were not looked at since the last look.
     without: u32,
 }
 
@@ -66,8 +68,11 @@ impl Seen {
     pub(super) fn has_looked(&self, source: usize, spared: bool) {
         let mut all = self.looks();
         let looks = all.entry(source).or_default();
-        let in_vain = looks.in_vain.saturating_add(1);
-        looks.in_vain = if spared { 0 } else { in_vain };
+        looks.in_vain = if spared {
+            looks.in_vain.saturating_sub(1)
+        } else {
+            IN_VAIN.min(looks.in_vain + 1)
+        };
     }
 
     pub(super) fn of(&self, source: usize, id: UnitId) -> Option<Glance> {
@@ -89,18 +94,18 @@ mod tests {
     use super::*;
 
     /// A file whose pieces are needed all the same is looked at now and then, and
-    /// again at each piece once a look spared one.
+    /// at each piece again while about half of the looks spare one.
     #[test]
     fn looks_in_vain_become_rare() {
         let seen = Seen::default();
         let mut looked = Vec::new();
-        for piece in 0..40 {
+        for piece in 0..42 {
             if seen.pays(0) {
                 looked.push(piece);
-                seen.has_looked(0, piece == 27);
+                seen.has_looked(0, piece == 27 || piece > 35);
             }
         }
-        assert_eq!(looked, [0, 1, 2, 3, 11, 19, 27, 28, 29, 30, 31, 39]);
+        assert_eq!(looked, [0, 1, 2, 3, 11, 19, 27, 28, 36, 37, 38, 39, 40, 41]);
         assert!(seen.pays(1), "another file");
     }
 }
