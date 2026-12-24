@@ -276,7 +276,8 @@ no run gave one. `<name>.f32` holds the first run. A raster agrees when at least
 or are empty where a run left them empty; for a cell that is not listed the range
 is its one value. With `two_values` a cell must lie within 1 mm of the lowest or
 of the highest value: in `dtm_lattice` each diagonal of a square gives one, and
-none gives what lies between.
+none gives what lies between. `dtm_half_metre` has one such cell, in a rectangle
+of four points; for the rest of it the table below holds too.
 
 Another run gives other files, so the manifest keeps the SHA-256 of each file of
 such a case. `golden.py --check` compares the files with it and the cells with

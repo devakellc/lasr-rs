@@ -15,6 +15,7 @@ use lasr_engine::output::{OutputFile, OutputFiles, OutputPath};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
 use lasr_engine::platform::Signal;
+use lasr_engine::reads::Mode;
 use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
@@ -658,8 +659,23 @@ fn no_output_has_its_name_before_all_are_on_the_disk() {
         {"algoname": "write_las", "output": "@/a_*.las"},
         {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b_*.tif"}
     ]);
+    // The same of a chunk whose points come together behind a stage that leads (EN-26). One
+    // that writes a file never does.
+    let of_loaded = json!([
+        {"algoname": "filter", "filter": "Intensity < 0"},
+        {"algoname": "write_las", "output": "@/a_*.las"},
+        {"algoname": "nothing", "loop": true},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b_*.tif"}
+    ]);
+    let input = Input::new(&tiles()[..2], &json!({}), &of_loaded);
+    let plan = input.plan();
+    assert_eq!((plan.mode(), plan.in_batches().len()), (Mode::Loaded, 1));
     let (many, one) = (json!({}), json!({"chunk": 1_000_000}));
-    for (catalog, stages, least) in [(&many, of_run, 6), (&one, of_chunk, 2)] {
+    for (catalog, stages, least) in [
+        (&many, of_run, 6),
+        (&one, of_chunk, 2),
+        (&one, of_loaded, 2),
+    ] {
         let run_at = |names: &[&str], at, is_signal| {
             let dir = Dir::new();
             let place = dir.0.to_str().unwrap().replace('\\', "/");
