@@ -72,8 +72,7 @@ these, all optional:
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
   the matrix of a `load_matrix`, the triangles of a `triangulate`, or the raster
-  of a `rasterize`, a `spikefree` or a `load_raster`, which `focal`, `pit_fill`
-  and `write_cog` take.
+  of a `rasterize`, a `spikefree`, a `focal`, a `pit_fill` or a `load_raster`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -727,8 +726,8 @@ It is in the result as four rows, without the name of the stage:
 ### `load_raster`
 
 Gives one band of a raster file, such as a terrain model, to a later stage that
-names it in `connect`: `focal`, `pit_fill` or `write_cog`. When none does, it
-only checks the file.
+names it in `connect`: [`transform_with`](#transform_with), `focal`, `pit_fill`
+or `write_cog`. When none does, it only checks the file.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -877,6 +876,14 @@ The name of `output` says how many files there are:
 - `top.vrt` is one for each chunk, such as `west_top.tif`, and a virtual raster
   that shows them as one. All get their names together when the run ends. A run
   that is killed at that moment can leave new files and no `.vrt`.
+
+A file for each chunk has cells of its own, as in lasR: a point on the edge of a
+chunk counts by the edges of that file. So along the edges of chunks a `.vrt` can
+differ from the same raster in one file, in which a point on a line between two
+cells is always in the one to the south or to the east. With chunks of a size and
+no buffer a point on an edge that two chunks share counts in the files of both;
+with a buffer one on a south or an east edge can be in no file. Where each point
+has to count once, write one file.
 
 The files are read by GDAL and QGIS, and have the CRS of the points as far as a
 GeoTIFF can say it, else a warning.
@@ -1276,22 +1283,80 @@ gives, on two tiles without a CRS:
 
 ### `transform_with`
 
-Moves the points by the matrix of an earlier [`load_matrix`](#load_matrix).
+Gives the points heights above the ground, from the raster of an earlier stage,
+or moves them by the matrix of a [`load_matrix`](#load_matrix). The raster is
+that of a [`rasterize`](#rasterize), a [`load_raster`](#load_raster), a
+[`spikefree`](#spikefree), a [`focal`](#focal) or a [`pit_fill`](#pit_fill).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `connect` | required | The `uid` of the stage that has the matrix |
-| `operator` | `-` | Without effect on a matrix |
-| `store_in_attribute` | none | Without effect on a matrix |
-| `bilinear` | `true` | Without effect on a matrix |
+| `connect` | required | The `uid` of the stage that has the raster or the matrix |
+| `operator` | `-` | What is done with the value of the raster at a point: `-` takes it from Z, `+` adds it to Z, `=` stores it as it is |
+| `store_in_attribute` | none | The attribute that takes the result, which `=` needs; without it Z does |
+| `bilinear` | `true` | The value between the centres of the four cells around the point; with `false`, that of its own cell |
 
-The last three are for the heights of a raster or a triangulation, by which it
-does not move points yet: `lasr run` refuses that.
+The last three are without effect on a matrix. The stage needs a reader before
+it.
 
-It needs a reader before it. The new coordinates are rounded to the step of the
-file. After any matrix, a stage that makes or reads a raster, such as
-`rasterize`, can follow only in a run of one chunk. So can a stage that looks at
-neighbours after a matrix that tilts, or that `check` of `load_matrix` let pass.
+With a raster, the attribute must be there, such as from an
+[`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
+scale is 1 takes the scale of Z, so that it holds more than whole metres. The
+points that `=` leaves keep their values, but for one too large for that scale,
+of which a warning tells. Of a raster with several bands the first counts. A
+raster that `rasterize` made before a matrix moved the points is an error: it
+lies where they were.
+
+A point beside the raster, or in a cell without data, takes the value of the
+nearest cell that has one. In a run of several chunks that cell can be beyond
+what the chunk read: a warning then counts the points whose value is not sure,
+and a larger `buffer` makes them fewer. When none of the
+cells that a chunk read has a value, its points get none, although a cell
+farther away may have one: `-` and `+` delete them, and `=` leaves them as they
+are. With `-` and `+` a warning names the chunk and counts the points that are
+gone, and the one about values that are not sure counts them too where a larger
+`buffer` could have kept them.
+
+With a matrix, the new coordinates are rounded to the step of the file. After one
+that tilts, or that `check` of `load_matrix` let pass, no stage that looks at
+neighbours can follow, unless the run has one chunk. After any matrix, a stage
+that makes or reads a raster, such as `rasterize`, can follow only in a run of
+one chunk.
+
+This makes a model of the ground and takes it from the heights, without writing
+the model. One chunk takes all points, as these tiles are far apart:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "rasterize", "connect": "mesh", "uid": "ground", "res": 5},
+    {"algoname": "transform_with", "connect": "ground"},
+    {"algoname": "write_las", "output": "normalized.laz"}
+  ]
+}
+```
+
+This stores the height of each point above the lowest one near it, with the
+raster that the first example of `load_raster` writes:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "buffer": 50},
+    {"algoname": "reader"},
+    {"algoname": "add_attribute", "name": "HAG", "data_type": "int",
+     "description": "Height above ground"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "transform_with", "connect": "lowest",
+     "store_in_attribute": "HAG"},
+    {"algoname": "write_las", "output": "above_ground.laz"}
+  ]
+}
+```
 
 This turns the points by 90 degrees around the origin and shifts them:
 
@@ -1308,7 +1373,9 @@ This turns the points by 90 degrees around the origin and shifts them:
 }
 ```
 
-Unlike lasR: coordinates are rounded, not cut off.
+Unlike lasR: a chunk reads the cells of the raster that it needs beyond its
+points, so that heights at its edge are right; what is deleted or not sure is
+told; and coordinates moved by a matrix are rounded, not cut off.
 
 ### `triangulate`
 
@@ -1386,6 +1453,8 @@ It needs a reader before it.
   a warning.
 - Sources with GPS times of both encodings do not go into one file: that is an
   error, which says what to do.
+- Colours stay as they are. Files with colours of 8 bits and files with colours
+  of 16 that go into one file keep their numbers, up to 255 and up to 65,535.
 - Each chunk of the run is compressed by itself. One LAZ file of many very small
   chunks is therefore larger, by a quarter for chunks of 2,800 points.
 
@@ -1530,8 +1599,10 @@ of `info` go to standard error.
 | `stages` | Of each stage the points that came in and went out, and the seconds it took |
 | `plan` | The chunks, the buffer, and the estimates beside what was measured |
 | `memory`, `threads`, `seconds` | The budget and the peak in bytes, the threads, the time |
+| `seconds_syncing` | The time that the run waited for the disk to have its files, which is in that of no stage |
 | `io` | Requests, bytes, retries and waits, in total and for each server |
 | `failed_chunks`, `skipped_units`, `partial_files` | What `--keep-going`, `--allow-missing` and `--keep-partial` left |
+| `new_files` | The files of the run that had got their names when it failed; those of a chunk are with the chunk in `failed_chunks` |
 | `outside_bounds` | Points outside the box that the header of their file declares |
 | `warnings` | Every warning |
 
@@ -1554,7 +1625,7 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `transform_with` a raster or a triangulation | planned, phase 3 |
+| `transform_with` a triangulation | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

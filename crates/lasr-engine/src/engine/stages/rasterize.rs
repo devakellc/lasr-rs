@@ -1221,10 +1221,7 @@ impl Execute for Rasterize<'_, '_> {
         let at_once = 2 * run.pool().threads().get();
         let at_once = of_run.file.within(at_once, run.spare());
         let by = (run.files(), run.pool());
-        let (mut files, _) = self.write(&of_run.file, raster, to, by, at_once, &check)?;
-        // Waits for the disk while the run can still be stopped: once the files get their
-        // names it cannot (EN-45).
-        files.close()?;
+        let (files, _) = self.write(&of_run.file, raster, to, by, at_once, &check)?;
         sum.files = Some(files);
         Ok(())
     }

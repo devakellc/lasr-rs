@@ -17,6 +17,10 @@
 #                                             indexes
 #   tools/reference/run.sh noise [--check]    tests/golden/noise: the points that
 #                                             lasR classifies as noise
+#   tools/reference/run.sh transform_with [--check]
+#                                             tests/golden/transform_with:
+#                                             rasters with holes and what lasR's
+#                                             transform_with stores with them
 #   tools/reference/run.sh inputs [--check]   tests/golden/inputs: the fixtures
 #                                             as PDAL reads them
 #   tools/reference/run.sh lax [--check]      tests/golden/lax: what LASlib
@@ -55,7 +59,8 @@
 # for golden, tests/golden/csf for csf, tests/golden/grid for grid,
 # tests/golden/delaunay for delaunay,
 # tests/golden/raster_filters for filters, tests/golden/index for index,
-# tests/golden/noise for noise, tests/golden/inputs for inputs, tests/golden/lax
+# tests/golden/noise for noise, tests/golden/transform_with for transform_with,
+# tests/golden/inputs for inputs, tests/golden/lax
 # for lax, tests/golden/laz for laz, tests/golden/copc for copc,
 # tests/golden/info for info,
 # tests/golden/written for written, tests/golden/voxels for voxels,
@@ -95,6 +100,7 @@ case $step in
     filters) cmd="python3 tools/reference/raster_filter_cases.py"; writable=tests/golden/raster_filters ;;
     index) cmd="python3 tools/reference/index_cases.py"; writable=tests/golden/index ;;
     noise) cmd="python3 tools/reference/noise.py"; writable=tests/golden/noise ;;
+    transform_with) cmd="python3 tools/reference/transform_with.py"; writable=tests/golden/transform_with ;;
     inputs) cmd="python3 tools/reference/inputs.py"; writable=tests/golden/inputs ;;
     lax) cmd="python3 tools/reference/lax.py"; writable=tests/golden/lax ;;
     laz) cmd="python3 tools/reference/laz.py"; writable=tests/golden/laz ;;

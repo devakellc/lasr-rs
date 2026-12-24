@@ -270,11 +270,8 @@ impl Execute for WriteCog<'_, '_> {
             self.file.write(cells, pool, working, &mut scratch, out)
         })?;
         let aux = write_aux(run.files(), self.aux.as_ref(), self.file.aux_xml())?;
-        let mut files = Files { raster, aux };
-        // They wait for the disk while the run can still be stopped: `result` gives them
-        // their names and writes nothing.
-        files.close()?;
-        sum.files = Some(files);
+        // The engine sends them to the disk, and then `result` gives them their names.
+        sum.files = Some(Files { raster, aux });
         Ok(())
     }
 

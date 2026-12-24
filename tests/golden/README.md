@@ -40,6 +40,8 @@ tests/golden/
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
+  transform_with/          rasters with holes, and what lasR's transform_with
+                           stores with them (transform_with.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -291,7 +293,7 @@ heights. "Or one" is for cases too small for the share. For the cases here:
 
 | Cases | May differ | None by more than |
 |---|---|---|
-| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
+| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` but for the 33 cells that its header names | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
 | `dtm_lattice`, `chm_tin_first` | 1 cell in 1,000 outside the ranges above | |
 | `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
 | `load_raster_*` | no value, by more than 10⁻⁵ relative | |

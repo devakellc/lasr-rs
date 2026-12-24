@@ -16,13 +16,14 @@ use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
 use lasr_algo::focal::Window;
+use lasr_algo::lookup::PER_CELL;
 use lasr_algo::spikefree::Surface;
 use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
 use crate::engine::Triangulation;
-use crate::pipeline::{Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
+use crate::pipeline::{Metrics, Operation, Operator, Pipeline, PixelMethod, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -352,6 +353,9 @@ pub struct Memory {
     /// raster of a chunk that has a file of its own, and what a `spikefree` makes its
     /// cells in.
     pub per_area: f64,
+    /// For each unit of area of the raster that it takes from an earlier stage, which has
+    /// the cells of the buffer too.
+    pub taken_per_area: f64,
     /// The cloth that it lays over the core region and the buffer (ST-18).
     pub cloth: Option<csf::Parameters>,
     /// For each unit of area, that of the buffer included, the raster that it gives to
@@ -395,7 +399,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     describe_with(pipeline, |_| None)
 }
 
-/// As [`describe`], for a pipeline of which `cell_of` gives the size of the cells in the
+/// As [`describe`], for a pipeline of which `cell_of` gives the sides of the cells in the
 /// file of the `load_raster` at a place.
 ///
 /// # Panics
@@ -403,7 +407,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 /// When it does not, for one whose raster a stage takes.
 pub fn describe_with(
     pipeline: &Pipeline,
-    cell_of: impl Fn(usize) -> Option<f64>,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
 ) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
     let mut all: Vec<Description> = all
@@ -431,10 +435,10 @@ pub fn describe_with(
             if let (Operation::WriteCog { .. }, Some(from)) =
                 (stage.operation(), pipeline.connection(index))
                 && pipeline.stages()[from].operation().links().of_file
-                && let Some(cell) = cell(pipeline, from, &cell_of)
+                && let Some([width, height]) = sides(pipeline, from, &cell_of)
             {
                 // Its cells of the chunk, beside the window of the file.
-                description.memory.per_area = CELL / (cell * cell);
+                description.memory.per_area = CELL / (width * height);
             }
             if let (true, Operation::RasterizeTriangulation { res }) =
                 (pipeline.is_taken(index), stage.operation())
@@ -489,6 +493,16 @@ pub fn describe_with(
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
                 }
+                let sides = sides(pipeline, maker, &cell_of);
+                if let (Some([width, height]), Operation::TransformWith { operator, .. }) =
+                    (sides, stage.operation())
+                {
+                    // The new values beside the old, and where the nearest cell is found.
+                    description.memory.per_point += STORED;
+                    description.memory.taken_per_area = PER_CELL / (width * height);
+                    description.memory.compacts = *operator != Operator::Set;
+                }
+                // One cell more, of which the longer side counts.
                 description.buffer = cell(pipeline, maker, &cell_of).map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
@@ -503,6 +517,22 @@ pub fn describe_with(
         }
     }
     all
+}
+
+/// Whether a stage leaves no point the GPS time of its source: it gives every one another,
+/// or removes them.
+pub(crate) fn replaces_gps_times(stage: &Stage, attributes: &Attributes) -> bool {
+    let gps = canonical::GPS_TIME;
+    // With `=` a point without a value keeps what it has; the others delete it (ST-13).
+    let keeps_some = matches!(
+        stage.operation(),
+        Operation::TransformWith {
+            operator: Operator::Set,
+            ..
+        }
+    );
+    let is_all = !keeps_some && stage.filter().is_empty();
+    attributes.removes.contains(gps.name()) || (is_all && attributes.writes.contains(gps.name()))
 }
 
 /// The bytes that `pit_fill` needs for each cell beside its result: the cells it is
@@ -557,21 +587,32 @@ fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
     d.memory.per_area = per_cell / (res * res);
 }
 
-/// The size of the cells of the raster that a stage makes, `None` when it makes none.
-///
-/// Every operation is named, so that one that is new and makes a raster cannot be
-/// forgotten here: whoever takes its raster would read no buffer, without an error.
+/// The size of the cells of the raster that a stage makes, the longer side: how far beyond
+/// itself a stage needs points or cells that asks for one cell more. `None` when the stage
+/// makes none.
 pub(crate) fn cell(
     pipeline: &Pipeline,
     stage: usize,
-    cell_of: impl Fn(usize) -> Option<f64>,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
 ) -> Option<f64> {
+    sides(pipeline, stage, cell_of).map(|[width, height]| width.max(height))
+}
+
+/// The sides of the cells of the raster that a stage makes, `None` when it makes none.
+///
+/// Every operation is named, so that one that is new and makes a raster cannot be
+/// forgotten here: whoever takes its raster would read no buffer, without an error.
+fn sides(
+    pipeline: &Pipeline,
+    stage: usize,
+    cell_of: impl Fn(usize) -> Option<[f64; 2]>,
+) -> Option<[f64; 2]> {
     let operation = pipeline.stages()[stage].operation();
     let maker = pipeline.maker(stage);
     let cell = match pipeline.stages()[maker].operation() {
         Operation::Rasterize { res, .. }
         | Operation::RasterizeTriangulation { res }
-        | Operation::Spikefree { res, .. } => Some(*res),
+        | Operation::Spikefree { res, .. } => Some([*res; 2]),
         Operation::LoadRaster { .. } => cell_of(maker),
         // Of the raster that they take, whose stage is the one looked at.
         Operation::Focal { .. } | Operation::PitFill { .. } => None,
@@ -643,6 +684,10 @@ const SAMPLE: f64 = 16.0;
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
 
+/// The new value of a point for `transform_with`, 8 bytes at most, and 8 for the place of
+/// one without a value, which goes. With `=` none goes, and an `i32` that takes the scale
+/// of Z has its 4 bytes and the 4 that it had before.
+const STORED: f64 = 16.0;
 /// A value of a point.
 const VALUE: f64 = 8.0;
 
@@ -849,7 +894,8 @@ impl Description {
                 // Those of a raster or a triangulation; `describe` knows of a matrix.
                 let written = store_in.as_deref().unwrap_or(canonical::Z);
                 // A point without a value keeps what it has (ST-13).
-                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = Names::these(coordinates.into_iter().chain([written]));
                 d.attributes.writes = set([written]);
             }
             Operation::Spikefree { res, .. } => {

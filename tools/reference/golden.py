@@ -75,7 +75,7 @@ GOLDEN = REPO / "tests" / "golden"
 # This script neither compares nor removes them.
 OTHER_STEPS = ("cog", "copc", "csf", "delaunay", "geotiff", "geotiff_read",
                "grid", "index", "info", "inputs", "lax", "laz", "noise", "plan",
-               "raster_filters", "voxels", "written")
+               "raster_filters", "transform_with", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
