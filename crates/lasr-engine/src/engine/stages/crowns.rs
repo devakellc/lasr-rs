@@ -1,0 +1,449 @@
+//! `region_growing` (ST-32): the crowns of the trees of an earlier stage in the raster of
+//! another, of which `rasterize` writes the cells.
+//!
+//! The number of a tree is known when all chunks have ended (ST-30). Until then cells hold
+//! provisional numbers, in the store of the raster of the run or in a scratch file, and
+//! every file is written at the end of the run.
+
+use std::io;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use lasr_algo::cells::Cells;
+use lasr_algo::crowns::{self, Parameters, Seed, grow};
+use lasr_core::{Cell, Grid, NODATA, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
+
+use crate::describe::cell;
+use crate::engine::{Setup, StageChunk};
+use crate::output::{OutputError, OutputFiles, OutputPath, ScratchFile};
+use crate::pipeline::{ConnectKey, Operation};
+use crate::plan::Chunks;
+use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
+use crate::runner::Error;
+use crate::trees::{Finals, Tree, Trees};
+
+/// What a cell without a crown holds until the end of the run, so that of the chunks that
+/// write it the same one decides whether it has a crown and which.
+const NO_CROWN: f32 = -1.0;
+
+type Refusal = Box<dyn std::error::Error + Send + Sync>;
+
+/// What makes the cells.
+pub(super) struct Crowns {
+    parameters: Parameters,
+    /// The name of the band, that of the raster in which they grow, as in lasR.
+    name: [String; 1],
+    /// The place of the stage that makes this raster.
+    maker: usize,
+    res: f64,
+    /// Where the cells of the chunks wait that have a file each, once prepared.
+    waiting: Option<Waiting>,
+}
+
+/// What a chunk finds.
+#[derive(Default)]
+pub(super) struct Found {
+    /// The provisional numbers of the trees that its cells show.
+    pub(super) shown: Vec<u32>,
+    /// How many trees it owns that have no crown.
+    pub(super) without: u64,
+    /// Where its cells wait for its file.
+    pub(super) waits_at: Option<u64>,
+}
+
+impl Crowns {
+    /// `None` for another stage.
+    pub(super) fn new(
+        setup: &Setup<'_, '_>,
+        warnings: &mut Vec<String>,
+    ) -> Result<Option<Self>, Refusal> {
+        let &Operation::RegionGrowing {
+            th_tree,
+            th_seed,
+            th_cr,
+            max_cr,
+        } = setup.stage().operation()
+        else {
+            return Ok(None);
+        };
+        let pipeline = setup.plan().pipeline();
+        let from = |key| pipeline.connection(setup.index(), key);
+        let (Some(maker), Some(seeds)) = (from(ConnectKey::Connect1), from(ConnectKey::Connect2))
+        else {
+            return Err(Error::Misused("crowns without a raster or without trees").into());
+        };
+        let parameters = Parameters {
+            th_tree,
+            th_seed,
+            th_cr,
+            max_cr,
+        };
+        parameters.check()?;
+        let of = match pipeline.connection(seeds, ConnectKey::Connect) {
+            None => Some("the points"),
+            Some(of) if of != maker => Some("another raster"),
+            Some(_) => None,
+        };
+        if let Some(of) = of {
+            warnings.push(format!(
+                "{}: the crowns grow in the raster of `connect1`, but the trees of `connect2` \
+                 were found in {of}",
+                setup.name()
+            ));
+        }
+        let res = cell(pipeline, maker).ok_or(Error::Misused("a raster without cells"))?;
+        Ok(Some(Self {
+            parameters,
+            name: [pipeline.bands(maker).into_iter().next().unwrap_or_default()],
+            maker,
+            res,
+            waiting: None,
+        }))
+    }
+
+    pub(super) fn names(&self) -> &[String] {
+        &self.name
+    }
+
+    pub(super) fn maker(&self) -> usize {
+        self.maker
+    }
+
+    pub(super) fn res(&self) -> f64 {
+        self.res
+    }
+
+    /// The bytes that a chunk needs for the cells of its window, those around its region
+    /// included: their heights, what [`grow`] takes, and what the chunk gives. What goes by
+    /// the trees is added when they are known.
+    pub(super) fn memory(
+        &self,
+        chunks: &Chunks,
+        windows: &MergedCells,
+    ) -> Result<u64, lasr_core::Error> {
+        let mut most = 0;
+        for chunk in chunks.iter() {
+            most = most.max(windows.around(&chunk)?.block().len());
+        }
+        let cells = usize::try_from(most).unwrap_or(usize::MAX);
+        Ok(
+            crowns::bytes(cells, 0)
+                .saturating_add(most.saturating_mul(2 * size_of::<f32>() as u64)),
+        )
+    }
+
+    /// Creates the file in which cells wait, beside one of the outputs.
+    pub(super) fn prepare(
+        &mut self,
+        files: &OutputFiles,
+        beside: &OutputPath,
+    ) -> Result<(), OutputError> {
+        self.waiting = Some(Waiting {
+            file: files.scratch(beside)?,
+            end: AtomicU64::new(0),
+        });
+        Ok(())
+    }
+
+    fn waiting(&self) -> Result<&Waiting, Error> {
+        let waiting = self.waiting.as_ref();
+        waiting.ok_or(Error::Misused("crowns before the run is prepared"))
+    }
+
+    /// The cells that a chunk writes, with provisional numbers.
+    pub(super) fn of(
+        &self,
+        chunk: &StageChunk<'_>,
+        layout: &Layout,
+        cells: &ChunkCells,
+    ) -> Result<(Patch, Found), Error> {
+        let raster = chunk.connected_raster(ConnectKey::Connect1)?;
+        let trees: &Trees = chunk.connected(ConnectKey::Connect2)?;
+        let trees = trees.all();
+        let runner = chunk.runner();
+        runner.needs_more(crowns::bytes(0, trees.len()));
+        let stop = || runner.is_stopped();
+        let grown = runner.compute(|| self.grown(raster, trees, &stop))?;
+        let grown = grown.map_err(|error| match error {
+            crowns::Error::Stopped => Error::Stopped,
+            error => Error::Stage(Box::new(error)),
+        })?;
+
+        let block = cells.block();
+        let mut labels = vec![crowns::NONE; block.len() as usize];
+        written(raster, cells, |own, there| {
+            labels[own] = grown.labels[there]
+        });
+        let without = grown.without.iter();
+        let without = without.filter(|&&tree| trees[tree as usize].is_owned);
+        let without = without.count() as u64;
+        drop(grown.without);
+
+        // The trees with a cell here, in the order of the trees.
+        let mut numbers = vec![crowns::NONE; trees.len()];
+        for &label in labels.iter().filter(|&&label| label != crowns::NONE) {
+            numbers[label as usize] = 0;
+        }
+        let shown = trees.iter().zip(&numbers);
+        let shown = shown.filter(|(_, number)| **number != crowns::NONE);
+        let given = chunk
+            .numbers(ConnectKey::Connect2)?
+            .provisional(chunk.plan().place(), shown.map(|(tree, _)| tree))?;
+        let slots = numbers.iter_mut().filter(|number| **number != crowns::NONE);
+        for (slot, number) in slots.zip(&given) {
+            *slot = *number;
+        }
+        let value = |label: u32| match label {
+            crowns::NONE => NO_CROWN,
+            // Exact, below the most trees that there can be.
+            label => numbers[label as usize] as f32,
+        };
+        let values = labels.into_iter().map(value).collect();
+        let patch = Patch::of_values(layout, block.clone(), values);
+        let found = Found {
+            shown: given,
+            without,
+            waits_at: None,
+        };
+        Ok((patch, found))
+    }
+
+    /// The crowns in all cells of the window of a chunk.
+    fn grown(
+        &self,
+        raster: &dyn RasterView,
+        trees: &[Tree],
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<crowns::Crowns, crowns::Error> {
+        let (rows, cols) = (raster.rows(), raster.cols());
+        let mut heights = vec![NODATA; rows.len() * cols.len()];
+        raster.copy_block(0, rows.clone(), cols.clone(), &mut heights);
+        let cells = Cells::new(&heights, cols.len(), rows.len(), NODATA)
+            .unwrap_or_else(|error| unreachable!("{error}"));
+        let x = cols.clone().map(|col| {
+            let row = rows.start;
+            raster.centre(Cell { row, col })[0]
+        });
+        let y = rows.clone().map(|row| {
+            let col = cols.start;
+            raster.centre(Cell { row, col })[1]
+        });
+        let (x, y): (Vec<_>, Vec<_>) = (x.collect(), y.collect());
+        let seeds = trees.iter().map(|tree| {
+            // The Z of a top counts, by whatever attribute it is one, as in lasR.
+            let [x, y, height] = tree.place;
+            let cell = raster.cell(x, y);
+            let cell = cell.filter(|cell| rows.contains(&cell.row) && cols.contains(&cell.col));
+            Seed {
+                x,
+                y,
+                height,
+                cell: cell.map(|cell| Cell {
+                    row: cell.row - rows.start,
+                    col: cell.col - cols.start,
+                }),
+            }
+        });
+        let seeds: Vec<_> = seeds.collect();
+        grow(&cells, [&x, &y], &seeds, &self.parameters, stop)
+    }
+
+    /// Keeps the cells of a chunk for its file. Gives their place.
+    pub(super) fn wait(&self, store: &Store) -> Result<u64, Error> {
+        let waiting = self.waiting()?;
+        let grid = store.layout().grid();
+        let all = u64::from(grid.nrows()) * u64::from(grid.ncols()) * SIZE;
+        let first = waiting.end.fetch_add(all, Ordering::Relaxed);
+        // Without its space no chunk can go on.
+        let written = waiting.write(store, first);
+        written.map_err(|error| Error::Run(Box::new(error)))?;
+        Ok(first)
+    }
+
+    /// The cells that a chunk with this grid left at a place.
+    pub(super) fn waited(&self, grid: Grid, first: u64) -> Result<impl ReadTiles + '_, Error> {
+        Ok(Waited {
+            file: &self.waiting()?.file,
+            grid,
+            name: &self.name[0],
+            first,
+        })
+    }
+
+    /// What there is to say of trees without a crown.
+    pub(super) fn warning(&self, without: u64) -> Option<String> {
+        let (trees, their) = match without {
+            0 => return None,
+            1 => ("1 tree has".to_owned(), "its"),
+            _ => (format!("{without} trees have"), "their"),
+        };
+        Some(format!(
+            "{trees} no crown, because a higher one has {their} cell of the raster, or it has no \
+             data"
+        ))
+    }
+}
+
+/// Calls `each` with the place of every cell that a chunk writes, in its block and in the
+/// window of a raster over cells of the same lines, but for those beside the window. The
+/// raster can be another than that which is written: the cells are found by their centres,
+/// the rows and the columns each alone.
+fn written(raster: &dyn RasterView, cells: &ChunkCells, mut each: impl FnMut(usize, usize)) {
+    let block = cells.block();
+    let window = Block {
+        rows: raster.rows(),
+        cols: raster.cols(),
+    };
+    if block.is_empty() || window.is_empty() {
+        return;
+    }
+    // A row is one there with whatever column, but the window need not have that of the
+    // block.
+    let [x, y] = raster.centre(Cell {
+        row: window.rows.start,
+        col: window.cols.start,
+    });
+    let centre = |row, col| cells.grid().centre(Cell { row, col });
+    let cols = block.cols.clone().map(|col| {
+        let there = raster.cell(centre(block.rows.start, col)[0], y)?.col;
+        let there = window.cols.contains(&there).then_some(there)?;
+        Some((there - window.cols.start) as usize)
+    });
+    let cols: Vec<_> = cols.collect();
+    let mut first = 0;
+    for row in block.rows.clone() {
+        let there = raster.cell(x, centre(row, block.cols.start)[1]);
+        let there = there.map(|cell| cell.row);
+        if let Some(there) = there.filter(|row| window.rows.contains(row)) {
+            let before = (there - window.rows.start) as usize * window.cols.len();
+            for (at, (col, there)) in block.cols.clone().zip(&cols).enumerate() {
+                if let (Some(there), Some(_)) = (there, cells.rank(Cell { row, col })) {
+                    each(first + at, before + there);
+                }
+            }
+        }
+        first += block.cols.len();
+    }
+}
+
+/// The bytes of a cell.
+const SIZE: u64 = size_of::<f32>() as u64;
+
+/// The cells of chunks until their files are written: for each chunk those of its grid,
+/// tile after tile, without what the tiles have beyond it.
+struct Waiting {
+    file: ScratchFile,
+    /// The end of what is given away.
+    end: AtomicU64,
+}
+
+/// The rows and columns of the grid that a tile holds, and the cells before it.
+fn part(grid: &Grid, tile: Tile) -> ([usize; 2], u64) {
+    let of = |at: u32, all: u32| {
+        let first = at * TILE_SIZE;
+        (first, (all - first).min(TILE_SIZE))
+    };
+    let (row, rows) = of(tile.row, grid.nrows());
+    let (col, cols) = of(tile.col, grid.ncols());
+    let before = u64::from(row) * u64::from(grid.ncols()) + u64::from(rows) * u64::from(col);
+    ([rows as usize, cols as usize], before)
+}
+
+impl Waiting {
+    fn write(&self, store: &Store, first: u64) -> io::Result<()> {
+        let grid = store.layout().grid();
+        let mut cells = vec![NODATA; TILE_CELLS];
+        let mut bytes = Vec::new();
+        for row in 0..grid.tile_rows() {
+            for col in 0..grid.tile_cols() {
+                let tile = Tile { row, col };
+                if !store.read_tile(0, tile, &mut cells)? {
+                    cells.fill(NODATA);
+                }
+                let ([rows, cols], before) = part(grid, tile);
+                bytes.clear();
+                for row in cells.chunks(TILE_SIZE as usize).take(rows) {
+                    let row = row[..cols].iter();
+                    bytes.extend(row.flat_map(|value| value.to_le_bytes()));
+                }
+                self.file.write_all_at(&bytes, first + before * SIZE)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Waited<'a> {
+    file: &'a ScratchFile,
+    grid: Grid,
+    name: &'a str,
+    first: u64,
+}
+
+impl ReadTiles for Waited<'_> {
+    fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    fn band_count(&self) -> usize {
+        1
+    }
+
+    fn band_name(&self, _: usize) -> &str {
+        self.name
+    }
+
+    fn read_tile(&self, _: usize, tile: Tile, cells: &mut [f32]) -> io::Result<bool> {
+        let ([rows, cols], before) = part(&self.grid, tile);
+        let mut bytes = vec![0; rows * cols * SIZE as usize];
+        let at = self.first + before * SIZE;
+        self.file.read_exact_at(&mut bytes, at)?;
+        cells.fill(NODATA);
+        let (values, _) = bytes.as_chunks();
+        let to = cells.chunks_mut(TILE_SIZE as usize);
+        for (to, from) in to.zip(values.chunks(cols)) {
+            for (to, from) in to.iter_mut().zip(from) {
+                *to = f32::from_le_bytes(*from);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Cells with the numbers that the trees have in the end.
+pub(super) struct Numbered<'a> {
+    pub(super) cells: &'a dyn ReadTiles,
+    pub(super) numbers: &'a Finals,
+}
+
+impl ReadTiles for Numbered<'_> {
+    fn grid(&self) -> &Grid {
+        self.cells.grid()
+    }
+
+    fn band_count(&self) -> usize {
+        self.cells.band_count()
+    }
+
+    fn band_name(&self, band: usize) -> &str {
+        self.cells.band_name(band)
+    }
+
+    fn read_tile(&self, band: usize, tile: Tile, cells: &mut [f32]) -> io::Result<bool> {
+        if !self.cells.read_tile(band, tile, cells)? {
+            return Ok(false);
+        }
+        let mut any = false;
+        for cell in cells.iter_mut().filter(|cell| **cell != NODATA) {
+            if *cell == NO_CROWN {
+                *cell = NODATA;
+                continue;
+            }
+            let number = self.numbers.of(*cell as u32);
+            let number = number.ok_or_else(|| io::Error::other("a crown of no tree"))?;
+            // Exact, as the provisional one.
+            *cell = number as f32;
+            any = true;
+        }
+        Ok(any)
+    }
+}

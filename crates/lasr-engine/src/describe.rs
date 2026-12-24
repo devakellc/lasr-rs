@@ -416,7 +416,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+pub(crate) fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
         Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => Some(*res),

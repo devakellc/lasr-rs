@@ -3,6 +3,7 @@
 
 mod attributes;
 mod cloth;
+mod crowns;
 mod delete;
 mod info;
 mod interpolate;
@@ -108,7 +109,9 @@ pub(super) fn made<'p, 'c: 'p>(
             max_edge,
             attribute,
         } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
-        Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. } => {
+        Operation::Rasterize { .. }
+        | Operation::RasterizeTriangulation { .. }
+        | Operation::RegionGrowing { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
@@ -144,9 +147,7 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))
         }
-        Operation::TransformWith { .. }
-        | Operation::LocalMaximum { .. }
-        | Operation::RegionGrowing { .. } => {
+        Operation::TransformWith { .. } | Operation::LocalMaximum { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),
