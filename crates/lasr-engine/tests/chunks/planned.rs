@@ -151,6 +151,11 @@ impl<'p, 'c> Units<'p, 'c> {
                                 file.decode_units(of, &bytes, &selected).unwrap()
                             }
                         };
+                        // Pieces that an index chose hold what it says.
+                        if let Some(candidates) = &units.candidates {
+                            let records = [piece.records()];
+                            file.check_candidates(&records, &cloud, candidates).unwrap();
+                        }
                         if self.learns {
                             let found = StoredBox::of(&cloud);
                             plain.boxes().learn(&piece.records(), found);

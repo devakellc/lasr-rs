@@ -34,6 +34,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Schema};
+use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
@@ -150,6 +151,8 @@ struct Slot<'c> {
     readers: u32,
     /// Whether it was found to have no octree that can be used.
     is_plain: bool,
+    /// Why it cannot be opened, when that is of the source itself.
+    failed: Option<Arc<lasr_io::Error>>,
 }
 
 /// The most sources that stay open from the time the run is planned, so that
@@ -328,6 +331,20 @@ impl<'c> ReadPlan<'c> {
             }
         }
         self.catalog.fill_those(self.sources, |index| read[index])?;
+        // The hierarchy of a local dataset is read whole before its first chunk
+        // (D133): now, so that a damaged page shows before a file is written.
+        for index in (0..read.len()).filter(|&index| read[index]) {
+            let source = &self.catalog.sources()[index];
+            if let Some(dataset) = source.ept()
+                && !source.location().is_remote()
+            {
+                let root = EptQuery {
+                    region: None,
+                    depth: Some(0),
+                };
+                dataset.nodes(self.sources, &root)?;
+            }
+        }
         if depth(self.pipeline).is_some() {
             let plain = (0..read.len()).find(|&i| read[i] && !self.has_octree(i));
             if let Some(index) = plain {
@@ -620,15 +637,27 @@ impl<'c> ReadPlan<'c> {
     ///
     /// # Errors
     ///
-    /// Those of [`OpenSource::open`]. The next call tries again.
+    /// Those of [`OpenSource::open`]. One that is of this source alone, such as
+    /// damage, is given again by every later call, and the source not asked
+    /// for; after one that concerns the run the next call tries again.
     pub fn source(&self, index: usize) -> Result<SharedSource<'c>, ReadError> {
         let mut slot = lock(&self.slots[index]);
         if let Some(open) = &slot.open {
             return Ok(Arc::clone(open));
         }
+        if let Some(error) = &slot.failed {
+            return Err(ReadError::Unopened(Arc::clone(error)));
+        }
         let depth = depth(self.pipeline);
         let missing = self.settings.allow_missing;
-        let (open, warnings) = OpenSource::open(self.catalog, index, self.sources, depth, missing)?;
+        let opened = OpenSource::open(self.catalog, index, self.sources, depth, missing);
+        let (open, warnings) = match opened {
+            Err(ReadError::Source(error)) if !error.concerns_run() => {
+                let error = slot.failed.insert(Arc::new(error));
+                return Err(ReadError::Unopened(Arc::clone(error)));
+            }
+            opened => opened?,
+        };
         let open = Arc::new(open);
         slot.open = Some(Arc::clone(&open));
         slot.is_plain = matches!(open.reader(), Reader::Plain(_));
@@ -642,8 +671,8 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// Opens those of these sources that are not, side by side: a remote file
-    /// takes round trips, during which the others can be asked for. Gives the
-    /// errors.
+    /// takes round trips, during which the others can be asked for. After an
+    /// error that concerns the run no more are asked for. Gives the errors.
     fn open(&self, sources: &[usize]) -> HashMap<usize, ReadError> {
         let is_closed = |i: &&usize| lock(&self.slots[**i]).open.is_none();
         let closed: Vec<usize> = sources.iter().filter(is_closed).copied().collect();
@@ -652,6 +681,9 @@ impl<'c> ReadPlan<'c> {
         let work = || {
             while let Some(&index) = closed.get(next.fetch_add(1, Ordering::Relaxed)) {
                 if let Err(error) = self.source(index) {
+                    if error.concerns_run() {
+                        next.store(closed.len(), Ordering::Relaxed);
+                    }
                     lock::<HashMap<_, _>>(&errors).insert(index, error);
                 }
             }
@@ -795,5 +827,18 @@ impl<'c> ReadPlan<'c> {
             batch: whole_number(batch),
             per_point,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_number;
+
+    #[test]
+    fn what_is_no_number_is_the_largest() {
+        assert_eq!(whole_number(f64::NAN), u64::MAX);
+        assert_eq!(whole_number(f64::INFINITY), u64::MAX);
+        assert_eq!(whole_number(f64::NEG_INFINITY), 0);
+        assert_eq!(whole_number(1.5), 2);
     }
 }

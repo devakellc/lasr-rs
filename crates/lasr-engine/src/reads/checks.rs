@@ -368,6 +368,22 @@ fn most_points(
     if all <= MAX_POINTS {
         return Ok(());
     }
+    if points_at_most(plan, chunk, densities)? > MAX_POINTS as f64 {
+        plan.units(chunk)?;
+    }
+    Ok(())
+}
+
+/// The points that a chunk may hold, by the counts of the nodes of its local
+/// octrees and [`DENSER`] times the share of the box of a remote one.
+fn points_at_most(
+    plan: &ReadPlan<'_>,
+    chunk: &Chunk,
+    densities: &mut HashMap<usize, Density>,
+) -> Result<f64, ReadError> {
+    let sources = plan.catalog.sources();
+    let is_near =
+        |index: usize| !sources[index].location().is_remote() || chunk.region(index).is_none();
     let mut most = 0.0;
     for source in chunk.sources() {
         let index = source.index;
@@ -397,10 +413,7 @@ fn most_points(
             kept
         };
     }
-    if most > MAX_POINTS as f64 {
-        plan.units(chunk)?;
-    }
-    Ok(())
+    Ok(most)
 }
 
 /// Claims every file that the run writes, but for those of the chunks that are
@@ -444,4 +457,40 @@ pub(super) fn outputs(
         outputs.stages.push(files);
     }
     Ok((outputs, claims))
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+    use serde_json::json;
+
+    use super::*;
+    use crate::reads::ReadSettings;
+
+    /// The points of a chunk of a local file are those that its nodes give, and
+    /// no multiple of them (DM-12, OQ-179).
+    #[test]
+    fn the_nodes_of_a_local_file_are_counted_as_they_are() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [format!("{root}/pdrf6/dataset.copc.laz")],
+             "chunk": 20.0},
+            {"algoname": "reader"},
+            {"algoname": "summarise", "metrics": ["count"]},
+        ]});
+        let read = crate::pipeline::read(text.to_string().as_bytes()).unwrap();
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&read.pipeline.catalog().files, &sources).unwrap();
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(&read.pipeline, &catalog, &sources, settings, &[]).unwrap();
+        let mut densities = HashMap::new();
+        let mut all = 0.0;
+        for chunk in plan.chunks().iter() {
+            let most = points_at_most(&plan, &chunk, &mut densities).unwrap();
+            let kept = plan.units(&chunk).unwrap().estimate.reads.kept;
+            assert!((most - kept).abs() <= 1e-6 * kept, "{most} {kept}");
+            all += most;
+        }
+        assert!(plan.chunks().len() > 1 && all > 0.0);
+    }
 }

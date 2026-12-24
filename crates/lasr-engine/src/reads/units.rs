@@ -58,6 +58,8 @@ pub struct Plain {
     file: Arc<LasFile>,
     /// Its pieces, one list for every chunk.
     pieces: Arc<[FilePiece]>,
+    /// Whether one of them is made of several chunks.
+    joined: bool,
     /// The index in the `.lax` file beside it, when it can be used (IO-48).
     lax: Option<LaxIndex>,
     /// Where the points of its pieces lie, as far as is known (IO-49).
@@ -70,10 +72,7 @@ impl Plain {
     fn new(file: LasFile, with_index: bool) -> Result<(Self, Option<Warning>), Error> {
         let [x, y, _] = file.schema().coordinates();
         let pieces = pieces(&file)?;
-        // An index names records, which are read by the chunk that holds them:
-        // not where chunks are taken together.
-        let one_each = pieces.iter().all(|piece| !piece.is_several());
-        let (lax, warning) = if with_index && one_each {
+        let (lax, warning) = if with_index {
             file.lax_index()
         } else {
             (None, None)
@@ -81,6 +80,7 @@ impl Plain {
         let plain = Self {
             boxes: PieceBoxes::new([x, y], Arc::clone(&pieces)),
             file: Arc::new(file),
+            joined: pieces.iter().any(FilePiece::is_several),
             pieces,
             lax,
         };
@@ -254,8 +254,11 @@ impl Estimate {
 pub struct SourceUnits {
     /// The units.
     pub units: Vec<ChunkUnit>,
-    /// The candidates that the units of an indexed file read, by which the
-    /// points are checked (`LasFile::read_candidates`).
+    /// The candidates that the index of a file gave, by which the points of its
+    /// units are checked, or an index of other points loses some:
+    /// `LasFile::read_candidates` does it for [`ReadUnit::Candidates`], and
+    /// `LasFile::check_candidates` is to be called with the records and the
+    /// points of each [`ReadUnit::Piece`], decoded whole.
     pub candidates: Option<Candidates>,
     /// What they come to.
     pub estimate: Estimate,
@@ -562,10 +565,15 @@ impl<'c> OpenSource<'c> {
             out.units.push(ChunkUnit { unit, core, bytes });
             Ok::<_, Error>(())
         };
-        if let (Some(lax), Some(region)) = (&plain.lax, region) {
+        // What an index says of the region, and of the core region.
+        let indexed = plain.lax.as_ref().zip(region).map(|(lax, region)| {
             let selected = as_stored(file);
-            let candidates = file.candidates(lax, &region, &selected);
-            let of_core = part.map(|core| file.candidates(lax, &core, &selected));
+            let of = |region: &Region| file.candidates(lax, region, &selected);
+            (of(&region), part.as_ref().map(of), selected)
+        });
+        if !plain.joined
+            && let Some((candidates, of_core, selected)) = indexed
+        {
             for read in file.candidate_reads(&candidates, &selected)? {
                 let core = of_core.as_ref().map_or(all_core, |core| {
                     read.records().iter().any(|r| meets(core.intervals(), r))
@@ -581,18 +589,36 @@ impl<'c> OpenSource<'c> {
             out.candidates = Some(candidates);
             return Ok(());
         }
+        // Of chunks taken together an index says which pieces to decode. They are
+        // decoded whole, as those that other chunks need too.
+        let in_index = |of: Option<&Candidates>, piece: &FilePiece| {
+            of.is_none_or(|of| meets(of.intervals(), &piece.records()))
+        };
+        let (candidates, of_core) = match indexed {
+            Some((candidates, of_core, _)) => (Some(candidates), of_core),
+            None => (None, None),
+        };
         // By the boxes of the pieces, once each is known.
         let mut by_boxes = Some(0.0);
         for (at, piece) in plain.boxes.holding(region.as_ref()) {
-            let core = part.map_or(all_core, |core| plain.boxes.may_hold_at(at, Some(&core)));
+            if !in_index(candidates.as_ref(), piece) {
+                continue;
+            }
+            let core = part.map_or(all_core, |core| {
+                in_index(of_core.as_ref(), piece) && plain.boxes.may_hold_at(at, Some(&core))
+            });
             by_boxes = by_boxes.zip(plain.boxes.known_box(at)).map(|(sum, found)| {
                 let share = share(found, region.as_ref()) * UNEVEN;
                 sum + piece.points() as f64 * share.min(1.0)
             });
             push(ReadUnit::Piece(piece.clone()), core, &mut out.estimate)?;
         }
-        let kept = by_boxes.unwrap_or(by_area);
+        let mut kept = by_boxes.unwrap_or(by_area);
+        if let Some(candidates) = &candidates {
+            kept = kept.min(candidates.records() as f64);
+        }
         out.estimate.kept = kept.min(out.estimate.decoded as f64);
+        out.candidates = candidates;
         Ok(())
     }
 }

@@ -19,6 +19,7 @@ struct Shared {
     delay: Mutex<Duration>,
     /// The requests that wait now, and the most that did.
     waiting: Mutex<[usize; 2]>,
+    failing: Mutex<bool>,
 }
 
 /// It serves until the process of the tests ends.
@@ -55,6 +56,11 @@ impl Server {
     /// Lets every answer wait from now on, as a server far away does.
     pub fn delay(&self, by: Duration) {
         *self.shared.delay.lock().unwrap() = by;
+    }
+
+    /// Answers 503 to everything, or no longer.
+    pub fn fail(&self, on: bool) {
+        *self.shared.failing.lock().unwrap() = on;
     }
 
     /// The most requests that waited at once.
@@ -117,7 +123,9 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
             thread::sleep(delay);
             wait(-1);
         }
+        let failing = *shared.failing.lock().unwrap();
         let (head, body) = match (&object, asked_range) {
+            _ if failing => ("503 Service Unavailable".to_owned(), &[][..]),
             (None, _) => ("404 Not Found".to_owned(), &[][..]),
             (Some(object), None) => ("200 OK".to_owned(), &object[..]),
             (Some(object), Some(value)) => {
