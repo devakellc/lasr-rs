@@ -464,6 +464,57 @@ fn stages_that_classify_noise() {
     }
 }
 
+/// ST-31: what `local_maximum` reads, writes and needs, among points and among cells.
+#[test]
+fn the_tops_of_trees() {
+    let table = json!({"ws_lut": [2, 9, 5], "filter": ["UserData > 1"],
+        "use_attribute": "Amplitude", "store_in_attribute": "top"});
+    let found = form("local_maximum", table);
+    // Half of the largest window, wherever it is in the table.
+    let need = BufferNeed {
+        cell: 4.5,
+        ..BufferNeed::of(4.5)
+    };
+    assert_eq!(found.buffer, Some(need));
+    assert_eq!(found.loads, Some(Loads::Neighbours));
+    let expected = names(&["X", "Y", "Z", "Amplitude", "UserData"]);
+    assert_eq!(found.attributes.reads, expected);
+    assert!(found.attributes.writes.iter().eq(["top"]));
+    assert_eq!((found.product, found.result_key), (Product::Trees, None));
+    assert!(found.memory.per_point > 0.0);
+    let more = json!({"record_attributes": true, "output": "a.geojson"});
+    let found = form("local_maximum", more);
+    let expected = [
+        "X",
+        "Y",
+        "Z",
+        "Intensity",
+        "gpstime",
+        "ReturnNumber",
+        "Classification",
+        "ScanAngle",
+    ];
+    assert_eq!(found.attributes.reads, names(&expected));
+    assert_eq!(found.result_key, Some("local_maximum"));
+
+    let pipeline = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": "a.las"},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "res": 2, "method": "max", "uid": "r"},
+        {"algoname": "local_maximum", "ws": 7, "connect": "r"},
+    ]});
+    let found = describe(&read(&pipeline).unwrap().pipeline).pop().unwrap();
+    assert_eq!(found.loads, Some(Loads::Connection));
+    // A cell more, for those that the window touches.
+    let need = BufferNeed {
+        cell: 2.0,
+        ..BufferNeed::of(5.5)
+    };
+    assert_eq!(found.buffer, Some(need));
+    assert!(!found.needs_order && found.attributes.reads == names(&[]));
+    assert!(found.memory.per_area > 0.0 && found.memory.per_point == 0.0);
+}
+
 #[test]
 fn what_depends_on_the_order_of_the_points() {
     for (name, more, expected) in [
@@ -494,6 +545,7 @@ fn what_depends_on_the_order_of_the_points() {
         ("classify_with_csf", json!({}), true),
         ("classify_with_sor", json!({}), true),
         ("classify_with_ipf", json!({}), false),
+        ("local_maximum", json!({}), true),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,

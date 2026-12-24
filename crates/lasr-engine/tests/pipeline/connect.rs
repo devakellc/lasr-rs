@@ -123,6 +123,105 @@ fn crowns_are_taken_as_labels_alone() {
     }
 }
 
+/// ST-31, D374: what only points have is refused where the cells of a raster are looked at.
+#[test]
+fn tops_of_cells_take_nothing_of_points() {
+    let tops = |more: Value| {
+        let mut stage = json!({"algoname": "local_maximum", "ws": 3, "connect": "a"});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        [raster("a"), stage]
+    };
+    for (more, named) in [
+        (json!({"filter": "Z > 2"}), "`min_height`"),
+        (json!({"use_attribute": "Intensity"}), "`use_attribute`"),
+        (json!({"record_attributes": true}), "`record_attributes`"),
+        (json!({"store_in_attribute": "A"}), "`store_in_attribute`"),
+    ] {
+        let message = refusal(&after_reader(&tops(more)));
+        assert!(
+            message.contains("'local_maximum': with `connect`"),
+            "{message}"
+        );
+        assert!(message.contains(named), "{message}");
+    }
+    // As lasR's writes them, with nothing in them.
+    let empty = json!({"filter": [""], "use_attribute": "Z", "record_attributes": false,
+        "store_in_attribute": ""});
+    assert_eq!(piped(&tops(empty)).stages().len(), 3);
+}
+
+/// EN-1, ST-32: each of the two connections of a stage is told by its key.
+#[test]
+fn each_of_two_connections_is_checked() {
+    let trees = |uid: &str| json!({"algoname": "local_maximum", "ws": 3, "uid": uid});
+    let grow = |more: Value| {
+        let mut stage = json!({"algoname": "region_growing"});
+        let more = more.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(more);
+        stage
+    };
+    let both = |first: &str, second: &str| grow(json!({"connect1": first, "connect2": second}));
+    let name = "'region_growing': ";
+    for (stages, expected) in [
+        (
+            vec![raster("a"), grow(json!({"connect1": "a"}))],
+            "`connect2`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
+            vec![trees("t"), grow(json!({"connect2": "t"}))],
+            "`connect1`, the `uid` of an earlier stage that makes a raster, is missing",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("x", "t")],
+            "`connect1` names 'x', and no stage has this `uid`",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("a", "x")],
+            "`connect2` names 'x', and no stage has this `uid`",
+        ),
+        (
+            vec![raster("a"), both("a", "t"), trees("t")],
+            "`connect2` names stage 4, 'local_maximum', which comes after it",
+        ),
+        (
+            vec![trees("t"), both("a", "t"), raster("a")],
+            "`connect1` names stage 4, 'rasterize', which comes after it",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("t", "a")],
+            "`connect1` names stage 3, 'local_maximum', which makes trees, and it takes a raster",
+        ),
+        (
+            vec![raster("a"), trees("t"), both("a", "a")],
+            "`connect2` names stage 2, 'rasterize', which makes a raster, and it takes trees",
+        ),
+        (
+            vec![
+                raster("a"),
+                matrix("m"),
+                transform("m"),
+                trees("t"),
+                both("a", "t"),
+            ],
+            "`connect1` names stage 2, 'rasterize', whose raster has the coordinates that the \
+             points had before stage 4, 'transform_with' moved them by a matrix",
+        ),
+    ] {
+        let message = refusal(&after_reader(&stages));
+        assert!(
+            message.contains(name) && message.ends_with(expected),
+            "{message}\nnot\n{expected}"
+        );
+    }
+    // Two connections to one kind of stage each, in either order.
+    let connected = piped(&[trees("t"), raster("a"), both("a", "t")]);
+    let named = |key| connected.connection(3, key);
+    assert_eq!(named(ConnectKey::Connect1), Some(2));
+    assert_eq!(named(ConnectKey::Connect2), Some(1));
+    assert_eq!(named(ConnectKey::Connect), None);
+}
+
 /// A stage made by the library is checked like one of a document.
 #[test]
 fn a_pipeline_of_the_library_is_checked_too() {

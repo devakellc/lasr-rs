@@ -220,6 +220,29 @@ fn construct(json: &Value) -> Stage {
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
         }
+        "local_maximum" => {
+            let ws = number(take("ws"));
+            let windows = match json.get("ws_lut") {
+                Some(_) => {
+                    let [min, step] = ["ws_lut_min", "ws_lut_step"].map(|k| number(take(k)));
+                    Windows::table(min, step, numbers(take("ws_lut")))
+                }
+                None => Windows::fixed(ws),
+            };
+            let (windows, min_height) = (windows.unwrap(), number(take("min_height")));
+            if json.get("connect").is_some() {
+                assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+                let connect = string(take("connect"));
+                stages::local_maximum_raster(connect, windows, min_height, output)
+            } else {
+                let [attribute, store] =
+                    ["use_attribute", "store_in_attribute"].map(|k| string(take(k)));
+                let record = boolean(take("record_attributes"));
+                let store = Some(store).filter(|name| !name.is_empty());
+                let ws = windows;
+                stages::local_maximum(ws, min_height, &filter, output, attribute, record, store)
+            }
+        }
         "sampling_voxel" => {
             assert_eq!(take("method"), "random");
             stages::sampling_voxel(number(take("res")), &filter, whole(take("shuffle_size")))

@@ -381,6 +381,8 @@ pub struct Mark {
     features: u64,
     bounds: Option<[f64; 4]>,
     too_large: u64,
+    /// How often something was taken back before.
+    taken: u64,
 }
 
 /// Writes the features of a file to `W`, a new file or bytes in memory. Numbers
@@ -418,6 +420,7 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
                 features: 0,
                 bounds: None,
                 too_large: 0,
+                taken: 0,
             },
             plan,
             failed: false,
@@ -519,16 +522,23 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
     }
 
     /// Takes the features back that were written since `mark`, a mark of this
-    /// writer: the next ones go in their place. The output may be longer than
+    /// writer: the next ones go in their place. Every mark made before is void
+    /// then, this one too. The output may be longer than
     /// the file then: after [`finish`](Self::finish) the caller cuts it to
     /// [`Written::bytes`].
     ///
     /// # Errors
     ///
-    /// A file one of whose writes failed; a mark beyond its end; the errors of
-    /// the output.
+    /// A file one of whose writes failed; a mark that is void or beyond its end; the
+    /// errors of the output.
     pub fn take_back(&mut self, mark: &Mark) -> Result<(), Error> {
         self.is_whole()?;
+        let taken = self.written.taken;
+        if mark.taken != taken {
+            return Err(self
+                .plan
+                .failed("features before the place to come back to were taken back".into()));
+        }
         if mark.at > self.written.at {
             return Err(self
                 .plan
@@ -540,7 +550,10 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
             sought.map_err(|e| self.plan.io(e))?;
             self.failed = false;
         }
-        self.written = *mark;
+        self.written = Mark {
+            taken: taken + 1,
+            ..*mark
+        };
         Ok(())
     }
 
@@ -568,6 +581,7 @@ impl<W: Write + Seek> GeoJsonWriter<W> {
             features: written,
             bounds,
             too_large,
+            taken: _,
         } = self.written;
         if written != features {
             return Err(self.plan.failed(format!(

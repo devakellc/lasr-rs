@@ -151,10 +151,6 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
-                Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
-                Operation::RegionGrowing { .. } if stage.output().is_some() => {
-                    Some("region_growing")
-                }
                 Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. }
                     if stage.output().is_some() =>
                 {

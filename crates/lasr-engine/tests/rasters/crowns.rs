@@ -680,6 +680,20 @@ fn a_later_stage_takes_the_numbers_of_the_file() {
         .map(|t| t.1 as u32)
         .collect();
     assert!((*numbers.last().unwrap() as usize) < tops.len());
+    // Those of trees beside the chunk follow the features, without a gap.
+    let shown = image.bands[0].1.iter().filter(|&&v| v != NODATA);
+    let shown: BTreeSet<usize> = shown.map(|&v| v as usize).collect();
+    let bounds = |[x, y, _]: &[f64; 3]| {
+        let centre = grid.centre(Cell {
+            row: grid.nrows() / 2,
+            col: grid.ncols() / 2,
+        });
+        (x - centre[0]).abs().max((y - centre[1]).abs()) <= 12.3 + RES
+    };
+    let features = tops.iter().filter(|top| bounds(top)).count();
+    let last: Vec<usize> = shown.range(features..).copied().collect();
+    let expected: Vec<usize> = (features..features + last.len()).collect();
+    assert!(!last.is_empty() && last == expected, "{features}: {last:?}");
     let (made, alone) = run("", &Dir::new());
     assert!(made.ended.results.is_empty());
     assert_eq!(alone, taken);
@@ -1052,15 +1066,9 @@ fn large_fixtures_crowns_of_found_tops_are_those_of_lasr() {
         ("crowns_megaplot", "crowns_megaplot.tif", 205),
     ] {
         let dir = Dir::new();
-        let mut document: Value = serde_json::from_str(&of_case(id, 0.0, &dir)).unwrap();
-        for stage in document["pipeline"].as_array_mut().unwrap() {
-            if stage["algoname"] == "local_maximum" {
-                stage["output"] = json!("");
-            }
-        }
         let mut runs = Runs::new(From::Points, &[], WAYS[1]);
         runs.finds = true;
-        let made = runs.made(&document.to_string(), &dir).well();
+        let made = runs.made(&of_case(id, 0.0, &dir), &dir).well();
         let (ours, lasr) = (made.image(file).bands.remove(0).1, cells_of_lasr(id, file));
         assert_eq!(ours.len(), lasr.len());
         // How many cells the crowns of the two share.
@@ -1068,14 +1076,29 @@ fn large_fixtures_crowns_of_found_tops_are_those_of_lasr() {
         for (a, b) in lasr.iter().zip(&ours) {
             *shared.entry((*a as i32, *b as i32)).or_default() += 1;
         }
-        // Each crown here is that crown of lasR with which it shares the most.
-        let mut of = BTreeMap::<i32, (usize, i32)>::new();
+        // The crown of lasR whose top lies in the same place. Of a top that lasR leaves out of
+        // its file (V383) that with which it shares the most.
+        let found: Value = serde_json::from_slice(&made.files["tops.geojson"]).unwrap();
+        let mut of = BTreeMap::from([(NODATA as i32, (0, NODATA as i32))]);
+        let tops = tops_of_lasr(id);
+        for feature in found["features"].as_array().unwrap() {
+            let place = &feature["geometry"]["coordinates"];
+            let is_there = |top: &[f64; 3]| (0..2).all(|i| place[i].as_f64() == Some(top[i]));
+            if let Some(top) = tops.iter().position(is_there) {
+                of.insert(feature["id"].as_i64().unwrap() as i32, (0, top as i32));
+            }
+        }
         for (&(a, b), &count) in &shared {
-            let best = of.entry(b).or_insert((count, a));
-            *best = (*best).max((count, a));
+            if a >= tops.len() as i32 && of.get(&b).is_none_or(|&(most, _)| most < count) {
+                let is_known = of.get(&b).is_some_and(|&(most, _)| most == 0);
+                if !is_known {
+                    of.insert(b, (count, a));
+                }
+            }
         }
         let differs = lasr.iter().zip(&ours);
-        let differs = differs.filter(|(a, b)| of[&(**b as i32)].1 != **a as i32);
+        let differs =
+            differs.filter(|(a, b)| of.get(&(**b as i32)).is_none_or(|of| of.1 != **a as i32));
         let in_crowns = lasr.iter().filter(|&&value| value != NODATA).count();
         println!("{id}: {} of {in_crowns}", differs.clone().count());
         assert_eq!(differs.count(), others, "{id}");
