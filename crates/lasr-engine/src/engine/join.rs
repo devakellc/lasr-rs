@@ -102,8 +102,17 @@ impl<'e, 'c> Joined<'e, 'c> {
                 finished.map_err(|error| named(error, || name(pipeline, stage)))?;
             }
         }
-        // From here on the files of the run get their names, all or none.
-        check()?;
+        // Whatever the stages have written goes to the disk, and only then is the run
+        // asked for the last time: from here on its files get their names, all or none.
+        let outputs = self.plan.outputs();
+        self.run.files.sync(&check, &|error, output| {
+            let mut stages = 0..self.sums.len();
+            let of = stages.find(|&k| outputs.at_the_end(k).any(|(_, file)| file == output));
+            match of {
+                Some(stage) => named(error, || name(pipeline, stage)),
+                None => error,
+            }
+        })?;
         let mut results = Vec::new();
         for stage in 0..self.sums.len() {
             let run = self.of(stage);

@@ -4442,7 +4442,9 @@ pub trait Execute: Sync {
   They lose their name as they are created or, on Windows, when they are closed,
   so that nothing is left of them however the program ends. A per-chunk file is
   committed when its chunk completes; a merged file, and a VRT with its files
-  (IO-58), at the end of the run.
+  (IO-58), at the end of the run. None of a chunk, and none of the run, is renamed
+  before all of them are on the disk, so that an error there leaves every older
+  file. The engine sends them, for every kind of output.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
@@ -4587,12 +4589,13 @@ pub trait Execute: Sync {
   chunk had failed before, and the exit status is 130 for `SIGINT` and on
   Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1). A signal that comes
   after the last chunk, while the stages finish, ends the run too, as long as no
-  file of the run has its name: from the first on they all get theirs, and a
-  signal changes nothing, unless something is left that goes to standard output,
-  a pipe or a device: the result, or a result or a report whose file is one.
-  Nobody may ever read it (OQ-230): the signal ends the program at once with its
-  status, and what is not written by then is not, whether it came before the
-  first byte or after it. A run that a signal ended
+  file of the run has its name: first the contents of all of them go to the
+  disk, then the run is asked for the last time, and from the first name on they
+  all get theirs, and a signal changes nothing, unless something is left that
+  goes to standard output, a pipe or a device: the result, or a result or a
+  report whose file is one. Nobody may ever read it (OQ-230): the signal ends
+  the program at once with its status, and what is not written by then is not,
+  whether it came before the first byte or after it. A run that a signal ended
   writes no report to a pipe or a device. A log, a progress or a timings file
   that is a pipe waits for its reader before the run starts, when a signal ends
   the program too; one whose reader stops reading holds the run until the second

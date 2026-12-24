@@ -11,6 +11,7 @@ use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
 use crate::output::OutputFiles;
 use crate::pipeline::StageName;
+use crate::platform::Signal;
 use crate::raster_file::{RasterWindow, Wider};
 use crate::reads::{Mode, ReadPlan};
 use crate::run::{RunningChunk, Stages};
@@ -124,6 +125,7 @@ pub(super) struct Work<'e, 'c, 's> {
     pub(super) plan: &'e ReadPlan<'c>,
     pub(super) stages: &'e [Slot<'e>],
     pub(super) files: &'e OutputFiles,
+    pub(super) interrupted: &'e (dyn Fn() -> Option<Signal> + Sync),
     /// The products of the run.
     pub(super) of_run: &'e OfRun<'e>,
     /// Takes what each chunk gives.
@@ -185,6 +187,7 @@ impl<'e> Work<'e, '_, '_> {
         &'a self,
         running: &'a RunningChunk<'a>,
         stage: usize,
+        files: &'a OutputFiles,
         products: Option<&'a Products>,
         warnings: &'a Mutex<Vec<String>>,
         read: u64,
@@ -196,7 +199,7 @@ impl<'e> Work<'e, '_, '_> {
             wider: None,
             is_giving: true,
             outputs: self.plan.outputs(),
-            files: self.files,
+            files,
             pipeline: self.plan.pipeline(),
             products,
             of_run: self.of_run,
@@ -257,6 +260,7 @@ impl<'e> Work<'e, '_, '_> {
     /// The stages one after the other over a loaded chunk, or one without points.
     fn whole(&self, chunk: &RunningChunk<'_>, running: &mut Running<'e>) -> Result<(), Error> {
         let mut points = running.points.take().map(Arc::new);
+        let files = self.files.of_chunk(chunk.plan().place());
         let first = self.first();
         for stage in 0..self.until(chunk) {
             let Running {
@@ -267,7 +271,7 @@ impl<'e> Work<'e, '_, '_> {
                 ..
             } = &mut *running;
             let (products, warnings, counted) = (&*products, &*warnings, &mut counted[stage]);
-            let of = self.of(chunk, stage, Some(products), warnings, *read);
+            let of = self.of(chunk, stage, &files, Some(products), warnings, *read);
             let mut state = match &self.stages[stage] {
                 Some(stage) => Some(self.timed(of.stage, counted, || stage.begin(&of))?),
                 None => None,
@@ -325,11 +329,19 @@ impl<'e> Stages for Work<'e, '_, '_> {
         if self.plan.mode() != Mode::Streaming {
             return Ok(running);
         }
+        let files = self.files.of_chunk(chunk.plan().place());
         for index in 0..until {
             let state = match &self.stages[index] {
                 None => None,
                 Some(stage) => {
-                    let of = self.of(chunk, index, Some(&running.products), &running.warnings, 0);
+                    let of = self.of(
+                        chunk,
+                        index,
+                        &files,
+                        Some(&running.products),
+                        &running.warnings,
+                        0,
+                    );
                     let counted = &mut running.counted[index];
                     Some(self.timed(index, counted, || stage.begin(&of))?)
                 }
@@ -352,13 +364,14 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let read = points.len() as u64;
         let mut points = Arc::new(points);
         let mut parts = Vec::new();
+        let files = self.files.of_chunk(chunk.plan().place());
         let mut counted = vec![Counted::default(); until];
         let warnings = Mutex::default();
         for (stage, counted) in counted.iter_mut().enumerate().skip(self.first()) {
             let of = StageChunk {
                 batch,
                 is_giving: false,
-                ..self.of(chunk, stage, None, &warnings, 0)
+                ..self.of(chunk, stage, &files, None, &warnings, 0)
             };
             let part = self.pass(&of, &mut points, counted)?;
             parts.extend(part.map(|part| (stage, part)));
@@ -380,6 +393,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         running: &mut Running<'e>,
         part: Passed,
     ) -> Result<(), Error> {
+        let files = self.files.of_chunk(chunk.plan().place());
         let (parts, counted, warnings) = match part {
             Passed::Points(points) => {
                 let read = points.len() as u64;
@@ -408,7 +422,14 @@ impl<'e> Stages for Work<'e, '_, '_> {
         for (stage, part) in parts {
             let state = running.states.get_mut(stage).and_then(Option::as_mut);
             let state = state.ok_or(Error::Misused("a stage gets points before it begins"))?;
-            let of = self.of(chunk, stage, Some(&running.products), &running.warnings, 0);
+            let of = self.of(
+                chunk,
+                stage,
+                &files,
+                Some(&running.products),
+                &running.warnings,
+                0,
+            );
             let counted = &mut running.counted[stage];
             self.timed(stage, counted, || state.take(&of, part))?;
         }
@@ -417,6 +438,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
 
     fn end(&self, chunk: &RunningChunk<'_>, mut running: Running<'e>) -> Result<(), Error> {
         let is_streaming = self.plan.mode() == Mode::Streaming;
+        let files = self.files.of_chunk(chunk.plan().place());
         if !is_streaming {
             self.whole(chunk, &mut running)?;
         }
@@ -428,16 +450,31 @@ impl<'e> Stages for Work<'e, '_, '_> {
             mut counted,
             ..
         } = running;
-        // Every stage ends before the first file of the chunk gets its name (EN-37).
+        let (place, outputs, until) = (chunk.plan().place(), self.plan.outputs(), states.len());
+        // Every stage ends, and all files of the chunk are on the disk, before the first
+        // gets its name (EN-37).
         for is_commit in [false, true] {
             if is_commit {
-                chunk.runner().check()?;
+                // The runner asks for a signal only now and then.
+                let check = || {
+                    if let Some(signal) = (self.interrupted)() {
+                        chunk.runner().interrupt(signal);
+                    }
+                    chunk.runner().check()
+                };
+                files.sync(&check, &|error, output| {
+                    let mut stages = 0..until;
+                    match stages.find(|&k| outputs.of_chunk(k, place) == Some(output)) {
+                        Some(stage) => named(error, || name(self.plan.pipeline(), stage)),
+                        None => error,
+                    }
+                })?;
             } else if !is_streaming {
                 continue;
             }
             for (stage, state) in states.iter_mut().enumerate() {
                 let Some(state) = state else { continue };
-                let of = self.of(chunk, stage, Some(&products), &warnings, read);
+                let of = self.of(chunk, stage, &files, Some(&products), &warnings, read);
                 self.timed(stage, &mut counted[stage], || match is_commit {
                     true => state.commit(&of),
                     false => state.end(&of),
@@ -447,11 +484,8 @@ impl<'e> Stages for Work<'e, '_, '_> {
         // Before the chunks that wait for the memory.
         drop(products);
         // Else the result would list a file that is not there.
-        let place = chunk.plan().place();
-        let outputs = self.plan.outputs();
-        let stages = 0..states.len();
-        let files = || (stages.clone()).filter_map(|stage| outputs.of_chunk(stage, place));
-        if files().any(|file| self.files.is_unnamed(file)) {
+        let of_stages = || (0..until).filter_map(|stage| outputs.of_chunk(stage, place));
+        if of_stages().any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
             ));
@@ -461,7 +495,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let merged = caught(|| {
             for (stage, state) in states.iter_mut().enumerate() {
                 let Some(state) = state else { continue };
-                let of = self.of(chunk, stage, None, &warnings, read);
+                let of = self.of(chunk, stage, &files, None, &warnings, read);
                 self.timed(stage, &mut counted[stage], || state.merge(&of))?;
             }
             Ok(())
@@ -488,7 +522,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         };
         chunk.runner().push(self.joined, made)?;
         // Last: the entry of a chunk that fails names the files that it committed.
-        files().for_each(|file| self.files.settle(file));
+        of_stages().for_each(|file| self.files.settle(file));
         Ok(())
     }
 }

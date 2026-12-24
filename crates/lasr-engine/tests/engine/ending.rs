@@ -590,6 +590,100 @@ fn an_interrupted_run_leaves_whole_files_alone() {
     }
 }
 
+/// Runs the stages with an older file under each of these names, and with a disk that
+/// refuses the output that it gets as the one of this number, or a signal while it writes
+/// that one. Gives how the run ended, how many outputs the disk got, and the names under
+/// which the older file is no longer.
+fn at_the_disk(
+    (catalog, stages): (&Value, &Value),
+    (names, dir): (&[&str], &Dir),
+    at: usize,
+    is_signal: bool,
+) -> (Option<Error>, String, usize, Vec<String>) {
+    let input = Input::new(&tiles()[..2], catalog, stages);
+    let plan = input.plan();
+    for name in names {
+        std::fs::write(dir.0.join(name), "old").unwrap();
+    }
+    let sent = Arc::new(AtomicU64::new(0));
+    let has_signal = Arc::new(AtomicU64::new(0));
+    let files = OutputFiles::syncing({
+        let (sent, has_signal) = (Arc::clone(&sent), Arc::clone(&has_signal));
+        move |_, _| {
+            if sent.fetch_add(1, Ordering::SeqCst) != at as u64 {
+                return Ok(());
+            }
+            if is_signal {
+                has_signal.store(1, Ordering::SeqCst);
+                return Ok(());
+            }
+            Err(std::io::Error::other("the disk is gone"))
+        }
+    });
+    let interrupted = || (has_signal.load(Ordering::SeqCst) > 0).then_some(Signal::Interrupt);
+    let engine = Engine::new(&plan).unwrap();
+    let ended = run(engine, &pool(3), &files, |settings| {
+        settings.interrupted = &interrupted;
+    });
+    let new = dir.names().into_iter();
+    let new = new.filter(|name| std::fs::read(dir.0.join(name)).unwrap() != b"old");
+    let message = ended.message.unwrap_or_default();
+    let error = ended.error.map(|error| error.error);
+    (
+        error,
+        message,
+        sent.load(Ordering::SeqCst) as usize,
+        new.collect(),
+    )
+}
+
+/// EN-45: every output of a run is on the disk before the run is asked for the last time
+/// whether it stops, and only then does the first get its name. So an error of the disk
+/// at any of them, and a signal while any is written, leave every older file.
+#[test]
+fn no_output_has_its_name_before_all_are_on_the_disk() {
+    // Points, a raster, and rasters that a VRT lists.
+    let of_run = json!([
+        {"algoname": "write_las", "output": "@/a.las"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b.tif"},
+        {"algoname": "rasterize", "res": 5, "method": "min", "output": "@/c.vrt"}
+    ]);
+    // The same of one chunk.
+    let of_chunk = json!([
+        {"algoname": "write_las", "output": "@/a_*.las"},
+        {"algoname": "rasterize", "res": 5, "method": "max", "output": "@/b_*.tif"}
+    ]);
+    let (many, one) = (json!({}), json!({"chunk": 1_000_000}));
+    for (catalog, stages, least) in [(&many, of_run, 5), (&one, of_chunk, 2)] {
+        let run_at = |names: &[&str], at, is_signal| {
+            let dir = Dir::new();
+            let place = dir.0.to_str().unwrap().replace('\\', "/");
+            let text = stages.to_string().replace("@/", &format!("{place}/"));
+            let stages = serde_json::from_str(&text).unwrap();
+            at_the_disk((catalog, &stages), (names, &dir), at, is_signal)
+        };
+        let (error, message, count, names) = run_at(&[], usize::MAX, false);
+        assert!(error.is_none(), "{message}");
+        // Each once.
+        assert_eq!(names.len(), count, "{names:?}");
+        assert!(count >= least, "{names:?}");
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        for at in 0..count {
+            let (error, message, _, new) = run_at(&names, at, false);
+            assert!(error.is_some(), "{at}");
+            assert!(message.contains("the disk is gone"), "{at}: {message}");
+            assert!(message.contains("stage "), "{at}: {message}");
+            assert_eq!(new, [""; 0], "{at}: {message}");
+            let (error, _, _, new) = run_at(&names, at, true);
+            assert!(
+                matches!(error, Some(Error::Interrupted(_))),
+                "{at}: {error:?}"
+            );
+            assert_eq!(new, [""; 0], "{at}");
+        }
+    }
+}
+
 /// The same bytes for any number of threads (EN-40), but for what is measured.
 #[test]
 fn results_and_reports_do_not_depend_on_the_threads() {
