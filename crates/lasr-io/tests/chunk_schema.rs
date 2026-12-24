@@ -1315,6 +1315,18 @@ fn points_are_those_asked_for() {
     };
     let out = convert(&["Withheld", "Synthetic", "Overlap", "UserData"]).unwrap();
     assert_eq!(out.flags(), [Flag::Withheld.mask(); 5]);
+    // Every attribute and one flag: the schema is not that of the source, whose
+    // other flags were not asked for.
+    let mut every = own
+        .attributes()
+        .iter()
+        .map(|a| a.name())
+        .collect::<Vec<_>>();
+    every.push("Withheld");
+    let every = Selection::of(every);
+    let cut = ChunkSchema::new(&[source], &every, &every).unwrap();
+    assert_eq!(cut.schema().attributes(), own.attributes());
+    assert_eq!(cut.schema().flags().collect::<Vec<_>>(), [Flag::Withheld]);
     for (given, what) in [
         (["UserData", "Overlap"], "a flag is missing"),
         // Stored as `u8` too.

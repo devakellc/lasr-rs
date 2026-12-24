@@ -1079,7 +1079,10 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   `Selection::all` with `keep_buffer`. An attribute missing in the second reads
   as 0 where it does not fit, and a filter would decide on that 0. For a run
   that writes points the first is `Selection::all` and not a list of names,
-  which could not name what only a later source has under a generated name.
+  which could not name what only a later source has under a generated name. When
+  a stage removes attributes before they are used, neither says it: `all` would
+  stop the run for one that is removed, a list would lose another without a word.
+  P2a-3b adds a selection of all but the named ones (EN-11, D194).
   `ChunkSchema::first` is the source that decides, also for the header fields
   and the scale; P2a-3a and P2a-3b must not take another.
 - P2a-3b, P2a-4b and P2a-4f: a `ChunkSchema` of sources whose headers list
@@ -1100,7 +1103,8 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
 - P2a-4f: an attribute that the first source lacks is dropped from a source
   that only fills the buffer with a warning that speaks of the buffer alone.
   Where such a source gives a point of the chunk after all (DM-24), the count
-  of those points says so too.
+  of those points says so too. It cannot ask a `SourceConversion` yet what that
+  dropped: add the accessor.
 
 What P2a-1 leaves to the packages that build on it:
 

@@ -239,8 +239,8 @@ with evidence; the step is named.
 | D190 | The box of a source whose VPC declares another than the header of its file | The VPC's stands, with the warning that IO-47 gives once the file is opened: it decides the chunks, the box of the catalog, the area and which sources a query or a buffer reads, as in lasR (V107), and the chunks of a run do not depend on whether the files were opened before planning. DM-24 keeps the points outside it, of the files and units that are read. A query that meets the box of the file and not that of the VPC never opens the file, as in lasR: it gives neither its points nor the warning. Looked at again when a VPC whose boxes are in degrees is met, where the rounding of lasR's writer matters. Answers OQ-53 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D191 | An index found wrong while points are read | The run ends with an error that names the file, its index and the record, and says to delete the index or to write it again, also with the option to keep going (EN-44): chunks that finished through the index may have lost points, as with a misplaced node (D132, D161). OQ-44 recommended to drop the index and to read those chunks again where their results are not out yet. Per-chunk files go out as their chunks complete, so that the same run would then fail or not by the number of threads (EN-40), and for the other pipelines it would need a run that takes chunks back, for a case that deleting one file repairs. Answers OQ-44 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D192 | Which chunks count in the `area` of `summarise` | As lasR: every chunk that was set up, those without a core point included, but not those stopped by `stop_if` nor the sources flagged `noprocess`. The area is that of the regions processed, and the rows of the metrics are those of the same chunks (D25, ST-3). So a chunk that fails while the run keeps going counts too, since it has its row (EN-44). Answers OQ-15 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D193 | A source that gives a chunk only buffer points | It is held to the rules of DM-9 only for the attributes that something looks at in buffer points, the filter of the reader included, and for every one with `keep_buffer`; it does not decide the schema of the chunk, so that a neighbour takes no attribute from it. A point of the chunk's own that it gives after all and that does not fit fails that chunk alone. lasR takes the first file that meets the box with its buffer. Answers OQ-146 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D194 | An attribute that differs between sources and is not read | Not checked, since no result depends on it. A run that writes points reads every attribute, and so checks all. Answers OQ-147 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D193 | A source that gives a chunk only buffer points | It is held to the rules of DM-9 only for the attributes that something looks at in buffer points, the filter of the reader included, and for every one with `keep_buffer`; it does not decide the schema of the chunk, so that a neighbour takes no attribute from it. A point of the chunk's own that it gives after all and that does not fit fails that chunk, and with it the run, unless it keeps going (EN-43, EN-44). lasR takes the first file that meets the box with its buffer. Answers OQ-146 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D194 | An attribute that differs between sources and is not read | Not checked, since no result depends on it. A run that writes points reads, and so checks, every attribute that is alive where it writes; one that a stage removes before any use is not read (EN-11), so that removing it is a way out where it does not fit. Answers OQ-147 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D195 | The schema of the chunks of a run that writes a merged file | That of chunk 0, scale and offset included: every chunk is read in it, so that an attribute which chunk 0 has is not lost through a chunk whose first source lacks it, two types that do not fit stop the run (D179), and a value is rounded once. The other stages of the run then see the numbers of chunk 0. Answers OQ-148 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D196 | Undocumented extra bytes of type 0 without a name in one source, bytes without a descriptor in another | An error, as for every descriptor that only one of two sources has (D185). Answers OQ-149 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D197 | Names of extra bytes that are not UTF-8 | Compared as the reader gives them, with the bytes replaced that are not, so that two names that differ in them alone are one. Refusing them would stop runs over tiles that all have one Latin-1 name. Answers OQ-150 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -436,8 +436,8 @@ A point cloud holds the points of one chunk as one column per attribute.
   per attribute and run, so that the harmless one never hides the other. The
   names of what a run reads are those of the first source: an attribute that
   has a generated name in a later one, and no counterpart in the first, is
-  looked at only when the run reads every attribute, as it does for
-  `write_las`.
+  looked at only when the run reads every attribute that it does not remove
+  first, as it does for `write_las` (EN-11, D194).
 
   A typed extra-bytes attribute that another source stores with another type,
   scale or offset is converted only where the headers show that no value can
@@ -503,9 +503,10 @@ A point cloud holds the points of one chunk as one column per attribute.
 
 - **DM-13.** `X`, `Y`, `Z` are stored as `i32` with one scale and one offset
   per axis for the whole chunk. The coordinate is `offset + scale × stored`.
-- **DM-14.** The scale and offset of a chunk are those of its first source
-  (DM-9). Points of a source with another scale or offset are converted when
-  decoded: `stored' = round((offset + scale × stored − offset') / scale')`,
+- **DM-14.** The scale and offset of a chunk are those of its first source, or
+  of chunk 0 in a run that writes a merged file (DM-9, D195). Points of a source
+  with another scale or offset are converted when decoded:
+  `stored' = round((offset + scale × stored − offset') / scale')`,
   halves away from zero. The conversion is exact when the scales are equal and
   the offsets differ by a multiple of the scale: the stored integer then moves
   by that multiple. The offsets are decimals that `f64` rounds (an offset of
