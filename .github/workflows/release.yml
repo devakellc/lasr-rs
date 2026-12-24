@@ -3,6 +3,8 @@
 #
 # By hand for a branch, which makes and tries the archives and no draft:
 #   gh workflow run release.yml --ref <branch>
+# A branch that is pushed for a trial is public, as the archives are: look through
+# its commits for private paths, addresses and keys before the push.
 # Standard runners only, which cost nothing while the repository is public: larger
 # ones are billed.
 name: Release

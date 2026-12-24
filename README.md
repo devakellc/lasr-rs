@@ -16,7 +16,9 @@ arm64 and Windows on x86-64. Take it from the
 [releases](https://github.com/devakellc/lasr-rs/releases), with the file
 `SHA256SUMS`, unpack it, and put `lasr` where your shell finds it. It is one
 file that needs nothing else installed; on Linux it needs glibc 2.35 or later
-(Ubuntu 22.04, Debian 12).
+(Ubuntu 22.04, Debian 12). On an older Linux, such as RHEL 8 or 9 or Debian 11,
+build it from source there, as below; `ldd --version` prints the version of
+glibc.
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
