@@ -8,7 +8,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::random::{made, records};
-use super::run::{Dir, Done, How, run};
+use super::run::{Before, Dir, Done, How, run};
 
 /// Four files of 5,000 points, and a pipeline over them.
 fn four(dir: &Dir, output: &str) -> Value {
@@ -135,6 +135,47 @@ fn a_run_that_keeps_going_writes_the_other_chunks() {
     }
 }
 
+/// A run in which no chunk gives a point and some fail writes no merged file, and
+/// says so: what had its name stays (OQ-199). One without a failure does, and so
+/// does one in which another chunk gave points.
+#[test]
+fn a_merged_file_without_points_after_failures() {
+    let all: Before<'_> = &|_, _| an_error();
+    let one: Before<'_> = &|chunk, _| if chunk == 1 { an_error() } else { Ok(()) };
+    for (before, filter, failed, kept) in [
+        (all, "PointSourceID >= 0", 4, true),
+        (one, "PointSourceID == 1", 1, true),
+        (one, "PointSourceID == 2", 1, false),
+    ] {
+        for output in ["all.las", "all.laz"] {
+            let dir = Dir::new();
+            let mut document = four(&dir, output);
+            document["pipeline"][2]["filter"] = json!([filter]);
+            let path = dir.0.join("out").join(output);
+            std::fs::write(&path, "an earlier file").unwrap();
+            let how = How {
+                keep_going: true,
+                before,
+                ..How::default()
+            };
+            let done = run(&document, how).unwrap();
+            assert_eq!((done.error, done.failed.len()), (None, failed));
+            assert_eq!(left(&dir), [output]);
+            let found = std::fs::read(&path).unwrap();
+            if kept {
+                assert!(found == b"an earlier file");
+                assert_eq!(done.warnings.len(), 1, "{:?}", done.warnings);
+                let told =
+                    format!("was not written: no chunk gave it a point, and {failed} failed");
+                assert!(done.warnings[0].contains(&told), "{:?}", done.warnings);
+            } else {
+                assert_eq!(records(&found).len(), 5_000);
+                assert_eq!(done.warnings, [""; 0]);
+            }
+        }
+    }
+}
+
 /// A chunk whose points were already written when it failed, more than wait to be
 /// encoded.
 #[test]
@@ -235,9 +276,16 @@ fn a_full_disk_leaves_nothing() {
         std::fs::write(dir.join("error"), error).unwrap();
         return;
     }
-    for output in ["all.las", "*.las"] {
+    // The files of 5,000 points fit in the buffer, and are refused at their end;
+    // that of 45,000 is while it is written.
+    for (output, large) in [("all.las", false), ("*.las", false), ("all.las", true)] {
         let dir = Dir::new();
-        let document = four(&dir, output);
+        let mut document = four(&dir, output);
+        if large {
+            let name = dir.text("large.las");
+            std::fs::write(&name, made(45_000, 9, [0.0, 0.0])).unwrap();
+            document["pipeline"][0]["files"] = json!([name]);
+        }
         std::fs::write(dir.0.join("pipeline.json"), document.to_string()).unwrap();
         // 64 blocks of 512 or 1,024 bytes: less than one of the files.
         let child = std::process::Command::new("sh")

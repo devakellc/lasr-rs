@@ -15,7 +15,7 @@ use lasr_engine::plan::{Chunk, Place};
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::{ReadPlan, ReadSettings, Reader};
 use lasr_engine::runner::{self, Error, Ordered, OrderedSink, Pool, Runner, Spill, WAITING_MEMORY};
-use lasr_engine::write_las::{ChunkWriter, LasFile, LasOutputs, LasPiece, MergedLas};
+use lasr_engine::write_las::{ChunkWriter, LasFile, LasOutputs, LasPiece, MergedEnd, MergedLas};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::Value;
 
@@ -58,7 +58,7 @@ impl Drop for Dir {
 
 /// Called with the place of a chunk before each of its batches, and with that of
 /// the batch.
-type Before<'a> = &'a (dyn Fn(usize, usize) -> Result<(), Error> + Sync);
+pub type Before<'a> = &'a (dyn Fn(usize, usize) -> Result<(), Error> + Sync);
 
 /// How a pipeline runs.
 #[derive(Clone, Copy)]
@@ -70,6 +70,8 @@ pub struct How<'a> {
     /// The memory for the pieces that wait, beside the file for others.
     pub waiting: u64,
     pub before: Before<'a>,
+    /// What becomes of a batch before the first stage.
+    pub change: &'a (dyn Fn(PointCloud) -> PointCloud + Sync),
     pub interrupted: &'a (dyn Fn() -> Option<Signal> + Sync),
 }
 
@@ -81,6 +83,7 @@ impl Default for How<'_> {
             keep_going: false,
             waiting: WAITING_MEMORY,
             before: &|_, _| Ok(()),
+            change: &|cloud| cloud,
             interrupted: &|| None,
         }
     }
@@ -133,12 +136,15 @@ type Writing<'a, 'c, 's> = (
     Option<(&'a LasFile<'c>, &'a OrderedSink<'s, LasPiece>)>,
 );
 
-/// Runs a pipeline.
+/// Plans a pipeline and the files that it writes, and gives them to `then`.
 ///
 /// # Errors
 ///
-/// What was refused before a point was read.
-pub fn run(document: &Value, how: How<'_>) -> Result<Done, String> {
+/// What was refused before a point was read; those of `then`.
+pub fn planned<T>(
+    document: &Value,
+    then: impl FnOnce(&Pipeline, &ReadPlan<'_>, &LasOutputs<'_>) -> Result<T, String>,
+) -> Result<T, String> {
     let text = document.to_string();
     let pipeline = pipeline::read(text.as_bytes()).map_err(|e| e.to_string())?;
     let pipeline = pipeline.pipeline;
@@ -148,7 +154,26 @@ pub fn run(document: &Value, how: How<'_>) -> Result<Done, String> {
     let reads = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]);
     let reads = reads.map_err(|e| e.to_string())?;
     let outputs = LasOutputs::new(&pipeline, &catalog, &sources, &reads);
-    let outputs = outputs.map_err(|e| e.to_string())?;
+    then(&pipeline, &reads, &outputs.map_err(|e| e.to_string())?)
+}
+
+/// Runs a pipeline.
+///
+/// # Errors
+///
+/// What was refused before a point was read.
+pub fn run(document: &Value, how: How<'_>) -> Result<Done, String> {
+    planned(document, |pipeline, reads, outputs| {
+        run_planned(pipeline, reads, outputs, how)
+    })
+}
+
+fn run_planned(
+    pipeline: &Pipeline,
+    reads: &ReadPlan<'_>,
+    outputs: &LasOutputs<'_>,
+    how: How<'_>,
+) -> Result<Done, String> {
     let mut done = Done::default();
     let told = outputs.warnings().iter().map(ToString::to_string);
     done.warnings.extend(told);
@@ -189,7 +214,7 @@ pub fn run(document: &Value, how: How<'_>) -> Result<Done, String> {
     let outcome = runner.run(&estimates, &ordered, |chunk| {
         let planned = reads.chunks().get(chunk.place()).unwrap();
         of_chunk(
-            &pipeline, &reads, &outputs, &writing, &files, chunk, &planned, how,
+            pipeline, reads, outputs, &writing, &files, chunk, &planned, how,
         )
     });
     drop(sinks);
@@ -206,8 +231,11 @@ pub fn run(document: &Value, how: How<'_>) -> Result<Done, String> {
         for (stage, writer) in merged.into_iter().enumerate() {
             let Some(writer) = writer else { continue };
             let points = done.points.iter().flatten().map(|p| p[stage]).sum();
-            let ready = writer.finish(points).map_err(|e| e.to_string())?;
-            let warning = ready.commit().map_err(|e| e.to_string())?;
+            let end = writer.finish(points).map_err(|e| e.to_string())?;
+            let warning = match end {
+                MergedEnd::Ready(ready) => ready.commit().map_err(|e| e.to_string())?,
+                MergedEnd::NotWritten(warning) => Some(warning),
+            };
             done.warnings.extend(warning.map(|w| w.to_string()));
         }
     }
@@ -239,8 +267,8 @@ fn of_chunk(
     let mut writers = Vec::new();
     for ((index, to), own) in writing.iter().zip(&own) {
         let writer = match (to, own) {
-            (Some((file, sink)), _) => Some(ChunkWriter::to_run(file, chunk, sink)),
-            (None, Some(file)) => Some(ChunkWriter::to_own(file, chunk, files)),
+            (Some((file, sink)), _) => Some(ChunkWriter::to_run(file, chunk, sink)?),
+            (None, Some(file)) => Some(ChunkWriter::to_own(file, chunk, files)?),
             // A chunk that does not come to the stage.
             (None, None) => None,
         };
@@ -252,6 +280,7 @@ fn of_chunk(
         batches(pipeline, reads, planned, how.batch, &mut |mut cloud| {
             (how.before)(chunk.place(), number)?;
             number += 1;
+            cloud = (how.change)(cloud);
             for (index, stage) in pipeline.stages().iter().enumerate().take(stopped) {
                 let writer = writers.iter_mut().find(|(at, _)| *at == index);
                 match writer {
@@ -310,6 +339,7 @@ fn batches(
         while start < file.point_count() {
             let end = file.point_count().min(start + batch);
             let mut cloud = file.read(start..end, &selected)?;
+            *cloud.header_mut() = file.cloud_header()?;
             test.places(cloud.x(), cloud.y(), &mut places);
             for (flags, place) in cloud.flags_mut().iter_mut().zip(&places) {
                 if *place != Place::Core {

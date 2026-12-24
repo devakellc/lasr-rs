@@ -7,6 +7,7 @@
 //! - `random`: clouds and chunks made at random, written with 1, 2 and 8 threads
 //!   and read again;
 //! - `rules`: what is decided before a point is read, with every refusal;
+//! - `writer`: what a chunk gives its files, cloud by cloud;
 //! - `ends`: runs that fail, are interrupted, or keep going.
 
 // Miri isolates the tests from the file system.
@@ -24,3 +25,4 @@ mod ends;
 mod random;
 mod rules;
 mod run;
+mod writer;

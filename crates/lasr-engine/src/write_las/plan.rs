@@ -15,7 +15,7 @@ use lasr_io::{
     ByteSource, ByteSources, Catalog, Location, MAX_WARNINGS_PER_KIND, Warning, WarningKind,
 };
 
-use super::{WriteError, WriteWarning};
+use super::{FarSource, WriteError, WriteWarning};
 use crate::output::OutputPath;
 use crate::pipeline::{Operation, Pipeline, Stage, StageName};
 use crate::plan::Chunk;
@@ -61,6 +61,8 @@ pub struct LasFile<'c> {
     /// The condition of the stage, `None` for every point.
     pub(super) filter: Option<&'c StageFilter>,
     pub(super) keep_buffer: bool,
+    /// Whether it is the one file of the run.
+    pub(super) is_merged: bool,
     times: Times,
 }
 
@@ -312,15 +314,24 @@ impl<'c> LasOutputs<'c> {
         let mut seen = HashSet::new();
         let mut of_run: Option<(Chunk, OutputPath)> = None;
         let mut from = HashSet::new();
+        let mut fit = Fit::new(self.pipeline, self.catalog);
+        let has_merged = self.writers.iter().any(|writer| writer.is_merged);
         for chunk in reads.chunks().iter() {
             if !Self::reaches(reads, writer, &chunk) {
+                fit.all_points = false;
                 continue;
             }
             let Some(path) = reads.outputs().of(writer.stage, chunk.place()) else {
                 continue;
             };
+            if has_merged && fit.first.is_none() {
+                // The source that decides the schema of the run (D195), of its
+                // files by chunk too.
+                fit.first = Some(reads.chunk_schema(&chunk)?.first);
+            }
             if writer.is_merged {
                 from.extend(Self::receives(writer, &chunk));
+                fit.chunk(writer, &chunk, fit.first.unwrap_or_default())?;
                 if of_run.is_none() {
                     of_run = Some((chunk, path.clone()));
                 }
@@ -330,13 +341,16 @@ impl<'c> LasOutputs<'c> {
                 continue;
             }
             let kind = self.kind_of_chunk(writer, &chunk);
+            fit.chunk(writer, &chunk, fit.first.unwrap_or(kind.first))?;
             if seen.insert(kind) {
                 kinds.push((kind, chunk, path.clone()));
             }
         }
         if let Some((chunk, path)) = of_run {
-            // The source that decides the schema of the run (D195).
-            let first = reads.chunk_schema(&chunk)?.first;
+            let first = fit.first.unwrap_or_default();
+            if fit.all_points {
+                fit.sources(writer, from.iter().copied(), first)?;
+            }
             let mut from: Vec<usize> = from.into_iter().collect();
             from.sort_unstable();
             let kind = self.kind(writer, first, from.into_iter());
@@ -451,6 +465,7 @@ impl<'c> LasOutputs<'c> {
             path: path.clone(),
             filter: writer.filter,
             keep_buffer: writer.keep_buffer,
+            is_merged: writer.is_merged,
             times: content.times,
         };
         Ok((file, width))
@@ -536,8 +551,9 @@ impl<'c> LasOutputs<'c> {
 
     /// The file that the stage at a place writes for a chunk alone; `None` for a
     /// stage that writes one for the run, and for a chunk that does not come to
-    /// it or that has no core points (V35), whose points it does not get. The header of its source is read again unless it is among the last
-    /// that were: not for a thread of the pool (EN-19).
+    /// it or that has no core points (V35), whose points it does not get. The
+    /// header of its source is read again unless it is among the last that were:
+    /// not for a thread of the pool (EN-19).
     ///
     /// # Errors
     ///
@@ -592,6 +608,96 @@ impl<'c> LasOutputs<'c> {
         self.waiting.iter().map(of_stage).sum()
     }
 }
+
+/// Finds the sources whose points have no place in the 32-bit coordinates of a
+/// file, whose scales and offsets are those of its first source (DM-14, IO-27):
+/// before a point is read, where the declared boxes say so for certain. A header
+/// that is wrong is found while its points are read.
+struct Fit<'c> {
+    catalog: &'c Catalog,
+    /// The source that gives every file its scales, where the run writes a merged
+    /// one.
+    first: Option<usize>,
+    /// Whether every point of the sources comes to the stage, but for conditions.
+    all_points: bool,
+}
+
+impl<'c> Fit<'c> {
+    fn new(pipeline: &Pipeline, catalog: &'c Catalog) -> Self {
+        let has_queries = |stage: &Stage| matches!(stage.operation(), Operation::Reader(queries) if !queries.is_empty());
+        Self {
+            catalog,
+            first: None,
+            all_points: !pipeline.stages().iter().any(has_queries),
+        }
+    }
+
+    /// The sources that a chunk reads whole.
+    fn chunk(&self, writer: &Writer<'_>, chunk: &Chunk, first: usize) -> Result<(), WriteError> {
+        let whole = |index: &usize| {
+            let Some(region) = chunk.region(*index) else {
+                return true;
+            };
+            let b = self.catalog.sources()[*index].bounds();
+            // Not on its edge, where another chunk can own a point.
+            let (x, y) = (
+                [b.xmin() - SLACK, b.xmax() + SLACK],
+                [b.ymin() - SLACK, b.ymax() + SLACK],
+            );
+            x.iter().all(|&x| y.iter().all(|&y| region.contains(x, y)))
+        };
+        let read = chunk.sources().iter().map(|source| source.index);
+        self.sources(writer, read.filter(whole), first)
+    }
+
+    /// That sources all of whose points are read have some that fit.
+    fn sources(
+        &self,
+        writer: &Writer<'_>,
+        read: impl Iterator<Item = usize>,
+        first: usize,
+    ) -> Result<(), WriteError> {
+        let all = self.catalog.sources();
+        let Some(to) = all[first].scaling() else {
+            return Ok(());
+        };
+        for source in read.map(|index| &all[index]) {
+            if source.scaling() == Some(to) || source.point_count().is_none_or(|n| n == 0) {
+                continue;
+            }
+            let b = source.bounds();
+            let boxes = [
+                Some([b.xmin(), b.xmax()]),
+                Some([b.ymin(), b.ymax()]),
+                source.z(),
+            ];
+            for ((axis, to), declared) in ["X", "Y", "Z"].into_iter().zip(to).zip(boxes) {
+                let ends = [i32::MIN, i32::MAX].map(|end| to.coordinate(end));
+                let held = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+                // The whole box, since an edge of it can lie beyond the points.
+                let slack = SLACK + to.scale().abs();
+                if let Some([low, high]) = declared
+                    && (low > held[1] + slack || high < held[0] - slack)
+                {
+                    return Err(WriteError::Coordinates(Box::new(FarSource {
+                        stage: writer.name.clone(),
+                        source: source.location().to_string(),
+                        first: all[first].location().to_string(),
+                        axis,
+                        scale: to.scale(),
+                        offset: to.offset(),
+                        held,
+                        declared: [low, high],
+                    })));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// How far the edge of a declared box is trusted: a VPC of lasR has 3 decimals.
+const SLACK: f64 = 0.001;
 
 /// What encoding a run of a file takes, the bytes of a point that waits and of
 /// its record, and the points of a run.

@@ -5,6 +5,67 @@ use std::ops::Range;
 use lasr_algo::Mask;
 use lasr_core::{Column, PointCloud, Values};
 
+/// Points that wait, copied: the clouds they came in, small ones put together,
+/// so that batches of few points take no more memory than their points.
+#[derive(Debug, Default)]
+pub(super) struct Held {
+    clouds: Vec<PointCloud>,
+    points: usize,
+}
+
+impl Held {
+    pub(super) fn of(cloud: PointCloud) -> Self {
+        Self {
+            points: cloud.len(),
+            clouds: vec![cloud],
+        }
+    }
+
+    pub(super) fn clouds(&self) -> &[PointCloud] {
+        &self.clouds
+    }
+
+    /// How many points wait.
+    pub(super) fn points(&self) -> usize {
+        self.points
+    }
+
+    /// Adds the points of `mask` in `cloud`, of the schema of the others.
+    ///
+    /// A cloud goes into the one before it when that has less than twice its
+    /// points and both have no more than `most`: every cloud is then at least
+    /// twice the next, or too large with it, and a point is copied some 17 times
+    /// at most.
+    pub(super) fn push(
+        &mut self,
+        cloud: &PointCloud,
+        mask: &Mask,
+        most: usize,
+    ) -> Result<(), lasr_core::Error> {
+        for run in &runs(&[], Some((cloud, mask)), usize::MAX) {
+            self.points += run.points();
+            self.clouds.push(self::cloud(run)?);
+        }
+        // How many of the last clouds go into one, and their points.
+        let (mut last, mut points) = (0, 0);
+        for cloud in self.clouds.iter().rev() {
+            if last > 0 && (cloud.len() >= 2 * points || cloud.len() + points > most) {
+                break;
+            }
+            last += 1;
+            points += cloud.len();
+        }
+        if last > 1 {
+            let from = self.clouds.len() - last;
+            let together = runs(&self.clouds[from..], None, usize::MAX);
+            let together = together.first().map(self::cloud).transpose()?;
+            self.clouds.truncate(from);
+            self.clouds.extend(together);
+        }
+        Ok(())
+    }
+}
+
 /// Some points of a cloud.
 #[derive(Clone, Debug)]
 pub(super) struct Part<'c> {
@@ -192,6 +253,54 @@ fn column(
                 }
             }
             Column::from_bytes(width, out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lasr_core::Schema;
+    use lasr_core::attribute::Scaling;
+
+    use super::*;
+
+    fn numbered(from: i32, n: usize) -> PointCloud {
+        let mut cloud = PointCloud::new(
+            Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY),
+            n,
+        );
+        if let lasr_core::ValuesMut::I32(x) = cloud.values_mut(0) {
+            for (x, value) in x.iter_mut().zip(from..) {
+                *x = value;
+            }
+        }
+        cloud
+    }
+
+    /// Batches of few points, as a selective condition leaves them, are held as
+    /// few clouds, in their order.
+    #[test]
+    fn small_clouds_are_put_together() {
+        const MOST: usize = 500;
+        for (batch, taken) in [(1, 1), (40, 1), (7, 7), (600, 2), (600, 600)] {
+            let mut held = Held::default();
+            let mut from = 0;
+            let mut expected = Vec::new();
+            while held.points() < 4_000 {
+                let cloud = numbered(from, batch);
+                let mask = Mask::from_fn(batch, |i| i < taken);
+                expected.extend(from..from + taken as i32);
+                held.push(&cloud, &mask, MOST).unwrap();
+                from += batch as i32;
+                // Two that follow each other have more than MOST together, but
+                // for those that halve each time.
+                let most = 2 * held.points() / MOST + 10;
+                assert!(held.clouds().len() <= most, "{batch} {taken}");
+            }
+            let all = runs(held.clouds(), None, usize::MAX);
+            let all = cloud(&all[0]).unwrap();
+            assert_eq!(all.columns()[0].get::<i32>().unwrap(), expected);
+            assert_eq!(all.len(), held.points());
         }
     }
 }
