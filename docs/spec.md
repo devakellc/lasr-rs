@@ -400,6 +400,8 @@ with evidence; the step is named.
 | D400 | Versions of the library, the C interface and the JSON | One number for all, and in the report the number of its form (BN-8, BN-9). Answers OQ-406 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D401 | Where lasR's own tests run against lasr-rs | In a second image on top of the reference image, with `testthat`, `terra` and `sf` of the same Ubuntu snapshot; the reference image stays as every golden file was made with it. Answers OQ-407 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D402 | Tests of lasR that look for its words in an error | We keep our words, and these tests are listed one by one with the text that comes, but where ours says less than lasR's. Answers OQ-408 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D405 | The default budget of a run in a program that has several | 60 % of the memory available, less what the runs under way in the process were given, so that two runs with the default never plan with 120 %. An explicit `memory` is taken as it is (EN-22, BN-5) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D406 | What `lasr-cli` may use beside `api` | A second public module, `process`, with what belongs to a program and not to a run; the promise of BN-3 leaves it out. Everything else that the command line uses is in `api`, or it stops using it (BN-3) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4155,19 +4157,20 @@ Before reading any point the planner decides what to read and how.
   and `ullAvailPhys` of `GlobalMemoryStatusEx` on Windows. What the control
   groups leave is the least over the group of the process and those that it is
   in: the limit less what the group holds and cannot give back, which is all but
-  its file cache, so never more than the limit (D215). In version 2 the limit
-  is the smaller of `memory.max` and `memory.high`, above which the kernel slows
-  a group down, what is held is `memory.current`, and the file cache is
+  its file cache, so never more than the limit (D215). In version 2 the limit is
+  the smaller of `memory.max` and `memory.high`, above which the kernel slows a
+  group down, what is held is `memory.current`, and the file cache is
   `inactive_file` and `active_file` of `memory.stat`; in version 1 they are
   `memory.limit_in_bytes`, `memory.usage_in_bytes`, and `total_inactive_file`
   and `total_active_file`. A group without a limit does not count. When neither
-  can be told the budget is 1 GiB, with a warning (D214). The budget is what
-  the engine plans with and not a limit that it enforces: the memory resident
-  can be more, by what the allocator of the system keeps of freed blocks, by
-  estimates that fall short (EN-24) and by what EN-23 does not take off.
-  With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
-  MiB; in those where it was counted, what was allocated at once was within the
-  budget (OQ-296).
+  can be told the budget is 1 GiB, with a warning (D214). In a program that has
+  several runs the default of one is less by what those under way were given
+  (D405). The budget is what the engine plans with and not a limit that it
+  enforces: the memory resident can be more, by what the allocator of the system
+  keeps of freed blocks, by estimates that fall short (EN-24) and by what EN-23
+  does not take off. With a budget of 1 GiB and loaded chunks a run on Linux
+  took up to 1,337 MiB; in those where it was counted, what was allocated at
+  once was within the budget (OQ-296).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the memory of each raster store (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
@@ -6646,21 +6649,43 @@ cheap. What lasR's own front ends need was read in its sources and tried
 - **BN-2.** Columns are plain contiguous arrays with a scale and an offset, so
   they can be exposed without copying.
 - **BN-3.** *The library interface* is one module of `lasr-engine`, `api`, and
-  what it names. It reads a pipeline from text or from a file, checks it, says
-  what each stage makes (raster, vector, matrix) and what the run needs, plans
-  it, runs it, and gives the outcome, the result, the report and the messages.
-  `lasr run` and `lasr plan` use nothing else, so that the order of a run, from
-  the first check to the last file, is written once. Everything else that is
-  public is for the crates of the workspace: hidden from the documentation, and
-  free to change (D395).
+  what it names (D395). It reads a pipeline from text or from a file, checks it,
+  says what each stage makes (raster, vector, matrix) and what the run needs,
+  plans it, runs it, and gives the outcome, the result, the report and the
+  messages. `lasr run` and `lasr plan` run nothing by another way, so that the
+  order of a run, from the first check to the last file, is written once.
+
+  One exception is named: the module `process` holds what belongs to a program
+  and not to a run, and no promise covers it (D406). `lasr-cli` uses these two
+  modules and nothing else of the crate:
+
+  - to `process`: `Interrupt`, `raise_open_files`, `Pool::global` and
+    `Environment`;
+  - to `api`: `Outlook`, what a plan says; `Ending` and `EndedBy`, the outcome
+    of BN-4; `Info` and `Listing`, what `lasr info` and a list of files say;
+    `Location`, `HttpSettings` and `ByteSources`, where the files are and how
+    servers are asked, as options, while the sources themselves stay inside; the
+    versions and `REMOTE`; and `printable`, since a front end prints names of
+    files too;
+  - not used by the command line any more, since `api` does it: `Prepared`,
+    `Planned`, `RunOptions` (its limits are those of the options), `Engine`,
+    `Settings`, `Ended`, `Message`, `to_json`, and `OutputPath`, `held_open` and
+    `write_text`, by which it writes the result and the report itself today.
+
+  Everything else that is public is for the crates of the workspace: hidden from
+  the documentation, and free to change. AR-3 stays beside this: `lasr-io` can
+  be used on its own to read and write the formats, builds and is documented so,
+  but its functions are not under the promise of BN-9, and a new version may
+  change them.
 - **BN-4.** *A run is an object with a thread of its own* (D396). The caller
   starts it, waits for its next event with a limit of time, may ask it to stop,
-  and takes the outcome. An event is a message (text of a stage, warning, chunk
-  that failed) or progress (chunks done and in all, points, bytes). Nothing of
-  the caller is ever called from another thread: R allows its interface on its
-  main thread alone, and Python looks for an interrupt there. Events that wait
-  are bounded: progress keeps the last one, and of warnings and failed chunks no
-  more are kept than are printed (EN-49).
+  and takes the outcome. The options of BN-1 are one JSON object, whose keys are
+  the long names of the command line's options. An event is a message (text of a
+  stage, warning, chunk that failed) or progress (chunks done and in all,
+  points, bytes). Nothing of the caller is ever called from another thread: R
+  allows its interface on its main thread alone, and Python looks for an
+  interrupt there. Events that wait are bounded: progress keeps the last one,
+  and of warnings and failed chunks no more are kept than are printed (EN-49).
   - To stop works from the start: while the catalog is built and the run is
     planned, which can wait long for a server, too. The run then ends as after a
     signal (EN-45): files that it had begun are removed.
@@ -6674,19 +6699,25 @@ cheap. What lasR's own front ends need was read in its sources and tried
   run with another `ncores` would keep the first number, and a process made by
   `fork` would have a pool without threads. A panic is an error of the run
   (EN-20); its place is noted by a hook that calls the one that was there.
-  Several runs can go on at once, each with its budget. Relative names are those
+  Several runs can go on at once, each with its budget; by default a run is
+  given less by what those under way were given (D405). Relative names are those
   of the current directory when the run starts; the environment is read then,
-  once.
+  once. On Windows, until P6a-4, a run that is stopped while a server hangs ends
+  at once, and can leave a thread and a connection behind for each request in
+  flight, 64 at most, for up to 30 s (5.2, D177).
 - **BN-6.** *Points of the caller.* The stages that run code of R or Python
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines
   hold addresses in the memory of a process and are refused by name.
-- **BN-7.** *The C interface* is a crate of its own, `lasr-capi`, a shared and a
-  static library with a header (OQ-401). It has an opaque handle for a run and
-  functions to start one, to wait for an event, to ask it to stop, to read the
-  outcome, the result and the report as UTF-8 text, and to free it, and
-  functions for the version and for what BN-3 says of a pipeline that is not
-  run. A string that it gives lives as long as the handle. No panic leaves a
+- **BN-7.** *The C interface* waits for the owner's answer to OQ-401, since it
+  needs `unsafe` where QR-15 forbids it. As proposed it is a crate of its own,
+  `lasr-capi`, a shared and a static library with a header. It has an opaque
+  handle for a run and functions to start one, to wait for an event, to ask it
+  to stop, to read the outcome, the result and the report as UTF-8 text, and to
+  free it, and functions for the version and for what BN-3 says of a pipeline
+  that is not run. An event comes as JSON text with its `kind`, and the options
+  go in as JSON text, so that neither needs a struct that a later version would
+  change. A string that it gives lives as long as the handle. No panic leaves a
   function, and a null or a text that is not UTF-8 is an error with a message.
   One handle is used by one thread at a time, but to stop it is allowed from any
   thread.
@@ -6694,9 +6725,10 @@ cheap. What lasR's own front ends need was read in its sources and tried
   (EN-9), and never an envelope around it (D399). It does not say all that lasR
   gives in R, where a histogram has the edges of its bins and a matrix its name:
   a front end takes the widths and the names from the pipeline, which it made.
-  `docs/results.md` describes the result and the report, a JSON Schema for each
-  is in the repository, and tests hold what the program writes against them. The
-  report has a number of its form, `"format": 1`.
+  `docs/results.md` describes the result and the report, a JSON Schema for each,
+  for the options (BN-1) and for the events (BN-4) is in the repository, and
+  tests hold what the program writes against them. The report has a number of
+  its form, `"format": 1`.
 - **BN-9.** *Versions* follow semantic versioning, one number for the program,
   the library and the C interface (D400). What is kept: the pipelines that are
   accepted and what they compute, within the tolerances of section 11; the
@@ -6819,7 +6851,7 @@ cheap. What lasR's own front ends need was read in its sources and tried
 | OQ-117 | A remote tile that arrives whole and is no LAS or LAZ file at all, such as a sign-in page sent with 200 once a session has expired, with `--allow-missing`. IO-17 takes it for a damaged tile. Options: (a) the tile is missing, as built; (b) the run ends, and only a tile that begins as LAS and is damaged is left out. Answered on 2026-12-23 (D163): (b) | Answered |
 | OQ-118 | A remote EPT hierarchy page that is no JSON at all, with `--allow-missing`: the sign-in page of OQ-117 may come in place of a page as well as of a tile, and the page then leaves out every node below it. D163 speaks of tiles. Options: (a) the page is missing, as built (IO-39, D91); (b) the run ends when the page does not begin as a JSON object, and only one that does and makes no sense is left out. Answered on 2026-12-23 (D165): (b) | Answered |
 | OQ-120 | A request of metadata in flight that nobody waits for any more (IO-11), such as the headers of later files after the error of a catalog (IO-45), when the run goes on. Options: (a) it ends by itself, as built: it is not retried, but it holds its place under the limit until its answer is complete or its timeouts end it, 30 s with a server that never answers and 80 s at most before the body with the defaults; a read that comes meanwhile can wait as long when every place is taken, unless the limit rises; (b) its connection is closed: the place is free at once, but the next request opens a new connection, TCP and TLS, also where the answer was about to arrive, the server sees as many aborted requests as were in flight, and the client needs a way to end one request, where today it can only end all (EN-43); (c) its connection is closed when it has not ended after some seconds: that frees the places which a server that hangs holds and costs a healthy one nothing, with one more number to choose. Recommendation: (a), until `lasr info` or P2b-4b shows on a real host that the wait matters, and then (c). Answered on 2026-12-23 (D169): (a); P2b-4b looks at it again on real hosts | Answered |
-| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for each request in flight, up to 64, with the part of each body received so far, for up to 30 s after a run was cancelled; no reader waits for them, and the end of the program ends them. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c). Answered on 2026-12-23 (D177): (a); looked at again before a program embeds lasr-rs on Windows | Answered |
+| OQ-121 | A cancel on Windows (5.2, EN-43): the shutdown of a socket wakes a thread blocked in a read on it on Linux and macOS, not on Windows, where the read ends when the server closes its side or at the idle timeout (IO-8). A server that hangs or went away therefore keeps a thread and a connection for each request in flight, up to 64, with the part of each body received so far, for up to 30 s after a run was cancelled; no reader waits for them, and the end of the program ends them. It matters to a program that goes on after a run, as one that embeds lasr-rs. Found by a test on Windows in the pull request of P1-5g, which held a body; the client has behaved so since P1-5. Options: (a) leave it, bounded by the idle timeout, as built and written in 5.2; (b) wait for bytes a second at a time and look between two waits whether the run was cancelled: no `unsafe`, but Microsoft's documentation calls the state of a socket indeterminate after a receive that timed out, so bytes could be lost; (c) cancel the read with `CancelIoEx`: right and at once, but it needs `unsafe` in `lasr-io`, which QR-15 forbids, and a transport of its own under `ureq`. Recommendation: (a), until something embeds lasr-rs on Windows, and then (c). Answered on 2026-12-23 (D177): (a); looked at again before a program embeds lasr-rs on Windows **Looked at again for phase 6 (P6a-4).** What each costs: (a) nothing to build; a program on Windows that stops a run keeps up to 64 threads and connections for up to 30 s, and its next run beside them; (b) a small change in one place; every request that waits wakes once a second, a cancel takes up to a second, and a body can be damaged where the state of the socket is not what it seems, which only the length and the decoder would show; (c) the largest: a transport under `ureq` of our own, and a third place with `unsafe`, so a change of QR-15, tested on Windows only in continuous integration. Recommendation: (c) when a front end for Windows is begun, until then (a) | Answered by D177 for the program `lasr`; the owner's again before P6b-1 |
 | OQ-125 | Extra-bytes descriptors in variable-length records. D134 limits those in extended records to 1 MiB, 5,461 of them, and those in variable-length records only by the 4 MiB of the header, which hold 21,483. Each becomes an attribute with its name, its description and, when it is carried as opaque bytes, a copy of its descriptor. A header made so takes 32 MB, 64 read at once 1.2 to 1.4 GB measured and 2.1 GB at the same moment, where the owner was told near 1 GB; and the catalog keeps 13 MB of each such file for the run, 13 GB for 1,000 of them (computed). Real files have a handful. Options: (a) as built, with the figures corrected; (b) the limit of extended records for these too: descriptors beyond 1 MiB are not read, with a warning, and the bytes they describe are carried unread, so that such a header takes 15 MB and 64 of them 600 MB, 1 GB at the same moment, and about 4 MB is kept of each file (measured on a file with that many descriptors and 58,000 other records); (c) a file with more is refused. Recommendation: (b). Answered on 2026-12-23 (D166): (b) | Answered |
 | OQ-126 | An opaque extra-bytes attribute, such as a pair of `u16`, whose descriptors in two merged sources give the same type with another scale or offset, or of which only one has a descriptor, which can be when it has no name. D179 and D184 do not name it: the bytes fit, but a reader of the merged file would scale those of the later source by the descriptor of the first, and so read other values. Options: (a) an error before anything is written, as DM-9 says; `check_schema` of `ept/tile.rs`, which passes such a tile of an EPT dataset today, would then compare them too; (b) the bytes are kept, with a warning. Recommendation: (a). Answered on 2026-12-23 (D185): (a) | Answered |
 | OQ-127 | `lasr info a.las tilse/`: an input that is not there and whose name does not say that it is one file or one dataset, a mistyped directory for example, or a directory that cannot be listed. D164 speaks of a file. Options: (a) it ends the command with nothing printed, as built: it stands for an unknown number of files, and `unreadable` lists sources; (b) it is named in `unreadable` too and the others are printed, with the exit status 1, so that no typing mistake stops the command. Recommendation: (b) Answered on 2026-12-23 (D167): (b) | Answered |
@@ -9221,9 +9253,14 @@ P6-0, the plan of phase 6 (2026-12-24):
 - Section 13 is written anew: BN-1 no longer says that the pool is the only
   state of the process, which it was not, and BN-3 to BN-9 are new.
 - New: OQ-400 to OQ-409.
+- The review: D405 (the default budget beside other runs) and D406 (`process`);
+  what a stop leaves on Windows is said in BN-5, and OQ-121 comes back to the
+  owner.
 - D395 to D400 answer OQ-400 and OQ-402 to OQ-406, D401 and D402 OQ-407 and
   OQ-408. OQ-401, which changes QR-15, and OQ-409 are the owner's.
 - Found by the trial: the metrics of a raster that stream take the core points
   alone (DM-32), so that at the rim of a query with a buffer `max` and `z_mean`
   of one run are not of the same points, where lasR takes all that it read. D394
-  decides it as lasR has it. The figures are in `docs/benchmarks.md`, P6-0.
+  decides it as lasR has it; its row, and D403, by which a point counts once
+  where queries overlap, come with the branch `query-rim`. The figures are in
+  `docs/benchmarks.md`, P6-0.
