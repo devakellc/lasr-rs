@@ -145,7 +145,8 @@ impl Stage {
     /// # Errors
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
-    /// `write_las` without output, or one that lasr-rs does not support.
+    /// `write_las` without output or whose output is neither `.las` nor `.laz`
+    /// (OQ-166), or one that lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -180,6 +181,9 @@ impl Stage {
                     form: Some("to a `.copc.laz` file"),
                     support: catalogue::COPC,
                 });
+            }
+            if !ends_with(output, ".las") && !ends_with(output, ".laz") {
+                return Err(refused("`output` must end with `.las` or `.laz`".into()));
             }
         }
         Ok(Self {
@@ -223,9 +227,14 @@ impl Stage {
 /// Whether an output is a COPC file: its name ends with `.copc.laz`, in any
 /// case, as LASlib tells it.
 fn is_copc(output: &str) -> bool {
-    const SUFFIX: &[u8] = b".copc.laz";
-    let name = output.as_bytes();
-    name.len() >= SUFFIX.len() && name[name.len() - SUFFIX.len()..].eq_ignore_ascii_case(SUFFIX)
+    ends_with(output, ".copc.laz")
+}
+
+/// Whether a name ends with this extension, in any case.
+fn ends_with(name: &str, extension: &str) -> bool {
+    let (name, extension) = (name.as_bytes(), extension.as_bytes());
+    name.len() >= extension.len()
+        && name[name.len() - extension.len()..].eq_ignore_ascii_case(extension)
 }
 
 /// What a stage does, with its parameters: the stages of phase 2 (section 8).

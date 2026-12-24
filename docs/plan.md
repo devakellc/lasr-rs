@@ -1072,7 +1072,7 @@ seven parts need only what phase 1 left.
 | P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink | |
 | P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42) | |
 | P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74) | |
-| P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49) | |
+| P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49). Done 2026-12-24 | |
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage) | |
 | P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | P2a-3a, P2a-6a |
 | P2a-4e | The replay of the remote benchmark query, and QR-4 on the reads alone | P2a-4c |
@@ -1083,6 +1083,31 @@ seven parts need only what phase 1 left.
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
 `write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
+
+What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
+`progress` and `report`):
+
+- P2a-3b and P2a-5b, planning. `Claims::new` takes the locations that the user
+  gave and those of the sources of the catalog, both, so that a VPC and its
+  files are there. Then every file is claimed before anything is read: an
+  `OutputName` for each chunk with its `ChunkTags`, or once for a merged file,
+  and the texts of the options with `claim_text`. Its errors are of the plan
+  (exit status 2). Chunks that `stop_if` stops are not claimed.
+- P2a-4b, P2a-5b and P2a-7. One `OutputFiles` for a run, which its threads
+  share: `create`, `OutputFile::commit` and `scratch` wait for the disk, so
+  coordinators call them, not the pool. `end` is called when the run is
+  cancelled and at its end, before the report is written, and gives what was
+  kept and what could not be removed, to be told; its drop does the same. An
+  `OutputFile` has no buffer, and its write errors do not name the file, which
+  `LasWriter` does.
+- P2a-5b. `Progress`, `LogFile` and `ProfileFile` give their first error once,
+  to be warned of, and then write nothing. `Progress::finish` is called after
+  the last commit. `RunReport` takes the units left out and the points outside
+  the box of a source once for each source. The locations in it are printed
+  without their query strings, and URLs in texts are cut.
+- P2a-8. `write_text` writes the report and the result, after `end`.
+- P2b-1 and P2b-2. The tiles of a VRT, `*_<stem>.tif` beside it (IO-58), are an
+  `OutputName` of their own, claimed beside the VRT.
 
 What P2a-1 leaves to the packages that build on it:
 
@@ -1113,10 +1138,9 @@ What P2a-1 leaves to the packages that build on it:
   writes them. `Summary` holds what is counted and computes the densities;
   its metrics are one array for each name (V145, D115), which must be there
   also when no chunk counts (V148).
-- P2a-6 and P2a-7. lasR writes an output `a.copc.las` as `a.las`
-  (`LASRlaswriter::clean_copc_ext`), and leaves the format to LASlib, which
-  goes by the extension and writes text to `a.txt`; no requirement says what
-  lasr-rs does with a name that is neither `.las` nor `.laz`.
+- P2a-6 and P2a-7. An output of `write_las` that is neither `.las` nor `.laz`
+  is refused with the pipeline (IO-52, OQ-166), and `OutputName::of_las` makes
+  `a.las` of `a.copc.las`, as lasR.
 - P2a-8. `pipeline::read` gives the warnings of EN-8 beside the pipeline: the
   command prints them. Every `PipelineError` is an exit status of 2 (CL-1).
 - Phase 3a. No stage of phase 2 connects to another, so the half of EN-1 on

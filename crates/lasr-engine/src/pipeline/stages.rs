@@ -322,7 +322,8 @@ pub fn summarise(zwbin: f64, iwbin: f64, metrics: &[&str], filter: &[&str]) -> R
 ///
 /// # Errors
 ///
-/// No `ofile`, a `.copc.laz` file, a version or a format that LAS does not
+/// No `ofile`, one that ends neither with `.las` nor with `.laz`, a `.copc.laz`
+/// file, a version or a format that LAS does not
 /// have, or that do not go together.
 pub fn write_las(
     ofile: &str,

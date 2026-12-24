@@ -3027,7 +3027,9 @@ file is decoded once per run even with buffers (OQ-9).
 
 ### 5.10 Writing point clouds
 
-- **IO-52.** `write_las` writes LAS or LAZ according to the extension. With a
+- **IO-52.** `write_las` writes LAS or LAZ according to the extension, `.las` or
+  `.laz` in any case; an output with another is refused with the pipeline
+  (V226, OQ-166), and `a.copc.las` is written as `a.las`, as in lasR. With a
   plain output name all chunks go to one file, in chunk order (EN-38). With a
   name that contains `*` or a tag (EN-34) each chunk gets its own file.
 - **IO-53.** Points flagged `buffered` are never written unless `keep_buffer`
@@ -3485,25 +3487,48 @@ pub trait StreamingStage: Stage {
 
 - **EN-34.** Output names follow lasR (`StageWriter`). A name that contains
   `*`, `{CHUNKNAME}`, `{XCENTER}`, `{YCENTER}`, `{XMIN}`, `{XMAX}`, `{YMIN}` or
-  `{YMAX}` makes one file per chunk. Coordinates are those of the core region
-  of the chunk, rounded to the nearest integer, halves away from zero, as
-  lasR does (`std::llround`). A plain name makes one merged file.
+  `{YMAX}` makes one file per chunk. Coordinates are those of the box of the
+  core region of the chunk, that around the disc for a circle, rounded to the
+  nearest integer, halves away from zero, as lasR does (`std::llround`). A plain
+  name makes one merged file. The name of a chunk comes from that of a source,
+  which a VPC chooses: a tag in it is a part of the name (V227), and one that is
+  empty, holds a separator, or would make a directory of the output `.` or `..`
+  is an error, so that no file leaves the directory that the user gave. On
+  Windows so is a name that Windows does not have. An output is a local file: a
+  URL or a `/vsi…/` name is refused.
 - **EN-35.** The names of all output files are computed at plan time. Two
   outputs with the same name after expansion, and an output that is an input
   of the run once both paths are made canonical, fail the run before reading.
-  lasR compares the unexpanded strings only.
+  lasR compares nothing (V228). The files of EN-48, the report and the result
+  count as outputs. A path is canonical without links, `.` and `..`, also where
+  its last parts are not there yet; on macOS and Windows without the case of its
+  letters, whatever the disk does with it. Elsewhere two names that differ in
+  case are two files, also on a disk that makes them one, which is not found.
+  An output is refused too when it is the directory of another, lies among the
+  tiles or the hierarchy files of an EPT dataset that is read, or is there and
+  is no regular file or may not be written to.
 - **EN-36.** Parent directories of outputs are created. An existing file is
-  replaced when its replacement is committed, not before.
+  replaced when its replacement is committed, not before. The new file takes the
+  permissions of the old one; an output whose name is a link is written where
+  the link leads, and the link stays.
 - **EN-37.** A file is written under a temporary name beside its final name
-  and renamed when complete (committed). Spill and scratch files are created
-  beside the output they belong to, or in the directory given by the user. A
-  per-chunk file is committed when its chunk completes; a merged file at the
-  end of the run.
+  and renamed when complete (committed). The temporary name is
+  `<name>.<16 digits>.part`, created only if no file has it, so that two runs
+  never share one. Before it is renamed, the file is sent to the disk (OQ-167).
+  Spill and scratch files are created beside the output they belong to, or in the
+  directory given by the user; they lose their name as they are created, on
+  Windows when they are closed. A per-chunk file is committed when its chunk
+  completes; a merged file at the end of the run.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
-  and everything uncommitted is removed, unless the user asks to keep partial
-  outputs, which are then left under their temporary names.
+  and everything uncommitted is removed, with the directories that were created
+  and are empty, unless the user asks to keep partial outputs, which are then
+  left under their temporary names. Once the run has ended, nothing is created
+  or committed. A process that is killed (`kill -9`) removes nothing: its `.part`
+  files stay, and the directories it created, but no scratch file, and no
+  incomplete file under a final name. No later run removes a `.part` file, since
+  another run may be writing it.
 
 ### 6.8 Determinism
 
@@ -3601,15 +3626,22 @@ pub trait StreamingStage: Stage {
 ### 6.10 Progress, logs and the run report
 
 - **EN-48.** Progress goes to standard error: chunks done, points read, bytes
-  fetched. `progress_file` holds the percentage done, a number from 0 to
-  100, rewritten as the run goes, as lasR does (100 at the end).
+  fetched. `progress_file` holds the percentage of the chunks done, a number
+  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the start,
+  and 100 only when the run has succeeded and its files are committed.
   `log_file` holds the processing options and one line per chunk, and
   `profile_file` per-stage timings; their text is not specified
-  (`processing_log_files` keeps lasR's for reference only).
+  (`processing_log_files` keeps lasR's for reference only). The three are written
+  under their own names from the start, and stay after a failure. One that
+  cannot be created fails the run before reading; one that can no longer be
+  written gives one warning, and the run goes on (V230).
 - **EN-49.** A run report in JSON is available on request. It holds, per
   stage, time and points in and out; the I/O counters of IO-13; the peak
   memory; the plan estimates beside the measured values; skipped units
-  (IO-17), failed chunks (EN-44) and points outside declared bounds (DM-24).
+  (IO-17), failed chunks (EN-44), points outside declared bounds (DM-24), the
+  warnings and the partial outputs that were kept (EN-39). Each list names 1,000
+  entries at most, of skipped units 1,000 pages and 1,000 tiles, the first in the
+  order of the chunks or of the catalog, and counts the others.
 
 ## 7. Filters and metrics
 
@@ -4581,6 +4613,11 @@ v0.23 did not change how lasR reads EPT tiles.
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
 | V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
+| V226 | The extension of the output of `write_las` picks one of the formats of LASlib, or none, and the result names a file that may not exist (run in the reference image on `Example.las`): `a.txt`, `a.xyz`, `a.tif` and `a.las.gz` hold text, `a.bin`, `a.qi` and `a.wrl` files of TerraSolid, QFIT and VRML, and `noext` and `o/` make LAS files named `noext.txt` and `o/.txt`. `a.copc.las` is written as `a.las`, but `b.COPC.LAS` under its name | Refused with the pipeline, but `a.copc.las`, as lasR (IO-52, OQ-166) | A name that is mistyped does not lose the points |
+| V227 | A tag is looked for again in the text put in for another: the file `odd{XMIN}{CHUNKNAME}.las`, read for the output `n_*.las`, gives `n_odd339003odd339003{CHUNKNAME}.las` (run in the reference image) | The name of the chunk is put in as it is (EN-34) | A file keeps its name |
+| V228 | Nothing says that two outputs are one file, or that an output is an input. Two stages that write `t.las`, also as `o/../o/t.las`, or `plain.las` and `*.las`, and two tiles `A/t.las` and `B/t.las` read for `*.las`, leave one file, listed twice, and the output `*.las` in the directory of the input `self.las` replaces it, 1,245 bytes by 2,429 (run in the reference image) | An error before reading (EN-35) | No file is lost without a word |
+| V229 | A directory of the output that is not there is an error, for `write_las` once the first point is read (run in the reference image) | It is created (EN-36) | The run is not lost for it |
+| V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -4719,6 +4756,9 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
+| OQ-166 | An output of `write_las` that ends neither with `.las` nor with `.laz`. LASlib goes by the extension and writes text, other formats, or a LAS file under another name than the result gives (V226). Options: (a) an error with the pipeline, before anything is read, as built; (b) as lasR, which needs a writer of text that nothing else asks for; (c) a LAS file under the name as given. `a.copc.las`, which no option of COPC makes, is written as `a.las`, as lasR does. Recommendation: (a) | Phase 2a |
+| OQ-167 | Whether an output is sent to the disk (`fsync`) before it takes its name (EN-37). Without it a power cut can leave an empty or cut file under the final name on some file systems, and some network disks say that they are full only then. Measured on 2026-12-24 on the development machine (ext4 on a cloud disk, other work running): 11 to 44 ms more for each file of 100 kB, and no difference beyond the noise for files of 20 MB and 1 GB. Options: (a) always, as built; (b) never; (c) a setting. Recommendation: (a): the coordinator of a chunk waits, not a thread of the pool | Phase 2a |
+| OQ-168 | A `.lax` index that lies beside an existing `a.las` or `a.laz` when the output of that name replaces the file. It describes the points of the old file: lasR and other LASlib programs then use it (V86), and lasr-rs drops it with a warning or ends a later run with an error (IO-48, D191). Options: (a) it is left, as lasR does, and as built; (b) it is left, with a warning that names it; (c) it is removed when the new file is committed, as IO-56 does with a stale `.aux.xml`. Recommendation: (c): it is wrong in every case, and can be made again. P2a-7 would build it | Phase 2a (P2a-7) |
 
 ## 15. References
 
@@ -6398,3 +6438,14 @@ that its packages need were answered: OQ-53
 (D190, the box of a VPC stands, IO-47), OQ-44 (D191, an index found wrong ends
 the run, IO-48, EN-44) and OQ-15 (D192, the chunks that count in the area, ST-3,
 EN-46).
+
+P2a-5a: output files, and the types of the report and the logs (2026-12-24):
+
+- EN-34 says what the name of a chunk may do in the name of a file, EN-35 which
+  paths are one file and what else is refused, EN-36 what becomes of links and
+  permissions, EN-37 the temporary name, and EN-39 what a killed process leaves.
+- EN-48 says when the progress file is 100, and what a log that fails does;
+  EN-49 bounds the lists of the report, and adds the warnings and the partial
+  outputs.
+- IO-52 refuses an output of `write_las` that is neither LAS nor LAZ (OQ-166).
+- New: V226 to V230, and OQ-166 to OQ-168.
