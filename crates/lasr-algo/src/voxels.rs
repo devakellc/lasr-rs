@@ -972,6 +972,37 @@ mod tests {
         assert_eq!(extremes(&coordinates, &Mask::all(2), 1.0, true), Ok(None));
     }
 
+    /// Each thread looks at blocks of its own, and what they find is put together.
+    #[test]
+    fn an_array_of_cells_by_several_threads() {
+        let n = 3 * WORK + 5;
+        let mut state = 7;
+        let mut axis = |to| (0..n).map(|_| below(&mut state, to) as i32).collect();
+        let stored: [Vec<i32>; 3] = [axis(30), axis(30), axis(1000)];
+        let coordinates = Coordinates::new([0, 1, 2].map(|i| &*stored[i]), scaling(1.0, 0.0));
+        let points = Mask::from_fn(n, |i| i % 7 != 0);
+        for highest in [true, false] {
+            let mut each = std::collections::HashMap::new();
+            for i in (0..n).filter(|&i| points.contains(i)) {
+                let z = stored[2][i];
+                let kept = each.entry([stored[0][i], stored[1][i]]).or_insert(i);
+                let of_kept = stored[2][*kept];
+                if if highest { z > of_kept } else { z < of_kept } {
+                    *kept = i;
+                }
+            }
+            let mut each: Vec<_> = each.into_values().map(|i| i as u32).collect();
+            each.sort_unstable();
+            for threads in [1, 2, 4] {
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(threads);
+                let found = || extremes(&coordinates, &points, 1.0, highest);
+                let mut found = pool.build().unwrap().install(found).unwrap().unwrap();
+                found.sort_unstable();
+                assert_eq!(found, each, "{threads} threads");
+            }
+        }
+    }
+
     #[test]
     fn sizes_and_coordinates_that_make_no_voxels() {
         for size in [0.0, -1.0, f64::NAN, f64::INFINITY] {
