@@ -2775,9 +2775,60 @@
       "deviations": [
         {
           "ids": [
+            "V21",
+            "V368"
+          ],
+          "touches": "a point on the south edge that lasR loses, and points of the buffer in cells that reach beyond the query",
+          "fields": [
+            "max.tif#band:max"
+          ],
+          "cells": {
+            "max.tif#band:max": [
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                6
+              ],
+              [
+                0,
+                15
+              ],
+              [
+                0,
+                28
+              ],
+              [
+                0,
+                30
+              ],
+              [
+                0,
+                56
+              ],
+              [
+                57,
+                70
+              ],
+              [
+                63,
+                70
+              ],
+              [
+                70,
+                28
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21",
             "V295"
           ],
-          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "touches": "the disc of 9 cells, where lasR gives the raster back, and the cells around that point",
           "fields": [
             "size_03.tif#band:max"
           ],
@@ -9313,6 +9364,18 @@
               ],
               [
                 69,
+                27
+              ],
+              [
+                69,
+                28
+              ],
+              [
+                69,
+                29
+              ],
+              [
+                69,
                 31
               ],
               [
@@ -9550,6 +9613,35 @@
               [
                 70,
                 66
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the cells around that point",
+          "fields": [
+            "size_05.tif#band:max"
+          ],
+          "cells": {
+            "size_05.tif#band:max": [
+              [
+                68,
+                27
+              ],
+              [
+                68,
+                28
+              ],
+              [
+                68,
+                29
+              ],
+              [
+                69,
+                30
               ]
             ]
           }
@@ -25488,7 +25580,17 @@
     "spikefree_adaptive": {
       "description": "spikefree() at 2 m with a freeze distance of 0, adapted to the density.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V367"
+          ],
+          "touches": "145 cells within 7 cells of the edge of the query, where lasr-rs also takes the points between 2 m and 20 m around it",
+          "fields": [
+            "adaptive.tif"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "adaptive.tif.json",
@@ -26655,12 +26757,13 @@
       "other_outputs": []
     },
     "user_chm_smooth": {
-      "description": "A canopy model of 0.5 m, its pits filled, then smoothed, as in the tutorial of lasR's Python package.",
+      "description": "A canopy model of 1 m, its pits filled, then smoothed, as in the tutorial of lasR's Python package. The buffer is given, since lasR keeps one of 3 m, too few for pit_fill (V311).",
       "handwritten": false,
       "deviations": [],
       "files": [
         "result.json",
-        "smooth.tif.json"
+        "smooth.tif.json",
+        "smooth.tif.f32"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -26720,7 +26823,7 @@
       "other_outputs": []
     },
     "user_ground_dtm": {
-      "description": "Ground found by the densification, and the terrain model of what it finds. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "description": "Ground found by the densification, and the terrain model of what it finds. The buffer is given, since the classes depend on it: the stages together need 51 m, which lasr-rs reads, and lasR keeps one of 50 (V370).",
       "handwritten": false,
       "deviations": [],
       "files": [

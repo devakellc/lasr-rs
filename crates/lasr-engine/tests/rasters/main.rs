@@ -15,6 +15,11 @@
 //! - `dtm`: `rasterize` with `connect`, the values of a triangulation;
 //! - `users`: whole pipelines of the terrain stages, as users of lasR write them;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
+//! - `spikefree`: that stage against its kernel, in chunks against one, under queries
+//!   and behind a matrix;
+//! - `filtered`: `focal` and `pit_fill` against their kernels, in chunks, under queries
+//!   and behind a matrix;
+//! - `gaps`: the same over files that do not touch;
 //! - `windows`: the raster of a chunk that later stages take;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
@@ -29,12 +34,15 @@ mod corpus;
 mod cuts;
 mod dtm;
 mod engine;
+mod filtered;
+mod gaps;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
 mod made;
 mod model;
 mod random;
 mod runs;
+mod spikefree;
 #[path = "../../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
 mod users;

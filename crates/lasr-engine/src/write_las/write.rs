@@ -17,7 +17,7 @@ use crate::run::TileTimes;
 use crate::runner::{self, Chunk, Commit, Error, OrderedSink};
 
 /// The bytes that a file gathers before it gives them to the system.
-const BUFFER: usize = 1 << 20;
+pub(super) const BUFFER: usize = 1 << 20;
 
 type Writer = LasWriter<BufWriter<OutputFile>>;
 

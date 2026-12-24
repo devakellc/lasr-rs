@@ -404,7 +404,7 @@ fn of_run(error: delaunay::Error) -> Error {
 }
 
 /// What is said before a run of several chunks when an earlier stage has a rule for each
-/// chunk, a threshold (D254) or a cloth (D256): what it does to the points is then no
+/// chunk, a threshold (D254), a cloth or a densification (D256): what it does to the points is then no
 /// matter of the buffer, and differs in cells that are called sure (ST-11).
 pub(super) fn by_chunk(setup: &Setup<'_, '_>) -> Option<String> {
     let pipeline = setup.plan().pipeline();
@@ -418,7 +418,9 @@ pub(super) fn by_chunk(setup: &Setup<'_, '_>) -> Option<String> {
         .filter(|of| {
             matches!(
                 of,
-                Operation::ClassifyWithSor { .. } | Operation::ClassifyWithCsf { .. }
+                Operation::ClassifyWithSor { .. }
+                    | Operation::ClassifyWithCsf { .. }
+                    | Operation::ClassifyWithPtd { .. }
             )
         })
         .map(|of| format!("'{}'", of.algoname()))

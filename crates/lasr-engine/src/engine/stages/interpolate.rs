@@ -80,43 +80,13 @@ impl Interpolated {
         unsure.map(of).reduce(Unsure::default, |a, b| a + b)
     }
 
-    /// The largest block of these whose cells are all sure; of several the first by its
-    /// last row and then its first column. Empty when none is.
+    /// The largest block of these, which are those of `of`, whose cells are all sure.
     pub(super) fn complete(&self, of: &Block) -> Block {
         let across = of.cols.len();
-        let mut best = (0, Block::default());
-        // How many sure cells are above the end of each column, and the columns from
-        // which a block of such a height can go on.
-        let mut heights = vec![0_u32; across];
-        let mut open: Vec<(u32, u32)> = Vec::new();
-        if across == 0 {
-            return best.1;
-        }
-        for (row, sure) in (0..).zip(self.sure.chunks_exact(across)) {
-            for (height, sure) in heights.iter_mut().zip(sure) {
-                *height = if *sure { *height + 1 } else { 0 };
-            }
-            for (col, height) in (0..).zip(heights.iter().copied().chain([0])) {
-                let mut from = col;
-                while let Some(&(start, high)) = open.last().filter(|(_, high)| *high >= height) {
-                    let size = u64::from(high) * u64::from(col - start);
-                    if size > best.0 {
-                        let rows = row + 1 - high..row + 1;
-                        let cols = start..col;
-                        best = (size, Block { rows, cols });
-                    }
-                    from = start;
-                    open.pop();
-                }
-                open.push((from, height));
-            }
-            open.clear();
-        }
-        let Block { rows, cols } = best.1;
-        Block {
-            rows: of.rows.start + rows.start..of.rows.start + rows.end,
-            cols: of.cols.start + cols.start..of.cols.start + cols.end,
-        }
+        let at = |cell: Cell| {
+            (cell.row - of.rows.start) as usize * across + (cell.col - of.cols.start) as usize
+        };
+        of.largest(|cell| self.sure[at(cell)])
     }
 }
 

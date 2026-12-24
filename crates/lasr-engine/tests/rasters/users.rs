@@ -17,11 +17,8 @@ use super::runs::{WAYS, document, in_ways};
 
 /// Those with a stage that does not run yet. A package that brings the last one of a
 /// case takes it out here, and gives its rasters a tolerance in `every_raster`.
-const WAIT: [&str; 8] = [
-    "user_chm_smooth",
+const WAIT: [&str; 5] = [
     "user_csf_normalize",
-    "user_denoise",
-    "user_ground_dtm",
     "user_normalize_chm",
     "user_normalize_write",
     "user_plots",
@@ -51,13 +48,19 @@ fn every_raster_of_a_users_pipeline_is_that_of_lasr() {
     for id in now {
         let made = in_ways(&WAYS, &|dir| document(id, dir));
         println!("{id}: {:?}", made.warnings);
-        assert!(!made.files.is_empty(), "{id}");
+        // One that writes points alone has none here.
+        let makes_none = json(&path(&format!("tests/corpus/{id}.json")))["pipeline"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|stage| stage["algoname"] != "rasterize");
+        assert_eq!(made.files.is_empty(), makes_none, "{id}");
         for file in made.files.keys() {
             let (count, most, cells) = dtm::against_lasr(id, file, &made.image(file));
             println!("{id} {file}: {count} of {cells} by {most}");
             // Of points alone, or between those of a triangulation.
             let (few, by) = match file.as_str() {
-                "dsm.tif" => (0, 0.0),
+                "dsm.tif" | "smooth.tif" => (0, 0.0),
                 "dtm.tif" => ((cells / 5000).max(1), 0.1),
                 other => panic!("{id}: no tolerance for {other}"),
             };

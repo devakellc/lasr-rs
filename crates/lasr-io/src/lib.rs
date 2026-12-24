@@ -70,6 +70,7 @@ pub use open_files::{MAX_OPEN_FILES, open_files_lowered};
 pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile, count_refetched};
 pub use units::{ChunkUnits, UnitBytes, Units};
+pub use warning::describe as describe_crs;
 pub use warning::{AliasRenamed, MAX_LISTED_ALIASES, MAX_WARNINGS_PER_KIND, Warning, WarningKind};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.

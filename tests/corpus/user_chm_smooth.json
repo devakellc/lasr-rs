@@ -2,7 +2,7 @@
   "pipeline": [
     {
       "algoname": "build_catalog",
-      "buffer": 0.0,
+      "buffer": 60.0,
       "chunk": 0.0,
       "files": [
         "@TESTDATA@/terrain/west.laz",
@@ -11,13 +11,13 @@
       "filter": [],
       "independent_files": false,
       "output": "",
-      "uid": "7229ea43e705"
+      "uid": "aa502ac3e02d"
     },
     {
       "algoname": "reader",
       "filter": [],
       "output": "",
-      "uid": "e85cc1e33920"
+      "uid": "8fceea2218ca"
     },
     {
       "algoname": "rasterize",
@@ -28,13 +28,13 @@
         "max"
       ],
       "output": "",
-      "res": 0.5,
-      "uid": "d124a10b8098",
-      "window": 0.5
+      "res": 1.0,
+      "uid": "9e0192b5486e",
+      "window": 1.0
     },
     {
       "algoname": "pit_fill",
-      "connect": "d124a10b8098",
+      "connect": "9e0192b5486e",
       "dil_radius": 0,
       "filter": [],
       "lap_size": 3,
@@ -42,20 +42,20 @@
       "output": "",
       "thr_lap": 0.1,
       "thr_spk": -0.1,
-      "uid": "0419768e882d"
+      "uid": "a616708793a0"
     },
     {
       "algoname": "focal",
-      "connect": "0419768e882d",
+      "connect": "a616708793a0",
       "filter": [],
       "fun": "mean",
       "output": "@OUT@/smooth.tif",
       "size": 3.0,
-      "uid": "be19607e79e1"
+      "uid": "bd786fe6cdb9"
     }
   ],
   "processing": {
-    "buffer": 0.0,
+    "buffer": 60.0,
     "chunk": 0.0,
     "independent_files": false,
     "log_file": "",

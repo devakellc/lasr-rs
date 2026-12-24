@@ -3676,6 +3676,73 @@ a `shuffle_size` of 0. The points kept are equal in number but for
 cargo run --release -p lasr-algo --example voxels -- 8 first10m.las
 ```
 
+## P3c-1b: the stages on voxels and cells
+
+The whole benchmark tile `502378`, 45,243,335 points in one chunk, on
+2026-12-24, on the development machine (36 logical CPUs) while other builds
+loaded it: the load average was between 41 and 126 from row to row, so the times
+are rough, and only large differences mean something. For each row lasr-rs on one
+thread, lasR on one thread and lasr-rs on eight ran in turn, twice, and the
+smaller time counts. Both are the time of the stage alone, without the reader:
+that of lasr-rs from the report of the run, that of lasR from its profile. "First"
+is the order of the cloud, a `shuffle_size` of 0. The program is that of 67d842d.
+
+| Stage | lasr-rs, 1 thread | 8 threads | lasR, 1 thread | Points after it, lasr-rs |
+|---|---|---|---|---|
+| `sampling_voxel` 0.5 m, random | 19.81 s | 3.99 s | 24.96 s | 16,130,438 |
+| the same, first | 9.00 s | 2.99 s | 19.65 s | 16,130,438 |
+| `sampling_voxel` 2 m, random | 10.79 s | 1.70 s | 6.01 s | 1,418,622 |
+| `sampling_pixel` 0.5 m, random | 8.42 s | 1.86 s | 6.30 s | 3,997,869 |
+| `sampling_pixel` 0.5 m, `max` | 5.99 s | 1.13 s | 4.47 s | 3,997,869 |
+| `filter_grid` 0.5 m, `max` | 2.46 s | 0.93 s | 3.92 s | 3,997,869 |
+| `sampling_poisson` 2 m, random | 24.85 s | 4.21 s | 12.35 s | 649,470 |
+| the same, first | 18.51 s | 8.84 s | 7.52 s | 725,442 |
+| `classify_with_ivf` 1 m | 8.25 s | 1.41 s | 10.55 s | 45,243,335 |
+| `sort` | 5.17 s | 1.23 s | 10.66 s | 45,243,335 |
+
+- On one thread lasR is faster in `sampling_poisson`, in `sampling_voxel` at 2 m
+  and in `sampling_pixel`; lasr-rs in the others. The table below says why.
+- On eight threads lasr-rs is faster than lasR on one in every row but
+  `sampling_poisson` in the order of the cloud. lasR was not run on eight.
+- The run counted at most 1.9 GB of memory for the stages on cells, 2.2 for
+  `sampling_pixel` with `max`, 1.2 for `filter_grid`, 2.0 for `classify_with_ivf`
+  and 2.6 for `sampling_poisson`. The plan expects 2.7, 3.0, 2.7, 5.2 and 5.4.
+
+A run is a pipeline of the reader, the stage and `{"algoname": "nothing",
+"loop": true}`, which adds no time of its own:
+
+```sh
+lasr run pipeline.json --threads 1 --memory 20G --report report.json
+```
+
+Where the time goes on one thread, as user CPU time on one processor, lasr-rs and
+lasR in turn, the medians of three runs, on 2026-12-24 with a load of 60 to 180.
+The tile was an uncompressed LAS file. The time of lasR is that of a run less that
+of one without the stage. "Pieces" is the default `shuffle_size` of 10,000,
+"whole" the largest, 2,147,483,647; for lasr-rs both are the same random order.
+
+| Stage | lasr-rs | lasR, pieces | lasR, whole |
+|---|---|---|---|
+| `sampling_poisson` 2 m, random | 23.4 s | 9.9 s | 41.2 s |
+| `sampling_voxel` 2 m, random | 10.9 s | 4.9 s | 18.5 s |
+| `sampling_pixel` 0.5 m, random | 10.2 s | 6.9 s | 17.1 s |
+
+- lasR shuffles the points within pieces of the file, so that it goes through
+  them nearly in the order of the file, where neighbours are near in memory. In
+  an order that is random all over it takes more than lasr-rs. The kernels of
+  P3c-1a were most likely compared with that one: of the first 10,000,000 points
+  lasR's `sampling_poisson` takes 2.5 s in pieces and 8.1 s whole (one run), and
+  7.2 s are in the table there.
+- lasr-rs puts the points together by voxels first, 5 to 6 s in each row, and ranks
+  them in the order of the voxels, some 5 s more. `sampling_poisson` then decides
+  for 9 s: a voxel that has to wait for another is taken up again, 3 to 4 times
+  each, and gathers the points kept around it anew.
+- In the order of the cloud `sampling_poisson` took 16.5 s, 9 of them to decide,
+  where lasR takes 7.0. With fewer than four threads one thread now goes from point
+  to point, and no voxel waits: 9.6 s, in turn with the other two. From four
+  threads on the voxels side by side are as quick or quicker: 3.8 to 4.5 s against
+  5.3 to 6.1 on eight. The table above is of the time before.
+
 ## The triangulation (P3b-1)
 
 `lasr_algo::delaunay` beside lasR's own delaunator (`v0.23`, compiled with `g++
@@ -3769,6 +3836,7 @@ CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
 ```sh
 cargo build --release -p lasr-algo --example ptd
 RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
+target/release/examples/ptd Topography.bin 2 30 10 0.25 chunks 100 30
 ```
 
 How far the classes are from lasR's (D320, V344), by the review of the kernel on
@@ -3802,6 +3870,58 @@ against lasR's:
 - Neither surface is higher than the other on average. The two builds of lasR differ
   as much between them on `Megaplot.las` and `MixedConifer.las`, but not on
   `Topography.las`.
+
+### In chunks (P3c-3c)
+
+The classes of the clouds cut into squares, each classified with the points of a
+buffer around it, against those of the whole, with the parameters above: the
+points that are ground or outliers in one only, and those that are outliers in
+one only. The stage asks for 30 m. Whole, the clouds have 24,508, 7,649 and
+10,488 ground points and 975, 63 and 335 outliers.
+
+| Buffer, m | `Topography.las`, 100 m | 50 m | `MixedConifer.las`, 50 m | `Megaplot.las`, 100 m | 50 m |
+|---|---|---|---|---|---|
+| 0 | 359, 1,163 | 463, 1,269 | 33, 141 | 199, 448 | 285, 530 |
+| 5 | 182, 973 | 186, 1,020 | 20, 95 | 169, 450 | 185, 416 |
+| 10 | 183, 1,032 | 185, 1,039 | 31, 123 | 150, 395 | 165, 423 |
+| 20 | 181, 1,033 | 182, 1,051 | 14, 109 | 152, 389 | 153, 400 |
+| 30 | 183, 1,022 | 184, 1,033 | 30, 115 | 145, 415 | 127, 417 |
+| 40 | 181, 1,012 | 180, 983 | 9, 73 | 133, 414 | 134, 390 |
+| 80 | 141, 1,021 | 159, 1,048 | 0, 0 | 139, 417 | 123, 384 |
+
+- From 5 m on a wider buffer gains little, so what is left is not mainly at the
+  edges. The cells of `spacing` and of `res` start at the box of the points of
+  each chunk, and the numbers of the vertices, which seed the planes that find
+  outliers, are its own. lasR in the same chunks of 100 m differs from lasR on
+  the whole `Topography.las` in 183 points too (found by the review of the
+  stage), so that this belongs to the method. With 80 m every chunk of
+  `MixedConifer.las` holds the whole cloud.
+
+What the bare 0.75 of lasR does (OQ-307): the clouds with their steps read as
+feet, and `distance`, `res`, `spacing` and the ring converted.
+
+| Cloud | Metres: ground | Outliers | Feet: ground | Outliers |
+|---|---|---|---|---|
+| `Topography.las` | 24,508 | 975 | 15,639 | 9,832 |
+| `MixedConifer.las` | 7,649 | 63 | 7,057 | 708 |
+| `Megaplot.las` | 10,488 | 335 | 8,936 | 1,870 |
+
+With the 0.75 m of D342 the stage finds 24,445 and 1,026 in feet, 7,634 and 94,
+and 10,502 and 312: as in metres but for the cells, which begin at whole units.
+
+What `lasr plan` tells of a chunk of the benchmark tile 502378, 45,243,335
+points on 1 km², with `summarise` after the stage, and the points of the buffer
+counted:
+
+| Chunk | Points | `spacing` 0.25 | `spacing` 1 |
+|---|---|---|---|
+| The tile | 45,243,335 | 6.2 GiB | 2.1 GiB |
+| 500 m | 19,063,660 | 1.9 GiB | 919 MiB |
+| 250 m | 5,890,800 | 591 MiB | 285 MiB |
+
+`lasr run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB
+at most for the tile whole, and 59 s and 2.6 GiB in chunks of 500 m, one run
+each.
 
 ## `spikefree` (P3b-3b)
 
@@ -3889,6 +4009,24 @@ cargo build --release -p lasr-algo --example spikefree
 target/release/examples/spikefree square.las 0.5 1 0.5
 target/release/examples/spikefree Topography.las 0.5 0 0.5 chunks 100 20
 target/release/examples/spikefree flat 1000 10 1
+```
+
+These are the figures of the kernel, a cell being that of the chunk with its
+centre. The stage writes 1,466 and 153 with 20 m, and 281 with data in the run of
+one chunk only, none in the other only: the row of cells beside a line between
+chunks is written by both, and the earlier one's stay (DM-32). Its rasters are
+those of `lasr run` with this pipeline and a `chunk` of 0 and of 100, compared
+cell by cell after `gdal_translate -of ENVI`:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "Topography.las", "chunk": 100},
+    {"algoname": "reader"},
+    {"algoname": "spikefree", "res": 0.5, "freeze_distance": 1,
+     "height_buffer": 0.5, "output": "chunks.tif"}
+  ]
+}
 ```
 
 ## P3-0: terrain

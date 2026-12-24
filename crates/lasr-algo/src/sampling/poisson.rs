@@ -18,6 +18,10 @@ use crate::voxels::{CellError, Cells, Coordinates, Lattice, Neighbours};
 /// Voxels fewer than these are not worth a second thread.
 const FEW: usize = 256;
 
+/// From so many threads on the rounds of [`Sampler::run`] are quicker than one thread
+/// that never waits, in the order of the cloud.
+const MANY: usize = 4;
+
 /// The points of `points` that go so that no two of those that stay are nearer
 /// to each other than `distance` in space, and none that went could stay beside
 /// them: the stage `sampling_poisson`. Two at exactly the distance both stay.
@@ -49,6 +53,9 @@ pub fn poisson(
     if !(distance > 0.0 && square.is_normal()) {
         return Err(CellError::Size { size: distance });
     }
+    if order == Order::Cloud && rayon::current_num_threads() < MANY {
+        return one_by_one(coordinates, points, distance);
+    }
     let sampler = Sampler::new(coordinates, points, distance, order)?;
     sampler.run();
     let mut gone = points.clone();
@@ -57,6 +64,48 @@ pub fn poisson(
         kept.for_each(|place| gone.remove(sampler.points[place] as usize));
     }
     Ok(gone)
+}
+
+/// The same in the order of the cloud, one point after the other by one thread: no voxel
+/// waits for another, to be looked at again with all that is around it.
+fn one_by_one(coordinates: &Coordinates, points: &Mask, distance: f64) -> Result<Mask, CellError> {
+    let lattice = Lattice::neighbourhoods(distance, coordinates, points);
+    let (cells, neighbours) = Cells::with_neighbours(&lattice, coordinates, points)?;
+    let mut voxel_of = vec![0; coordinates.len()];
+    for voxel in 0..cells.len() {
+        for &point in &cells.points[cells.range(voxel)] {
+            voxel_of[point as usize] = voxel as u32;
+        }
+    }
+    let square = distance * distance;
+    // The points that each voxel kept, from the place of its first point on.
+    let mut places = vec![[0.0; 3]; cells.points.len()];
+    let mut counts = vec![0u32; cells.len()];
+    let mut gone = points.clone();
+    for point in points.iter() {
+        let at = coordinates.at(point);
+        let voxel = voxel_of[point] as usize;
+        let of = |voxel: usize| {
+            let start = cells.starts[voxel] as usize;
+            start..start + counts[voxel] as usize
+        };
+        let is_near = |voxel: usize| places[of(voxel)].iter().any(|&p| too_near(at, p, square));
+        // Its own voxel first: nearly all points go for one there.
+        if is_near(voxel) || neighbours[voxel].iter().any(|v| v != voxel && is_near(v)) {
+            continue;
+        }
+        let free = of(voxel).end;
+        places[free] = at;
+        counts[voxel] += 1;
+        gone.remove(point);
+    }
+    Ok(gone)
+}
+
+#[inline]
+fn too_near(a: [f64; 3], b: [f64; 3], square: f64) -> bool {
+    let [x, y, z] = [0, 1, 2].map(|i| (a[i] - b[i]) * (a[i] - b[i]));
+    x + y + z < square
 }
 
 /// Sorts the points of each cell by a rank, those of the same by their number.
@@ -277,8 +326,7 @@ impl Sampler {
 
     #[inline]
     fn too_near(&self, a: [f64; 3], b: [f64; 3]) -> bool {
-        let [x, y, z] = [0, 1, 2].map(|i| (a[i] - b[i]) * (a[i] - b[i]));
-        x + y + z < self.square
+        too_near(a, b, self.square)
     }
 
     #[inline]

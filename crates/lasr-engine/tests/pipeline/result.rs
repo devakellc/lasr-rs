@@ -48,6 +48,9 @@ fn typed(element: &Value) -> StageResult {
     match key.as_str() {
         "write_las" => StageResult::WriteLas(files()),
         "rasterize" => StageResult::Rasterize(files()),
+        "spikefree" => StageResult::Spikefree(files()),
+        "focal" => StageResult::Focal(files()),
+        "pit_fill" => StageResult::PitFill(files()),
         "summary" => {
             let pairs = |key: &str| {
                 let pairs = value[key].as_array().unwrap().iter();
@@ -151,6 +154,9 @@ fn stages_return_the_elements_of_the_golden_files() {
                 {
                     Some("rasterize")
                 }
+                Operation::Spikefree { .. } if stage.output().is_some() => Some("spikefree"),
+                Operation::Focal { .. } if stage.output().is_some() => Some("focal"),
+                Operation::PitFill { .. } if stage.output().is_some() => Some("pit_fill"),
                 _ => None,
             })
             .collect();
@@ -165,6 +171,9 @@ fn results_without_values() {
     let nothing = [
         StageResult::WriteLas(Vec::new()),
         StageResult::Rasterize(Vec::new()),
+        StageResult::Spikefree(Vec::new()),
+        StageResult::Focal(Vec::new()),
+        StageResult::PitFill(Vec::new()),
     ];
     assert_eq!(to_json(&nothing), "[]\n");
 

@@ -2,9 +2,9 @@
   "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","UserData","PointSourceID","ScanAngle","gpstime","EdgeOfFlightline","ScanDirectionFlag","Synthetic","Keypoint","Withheld"],"left_out":[]},
   "buffer": 0.0,
   "chunks": [
-    {"bounds":[885108.0,629688.0,885132.0,629712.0],"buffer_sources":[],"circle":[885120.0,629700.0,12.0],"error":null,"estimate":{"bytes":2599313,"memory":7988360,"points_decoded":433100,"points_kept":9900},"index":0,"name":"bcts_3_0","piece":null,"sources":[1,2],"stopped_at":null,"whole":"stage"}
+    {"bounds":[885108.0,629688.0,885132.0,629712.0],"buffer_sources":[],"circle":[885120.0,629700.0,12.0],"error":null,"estimate":{"bytes":2599313,"memory":9036936,"points_decoded":433100,"points_kept":9900},"index":0,"name":"bcts_3_0","piece":null,"sources":[1,2],"stopped_at":null,"whole":"stage"}
   ],
-  "estimate": {"bytes":2599313,"bytes_once":2599313,"chunks_over_memory":0,"largest_memory":7988360,"points_decoded":433100,"points_kept":9900},
+  "estimate": {"bytes":2599313,"bytes_once":2599313,"chunks_over_memory":0,"largest_memory":9036936,"points_decoded":433100,"points_kept":9900},
   "kept_whole_by": "stage 3, 'write_las': it writes a file for each chunk",
   "memory": {"budget":4294967296,"chunks":4014134688},
   "mode": "loaded",

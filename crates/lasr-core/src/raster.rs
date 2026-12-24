@@ -12,70 +12,6 @@ use crate::grid::{Cell, Grid};
 /// The no-data value of every raster (DM-26).
 pub const NODATA: f32 = -9999.0;
 
-/// A raster around a chunk, whatever made it: what a stage that takes the raster of
-/// another looks values up in (EN-32), as `transform_with`, `focal` and `pit_fill` do.
-/// Its bands are counted from 0, and all have the same cells. The window of a chunk of
-/// `rasterize` is one, and so is that of a file that `load_raster` reads (EN-33).
-///
-/// Cells are counted on the grid of the whole raster, from its north-west corner, also
-/// where the window has not all of them, so that every chunk names a cell alike.
-pub trait RasterView: Send + Sync {
-    /// The number of its bands, at least 1.
-    fn bands(&self) -> usize;
-
-    /// The cell of a place; `None` beyond the raster. The window may not have it.
-    fn cell(&self, x: f64, y: f64) -> Option<Cell>;
-
-    /// The value of a cell in a band; `None` for one without data, for a NaN, and beyond
-    /// the window.
-    ///
-    /// # Panics
-    ///
-    /// When there is no such band.
-    fn value(&self, band: usize, cell: Cell) -> Option<f32>;
-
-    /// The X and Y of the centre of a cell of the raster, also of one that the window
-    /// does not have. The cells of a file need not lie on the grid of the run nor be
-    /// square: no distance is to be made of a resolution.
-    fn centre(&self, cell: Cell) -> [f64; 2];
-
-    /// The rows and the columns of the whole raster: a side of the window that is one of
-    /// the raster has no cells beyond it, any other has.
-    fn raster_size(&self) -> [u32; 2];
-
-    /// The rows that the window has.
-    fn rows(&self) -> Range<u32>;
-
-    /// The columns that the window has.
-    fn cols(&self) -> Range<u32>;
-
-    /// The rows and the columns of the window whose cells hold what those of a run of one
-    /// chunk would. Of a cell at the sides of the window that is not among them another
-    /// chunk may know more points. A place whose value comes from complete cells alone is
-    /// sure (ST-11, ST-13). All cells of the window of a file are complete.
-    fn complete(&self) -> [Range<u32>; 2];
-
-    /// Fills `cells` with a block of a band of the raster, row by row from the north, for
-    /// the functions that work on a slice: the [`value`](Self::value) of each cell, and
-    /// [`NODATA`] where there is none, also beyond the window.
-    ///
-    /// # Panics
-    ///
-    /// When there is no such band, or `cells` is not as long as the block has cells.
-    fn copy_block(&self, band: usize, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
-        assert!(band < self.bands(), "a raster without this band");
-        assert_eq!(
-            cells.len() as u64,
-            rows.len() as u64 * cols.len() as u64,
-            "a slice of another length than the block"
-        );
-        let all = rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col }));
-        for (to, cell) in cells.iter_mut().zip(all) {
-            *to = self.value(band, cell).unwrap_or(NODATA);
-        }
-    }
-}
-
 /// The rows and columns of a tile (IO-55).
 pub const TILE_SIZE: u32 = 512;
 
@@ -130,6 +66,78 @@ pub trait ReadTiles: Sync {
     /// When there is no such band or tile, or `cells` is not [`TILE_CELLS`]
     /// long.
     fn read_tile(&self, band: usize, tile: Tile, cells: &mut [f32]) -> io::Result<bool>;
+}
+
+/// A raster around a chunk, whatever made it: what a stage that takes the raster of
+/// another looks values up in (EN-32), as `transform_with`, `focal` and `pit_fill` do.
+/// Its bands are counted from 0, and all have the same cells. The window of a chunk of
+/// `rasterize` is one, and so is that of a file that `load_raster` reads (EN-33).
+///
+/// Cells are counted on the grid of the whole raster, from its north-west corner, also
+/// where the window has not all of them, so that every chunk names a cell alike.
+pub trait RasterView: Send + Sync {
+    /// The number of its bands, at least 1.
+    fn bands(&self) -> usize;
+
+    /// The cell of a place; `None` beyond the raster. The window may not have it.
+    fn cell(&self, x: f64, y: f64) -> Option<Cell>;
+
+    /// The value of a cell in a band; `None` for one without data, for a NaN, and beyond
+    /// the window.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such band.
+    fn value(&self, band: usize, cell: Cell) -> Option<f32>;
+
+    /// The X and Y of the centre of a cell of the raster, also of one that the window
+    /// does not have. The cells of a file need not lie on the grid of the run nor be
+    /// square: no distance is to be made of a resolution.
+    fn centre(&self, cell: Cell) -> [f64; 2];
+
+    /// The rows and the columns of the whole raster: a side of the window that is one of
+    /// the raster has no cells beyond it, any other has.
+    fn raster_size(&self) -> [u32; 2];
+
+    /// The rows that the window has.
+    fn rows(&self) -> Range<u32>;
+
+    /// The columns that the window has.
+    fn cols(&self) -> Range<u32>;
+
+    /// The rows and the columns of a block of cells of the window that are all
+    /// [complete](Self::is_complete): the largest one, beside which there can be others.
+    /// With queries that are circles and with `independent_files` there are. All cells of
+    /// the window of a file are in it.
+    fn complete(&self) -> [Range<u32>; 2];
+
+    /// Whether a cell of the window holds what that of a run of one chunk would. Of one
+    /// that does not, mostly at a side of the window, another chunk may know more points.
+    /// A place whose value comes from complete cells alone is sure (ST-11, ST-13).
+    fn is_complete(&self, cell: Cell) -> bool {
+        let [rows, cols] = self.complete();
+        rows.contains(&cell.row) && cols.contains(&cell.col)
+    }
+
+    /// Fills `cells` with a block of a band of the raster, row by row from the north, for
+    /// the functions that work on a slice: the [`value`](Self::value) of each cell, and
+    /// [`NODATA`] where there is none, also beyond the window.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such band, or `cells` is not as long as the block has cells.
+    fn copy_block(&self, band: usize, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+        assert!(band < self.bands(), "a raster without this band");
+        assert_eq!(
+            cells.len() as u64,
+            rows.len() as u64 * cols.len() as u64,
+            "a slice of another length than the block"
+        );
+        let all = rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col }));
+        for (to, cell) in cells.iter_mut().zip(all) {
+            *to = self.value(band, cell).unwrap_or(NODATA);
+        }
+    }
 }
 
 /// A raster in memory: a grid and its bands.

@@ -2,18 +2,18 @@
   "source": "smooth.tif",
   "driver": "GTiff",
   "compression": "ZSTD",
-  "width": 320,
-  "height": 160,
+  "width": 160,
+  "height": 80,
   "bands": [
     {
       "name": "max",
       "data_type": "Float32",
       "nodata": -9999.0,
-      "valid_cells": 230,
-      "min": 807.9844970703125,
-      "max": 817.530029296875,
-      "sum": 187115.5780029297,
-      "sha256": "7c52dc1049584057e0cb9913e9a6b66f1121f86e5e6638e82f4df954e4dd7305"
+      "valid_cells": 7187,
+      "min": 802.010986328125,
+      "max": 824.7730102539062,
+      "sum": 5842530.945556641,
+      "sha256": "fcb84bdfa6097f8c4c00f7d8dbeb7fff20d4b922558000274771751710aaaa66"
     }
   ],
   "origin": [
@@ -21,16 +21,16 @@
     5274480.0
   ],
   "resolution": [
-    0.5,
-    0.5
+    1.0,
+    1.0
   ],
   "geotransform": [
     273400.0,
-    0.5,
+    1.0,
     0.0,
     5274480.0,
     0.0,
-    -0.5
+    -1.0
   ],
   "extent": [
     273400.0,
@@ -44,6 +44,6 @@
     "horizontal_epsg": 2949,
     "vertical_epsg": null
   },
-  "cells": null,
+  "cells": "smooth.tif.f32",
   "cell_layout": "little-endian f32, band after band, rows from the north, columns from the west"
 }

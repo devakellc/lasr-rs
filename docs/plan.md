@@ -931,20 +931,15 @@ What P2a-7a and P2a-7b leave to the parts that build on them. The code is
 `crates/lasr-engine/src/write_las/`, and its stage
 `crates/lasr-engine/src/engine/stages/write_las.rs`:
 
-- P2a-4h, memory. `Needs::chunk` is one number for every chunk of the run. For a
-  `write_las` it is what waits to be encoded, up to one run of 50,000 points for
-  each thread and one more, though a small chunk has fewer points: 32 threads
-  and chunks of 100 m of a benchmark tile took 10.2 s within 2 GiB, of which the
-  process took 749 MiB, and 6.8 s within 16 GiB. The bound of a chunk is known
-  when its units are listed (`run/window.rs`, `admit`), not when the stages are
-  asked. `Needs` would have to give the bytes for each point beside the most for
-  a chunk, and the engine to count the smaller of that and of the points in the
-  units of the chunk. Until then a small budget runs the chunks one after the
-  other whatever their size: 32 threads and 256 MiB take 54 MiB for each chunk of
-  a file of 170,000 points, of 100 m as of 10 m. A plain file without an index
-  has no better bound that is sure, since each of its chunks reads all of it. The
-  warning of a chunk that is too large names fewer threads, not smaller chunks,
-  where the stages alone take more than there is.
+- Memory. P2a-4j lets a stage say what it takes for each point and the most of
+  it (`Needs::point` and `at_most`), beside what goes by no size
+  (`Needs::chunk`): the engine counts the points that the chunk decodes. What
+  the threads take to encode a run each still goes by whole runs and is taken
+  off for the run (`Needs::run`): with 32 threads that is all of a budget of
+  256 MiB for a LAZ file. A plain file without an index
+  gains nothing, since each of its chunks lists all of it. The warning of a chunk
+  that is too large names fewer threads, not smaller chunks, where the most that
+  the stages take is more than there is.
 - P2b-1 and P2b-2. `on_engine` in
   `crates/lasr-engine/tests/write_las/engine.rs` runs a pipeline on the engine in
   either mode, with a stage of the test in the place of `nothing`, which can
@@ -1288,7 +1283,7 @@ first stage starts (2.2).
 | P3c-2 | `classify_with_sor` and `classify_with_ipf`, kernels and stages | ST-17 | The classes are lasR's but for points at the threshold, 1 in 10,000 at most. Corpus cases: `classify_sor`, `classify_ipf`, and `hw_classify_sor_filter` and `hw_classify_ipf_filter` (V301) |
 | P3c-3a | The kernel of `classify_with_csf` | ST-18 | The classes of lasR on one thread, without exception, for every thread count, on the three clouds of P3-0. The gain of the wavefront is measured against one thread |
 | P3c-3b | The kernel of `classify_with_ptd` | ST-19 | The tolerance of the exit for `classify_with_ptd`; the same for every thread count. Points at one height are taken in lasR's order: with the points of the square in another order lasR itself changes 1 ground point in 27 |
-| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_ptd_parameters`, `classify_csf_chunks` |
+| P3c-3c | The stages of both | ST-18, ST-19 | Points that the filter leaves out keep their class (V300). Corpus cases: `classify_csf`, `classify_csf_smooth`, `classify_ptd`, `classify_ptd_filter`, `classify_ptd_parameters`, `classify_csf_chunks`. The stage `classify_with_ptd` meets its part (2026-12-24): in its three cases 1, 1 and 0 of some 13,700 points are ground or outliers in one only (D320), and on three whole clouds 2, 2 and 11 (`ptd_large.txt`) |
 | P3c-4 | The leading stages of a loaded pipeline that need one point at a time run while batches are decoded | EN-26, EN-28 | Points that they delete never reach the chunk and cost no memory of it (EN-13); results and ordinals (EN-21) are those of the pipeline without it |
 | P3-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
 
@@ -1338,6 +1333,18 @@ them, and P3a-3 follows P2b-2. When the contract of stages is merged, P3a-2,
 P3c-1b, P3c-2 and P3c-4 can go side by side; the DTM waits for P3a-2 and is the
 longest way: P3b-1, P3a-2, P3b-4, P3b-5.
 
+What P3a-4 leaves to P3b-5, P3b-6 and P3a-3:
+
+- P3b-5 and P3b-6. The raster of a file is a product of the chunk,
+  `lasr_engine::raster_file::RasterWindow`. A stage reads it as a
+  `lasr_core::RasterView`, as it reads that of `rasterize`, and counts no memory
+  for it. D321 is in `RasterView::value`. A stage that makes a raster out of one
+  whose cells are beside the grid is refused by the plan, from the kind of its
+  product (D258).
+- P3b-5. The tests of `lasr-engine` have a stand-in for `transform_with` a raster,
+  without `bilinear`, which gives lasR's values in `load_raster_dtm`: the stage
+  replaces it.
+
 The corpus cases named above were made by P3-1. The tests of the engine list the
 cases that they expect, and name for each of these the package that it waits for.
 
@@ -1376,29 +1383,37 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   here, even against lasR on the same points, one at each place: 37 of 160,000
   cells differ, by up to 13.5 m, where four points lie on one circle.
 - Ground classification: `classify_with_csf` equal to lasR on one thread in
-  every point; `classify_with_ptd` in all but 1 of 1,000, and of the points that
-  either makes outliers (class 7) at most 1 in 100, or two where that is fewer,
-  are so in one only. lasR finds 1,023 on `Topography.las`, 60 on
-  `MixedConifer.las` and 7 on the square, too few for the first limit to see.
-  The first seed (V335) is named and does not count.
+  every point; of `classify_with_ptd` at most 1 point in 1,000 is ground or an
+  outlier (class 7) in one only (D320). The first seed (V335) is named and does
+  not count. Which of these points are outliers is compared one by one only on
+  points of which none lies on a side of a triangle
+  (`tests/golden/delaunay/ptd.txt`), and there every one must be lasR's: 315 of
+  the 20,000 points of `ptd_jittered.txt`, where a `distance` of 1.9, a
+  `spacing` of 0.3, an `angle` or a `res` that is off, or another limit for
+  outliers shows. This is weaker than what P3-0 had set, that of the points that
+  either makes outliers at most 1 in 100 are so in one only: lasR's choice
+  follows the order of its lists (V344), and lasR built with another compiler is
+  as far from itself, so that no program but its own can meet it. Of 1,269
+  outliers on `Topography.las` 540 are so in one only.
 - The DTM pipeline takes no more wall time than lasR on a benchmark tile, with 1
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.
 
-What holds each line, prepared on 2026-12-24 when `triangulate` and `rasterize`
-with `connect` were in (P3b-4). The phase is not met yet: P3-2 goes through this
-list again when P3b-5, P3b-6, P3c-1b and P3c-3c are merged. "Square" is the 200
-by 200 m of the tile.
+What holds each line, prepared on 2026-12-24 when every stage of the phase but
+`transform_with` a raster or a triangulation was in. The phase is not met yet:
+P3-2 goes through this list again when P3b-5 is merged. "Square" is the 200 by
+200 m of the tile, and "the corpus" `the_rasters_of_the_corpus_are_those_of_lasr`
+in `rasters.rs` of `lasr-cli`, with its large fixtures.
 
 | Line | Tests | Not held by a test |
 |---|---|---|
 | DTM | `the_cells_are_those_of_lasr` and its large fixtures in `rasters/dtm.rs` of `lasr-engine`: 2 m on `Topography.las`, whole and in chunks, 0.5 m on `MixedConifer.las`. `rasters/users.rs`: 1 m on two small tiles | `Topography.las` at 0.5 and 1 m and the square: measured once, at most 7 of 160,801 cells, and 18 mm (`docs/benchmarks.md`, P3b-4) |
 | Normalised heights | None yet. For P3b-5 there are the cases `normalize_*`, `user_normalize_chm`, `user_normalize_write`, `user_csf_normalize`, `user_plots` and `user_products` | All, until P3b-5; then the square |
-| Pit-free CHM | `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`, the kernels on rasters of lasR. For P3b-6 `pit_fill_topography`, of 2 m, and `pit_fill_chm`, of 1 m on `MixedConifer.las` | 0.5 m, on `MixedConifer.las` and on the square |
-| `spikefree` | `every_cell_is_that_of_lasr` in `spikefree_golden.rs`, the kernel. For P3b-6 `spikefree_distinct` and `spikefree_mixed` | `Topography.las` and the square whole: measured with the kernel, 0 and 721 of 160,000 cells (P3b-3b) |
-| CHM of first returns | `chm_tin_first` in `rasters/dtm.rs`, 0.5 m on 60 by 60 m of `MixedConifer.las` against the range of ten runs, without `pit_fill` | With `pit_fill`, until P3b-6; the square, measured with the kernel (P3-1) |
+| Pit-free CHM | `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`, the kernels on rasters of lasR. The corpus: `pit_fill_topography`, of 2 m, and `pit_fill_chm`, of 1 m on `MixedConifer.las` | 0.5 m, on `MixedConifer.las` and on the square |
+| `spikefree` | `every_cell_is_that_of_lasr` in `spikefree_golden.rs`, the kernel. The corpus: `spikefree_distinct` and `spikefree_mixed` | `Topography.las` and the square whole: measured with the kernel, 0 and 721 of 160,000 cells (P3b-3b) |
+| CHM of first returns | `chm_tin_first` in `rasters/dtm.rs`, 0.5 m on 60 by 60 m of `MixedConifer.las` against the range of ten runs, before and after `pit_fill` | The square, measured with the kernel (P3-1) |
 | `classify_with_csf` | `golden_files_of_lasr` and its large fixtures in `csf/tests.rs` of `lasr-algo`, the kernel; `large_fixtures_the_classes_are_those_of_lasr` in `points/cloth.rs`, the stage | The square |
-| `classify_with_ptd` | `the_classes_are_those_of_lasr_where_no_point_lies_on_a_side` in `ptd_golden.rs`, the kernel. The stage with P3c-3c | The square: measured with the kernel (P3c-3b) |
+| `classify_with_ptd` | `the_classes_are_those_of_lasr_where_no_point_lies_on_a_side` in `ptd_golden.rs`, the kernel; `points/densify.rs`, the stage | The square: measured with the kernel (P3c-3b) |
 | Time of the DTM (QR-3, QR-6) | None, being a time | The piece `dtm` of `night.sh`, which has not run |
 
 Of VF-4, for the stages of this phase that run:
@@ -1413,14 +1428,15 @@ Of VF-4, for the stages of this phase that run:
 - Determinism: those rasters are the same bytes with 1, 2, 3 and 8 threads.
 
 Whole pipelines as users of lasR write them, after its README, tutorials and
-command line, are the cases `user_*` of the corpus. Of ten, `user_dsm_dtm` and
-`user_dtm_ground_only` run, and every cell of their rasters is that of lasR.
-`rasters/users.rs` names the eight that wait, and fails when one of them runs and
-is not held against lasR. In `user_dsm_dtm`, `user_csf_normalize` and
-`user_ground_dtm` a buffer is given: without one lasR reads the largest that a
-stage needs and lasr-rs the sum (D339), so that the threshold of noise is another
-and one of 8,340 cells of the first differed. lasR with a buffer of 31 m gave
-the cell of lasr-rs.
+command line, are the cases `user_*` of the corpus. Of ten, `user_chm_smooth`,
+`user_dsm_dtm`, `user_dtm_ground_only` and `user_ground_dtm` run, and every cell
+of their rasters is that of lasR, and `user_denoise`, whose files are.
+`rasters/users.rs` names the five that wait for P3b-5, and fails when one of them
+runs and is not held against lasR. Four cases give a buffer: without one lasR
+reads the largest that a stage needs and lasr-rs the sum (D339, V370), so that the
+threshold of noise is another, or the first points of the ground are.
+`user_ground_dtm` needs 51 m and had 50 at first: 1,586 of 12,714 cells differed,
+by up to 1.87 m, and none with 60.
 
 The gaps, beside the stages that are not there yet:
 
@@ -1434,8 +1450,7 @@ The gaps, beside the stages that are not there yet:
 - QR-1 and QR-2 have nothing of their own in this phase; the piece `engine`
   measures them.
 - `docs/pipelines.md` has a tested pipeline from points to a terrain and a surface
-  model. Normalised points and a canopy model without pits join it with P3b-5 and
-  P3b-6.
+  model. Normalised points join it with P3b-5.
 
 ## 9. Phase 4: trees and vectors
 
