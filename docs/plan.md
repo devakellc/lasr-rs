@@ -1093,14 +1093,18 @@ What P2a-3a leaves to the parts that build on it. Its code is
   `independent_files`), and gives the queries that meet no source as warnings
   (`Chunks::missed`). `Chunk::region` is what to choose the units of a source
   by, `None` for all of them; an outer side is the largest `f64`. An EPT dataset
-  takes the box of a disc. `Chunks::split` asks for the square of the root node
+  takes a box and no disc: `box_to_read` gives the one that holds all its points,
+  and x ± radius does not. `Chunks::split` asks for the square of the root node
   of a source and for its points in a rectangle, and is to be called only when
   EN-12 allows a split: it knows neither the mode nor the stages. It asks for the
   whole core region of a chunk first. With an estimate for a closed rectangle a
   node on a line counts on both sides, which only makes smaller cells.
-- P2a-4b. The key of the ordered sink and the seed of a chunk are
+- P2a-4b. The key of the ordered sink, and the order in which chunks start, is
   `Chunk::place`, not `Chunk::index`, which can have gaps and be that of several
-  pieces (EN-30, EN-41, OQ-144).
+  pieces (EN-24, EN-30). The seed is made of the seed of the run,
+  `Chunk::index`, the `number` of `Chunk::piece`, 0 when there is none, and the
+  index of the batch, not of the place, which moves when an earlier chunk is
+  split (EN-41, OQ-144).
 - P2a-4f. `Chunk::test` takes the scales and offsets of the source and gives the
   test of its stored X and Y, before DM-14 converts them, in 2 ns a point for a
   rectangle and 3 to 5 for a disc; `PointTest::is_all_core` says when none is
@@ -1109,8 +1113,10 @@ What P2a-3a leaves to the parts that build on it. Its code is
   outside the declared box of its source whether any chunk owns it (DM-24); it
   searches, and is not for every point.
 - P2a-5a and P2a-5b. `Chunk::core` can be empty, for a query that meets a source
-  only through its buffer outside the catalog box (DM-19). It has then no box,
-  and EN-34 and EN-47 do not say what `{XMIN}` or `outside_bbox` give.
+  only through its buffer outside the catalog box (DM-19). `Chunk::frame` is the
+  box for the coordinates of output names (EN-34) and for `outside_bbox` (EN-47),
+  that of the query in this case, and no raster file is written for such a chunk
+  (EN-46), which P2b-1 needs too.
   `stop_if` tests `Chunk::index`. `Core::area` is what `summarise` adds up.
 - P2b-1. `Chunk::piece` gives the core region of the whole chunk (DM-30), and
   `Buffer::width` is without the tolerance of EN-15.

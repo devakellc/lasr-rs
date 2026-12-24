@@ -539,6 +539,8 @@ The chunks of a run are made in one of three ways, as in lasR
   intersects a source when the two boxes, the square's and the declared one,
   touch, edges included, as in lasR: a file whose edge lies on that of a square
   can have points that the square owns (DM-21, `summarise_l_shape_chunks`).
+  For some sizes that are not whole numbers lasR rounds the edges of the squares
+  and has other chunks along the lines (V201).
   Each square is clipped to the catalog box. The name is the stem of the file
   that contains the centre of the square, or lies within 10⁻⁸ of it as in lasR,
   or else of the first file that intersects the square grown by the buffer,
@@ -548,8 +550,10 @@ The chunks of a run are made in one of three ways, as in lasR
   query, in the order given, circles first when both kinds are present. A
   query meets a source when the bounding box of the query grown by the buffer
   of the run (EN-15) meets the box of the source, as in lasR
-  (`FileCollection::get_chunk_with_query`). A query that meets no source
-  keeps its index, makes no chunk, and produces a warning that names it. The
+  (`FileCollection::get_chunk_with_query`); that of a disc is taken larger by
+  the rounding of its edges, so that it holds every point that DM-22 accepts. A
+  query that meets no source keeps its index, makes no chunk, and produces a
+  warning that names it. The
   core region of a rectangle is the rectangle intersected with the catalog
   box. The core region of a circle is its disc, with its centre and radius,
   also when the circle crosses the catalog box, as in lasR since v0.23
@@ -755,10 +759,11 @@ ymax' = round((ymax − r/2) / r) × r + r
     read, core and buffer, with the buffer of FX-15, which reaches every point
     of every cell a chunk writes. The chunks then agree on the points of a cell
     (DM-29) and, but for the conversions named below, on its value. A value
-    wins over no-data, and between two values the chunk with the lower index
-    wins. With `independent_files` the chunks do not agree: a value from a
-    chunk's aligned core region wins over one from the cells of its closed box
-    (DM-30), which can hold a few points of its edge only; then the lower index
+    wins over no-data, and between two values the chunk that is earlier in
+    the order wins. With `independent_files` the chunks do not agree: a value
+    from a chunk's aligned core region wins over one from the cells of its
+    closed box
+    (DM-30), which can hold a few points of its edge only; then the earlier one
     wins.
 
   The result does not depend on the order of execution (V8). For chunks made by
@@ -3392,7 +3397,7 @@ Before reading any point the planner decides what to read and how.
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
   chunks.
-- **EN-24.** Chunks are started in index order. A chunk is admitted when the
+- **EN-24.** Chunks are started in their order. A chunk is admitted when the
   sum of the memory estimates of the running chunks plus its own fits what
   EN-23 leaves, or when no chunk is running.
 - **EN-25.** A chunk whose estimate exceeds the budget runs alone, with a
@@ -3499,7 +3504,10 @@ pub trait StreamingStage: Stage {
   `*`, `{CHUNKNAME}`, `{XCENTER}`, `{YCENTER}`, `{XMIN}`, `{XMAX}`, `{YMIN}` or
   `{YMAX}` makes one file per chunk. Coordinates are those of the core region
   of the chunk, rounded to the nearest integer, halves away from zero, as
-  lasR does (`std::llround`). A plain name makes one merged file.
+  lasR does (`std::llround`); when the core region is empty (DM-19), those of
+  the box of the query, not clipped to the catalog, where lasR takes a clipped
+  box whose minimum is above its maximum (DECISION). A plain name makes one
+  merged file.
 - **EN-35.** The names of all output files are computed at plan time. Two
   outputs with the same name after expansion, and an output that is an input
   of the run once both paths are made canonical, fail the run before reading.
@@ -3526,8 +3534,10 @@ pub trait StreamingStage: Stage {
   outputs agree except in the last bits of metrics that call mathematical
   functions of the platform (`sd`, `skew`, `kurt`).
 - **EN-41.** Stages that draw random numbers (`sampling_*`) derive their seed
-  from a run seed, the place of the chunk in the order (EN-30) and the batch
-  index, never from time or thread identity.
+  from a run seed, the index of the chunk, the number of the piece when the chunk
+  was split (EN-12), 0 when it was not, and the batch index, never from time or
+  thread identity. The place of a chunk in the order would do as well but for
+  this: it moves when an earlier chunk is split, and the index does not.
 
 ### 6.9 Errors, cancellation and skipped chunks
 
@@ -3594,12 +3604,16 @@ pub trait StreamingStage: Stage {
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
   per-chunk raster file is
   still written, all no-data, and listed in chunk order (lasR lists wrong
-  names, V34); no point cloud file is written for a chunk without core points
-  (lasR writes one of 0 points for a chunk of buffer points, V35); a merged
+  names, V34), but none for a chunk whose core region is empty (DM-19), since it
+  has no window: lasR ends the run there with an error of GDAL (DECISION); no
+  point cloud file is written for a chunk without core points (lasR writes one
+  of 0 points for a chunk of buffer points, V35); a merged
   raster covers the grid of DM-27 even when no chunk held a point.
 - **EN-47.** `stop_if` is decided at plan time, from the core box of the
   chunk (`outside_bbox`: the boxes do not meet, with strict comparisons) or
-  its index (`chunk_id_below`: the index is less than `index − 1`). The stages
+  its index (`chunk_id_below`: the index is less than `index − 1`). When
+  the core region is empty (DM-19), the box is that of the query, not clipped
+  (DECISION). The stages
   from `stop_if` on are skipped for such a chunk, and the chunk is not read
   when no earlier stage needs its points. A stopped chunk produces nothing in
   the skipped stages: no file, no entry in their results, no metric value;
@@ -4593,6 +4607,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V161 | The buffer of a raster with a window is the larger of the cell and half of what the window exceeds it by, counted from the box of the chunk; the cells that a chunk writes reach beyond that box and miss points (`rasterize_window_chunks`: 118.5 where one chunk gives 102.17, in the two cells of one column) | The sum of the two, and `h` more for the cells of V162 (FX-15, D138, D142) | A chunk has all points of the cells it writes |
 | V162 | With a window larger than the cell, the cells that hold no point of any file's box and that only a window reaches, around the files and between them, are empty in a run cut into chunks and filled in a run in one: 435 of 52,112 cells on the `bcts` tiles by file at 2 m with a window of 6 m (computed); `rasterize_l_shape_window` and `rasterize_l_shape_window_chunks` against `rasterize_l_shape_window_whole` | A chunk writes them too (DM-30, D142) | The raster does not depend on how the run is cut |
 | V165 | Of several GeoTIFF key directories in one file the last is the CRS, with the warning "variable length records contain more than one GeoKeyDirectoryTag", whether they agree or not. A file with directories for EPSG:26917 and EPSG:32617 has the code 32617, and one with the two in the other order 26917; PDAL gives the first of each (both run in the reference image) | The first, with a warning when a later one disagrees (DM-35, D155) | As PDAL reads it, and the CRS does not change without a word |
+| V201 | The centre of each square of a run by grid is rounded to 0.0001 (`Grid::x_from_col`), and its edges are half a `chunk` from it. For a `chunk` that is not a whole number they can lie beside the lines of DM-28, so that a square that only touches a file along such a line is a chunk or not: on `edges/cell_lines.las` a `chunk` of 2.8 makes 650 chunks and one of 100/3 makes 9. Whole sizes from 1 to 1000 and 12.5 gave no difference | The lines of DM-28, one `f64` for the two squares that share it (DM-21): 676 and 12 chunks | For some sizes that are not whole, a run has more or fewer chunks than in lasR, and as they are numbered in order, the later ones have other names and indexes, which per-chunk files are named by and `chunk_id_below` tests. Those that differ hold at most points on a line |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -4734,7 +4749,7 @@ they stay cheap:
 | OQ-141 | The most chunks of a run (EN-42). A `chunk` in the wrong unit asks for any number of them: 0.5 m over 1 km² makes 4 million. lasR has no limit and fills the memory. Options: (a) as built: more than 1,000,000 chunks by grid, or pieces of an automatic split, is an error before anything is read, and chunks by file and by query have no limit, being as many as the user gave; (b) the same with a setting that raises it; (c) no limit, and the run ends when memory does. Recommendation: (a), which at 100 m still covers 10,000 km² | Phase 2a (P2a-3a) |
 | OQ-142 | The index of a chunk when sources flagged `noprocess` or queries that meet no source make none. DM-19 says that a query keeps its index; DM-17 said nothing. The index is what `chunk_id_below` tests (EN-47). Options: (a) as built: a chunk by file has the index of its source, with gaps, as in lasR; (b) consecutive numbers by file, which differ from lasR under `stop_if`. Recommendation: (a) | Phase 2a (P2a-3a) |
 | OQ-143 | A rectangle query over several sources, one or more of them octrees, that holds more points than the split target. EN-12 splits a rectangle "on an octree source". Options: (a) as built: it is split only when the declared box of one source alone touches the rectangle, and else processed whole, within the budget (EN-25); (b) it is cut along the octree of the first source, and the others are read for each piece by region, which for octrees that are not aligned decodes nodes several times. Recommendation: (a), and (b) if such queries turn out to be common | Phase 2a (P2a-3a) |
-| OQ-144 | What identifies a piece of a chunk that was split, where the specification speaks of the chunk index. Options: (a) as built: the pieces share the index of their chunk, so that a split renumbers nothing, and the order of outputs and the seed of `sampling_*` (EN-30, EN-41) go by the place in the order, which is unique; (b) all chunks are numbered again after a split, so that the index of a later chunk depends on the split target. Recommendation: (a) | Phase 2a (P2a-3a) |
+| OQ-144 | What identifies a piece of a chunk that was split, where the specification speaks of the chunk index. Options: (a) as first built: the pieces share the index of their chunk, so that a split renumbers nothing, and the order of outputs and the seed of `sampling_*` (EN-30, EN-41) go by the place in the order, which is unique; the seed of every later chunk then depends on the split target; (b) all chunks are numbered again after a split, so that the index and the seed of a later chunk depend on the split target; (c) as built now: the pieces share the index, outputs are ordered by the place, and the seed comes from the index and the number of the piece, which are unique together and do not move when an earlier chunk is split. Recommendation: (c) | Phase 2a (P2a-3a) |
 | OQ-145 | Points of a file with a stale header that lie in a query whose chunk does not read the file, since its declared box does not touch the query, or that made no chunk. DM-24 spoke only of chunks by grid. Options: (a) as built: such a point counts among those without an owner in the run report, when its unit is read at all; (b) only runs by grid count them. Recommendation: (a), since the user asked for the region and does not get the point | Phase 2a (P2a-3a) |
 
 ## 15. References
@@ -6424,7 +6439,12 @@ P2a-3a, the chunks and the owner of a point (2026-12-24):
 - DM-18 and EN-12 have a limit of 1,000,000 chunks (OQ-141).
 - DM-24 speaks of queries, which can lose a point as a grid can (OQ-145).
 - EN-12 says which lines cut a chunk, what a rectangle over several sources does
-  (OQ-143) and which index the pieces have (OQ-144). EN-30 and EN-41 go by the
-  place of a chunk in the order, since an index can be that of several pieces.
+  (OQ-143) and which index the pieces have (OQ-144). EN-24, EN-30 and DM-32 go by
+  the place of a chunk in the order, since an index can be that of several
+  pieces, and EN-41 by the index and the number of the piece.
 - EN-15: its tolerance decides which points are kept, and not which chunks there
   are.
+- From the review: V201, squares that lasR rounds; DM-19, the rounding of the box
+  of a disc, whose test accepted points of its rim that no chunk read; and one
+  rule for a query whose core region is empty, in EN-34, EN-46 and EN-47
+  (DECISION).

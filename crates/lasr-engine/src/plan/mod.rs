@@ -13,7 +13,7 @@
 //!
 //! The rules are those of lasR (`FileCollection`), read in
 //! `src/LASRcore/FileCollection.cpp` at `c16f7aa9` (GPL-3.0; see
-//! `THIRD_PARTY.md`), with the differences V1, V13 and V45.
+//! `THIRD_PARTY.md`), with the differences V1, V13, V45 and V201.
 
 mod boxes;
 mod buffer;
@@ -36,7 +36,7 @@ use owner::Cell;
 use squares::{Lattice, Square};
 
 pub use buffer::{Buffer, Need};
-pub use chunk::{Chunk, ChunkSource, Core, Piece};
+pub use chunk::{Chunk, ChunkSource, Core, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
 pub use owner::{Place, PointTest};
 pub use split::Split;
@@ -218,9 +218,9 @@ impl Chunks {
             }
             let mut entries = Vec::new();
             for (index, query) in (0..).zip(cutting.queries) {
-                let area = chunk::box_of(query).ok_or(PlanError::Query { index })?;
-                let area = grown(edges(&area), cutting.buffer.width());
-                if boxes.any(area, |_| true) {
+                chunk::box_of(query).ok_or(PlanError::Query { index })?;
+                let around = chunk::reach_of(query, cutting.buffer.width());
+                if boxes.any(around, |_| true) {
                     entries.push(whole(index));
                 } else {
                     let query = *query;
@@ -326,7 +326,8 @@ impl Chunks {
                 }
             }
             Cut::Query { queries, boxes } => {
-                let boxes = boxes.get_or_init(|| Boxes::new(queries.iter().map(chunk::reach_of)));
+                let boxes = boxes
+                    .get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
                 let mut asked = false;
                 let owned = boxes.any([x, y, x, y], |index| {
                     let query = &queries[index as usize];
@@ -345,21 +346,18 @@ impl Chunks {
 
     /// Whether the chunk of a query reads a source of this box.
     fn query_reads(&self, query: &Query, bounds: Edges) -> bool {
-        chunk::box_of(query).is_some_and(|area| {
-            let around = |by| grown(edges(&area), by);
-            // The buffer makes the chunk, and its tolerance does not (DM-19).
-            touch(around(self.buffer.reach()), bounds)
-                && self.boxes.any(around(self.buffer.width()), |_| true)
-        })
+        let around = |by| chunk::reach_of(query, by);
+        // The buffer makes the chunk, and its tolerance does not (DM-19).
+        touch(around(self.buffer.reach()), bounds)
+            && self.boxes.any(around(self.buffer.width()), |_| true)
     }
 
     /// The stem that names a chunk by grid or by query (DM-18): that of the
-    /// first source that holds its centre, or else of the first that its box
-    /// grown by the buffer touches.
-    fn stem_at(&self, [x, y]: [f64; 2], area: Edges) -> &str {
-        let around = grown([x, y, x, y], CENTRE);
-        let first = self.boxes.first(around);
-        let first = first.or_else(|| self.boxes.first(grown(area, self.buffer.width())));
+    /// first source that holds its centre, or else of the first that touches
+    /// `around`, its box grown by the buffer.
+    fn stem_at(&self, [x, y]: [f64; 2], around: Edges) -> &str {
+        let first = self.boxes.first(grown([x, y, x, y], CENTRE));
+        let first = first.or_else(|| self.boxes.first(around));
         first.map_or("", |i| &self.sources[i as usize].stem)
     }
 }

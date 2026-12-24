@@ -1,14 +1,18 @@
 //! One file as a source of every kind, whose readers are asked for a region.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use lasr_core::{BoundingBox, PointCloud, Scaling};
-use lasr_io::copc::{CopcFile, Query};
-use lasr_io::ept::{EptDataset, EptQuery, MissingUnits};
+use lasr_core::{PointCloud, Scaling};
+use lasr_engine::plan::box_to_read;
+use lasr_io::copc::{CopcFile, Node, Query};
+use lasr_io::ept::{EptDataset, EptNode, EptQuery, MissingUnits};
 use lasr_io::las::{
     LasContent, LasFile, LasOptions, LasPlan, LasWriter, LaxIndex, Piece, Region, Selection,
     TimedSource,
@@ -39,8 +43,14 @@ pub const KINDS: [Kind; 5] = [
     Kind::Ept,
 ];
 
-/// A source that gives the points of the units that a region needs.
-pub enum Made {
+/// A source that gives the points of the units that a region needs. Units are
+/// decoded once and kept, as many chunks read them.
+pub struct Made {
+    readers: Readers,
+    kept: RefCell<HashMap<String, Rc<PointCloud>>>,
+}
+
+enum Readers {
     Las(LasFile),
     Lax(LasFile, LaxIndex),
     Copc(Box<CopcFile>),
@@ -48,6 +58,13 @@ pub enum Made {
         Box<EptDataset>,
         #[expect(dead_code, reason = "it is dropped")] Directory,
     ),
+}
+
+impl From<Readers> for Made {
+    fn from(readers: Readers) -> Self {
+        let kept = RefCell::default();
+        Self { readers, kept }
+    }
 }
 
 /// A directory that goes with its value; none when it is empty.
@@ -236,13 +253,13 @@ impl Made {
             let (sources, location) = (byte_sources(), source.location());
             let dataset = EptDataset::open(&sources, location, MissingUnits::Fail).unwrap();
             // Nothing of the repository goes with it.
-            return Self::Ept(Box::new(dataset), Directory(PathBuf::new()));
+            return Readers::Ept(Box::new(dataset), Directory(PathBuf::new())).into();
         }
         let file = LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap();
         if source.kind() == Some(SourceKind::Copc) {
-            Self::Copc(Box::new(CopcFile::new(file).unwrap()))
+            Readers::Copc(Box::new(CopcFile::new(file).unwrap())).into()
         } else {
-            Self::Las(file)
+            Readers::Las(file).into()
         }
     }
 
@@ -250,9 +267,9 @@ impl Made {
     /// has this cube, cut once.
     pub fn new(relative: &str, kind: Kind, cube: Cube) -> Self {
         let data = bytes(relative);
-        match kind {
-            Kind::Las => Self::Las(las(data)),
-            Kind::Laz => Self::Las(las(laz(data, None))),
+        let readers = match kind {
+            Kind::Las => Readers::Las(las(data)),
+            Kind::Laz => Readers::Las(las(laz(data, None))),
             Kind::LazWithLax => {
                 let file = las(laz(data, None));
                 let ([x, y, _], half) = cube;
@@ -263,78 +280,90 @@ impl Made {
                 let [xmin, ymin, _, xmax, ymax, _] = file.header().bounds();
                 let fits = index.check(file.point_count(), [xmin, ymin, xmax, ymax]);
                 fits.unwrap();
-                Self::Lax(file, index)
+                Readers::Lax(file, index)
             }
             Kind::Copc => {
                 let location = Location::Local("made.copc.laz".into());
                 let source = MemorySource::new(location, copc(&data, cube));
                 let file = CopcFile::open(Arc::new(source));
-                Self::Copc(Box::new(file.unwrap_or_else(|e| panic!("{e}"))))
+                Readers::Copc(Box::new(file.unwrap_or_else(|e| panic!("{e}"))))
             }
             Kind::Ept => {
                 let (dataset, directory) = ept(&data, cube);
-                Self::Ept(Box::new(dataset), directory)
+                Readers::Ept(Box::new(dataset), directory)
             }
-        }
+        };
+        readers.into()
     }
 
     /// The scales and offsets of X and Y.
     pub fn scaling(&self) -> [Scaling; 2] {
-        let schema = match self {
-            Self::Las(file) | Self::Lax(file, _) => file.schema(),
-            Self::Copc(file) => file.las().schema(),
-            Self::Ept(dataset, _) => dataset.schema(),
+        let schema = match &self.readers {
+            Readers::Las(file) | Readers::Lax(file, _) => file.schema(),
+            Readers::Copc(file) => file.las().schema(),
+            Readers::Ept(dataset, _) => dataset.schema(),
         };
         let [x, y, _] = schema.coordinates();
         [x, y]
     }
 
+    /// A unit, decoded when it is first asked for.
+    fn unit(&self, name: String, decode: impl FnOnce() -> PointCloud) -> Rc<PointCloud> {
+        let mut kept = self.kept.borrow_mut();
+        Rc::clone(kept.entry(name).or_insert_with(|| Rc::new(decode())))
+    }
+
     /// The points of the units that the region needs, `None` for all, in the
     /// scale of the source.
-    pub fn read(&self, region: Option<Region>) -> Vec<PointCloud> {
+    pub fn read(&self, region: Option<Region>) -> Vec<Rc<PointCloud>> {
         let all = Selection::all();
-        match self {
-            Self::Las(file) => vec![whole(file)],
-            Self::Lax(file, index) => {
+        match &self.readers {
+            Readers::Las(file) => vec![self.unit(String::new(), || whole(file))],
+            Readers::Lax(file, index) => {
                 let Some(region) = region else {
-                    return vec![whole(file)];
+                    return vec![self.unit(String::new(), || whole(file))];
                 };
                 let selected = file.select(&all);
                 let candidates = file.candidates(index, &region, &selected);
                 let reads = file.candidate_reads(&candidates, &selected).unwrap();
-                let read = |r| file.read_candidates(r, &candidates, &selected).unwrap();
+                let read = |r| {
+                    let name = format!("{:?}", candidates.intervals());
+                    self.unit(name, || {
+                        file.read_candidates(r, &candidates, &selected).unwrap()
+                    })
+                };
+                // One chunk of LAZ, so one read at most.
+                assert!(reads.len() <= 1);
                 reads.iter().map(read).collect()
             }
-            Self::Copc(file) => {
+            Readers::Copc(file) => {
                 let selected = file.las().select(&all);
                 let query = Query {
                     region,
                     depth: None,
                 };
                 let nodes = file.nodes(&query, &selected).unwrap();
-                let read = |n| file.read(n, &selected).unwrap_or_else(|e| panic!("{e}"));
+                let read = |n: &Node| {
+                    let decode = || file.read(n, &selected).unwrap_or_else(|e| panic!("{e}"));
+                    self.unit(n.key().to_string(), decode)
+                };
                 nodes.iter().map(read).collect()
             }
-            Self::Ept(dataset, _) => {
-                let region = region.map(|region| match region {
-                    Region::Rectangle(b) => b,
-                    Region::Circle { x, y, radius: r } => {
-                        BoundingBox::new(x - r, y - r, x + r, y + r).unwrap()
-                    }
-                });
+            Readers::Ept(dataset, _) => {
                 let query = EptQuery {
-                    region,
+                    region: region.as_ref().and_then(box_to_read),
                     depth: None,
                 };
                 let sources = byte_sources();
                 let nodes = dataset.nodes(&sources, &query).unwrap();
-                let tiles = dataset.tiles(&sources, &nodes).unwrap();
-                tiles
-                    .map(|tile| {
-                        let tile = tile.unwrap().open().unwrap().unwrap();
+                let read = |node: &EptNode| {
+                    self.unit(node.key().to_string(), || {
+                        let mut tiles = dataset.tiles(&sources, &[*node]).unwrap();
+                        let tile = tiles.next().unwrap().unwrap().open().unwrap().unwrap();
                         tile.read_whole(&all).unwrap().unwrap()
                     })
-                    .collect()
+                };
+                nodes.iter().map(read).collect()
             }
         }
     }

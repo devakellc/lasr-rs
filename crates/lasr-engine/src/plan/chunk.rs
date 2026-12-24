@@ -82,6 +82,8 @@ pub struct Chunk {
     index: usize,
     name: String,
     core: Core,
+    /// The box of its query, for when the core region is empty.
+    frame: BoundingBox,
     piece: Option<Piece>,
     sources: Vec<ChunkSource>,
     /// The only source whose points it owns: that of a chunk by file.
@@ -106,7 +108,9 @@ impl Chunk {
     /// catalog, of its square among those that touch a source, or of its query
     /// in the reader. Sources that are `noprocess` and queries that meet no
     /// source leave gaps. The pieces of a chunk that was split have the index
-    /// of the chunk.
+    /// of the chunk; with the number of the piece ([`Chunk::piece`]), 0 for a
+    /// chunk that is whole, it tells chunks apart whatever the split of others
+    /// does, which the seed of a chunk goes by (EN-41).
     pub fn index(&self) -> usize {
         self.index
     }
@@ -120,6 +124,13 @@ impl Chunk {
     /// Its core region.
     pub fn core(&self) -> Core {
         self.core
+    }
+
+    /// The box that gives the coordinates of its output names (EN-34) and that
+    /// `outside_bbox` tests (EN-47): that of its core region, or that of its
+    /// query, not clipped, when the core region is empty.
+    pub fn frame(&self) -> BoundingBox {
+        self.core.bounds().unwrap_or(self.frame)
     }
 
     /// What it was cut from, when it is a piece.
@@ -144,14 +155,16 @@ impl Chunk {
     /// and buffer, in the coordinates of that source: what the units to read
     /// are chosen by (DM-23). `None` is everywhere. A side that is an outer
     /// edge of what was cut lies beyond any point. The region can hold points
-    /// that the chunk drops; the test decides.
+    /// that the chunk drops; the test decides. For a reader that takes no disc,
+    /// see [`box_to_read`].
     pub fn region(&self, source: usize) -> Option<Region> {
         let reach = self.reach;
         let everywhere = [f64::MIN, f64::MIN, f64::MAX, f64::MAX];
         let of_query = match self.query {
             Some(Query::Circle { x, y, radius }) if matches!(self.core, Core::Rectangle(_)) => {
                 // The disc and the box that covers the catalog, both grown.
-                box_of(&Query::Circle { x, y, radius }).map_or(everywhere, |b| edges(&b))
+                let disc = Query::Circle { x, y, radius };
+                return boxed(reach_of(&disc, reach)).map(Region::Rectangle);
             }
             Some(Query::Circle { x, y, radius }) => {
                 let radius = radius + reach;
@@ -210,16 +223,30 @@ pub(super) fn box_of(query: &Query) -> Option<BoundingBox> {
     }
 }
 
-/// Edges that hold every point of a query: its box, grown by what rounding can
-/// take from that of a circle.
-pub(super) fn reach_of(query: &Query) -> Edges {
+/// Edges that hold every point of a query grown by a buffer: its box, and for a
+/// disc a little more, since the rounding of `x - radius` can put a point that
+/// the test of the disc accepts outside the box.
+pub(super) fn reach_of(query: &Query, by: f64) -> Edges {
     match *query {
-        Query::Circle { x, y, radius } => {
-            let rounding = 8.0 * f64::EPSILON * (x.abs().max(y.abs()) + radius);
-            grown([x, y, x, y], radius + rounding)
-        }
-        Query::Rectangle(b) => edges(&b),
+        Query::Circle { x, y, radius } => around_disc(x, y, radius + by),
+        Query::Rectangle(b) => grown(edges(&b), by),
     }
+}
+
+/// A box that holds every point that the test of a region accepts, for a reader
+/// that takes a box and no disc, that of EPT: the corners of the square around
+/// the circle, as computed, can leave out a point of its rim. `None`, for
+/// everywhere, when a number of the circle is none.
+pub fn box_to_read(region: &Region) -> Option<BoundingBox> {
+    match *region {
+        Region::Circle { x, y, radius } => boxed(around_disc(x, y, radius)),
+        Region::Rectangle(b) => Some(b),
+    }
+}
+
+fn around_disc(x: f64, y: f64, radius: f64) -> Edges {
+    let rounding = 8.0 * f64::EPSILON * (x.abs().max(y.abs()) + radius);
+    grown([x, y, x, y], radius + rounding)
 }
 
 /// The edges of what two rectangles share: a minimum is above its maximum when
@@ -283,8 +310,8 @@ impl Chunks {
     /// The sources that a chunk reads, before any split, in reading order.
     pub(super) fn sources_of(&self, index: u32) -> Vec<ChunkSource> {
         let reach = self.buffer.reach();
-        let list = |area: Edges, core: &dyn Fn(Edges) -> bool| -> Vec<ChunkSource> {
-            let all = self.boxes.all(grown(area, reach)).into_iter();
+        let list = |around: Edges, core: &dyn Fn(Edges) -> bool| -> Vec<ChunkSource> {
+            let all = self.boxes.all(around).into_iter();
             all.map(|i| ChunkSource {
                 index: i as usize,
                 core: core(edges(&self.sources[i as usize].bounds)),
@@ -300,28 +327,28 @@ impl Chunks {
                 }];
                 // DM-25: without a buffer, no other source.
                 if reach > 0.0 {
-                    let others = list(edges(&self.sources[own].bounds), &|_| false);
+                    let others = list(grown(edges(&self.sources[own].bounds), reach), &|_| false);
                     sources.extend(others.into_iter().filter(|s| s.index != own));
                 }
                 sources
             }
             Cut::Grid { lattice, squares } => {
                 let square = lattice.cell_of(squares[index as usize]).without_end();
-                list(square, &|source| touch(square, source))
+                list(grown(square, reach), &|source| touch(square, source))
             }
             Cut::Query { queries, .. } => {
                 let query = &queries[index as usize];
-                let Some(area) = box_of(query) else {
-                    return Vec::new();
-                };
                 let shape = shape_of(query);
-                list(edges(&area), &|[west, south, east, north]| match shape {
-                    Region::Rectangle(_) => touch(edges(&area), [west, south, east, north]),
-                    // The nearest point of the box of the source.
-                    Region::Circle { x, y, .. } => {
-                        shape.contains(x.max(west).min(east), y.max(south).min(north))
-                    }
-                })
+                list(
+                    reach_of(query, reach),
+                    &|[west, south, east, north]| match shape {
+                        Region::Rectangle(area) => touch(edges(&area), [west, south, east, north]),
+                        // The nearest point of the box of the source.
+                        Region::Circle { x, y, .. } => {
+                            shape.contains(x.max(west).min(east), y.max(south).min(north))
+                        }
+                    },
+                )
             }
         }
     }
@@ -340,6 +367,7 @@ impl Chunks {
             index,
             name: String::new(),
             core,
+            frame: self.catalog,
             piece: None,
             sources: self.sources_of(entry.index),
             own: None,
@@ -360,21 +388,26 @@ impl Chunks {
                 // Halves are added, since the sum of two edges may overflow;
                 // the result is that of lasR.
                 let centre = [0, 1].map(|axis| area[axis] / 2.0 + area[axis + 2] / 2.0);
-                chunk.name = format!("{}_{index}", self.stem_at(centre, area));
+                let near = grown(area, self.buffer.width());
+                chunk.name = format!("{}_{index}", self.stem_at(centre, near));
                 chunk.cell = lattice.cell_of(square);
                 chunk.kept = around(core);
             }
             Cut::Query { queries, .. } => {
                 let query = queries[index];
                 chunk.query = Some(query);
-                if let Some(area) = box_of(&query).map(|b| edges(&b)) {
+                if let Some(area) = box_of(&query) {
                     let centre = match query {
                         Query::Circle { x, y, .. } => [x, y],
                         Query::Rectangle(_) => {
+                            let area = edges(&area);
                             [0, 1].map(|axis| area[axis] / 2.0 + area[axis + 2] / 2.0)
                         }
                     };
-                    chunk.name = format!("{}_{index}", self.stem_at(centre, area));
+                    let near = reach_of(&query, self.buffer.width());
+                    chunk.name = format!("{}_{index}", self.stem_at(centre, near));
+                    chunk.frame = area;
+                    let area = edges(&area);
                     chunk.kept = of_query(&query, area, edges(&self.catalog), reach).1;
                 }
             }

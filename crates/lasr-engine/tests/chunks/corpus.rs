@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use lasr_core::PointCloud;
 use lasr_engine::pipeline::{self, Operation, Pipeline};
 use lasr_engine::plan::{Buffer, Chunks, Core, Cutting, Place, Source, Standing};
 use lasr_io::Catalog;
@@ -60,35 +59,25 @@ impl Run {
     }
 
     /// The points that each chunk owns, and those in its closed core region,
-    /// which are what lasR counts (V1). Files are read once, and octrees for
-    /// the region of each chunk.
+    /// which are what lasR counts (V1).
     fn count(&self) -> [Vec<usize>; 2] {
         let sources = self.catalog.sources();
         let made: Vec<Made> = sources.iter().map(Made::open).collect();
-        let mut kept: Vec<Option<Vec<PointCloud>>> = made.iter().map(|_| None).collect();
         let (mut core, mut closed) = (Vec::new(), Vec::new());
+        let mut found = Vec::new();
         for chunk in self.chunks.iter() {
             let (mut owned, mut inside) = (0, 0);
             for source in chunk.sources() {
                 let made = &made[source.index];
                 let test = chunk.test(source.index, made.scaling());
-                let region = chunk.region(source.index);
-                let read;
-                let clouds = if let Made::Las(_) = made {
-                    kept[source.index].get_or_insert_with(|| made.read(None))
-                } else {
-                    read = made.read(region);
-                    &read
-                };
-                let mut places_ = Vec::new();
-                for cloud in clouds {
-                    test.places(cloud.x(), cloud.y(), &mut places_);
-                    owned += places_.iter().filter(|&&p| p == Place::Core).count();
+                for cloud in made.read(chunk.region(source.index)) {
+                    test.places(cloud.x(), cloud.y(), &mut found);
+                    owned += found.iter().filter(|&&p| p == Place::Core).count();
                     if let Core::Rectangle(b) = chunk.core() {
                         let within = |&(x, y): &(f64, f64)| {
                             b.xmin() <= x && x <= b.xmax() && b.ymin() <= y && y <= b.ymax()
                         };
-                        inside += places(cloud).iter().filter(|p| within(p)).count();
+                        inside += places(&cloud).iter().filter(|p| within(p)).count();
                     }
                 }
             }

@@ -4,7 +4,7 @@ use lasr_core::BoundingBox;
 
 use super::boxes::{Edges, edges};
 use super::owner::{Cell, boxed};
-use super::{Chunks, Core, Cut, Entry, MAX_CHUNKS, PieceOf, PlanError};
+use super::{Chunks, Core, Cut, Entry, MAX_CHUNKS, PieceOf, PlanError, chunk};
 use crate::pipeline::Query;
 
 /// When a chunk is split.
@@ -101,25 +101,29 @@ impl Chunks {
         if entry.piece.is_some() {
             return None;
         }
-        if let Cut::Query { queries, .. } = &self.cut
-            && matches!(queries[entry.index as usize], Query::Circle { .. })
-        {
+        let query = match &self.cut {
+            Cut::Query { queries, .. } => Some(queries[entry.index as usize]),
+            _ => None,
+        };
+        if matches!(query, Some(Query::Circle { .. })) {
             return None;
         }
         let Core::Rectangle(core) = self.core_of(entry.index) else {
             return None;
         };
-        let source = match self.cut {
-            // Its own, without a list of its neighbours.
-            Cut::File { .. } => entry.index as usize,
-            _ => {
-                let sources = self.sources_of(entry.index);
-                let mut core = sources.iter().filter(|s| s.core);
-                let only = core.next()?;
-                if core.next().is_some() {
+        let source = match query {
+            // Its own.
+            None => entry.index as usize,
+            // Of all those that the rectangle touches: the search ends at the
+            // second.
+            Some(query) => {
+                let area = chunk::reach_of(&query, 0.0);
+                let mut only = None;
+                let several = self.boxes.any(area, |i| only.replace(i as usize).is_some());
+                if several {
                     return None;
                 }
-                only.index
+                only?
             }
         };
         Some((source, core))

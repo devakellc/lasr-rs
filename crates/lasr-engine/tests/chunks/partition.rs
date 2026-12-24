@@ -3,6 +3,7 @@
 //! that it asks for, and nothing else.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use lasr_core::{BoundingBox, PointCloud};
 use lasr_engine::pipeline::Query;
@@ -30,9 +31,9 @@ fn points(cloud: &PointCloud) -> Vec<Point> {
 type Owners = Vec<BTreeMap<Point, [usize; 2]>>;
 
 fn owners(chunks: &Chunks, sources: &[Made]) -> Owners {
-    let whole: Vec<Vec<PointCloud>> = sources.iter().map(|s| s.read(None)).collect();
-    let none = |all: &Vec<PointCloud>| {
-        let points = all.iter().flat_map(points);
+    let whole: Vec<Vec<Rc<PointCloud>>> = sources.iter().map(|s| s.read(None)).collect();
+    let none = |all: &Vec<Rc<PointCloud>>| {
+        let points = all.iter().flat_map(|c| points(c));
         points.map(|p| (p, [0; 2])).collect()
     };
     let mut owners: Owners = whole.iter().map(none).collect();
@@ -48,6 +49,9 @@ fn owners(chunks: &Chunks, sources: &[Made]) -> Owners {
             }
             for cloud in made.read(chunk.region(source.index)) {
                 test.places(cloud.x(), cloud.y(), &mut found);
+                if found.iter().all(|&p| p == Place::Dropped) {
+                    continue;
+                }
                 for (point, place) in points(&cloud).into_iter().zip(&found) {
                     let of = owners[source.index].get_mut(&point).unwrap();
                     of[0] += usize::from(*place == Place::Core);
@@ -83,7 +87,7 @@ fn root(([x, y, _], half): Cube) -> BoundingBox {
 fn split(chunks: &mut Chunks, sources: &[Made], cube: Cube, target: u64) {
     let all: Vec<Vec<(f64, f64)>> = sources
         .iter()
-        .map(|s| s.read(None).iter().flat_map(places).collect())
+        .map(|s| s.read(None).iter().flat_map(|c| places(c)).collect())
         .collect();
     let estimate = |source: usize, b: &BoundingBox| -> Result<u64, PlanError> {
         let inside = |&&(x, y): &&(f64, f64)| {
@@ -290,6 +294,14 @@ fn the_edge_fixtures_are_partitions() {
                     buffer: Buffer::new(buffer, []).unwrap(),
                     ..Cutting::default()
                 };
+                // Chunks of 1 m for `cell_lines`, whose points lie on such
+                // lines, and `negative`: 20,000 of the tiles show no more. Read
+                // through an index, for the smaller of the two.
+                let small = files[0].contains("negative.las");
+                let lines = files[0].contains("cell_lines") && kind == Kind::Las;
+                if chunk == 1.0 && !small && !lines {
+                    continue;
+                }
                 let mut chunks = Chunks::new(boxes.clone(), &cutting).unwrap();
                 if chunk == 0.0 {
                     let before = chunks.len();
