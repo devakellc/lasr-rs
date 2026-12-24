@@ -606,19 +606,30 @@ fn warnings_of_a_stage() {
 fn a_buffer_that_is_raised_is_said() {
     let scratch = Scratch::new();
     let log = scratch.0.join("log.txt");
-    let ipf = r#", {"algoname": "classify_with_ipf", "radius": 3, "n": 1}"#;
-    for (asked, plan, run_says) in [
-        ("0", "6", "6.0"),
+    let more = |width: &str, asked: &str| {
+        format!("{width}, not the {asked} asked for: the stages need more")
+    };
+    let sum = "0.30000000000000004";
+    for (radii, asked, plan, run_says) in [
+        ([3.0, 3.0], "0", "6".to_string(), "6.0".to_string()),
+        ([3.0, 3.0], "5", more("6", "5"), more("6", "5")),
+        ([3.0, 3.0], "6", "6".into(), "6.0".into()),
+        ([3.0, 3.0], "7.5", "7.5".into(), "7.5".into()),
+        // Both as they are, though they round to one number.
         (
-            "5",
-            "6, not the 5 asked for: the stages need more",
-            "6.0, not the 5 asked for: the stages need more",
+            [3.0, 3.375],
+            "6.37",
+            more("6.375", "6.37"),
+            more("6.375", "6.37"),
         ),
-        ("6", "6", "6.0"),
-        ("7.5", "7.5", "7.5"),
+        // More by the rounding of the sum alone.
+        ([0.1, 0.2], "0.3", sum.into(), "0.3".into()),
     ] {
+        let ipf = radii.map(|radius| {
+            format!(r#", {{"algoname": "classify_with_ipf", "radius": {radius}, "n": 1}}"#)
+        });
         let mut text: serde_json::Value =
-            serde_json::from_str(&pipeline(WEST, &format!("{ipf}{ipf}"))).unwrap();
+            serde_json::from_str(&pipeline(WEST, &ipf.concat())).unwrap();
         text["pipeline"][0]["buffer"] = serde_json::from_str(asked).unwrap();
         text["processing"]["log_file"] = log.to_str().unwrap().into();
         let file = scratch.write("p.json", text.to_string());

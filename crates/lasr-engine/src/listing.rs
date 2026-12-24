@@ -16,7 +16,7 @@ use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
 use crate::engine::Outlook;
 use crate::pipeline::{Operation, Query};
-use crate::plan::{Chunk, Core};
+use crate::plan::{Chunk, Core, is_raised};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
@@ -300,7 +300,7 @@ impl<'p, 'c> Listing<'p, 'c> {
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
         let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
-        let raised = match asked > 0.0 && asked < width {
+        let raised = match is_raised(asked, width) {
             true => format!(", not the {asked} asked for: the stages need more"),
             false => String::new(),
         };

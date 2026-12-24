@@ -17,6 +17,7 @@ use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use crate::output::{LineFile, OutputError, OutputPath};
+use crate::plan::is_raised;
 use crate::printable;
 use crate::report::without_secrets;
 
@@ -317,16 +318,18 @@ impl LogFile {
     /// A file that cannot be written.
     pub fn create(file: &OutputPath, run: &Processing) -> Result<Self, OutputError> {
         let file = LineFile::create(file)?;
-        let raised = match run.asked > 0.0 && run.asked < run.buffer {
-            true => format!(", not the {} asked for: the stages need more", run.asked),
-            false => String::new(),
+        let buffer = match is_raised(run.asked, run.buffer) {
+            true => {
+                let (width, asked) = (run.buffer, run.asked);
+                format!("{width}, not the {asked} asked for: the stages need more")
+            }
+            false => format!("{:.1}", run.buffer),
         };
         file.add(&format!(
-            "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {:.1}{raised}\n  \
+            "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {buffer}\n  \
              Threads: {}\n  Memory: {:.1} GiB\n  Chunks: {}\n\n",
             run.reads_points,
             run.is_streaming,
-            run.buffer,
             run.threads,
             run.memory as f64 / f64::from(1 << 30),
             run.chunks
