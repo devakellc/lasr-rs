@@ -771,6 +771,11 @@ stores the coordinates of all its points with the scale of its first source, so
 where sources have different scales, points of nearly the same height, or at
 nearly half the window, can come out otherwise in other chunks.
 
+A run finds the tops of the regions of its chunks. So of the raster of a file,
+which can have cells where no source is, it finds those between the sources only
+where a chunk lies over them: run one chunk, with a `chunk` larger than the
+whole area, or a query over all of it.
+
 With `connect` there are no points to filter or to record: `filter`,
 `record_attributes`, `store_in_attribute` and another `use_attribute` than `Z`
 are errors. `min_height` leaves out the low cells.

@@ -178,12 +178,13 @@ pub(super) struct Neighbours {
 }
 
 impl Neighbours {
-    /// `None` when there is no other chunk.
-    pub(super) fn new(chunks: &plan::Chunks) -> Option<Self> {
+    /// Those of the places that `writes` says: a chunk that is stopped leaves its cells to
+    /// the others (D424). `None` when there is no other chunk.
+    pub(super) fn new(chunks: &plan::Chunks, writes: impl Fn(usize) -> bool) -> Option<Self> {
         let core = |chunk: plan::Chunk| match chunk.core().bounds() {
-            Some(b) => [b.xmin(), b.ymin(), b.xmax(), b.ymax()],
+            Some(b) if writes(chunk.place()) => [b.xmin(), b.ymin(), b.xmax(), b.ymax()],
             // It touches nothing.
-            None => [
+            _ => [
                 f64::INFINITY,
                 f64::INFINITY,
                 f64::NEG_INFINITY,
@@ -199,11 +200,15 @@ impl Neighbours {
     /// Those that share trees out (D408): a query and a file run alone have all of
     /// their own, whatever others have, so that only the pieces that one was cut into
     /// (EN-12) are among each other.
-    pub(super) fn of_trees(chunks: &plan::Chunks, independent_files: bool) -> Option<Self> {
+    pub(super) fn of_trees(
+        chunks: &plan::Chunks,
+        independent_files: bool,
+        writes: impl Fn(usize) -> bool,
+    ) -> Option<Self> {
         let of_pieces = independent_files || chunks.get(0)?.query().is_some();
         Some(Self {
             of_pieces,
-            ..Self::new(chunks)?
+            ..Self::new(chunks, writes)?
         })
     }
 
@@ -398,7 +403,7 @@ mod tests {
             };
             let res = [1.0, 2.5][round / 4 % 2];
             let merged = MergedCells::new(&chunks, res, res, round % 8 == 7).unwrap();
-            let neighbours = Neighbours::new(&chunks);
+            let neighbours = Neighbours::new(&chunks, |_| true);
             let mut can = BTreeMap::new();
             let mut writes = Vec::new();
             for chunk in chunks.iter() {

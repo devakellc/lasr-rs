@@ -497,6 +497,98 @@ fn recorded_attributes_that_some_files_have() {
     assert!(!b.is_empty() && b.iter().all(|f| !is(f, "R") && is(f, "gpstime")));
 }
 
+/// A file in point format 1 with one more attribute, `more`, of this type of the format;
+/// `value` gives its bytes for each point.
+fn with_more<const N: usize>(file: &[u8], of: u8, value: impl Fn(usize) -> [u8; N]) -> Vec<u8> {
+    let mut bytes = file[..227].to_vec();
+    bytes[96..100].copy_from_slice(&473_u32.to_le_bytes());
+    bytes[100] = 1;
+    bytes[105..107].copy_from_slice(&(28 + N as u16).to_le_bytes());
+    let mut record = [0; 246];
+    record[2..11].copy_from_slice(b"LASF_Spec");
+    record[18] = 4;
+    record[20] = 192;
+    record[56] = of;
+    record[58..62].copy_from_slice(b"more");
+    bytes.extend(record);
+    for (i, point) in file[227..].as_chunks::<28>().0.iter().enumerate() {
+        bytes.extend(point);
+        bytes.extend(value(i));
+    }
+    bytes
+}
+
+/// An attribute that is whole in some files and not in others is a number that need not
+/// be whole in all.
+#[test]
+fn a_recorded_attribute_of_two_types_keeps_its_values() {
+    let dir = Dir::new();
+    let whole = with_more(&wood(1200, 0.01, |x| x < 70.0), 4, |i| {
+        ((i % 90) as i16).to_le_bytes()
+    });
+    let halves = with_more(&wood(1200, 0.01, |x| x >= 80.0), 10, |i| {
+        ((i % 90) as f64 + 0.5).to_le_bytes()
+    });
+    for names in [["a.las", "b.las"], ["b.las", "a.las"]] {
+        std::fs::write(dir.0.join(names[0]), &whole).unwrap();
+        std::fs::write(dir.0.join(names[1]), &halves).unwrap();
+        let files = ["a.las", "b.las"].map(|name| dir.text(name));
+        let stage = tops(&json!({"use_attribute": "more", "record_attributes": true,
+            "min_height": 0, "output": dir.text("*_t.geojson")}));
+        trees(&files, &json!({}), &[raster(&json!({})), stage], 2);
+        for (name, part) in names.iter().zip([0.0, 0.5]) {
+            let trees = features(&dir, &name.replace(".las", "_t.geojson")).0;
+            assert!(trees.len() > 10);
+            let more = |tree: &Value| tree["properties"]["more"].as_f64().unwrap();
+            assert!(
+                trees.iter().all(|tree| more(tree).fract() == part),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// A chunk that is stopped before the tops leaves its cells to the chunks beside it that
+/// write them too (D424).
+#[test]
+fn a_stopped_chunk_has_no_tree_that_another_has() {
+    let (dir, whole) = file(&wood(6000, 0.01, |_| true));
+    let names = ["1.las", "2.las"].map(|name| dir.text(name));
+    std::fs::write(&names[0], wood(6000, 0.01, |x| x < 90.0)).unwrap();
+    std::fs::write(&names[1], wood(6000, 0.01, |x| x >= 60.0)).unwrap();
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    // The box of the east begins at 60, and touches the cells of a file before that line.
+    for ((before, more), from) in kinds(&dir, &whole)[1..].iter().zip([60.0, 59.0]) {
+        let trees = |stops: &[Value]| {
+            let last = with(tops(more), &json!({"output": dir.text("t.geojson")}));
+            let before = [before, stops].concat();
+            let catalog = json!({"files": names});
+            written(&dir, &catalog, &json!({}), &before, last).concat()
+        };
+        // Those in the cells that the east has too.
+        let mut expected = trees(&[]);
+        let x = |tree: &Value| tree["geometry"]["coordinates"][0].as_f64().unwrap();
+        expected.retain(|tree| x(tree) > from);
+        let shared = expected.iter().filter(|tree| x(tree) < 90.0).count();
+        assert!(shared > 50, "{shared}");
+        let sorted = |trees: &[Value]| {
+            let mut places = places(trees);
+            places.sort_unstable();
+            places
+        };
+        let (found, expected) = (
+            sorted(&trees(std::slice::from_ref(&stop))),
+            sorted(&expected),
+        );
+        let lost: Vec<_> = expected.iter().filter(|p| !found.contains(p)).collect();
+        let new: Vec<_> = found.iter().filter(|p| !expected.contains(p)).collect();
+        assert!(
+            lost.is_empty() && new.is_empty(),
+            "{more}: {lost:?} {new:?}"
+        );
+    }
+}
+
 /// The features of the files that a run of these stages writes, those before the last that
 /// makes the trees.
 fn written(

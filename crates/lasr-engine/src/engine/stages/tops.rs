@@ -394,7 +394,11 @@ impl<'p> Raster<'p> {
         Ok(Self {
             cells,
             size,
-            neighbours: Neighbours::of_trees(plan.chunks(), pipeline.catalog().independent_files),
+            neighbours: Neighbours::of_trees(
+                plan.chunks(),
+                pipeline.catalog().independent_files,
+                |place| plan.gets_to(place, setup.index()),
+            ),
             chunks: plan.chunks(),
             moved: setup.moved(),
         })
@@ -760,7 +764,7 @@ mod tests {
             let raster = Raster {
                 cells,
                 size,
-                neighbours: Neighbours::of_trees(&chunks, independent),
+                neighbours: Neighbours::of_trees(&chunks, independent, |_| true),
                 chunks: &chunks,
                 moved: None,
             };
@@ -832,6 +836,10 @@ mod tests {
         assert_eq!(beside(&disc, [3.0, 4.0], half), Some(false));
         assert_eq!(beside(&disc, [3.5, 4.0], half), Some(true));
         assert_eq!(beside(&disc, [5.0, 4.0], half), None);
+        // Near its rim: the centre inside, beside it, and the nearest side alone inside.
+        assert_eq!(beside(&disc, [4.8, 0.0], half), Some(false));
+        assert_eq!(beside(&disc, [5.9, 0.0], half), Some(true));
+        assert_eq!(beside(&disc, [6.1, 0.0], half), None);
         assert_eq!(beside(&Core::Empty, [0.0; 2], half), None);
     }
 }

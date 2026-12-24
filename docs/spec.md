@@ -5993,7 +5993,9 @@ vectors (DM-34, IO-61).
     written once, those on an edge and those in cells beyond the box of the
     catalog too (V383). A query, and a file that is run alone
     (`independent_files`), owns every top whose cell it writes, whatever others
-    write: only the pieces that it was cut into (EN-12) share its cells out.
+    write: only the pieces that it was cut into (EN-12) share its cells out. A
+    chunk that `stop_if` stops before the tops are looked for has none, and its
+    cells go to the others that write them (D424).
   - `region_growing` has two connections. The need of a stage is added to the
     larger of the needs of the stages that it takes from (EN-15): with `ws` 5
     and `max_cr` 20 on a raster of 1 m, 20 + 2.5 + 1 and the need of the raster.
