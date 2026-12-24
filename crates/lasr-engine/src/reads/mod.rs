@@ -1622,8 +1622,9 @@ impl<'c> ReadPlan<'c> {
                 }
             };
             cells += of_area(d.memory.per_area);
-            if d.memory.product_per_area > 0.0 {
-                cells += d.memory.product_per_area * self.product_area(index, chunk);
+            let of_window = d.memory.product_per_area + d.memory.taken_per_area;
+            if of_window > 0.0 {
+                cells += of_window * self.product_area(index, chunk);
             }
             // A patch has the cells of the chunk or those of its points alone.
             let (all, of_point) = (of_area(d.memory.patch_per_area), d.memory.patch_per_point);

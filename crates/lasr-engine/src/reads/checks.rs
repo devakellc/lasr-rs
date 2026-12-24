@@ -21,7 +21,7 @@ use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Description, Names, needs_one_chunk};
+use crate::describe::{Description, Names, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{
     Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
@@ -177,10 +177,12 @@ fn compared(operation: &Operation) -> Option<Operand> {
 
 /// What a stage does to the attributes of points of this schema.
 pub(crate) fn change(
-    stage: &Stage,
+    pipeline: &Pipeline,
+    index: usize,
     schema: &Schema,
     descriptors: Descriptors,
 ) -> Result<Change, lasr_algo::AttributeError> {
+    let stage = &pipeline.stages()[index];
     match stage.operation() {
         Operation::EditAttribute { attribute, .. } => {
             let every_point = stage.filter().is_empty();
@@ -200,6 +202,11 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        // A matrix moves the points and stores nothing in an attribute.
+        Operation::TransformWith { store_in, .. } if pipeline.moves_by(index).is_none() => {
+            let name = store_in.as_deref().unwrap_or(canonical::Z);
+            attributes::plan_store(schema, name, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }
@@ -209,9 +216,9 @@ pub(crate) fn change(
 pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
-    for (index, stage) in pipeline.stages().iter().enumerate() {
+    for index in 0..pipeline.stages().len() {
         all.push(schema.clone());
-        if let Ok(change) = change(stage, &schema, Descriptors::AllRead) {
+        if let Ok(change) = change(pipeline, index, &schema, Descriptors::AllRead) {
             let _ = change.apply_to_schema(&mut schema);
         }
         if let Some(matrix) = pipeline.moves_by(index) {
@@ -459,10 +466,10 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
             (_, Names::These(names)) => names.contains(gps.name()),
             (_, Names::AllBut(_)) => false,
         };
-        // An `edit_attribute` with a condition counts as reading what it keeps:
+        // One that may keep what a point has counts as reading it:
         // it compares nothing, but its condition may.
         let compares = match stage.operation() {
-            Operation::EditAttribute { .. } => filtered(),
+            Operation::EditAttribute { .. } | Operation::TransformWith { .. } => filtered(),
             _ => reads,
         };
         if compares && reader.is_none() {
@@ -488,8 +495,7 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
         }
         // From here on the times are not those of the sources: they are gone, or
         // a stage gave every point its own (P2a-7).
-        let sets_all = attributes.writes.contains(gps.name()) && stage.filter().is_empty();
-        if attributes.removes.contains(gps.name()) || sets_all {
+        if replaces_gps_times(stage, attributes) {
             break;
         }
     }
@@ -769,7 +775,7 @@ fn stages(
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));
         warnings.extend(new.map(ReadWarning::Unread));
-        let change = change(stage, &schema, descriptors).map_err(refused)?;
+        let change = change(plan.pipeline, index, &schema, descriptors).map_err(refused)?;
         let moved = change.apply_to_schema(&mut schema);
         let moved = moved.and_then(|()| match plan.pipeline.moves_by(index) {
             Some(matrix) => matrix.schema(&mut schema),
