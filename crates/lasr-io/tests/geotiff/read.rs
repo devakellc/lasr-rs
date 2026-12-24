@@ -628,6 +628,55 @@ impl ByteSource for Watched {
     }
 }
 
+/// A window cut at the edges of blocks has the same cells, and no block is read
+/// twice.
+#[test]
+fn a_window_is_read_by_blocks() {
+    let mut random = Random(9);
+    let mut raster = Raster::new(grid(0.0, 0.0, 1100, 700, 1.0), ["a"]).unwrap();
+    for v in raster.bands_mut()[0].cells_mut() {
+        *v = random.below(1 << 30) as f32;
+    }
+    let memory = MemorySource::new(Location::Local("a.tif".into()), write(&raster, None));
+    let source = Arc::new(Watched(memory, Mutex::new(Vec::new())));
+    let tiff = GeoTiff::open(source.clone()).unwrap();
+    let (rows, cols) = (100..690, 500..1090);
+    let mut whole = vec![0.0; 590 * 590];
+    source.1.lock().unwrap().clear();
+    tiff.read(1, rows.clone(), cols.clone(), &mut whole)
+        .unwrap();
+    // The blocks; the tables are read by each call.
+    let blocks = || {
+        let mut read = std::mem::take(&mut *source.1.lock().unwrap());
+        read.retain(|&n| n > 20_000);
+        read.sort_unstable();
+        read
+    };
+    let at_once = blocks();
+    let (high, wide) = tiff.block_shape();
+    let cuts = |range: &std::ops::Range<u32>, by: u32| {
+        let blocks = range.start / by..range.end.div_ceil(by);
+        let range = range.clone();
+        let cut = move |i| range.start.max(i * by)..range.end.min((i + 1) * by);
+        blocks.map(cut).collect::<Vec<_>>()
+    };
+    let mut parts = 0;
+    for r in cuts(&rows, high) {
+        for c in cuts(&cols, wide) {
+            let mut cells = vec![0.0; r.len() * c.len()];
+            tiff.read(1, r.clone(), c.clone(), &mut cells).unwrap();
+            for (row, cells) in r.clone().zip(cells.chunks(c.len())) {
+                let at = ((row - rows.start) * 590 + c.start - cols.start) as usize;
+                assert_eq!(whole[at..][..c.len()], *cells);
+            }
+            parts += 1;
+        }
+    }
+    assert!(parts >= 4, "{parts}");
+    assert_eq!(at_once.len(), parts);
+    assert_eq!(blocks(), at_once);
+}
+
 /// Of the strips and tiles, those that the window meets are read, and of one
 /// that is not compressed the rows of the window, in pieces.
 #[test]
@@ -655,6 +704,8 @@ fn only_what_a_window_needs_is_read() {
         reads(&tiff, &source, [1, 2], [0, 1_500_000]),
         [1 << 20, 1_500_000 - (1 << 20)]
     );
+    // Strips of three rows, of which none fits in a piece: one at a time.
+    assert_eq!(tiff.block_shape(), (1, 1_500_000));
     // Two rows fit in a piece, and what lies between their cells is not read.
     made = made
         .with(256, 4, longs(&[400_000]))

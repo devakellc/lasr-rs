@@ -17,6 +17,7 @@
 //! source allows ([`ByteSource::max_unit_bytes`], EN-42) and when as many bytes
 //! can come out of the ones in the file at all.
 
+mod beside;
 mod block;
 mod directory;
 
@@ -30,10 +31,14 @@ use lasr_core::crs::{
 use lasr_core::raster::NODATA;
 use lasr_core::record::{Payload, Record};
 
+pub use self::beside::aux_xml_crs;
+
 use self::block::{Block, Codec, NoData, Sample};
 use self::directory::{Entry, File};
 use crate::error::Error;
-use crate::source::ByteSource;
+use crate::location::Location;
+use crate::source::{ByteSource, ByteSources};
+use crate::warning::{Warning, WarningKind};
 
 /// The most columns and rows, as for a raster that is written.
 const MOST: u64 = i32::MAX as u64;
@@ -78,6 +83,7 @@ pub struct GeoTiff {
     no_data: Option<NoData>,
     placement: Placement,
     crs: Option<Crs>,
+    warnings: Vec<Warning>,
     blocks: Blocks,
 }
 
@@ -117,7 +123,34 @@ impl fmt::Debug for GeoTiff {
 }
 
 impl GeoTiff {
-    /// Reads what a file says of its raster, and none of its cells.
+    /// [`open`](Self::open) for the raster at `location`, which looks for its CRS
+    /// beside it too, in the file `.aux.xml` where [`GeoTiffPlan`] puts one that
+    /// GeoTIFF keys cannot hold (IO-56): only when the raster has no keys, and
+    /// only for a local one. Of a remote raster without keys nothing more is
+    /// asked, and a warning says so. Such a file that is damaged, or that cannot
+    /// be read, gives a warning and no CRS, and never an error.
+    ///
+    /// [`GeoTiffPlan`]: super::GeoTiffPlan
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open), and of opening `location`.
+    pub fn open_at(sources: &ByteSources, location: &Location) -> Result<Self, Error> {
+        let mut out = Self::open(sources.open(location)?)?;
+        if out.crs.is_none() {
+            match beside::crs(sources, location) {
+                Ok(crs) => out.crs = crs,
+                Err(reason) => out.warnings.push(Warning {
+                    location: location.clone(),
+                    kind: WarningKind::CrsNotRead { reason },
+                }),
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads what a file says of its raster, and none of its cells. Nothing
+    /// beside it is looked at.
     ///
     /// # Errors
     ///
@@ -176,6 +209,7 @@ impl GeoTiff {
             placement: placement(&file, point)?,
             no_data: no_data(&file)?,
             crs: (!keys.is_empty()).then(|| Crs::from_geokeys(keys)),
+            warnings: Vec::new(),
             file,
             ncols,
             nrows,
@@ -210,10 +244,28 @@ impl GeoTiff {
         self.placement
     }
 
-    /// The CRS of its GeoTIFF keys, when it has some. One in a file `.aux.xml`
-    /// beside it is not looked for.
+    /// The CRS of its GeoTIFF keys, when it has some, else what
+    /// [`open_at`](Self::open_at) found beside it.
     pub const fn crs(&self) -> Option<&Crs> {
         self.crs.as_ref()
+    }
+
+    /// Why it has no CRS when there may be one beside it: at most one warning.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    /// The rows and columns of a strip or tile, from the north-west corner of
+    /// the raster on; the last ones may reach beyond it. Those of a file that is
+    /// not compressed can be cut between any rows at no cost: of one longer than
+    /// 1 MiB, these are the rows that are read at once.
+    pub fn block_shape(&self) -> (u32, u32) {
+        let mut rows = self.blocks.height;
+        if self.codec == Codec::None {
+            let at_once = (PIECE / self.block_bytes(1)).max(1);
+            rows = rows.min(u32::try_from(at_once).unwrap_or(u32::MAX));
+        }
+        (rows, self.blocks.width)
     }
 
     /// The most bytes that a [`read`](Self::read) holds beside the cells that
@@ -255,6 +307,12 @@ impl GeoTiff {
     /// as GDAL and `load_raster` do, into `cells`: row by row from the north,
     /// each from the west. Only the strips or tiles that these cells are in are
     /// read. It may wait for a disk or the network (EN-19).
+    ///
+    /// Nothing is kept from one call to the next. A window that is read in parts,
+    /// to look between them whether the run was cancelled (EN-45), is cut at
+    /// multiples of [`block_shape`](Self::block_shape), counted from row 0 and
+    /// column 0 of the raster and not of the window: no strip or tile is
+    /// unpacked twice then.
     ///
     /// Cells of the no-data value of the file, and those of a strip or tile
     /// that is not in the file, are [`NODATA`]. The others are the nearest `f32`

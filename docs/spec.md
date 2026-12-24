@@ -3568,7 +3568,17 @@ decoded once per run even with buffers, saves little (OQ-9).
   1025) is honoured. The cells need not be square (D258). The CRS is that of the
   GeoTIFF keys. Only the first image of a file is read: the others are overviews
   and masks. Masks, scales and offsets of a band, and files beside the raster
-  (`.aux.xml`, `.msk`, world files) are not looked at (V338).
+  (`.msk`, world files) are not looked at (V338), but for one.
+
+  The CRS of a raster that has no GeoTIFF key is taken from the file
+  `<name>.tif.aux.xml` beside it (D316), where IO-56 puts one that keys cannot
+  hold: the WKT in the element `SRS` of `PAMDataset`, also after GDAL has added
+  its statistics, and nothing else of the file. A file without that element, or
+  of another kind, is like none. One that is damaged, that cannot be read, whose
+  WKT cannot be parsed, or that is longer than 1 MiB and holds no CRS in the
+  first, gives a warning; the raster is read without a CRS. Of a remote raster
+  without keys nothing more is asked than the raster itself: a warning says that
+  a file beside it was not looked for.
 
   Refused, with a message that names what is not read: any other compression,
   such as JPEG, PackBits, LERC or the LZW of before TIFF 6; samples of other
@@ -5634,11 +5644,12 @@ v0.23 did not change how lasR reads EPT tiles.
   whatever the input: a tree of all the values of the text, 48 times a list
   of one-digit numbers while it grows, is a finding.
 
-  Opening a GeoTIFF file may hold 128 KiB plus 8 `n`. Reading a window of it may
-  hold what the reader says of itself, and 64 KiB: the bytes of a strip or tile
-  packed and unpacked, a row, and the tables of the decoder. The target reads
-  windows of 48 by 48 cells, and only where a strip or tile unpacks within
-  16 MiB in all.
+  Opening a GeoTIFF file may hold 128 KiB plus 8 `n`, and taking the CRS from
+  the text of the file beside it what a WKT may, and `n` more. Reading a window
+  of it may hold what the reader says of itself, and 64 KiB: the bytes of a
+  strip or tile packed and unpacked, a row, and the tables of the decoder. The
+  target reads windows of 48 by 48 cells, and only where a strip or tile unpacks
+  within 16 MiB in all.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -5961,7 +5972,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V337 | A strip or tile that is not in a raster file holds no-data when the file has a no-data value, and 0 when it has none (GDAL, through which `load_raster` reads: `sparse_without_no_data` of `tests/golden/geotiff_read`) | No-data in both (IO-59) | Nobody measured a 0 there: as heights, such cells would pull points to the ground at 0 |
-| V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; what is not read is refused by name (IO-59) | No native code; one file says all that is used |
+| V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; only the CRS of a local file without GeoTIFF keys comes from its `.aux.xml` (D316). What is not read is refused by name (IO-59) | No native code; what decides the cells and their place is in one file |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
 | V358 | `transform_with` a matrix that `check` false lets pass can move a coordinate beyond the 32 bits in which it is stored: with every coordinate of `Example.las` doubled, all 30 points get the same Y, 10,852,516.352, for about 10,496,001, and nothing is said (`transform_matrix_unchecked`; run in the reference image) | An error of the run that names the coordinate, the scale and the offset (ST-14) | Silent loss of data |
 
@@ -6197,7 +6208,7 @@ they stay cheap:
 | OQ-289 | What `load_matrix` adds to the result of a run (EN-9). Every other element is an object with one key; lasR adds the bare matrix, an array of four rows of four numbers (`transform_matrix_translate`). Options: (a) as lasR; (b) an object, `{"load_matrix": …}`, as of the other stages; (c) nothing. Until it is answered, (a). Answered on 2026-12-24 (D303): (a) | Answered; to be built by P3a-2 |
 | OQ-297 | NaN in a raster file whose no-data value is another number, or that has none (IO-59). lasR keeps the NaN, and a point there gets it as its value. Options: (a) it stays NaN, as in lasR, and as built; (b) it is no-data, so that a point there is treated as one outside the raster (D250). Recommendation: (a) for the reader, which gives what is in the file, and P3a-4 says what a stage does with a NaN. Answered on 2026-12-24 (D314): (a) | Answered; built |
 | OQ-298 | A valid cell of exactly −9999 in a file whose no-data value is another. In memory every raster marks no-data by −9999, so that the cell becomes no-data, silently, as in lasR. Options: (a) as built; (b) an error or a warning. Recommendation: (a): heights and other measures do not reach it. Answered on 2026-12-24 (D315): (a) | Answered; built |
-| OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a). Answered on 2026-12-24 (D316): (b) | Answered; to be built by the author of P3a-3 |
+| OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a). Answered on 2026-12-24 (D316): (b) | Answered; built |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
 | OQ-322 | What a stage that takes a value of a raster file does with a NaN, which the reader keeps when it is not the no-data value of the file (OQ-297). lasR gives it to the point, whose Z is then what the conversion of a NaN to an integer gives. Options: (a) a NaN is no data, as in a file that names it: the point takes the nearest cell with a value (D250); (b) as lasR; (c) an error that names the file. Recommendation: (a), which is built until it is answered: files that hold NaN without saying so are common, and no height is meant by it | Open; for the owner |
@@ -8093,6 +8104,42 @@ P3b-2, the triangulation to which points are added one by one (2026-12-24), in
 - New: AL-6 to AL-8; V321 to V324; OQ-279 to OQ-281.
 - QR-13 names it.
 
+P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
+
+- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
+  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
+  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
+- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
+  several.
+- QR-13 says which rule decides four points on one circle and why the
+  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
+  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
+  save; 5.9 no longer promises it.
+- `docs/benchmarks.md` has the figures, `spikes/` the programs.
+
+P2a-7a, what `write_las` writes, before it is a stage of the engine
+(2026-12-24), in `lasr_engine::write_las`:
+
+- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
+  what the encoding of times is that a stage sets.
+- IO-23: the minimum, the maximum and the no-data value of an attribute whose
+  values a stage wrote are cleared in copied descriptors too. The warnings of an
+  attribute that comes back and of names that PDAL takes for its own (D141) are
+  given, once for a run.
+- IO-25: a file that may receive more points than an old version counts is LAS
+  1.4 by the counts of the catalog (D61).
+- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
+  kept the first alone when one was in an extended record.
+- ST-9 says which files are written without a point, and V253 and V254 what lasR
+  does. After the review: a merged file without a point is not written when
+  chunks failed.
+- After the review: DM-14 says when a source too far for the scale of the first
+  is refused before a point is read. The plan of the run lets sources of both
+  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
+- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
+  the last byte, that of the chunks that did not fail.
+- New: OQ-199 to OQ-201, answered by D237 to D239.
+
 P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 
 - EN-24 says when an estimate is made again, and what a chunk counts that keeps
@@ -8201,42 +8248,6 @@ P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
   copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
   vertical code that GDAL does not know (IO-58).
 
-P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
-
-- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
-  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
-  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
-- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
-  several.
-- QR-13 says which rule decides four points on one circle and why the
-  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
-  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
-  save; 5.9 no longer promises it.
-- `docs/benchmarks.md` has the figures, `spikes/` the programs.
-
-P2a-7a, what `write_las` writes, before it is a stage of the engine
-(2026-12-24), in `lasr_engine::write_las`:
-
-- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
-  what the encoding of times is that a stage sets.
-- IO-23: the minimum, the maximum and the no-data value of an attribute whose
-  values a stage wrote are cleared in copied descriptors too. The warnings of an
-  attribute that comes back and of names that PDAL takes for its own (D141) are
-  given, once for a run.
-- IO-25: a file that may receive more points than an old version counts is LAS
-  1.4 by the counts of the catalog (D61).
-- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
-  kept the first alone when one was in an extended record.
-- ST-9 says which files are written without a point, and V253 and V254 what lasR
-  does. After the review: a merged file without a point is not written when
-  chunks failed.
-- After the review: DM-14 says when a source too far for the scale of the first
-  is refused before a point is read. The plan of the run lets sources of both
-  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
-- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
-  the last byte, that of the chunks that did not fail.
-- New: OQ-199 to OQ-201, answered by D237 to D239.
-
 P2a-8b, `lasr run` (2026-12-24):
 
 - Section 9 gives the order of a run, and CL-1 the status when a file cannot be
@@ -8266,6 +8277,8 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
 - QR-12: `tiff` is out and `weezl` is in (D295). `ruzstd` and `weezl` are
   dependencies of `lasr-io` now, each without one of its own.
 - QR-8: the target `geotiff_read` and what its calls may hold.
+- After the answers to its questions: a raster without GeoTIFF keys has the CRS
+  of the `.aux.xml` beside it (IO-59, D316).
 - New: D295, V337 and V338, OQ-297 to OQ-299.
 
 P3a-4, raster files read by window (2026-12-24):

@@ -54,6 +54,27 @@ fn damaged_files_are_read_or_refused() {
 }
 
 #[test]
+fn damaged_files_beside_a_raster_are_read_or_refused() {
+    let path = golden::path("tests/golden/geotiff/crs_aux_esri.tif.aux.xml");
+    let data = std::fs::read(path).unwrap();
+    assert!(fuzz_geotiff::beside(&data, unmetered));
+    for end in 0..data.len() {
+        fuzz_geotiff::beside(&data[..end], unmetered);
+    }
+    let mut random = Random(78);
+    let mut read = 0;
+    for _ in 0..5000 {
+        let mut d = data.clone();
+        for _ in 0..1 + random.below(3) {
+            let at = random.below(d.len() as u32) as usize;
+            d[at] = b"<>&;/\"' S!-["[random.below(12) as usize];
+        }
+        read += usize::from(fuzz_geotiff::beside(&d, unmetered));
+    }
+    assert!(read > 500 && read < 4500, "{read}");
+}
+
+#[test]
 #[ignore = "takes minutes"]
 fn many_damaged_files_are_read_or_refused_large_fixtures() {
     damage(4_000);
