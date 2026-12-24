@@ -246,7 +246,8 @@ impl<const D: usize> KdTree<D> {
     ///
     /// # Panics
     ///
-    /// When `out` is not of as many values as the cloud has points.
+    /// When `out` has no place for a point: it has a value for each point of the
+    /// cloud, in the index or not.
     pub fn for_each_point<T, F>(&self, out: &mut [T], find: F)
     where
         T: Copy + Default + Send,
