@@ -370,7 +370,9 @@ fn asked(tops: &Tops, side: i32, scaling: Scaling, value: impl Fn(i32, i32) -> f
         asked.fetch_add(1, Ordering::Relaxed);
         cloud.values[point]
     };
-    let found = tops.of_points([&cloud.x, &cloud.y], [scaling; 2], None, value);
+    let columns = [&cloud.x[..], &cloud.y];
+    // On one thread, as those that meet at a cell ask again.
+    let found = POOLS[0].install(|| tops.of_points(columns, [scaling; 2], None, value));
     assert!(found.unwrap().count() > 0);
     asked.into_inner() as f64 / cloud.len() as f64
 }
@@ -425,11 +427,65 @@ fn points_in_few_of_many_cells_are_not_slow() {
         cloud.values[point]
     };
     let tops = fixed(100.0, 0.0);
-    let found = tops.of_points([&cloud.x, &cloud.y], [ONE; 2], None, value);
+    let columns = [&cloud.x[..], &cloud.y];
+    let found = POOLS[0].install(|| tops.of_points(columns, [ONE; 2], None, value));
     let found: Vec<usize> = found.unwrap().iter().collect();
     assert_eq!(found, cloud.all_pairs(0.0, None, |_| 100.0));
     let asked = asked.into_inner() / cloud.len();
     assert!(asked < 60, "{asked}");
+}
+
+/// Whether all cells have a place or only those with a point, each knows its highest, of
+/// equal ones the first.
+#[test]
+fn each_cell_has_its_highest() {
+    let mut r = Random(12);
+    for round in 0..20 {
+        let cloud = random(&mut r, 500, 60, 1, [3, 10_000][round % 2]);
+        let windows = Windows::fixed(1.0).unwrap();
+        let search = Search {
+            columns: [&cloud.x, &cloud.y],
+            sizes: [1.0; 2],
+            value: |point: usize| cloud.values[point],
+            windows: &windows,
+            go_on: || true,
+            stopped: AtomicBool::new(false),
+        };
+        let grid = Grid {
+            min: [-30; 2],
+            sides: [7, 5],
+            shape: [9, 12],
+        };
+        let points: Vec<u32> = (0..500)
+            .filter(|&point| !cloud.values[point as usize].is_nan())
+            .collect();
+        for count in [500, 1] {
+            let runs = points.par_chunks(40).map(|run| run.iter().copied());
+            let highest = Highest::new(&search, grid, count, runs);
+            assert_eq!(matches!(highest.of, Of::All(_)), count == 500);
+            let mut all = Vec::new();
+            for row in 0..12 {
+                for col in 0..9 {
+                    let of = |point: &u32| grid.cell(search.at(*point)) == [col, row];
+                    let value = |point: u32| cloud.values[point as usize];
+                    let expected = points.iter().copied().filter(of).reduce(|a, b| {
+                        // The later one only when it is higher.
+                        if value(b) > value(a) { b } else { a }
+                    });
+                    let found: Vec<u32> = highest.of_row(row, (col, col)).collect();
+                    assert_eq!(found, Vec::from_iter(expected));
+                    all.extend(expected);
+                }
+            }
+            let row: Vec<u32> = highest.of_row(3, (2, 6)).collect();
+            let cells = |&point: &u32| {
+                let [col, row] = grid.cell(search.at(point));
+                row == 3 && (2..=6).contains(&col)
+            };
+            assert_eq!(row, all.iter().copied().filter(cells).collect::<Vec<_>>());
+            assert_eq!(highest.points(), all);
+        }
+    }
 }
 
 #[test]
