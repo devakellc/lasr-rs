@@ -779,7 +779,17 @@
       "reference_only": [],
       "other_outputs": [],
       "runs": 10,
-      "runs_why": "V296: lasR's noise chooses anew among several first returns at one place and among triangles of four points on one circle"
+      "two_values": false,
+      "runs_why": "V296: lasR's noise chooses anew among several first returns at one place and among triangles of four points on one circle",
+      "sha256": {
+        "chm.tif.f32": "e38a00745c8ee6bbec2ead6640491f1c5e437c9a9150b6ae0a8a93a88436f315",
+        "chm.tif.json": "ceafa10f880854fc394ebea61023abc9e559af5e4a9cdf77cebfd66412b755ce",
+        "chm.tif.ranges.json": "012720148d1b1e5c90b73521134c2c9c7d6013d72f0823b94d7f39446dd93345",
+        "chm_filled.tif.f32": "51092cc69e0ab8a93d7f0dbe420cfd573cc2f6dde2d3705cd84fdbfa657f82bd",
+        "chm_filled.tif.json": "94b53bb0a0ee1bbb294d4070a4ddae39c9b7d731ff22f4bd8237ea14495bd7cf",
+        "chm_filled.tif.ranges.json": "a2422fe4471dc69fc0eed309294f92065bc48c646dd14d600b722d36ab64bccd",
+        "result.json": "7c4088f2a5cf49f5e70c5c33838887a534377fdf26fac3f31ff2d6a2196c6a3e"
+      }
     },
     "classify_csf": {
       "description": "classify_with_csf() with its default parameters.",
@@ -820,7 +830,8 @@
       "deviations": [],
       "files": [
         "result.json",
-        "ipf.laz.json"
+        "ipf.laz.json",
+        "ipf.laz.classes.u8"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -832,6 +843,18 @@
       "files": [
         "result.json",
         "ivf.laz.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "classify_ivf_filter": {
+      "description": "classify_with_ivf() of the ground points alone, among which it counts too.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "ivf_ground.laz.json",
+        "ivf_ground.laz"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -854,7 +877,8 @@
       "files": [
         "result.json",
         "ptd.laz.json",
-        "ptd.laz"
+        "ptd.laz",
+        "ptd.laz.classes.u8"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -886,7 +910,32 @@
       "files": [
         "result.json",
         "ptd_first.laz.json",
-        "ptd_first.laz"
+        "ptd_first.laz",
+        "ptd_first.laz.classes.u8"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "classify_ptd_parameters": {
+      "description": "classify_with_ptd() with another value than its default for every parameter: the points of class 2 keep theirs, since ground gets class 8.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V335"
+          ],
+          "touches": "the class of point 16 of the file, at X 273357.37850, which is the first seed: 2 in lasR, as in the file, 8 or 7 by ST-19",
+          "fields": [
+            "ptd_parameters.laz#attribute:Classification",
+            "ptd_parameters.laz#points"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "ptd_parameters.laz.json",
+        "ptd_parameters.laz",
+        "ptd_parameters.laz.classes.u8"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -898,7 +947,8 @@
       "files": [
         "result.json",
         "sor.laz.json",
-        "sor.laz"
+        "sor.laz",
+        "sor.laz.classes.u8"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -2130,7 +2180,14 @@
       "reference_only": [],
       "other_outputs": [],
       "runs": 20,
-      "runs_why": "V296: lasR's noise chooses the diagonal of each square anew"
+      "two_values": true,
+      "runs_why": "V296: lasR's noise chooses the diagonal of each square anew",
+      "sha256": {
+        "lattice_4m.tif.f32": "0912f64948d21b6b91dd7316a944ac7c5468da15ce27813c2ebcbda168b1739c",
+        "lattice_4m.tif.json": "4a26d6f7f1ba9714a5548222542f6336fd79a39d68c74dcf2c23a8023fd43d74",
+        "lattice_4m.tif.ranges.json": "10633495cf77e7b56bf0b37654eb202f2ec05f525c2128a9d5db8a89b7aad5c2",
+        "result.json": "0386c98fffb72b0e137b7dc2e1357b04f1a4e3be7d7c923203e721909e31bfce"
+      }
     },
     "dtm_max_edge": {
       "description": "A triangulation without the triangles whose longest edge is 12 m or more, and one of these alone.",
@@ -10018,6 +10075,18 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "normalize_add": {
+      "description": "transform_with() a triangulation with the operator +: the height of the ground is added to that of each point.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "added.laz.json",
+        "added.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "normalize_attribute": {
       "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another. HAG, an integer of scale 1, takes the scale of Z, 0.00025 (ST-13).",
       "handwritten": false,
@@ -10108,6 +10177,31 @@
         "dtm.tif.f32",
         "normalized_raster.laz.json",
         "normalized_raster.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "normalize_raster_chunks": {
+      "description": "Heights above the lowest points of cells of 5 m, between the centres of the cells, on the four bcts tiles by file: a strip of 1.05 m across the edges between them, where the cells of the next tile count. Without the buffer of one cell lasR leaves them out (V330).",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V22"
+          ],
+          "touches": "the vertical code of the CRS of low.tif: none in lasR, 5713 by IO-56",
+          "fields": [
+            "low.tif#header:crs.vertical_epsg"
+          ],
+          "derived": true
+        }
+      ],
+      "files": [
+        "result.json",
+        "low.tif.json",
+        "low.tif.f32",
+        "strip.laz.json",
+        "strip.laz"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -11407,6 +11501,20 @@
           }
         }
       ],
+      "files": [
+        "result.json",
+        "chm.tif.json",
+        "chm.tif.f32",
+        "filled.tif.json",
+        "filled.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "pit_fill_parameters": {
+      "description": "pit_fill() with another value than its default for every parameter, dil_radius among them, so that the cells beside a cavity or a spike are filled too.",
+      "handwritten": false,
+      "deviations": [],
       "files": [
         "result.json",
         "chm.tif.json",
@@ -25171,6 +25279,18 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "sampling_pixel_min": {
+      "description": "sampling_pixel() with min: the point of lowest GPS time, an f64, of each cell of 5 m.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "pixels.laz.json",
+        "pixels.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "sampling_poisson": {
       "description": "sampling_poisson() of 5 m, which R's function runs in the order of the file.",
       "handwritten": false,
@@ -25183,6 +25303,28 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "sampling_poisson_random": {
+      "description": "sampling_poisson() of 5 m with lasR's random order.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "EN-41"
+          ],
+          "touches": "other points, and their number within 1 in 100",
+          "fields": [
+            "poisson_random.laz"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "poisson_random.laz.json",
+        "poisson_random.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "sampling_voxel": {
       "description": "sampling_voxel() of 5 m in the order of the file: the first point of each voxel.",
       "handwritten": false,
@@ -25191,6 +25333,18 @@
         "result.json",
         "voxels.laz.json",
         "voxels.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "sampling_voxel_filter": {
+      "description": "sampling_voxel() of 5 m of the ground points alone, in the order of the file: all other points stay.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "voxels_ground.laz.json",
+        "voxels_ground.laz"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -25314,6 +25468,30 @@
     },
     "spikefree_distinct": {
       "description": "spikefree() of 2 m with its default distances on the first point of each height of Topography.las, 46,779 points: no two are equal, so that lasR's result does not depend on their order.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "spikefree.tif.json",
+        "spikefree.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "spikefree_filter": {
+      "description": "spikefree() of 2 m from the first returns alone, on the cloud of spikefree_distinct, whose heights all differ.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "spikefree.tif.json",
+        "spikefree.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "spikefree_height_buffer": {
+      "description": "spikefree() of 2 m with a height_buffer of 4 and a freeze_distance of 3, on the cloud of spikefree_distinct, whose heights all differ.",
       "handwritten": false,
       "deviations": [],
       "files": [
@@ -26423,6 +26601,18 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "transform_matrix_unchecked": {
+      "description": "load_matrix() with check = FALSE of the matrix of load_matrix_check, which its check refuses: every coordinate is doubled.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "scaled.las.json",
+        "scaled.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "write_las_buffer_only_chunk": {
       "description": "write_las one file per chunk on the bcts tiles, buffer 10 m, after a reader filter that keeps a 5 m strip of bcts_3 along bcts_4: the chunk of bcts_4 reads only buffer points.",
       "handwritten": false,
@@ -27031,7 +27221,32 @@
       ],
       "files": [
         "result.json",
-        "ipf_ground.laz.json"
+        "ipf_ground.laz.json",
+        "ipf_ground.laz.classes.u8"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "hw_classify_sor_filter": {
+      "description": "classify_with_sor with the points of class 2 as its filter.",
+      "handwritten": true,
+      "deviations": [
+        {
+          "ids": [
+            "V301"
+          ],
+          "touches": "lasR gives class 18 to no point, lasr-rs to those of class 2 beyond the mean",
+          "fields": [
+            "sor_ground.laz#attribute:Classification",
+            "sor_ground.laz#points"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "sor_ground.laz.json",
+        "sor_ground.laz",
+        "sor_ground.laz.classes.u8"
       ],
       "reference_only": [],
       "other_outputs": []
@@ -27185,6 +27400,18 @@
       "deviations": [],
       "files": [
         "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "hw_sort_not_spatial": {
+      "description": "sort with spatial false: the points stay in the order of the file.",
+      "handwritten": true,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "unsorted.laz.json",
+        "unsorted.laz"
       ],
       "reference_only": [],
       "other_outputs": []
