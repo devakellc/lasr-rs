@@ -1,14 +1,16 @@
 # Jobs that need a nightly toolchain or a long time (plan 2.5).
 name: Nightly
 
-# Started by hand: it has no schedule. The jobs have the substance now that one
-# was to wait for, but its runs would use billed minutes, so whether there is
-# one, and how often, is the owner's to decide.
+# Every night on main, which costs nothing while the repository is public, and
+# by hand for a branch:
+#   gh workflow run nightly.yml --ref <branch>
 # A long run of the fuzz targets alone, an hour each:
 #   gh workflow run nightly.yml --ref <branch> -f fuzz_seconds=3600 -f fuzz_only=true
 # The reads from an S3 server alone:
 #   gh workflow run nightly.yml --ref <branch> -f s3_only=true
 on:
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       fuzz_seconds:
