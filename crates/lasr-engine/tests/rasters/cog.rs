@@ -575,7 +575,9 @@ fn every_stage_with_a_raster_has_a_cog() {
         "uid": "first"});
     let tin = json!({"algoname": "triangulate", "uid": "tin", "max_edge": 0,
         "use_attribute": "Z"});
-    let names = that_make_rasters();
+    let mut names = that_make_rasters();
+    // The table names it with `connect` alone.
+    names.push("rasterize".to_owned());
     let mut found = 0;
     for name in &names {
         let mut maker = match &name[..] {

@@ -1258,7 +1258,7 @@ impl Execute for Rasterize<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
 
     use lasr_core::BoundingBox;
@@ -1291,7 +1291,7 @@ mod tests {
 
     /// Calls `check` with the plan of a pipeline over the two tiles that share an edge,
     /// with these stages behind its reader.
-    fn planned(stages: &serde_json::Value, check: impl FnOnce(&ReadPlan<'_>)) {
+    pub fn planned(stages: &serde_json::Value, check: impl FnOnce(&ReadPlan<'_>)) {
         use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
         use serde_json::json;
 
@@ -1316,10 +1316,10 @@ mod tests {
     }
 
     /// An empty directory, removed with its value.
-    struct Directory(PathBuf);
+    pub struct Directory(pub PathBuf);
 
     impl Directory {
-        fn new(name: &str) -> Self {
+        pub fn new(name: &str) -> Self {
             let name = format!("lasr-rasterize-{name}-{}", std::process::id());
             let path = std::env::temp_dir().join(name);
             let _ = std::fs::remove_dir_all(&path);

@@ -288,3 +288,143 @@ impl Execute for WriteCog<'_, '_> {
         Ok(Some(StageResult::WriteCog(names)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::super::rasterize::tests::{Directory, planned};
+    use super::super::{Making, made};
+    use super::*;
+    use crate::engine::Outlook;
+    use crate::raster::{Store, store_memory};
+
+    const MIB: u64 = 1 << 20;
+
+    fn raster(uid: &str, output: &str) -> Value {
+        json!({"algoname": "rasterize", "res": 0.05, "window": 0.05, "method": "max",
+            "uid": uid, "output": output})
+    }
+
+    fn cog(uid: &str, output: &str) -> Value {
+        json!({"algoname": "write_cog", "connect": uid, "output": output})
+    }
+
+    /// The needs of the stages of a plan, by their places.
+    fn needs(plan: &ReadPlan<'_>, budget: u64) -> Vec<Needs> {
+        let mut making = Making::to_look();
+        let stages = 0..plan.pipeline().stages().len();
+        let needs = stages.map(|index| {
+            let stage = made(&Setup::of(plan, index), &mut making).unwrap();
+            stage.map_or(Needs::default(), |mut stage| {
+                stage.told(RunKind {
+                    budget,
+                    keep_going: false,
+                });
+                stage.needs(2)
+            })
+        });
+        needs.collect()
+    }
+
+    /// A raster file over the grid of the run of [`planned`], of 0.05 m.
+    fn file(dir: &Directory) -> String {
+        let path = dir.0.join("loaded.tif").to_str().unwrap().to_owned();
+        planned(&json!([raster("r", "a.tif")]), |plan| {
+            let cells = raster_of_run(&Setup::of(plan, 1)).unwrap().unwrap();
+            let layout = Layout::new(*cells.grid(), [("max", Merge::Max)]).unwrap();
+            let store = Store::in_memory(layout);
+            let location = Location::Local(PathBuf::from(&path));
+            let names = ["max".to_owned()];
+            let file = lasr_io::geotiff::GeoTiffPlan::new(&location, cells.grid(), names, None);
+            let out = std::fs::File::create(&path).unwrap();
+            file.unwrap().write(&store, None, 2, out).unwrap();
+        });
+        path
+    }
+
+    /// IO-57: the budget is divided among the stores there are, one for each raster of
+    /// the run, whoever writes it and however often.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn each_store_counts_once() {
+        let dir = Directory::new("stores");
+        let load = json!({"algoname": "load_raster", "uid": "f", "file": file(&dir)});
+        let budget = 64 * MIB;
+        for (stages, stores) in [
+            (json!([raster("r", "a.tif")]), 1),
+            (json!([raster("r", "a.tif"), cog("r", "c.tif")]), 1),
+            (
+                json!([raster("r", ""), cog("r", "c.tif"), cog("r", "d.tif")]),
+                1,
+            ),
+            (
+                json!([
+                    raster("r", "*_a.tif"),
+                    cog("r", "c.tif"),
+                    raster("s", "b.tif")
+                ]),
+                2,
+            ),
+            (json!([raster("r", "*_a.tif"), raster("s", "b.tif")]), 1),
+            (
+                json!([
+                    load,
+                    cog("f", "c.tif"),
+                    cog("f", "d.tif"),
+                    raster("s", "b.tif")
+                ]),
+                3,
+            ),
+        ] {
+            planned(&stages, |plan| {
+                let run = RunKind {
+                    budget,
+                    keep_going: false,
+                };
+                let each = store_memory(budget, stores);
+                assert_eq!(memory_of_store(plan, run), each, "{stages}");
+                // Each of them takes all of its part, and nothing else does.
+                let all = needs(plan, budget)
+                    .iter()
+                    .map(|needs| needs.run)
+                    .sum::<u64>();
+                assert!(all <= stores as u64 * each, "{stages}: {all}");
+                assert!(all > stores as u64 * each * 2 / 5, "{stages}: {all}");
+            });
+        }
+    }
+
+    /// EN-22, EN-23: the store of the cells of a file is that of the COG, as large as the
+    /// budget lets it be, and the end of the run takes what the chunks leave.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn what_a_cog_needs_is_told() {
+        let dir = Directory::new("needs");
+        let load = json!({"algoname": "load_raster", "uid": "f", "file": file(&dir)});
+        for (maker, uid, place) in [(raster("r", ""), "r", 1), (load, "f", 2)] {
+            planned(&json!([maker, cog(uid, "c.tif")]), |plan| {
+                let cells = raster_of_run(&Setup::of(plan, 1));
+                let of = |budget| needs(plan, budget)[place].run;
+                assert_eq!(of(16 * MIB), 4 * MIB);
+                let most = of(1 << 40);
+                let grid = *cells.unwrap().unwrap().grid();
+                let tiles = u64::from(grid.tile_rows()) * u64::from(grid.tile_cols());
+                // Of a file each cell has its writer beside it.
+                assert_eq!(most, tiles * place as u64 * MIB);
+                let look = |budget| Outlook::new(plan, budget, 16).unwrap();
+                let [small, large] = [100 * MIB, 1 << 40].map(look);
+                for look in [&small, &large] {
+                    assert!(look.ending.memory <= look.chunk_memory);
+                    assert_eq!(look.warnings, [""; 0]);
+                }
+                assert!(large.ending.memory > small.ending.memory);
+                assert_eq!(large.ending.scratch, 0);
+                let tight = look(16 * MIB);
+                assert!(tight.ending.scratch >= most, "{tight:?}");
+                assert!(tight.warnings[0].contains("write_cog"), "{tight:?}");
+                assert!(tight.warnings[0].contains("may exceed the budget"));
+            });
+        }
+    }
+}
