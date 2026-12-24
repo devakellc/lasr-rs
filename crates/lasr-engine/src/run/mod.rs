@@ -57,11 +57,12 @@ mod strays;
 mod supply;
 #[cfg(test)]
 mod tests;
+mod times;
 mod window;
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use lasr_algo::ReaderFilter;
@@ -76,6 +77,7 @@ use strays::Tally;
 use window::WindowRun;
 
 pub use strays::Strays;
+pub use times::TileTimes;
 
 /// What is done with the points of a run. It is shared by all chunks; what
 /// changes while a chunk runs is its [`State`](Self::State).
@@ -150,6 +152,8 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    /// What [`TileTimes`] holds.
+    times: AtomicU8,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -179,6 +183,14 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset. In [`Stages::take`] they are those of the points
+    /// that it was called for so far, and in [`Stages::end`] of all; in a streaming
+    /// run [`Stages::points`] cannot tell.
+    pub fn tile_times(&self) -> TileTimes {
+        TileTimes(self.times.load(Ordering::Relaxed))
     }
 
     /// The seed of what is drawn at random for a batch, by the number that
@@ -304,7 +316,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// An error of the plan as one of the runner: one of a source is that source's, and
 /// of the others some are of the chunk and some of the run (EN-44).
-fn error_of(error: ReadError) -> Error {
+pub(crate) fn error_of(error: ReadError) -> Error {
     match error {
         ReadError::Source(error) => Error::Io(error),
         ReadError::Unopened(error) => Error::Unopened(error),

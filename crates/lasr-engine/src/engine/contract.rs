@@ -12,7 +12,7 @@ use crate::pipeline::{self, Operation, Pipeline, StageName};
 use crate::plan;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
-use crate::run::RunningChunk;
+use crate::run::{RunningChunk, TileTimes};
 use crate::runner::{self, Error, Ordered, Pool};
 
 /// How a stage does its work in a run.
@@ -354,6 +354,14 @@ impl<'c> StageChunk<'c> {
     /// themselves, by its place in the catalog. `None` when no points are read.
     pub fn first(&self) -> Option<usize> {
         self.running.first()
+    }
+
+    /// The encodings of the GPS times of the points of the chunk that came from
+    /// tiles of an EPT dataset, which can differ from that of the dataset
+    /// ([`first`](Self::first)): in [`Execute::take`] of the points taken so far,
+    /// in [`Execute::end`] of all, and not known in [`Execute::points`].
+    pub fn tile_times(&self) -> TileTimes {
+        self.running.tile_times()
     }
 
     /// The seed of what is drawn at random for the points of this call of
