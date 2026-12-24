@@ -624,6 +624,40 @@
       "deviations": []
     },
     {
+      "id": "crowns_pit_fill",
+      "file": "tests/corpus/crowns_pit_fill.json",
+      "handwritten": false,
+      "description": "Tops and crowns on a pit-filled raster of the highest points, as the tutorial of lasR has them on one of a triangulation, which lasR does not repeat (V296).",
+      "covers": "local_maximum and region_growing on the raster of pit_fill (ST-31, ST-32)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": [
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "4 of 288 tops have an equal height before them",
+          "fields": [
+            "tops.geojson#features",
+            "tops.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V380"
+          ],
+          "touches": "their crowns, and the numbers after them",
+          "fields": [
+            "crowns.tif"
+          ]
+        }
+      ]
+    },
+    {
       "id": "crowns_points",
       "file": "tests/corpus/crowns_points.json",
       "handwritten": false,
@@ -700,40 +734,6 @@
             "V388"
           ],
           "touches": "crowns with the number of another tree",
-          "fields": [
-            "crowns.tif"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "crowns_tutorial",
-      "file": "tests/corpus/crowns_tutorial.json",
-      "handwritten": false,
-      "description": "The trees of the tutorial of lasR: tops and crowns on a pit-filled raster of a triangulation of the first returns.",
-      "covers": "local_maximum and region_growing on the raster of pit_fill (ST-31, ST-32)",
-      "shows": "",
-      "golden": true,
-      "golden_stdout": false,
-      "expect": {
-        "outcome": "ok"
-      },
-      "deviations": [
-        {
-          "ids": [
-            "V386"
-          ],
-          "touches": "heights cut to 1/1000, by which one of 277 tops is the cell beside it",
-          "fields": [
-            "tops.geojson#features",
-            "tops.geojson#ids"
-          ]
-        },
-        {
-          "ids": [
-            "V386"
-          ],
-          "touches": "the crown of that one, and thresholds from the cut heights",
           "fields": [
             "crowns.tif"
           ]
