@@ -3335,8 +3335,8 @@ a neighbour, or the area of a query.
 - **IO-51.** The engine never writes index files next to the inputs unless
   the pipeline contains `write_lax` (section 12, V4).
 
-A later optimisation keeps the edge strips of every decoded file so that each
-file is decoded once per run even with buffers (OQ-9).
+A cache of the edge strips of every decoded file, with which each file would be
+decoded once per run even with buffers, saves little (OQ-9).
 
 ### 5.10 Writing point clouds
 
@@ -4505,6 +4505,95 @@ is an execution detail and does not change results.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
   chunk without core points (V35).
 
+### 8.3 Phase 3 stages: what they need of a run
+
+The kernels are functions of `lasr-algo` with requirements of their own. This
+section says what the stages around them read, wait for and refuse. None of
+them can stream but `load_raster` and `load_matrix`. All read points but those
+two, `focal` and `pit_fill`. Their buffer needs are lasR's (`need_buffer`), but
+for the filters of cells, whose needs are in their own requirements.
+
+| Stage | Buffer need | `connect` names | Product |
+|---|---|---|---|
+| `sort` | 0 | | none |
+| `sampling_voxel`, `sampling_pixel`, `filter_grid` | `res` | | none |
+| `sampling_poisson` | `distance` | | none |
+| `triangulate` | 20 | | triangulation |
+| `rasterize` with `connect` | `res` | `triangulate` | raster, one band |
+| `transform_with` | a cell of the raster; 0 for the others | a raster, a triangulation or a matrix | none |
+| `load_raster` | 0 | | raster, one band |
+| `load_matrix` | 0 | | matrix |
+| `focal`, `pit_fill` | by their windows | a raster | raster |
+| `spikefree` | 2 | | raster, one band |
+| `classify_with_sor` | 10 | | none |
+| `classify_with_ipf` | `radius` | | none |
+| `classify_with_ivf` | the larger of `res_x` and `res_y` | | none |
+| `classify_with_csf` | 5 × `cloth_resolution` | | none |
+| `classify_with_ptd` | 30 | | none |
+
+- **ST-10.** Connections. `connect` holds the `uid` of an earlier stage whose
+  product has the kind of the table above; any other is an error at plan time
+  (EN-10) that names both stages. The need of a stage is added to that of the
+  stages it reads from (EN-15): a raster of 1 m from a triangulation asks for
+  21. lasR takes the largest need alone, and none for `transform_with` a raster,
+  so that a point on a cell line at the edge of a chunk can have its cell in the
+  neighbour's window. The fixed needs, 20, 2, 10 and 30, are in the unit of the
+  coordinates, as in lasR (OQ-253).
+- **ST-11.** `triangulate`. Triangulates the points that pass its filter, those
+  of the buffer included, in x and y (QR-13). `max_edge` of 0 keeps every
+  triangle, a positive one those whose longest edge is shorter, a negative one
+  those whose longest edge is longer than its absolute value, as in lasR. Of
+  several points at one place one counts (OQ-249). A chunk with fewer than three
+  places, or with all of them on one line, has no triangulation; that is no
+  error. No noise is added to the coordinates (V296). `use_attribute` names what
+  is interpolated, `Z` by default. An `output` is an error until phase 4.
+- **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
+  the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
+  whose centre is in no triangle that is kept, or whose chunk has no
+  triangulation, is no data. `window`, `method` and `default_value` have no
+  meaning here and are errors.
+- **ST-13.** `transform_with` a raster or a triangulation. `operator` is `-`,
+  `+` or `=`. The value goes to Z, or to `store_in_attribute`, which `=` needs
+  and which must be an attribute of type `i32` or `f64`, as in lasR. It is
+  rounded and clamped to the storage type, as in ST-4. A point outside the
+  triangulation takes the value of the nearest vertex, or of the nearest cell
+  that has one (OQ-250); in a hole that `max_edge` leaves it has no value. A
+  point without a value is deleted by `-` and `+` and left as it is by `=`, as
+  in lasR, and the number deleted is a warning. `bilinear` interpolates between
+  the centres of four cells, its weights divided by the sum of those of the
+  cells that have a value; without it the value is that of the point's own cell.
+  `Z` is the only coordinate that it changes, so ownership (DM-21) does not
+  move. A point whose cell lies outside the raster of its chunk, as one outside
+  the declared box can (DM-24), is like one in a cell without data.
+- **ST-14.** `transform_with` a matrix, of 16 numbers in rows. With `check`, a
+  matrix whose rotation is not orthonormal within 10⁻⁶, or that mirrors, is an
+  error at plan time, as in lasR. Coordinates are computed in `f64` and rounded
+  to the step of the file; lasR cuts them off (V297). The offsets are transformed
+  too, the scales stay. A coordinate that does not fit `i32` is an error.
+  What else follows a matrix is OQ-251.
+- **ST-15.** `load_raster` gives the cells as the file has them (V298, OQ-258).
+  A file that meets no chunk is an error at plan time, as in lasR; a cell beyond
+  the file is no data. `band` is the only band read. The CRS of the file is not
+  converted, and one that differs from the catalog's is a warning.
+- **ST-16.** `spikefree`. Points are inserted from the highest to the lowest, in
+  `f64`, equal heights in the order of the points; lasR compares them in `f32`
+  and leaves the order of equal ones to its library. Cells are sampled at their
+  centres. A `freeze_distance` of 0 adapts it to the density, as in lasR.
+- **ST-17.** `classify_with_sor`, `_ipf` and `_ivf`. The neighbours are the points
+  that pass the filter, and only these get the class (EN-29, V301). The mean and
+  the deviation of `sor` are those of a chunk with its buffer, as in lasR
+  (OQ-254).
+- **ST-18.** `classify_with_csf`. The points that pass the filter and have `class`
+  already are set to 0 first; ground gets `class`, but for points of class 9,
+  which keep it, as in lasR. The classes are those of lasR on one thread
+  (OQ-255), and depend on the chunk (OQ-256).
+- **ST-19.** `classify_with_ptd`. Points of `class` that pass the filter are set
+  to 1 first, and no others (V300). Ground gets `class`, class 9 included, and
+  outliers class 7, as in lasR: of the 3,897 points of class 9 of
+  `Topography.las` 46 keep it. OQ-257 has its random numbers.
+- **ST-20.** `sort` with `spatial` false changes nothing, as in lasR. A stage after
+  it sees the new order; ordinals (EN-21) are those after the sort.
+
 ## 9. Command line
 
 ```text
@@ -4900,15 +4989,22 @@ v0.23 did not change how lasR reads EPT tiles.
 | `tiff` | Reading GeoTIFF inputs (phase 3), without its `zstd` feature, which is its only native code | `lasr-io` |
 | `ruzstd` | Decoding ZSTD tiles of GeoTIFF inputs (phase 3) | `lasr-io` |
 | `robust` | Exact geometric predicates (phase 3) | `lasr-algo` |
-| `spade` | Incremental triangulation (phase 3, after evaluation, OQ-8) | `lasr-algo` |
 | `lexopt` | Command-line parsing | `lasr-cli` |
 | `libc` on Unix, `windows-sys` on Windows | Bindings for the `platform` module (AR-5); they add no native code | `lasr-engine` |
 
 - **QR-13.** The `delaunator` crate is not used as it is: its in-circle test
   is a plain floating-point determinant, the defect lasR fixed in its own
   copy (lasR pull request 316) because near-cocircular ground points made the
-  triangulation loop for ever. The triangulation is a port of lasR's patched
-  code on the `robust` predicates, or `spade` (OQ-8).
+  triangulation loop for ever (V303). The triangulation is a port of lasR's
+  patched code on the `robust` predicates (OQ-8). It adds no noise. Four points
+  on one circle are decided as if the smallest of them, by x and then y, lay a
+  little inside: a rule that needs nothing but the coordinates, so that a set of
+  points has one triangulation, whatever their order, and a part of the set the
+  same one where the points around are there. It ends: an exact test flips an
+  edge only when that lowers the surface over the points lifted to x² + y², by
+  an infinitesimal for a tie, so no triangulation comes twice. The rule holds
+  together because it is one perturbation of all points, larger for the smaller
+  ones, and three points of a circle are never on one line.
 - **QR-14.** A check in continuous integration (`cargo deny`) verifies every
   dependency, direct or not, against a list of licenses that this project
   maintains and that holds only licenses compatible with GPL-3, reports open
@@ -5133,6 +5229,15 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V295 | The window of `focal` shrinks to its centre when `size` is below the square root of twice the resolution, because the squared radius is compared with half a cell: at 0.1 m a `size` of 0.3 or 0.44, and at 0.25 m one of 0.6, give the raster back, and the disc of 9 cells would change 48,842 of 810,000 (`max` on `MixedConifer.las`, run in the reference image). At 0.45, and at 0.5 m and more, lasR has the disc | The disc for every size | Defect: a filter that does nothing |
+| V296 | `triangulate` adds normal noise of 10⁻¹⁰ to every coordinate, from `std::random_device` (lasR issue 217), so that points on one circle and several points at one place are decided anew in every run. Two runs of a DTM of 1 m on 200 by 200 m of a benchmark tile differ in up to 4 of 40,000 cells, by at most 18 mm; two of a canopy raster of 0.5 m from first returns in up to 515 of 160,000 cells, by up to 26 m, and after `pit_fill` in up to 3,419: 2,529 places there hold first returns of several heights, up to 41 m apart (run in the reference image) | No noise; exact predicates and one rule for each case (QR-13, OQ-249) | Results that repeat (EN-40) |
+| V297 | `transform_with` a matrix cuts coordinates off instead of rounding them: the identity moves 54,609 of the 73,403 points of `Topography.las` by a step (0.25 mm) in x or y, and 286 of the 81,590 of `Megaplot.las` in z (run in the reference image) | Rounded (ST-14) | Defect |
+| V298 | `load_raster` puts the cells of a file on a grid through multiples of the resolution: with cells of 10 m whose origin is 4 m beside it, 55,871 of 73,403 points got the value of a neighbouring cell from `transform_with` with `bilinear` false. With an origin on the grid, square cells or not, none did (run in the reference image) | The grid of the file (ST-15, OQ-258) | Defect: heights from beside the point |
+| V299 | `classify_with_csf` gives other classes with other thread counts: 8 threads against 1 change 6,802 of 1,601,917 points of a benchmark tile, 118 of 73,403 of `Topography.las`, 7 of 37,657 of `MixedConifer.las`; two runs with 8 agreed in one series and differed in 106 and 2 points in another, and those with 1 always agreed (run in the reference image). Its particles move their neighbours in a parallel loop without a lock (`Cloth::timeStep`, read) | The classes of one thread for every count (OQ-255) | EN-40 |
+| V300 | `classify_with_ptd` sets every point of `class` to 1 before it starts, also those that its filter leaves out: with `keep_first()`, all 2,669 ground points of `Topography.las` that are no first return lose their class (run in the reference image). With 8 threads up to 25 of its 73,403 points get another class than with 1, and up to 15 differ between two runs with 8 | Points that the filter leaves out stay as they are (ST-19); the same for every thread count | EN-29, EN-40 |
+| V301 | A filter on `classify_with_ipf` chooses the neighbours, and the class goes to all points: with class 2 as the filter, 65,231 points of other classes of `Topography.las` get it. With one on `classify_with_sor` no point gets the class, for `m` of 0, 1 and 3, where 31,954, 10,005 and 887 do without (run in the reference image; lasR's builders have no filter for the two) | The filter chooses the neighbours and what is classified (ST-17) | EN-29 |
+| V302 | A chunk triangulates what lies within 20 units of it, and triangles made at its edge without the points beyond are used without a word. `Topography.las` in chunks of 100 m against the whole: a DTM of 1 m differs in 364 of 81,653 cells, by up to 2.74 m, and 162 cells have data in one only; with a buffer of 40 in 34 and 90, with 80 in 0 and 11, with 160 in none (run in the reference image) | The same buffer, and a warning that counts the cells and points concerned (OQ-252) | The user learns that the buffer is too small |
+| V303 | Until its pull request 316 lasR tested the circle in plain `f64`, and its author saw the triangulation run for ever on ground points of the survey CA_CarrHirzDeltaFires. The input is not published, and it was not found again: that code, built with GCC for x86-64 and partly with fused multiply-add, ended on 9 million small sets made for it, 22,000 of 2,000 to 10,000 points, 1,000,000 ground points of a benchmark tile, and 2,128 runs over 266,029 ground points of 19 places of that survey | Exact tests, for which QR-13 shows that the triangulation ends | An argument instead of a test that would fail on the old code |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5159,8 +5264,8 @@ they stay cheap:
 | OQ-5 | LAS 1.5 (approved in August 2025: a 393-byte header, formats 6 to 10 only, a new LAZ item version that `laz` supports): read it, and from when? Answered on 2026-12-12: refused in version 1 (D14) | Answered |
 | OQ-6 | Defaults of the I/O scheduler (IO-6, IO-10, IO-12, IO-14). Phase 0 measured one host and one dataset (`docs/benchmarks.md`): IO-6 now proposes a ceiling of 64 and growth by half; the limits of IO-12 and IO-14 were never approached (peaks of 26 MB kept, computed from the hierarchy for chunks in row order, and 6 MB waiting, measured), and a model of a wider query needs about 100 MB kept (computed); nothing was learned about IO-10 or about halving after throttling, which never occurred. P1-5 builds IO-6 and IO-10 with these values as settings and tests the halving against the local server throttling; P2a-4 checks IO-12 on the recorded replay (QR-4); P2b-4 runs the remote benchmark at default settings on a second host that the owner names, and confirms or changes the defaults. D80 and D81 replaced the halving and the rule of IO-6 on a simulation and a local server, and leave to that run what the note for P2b-4 in the plan lists: how often and when real servers refuse, which decides the one in twenty, what they do to a client that lets some refusals pass, and whether the limit comes back after each fall | Phase 2b (P2b-4) |
 | OQ-7 | The split target of EN-12 and the constants of the memory estimates. lasR's best result on a 58-million-point query was about 36 chunks, for a pipeline without buffer | Phase 2 |
-| OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both | Phase 3 |
-| OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? | Phase 3 |
+| OQ-8 | Triangulation: a port of lasR's patched delaunator and of its incremental code, or the `spade` crate for both. Measured in P3-0 (`docs/benchmarks.md`): the same triangles where they are unique, times within a factor of two of each other, 572 MB for the port and 1,450 for `spade` with 10 million points. `spade` keeps the diagonal that came first when four points lie on one circle, so that the order of the points and the cut of the run show in the result, and has no place for a rule; its interface (read, not tried) does not tell which regions an insertion changed, which `classify_with_ptd` needs to be fast, and frozen triangles, for `spikefree`, would have to be made of constrained edges; and it brings a crate under Zlib, which `deny.toml` does not list. Recommendation: the port, for both | Phase 3 |
+| OQ-9 | Edge-strip cache so each plain file is decoded once per run (5.9): worth its complexity? Measured in P3-0 on the four benchmark tiles: with a buffer of 20 m the neighbours of a file decode 16 to 23 % of its points again, once the boxes of its LAZ chunks are known (IO-49), and the strips hold 7.5 to 8.3 %. A tile of 45 million points decodes at 32 million points per second with 8 threads, so a cache saves about 0.3 s of a tile whose ground alone takes many seconds to triangulate. Options: (a) no cache; (b) the cache, its memory in the budget and its strips kept until the last neighbour has run. Recommendation: (a), and to look again only if the benchmark of the phase 3 exit shows decoding above a quarter of the time | Phase 3 |
 | OQ-10 | Writing outputs directly to S3 | Phase 5 |
 | OQ-11 | AWS web identity tokens (EKS with IAM roles for service accounts), role profiles and single sign-on | When a deployment needs it |
 | OQ-12 | `write_vpc`: a WGS 84 footprint needs the inverse projection of the CRS. Bring a small projection engine for this one purpose, or wait for reprojection | With the CRS scope of version 2 |
@@ -5312,6 +5417,16 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-249 | Which of several points at one place, equal in x and y, a triangulation keeps. lasR's noise decides (V296). On 200 by 200 m of a benchmark tile 2,529 places hold first returns of several heights, up to 41 m apart; of its 523,664 ground points two share a place, at one height. Options: (a) the highest, then the first: what `max` gives, and right for canopy models, the one use where it matters; (b) the lowest, then the first: safer for a DTM whose ground class holds errors; (c) the mean: a height that no point has. Recommendation: (a) | Phase 3 |
+| OQ-250 | The value of a point that no triangle holds, or whose cell of a raster has no data, in `transform_with`. lasR takes the nearest vertex, or the nearest cell with a value, among those of the chunk, however far. Options: (a) as lasR, with a warning that counts the points whose nearest one is farther away than the buffer, since another chunk could have given another; (b) no value, so that `-` deletes the points outside the hull of the ground, at the edge of every survey. Recommendation: (a) | Phase 3 |
+| OQ-251 | What may follow a `transform_with` a matrix. lasR gives the chunk the box of its turned corners, on which later stages make their rasters. The chunks of a run then overlap, and no grid of the run is known before all points are turned. Options: (a) a point belongs to the chunk that owned it before; stages of points follow freely, for a rotation keeps distances; a stage that makes or reads a raster after it is an error at plan time unless the run has one chunk, and then the turned coordinates give the cells, on a grid over their box; (b) as lasR; (c) every stage that needs a buffer is refused too. Recommendation: (a) | Phase 3 |
+| OQ-252 | A chunk whose buffer is too small for its triangles (V302). Whether a triangle is that of the whole can be told: its circle lies in the region that was read. Options: (a) the need stays 20, as in lasR, and a warning counts the cells and points that took a value from a triangle that is not sure and names the option `buffer`; (b) the chunk is read again with a larger buffer until all are sure, which at the edge of a survey or of a lake never ends without a limit; (c) no word, as lasR. Recommendation: (a) | Phase 3 |
+| OQ-253 | The needs 20, 2, 10 and 30 of ST-10 when the coordinates are feet. They are numbers without a unit in lasR, so that a buffer of 20 is 6 m there. Options: (a) as lasR; (b) metres, converted when the CRS names another unit: 65.6 feet; more is read, and results at chunk edges come closer to those of the whole. Recommendation: (b), since the numbers were chosen for metres, and V302 shows what a small buffer costs | Phase 3 |
+| OQ-254 | The mean and deviation of the distances in `classify_with_sor`. lasR takes them over each chunk with its buffer, so that the threshold changes from chunk to chunk: in chunks of 100 m, 21 of the 73,403 points of `Topography.las` differ from the whole. Options: (a) as lasR, added in the order of the points, so that threads change nothing; (b) over the run, which needs a second pass over all points. Recommendation: (a) | Phase 3 |
+| OQ-255 | Which result of `classify_with_csf` is reproduced, since lasR's depends on the threads (V299). Options: (a) that of one thread, bit for bit, on many threads by a wavefront: two particles share a neighbour only within 4 rows and 4 columns, so a row may work on column x once those before it have passed x + 4; (b) a colouring of the grid, simpler and perhaps faster, with classes of its own, comparable only within a tolerance; (c) one thread only. The speed of (a) is not measured. Recommendation: (a), with (c) as the reference of its tests | Phase 3 |
+| OQ-256 | `classify_with_csf` in chunks. The cloth starts at the lowest point of the chunk with its buffer, and its grid at the corner of their box, so that every chunk has another cloth: in chunks of 100 m, 3,269 of the 73,403 points of `Topography.las` get another class than in one. A user sees points along a chunk edge, and anywhere in the chunk where the cloth lies close to the threshold, that are ground on one side and not on the other. Options: (a) as lasR; (b) the grid on multiples of the resolution, and a start that the run fixes: neighbouring cloths then have the same particles, but no result is lasR's. Recommendation: (a) for version 1 | Phase 3 |
+| OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is compared with a squared length in lasR, so that 0.25 means edges of 0.5 (read); it is kept, and documented. Recommendation: (a) | Phase 3 |
+| OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and `focal` and `pit_fill` give rasters on that grid; (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). A raster that a stage combines with one of another grid is an error | Phase 3 |
 
 ## 15. References
 
@@ -7161,3 +7276,13 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
 - EN-10 says that no check tells whether an output can be written, and EN-14 how
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
+
+P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
+
+- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
+  their kernels; V295 to V303; OQ-249 to OQ-258.
+- QR-13 says which rule decides four points on one circle and why the
+  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
+  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
+  save; 5.9 no longer promises it.
+- `docs/benchmarks.md` has the figures, `spikes/` the programs.
