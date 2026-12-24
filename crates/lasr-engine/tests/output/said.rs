@@ -242,6 +242,7 @@ fn the_report_holds_what_en_49_asks_for() {
     io.total = host;
     let mut report = RunReport::default();
     report.time = ms(1500);
+    report.syncing = ms(750);
     report.threads = 8;
     report.memory_budget = 1 << 30;
     report.peak_memory = Some(5);
@@ -263,9 +264,12 @@ fn the_report_holds_what_en_49_asks_for() {
     report.outside_bounds(0, &signed, 0, 0);
     report.warning(&format!("odd {SIGNED}"));
     report.partial_file(std::path::Path::new("o/a.las.0123.part"));
+    report.new_file("o/b.las");
     let made = json(&report);
     assert_eq!(made["outcome"], "incomplete");
     assert_eq!(made["seconds"], 1.5);
+    assert_eq!(made["seconds_syncing"], 0.75);
+    assert_eq!(made["new_files"]["listed"][0], "o/b.las");
     assert_eq!(made["memory"]["peak"], 5);
     assert_eq!(made["plan"]["estimated"]["points_decoded"], 10);
     assert_eq!(made["plan"]["measured"]["points_decoded"], Value::Null);

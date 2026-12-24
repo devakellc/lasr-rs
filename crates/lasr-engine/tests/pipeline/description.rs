@@ -4,20 +4,21 @@
 use lasr_core::attribute::canonical;
 use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
-    BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe,
-    describe_with,
+    BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe_with,
 };
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
 
-use super::specification::{least, rows, specification, ticks, with};
+use super::specification::{OF_PHASE_3, least, rows, specification, ticks, with};
 use super::{cases, load, read};
 
 /// The description of a stage of a document, the last one.
 fn of(stage: Value) -> Description {
     let document = with(stage);
     let read = read(&document).unwrap_or_else(|e| panic!("{e}: {document}"));
-    describe(&read.pipeline).pop().unwrap()
+    // The size of the cells of a raster file, which are not looked at.
+    let mut all = describe_with(&read.pipeline, |_| Some([1.0; 2]));
+    all.pop().unwrap()
 }
 
 /// The least form of a stage, with these keys more.
@@ -91,6 +92,76 @@ fn the_traits_are_those_of_the_specification() {
         }
     }
     assert_eq!(seen, 16);
+}
+
+/// EN-26: every stage of the table of 8.1, in the forms that matter. A new one has to
+/// be put here.
+#[test]
+fn which_stages_lead_in_a_loaded_run() {
+    let some = json!({"filter": ["Z > 1"]});
+    let table: [(&str, Value, bool); 41] = [
+        ("info", json!({}), true),
+        ("set_crs", json!({}), true),
+        ("stop_if", json!({}), true),
+        ("filter", some.clone(), true),
+        ("edit_attribute", some.clone(), true),
+        ("add_attribute", json!({}), true),
+        ("remove_attribute", json!({}), true),
+        ("remove_attributes", json!({}), true),
+        ("keep_attributes", json!({}), true),
+        ("add_rgb", json!({}), true),
+        ("remove_rgb", json!({}), true),
+        ("summarise", some, true),
+        // It keeps a value of each point.
+        ("summarise", json!({"metrics": ["z_p95"]}), false),
+        ("summarise", json!({"metrics": ["z_mean"]}), false),
+        ("nothing", json!({"stream": true}), true),
+        ("nothing", json!({"read": true}), false),
+        ("nothing", json!({}), false),
+        ("nothing", json!({"stream": true, "loop": true}), false),
+        // They stream, but write what goes by the batches.
+        ("write_las", json!({}), false),
+        ("rasterize", json!({"method": ["max"]}), false),
+        ("rasterize", json!({"method": ["z_mean"]}), false),
+        ("rasterize", json!({"method": ["max"], "ofile": ""}), false),
+        ("load_matrix", json!({}), true),
+        ("transform_with", json!({}), true),
+        ("classify_with_sor", json!({}), false),
+        ("classify_with_ipf", json!({}), false),
+        // Its raster comes from the file, whatever the points.
+        ("load_raster", json!({}), true),
+        ("focal", json!({}), false),
+        ("pit_fill", json!({}), false),
+        ("spikefree", json!({"res": 1}), false),
+        ("triangulate", json!({}), false),
+        ("classify_with_csf", json!({}), false),
+        ("classify_with_ptd", json!({}), false),
+        ("classify_with_ivf", json!({}), false),
+        ("filter_grid", json!({}), false),
+        ("sampling_voxel", json!({}), false),
+        ("sampling_pixel", json!({}), false),
+        ("sampling_poisson", json!({}), false),
+        ("sort", json!({}), false),
+        // No stage after it.
+        ("reader", json!({}), true),
+        ("reader", json!({"filter": ["head 5"]}), false),
+    ];
+    let text = specification();
+    let rows = rows(&text, "### 8.1 Phase 2 stages in detail", "- **ST-1.**");
+    let of_phase_2 = rows.iter().flat_map(|row| ticks(row[0]));
+    for name in of_phase_2.chain(OF_PHASE_3) {
+        let name = name.trim_end_matches("(s)");
+        assert!(table.iter().any(|(of, ..)| *of == name), "{name}");
+    }
+    for (name, more, leads) in table {
+        let found = form(name, more.clone());
+        assert_eq!(found.can_lead(), leads, "{name} {more}");
+        assert!(found.streams() || !leads, "{name} {more}");
+    }
+    // What is kept for each point goes by the points that come together (EN-24).
+    let mut keeps = form("info", json!({}));
+    keeps.memory.product_per_point = 1.0;
+    assert!(!keeps.can_lead());
 }
 
 #[test]
@@ -618,7 +689,7 @@ fn the_stages_of_the_corpus_are_described() {
         };
         let pipeline = document.pipeline;
         // The files of rasters are not there.
-        let described = describe_with(&pipeline, |_| Some(10.0));
+        let described = describe_with(&pipeline, |_| Some([10.0; 2]));
         assert_eq!(described.len(), pipeline.stages().len(), "{name}");
         let all = pipeline.stages().iter().zip(&described);
         for (index, (stage, description)) in all.enumerate() {

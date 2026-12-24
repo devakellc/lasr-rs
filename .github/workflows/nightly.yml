@@ -123,6 +123,8 @@ jobs:
       - run: tools/reference/run.sh csf --check
       # The points that lasR classifies as noise (FX-23, FX-24).
       - run: tools/reference/run.sh noise --check
+      # What lasR's transform_with stores with rasters that have holes (ST-13).
+      - run: tools/reference/run.sh transform_with --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from

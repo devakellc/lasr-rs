@@ -1330,11 +1330,7 @@ impl Execute for Rasterize<'_, '_> {
         }
         let to = (&merged.path, merged.aux.as_ref());
         let check = || run.check();
-        let (mut files, _) =
-            self.write(&merged.file, store, to, (run.files(), run.pool()), &check)?;
-        // Waits for the disk while the run can still be stopped: once the files get their
-        // names it cannot (EN-45).
-        files.close()?;
+        let (files, _) = self.write(&merged.file, store, to, (run.files(), run.pool()), &check)?;
         sum.files = Some(files);
         Ok(())
     }

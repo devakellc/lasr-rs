@@ -6,6 +6,7 @@
 //! `tests/laz_memory.rs` measures the memory.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use lasr_core::cloud::PointCloud;
 use lasr_io::las::{Decoded, LasFile, Selection, UnitCursor};
@@ -113,13 +114,13 @@ fn without_tables(all: bool) {
     const SIZES: [u64; 5] = [7, 4_096, 16_384, u64::MAX, 1];
     let files = fixed_chunks();
     assert!(files.len() > 60, "{}", files.len());
-    for (k, name) in files.iter().enumerate() {
+    let one = |k: usize, name: &str| {
         let with = made(name);
         // Of the four files of 50,005 points in two chunks, those of laszip are
         // read, in batches of 16,384.
         let long = with.point_count() > 10_000;
         if !all && long && name.starts_with("pdal") {
-            continue;
+            return;
         }
         let whole = read_all(&with);
         let data = made_bytes(name);
@@ -142,14 +143,27 @@ fn without_tables(all: bool) {
                     compare_batches(&file, &Selection::all(), size, &whole);
                 }
             }
-            if !all && (long || k % 4 != 0) {
+            if !all && (long || !k.is_multiple_of(4)) {
                 continue;
             }
             // Half the attributes: layers are skipped (IO-30).
             let some = names(&file).into_iter().step_by(2);
             compare_batches(&file, &Selection::of(some), 11, &whole);
         }
-    }
+    };
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let k = next.fetch_add(1, Relaxed);
+                    let Some(name) = files.get(k) else { return };
+                    one(k, name);
+                }
+            });
+        }
+    });
 }
 
 #[test]

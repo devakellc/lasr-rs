@@ -130,6 +130,34 @@ fn large_fixtures_the_cells_are_those_of_lasr() {
     );
 }
 
+/// The model of the ground of `normalize_raster`, whose query cuts the points. lasR reads
+/// 20 m beyond it; a run whose points take the raster reads its cells besides, 24 m. The
+/// cells that these points change are the only others, all at the north edge (V330), and
+/// with a buffer of 24 m lasR has ours there (run in the reference image).
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_a_model_that_a_query_cuts() {
+    let made = in_ways(&FAR, &|dir| document("normalize_raster", dir));
+    let (found, lasr) = (
+        made.image("dtm.tif"),
+        of_lasr("normalize_raster", "dtm.tif"),
+    );
+    assert_eq!((found.size, found.origin), (lasr.size, lasr.origin));
+    let mut at_edge = 0;
+    let cells = found.bands[0].1.iter().zip(&lasr.bands[0].1);
+    for (at, (&ours, &theirs)) in cells.enumerate() {
+        let (row, col) = (at / found.size[0] as usize, at % found.size[0] as usize);
+        let by = (f64::from(ours) - f64::from(theirs)).abs();
+        if row < 4 && (5..=16).contains(&col) && by > 0.0 {
+            assert!(by < 0.0511, "{row} {col}: {by}");
+            at_edge += 1;
+        } else {
+            assert!(by <= 1e-4, "{row} {col}: {by}");
+        }
+    }
+    assert_eq!(at_edge, 33);
+}
+
 type Look<'t> = &'t (dyn Fn(&StageChunk<'_>) + Sync);
 
 /// Looks at what a chunk takes from an earlier stage.

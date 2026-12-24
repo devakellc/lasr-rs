@@ -91,6 +91,9 @@ impl Complete {
     }
 
     /// Of some cells those that are beside files which were not read.
+    ///
+    /// Each cell is held against each of these files: 100 million cells and 100 files take
+    /// about a minute. Only `independent_files` leaves files unread that overlap a chunk.
     pub(super) fn beside(
         within: Block,
         grid: &Grid,
@@ -264,6 +267,9 @@ mod tests {
             0.0,
             -1e-7,
             1e-7,
+            // In the cell after the line all the same (DM-29): to the east or the south.
+            -9e-7,
+            9e-7,
             -1e-5,
             1e-5,
             0.5 - 1e-5,
@@ -321,6 +327,8 @@ mod tests {
             Buffer::new(0.0, [need]).unwrap(),
             // Its end is on a line.
             Buffer::new(2.0, []).unwrap(),
+            // Its end is so near before a line that points beyond it are in the cell after.
+            Buffer::new(2.0 + 7e-7, []).unwrap(),
         ];
         let scaling = [Scaling::new(1e-7, 0.0).unwrap(); 2];
         let (mut complete, mut partial) = (0, 0);

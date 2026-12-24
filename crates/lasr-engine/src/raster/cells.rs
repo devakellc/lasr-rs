@@ -550,15 +550,18 @@ impl MergedCells {
             }));
         }
         let res = grid.resolution();
-        // The cells of which no point lies beyond two places. A point as near to a line
-        // as `snap` allows is in the cell after it, and one on the end of the square of
-        // a window counts.
+        // The cells of which no point lies beyond two places. A point as near before a
+        // line as `snap` allows is in the cell after it, so the first cell needs all of
+        // that distance; at the end it would cost the last cell of a chunk whose buffer
+        // ends on a line. The square of a window has no `snap`, and a point on its end
+        // counts. Half of the distance is above any rounding.
         let within = |[low, high]: [f64; 2], [open_low, open_high]: [bool; 2], of: &Range<u32>| {
             let half = self.half / res;
             let near = 0.5 * ON_THE_EDGE;
-            let first = match open_low {
-                true => of.start,
-                false => (low + half + near).ceil().max(0.0) as u32,
+            let first = match (open_low, half > 0.0) {
+                (true, _) => of.start,
+                (false, true) => (low + half + near).ceil().max(0.0) as u32,
+                (false, false) => (low + ON_THE_EDGE).ceil().max(0.0) as u32,
             };
             let end = match (open_high, half > 0.0) {
                 (true, _) => of.end,
