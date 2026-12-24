@@ -664,8 +664,9 @@ fn what_a_stage_takes_goes_by_the_points_of_a_chunk() {
     assert!(decoded.len() > 4 && 2 * least < most, "{decoded:?}");
     let [without, with] = plans.each_ref().map(|plan| estimates(plan, "memory"));
     for ((points, without), with) in decoded.iter().zip(without).zip(with) {
-        // A point as columns and as a record, and the attributes that are read for it.
-        let point = (with - without) / points;
+        // The buffer of its file, once. A point as columns and as a record, and the
+        // attributes that are read for it.
+        let point = (with - without - (1 << 20)) / points;
         assert!((2 * 20..2 * 100).contains(&point), "{point} of {points}");
     }
 }
@@ -750,8 +751,8 @@ fn what_to_do_about_a_chunk_that_is_too_large() {
     let file = scratch.write("p.json", pipeline(source, &writer));
     let smaller = "; the `chunk` option makes smaller chunks";
     for (threads, memory, planned, ran) in [
-        ("1", "14M", smaller, smaller),
-        ("2", "18M", "; fewer threads need less", ""),
+        ("1", "13100K", smaller, smaller),
+        ("2", "17M", "; fewer threads need less", ""),
     ] {
         for (command, advice) in [("plan", planned), ("run", ran)] {
             let of = [command, &file, "--threads", threads, "--memory", memory];

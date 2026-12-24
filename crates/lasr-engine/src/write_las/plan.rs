@@ -120,14 +120,16 @@ pub struct LasMemory {
     /// stage that writes, what the threads of the pool take to encode a run each,
     /// for any stage.
     pub run: u64,
+    /// For each chunk that runs: the buffer of its file, where it has one. No more
+    /// than the records that a chunk can give.
+    pub chunk: u64,
     /// For each point of a chunk that runs (EN-24): the point, which is gathered,
-    /// and its record, which waits for the one before it; and the record again in
-    /// the buffer of a file of the chunk.
+    /// and its record, which waits for the one before it.
     pub point: u64,
     /// The most that a chunk takes so: the points of as many runs as it encodes at
-    /// once ([`Chunk::batches`](crate::runner::Chunk::batches)), and the buffer of
-    /// its file. No more than for all points of the sources of the chunk that has
-    /// the most, where the files themselves count them.
+    /// once ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than for
+    /// all points of the sources of the chunk that has the most, where the files
+    /// themselves count them.
     pub at_most: u64,
 }
 
@@ -640,21 +642,19 @@ impl<'c> LasOutputs<'c> {
             run = self.encoding.saturating_mul(threads);
         }
         let runs = waiting.run.saturating_mul(threads.saturating_add(1));
-        let mut point = waiting.bytes;
-        let mut at_most = runs.min(waiting.most).saturating_mul(waiting.bytes);
         let buffer = BUFFER as u64;
+        let mut chunk = 0;
         if self.merged.contains_key(&stage) {
             run = run.saturating_add(WAITING_MEMORY + buffer);
         } else {
             // What of the buffer was not written to takes no memory.
-            point = point.saturating_add(waiting.record);
-            at_most =
-                at_most.saturating_add(buffer.min(waiting.most.saturating_mul(waiting.record)));
+            chunk = buffer.min(waiting.most.saturating_mul(waiting.record));
         }
         LasMemory {
             run,
-            point,
-            at_most,
+            chunk,
+            point: waiting.bytes,
+            at_most: runs.min(waiting.most).saturating_mul(waiting.bytes),
         }
     }
 }

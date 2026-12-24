@@ -3914,9 +3914,9 @@ Before reading any point the planner decides what to read and how.
   starts in any case. What a stage holds beside the points of the chunk counts
   too: what it takes for each point, for all points that the chunk decodes, up
   to the most that it holds at once, as the points that `write_las` has waiting
-  to be encoded and the buffer of its file. The most goes by the points of the
-  sources only where a header counts them, since a VPC and `ept.json` can say too
-  few. No warning follows from it (EN-25). At most two
+  to be encoded; and 1 MiB at most for the buffer of its file. The most goes by
+  the points of the sources only where a header counts them, since a VPC and
+  `ept.json` can say too few. No warning follows from it (EN-25). At most two
   chunks for each thread of the pool run at once, whatever the memory (D214):
   each has a thread of its own, and small chunks would otherwise all start. When
   the system refuses such a thread while other chunks run, it is asked again

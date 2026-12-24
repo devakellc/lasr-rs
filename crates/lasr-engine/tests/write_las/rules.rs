@@ -522,11 +522,16 @@ fn memory() {
         first.map(|of| (of.point, of.at_most)),
         [(point, 1_000 * point); 2]
     );
-    // The file of a chunk gathers in its buffer what is encoded, a record a point.
-    let alone = own[0].point;
-    let record = alone - point;
+    // The file of a chunk has a buffer beside them, for its records at most, and
+    // whatever the points and the threads.
+    assert_eq!(
+        own.map(|of| (of.point, of.at_most)),
+        [(point, 1_000 * point); 2]
+    );
+    let record = own[0].chunk / 1_000;
     assert!((20..60).contains(&record), "{record}");
-    assert_eq!(own.map(|of| of.at_most), [1_000 * alone; 2]);
+    assert_eq!(own.map(|of| of.chunk), [1_000 * record; 2]);
+    assert_eq!([first, second].map(|of| of.map(|of| of.chunk)), [[0; 2]; 2]);
 
     // Of which a VPC says that it has fewer, or many: only the file itself knows.
     for many in [10, 10_000_000] {
@@ -542,9 +547,10 @@ fn memory() {
         {"algoname": "write_las", "output": dir.text("*_a.las")}]});
         planned(&document, |_, _, outputs| {
             for (stage, buffer) in outputs.stages().zip([0, buffer]) {
-                let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).at_most);
-                let most = [100_000 * point + buffer, 450_000 * point + buffer];
-                assert_eq!([one, eight], most, "{many}");
+                let found = [1, 8].map(|threads| outputs.memory(stage, threads));
+                let most = [100_000, 450_000].map(|points| points * point);
+                assert_eq!(found.map(|of| of.at_most), most, "{many}");
+                assert_eq!(found.map(|of| (of.point, of.chunk)), [(point, buffer); 2]);
             }
             assert_eq!(outputs.memory(9, 8), LasMemory::default());
             Ok(())
