@@ -1,0 +1,3 @@
+<PAMDataset>
+  <SRS>GEOGCRS[&quot;own&quot;,DATUM[&quot;own&quot;,ELLIPSOID[&quot;own&quot;,6378137,298]],CS[ellipsoidal,2],AXIS[&quot;latitude&quot;,north],AXIS[&quot;longitude&quot;,east],UNIT[&quot;degree&quot;,0.0174532925199433]]</SRS>
+</PAMDataset>

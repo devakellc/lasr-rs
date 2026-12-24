@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 4.7 MB: 213 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB.
 
 ## Layout
 
@@ -47,6 +47,8 @@ tests/golden/
   copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
+  geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
+  geotiff/gdal.json        what GDAL reads from them (geotiff.py)
 ```
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
@@ -88,6 +90,14 @@ warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
 points of a file lasR wrote from it, and the `epsg` of `summarise`).
 `alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
 dimension Z: its `pdal` holds the values of that attribute there.
+
+Nor are those of `geotiff/`: tests of `lasr-io`
+([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
+that the writer still writes the same bytes and that GDAL read what it was given.
+`vrt.vrt` names its files `vrt_<i>.tif`, in their order, by names that not every
+system has, which the script gives them. `past_4_gib.head` and
+`past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
+4.3 GB.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.

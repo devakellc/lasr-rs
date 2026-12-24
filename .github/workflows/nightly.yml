@@ -133,6 +133,8 @@ jobs:
       # What lasR's stages on voxels and cells keep, classify and sort (FX-17
       # to FX-22).
       - run: tools/reference/run.sh voxels --check
+      # What GDAL reads from the rasters that lasr-rs wrote (IO-55, IO-56, IO-58).
+      - run: tools/reference/run.sh geotiff --check
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
