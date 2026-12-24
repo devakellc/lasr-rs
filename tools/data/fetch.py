@@ -4,7 +4,10 @@
 The files are listed in tools/data/manifest.json with their URL, size and
 SHA-256. The data directory is $LASR_RS_DATA when it is set, else the
 directory `data` at the root of the repository (ignored by git). Each file
-goes to <data directory>/<path of the manifest entry>.
+goes to <data directory>/<path of the manifest entry>. A set of the manifest
+is many files of one origin, each at its own path below that of the set: they
+are fetched a few at a time, and the first that fails ends the set, so that a
+server that refuses is not asked for the others.
 
 A file already present with the right size and SHA-256 is skipped. Any other
 file is fetched to a temporary name next to its destination, checked, then
@@ -14,6 +17,7 @@ name.
 Usage:
   fetch.py                         download every file
   fetch.py --group lasr            only lasR's large fixtures
+  fetch.py --group replay          only the recording of the remote query
   fetch.py --group benchmark --from-dir /mnt/disk/tiles
                                    copy the benchmark tiles from a local
                                    directory instead of downloading them
@@ -31,12 +35,14 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 MANIFEST = Path(__file__).resolve().with_name("manifest.json")
 CHUNK = 1 << 20
 USER_AGENT = "lasr-rs-fetch/1"
+AT_ONCE = 4  # files of a set fetched at a time
 RETRIES = 4  # attempts per download; waits of 5, 20 and 60 seconds between
 
 
@@ -126,6 +132,30 @@ def fetch(entry, root, from_dir):
     return "copied" if from_dir is not None else "downloaded"
 
 
+def fetch_set(entry, root, from_dir):
+    """Fetch the files of a set, AT_ONCE at a time, until one fails."""
+    counts = {}
+    with ThreadPoolExecutor(AT_ONCE) as pool:
+        waiting = [pool.submit(fetch, e, root, from_dir) for e in files_of(entry)]
+        try:
+            for done in as_completed(waiting):
+                status = done.result()
+                counts[status] = counts.get(status, 0) + 1
+                if sum(counts.values()) % 200 == 0:
+                    print(f"  {entry['path']}: {sum(counts.values())} of "
+                          f"{len(waiting)} files", flush=True)
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
+    return ", ".join(f"{n} files {status}" for status, n in sorted(counts.items()))
+
+
+def files_of(entry):
+    """The files of a set, each as an entry of its own."""
+    return [{"path": f"{entry['path']}/{path}", "url": f"{entry['url']}/{path}",
+             "size": size, "sha256": sha} for path, size, sha in entry["files"]]
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Put the files of tools/data/manifest.json in the data "
@@ -139,7 +169,7 @@ def main():
     args = parser.parse_args()
 
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    entries = manifest["files"]
+    entries = manifest["files"] + manifest["sets"]
     groups = sorted({e["group"] for e in entries})
     if args.group:
         unknown = set(args.group) - set(groups)
@@ -151,6 +181,13 @@ def main():
 
     if args.list:
         for e in entries:
+            if "files" in e:
+                files = files_of(e)
+                present = sum(is_present(root / f["path"], f) for f in files)
+                print(f"  {'present' if present == len(files) else 'missing':8} "
+                      f"{sum(f['size'] for f in files):>11} {e['path']}: "
+                      f"{present} of {len(files)} files")
+                continue
             state = "present" if is_present(root / e["path"], e) else "missing"
             print(f"  {state:8} {e['size']:>11} {e['path']}")
         return
@@ -160,13 +197,14 @@ def main():
     failures = 0
     for e in entries:
         try:
-            status = fetch(e, root, args.from_dir)
+            get = fetch_set if "files" in e else fetch
+            status = get(e, root, args.from_dir)
         except (RuntimeError, OSError) as error:
             status = f"FAILED: {error}"
             failures += 1
         print(f"  {e['path']}: {status}", flush=True)
     if failures:
-        sys.exit(f"{failures} of {len(entries)} files failed")
+        sys.exit(f"{failures} of {len(entries)} entries failed")
 
 
 if __name__ == "__main__":

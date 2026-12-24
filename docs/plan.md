@@ -93,10 +93,12 @@ reachable as `refs/pull/341/head` of `r-lidar/lasR`.
   directory, `LASR_RS_DATA`, on an internal disk.
 - **Remote benchmark.** The query of lasR's EPT benchmark: a 10,000-acre
   rectangle of the USGS 3DEP EPT `AZ_BrawleyRillito_TL_2018`, which returns
-  58,636,837 points. P2a-4 records a replay of its traffic: `ept.json`, the
-  9 hierarchy files and the bodies of the 1,592 tiles of the query, about
-  391 MB, kept in `LASR_RS_DATA` with their checksums in
-  `tools/data/manifest.json`.
+  58,636,837 points. A recording of what it asks for, `ept.json`, the 9
+  hierarchy files and the bodies of the 1,592 tiles, 391 MB, is fetched into
+  `LASR_RS_DATA` by `tools/data/fetch.py --group replay`, with the checksums in
+  `tools/data/manifest.json`, and the local test server serves it. Grown by up
+  to 30 m the query needs the same files, so that chunks may have buffers up to
+  that width.
 - Tests that need the network are optional. They report requests and bytes,
   not wall time.
 
