@@ -30,10 +30,13 @@ pub use stages::{Found, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::platform::Signal;
+use crate::prepare::beside_others;
 use crate::progress::Step;
 use crate::reads::ReadPlan;
 use crate::run::run;
-use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
+use crate::runner::{
+    Error, Failure, Ordered, OrderedSink, Pool, Runner, Warning, caught, note_places,
+};
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
 use join::{Joined, OfRun};
@@ -61,6 +64,9 @@ pub struct Settings<'a> {
     pub pool: &'a Pool,
     /// The memory budget (EN-22), that of the settings of the sources too.
     pub budget: u64,
+    /// What the other runs in the process were given, when that made the budget less
+    /// (D432).
+    pub given: u64,
     /// Writes the files of the run, and is ended with it.
     pub files: &'a OutputFiles,
     /// Whether the run goes on after a chunk that failed (EN-44).
@@ -102,6 +108,7 @@ impl<'a> Settings<'a> {
         Self {
             pool,
             budget,
+            given: 0,
             files,
             keep_going: false,
             seed: 0,
@@ -253,7 +260,12 @@ impl<'p, 'c> Engine<'p, 'c> {
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;
         runner.interrupted = settings.interrupted;
-        let warn = |warning: crate::runner::Warning| telling.of_run(warning.to_string());
+        let others = beside_others(settings.given);
+        let warn = |warning: Warning| {
+            let is_large = matches!(warning, Warning::ChunkTooLarge { .. });
+            let others = if is_large { &*others } else { "" };
+            telling.of_run(format!("{warning}{others}"));
+        };
         runner.warn = &warn;
         let ended = |place, result: Result<(), &Error>| telling.ended(place, result);
         runner.ended = &ended;

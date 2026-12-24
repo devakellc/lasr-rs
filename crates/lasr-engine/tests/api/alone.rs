@@ -20,7 +20,31 @@ fn is_alone(test: &str) -> bool {
     let said = String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{said}");
     assert!(said.contains("1 passed"), "{said}");
+    // The harness prints its lines, and a run nothing.
+    let is_harness =
+        |line: &str| line.is_empty() || line.starts_with("running 1") || line.starts_with("test ");
+    assert!(
+        output.stderr.is_empty() && said.lines().all(is_harness),
+        "{said}"
+    );
     false
+}
+
+/// What of the process a run could leave behind or change, beside its threads: the files
+/// that are open, the handlers of signals, and the limits.
+#[cfg(target_os = "linux")]
+fn state() -> String {
+    let files = std::fs::read_dir("/proc/self/fd").unwrap();
+    // Without the directory that is being read, which is gone by now.
+    let links = files.filter_map(|file| std::fs::read_link(file.unwrap().path()).ok());
+    let mut links: Vec<_> = links.map(|link| format!("{link:?}\n")).collect();
+    links.sort_unstable();
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let signals = status.lines().filter(|line| line.starts_with("Sig"));
+    // `SigQ` counts those of all processes of the user.
+    let signals: Vec<_> = signals.filter(|line| !line.starts_with("SigQ")).collect();
+    let limits = std::fs::read_to_string("/proc/self/limits").unwrap();
+    links.concat() + &signals.join("\n") + &limits
 }
 
 /// The names of the threads of this process that the system still has to run. One that is
@@ -63,14 +87,17 @@ fn no_thread_is_left_after_a_run() {
     let good = pipeline(&text(&[&data("pdrf6/dataset.las")], 10.0, &stage));
     let flood = pipeline(&flood(&scratch));
     let failing = pipeline(&text(&[&bad], 0.0, r#"{"algoname": "summarise"}"#));
-    let before = threads();
+    let (before, state_before) = (threads(), state());
     let check = |outcome: &Outcome, kind| {
         let after = threads();
         assert_eq!(outcome.kind(), kind, "{:?}", outcome.error());
         assert_eq!(after, before, "{kind:?}");
+        assert_eq!(state(), state_before, "{kind:?}");
     };
+    let tmp = scratch.name("tmp");
+    let with = options(&format!(r#"{{"threads": 0, "temp-dir": "{tmp}"}}"#));
     for _ in 0..50 {
-        let of = |pipeline: &Pipeline| Run::start(pipeline.clone(), options(r#"{"threads": 0}"#));
+        let of = |pipeline: &Pipeline| Run::start(pipeline.clone(), with.clone());
         check(&of(&good).wait(), Kind::Completed);
         check(&of(&failing).wait(), Kind::Failed);
         let run = of(&flood);
@@ -80,7 +107,162 @@ fn no_thread_is_left_after_a_run() {
         let run = of(&flood);
         while !matches!(run.next(Duration::MAX), Next::Event(Event::Text(_))) {}
         drop(run);
-        assert_eq!(threads(), before);
+        assert_eq!((threads(), state()), (before.clone(), state_before.clone()));
+    }
+    let left = std::fs::read_dir(&tmp).map_or(0, Iterator::count);
+    assert_eq!(
+        (left, scratch.files()),
+        (0, vec!["all.tif".into(), "bad.laz".to_owned()])
+    );
+}
+
+fn budget(outcome: &Outcome) -> u64 {
+    let report: Value = serde_json::from_str(outcome.report().unwrap()).unwrap();
+    report["memory"]["budget"].as_u64().unwrap()
+}
+
+/// The default budget is a share of what no other run was given (D432). Other programs take
+/// and give back memory meanwhile, so that the figures are not exact here.
+#[test]
+fn runs_at_once_share_the_memory() {
+    if !is_alone("runs_at_once_share_the_memory") {
+        return;
+    }
+    let scratch = Scratch::new();
+    let start = |text: &str, json: &str| {
+        Run::start(
+            Pipeline::from_text(text).unwrap(),
+            Options::from_json(json).unwrap(),
+        )
+    };
+    let small = text(
+        &[&data("pdrf6/dataset.las")],
+        0.0,
+        r#"{"algoname": "summarise"}"#,
+    );
+    let run = |json: &str| {
+        let mut said = Vec::new();
+        let outcome = start(&small, json).wait_with(|event| said.push(event.to_string()));
+        assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
+        said.retain(|text| text.contains("`memory`"));
+        (budget(&outcome), said)
+    };
+    let (whole, said) = run("{}");
+    assert_eq!(said, [""; 0]);
+    // Runs that stand still, since nobody takes their texts.
+    let stands = |json: &str| {
+        let run = start(&flood(&scratch).replace("all.las", "*.las"), json);
+        while !matches!(run.next(Duration::MAX), Next::Event(Event::Text(_))) {}
+        run
+    };
+    let ends = |run: Run| {
+        run.stop();
+        budget(&run.wait())
+    };
+    let [first, second] = [(); 2].map(|()| stands("{}"));
+    let (third, _) = run("{}");
+    // One that is asked for is given as it is.
+    assert_eq!(run(r#"{"memory": 268435456}"#).0, 268_435_456);
+    let first = ends(first);
+    let (after, said) = run("{}");
+    assert_eq!(said, [""; 0]);
+    let second = ends(second);
+    let shares = [first, second, third, after].map(|bytes| bytes as f64 / whole as f64);
+    assert!(
+        shares[0] > 0.7 && shares[1] < 0.6 && shares[2] < 0.4,
+        "{shares:?}"
+    );
+    assert!(shares[..3].iter().sum::<f64>() < 1.7, "{shares:?}");
+    // What the first had is free again.
+    assert!(shares[3] > shares[1] && shares[3] > shares[2], "{shares:?}");
+
+    // One that was asked for counts, too: here it leaves the least that there is.
+    let all = stands(&format!(r#"{{"memory": {}}}"#, u64::MAX >> 11));
+    let (least, said) = run("{}");
+    assert_eq!((least, said.len()), (1 << 20, 1), "{said:?}");
+    assert!(said[0].contains("give each run a `memory`"), "{said:?}");
+    ends(all);
+}
+
+/// Runs at once, with other numbers of threads and other budgets, give what each gives
+/// alone.
+#[test]
+fn runs_at_once_do_not_mix() {
+    let settings = [
+        r#"{"threads": 1, "memory": 67108864}"#,
+        r#"{"threads": 2, "memory": 1073741824}"#,
+        r#"{"threads": 0, "memory": 268435456}"#,
+    ];
+    let clouds = [
+        "pdrf6/dataset.las",
+        "edges/tiles/west.las",
+        "pdrf6/dataset.laz",
+    ];
+    let start = |scratch: &Scratch, n: usize| {
+        let stages = format!(
+            r#"{{"algoname": "summarise"}}, {{"algoname": "rasterize", "res": 5, "window": 5,
+                "method": ["max", "count"], "output": "{}"}}"#,
+            scratch.name("a.tif")
+        );
+        let text = text(&[&data(clouds[n])], 20.0, &stages);
+        Run::start(Pipeline::from_text(&text).unwrap(), options(settings[n]))
+    };
+    let end = |scratch: &Scratch, run: Run| {
+        let outcome = run.wait();
+        assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
+        let result = outcome.result().unwrap().replace(&scratch.name(""), "");
+        (result, std::fs::read(scratch.name("a.tif")).unwrap())
+    };
+    let alone = [0, 1, 2].map(|n| {
+        let scratch = Scratch::new();
+        end(&scratch, start(&scratch, n))
+    });
+    assert!(alone[0].0 != alone[1].0 && alone[0].1 != alone[1].1);
+    for _ in 0..10 {
+        let dirs = [0, 1, 2].map(|_| Scratch::new());
+        let runs = [0, 1, 2].map(|n| start(&dirs[n], n));
+        for (n, run) in runs.into_iter().enumerate() {
+            assert!(end(&dirs[n], run) == alone[n], "{n}");
+        }
+    }
+}
+
+/// A stop at any moment leaves all files of the run or none, but for those of the chunks
+/// that were done, which are whole (EN-39).
+#[test]
+fn a_stop_at_every_moment() {
+    for step in 0.. {
+        let scratch = Scratch::new();
+        let stages = format!(
+            r#"{{"algoname": "write_las", "output": "{}"}}, {{"algoname": "rasterize",
+                "res": 5, "window": 5, "method": ["max"], "output": "{}"}}"#,
+            scratch.name("*.laz"),
+            scratch.name("a.tif")
+        );
+        let text = text(&[&data("pdrf6/dataset.las")], 20.0, &stages);
+        let run = Run::start(Pipeline::from_text(&text).unwrap(), options("{}"));
+        thread::sleep(Duration::from_micros(500) * step);
+        run.stop();
+        let outcome = run.wait();
+        let (of_chunks, of_run): (Vec<_>, Vec<_>) = scratch
+            .files()
+            .into_iter()
+            .partition(|name| name.ends_with(".laz"));
+        if outcome.kind() == Kind::Completed {
+            assert!(!of_chunks.is_empty() && step > 0);
+            assert_eq!(of_run, ["a.tif"]);
+            break;
+        }
+        assert_eq!(
+            (outcome.kind(), of_run),
+            (Kind::Stopped, vec![]),
+            "step {step}"
+        );
+        let names = of_chunks.iter().map(|name| scratch.name(name));
+        let locations: Vec<_> = names.map(|name| Location::parse(name).unwrap()).collect();
+        if !locations.is_empty() {
+            assert_eq!(Run::info(&locations).wait().kind(), Kind::Completed);
+        }
     }
 }
 

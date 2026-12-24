@@ -32,7 +32,7 @@ use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{self, Document, Pipeline, PipelineError};
 use crate::platform;
 use crate::reads::{ReadError, ReadPlan, ReadSettings};
-use crate::runner;
+use crate::runner::{self, Given};
 
 /// The longest document of a pipeline that is read, in bytes (EN-42): some
 /// 500,000 files by name.
@@ -83,6 +83,9 @@ pub struct Settings {
     pub threads: NonZeroUsize,
     /// The memory budget in bytes (EN-22).
     pub memory: u64,
+    /// What the other runs in the process were given, when the budget is a share of what
+    /// they left (D432); 0 otherwise.
+    pub given: u64,
     /// Those of remote access, within the budget (EN-23).
     pub http: HttpSettings,
     /// Those of the read plan.
@@ -99,6 +102,8 @@ struct Machine {
     threads: io::Result<NonZeroUsize>,
     /// The memory that the process may use now.
     available: Option<u64>,
+    /// What the other runs in the process were given (D432).
+    given: u64,
     /// The memory that there is.
     memory: Option<u64>,
 }
@@ -123,7 +128,8 @@ impl Settings {
             ));
         }
         let memory = options.memory.unwrap_or_else(|| {
-            let (memory, warning) = runner::default_budget(machine.available);
+            let (memory, warning) =
+                runner::default_budget(machine.available, machine.given, MIN_MEMORY);
             warnings.extend(warning.map(|w| w.to_string()));
             memory
         });
@@ -145,6 +151,11 @@ impl Settings {
         Self {
             threads,
             memory,
+            given: if options.memory.is_none() {
+                machine.given
+            } else {
+                0
+            },
             http,
             reads: ReadSettings {
                 allow_missing: options.allow_missing,
@@ -155,6 +166,18 @@ impl Settings {
             progress: options.progress.unwrap_or(pipeline.options().progress),
         }
     }
+}
+
+/// What a warning of a chunk that needs more than its run has says beside other runs, which
+/// were `given` so much (D432). Nothing when the budget is no share.
+pub(crate) fn beside_others(given: u64) -> String {
+    if given == 0 {
+        return String::new();
+    }
+    format!(
+        "; the other runs in this program were given {}: give each run a `memory`",
+        size(given)
+    )
 }
 
 /// Why a run is refused before it reads a point: an exit status of 2 (CL-1).
@@ -242,6 +265,8 @@ pub struct Prepared {
     /// The file of the pipeline, which no output may replace.
     inputs: Vec<Location>,
     warnings: Vec<String>,
+    /// Its budget, as long as the run is under way.
+    _given: Option<Given>,
 }
 
 impl Prepared {
@@ -254,11 +279,12 @@ impl Prepared {
     /// `--temp-dir` names no directory of this machine.
     pub fn read(path: &Path, options: RunOptions) -> Result<Self, Refused> {
         let document = pipeline::read(&text_of(path)?)?;
-        Self::of(document, Some(&Location::local(path)), options)
+        Self::of(document, Some(&Location::local(path)), options, false)
     }
 
     /// As [`read`](Self::read), of a document that was read, from the file `path` when it
-    /// came from one.
+    /// came from one. `is_run` says that it is about to run, and that its budget is not
+    /// there for another run until this is dropped.
     ///
     /// # Errors
     ///
@@ -267,6 +293,7 @@ impl Prepared {
         document: Document,
         file: Option<&Location>,
         options: RunOptions,
+        is_run: bool,
     ) -> Result<Self, Refused> {
         let directory = directory();
         let mut files = OutputFiles::new(options.keep_partial, options.temp_dir.clone())?;
@@ -279,12 +306,16 @@ impl Prepared {
             pipeline.start_in(directory);
         }
         let mut warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
-        let machine = Machine {
-            threads: thread::available_parallelism(),
-            available: platform::available_memory(),
-            memory: platform::total_memory(),
-        };
-        let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
+        let (given, settings) = Given::take(|given| {
+            let machine = Machine {
+                threads: thread::available_parallelism(),
+                available: platform::available_memory(),
+                given,
+                memory: platform::total_memory(),
+            };
+            let made = Settings::new(&options, &pipeline, machine, &mut warnings);
+            (made.memory, made)
+        });
         // A pipe holds nothing that an output could replace.
         let file =
             file.filter(|file| matches!(file, Location::Local(path) if path.on_disk().is_file()));
@@ -299,6 +330,7 @@ impl Prepared {
             settings,
             files,
             warnings,
+            _given: is_run.then_some(given),
         })
     }
 
@@ -472,6 +504,7 @@ mod tests {
         let machine = Machine {
             threads,
             available: Some(10 << 30),
+            given: 0,
             memory: Some(16 << 30),
         };
         let settings = Settings::new(&options, &pipeline, machine, &mut warnings);
@@ -554,7 +587,7 @@ mod tests {
             temp_dir: Some("not-there".into()),
             ..RunOptions::default()
         };
-        let prepared = Prepared::of(pipeline::read(TEXT).unwrap(), None, options).unwrap();
+        let prepared = Prepared::of(pipeline::read(TEXT).unwrap(), None, options, false).unwrap();
         let expected = std::env::current_dir().unwrap().join("not-there");
         let files = format!("{:?}", prepared.files);
         assert!(files.contains(&format!("{expected:?}")), "{files}");

@@ -29,7 +29,7 @@ use crate::info;
 use crate::listing::Listing;
 use crate::output::{OutputPath, held_open, write_text};
 use crate::platform::Signal;
-use crate::prepare::{Planned, Prepared};
+use crate::prepare::{Planned, Prepared, beside_others};
 use crate::progress::Step;
 use crate::result::to_json;
 use crate::runner::{Error, Pool};
@@ -165,7 +165,8 @@ fn plan(shared: &Shared, planned: &Planned<'_>, mut told: Told<'_>) -> Result<Ou
     told.warn(planned.last_warnings(of_catalog));
     let listing = listing.map_err(|e| refused(e.to_string()))?;
     unless_stopped(shared)?;
-    told.warn(listing.warning());
+    let others = beside_others(settings.given);
+    told.warn(listing.warning().map(|text| text + &others));
     let [mut text, mut json] = [Vec::new(), Vec::new()];
     listing.write_text(&mut text).map_err(of_system)?;
     listing.write_json(&mut json).map_err(of_system)?;
@@ -253,6 +254,7 @@ fn run(
     };
     let progress = |step: &Step| shared.tell(Event::Progress(progress_of(step)));
     let mut of_run = Settings::new(&pool, settings.memory, files);
+    of_run.given = settings.given;
     of_run.keep_going = settings.keep_going;
     of_run.interrupted = &stopping;
     of_run.tell = &tell;

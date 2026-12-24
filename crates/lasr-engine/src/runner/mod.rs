@@ -75,7 +75,7 @@ use std::time::Duration;
 
 pub use self::error::Error;
 pub(crate) use self::error::note_places;
-pub use self::memory::{UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
+pub use self::memory::{Given, UNKNOWN_BUDGET, Warning, chunk_memory, default_budget};
 pub use self::pool::{BLOCK, Pool, reduce_blocks, seed, sum, threads, try_map};
 pub use self::sink::{Commit, Ordered, OrderedSink, Piece, SPILL_BYTES, WAITING_MEMORY};
 pub use self::spill::Spill;

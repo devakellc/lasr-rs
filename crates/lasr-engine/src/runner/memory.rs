@@ -3,6 +3,7 @@
 
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::sync::{Mutex, PoisonError};
 
 use crate::platform::{self, ProcessMemory};
 
@@ -12,11 +13,47 @@ pub const UNKNOWN_BUDGET: u64 = 1 << 30;
 /// The budget of a run when the user gives none, from what
 /// [`available_memory`](platform::available_memory) says: 60 % of it (EN-22),
 /// or [`UNKNOWN_BUDGET`], with a warning.
-pub fn default_budget(available: Option<u64>) -> (u64, Option<Warning>) {
-    match available {
-        // At most 60 % of a u64.
-        Some(available) => ((u128::from(available) * 3 / 5) as u64, None),
+///
+/// Of runs at once in one process each gets so much of what no other was given (D432):
+/// 60 %, then 24 %, then 10 %. `given` is what the others have. What they use of it is
+/// missing from `available` too, but nobody knows which part of the memory of the process
+/// is theirs: so all of it is taken off, which is only too careful. `least` is always
+/// there.
+pub fn default_budget(available: Option<u64>, given: u64, least: u64) -> (u64, Option<Warning>) {
+    // At most 60 % of a u64.
+    let share = |bytes: u64| (u128::from(bytes) * 3 / 5) as u64;
+    let (whole, warning) = match available {
+        Some(available) => (share(available), None),
         None => (UNKNOWN_BUDGET, Some(Warning::MemoryUnknown)),
+    };
+    if given == 0 {
+        return (whole, warning);
+    }
+    (whole.saturating_sub(share(given)).max(least), warning)
+}
+
+/// What the runs under way in this process were given.
+static GIVEN: Mutex<u64> = Mutex::new(0);
+
+/// The budget of a run under way, given back when it is dropped.
+#[derive(Debug)]
+pub struct Given(u64);
+
+impl Given {
+    /// Takes the budget that `choose` finds, from what the others have now, with what
+    /// else it makes. No other run chooses meanwhile.
+    pub fn take<T>(choose: impl FnOnce(u64) -> (u64, T)) -> (Self, T) {
+        let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
+        let (budget, made) = choose(*given);
+        *given = given.saturating_add(budget);
+        (Self(budget), made)
+    }
+}
+
+impl Drop for Given {
+    fn drop(&mut self) {
+        let mut given = GIVEN.lock().unwrap_or_else(PoisonError::into_inner);
+        *given = given.saturating_sub(self.0);
     }
 }
 
@@ -204,11 +241,23 @@ mod tests {
 
     #[test]
     fn the_budget_is_60_percent_less_what_is_reserved() {
-        assert_eq!(default_budget(Some(10 << 30)), (6 << 30, None));
-        assert_eq!(default_budget(Some(0)), (0, None));
-        assert_eq!(default_budget(Some(u64::MAX)).0, u64::MAX / 5 * 3);
+        let alone = |available| default_budget(available, 0, 1);
+        assert_eq!(alone(Some(10 << 30)), (6 << 30, None));
+        assert_eq!(alone(Some(0)), (0, None));
+        assert_eq!(alone(Some(u64::MAX)).0, u64::MAX / 5 * 3);
         let unknown = (UNKNOWN_BUDGET, Some(Warning::MemoryUnknown));
-        assert_eq!(default_budget(None), unknown);
+        assert_eq!(alone(None), unknown);
+        // Beside other runs: 60, 24 and 9.6 % when nobody uses any yet.
+        let beside = |given| default_budget(Some(1000 << 20), given, 1 << 20).0;
+        assert_eq!(
+            (beside(600 << 20), beside(840 << 20)),
+            (240 << 20, 96 << 20)
+        );
+        for given in [1000 << 20, u64::MAX] {
+            assert_eq!(beside(given), 1 << 20);
+        }
+        let (left, warning) = default_budget(None, 1 << 30, 1);
+        assert!(left > 400 << 20 && left < 420 << 20 && warning.is_some());
         assert_eq!(chunk_memory(100, &[]), 100);
         assert_eq!(chunk_memory(100, &[30, 20]), 50);
         assert_eq!(chunk_memory(100, &[30, u64::MAX, 20]), 0);

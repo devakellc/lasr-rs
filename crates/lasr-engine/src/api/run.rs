@@ -404,7 +404,7 @@ impl Run {
         // On this thread, whose environment and directory are those of the caller.
         let prepared = options.checked().and_then(|options| {
             let document = (*pipeline.document).clone();
-            let prepared = Prepared::of(document, pipeline.file.as_ref(), options);
+            let prepared = Prepared::of(document, pipeline.file.as_ref(), options, job == Job::Run);
             prepared.map(Arc::new).map_err(|error| error.to_string())
         });
         let sources = prepared.as_ref().ok().map(|p| Arc::clone(&p.sources));
@@ -560,5 +560,36 @@ impl fmt::Debug for Run {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let phase = self.shared.lock().phase;
         f.debug_struct("Run").field("phase", &phase).finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A panic is the end of its run alone, and the hook of the program hears of it.
+    #[test]
+    fn a_run_works_after_a_panic() {
+        let las = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/edges/tiles/west.las"
+        );
+        let text = format!(
+            r#"{{"processing": {{}}, "pipeline": [
+                {{"algoname": "build_catalog", "files": [{las:?}]}}, {{"algoname": "reader"}},
+                {{"algoname": "summarise"}}]}}"#
+        );
+        for _ in 0..3 {
+            let outcome = Run::with(None, None, |_| panic!("of the test")).wait();
+            assert_eq!(outcome.kind(), Kind::Failed);
+            let error = outcome.error().unwrap();
+            assert!(
+                error.contains("of the test") && error.contains("run.rs"),
+                "{error}"
+            );
+            let pipeline = Pipeline::from_text(&text).unwrap();
+            let outcome = Run::start(pipeline, Options::default()).wait();
+            assert_eq!(outcome.kind(), Kind::Completed, "{:?}", outcome.error());
+        }
     }
 }
