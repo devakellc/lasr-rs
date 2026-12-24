@@ -8,12 +8,16 @@
 //!
 //! # How they are found
 //!
-//! Points are put in square cells whose diagonal is about half of the smallest
-//! window, and each cell remembers its highest point. That one excludes nearly all
-//! others of its cell and most of those of the cells around. For what is left the
-//! points of the window are gone over, in a [`Partition`], until one excludes it. The
-//! cells only save time: a point is excluded by another that is in its window, and
-//! never by a cell.
+//! Points are put in square cells whose diagonal is at most half of the window, and each
+//! cell remembers its highest point. That one excludes all others of its cell and most
+//! of those of the cells around. Windows of several sizes have cells of several sizes,
+//! each twice as wide as the one before. For what is left the points of the window are
+//! gone over, in a [`Partition`], until one excludes it. The cells only save time: a
+//! point is excluded by another that is in its window, and never by a cell.
+//!
+//! As one point of a cell is left at most, and the window is some cells wide, a point is
+//! gone over for some dozens of others of each size of cells and not for all, whatever
+//! the heights and the windows are.
 
 mod windows;
 
@@ -141,11 +145,7 @@ impl Tops {
         });
 
         let mut left = high.clone();
-        if let Some(highest) = search.highest(&high) {
-            search.retain(&mut left, BLOCK, |point| {
-                !highest.exclude(&search, point as u32)
-            });
-        }
+        search.thin(&high, &mut left);
         if !search.goes_on() {
             return Ok(None);
         }
@@ -279,14 +279,11 @@ impl<V: Fn(usize) -> f64 + Sync, G: Fn() -> bool + Sync> Search<'_, V, G> {
         own > value || (own == value && point < other)
     }
 
-    /// The highest points of the cells of some points; none for no points.
-    fn highest(&self, points: &Mask) -> Option<Highest> {
-        let count = points.count();
-        let starts = (0..points.len()).into_par_iter().step_by(BLOCK);
-        let blocks = starts.map(|start| (start, BLOCK.min(points.len() - start)));
+    /// The least and the most stored coordinate of each axis among some points; `None` for
+    /// no points.
+    fn bounds(&self, points: &Mask) -> Option<[[i32; 2]; 2]> {
         let none = [[i32::MAX, i32::MIN]; 2];
-        let [[west, east], [south, north]] = blocks
-            .clone()
+        let bounds = blocks(points.len())
             .map(|(start, len)| {
                 let mut bounds = none;
                 for ([low, high], column) in bounds.iter_mut().zip(self.columns) {
@@ -302,40 +299,62 @@ impl<V: Fn(usize) -> f64 + Sync, G: Fn() -> bool + Sync> Search<'_, V, G> {
                 || none,
                 |a, b| [0, 1].map(|i| [a[i][0].min(b[i][0]), a[i][1].max(b[i][1])]),
             );
-        if count == 0 {
-            return None;
-        }
-        let side = self.windows.smallest() / 2.0 / std::f64::consts::SQRT_2;
-        // The conversion saturates.
-        let sides = self.sizes.map(|size| ((side / size) as u32).max(1));
-        let shape = [
-            u64::from(east.abs_diff(west) / sides[0]) + 1,
-            u64::from(north.abs_diff(south) / sides[1]) + 1,
-        ];
-        // No more places than points. When there are more cells several share a place,
-        // of which one then has its highest, and the others are worth less.
-        let places = shape[0].saturating_mul(shape[1]).min(count as u64);
-        let highest = Highest {
-            min: [west, south],
-            sides,
-            shape,
-            points: (0..places).map(|_| AtomicU32::new(NONE)).collect(),
+        (bounds[0][0] <= bounds[0][1]).then_some(bounds)
+    }
+
+    /// Drops those of `left`, which are among `points`, that the highest point of a cell
+    /// near them excludes.
+    fn thin(&self, points: &Mask, left: &mut Mask) {
+        let Some(bounds) = self.bounds(points) else {
+            return;
         };
-        blocks.for_each(|(start, len)| {
+        let levels = Levels::new(bounds, self.sizes, self.windows);
+        let level = |point: u32| levels.of(self.windows.at(self.value(point)));
+        let has = if levels.grids.len() == 1 {
+            1
+        } else {
+            blocks(points.len())
+                .map(|(start, len)| {
+                    if !self.goes_on() {
+                        return 0;
+                    }
+                    let points = points.iter_block(start, len);
+                    points.fold(0, |has, point| {
+                        has | 1_u128 << level((start + point) as u32)
+                    })
+                })
+                .reduce(|| 0, |a, b| a | b)
+        };
+        let count = points.count();
+        let mut highest: Option<Highest> = None;
+        for (i, grid) in levels.grids.iter().enumerate() {
+            if has >> i & 1 == 0 {
+                continue;
+            }
+            // The highest of a cell is among those of the smaller cells in it.
+            let of = match highest.take() {
+                Some(finer) => {
+                    let points = finer.points();
+                    let runs = points.par_chunks(BLOCK).map(|run| run.iter().copied());
+                    Highest::new(self, *grid, count, runs)
+                }
+                None => {
+                    let runs = blocks(points.len()).map(|(start, len)| {
+                        let points = points.iter_block(start, len);
+                        points.map(move |point| (start + point) as u32)
+                    });
+                    Highest::new(self, *grid, count, runs)
+                }
+            };
             if !self.goes_on() {
                 return;
             }
-            for point in points.iter_block(start, len) {
-                let point = (start + point) as u32;
-                let value = self.value(point);
-                let place = highest.place(highest.cell(self.at(point)));
-                // The highest is the same in whatever order they come.
-                let _ = place.try_update(Ordering::Relaxed, Ordering::Relaxed, |other| {
-                    (other == NONE || !self.excludes(other, point, value)).then_some(point)
-                });
-            }
-        });
-        Some(highest)
+            self.retain(left, BLOCK, |point| {
+                let point = point as u32;
+                (levels.grids.len() > 1 && level(point) != i) || !of.exclude(self, point)
+            });
+            highest = Some(of);
+        }
     }
 
     /// Whether no point of the partition that is in the window of a point excludes it.
@@ -354,24 +373,183 @@ impl<V: Fn(usize) -> f64 + Sync, G: Fn() -> bool + Sync> Search<'_, V, G> {
     }
 }
 
-/// The highest point of each cell, or of some that share a place.
-struct Highest {
+/// The runs of points that a job goes over.
+fn blocks(points: usize) -> impl IndexedParallelIterator<Item = (usize, usize)> + Clone {
+    let starts = (0..points).into_par_iter().step_by(BLOCK);
+    starts.map(move |start| (start, BLOCK.min(points - start)))
+}
+
+/// Cells of one size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Grid {
     min: [i32; 2],
     /// The sides of a cell, in steps.
-    sides: [u32; 2],
+    sides: [u64; 2],
     /// The columns and the rows, at most 2^32.
     shape: [u64; 2],
-    points: Vec<AtomicU32>,
+}
+
+impl Grid {
+    fn cell(&self, at: [i32; 2]) -> [u64; 2] {
+        [0, 1].map(|axis| u64::from(at[axis].abs_diff(self.min[axis])) / self.sides[axis])
+    }
+
+    /// The number of a cell, in rows. There are at most 2^64.
+    fn number(&self, [col, row]: [u64; 2]) -> u64 {
+        row * self.shape[0] + col
+    }
+}
+
+/// The grids for windows of all sizes. The cells of each are made of whole ones of the
+/// grid before, and the diagonal of a cell is at most half of the windows it is for, but
+/// for cells of one step.
+struct Levels {
+    /// The side of the cells of the first, but for whole steps.
+    side: f64,
+    /// For each doubling of that side its grid.
+    doublings: Vec<u8>,
+    grids: Vec<Grid>,
+}
+
+impl Levels {
+    /// The side of the square whose diagonal is half of a window.
+    fn side(window: f64) -> f64 {
+        window / 2.0 / std::f64::consts::SQRT_2
+    }
+
+    fn new(bounds: [[i32; 2]; 2], sizes: [f64; 2], windows: &Windows) -> Self {
+        // Below a step all cells are the same.
+        let side = Self::side(windows.smallest()).max(sizes[0].min(sizes[1]));
+        let largest = Self::side(windows.largest());
+        // The conversion saturates.
+        let mut sides = sizes.map(|size| u64::from((side / size) as u32).max(1));
+        let (mut doublings, mut grids) = (Vec::new(), Vec::<Grid>::new());
+        let mut of_level = side;
+        loop {
+            let shape = [0, 1].map(|i| {
+                let [min, max] = bounds[i];
+                u64::from(max.abs_diff(min)) / sides[i] + 1
+            });
+            if grids.last().is_none_or(|last| last.sides != sides) {
+                let min = bounds.map(|[min, _]| min);
+                grids.push(Grid { min, sides, shape });
+            }
+            // Fewer than 66: each doubles a side of at most 2^31 steps.
+            doublings.push((grids.len() - 1) as u8);
+            of_level *= 2.0;
+            if shape == [1, 1] || of_level > largest {
+                break;
+            }
+            for axis in [0, 1] {
+                // At most 2^32 steps.
+                let twice = 2 * sides[axis];
+                if shape[axis] > 1 && twice as f64 * sizes[axis] <= of_level {
+                    sides[axis] = twice;
+                }
+            }
+        }
+        Self {
+            side,
+            doublings,
+            grids,
+        }
+    }
+
+    /// The grid for a window. Rounding can give the one beside it, which is as right.
+    fn of(&self, window: f64) -> usize {
+        let doublings = (Self::side(window) / self.side).log2();
+        // Those below 0 are 0.
+        let last = self.doublings.len() - 1;
+        self.doublings[(doublings as usize).min(last)].into()
+    }
+}
+
+/// The highest point of each cell.
+struct Highest {
+    grid: Grid,
+    of: Of,
+}
+
+enum Of {
+    /// By the number of the cell, or [`NONE`].
+    All(Vec<AtomicU32>),
+    /// Those of the cells that have a point, by their numbers.
+    Some(Vec<(u64, u32)>),
 }
 
 impl Highest {
-    fn cell(&self, at: [i32; 2]) -> [u64; 2] {
-        [0, 1].map(|axis| u64::from(at[axis].abs_diff(self.min[axis]) / self.sides[axis]))
+    /// Those of some points, which come in runs. All cells get a place when there are not
+    /// many more than the `count` points of the search.
+    fn new<V: Fn(usize) -> f64 + Sync, G: Fn() -> bool + Sync, R: Iterator<Item = u32>>(
+        search: &Search<'_, V, G>,
+        grid: Grid,
+        count: usize,
+        runs: impl ParallelIterator<Item = R>,
+    ) -> Self {
+        let cell = |point| grid.number(grid.cell(search.at(point)));
+        let cells = grid.shape[0].saturating_mul(grid.shape[1]);
+        if cells <= 4 * count as u64 {
+            let places: Vec<_> = (0..cells).map(|_| AtomicU32::new(NONE)).collect();
+            runs.for_each(|run| {
+                if !search.goes_on() {
+                    return;
+                }
+                for point in run {
+                    let value = search.value(point);
+                    let place = &places[cell(point) as usize];
+                    // The highest is the same in whatever order they come.
+                    let _ = place.try_update(Ordering::Relaxed, Ordering::Relaxed, |other| {
+                        (other == NONE || !search.excludes(other, point, value)).then_some(point)
+                    });
+                }
+            });
+            let of = Of::All(places);
+            return Self { grid, of };
+        }
+        let mut points: Vec<(u64, u32)> = runs
+            .flat_map_iter(|run| {
+                let run = search.goes_on().then_some(run);
+                run.into_iter().flatten().map(|point| (cell(point), point))
+            })
+            .collect();
+        if search.goes_on() {
+            points.par_sort_unstable_by(|&(a, p), &(b, q)| {
+                // With one 0, as in `excludes`.
+                let by_value = || (search.value(q) + 0.0).total_cmp(&(search.value(p) + 0.0));
+                a.cmp(&b).then_with(by_value).then(p.cmp(&q))
+            });
+            // The first of each cell stays.
+            points.dedup_by_key(|&mut (cell, _)| cell);
+        }
+        let of = Of::Some(points);
+        Self { grid, of }
     }
 
-    fn place(&self, [col, row]: [u64; 2]) -> &AtomicU32 {
-        // Below 2^64, the most cells there are.
-        &self.points[((row * self.shape[0] + col) % self.points.len() as u64) as usize]
+    /// The points, in some order that is always the same.
+    fn points(self) -> Vec<u32> {
+        match self.of {
+            Of::All(places) => {
+                let points = places.into_iter().map(AtomicU32::into_inner);
+                points.filter(|&point| point != NONE).collect()
+            }
+            Of::Some(points) => points.into_iter().map(|(_, point)| point).collect(),
+        }
+    }
+
+    /// Those of the cells of a row, from one to another.
+    fn of_row(&self, row: u64, cols: (u64, u64)) -> impl Iterator<Item = u32> {
+        let [first, last] = [cols.0, cols.1].map(|col| self.grid.number([col, row]));
+        let (all, some) = match &self.of {
+            Of::All(places) => (&places[first as usize..=last as usize], &[][..]),
+            Of::Some(points) => {
+                let start = points.partition_point(|&(cell, _)| cell < first);
+                (&[][..], &points[start..])
+            }
+        };
+        let all = all.iter().map(|point| point.load(Ordering::Relaxed));
+        let some = some.iter().take_while(move |&&(cell, _)| cell <= last);
+        all.filter(|&point| point != NONE)
+            .chain(some.map(|&(_, point)| point))
     }
 
     /// Whether a point is excluded by the highest one of its cell or of one of the 24
@@ -390,9 +568,8 @@ impl Highest {
             // The squares of lengths like these are not as exact as that.
             return false;
         }
-        let excludes = |cell: [u64; 2]| {
-            let other = self.place(cell).load(Ordering::Relaxed);
-            if other == NONE || !search.excludes(other, point, value) {
+        let excludes = |other| {
+            if !search.excludes(other, point, value) {
                 return false;
             }
             let to = search.at(other);
@@ -400,14 +577,13 @@ impl Highest {
                 [0, 1].map(|axis| f64::from(at[axis].abs_diff(to[axis])) * search.sizes[axis]);
             x * x + y * y < limit
         };
-        let own = self.cell(at);
-        if excludes(own) {
+        let [col, row] = self.grid.cell(at);
+        if self.of_row(row, (col, col)).any(excludes) {
             return true;
         }
-        let [cols, rows] = [0, 1]
-            .map(|axis| own[axis].saturating_sub(2)..=(own[axis] + 2).min(self.shape[axis] - 1));
-        rows.into_iter()
-            .any(|row| cols.clone().any(|col| excludes([col, row])))
+        let near = |at: u64, all: u64| (at.saturating_sub(2), (at + 2).min(all - 1));
+        let (cols, rows) = (near(col, self.grid.shape[0]), near(row, self.grid.shape[1]));
+        (rows.0..=rows.1).any(|row| self.of_row(row, cols).any(excludes))
     }
 }
 

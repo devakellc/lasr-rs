@@ -359,6 +359,152 @@ fn columns_that_do_not_belong_together() {
     assert!(error.is_err());
 }
 
+/// The heights that are asked for, of points of `values` on a square of `side` steps.
+fn asked(tops: &Tops, side: i32, scaling: Scaling, value: impl Fn(i32, i32) -> f64) -> f64 {
+    // From north to south, and so the first are the last that a search comes to.
+    let points = (0..side).flat_map(|row| (0..side).map(move |col| (col, side - row)));
+    let points: Vec<_> = points.map(|(x, y)| (x, y, value(x, y))).collect();
+    let cloud = Cloud::new(&points);
+    let asked = AtomicUsize::new(0);
+    let value = |point: usize| {
+        asked.fetch_add(1, Ordering::Relaxed);
+        cloud.values[point]
+    };
+    let found = tops.of_points([&cloud.x, &cloud.y], [scaling; 2], None, value);
+    assert!(found.unwrap().count() > 0);
+    asked.into_inner() as f64 / cloud.len() as f64
+}
+
+/// The work grows with the points and not with their square, whatever the windows.
+#[test]
+fn no_table_of_windows_and_no_order_makes_it_slow() {
+    let of = |windows: Vec<f64>| Tops {
+        min_height: 0.0,
+        windows: Windows::table(0.0, 1.0, windows).unwrap(),
+    };
+    // Level ground whose window is far above the smallest, and slopes of every direction.
+    let wide = of(vec![0.01, 1000.0]);
+    // Every size of windows at once.
+    let all = of((0..18).map(|i| 0.01 * f64::from(1 << i)).collect());
+    let step = Scaling::new(0.25, 0.0).unwrap();
+    let side = 100;
+    let mut most = [0.0_f64; 2];
+    for (tops, most) in [&wide, &all].into_iter().zip(&mut most) {
+        let across = f64::from(side) / 17.0;
+        let values: [&dyn Fn(i32, i32) -> f64; 7] = [
+            &|_, _| 1.0,
+            &|_, _| 0.1,
+            &|_, y| f64::from(y) / across,
+            &|_, y| 17.0 - f64::from(y) / across,
+            &|x, _| f64::from(x) / across,
+            &|x, y| f64::from(x + y) / across / 2.0,
+            &|x, y| f64::from((x * 7919 + y * 104_729) % 1000) / 60.0,
+        ];
+        for value in values {
+            let asked = asked(tops, side, step, value);
+            *most = most.max(asked);
+        }
+    }
+    // 13 and 33 when this was written, where a search through all is 10,000.
+    assert!(most.iter().all(|&most| most < 60.0), "{most:?}");
+}
+
+/// Two groups far apart have more cells than points, and each of these its own highest.
+#[test]
+fn points_in_few_of_many_cells_are_not_slow() {
+    let points: Vec<_> = (0..10_000)
+        .map(|i| {
+            let far = i % 2 * 2_000_000_000 - 1_000_000_000;
+            (i / 2 % 71 + far, i / 142 + far, f64::from(i % 1000))
+        })
+        .collect();
+    let cloud = Cloud::new(&points);
+    let asked = AtomicUsize::new(0);
+    let value = |point: usize| {
+        asked.fetch_add(1, Ordering::Relaxed);
+        cloud.values[point]
+    };
+    let tops = fixed(100.0, 0.0);
+    let found = tops.of_points([&cloud.x, &cloud.y], [ONE; 2], None, value);
+    let found: Vec<usize> = found.unwrap().iter().collect();
+    assert_eq!(found, cloud.all_pairs(0.0, None, |_| 100.0));
+    let asked = asked.into_inner() / cloud.len();
+    assert!(asked < 60, "{asked}");
+}
+
+#[test]
+fn the_cells_of_all_levels_fit_in_each_other_and_in_the_windows() {
+    let ends = [i32::MIN, i32::MAX];
+    for (bounds, sizes, windows) in [
+        ([ends; 2], [0.01, 0.01], [0.001, 1e300]),
+        ([[0, 40_000]; 2], [0.01, 0.007], [0.5, 80.0]),
+        ([[-5, 900], ends], [10.0, 0.001], [0.02, 1e9]),
+        ([ends; 2], [1e-9, 1e300], [1e-300, 1e305]),
+        ([[3, 3]; 2], [1.0, 1.0], [1.0, 1e6]),
+    ] {
+        let windows = Windows::table(0.0, 1.0, windows.to_vec()).unwrap();
+        let levels = Levels::new(bounds, sizes, &windows);
+        assert!(levels.grids.len() <= 65, "{}", levels.grids.len());
+        for pair in levels.grids.windows(2) {
+            let twice = |i: usize| [1, 2].contains(&(pair[1].sides[i] / pair[0].sides[i]));
+            assert!(twice(0) && twice(1) && pair[0] != pair[1], "{pair:?}");
+        }
+        let mut side = levels.side;
+        for &grid in &levels.doublings {
+            let Grid { sides, shape, .. } = levels.grids[usize::from(grid)];
+            for axis in [0, 1] {
+                let own = sides[axis] as f64 * sizes[axis];
+                assert!(own <= side || sides[axis] == 1, "{own} {side}");
+                assert!(own > side / 4.0 || shape[axis] == 1, "{own} {side}");
+            }
+            side *= 2.0;
+        }
+        let last = levels.grids.last().unwrap();
+        let largest = Levels::side(windows.largest());
+        assert!(last.shape == [1, 1] || side > largest);
+    }
+}
+
+/// Every window that is searched and every run of points asks first.
+#[test]
+fn it_asks_before_all_that_takes_time() {
+    // All are tops, and each is searched for.
+    let points: Vec<_> = (0..1000).map(|i| (i % 40 * 9, i / 40 * 9, 1.0)).collect();
+    let cloud = Cloud::new(&points);
+    let (asked, values) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let run = |most: usize| {
+        asked.store(0, Ordering::Relaxed);
+        values.store(0, Ordering::Relaxed);
+        let value = |point: usize| {
+            values.fetch_add(1, Ordering::Relaxed);
+            cloud.values[point]
+        };
+        let go_on = || asked.fetch_add(1, Ordering::Relaxed) < most;
+        let tops = fixed(8.0, 0.0);
+        let columns = [&cloud.x[..], &cloud.y];
+        let found =
+            POOLS[0].install(|| tops.of_points_while(columns, [ONE; 2], None, value, go_on));
+        let found = found.unwrap().map(|found| found.count());
+        (
+            found,
+            asked.load(Ordering::Relaxed),
+            values.load(Ordering::Relaxed),
+        )
+    };
+    let (found, all, _) = run(usize::MAX);
+    assert_eq!(found, Some(1000));
+    assert!(all > 1000, "{all}");
+    // Told so at once, it looks at no point, and later at no more than a run of them.
+    assert_eq!(run(0), (None, 1, 0));
+    let mut before = 0;
+    for most in (1..60).chain((60..all).step_by(20)) {
+        let (found, _, values) = run(most);
+        assert_eq!(found, None);
+        assert!(values <= before + 9 * BLOCK, "{most}: {before}, {values}");
+        before = values;
+    }
+}
+
 #[test]
 fn it_stops_when_it_is_told() {
     let cloud = random(&mut Random(3), 3000, 300, 1, 1000);
