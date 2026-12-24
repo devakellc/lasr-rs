@@ -177,7 +177,13 @@ fn every_point_once_and_the_same_bytes() {
         let buffer = numbers.below(2) * 10;
         for output in ["all", "part_{XMIN}_{YMIN}_*"] {
             let mut first: Option<Vec<(String, Vec<u8>)>> = None;
-            for (threads, batch) in [(1, 1_000_000), (2, 1_009), (8, 60_001)] {
+            for (threads, batch) in [
+                (1, Some(1_000_000)),
+                (2, Some(1_009)),
+                (8, Some(60_001)),
+                (1, None),
+                (8, None),
+            ] {
                 let out = Dir::new();
                 let document = json!({"pipeline": [
                     {"algoname": "build_catalog", "files": files, "chunk": chunk,
@@ -202,8 +208,7 @@ fn every_point_once_and_the_same_bytes() {
                     None => {
                         let all = written.iter().flat_map(|(_, data)| records(data));
                         assert!(sorted(all.collect()) == points, "round {round}");
-                        let counted = done.points.iter().flatten().map(|p| p[0]).sum::<u64>();
-                        assert_eq!(counted, points.len() as u64);
+                        assert_eq!(done.points, [points.len() as u64]);
                         first = Some(written);
                     }
                 }

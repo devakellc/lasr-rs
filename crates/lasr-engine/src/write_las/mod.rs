@@ -17,7 +17,7 @@
 //! threads nor the batches change them (EN-40).
 //!
 //! Nothing here opens a chunk's sources, runs a stage or decides what comes
-//! next: the engine does (plan, P2a-7b).
+//! next: the engine does, whose stage makes these calls.
 //!
 //! [`ReadPlan`]: crate::reads::ReadPlan
 
@@ -27,6 +27,7 @@ mod write;
 
 use std::fmt;
 
+use lasr_core::cloud::GpsTimeType;
 use lasr_io::{Error, Warning};
 
 use crate::pipeline::StageName;
@@ -54,53 +55,15 @@ pub enum WriteError {
     /// A `set_crs` whose parameters mean nothing (DM-37), which the plan of the
     /// run refuses too.
     Crs(lasr_core::Error),
-    /// A source whose points lie too far away for the coordinates of a file
-    /// (DM-14).
-    Coordinates(Box<FarSource>),
-}
-
-/// A source whose declared box lies outside what the coordinates of a file can
-/// hold, which have the scales and offsets of another source (IO-27).
-#[derive(Clone, Debug, PartialEq)]
-pub struct FarSource {
-    /// The stage that would write the file.
-    pub stage: StageName,
-    /// The source, as its location prints it (IO-4).
-    pub source: String,
-    /// The source that gives the scales.
-    pub first: String,
-    /// `X`, `Y` or `Z`.
-    pub axis: &'static str,
-    /// The scale of that axis.
-    pub scale: f64,
-    /// And its offset.
-    pub offset: f64,
-    /// The lowest and the highest coordinate that they can hold.
-    pub held: [f64; 2],
-    /// Those that the source declares.
-    pub declared: [f64; 2],
-}
-
-impl fmt::Display for FarSource {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self {
-            stage,
-            source,
-            first,
-            axis,
-            scale,
-            offset,
-            held: [least, most],
-            declared: [low, high],
-        } = self;
-        write!(
-            f,
-            "{stage}: the points of {source}, of {axis} from {low} to {high}, do not fit in the \
-             file: its {axis} has the scale {scale} and the offset {offset} of {first}, the first \
-             of its sources, and holds {least} to {most}. Name a source of a coarser scale first, \
-             or write one file per source"
-        )
-    }
+    /// Points of a tile of an EPT dataset with GPS times of another encoding than
+    /// those of the file (IO-27, D137). It is found while the points are read, since
+    /// only the header of the tile says it.
+    TileTimes {
+        /// The file, as a message may show it.
+        file: String,
+        /// The encoding of its times, that of the first tile of the dataset.
+        encoding: GpsTimeType,
+    },
 }
 
 impl From<Error> for WriteError {
@@ -122,7 +85,14 @@ impl fmt::Display for WriteError {
             Self::Source(error) => error.fmt(f),
             Self::Read(error) => error.fmt(f),
             Self::Crs(error) => error.fmt(f),
-            Self::Coordinates(far) => far.fmt(f),
+            Self::TileTimes { file, encoding } => write!(
+                f,
+                "{file} would hold GPS times of two encodings, which one file cannot tell \
+                 apart: it is of {encoding}, and got points of a tile of an EPT dataset whose \
+                 header says otherwise (a warning names the tile). Remove the attribute gpstime, \
+                 or state the encoding of all with `gps_time_type` of `write_las`, \"week\" or \
+                 \"adjusted\""
+            ),
         }
     }
 }
@@ -134,7 +104,7 @@ impl std::error::Error for WriteError {
             Self::Source(error) => Some(error),
             Self::Read(error) => Some(error),
             Self::Crs(error) => Some(error),
-            Self::Coordinates(_) => None,
+            Self::TileTimes { .. } => None,
         }
     }
 }
@@ -164,6 +134,11 @@ pub enum WriteWarning {
         /// The index.
         index: String,
     },
+    /// More of them than are told one by one.
+    IndexesLeft {
+        /// How many more.
+        count: usize,
+    },
     /// The file of the run was not written: it had no point, and chunks failed,
     /// which might have given some (EN-44, OQ-199).
     NotWritten {
@@ -187,6 +162,11 @@ impl fmt::Display for WriteWarning {
                 f,
                 "the spatial index {index} was there before {file} was written, and describes \
                  other points: delete it, or write it again"
+            ),
+            Self::IndexesLeft { count } => write!(
+                f,
+                "{count} more spatial indexes (`.lax`) describe other points than the files that \
+                 were written beside them"
             ),
             Self::NotWritten { file, failed } => write!(
                 f,

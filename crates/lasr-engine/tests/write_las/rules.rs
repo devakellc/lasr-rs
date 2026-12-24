@@ -6,6 +6,7 @@ use lasr_engine::write_las::LasMemory;
 use lasr_io::las::{MAX_DESCRIPTORS, Selection};
 use serde_json::{Value, json};
 
+use super::engine::{On, on_engine};
 use super::golden;
 use super::random::{made, open};
 use super::run::{Dir, Done, How, planned, run};
@@ -530,10 +531,17 @@ fn a_source_too_far_for_the_first_scale() {
     let merged = json!({"algoname": "write_las", "output": "a.las"});
     for document in [squares, document(&files, &json!([own, merged]), &out)] {
         let error = run(&document, How::default()).unwrap_err();
-        assert!(
-            error.starts_with("stage 3, ") && error.contains("coarser scale first"),
-            "{error}"
-        );
+        assert!(error.contains("coarser scale first"), "{error}");
+        assert_eq!(out.names(), [""; 0]);
+    }
+
+    // Without a file too: the points of a chunk have one scale.
+    let count = json!({"algoname": "summarise"});
+    let mut read_alone = document(&files, &json!([count]), &out);
+    read_alone["pipeline"][0]["chunk"] = json!(10_000);
+    let error = on_engine(&read_alone, On::default()).unwrap_err();
+    for part in ["the chunk ", "far.las", "fine.las", "coarser scale first"] {
+        assert!(error.contains(part), "{part}: {error}");
     }
 
     // One that a query leaves out, or takes a part of, is not refused for it.
@@ -547,7 +555,7 @@ fn a_source_too_far_for_the_first_scale() {
     document["pipeline"][1]["ycenter"] = json!([0, corner[1] + 0.05]);
     document["pipeline"][1]["radius"] = json!([50, 0.05]);
     let done = run(&document, How::default()).unwrap();
-    assert_eq!((done.error, done.points.len()), (None, 2));
+    assert_eq!(done.error, None);
 
     // A header that is wrong is found while the points are read, by the same
     // numbers.
@@ -595,7 +603,7 @@ fn a_source_too_far_that_is_cut() {
     document["pipeline"].as_array_mut().unwrap().insert(1, stop);
     let done = run(&document, How::default()).unwrap();
     assert_eq!(done.error, None);
-    assert_eq!(done.points.iter().flatten().map(|p| p[0]).sum::<u64>(), 50);
+    assert_eq!(done.points, [50]);
 }
 
 /// The error of a run that is not refused.
@@ -614,8 +622,7 @@ fn sources_of_two_formats() {
     );
     let file = open(&out.read("a.las"));
     assert_eq!(file.header().point_format().id(), 6);
-    let points = done.points.iter().flatten().map(|p| p[0]).sum::<u64>();
-    assert_eq!(file.point_count(), points);
+    assert_eq!(done.points, [file.point_count()]);
 }
 
 /// Two stages write what each gets, and a value that a stage changed takes the
@@ -636,7 +643,7 @@ fn stages_write_what_reaches_them() {
     assert_eq!(before.point_count(), 500);
     let kept = after.point_count();
     assert!(kept > 0 && kept < 200, "{kept}");
-    assert_eq!(done.points, [Some(vec![500, kept])]);
+    assert_eq!(done.points, [500, kept]);
     let cloud = after
         .read(0..kept, &after.select(&Selection::all()))
         .unwrap();
@@ -657,7 +664,7 @@ fn runs_without_points() {
     for name in ["a.las", "a.laz"] {
         let stage = json!({"algoname": "write_las", "output": name, "filter": ["Z > 1e6"]});
         let (out, done) = write(&files, &json!([stage]));
-        assert_eq!(done.points, [Some(vec![0])]);
+        assert_eq!(done.points, [0]);
         let file = open(&out.read(name));
         assert_eq!(file.point_count(), 0);
         assert_eq!(file.header().bounds(), [0.0; 6]);

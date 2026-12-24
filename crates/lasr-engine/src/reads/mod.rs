@@ -23,6 +23,7 @@ mod attributes;
 mod boxes;
 mod checks;
 mod error;
+mod far;
 mod pieces;
 mod share;
 mod units;
@@ -49,6 +50,7 @@ pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
 pub use error::{GpsSources, ReadError, ReadWarning};
+pub use far::{FarSource, ReadWith};
 pub use pieces::{FilePiece, MAX_PIECES};
 pub use units::{
     BATCH_POINTS, ChunkUnit, Estimate, OpenSource, Plain, ReadUnit, Reader, SharedSource,

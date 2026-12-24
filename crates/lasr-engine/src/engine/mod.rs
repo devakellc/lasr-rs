@@ -40,6 +40,7 @@ use telling::Telling;
 pub struct Engine<'p, 'c> {
     plan: &'p ReadPlan<'c>,
     stages: Vec<Slot<'p>>,
+    warnings: Vec<String>,
 }
 
 impl fmt::Debug for Engine<'_, '_> {
@@ -83,7 +84,8 @@ pub struct Settings<'a> {
     pub report_file: Option<&'a OutputPath>,
     /// What the user was warned of before the run, for the report: of the pipeline,
     /// the settings, the catalog ([`Catalog::warnings`](lasr_io::Catalog::warnings))
-    /// and the plan ([`ReadPlan::warnings`]). The engine tells only what comes after.
+    /// the plan ([`ReadPlan::warnings`]) and the stages ([`Engine::warnings`]). The
+    /// engine tells only what comes after.
     pub warnings: Vec<String>,
 }
 
@@ -146,18 +148,27 @@ impl<'p, 'c> Engine<'p, 'c> {
         plan: &'p ReadPlan<'c>,
         mut own: impl FnMut(&Setup<'p, 'c>) -> Option<Own<'p>>,
     ) -> Result<Self, Refused> {
+        let mut making = stages::Making::default();
         let of = |index| {
             let setup = Setup::new(plan, index);
             match own(&setup) {
                 Some(own) => Ok(own.into_slot()),
-                None => stages::made(&setup),
+                None => stages::made(&setup, &mut making),
             }
         };
         let stages = (0..plan.pipeline().stages().len()).map(of);
         Ok(Self {
             stages: stages.collect::<Result<_, _>>()?,
+            warnings: making.warnings,
             plan,
         })
+    }
+
+    /// What the stages warn of before the run, such as what the files that they will
+    /// write cannot hold: for the caller to tell, as those of the plan, and to give
+    /// to [`Settings::warnings`].
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Runs the chunks, ends every file of the run, and gives the results of the

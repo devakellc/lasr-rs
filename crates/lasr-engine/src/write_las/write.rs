@@ -5,15 +5,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::Mask;
 use lasr_core::PointCloud;
-use lasr_core::cloud::GpsTimeType;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_io::las::{LasWriter, Mark, Piece, Run, Written};
 
-use super::WriteWarning;
 use super::gather::{self, Held};
 use super::plan::LasFile;
+use super::{WriteError, WriteWarning};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
 use crate::printable;
+use crate::run::TileTimes;
 use crate::runner::{self, Chunk, Commit, Error, OrderedSink};
 
 /// The bytes that a file gathers before it gives them to the system.
@@ -283,9 +283,8 @@ pub struct ChunkWriter<'c> {
     file: Arc<LasFile<'c>>,
     /// The file of the chunk, made with its first run.
     own: Option<Box<Writer>>,
-    /// The points that wait to be encoded, and the encoding of their GPS times.
+    /// The points that wait to be encoded.
     held: Held,
-    times: Option<GpsTimeType>,
     /// The points that are to be written, counted when they come.
     given: u64,
     /// The runs and the points that were written.
@@ -305,7 +304,6 @@ impl<'c> ChunkWriter<'c> {
             file,
             own: None,
             held: Held::default(),
-            times: None,
             given: 0,
             runs: 0,
             written: 0,
@@ -319,16 +317,16 @@ impl<'c> ChunkWriter<'c> {
     /// keeps them (IO-53). They are encoded once enough of them wait to give
     /// work to every thread.
     ///
-    /// `times` is the encoding of the GPS times of the source of the points, as
-    /// [`Header::gps_encoding`] gives it: `None` for one without, and for points
-    /// of several sources of one encoding (D137). What the header of the cloud
-    /// says is not looked at.
-    ///
-    /// [`Header::gps_encoding`]: lasr_core::cloud::Header::gps_encoding
+    /// `tiles` has the encodings of the GPS times of the points of the chunk that
+    /// came from tiles of an EPT dataset, so far
+    /// ([`RunningChunk::tile_times`](crate::run::RunningChunk::tile_times)); the plan
+    /// of the run has compared those of the other sources (D137). What the header of
+    /// the cloud says is not looked at.
     ///
     /// # Errors
     ///
-    /// A value that a field of the file cannot hold (IO-25); a cloud that the
+    /// A value that a field of the file cannot hold (IO-25); GPS times of another
+    /// encoding than those of the file ([`WriteError::TileTimes`]); a cloud that the
     /// file was not planned for; an output of the other kind, by which each chunk
     /// would put its own file in the place of that of the run
     /// ([`Error::Misused`]); those of [`Chunk::push`] and of the disk.
@@ -337,11 +335,11 @@ impl<'c> ChunkWriter<'c> {
         chunk: &Chunk<'_>,
         to: LasOutput<'_, '_>,
         cloud: &PointCloud,
-        times: Option<GpsTimeType>,
+        tiles: TileTimes,
     ) -> Result<(), Error> {
         self.usable(to)?;
         self.failed = true;
-        self.add_points(chunk, to, cloud, times)?;
+        self.add_points(chunk, to, cloud, tiles)?;
         self.failed = false;
         Ok(())
     }
@@ -351,7 +349,7 @@ impl<'c> ChunkWriter<'c> {
         chunk: &Chunk<'_>,
         to: LasOutput<'_, '_>,
         cloud: &PointCloud,
-        times: Option<GpsTimeType>,
+        tiles: TileTimes,
     ) -> Result<(), Error> {
         let file = Arc::clone(&self.file);
         let (mask, count, has_core) = chunk.compute(|| {
@@ -374,16 +372,11 @@ impl<'c> ChunkWriter<'c> {
         if count == 0 {
             return Ok(());
         }
-        let times = file.times(times);
+        self.check_times(count as u64, tiles)?;
         let first = self.held.clouds().first();
         if first.is_some_and(|held| held.schema() != cloud.schema()) {
             return Err(Error::Misused("a file is given points of two schemas"));
         }
-        // A run has times of one encoding, if it has any.
-        if file.plan.keeps_gps_times() && self.held.points() > 0 && self.times != times {
-            self.encode(chunk, to, None, true)?;
-        }
-        self.times = times;
         if self.given == 0 {
             tell(chunk, to, Part::Begins)?;
         }
@@ -408,7 +401,7 @@ impl<'c> ChunkWriter<'c> {
     ) -> Result<(), Error> {
         let held = std::mem::take(&mut self.held);
         let file = &*self.file;
-        let (plan, times) = (&file.plan, self.times);
+        let (plan, times) = (&file.plan, file.times());
         let most = plan.run_points();
         let mut runs = chunk.compute(|| gather::runs(held.clouds(), cloud, most))?;
         let rest = if all {
@@ -461,14 +454,37 @@ impl<'c> ChunkWriter<'c> {
         Ok(())
     }
 
-    /// Writes the points that still wait, and ends the file of the chunk.
+    /// That a file which is to hold this many points of the chunk may hold their GPS
+    /// times. The same is refused whether the points come at once or in batches: a
+    /// tile counts whose points the reader kept, whatever a stage left of them.
+    fn check_times(&self, points: u64, tiles: TileTimes) -> Result<(), Error> {
+        let file = &self.file;
+        match file.times() {
+            Some(encoding) if points > 0 && file.refuses(tiles) => {
+                Err(Error::Stage(Box::new(WriteError::TileTimes {
+                    file: printable(file.path.name()).into_owned(),
+                    encoding,
+                })))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes the points that still wait, and ends the file of the chunk. `tiles` is
+    /// that of all points of the chunk, as for [`add`](Self::add).
     ///
     /// # Errors
     ///
     /// Those of [`add`](Self::add); points that came and were not written, a
     /// defect of lasr-rs (IO-31).
-    pub fn end(mut self, chunk: &Chunk<'_>, to: LasOutput<'_, '_>) -> Result<ChunkEnd, Error> {
+    pub fn end(
+        mut self,
+        chunk: &Chunk<'_>,
+        to: LasOutput<'_, '_>,
+        tiles: TileTimes,
+    ) -> Result<ChunkEnd, Error> {
         self.usable(to)?;
+        self.check_times(self.given, tiles)?;
         if self.held.points() > 0 {
             self.encode(chunk, to, None, true)?;
         }

@@ -1,7 +1,7 @@
 //! The same pipelines on the engine of the product, with every kind of source, chunk
-//! and thread that a case asks for. In the place of a stage that it does not run yet is
-//! one of the tests: those that change attributes (P2a-6b), and `write_las` (P2a-7b),
-//! which keeps the points here.
+//! and thread that a case asks for. Stages of the tests take the place
+//! of those that it does not run yet, which change attributes (P2a-6b), and of
+//! `write_las`: it keeps the points here, and `tests/write_las` has the files.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
