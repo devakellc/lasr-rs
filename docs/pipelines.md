@@ -1503,8 +1503,8 @@ fetches only the parts that it shows.
 Use it for rasters that are read over a network, from a web server or S3, and for
 large ones that a viewer is to show whole without a wait. For a raster that stays
 on the disk and is read by GDAL, QGIS or R, the file that `rasterize` writes is
-enough: it has the same cells in the same tiles, takes a quarter less room or so,
-and is written sooner.
+enough: it has the same cells in the same tiles, takes less room and is written
+sooner.
 
 | Key | Default | Meaning |
 |---|---|---|
