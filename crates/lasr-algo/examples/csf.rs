@@ -17,6 +17,7 @@
 //! cargo run --release -p lasr-algo --example csf -- <file.las> chunks 100 2.5 10 40
 //! ```
 
+use std::num::NonZeroUsize;
 use std::time::Instant;
 
 use lasr_algo::csf::{Parameters, classify};
@@ -43,7 +44,7 @@ fn read(path: &str) -> std::io::Result<[Vec<f64>; 3]> {
 fn chunks([x, y, z]: &[Vec<f64>; 3], parameters: &Parameters, size: f64, buffers: &[f64]) {
     let ground = |points: &[usize]| {
         let [x, y, z] = [x, y, z].map(|of| points.iter().map(|&p| of[p]).collect::<Vec<_>>());
-        classify(&x, &y, &z, parameters, &|| false).expect("the ground")
+        classify(&x, &y, &z, parameters, NonZeroUsize::MAX, &|| false).expect("the ground")
     };
     let all: Vec<usize> = (0..x.len()).collect();
     let whole = ground(&all);
@@ -114,7 +115,7 @@ fn main() -> std::io::Result<()> {
         let pool = pool.build().expect("a pool of threads");
         let start = Instant::now();
         let ground = pool
-            .install(|| classify(&x, &y, &z, &parameters, &|| false))
+            .install(|| classify(&x, &y, &z, &parameters, NonZeroUsize::MAX, &|| false))
             .expect("the ground");
         println!(
             "{threads} threads: {:.3} s, {} of {} points are ground",

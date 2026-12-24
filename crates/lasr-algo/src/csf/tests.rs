@@ -4,6 +4,7 @@
 //! by `tools/reference/run.sh csf`).
 
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
 
@@ -61,19 +62,32 @@ impl Cloud {
     }
 
     fn classify(&self, parameters: &Parameters) -> Result<Vec<bool>, Error> {
-        classify(&self.x, &self.y, &self.z, parameters, &|| false)
+        classify(
+            &self.x,
+            &self.y,
+            &self.z,
+            parameters,
+            NonZeroUsize::MAX,
+            &|| false,
+        )
     }
 
-    /// The bits of the heights of the cloth.
+    /// The bits of the heights of the cloth, made by this many threads at most.
+    fn drape_by(&self, parameters: &Parameters, threads: usize) -> Vec<u64> {
+        let threads = NonZeroUsize::new(threads).unwrap();
+        let job = Job::new(parameters, threads, &|| false);
+        let cloth = Cloth::of(self.points(), &job).unwrap();
+        bits(&drape(self.points(), &cloth, &job).unwrap())
+    }
+
     fn drape(&self, parameters: &Parameters) -> Vec<u64> {
-        let cloth = Cloth::of(self.points(), parameters).unwrap();
-        bits(&drape(self.points(), &cloth, &job(parameters)).unwrap())
+        self.drape_by(parameters, usize::MAX)
     }
 }
 
 /// One that nobody stops.
 fn job(parameters: &Parameters) -> Job<'_> {
-    Job::new(parameters, &|| false)
+    Job::new(parameters, NonZeroUsize::MAX, &|| false)
 }
 
 fn bits(values: &[f64]) -> Vec<u64> {
@@ -432,10 +446,11 @@ fn the_cloth_is_that_of_one_particle_after_the_other() {
         let parameters = random_parameters(&mut random);
         let expected = plain::Plain::new(cloud.points(), &parameters).run(&parameters);
         for threads in [1, random.of(&[2, 3, 8])] {
-            let found = on_threads(threads, || cloud.drape(&parameters));
+            let most = random.of(&[1, 2, usize::MAX]);
+            let found = on_threads(threads, || cloud.drape_by(&parameters, most));
             assert!(
                 found == expected,
-                "round {round}, {threads} threads, {} points, {parameters:?}",
+                "round {round}, {threads} threads, {most} at most, {} points, {parameters:?}",
                 cloud.x.len()
             );
         }
@@ -508,12 +523,78 @@ fn compare_search(points: &[[f64; 3]]) {
         ..Parameters::default()
     };
     let cloud = Cloud::new(points);
-    let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+    let cloth = Cloth::of(cloud.points(), &job(&parameters)).unwrap();
     let found = heights::ground(cloud.points(), &cloth, &job(&parameters)).unwrap();
     let expected = plain::Plain::new(cloud.points(), &parameters).ground();
     let stuck = found.stuck.iter().map(|&mark| mark != 0).collect();
     let found = (bits(&found.heights), stuck);
     assert!(found == expected, "{points:?}");
+}
+
+/// The limits of `slope_smooth`: the ground beside one that lies must be less than 0.3
+/// higher or lower, and less than 9,999 under the cloth.
+#[test]
+fn the_limits_of_smoothing_are_those_of_lasr() {
+    let cloth = Cloth {
+        columns: 60,
+        rows: 3,
+        x: 0.0,
+        y: 0.0,
+        start: 1.0,
+        step: 1.0,
+    };
+    // A row of 58 that move, whose first one lies beside one on the ground.
+    let row = 61..119;
+    let below = |v: f64| f64::from_bits(v.to_bits() - 1);
+    for (step, height, laid) in [
+        (below(0.3), 1.0, true),
+        (0.3, 1.0, false),
+        (-below(0.3), 1.0, true),
+        (-0.3, 1.0, false),
+        (0.0, below(9999.0), true),
+        (0.0, 9999.0, false),
+    ] {
+        let mut movable: Vec<bool> = (0..cloth.len()).map(|i| row.contains(&i)).collect();
+        // The rows beside are too low or high to count.
+        let mut ground = vec![-5.0; cloth.len()];
+        ground[60] = 0.0;
+        ground[row.clone()].fill(step);
+        ground[row.end] = 5.0;
+        let mut positions = ground.clone();
+        positions[row.clone()].fill(step + height);
+        let marks = vec![0; cloth.len()];
+        smoothing::run(
+            &mut positions,
+            &mut movable,
+            &ground,
+            marks,
+            &cloth,
+            &job(&Parameters::default()),
+        )
+        .unwrap();
+        let lie = !movable[row.clone()].contains(&true);
+        assert_eq!(lie, laid, "{step} {height}");
+        assert_eq!(movable.contains(&true), !laid, "{step} {height}");
+    }
+}
+
+/// The steps end when the largest movement is below 0.005: one that falls by a little
+/// less in its first step stops there, and one that falls by a little more goes on.
+#[test]
+fn a_movement_of_five_millimetres_goes_on() {
+    let cloud = Cloud::new(&[[0.0, 0.0, 0.0], [9.0, 9.0, 0.0]]);
+    // 0.2 times the fourth power is the fall of a step.
+    let time = (0.005f64 / 0.2).powf(0.25);
+    for (factor, goes_on) in [(1.0 - 1e-5, false), (1.0 + 1e-5, true)] {
+        let of = |iterations| Parameters {
+            cloth_resolution: 1.0,
+            time_step: (time * factor) as f32,
+            iterations,
+            ..Parameters::default()
+        };
+        let [one, many] = [1, 500].map(|iterations| cloud.drape(&of(iterations)));
+        assert_eq!(one != many, goes_on, "{factor}");
+    }
 }
 
 /// A particle that the search for a height left marked is in no group, and stays.
@@ -566,6 +647,8 @@ fn the_search_among_neighbours_is_that_of_lasr() {
         [13.0, 5.0, 3.0],
     ];
     compare_search(&far);
+    // Too high to count: no particle has a height.
+    compare_search(&[[0.0, 0.0, 1e10], [9.0, 6.0, 1e11]]);
     let mut random = Random(2);
     let rounds = if cfg!(debug_assertions) { 400 } else { 40_000 };
     for _ in 0..rounds {
@@ -615,7 +698,7 @@ fn equally_near_points_give_the_height_of_the_first() {
             cloth_resolution: 1.0,
             ..Parameters::default()
         };
-        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        let cloth = Cloth::of(cloud.points(), &job(&parameters)).unwrap();
         let ground = heights::ground(cloud.points(), &cloth, &job(&parameters)).unwrap();
         let particle = 2 * cloth.columns + 3;
         assert_eq!(ground.heights[particle], -expected);
@@ -753,7 +836,7 @@ fn odd_clouds_and_parameters_have_a_result() {
             iterations: 3,
             ..defaults
         };
-        let cloth = Cloth::of(cloud.points(), &parameters).unwrap();
+        let cloth = Cloth::of(cloud.points(), &job(&parameters)).unwrap();
         assert_eq!(((last - cloth.y) / step) as usize, cloth.rows - 1);
         assert_eq!(cloud.classify(&parameters), Ok(vec![true; 3]));
     }
@@ -768,9 +851,9 @@ fn the_memory_of_a_cloth() {
         ..defaults
     };
     // 2,004 by 2,004 particles for a square of 1 km.
-    assert_eq!(memory(&bounds(1000.0, 1000.0), &defaults), 25 * 2004 * 2004);
+    assert_eq!(memory(&bounds(1000.0, 1000.0), &defaults), 29 * 2004 * 2004);
     assert_eq!(memory(&bounds(1000.0, 1000.0), &smooth), 30 * 2004 * 2004);
-    assert_eq!(memory(&bounds(0.0, 1.9), &defaults), 25 * 4 * 7);
+    assert_eq!(memory(&bounds(0.0, 1.9), &defaults), 29 * 4 * 7);
     assert_eq!(memory(&bounds(1e9, 1e9), &defaults), u64::MAX);
     let refused = Parameters {
         cloth_resolution: 0.0,
@@ -808,7 +891,14 @@ fn a_run_can_be_stopped_wherever_it_asks() {
         let asked = AtomicUsize::new(0);
         let stop = || asked.fetch_add(1, Ordering::Relaxed) >= last;
         let result = on_threads(threads, || {
-            classify(&cloud.x, &cloud.y, &cloud.z, &parameters, &stop)
+            classify(
+                &cloud.x,
+                &cloud.y,
+                &cloud.z,
+                &parameters,
+                NonZeroUsize::MAX,
+                &stop,
+            )
         });
         (result, asked.into_inner())
     };
@@ -867,7 +957,7 @@ fn digest(words: impl Iterator<Item = u64>) -> u64 {
 
 fn result(cloud: &Cloud, parameters: &Parameters) -> String {
     let points = cloud.points();
-    let cloth = Cloth::of(points, parameters).unwrap();
+    let cloth = Cloth::of(points, &job(parameters)).unwrap();
     let heights = drape(points, &cloth, &job(parameters)).unwrap();
     let classes = cloth.near(points, &heights, &job(parameters));
     format!(

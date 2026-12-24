@@ -29,12 +29,15 @@ mod smoothing;
 mod tests;
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use lasr_core::BoundingBox;
 use rayon::prelude::*;
 
-/// The points of a block of work.
+/// The points or particles of a block of work, and the fewest for a thread, about half
+/// a millisecond of a step. With less the threads would wait for each other more than
+/// they work, all the more on a machine that is busy with something else.
 const WORK: usize = 1 << 16;
 
 /// The particles that the cloth has beyond the points on each side.
@@ -181,7 +184,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The bytes that [`classify`] needs at its peak for the points of `bounds`,
-/// beside the points and one byte for each of them: 25 for a particle, 30 with
+/// beside the points and one byte for each of them: 29 for a particle, 30 with
 /// `slope_smooth`. It allocates nothing, and gives `u64::MAX` for a cloth that
 /// is too large for [`classify`] or parameters that it refuses.
 pub fn memory(bounds: &BoundingBox, parameters: &Parameters) -> u64 {
@@ -198,10 +201,11 @@ pub fn memory(bounds: &BoundingBox, parameters: &Parameters) -> u64 {
 }
 
 fn bytes(particles: u64, parameters: &Parameters) -> u64 {
-    // Beside the height of the ground and that of the cloth (8 and 8): its last
-    // height (8) and whether a particle moves (1); or, with the last height gone,
-    // the marks (1 and 1), places and lists of `smoothing` (4, 4 and 4).
-    particles * if parameters.slope_smooth { 30 } else { 25 }
+    // Two heights (8 and 8), and one of these: for the search for the ground a mark
+    // (1), a distance (4), an end (4) and a list (4); in the fall the last height (8)
+    // and whether a particle moves (1); for `smoothing` the same (1), the marks (1),
+    // places and lists (4, 4 and 4).
+    particles * if parameters.slope_smooth { 30 } else { 29 }
 }
 
 /// The particles along one axis.
@@ -214,7 +218,9 @@ fn particles(min: f64, max: f64, resolution: f64) -> f64 {
 ///
 /// Of points equally close to a particle, the first is the ground under it: the
 /// result depends on the order of the points there, as in lasR, and on nothing
-/// else (EN-40). It runs on the current pool of rayon.
+/// else (EN-40). It runs on the current pool of rayon, on `threads` of its threads at
+/// most: the threads of one cloth wait for each other, so that several cloths side by
+/// side are faster with fewer each (D322).
 ///
 /// A large cloth takes minutes, so `stop` is asked every few milliseconds, by any
 /// of the threads and by several at a time, whether to give up (EN-45). Once it has
@@ -233,6 +239,7 @@ pub fn classify(
     y: &[f64],
     z: &[f64],
     parameters: &Parameters,
+    threads: NonZeroUsize,
     stop: &(dyn Fn() -> bool + Sync),
 ) -> Result<Vec<bool>, Error> {
     assert!(
@@ -244,8 +251,8 @@ pub fn classify(
         return Ok(Vec::new());
     }
     let points = Points { x, y, z };
-    let cloth = Cloth::of(points, parameters)?;
-    let job = Job::new(parameters, stop);
+    let job = Job::new(parameters, threads, stop);
+    let cloth = Cloth::of(points, &job)?;
     let heights = drape(points, &cloth, &job)?;
     let ground = cloth.near(points, &heights, &job);
     job.check()?;
@@ -255,6 +262,8 @@ pub fn classify(
 /// What is asked for, and whether it still is.
 struct Job<'a> {
     parameters: &'a Parameters,
+    /// The most threads that work on it.
+    threads: usize,
     stop: &'a (dyn Fn() -> bool + Sync),
     /// Whether `stop` said so.
     stopped: AtomicBool,
@@ -265,12 +274,23 @@ impl<'a> Job<'a> {
     /// millisecond.
     const STEPS: usize = 1 << 14;
 
-    fn new(parameters: &'a Parameters, stop: &'a (dyn Fn() -> bool + Sync)) -> Self {
+    fn new(
+        parameters: &'a Parameters,
+        threads: NonZeroUsize,
+        stop: &'a (dyn Fn() -> bool + Sync),
+    ) -> Self {
         Self {
             parameters,
+            threads: threads.get(),
             stop,
             stopped: AtomicBool::new(false),
         }
+    }
+
+    /// How many blocks of [`WORK`] of this many values a thread takes at least, so that
+    /// no more threads work on them than may.
+    fn blocks(&self, values: usize) -> usize {
+        values.div_ceil(WORK).div_ceil(self.threads).max(1)
     }
 
     /// Whether a thread was told to stop.
@@ -330,10 +350,10 @@ struct Cloth {
 
 impl Cloth {
     /// The cloth over the points, of which there is one at least.
-    fn of(points: Points<'_>, parameters: &Parameters) -> Result<Self, Error> {
-        let (xmin, xmax) = range(points.x);
-        let (ymin, ymax) = range(points.y);
-        let (zmin, zmax) = range(points.z);
+    fn of(points: Points<'_>, job: &Job<'_>) -> Result<Self, Error> {
+        let (xmin, xmax) = range(points.x, job);
+        let (ymin, ymax) = range(points.y, job);
+        let (zmin, zmax) = range(points.z, job);
         if [xmin, xmax, ymin, ymax, zmin, zmax]
             .iter()
             .any(|v| !v.is_finite())
@@ -344,7 +364,7 @@ impl Cloth {
             let point = (0..points.x.len()).find(bad).unwrap_or(0);
             return Err(Error::NotFinite { point });
         }
-        let step = f64::from(parameters.cloth_resolution);
+        let step = f64::from(job.parameters.cloth_resolution);
         let columns = particles(xmin, xmax, step);
         let rows = particles(ymin, ymax, step);
         if columns * rows > MOST {
@@ -398,7 +418,8 @@ impl Cloth {
             (height - -points.z[i]).abs() < threshold
         };
         let mut ground = vec![false; points.x.len()];
-        let blocks = ground.par_chunks_mut(WORK).enumerate();
+        let least = job.blocks(ground.len());
+        let blocks = ground.par_chunks_mut(WORK).with_min_len(least).enumerate();
         blocks.for_each(|(block, ground)| {
             if !job.asks() {
                 let points = block * WORK..;
@@ -413,7 +434,7 @@ impl Cloth {
 }
 
 /// The least and the largest value; NaN when there is one.
-fn range(values: &[f64]) -> (f64, f64) {
+fn range(values: &[f64], job: &Job<'_>) -> (f64, f64) {
     let widen = |(min, max): (f64, f64), (low, high): (f64, f64)| {
         if min.is_nan() || low.is_nan() {
             (f64::NAN, f64::NAN)
@@ -424,6 +445,7 @@ fn range(values: &[f64]) -> (f64, f64) {
     let none = (f64::INFINITY, f64::NEG_INFINITY);
     values
         .par_chunks(WORK)
+        .with_min_len(job.blocks(values.len()))
         .map(|block| block.iter().fold(none, |range, &v| widen(range, (v, v))))
         .reduce(|| none, widen)
 }
@@ -439,20 +461,20 @@ fn drape(points: Points<'_>, cloth: &Cloth, job: &Job<'_>) -> Result<Vec<f64>, E
     Ok(positions)
 }
 
-/// Room for a value of each particle, or an error when the system has no memory for
-/// them.
-fn room<T>(cloth: &Cloth, job: &Job<'_>) -> Result<Vec<T>, Error> {
+/// Room for a value of each particle and some more, or an error when the system has no
+/// memory for them.
+fn room<T>(cloth: &Cloth, more: usize, job: &Job<'_>) -> Result<Vec<T>, Error> {
     let mut values = Vec::new();
     let bytes = bytes(cloth.len() as u64, job.parameters);
     values
-        .try_reserve_exact(cloth.len())
+        .try_reserve_exact(cloth.len() + more)
         .map_err(|_| Error::Memory { bytes })?;
     Ok(values)
 }
 
 /// As many values as the cloth has particles.
 fn filled<T>(cloth: &Cloth, job: &Job<'_>, mut value: impl FnMut() -> T) -> Result<Vec<T>, Error> {
-    let mut values = room(cloth, job)?;
+    let mut values = room(cloth, 0, job)?;
     // The first use of gigabytes takes seconds.
     while values.len() < cloth.len() {
         job.check()?;

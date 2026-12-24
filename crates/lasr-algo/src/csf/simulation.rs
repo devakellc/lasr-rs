@@ -21,13 +21,9 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
-use super::{Cloth, Error, Job, NEIGHBOURS, filled};
+use super::{Cloth, Error, Job, NEIGHBOURS, WORK, filled};
 
-/// The particles of a block of work, and the fewest for a thread, about half a
-/// millisecond of a step. With less the threads would wait for each other more
-/// than they work, all the more on a machine that is busy with something else.
-const WORK: usize = 1 << 16;
-/// The same for threads that work in bands. The tests take less, so that small
+/// [`WORK`] for threads that work in bands. The tests take less, so that small
 /// clouds use them.
 const LEAST: usize = if cfg!(test) { 1 << 6 } else { WORK };
 /// The rows of a band, which are worked on at a time, 4 at least.
@@ -82,6 +78,7 @@ pub(super) fn run(
         one: *ONE.get(rigidness).unwrap_or(&1.0),
         columns: cloth.columns,
         rows: cloth.rows,
+        threads: job.threads,
     };
     let mut last = filled(cloth, job, || cloth.start)?;
 
@@ -120,13 +117,17 @@ struct Fabric {
     one: f64,
     columns: usize,
     rows: usize,
+    /// The most threads that work on it.
+    threads: usize,
 }
 
 impl Fabric {
     /// Moves every particle on, as it moved in the last step, and down.
     fn fall(&mut self, last: &mut [f64], fall: f64, job: &Job<'_>) {
+        let least = job.blocks(last.len());
         self.positions
             .par_chunks_mut(WORK)
+            .with_min_len(least)
             .zip(last.par_chunks_mut(WORK))
             .zip(self.movable.par_chunks(WORK))
             .for_each(|((positions, last), movable)| {
@@ -146,8 +147,10 @@ impl Fabric {
     /// The largest movement of a particle, and whether one met the ground, on
     /// which it then stays.
     fn land(&mut self, last: &[f64], ground: &[f64], job: &Job<'_>) -> (f64, bool) {
+        let least = job.blocks(last.len());
         self.positions
             .par_chunks_mut(WORK)
+            .with_min_len(least)
             .zip(self.movable.par_chunks_mut(WORK))
             .zip(last.par_chunks(WORK).zip(ground.par_chunks(WORK)))
             .map(|((positions, movable), (last, ground))| {
@@ -186,11 +189,7 @@ impl Fabric {
     /// bands, which counts as having gone through them, so that none waits.
     fn draw(&self, job: &Job<'_>) {
         let bands = self.rows.div_ceil(LANES);
-        // More would only wait for each other.
-        let useful = self.steps().div_ceil(LANES * LAG + REACH + STRIDE);
-        let threads = rayon::current_num_threads()
-            .min(useful)
-            .min(self.positions.len() / LEAST);
+        let threads = self.workers();
         // A band is taken by a thread that works on it at once, and waits for the
         // band before alone, which was taken before: nobody waits for a task that
         // has not started.
@@ -224,6 +223,16 @@ impl Fabric {
         } else {
             rayon::scope(|scope| (0..threads).for_each(|_| scope.spawn(|_| work())));
         }
+    }
+
+    /// How many threads work on bands, 1 when less than 2.
+    fn workers(&self) -> usize {
+        // More would only wait for each other.
+        let useful = self.steps().div_ceil(LANES * LAG + REACH + STRIDE);
+        rayon::current_num_threads()
+            .min(self.threads)
+            .min(useful)
+            .min(self.positions.len() / LEAST)
     }
 
     /// The steps of a band: in step t its row l is at column t - l * LAG.
@@ -432,6 +441,73 @@ impl Strip {
 mod tests {
     use super::*;
     use crate::csf::Parameters;
+    use std::num::NonZeroUsize;
+
+    /// A band that panics frees those that wait for it, and the panic comes to the
+    /// caller, who would wait for ever otherwise.
+    #[test]
+    fn a_panic_in_a_band_ends_the_work() {
+        let (columns, rows) = (400, 200);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let fabric = Fabric {
+                positions: (0..columns * rows).map(|_| AtomicU64::new(0)).collect(),
+                // The bands from the fifth on find that rows are missing.
+                movable: vec![true; columns * 40],
+                both: 0.3,
+                one: 0.3,
+                columns,
+                rows,
+                threads: usize::MAX,
+            };
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(4);
+            let pool = pool.build().unwrap();
+            for _ in 0..10 {
+                let parameters = Parameters::default();
+                let job = Job::new(&parameters, NonZeroUsize::MAX, &|| false);
+                let draw = || pool.install(|| fabric.draw(&job));
+                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw));
+                sender.send(caught.is_err()).unwrap();
+            }
+        });
+        for _ in 0..10 {
+            let limit = std::time::Duration::from_secs(60);
+            assert!(receiver.recv_timeout(limit).expect("the threads wait"));
+        }
+    }
+
+    /// D322: a cloth that would take all threads of the pool takes no more than it may.
+    #[test]
+    fn a_cloth_takes_no_more_threads_than_it_may() {
+        let (columns, rows) = (4000, 8);
+        let mut fabric = Fabric {
+            positions: (0..columns * rows).map(|_| AtomicU64::new(0)).collect(),
+            movable: vec![true; columns * rows],
+            both: 0.3,
+            one: 0.3,
+            columns,
+            rows,
+            threads: usize::MAX,
+        };
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(4);
+        let pool = pool.build().unwrap();
+        for (most, taken) in [(usize::MAX, 4), (3, 3), (1, 1)] {
+            fabric.threads = most;
+            assert_eq!(pool.install(|| fabric.workers()), taken);
+        }
+        let parameters = Parameters::default();
+        for (values, most, blocks) in [
+            (10 * WORK, 1, 10),
+            (10 * WORK, 3, 4),
+            (10 * WORK, 10, 1),
+            (10 * WORK, usize::MAX, 1),
+            (0, 1, 1),
+        ] {
+            let most = NonZeroUsize::new(most).unwrap();
+            let job = Job::new(&parameters, most, &|| false);
+            assert_eq!(job.blocks(values), blocks);
+        }
+    }
 
     /// Threads work on bands at the same time, by chance: here every band goes on
     /// as soon as it may, the last ones first.
@@ -449,6 +525,7 @@ mod tests {
                     one: 0.3,
                     columns,
                     rows,
+                    threads: usize::MAX,
                 }
             };
             let bits = |fabric: Fabric| -> Vec<u64> {
@@ -457,7 +534,7 @@ mod tests {
             };
             let (one, eager) = (fabric(), fabric());
             let parameters = Parameters::default();
-            let job = Job::new(&parameters, &|| false);
+            let job = Job::new(&parameters, NonZeroUsize::MAX, &|| false);
             let one_pool = rayon::ThreadPoolBuilder::new().num_threads(1);
             one_pool.build().unwrap().install(|| one.draw(&job));
 

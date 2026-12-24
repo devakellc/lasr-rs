@@ -47,8 +47,8 @@ pub(super) fn run(
     job: &Job<'_>,
 ) -> Result<(), Error> {
     let places = filled(cloth, job, || 0)?;
-    let mut group = room(cloth, job)?;
-    let mut queue = room(cloth, job)?;
+    let mut group = room(cloth, 0, job)?;
+    let mut queue = room(cloth, 0, job)?;
     let mut smoothing = Smoothing {
         positions,
         movable,
