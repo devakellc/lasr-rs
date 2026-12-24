@@ -27,7 +27,7 @@ pub use contract::{
 };
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
-pub use stages::{Own, Refused};
+pub use stages::{Found, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::platform::Signal;
@@ -296,6 +296,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 plan,
                 stages: &self.stages,
                 files: settings.files,
+                interrupted: settings.interrupted,
                 of_run: &products,
                 joined: &sink,
                 telling,

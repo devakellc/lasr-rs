@@ -152,6 +152,7 @@ fn the_log_has_the_options_and_a_line_for_each_chunk() {
         reads_points: true,
         is_streaming: false,
         buffer: 10.0,
+        asked: 5.0,
         threads: NonZeroUsize::new(8).unwrap(),
         memory: 3 << 30,
         chunks: 4,
@@ -173,8 +174,8 @@ fn the_log_has_the_options_and_a_line_for_each_chunk() {
     log.message(&format!("warning of {SIGNED}")).unwrap();
     assert_eq!(
         dir.read("log.txt"),
-        "File processing options:\n  Read points: true\n  Streamable: false\n  Buffer: 10.0\n  \
-         Threads: 8\n  Memory: 3.0 GiB\n  Chunks: 4\n\n\
+        "File processing options:\n  Read points: true\n  Streamable: false\n  Buffer: 10, not the 5 \
+         asked for: the stages need more\n  Threads: 8\n  Memory: 3.0 GiB\n  Chunks: 4\n\n\
          Chunk 2/4 (b): 12 points, 1.25 s, completed\n\
          Chunk 1/4 (a\\n\\u{1b}[31m): 0 points, 0.00 s, completed without points\n\
          Chunk 3/4 (c): 0 points, 0.00 s, stopped\n\
@@ -241,6 +242,7 @@ fn the_report_holds_what_en_49_asks_for() {
     io.total = host;
     let mut report = RunReport::default();
     report.time = ms(1500);
+    report.syncing = ms(750);
     report.threads = 8;
     report.memory_budget = 1 << 30;
     report.peak_memory = Some(5);
@@ -262,9 +264,12 @@ fn the_report_holds_what_en_49_asks_for() {
     report.outside_bounds(0, &signed, 0, 0);
     report.warning(&format!("odd {SIGNED}"));
     report.partial_file(std::path::Path::new("o/a.las.0123.part"));
+    report.new_file("o/b.las");
     let made = json(&report);
     assert_eq!(made["outcome"], "incomplete");
     assert_eq!(made["seconds"], 1.5);
+    assert_eq!(made["seconds_syncing"], 0.75);
+    assert_eq!(made["new_files"]["listed"][0], "o/b.las");
     assert_eq!(made["memory"]["peak"], 5);
     assert_eq!(made["plan"]["estimated"]["points_decoded"], 10);
     assert_eq!(made["plan"]["measured"]["points_decoded"], Value::Null);

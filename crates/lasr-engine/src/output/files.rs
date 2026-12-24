@@ -1,17 +1,19 @@
 //! Files written under a temporary name and renamed when they are complete
 //! (EN-36, EN-37, EN-39).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::{Duration, Instant};
 
 use super::name::System;
 use super::{OutputError, OutputName, OutputPath, shown};
 use crate::printable;
+use crate::runner::Error;
 
 /// The output files of one run: it creates them, and removes whatever is not
 /// committed when the run ends.
@@ -25,13 +27,28 @@ use crate::printable;
 /// directories it made, the files committed before, whole, and under every
 /// other name what was there before the run. No later run removes a `.part`
 /// file, since another run may be writing it.
+///
+/// First the contents of all files go to the disk, then the run is asked whether it
+/// stops, then the files get their names (EN-45). The engine sees to it for every output
+/// (`sync`), so that a stage only commits.
 #[derive(Debug)]
-pub struct OutputFiles(Arc<Shared>);
+pub struct OutputFiles {
+    run: Arc<Shared>,
+    /// The chunk whose files this creates, by its place; `None` for those of the run.
+    of: Option<usize>,
+}
 
-#[derive(Debug)]
+/// What sends a file to the disk, given its final name.
+type Sync = dyn Fn(&File, &Path) -> io::Result<()> + Send + std::marker::Sync;
+
 struct Shared {
+    sync: Box<Sync>,
     keep: bool,
     scratch: Option<PathBuf>,
+    /// Every output of the run is on the disk: none is created or written any more.
+    is_complete: AtomicBool,
+    /// The nanoseconds that the engine waited for the disk ([`OutputFiles::sync`]).
+    waited: AtomicU64,
     state: Mutex<State>,
 }
 
@@ -49,6 +66,8 @@ struct State {
     named: HashSet<PathBuf>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
+    /// Those in which files or directories got names that may not be on the disk yet.
+    renamed: BTreeSet<PathBuf>,
 }
 
 /// A file under its temporary name.
@@ -57,6 +76,29 @@ struct Part {
     path: PathBuf,
     /// Nobody wants it, also when incomplete files are kept.
     is_discarded: bool,
+    /// The chunk that it is of.
+    of: Option<usize>,
+    /// The file while somebody has it open, and what it is to be.
+    file: Weak<Open>,
+    output: Option<OutputPath>,
+}
+
+impl std::fmt::Debug for Shared {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Shared")
+            .field("keep", &self.keep)
+            .field("scratch", &self.scratch)
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An output while it is open.
+#[derive(Debug)]
+struct Open {
+    file: File,
+    /// Whether the disk has all that was written.
+    is_synced: AtomicBool,
 }
 
 impl State {
@@ -104,11 +146,70 @@ impl OutputFiles {
         if let Some(dir) = &scratch {
             OutputName::check_dir("--temp-dir", dir, System::HERE)?;
         }
-        Ok(Self(Arc::new(Shared {
+        Ok(Self::with(keep, scratch, Box::new(|file, _| synced(file))))
+    }
+
+    /// As [`new`](Self::new), but for tests of what a disk does that fails or is slow.
+    /// `sync` sends a file to it, whose final name it is given.
+    #[doc(hidden)]
+    pub fn syncing(
+        sync: impl Fn(&File, &Path) -> io::Result<()> + Send + std::marker::Sync + 'static,
+    ) -> Self {
+        Self::with(false, None, Box::new(sync))
+    }
+
+    fn with(keep: bool, scratch: Option<PathBuf>, sync: Box<Sync>) -> Self {
+        let run = Shared {
+            sync,
             keep,
             scratch,
+            is_complete: AtomicBool::new(false),
+            waited: AtomicU64::new(0),
             state: Mutex::default(),
-        })))
+        };
+        Self {
+            run: Arc::new(run),
+            of: None,
+        }
+    }
+
+    /// The same files, of which it creates those of a chunk.
+    pub(crate) fn of_chunk(&self, place: usize) -> Self {
+        Self {
+            run: Arc::clone(&self.run),
+            of: Some(place),
+        }
+    }
+
+    /// Sends the files that are still open to the disk, those of the chunk or, for the
+    /// run, all, after which no output is created or written. `check` is asked before
+    /// each and after the last. When it gives nothing, the names can follow. Waits for
+    /// the disk: not for a thread of the pool (EN-19). `named` adds to the error of an
+    /// output whose it is.
+    pub(crate) fn sync(
+        &self,
+        check: &dyn Fn() -> Result<(), Error>,
+        named: &dyn Fn(Error, &OutputPath) -> Error,
+    ) -> Result<(), Error> {
+        if self.of.is_none() {
+            self.run.is_complete.store(true, Ordering::Relaxed);
+        }
+        let state = self.run.lock();
+        let parts = state.open.values();
+        let parts =
+            parts.filter(|part| !part.is_discarded && (self.of.is_none() || part.of == self.of));
+        let parts = parts.filter_map(|part| Some((part.file.upgrade()?, part.output.clone()?)));
+        let parts: Vec<_> = parts.collect();
+        // Others go on with their files.
+        drop(state);
+        for (open, output) in parts {
+            check()?;
+            let start = Instant::now();
+            let sent = open.sync(&self.run, &output);
+            self.waited(start);
+            sent.map_err(|error| named(Error::Run(Box::new(error)), &output))?;
+        }
+        check()
     }
 
     /// Creates an output under a temporary name beside its final one, with the
@@ -119,7 +220,7 @@ impl OutputFiles {
     /// What the system refuses; a run that has ended.
     pub fn create(&self, output: &OutputPath) -> Result<OutputFile, OutputError> {
         // Held while the file is created: `end` removes it or prevents it.
-        let mut state = self.0.lock();
+        let mut state = self.run.lock();
         if state.ended {
             return Err(OutputError::Ended {
                 name: output.shown(),
@@ -130,6 +231,9 @@ impl OutputFiles {
             name: output.shown(),
             error,
         };
+        if self.run.is_complete.load(Ordering::Relaxed) {
+            return Err(failed(too_late()));
+        }
         #[allow(unused_mut, reason = "only Unix changes it")]
         let mut options = OpenOptions::new();
         // What replaces a file that others may not read is not theirs to read
@@ -144,15 +248,22 @@ impl OutputFiles {
         let (file, path) = created.map_err(failed)?;
         let id = state.next;
         state.next += 1;
+        let file = Arc::new(Open {
+            file,
+            is_synced: AtomicBool::new(false),
+        });
         let part = Part {
             path: path.clone(),
             is_discarded: false,
+            of: self.of,
+            file: Arc::downgrade(&file),
+            output: Some(output.clone()),
         };
         state.open.insert(id, part);
         *state.unnamed.entry(output.target().to_owned()).or_default() += 1;
         drop(state);
         Ok(OutputFile {
-            run: Arc::clone(&self.0),
+            run: Arc::clone(&self.run),
             id,
             output: output.clone(),
             path,
@@ -169,11 +280,48 @@ impl OutputFiles {
     ///
     /// What the system refuses; a run that has ended.
     pub fn scratch(&self, output: &OutputPath) -> Result<ScratchFile, OutputError> {
-        let beside = match (&self.0.scratch, output.target().file_name()) {
+        let beside = match (&self.run.scratch, output.target().file_name()) {
             (Some(dir), Some(name)) => dir.join(name),
             _ => output.target().to_owned(),
         };
         self.nameless(output, &beside)
+    }
+
+    fn waited(&self, since: Instant) {
+        let nanoseconds = u64::try_from(since.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.run.waited.fetch_add(nanoseconds, Ordering::Relaxed);
+    }
+
+    /// How long the engine waited for the disk, for each file and directory added up.
+    pub(crate) fn time_of_syncs(&self) -> Duration {
+        Duration::from_nanos(self.run.waited.load(Ordering::Relaxed))
+    }
+
+    /// Sends the directories in which files got their names since the last call to the
+    /// disk, and that of `also`, which another wrote: after a power cut a name could be
+    /// missing else (D404). Gives those that could not be; Windows has no way to do it.
+    pub(crate) fn sync_names(&self, also: Option<&OutputPath>) -> Vec<OutputError> {
+        let mut all = std::mem::take(&mut self.run.lock().renamed);
+        all.extend(
+            also.filter(|file| !file.in_place())
+                .map(|file| dir_of(file.target())),
+        );
+        if cfg!(not(unix)) {
+            return Vec::new();
+        }
+        let start = Instant::now();
+        let failed = all.into_iter().filter_map(|dir| {
+            let sent = File::open(&dir).and_then(|open| (self.run.sync)(&open, &dir));
+            let error = sent.err()?;
+            Some(OutputError::File {
+                doing: "make sure that the new names are on the disk in",
+                name: shown(&dir),
+                error,
+            })
+        });
+        let failed = failed.collect();
+        self.waited(start);
+        failed
     }
 
     /// Makes sure that files can be created in the directory of an output, and
@@ -188,7 +336,7 @@ impl OutputFiles {
     }
 
     fn nameless(&self, output: &OutputPath, beside: &Path) -> Result<ScratchFile, OutputError> {
-        let mut state = self.0.lock();
+        let mut state = self.run.lock();
         if state.ended {
             return Err(OutputError::Ended {
                 name: output.shown(),
@@ -242,7 +390,7 @@ impl OutputFiles {
             name: output.shown(),
             error,
         };
-        let mut state = self.0.lock();
+        let mut state = self.run.lock();
         if state.ended {
             return Err(OutputError::Ended {
                 name: output.shown(),
@@ -256,11 +404,14 @@ impl OutputFiles {
         let part = Part {
             path: path.clone(),
             is_discarded: true,
+            of: None,
+            file: Weak::new(),
+            output: None,
         };
         state.open.insert(id, part);
         drop(state);
-        if let Err(error) = rename(&self.0, target, &path, |_| {}) {
-            let mut state = self.0.lock();
+        if let Err(error) = rename(&self.run, target, &path, |_| {}) {
+            let mut state = self.run.lock();
             if remove(&path).is_ok() {
                 state.open.remove(&id);
             }
@@ -272,7 +423,7 @@ impl OutputFiles {
             ));
         }
         Ok(Some(SetAside {
-            run: Arc::clone(&self.0),
+            run: Arc::clone(&self.run),
             id,
             target: target.to_owned(),
             path,
@@ -283,47 +434,55 @@ impl OutputFiles {
     /// Whether a file was created for an output, and neither committed nor discarded:
     /// a defect of who wrote it, when all went well.
     pub(crate) fn is_unnamed(&self, output: &OutputPath) -> bool {
-        self.0.lock().unnamed.contains_key(output.target())
+        self.run.lock().unnamed.contains_key(output.target())
     }
 
     /// Whether an output was committed.
     pub(crate) fn is_named(&self, output: &OutputPath) -> bool {
-        self.0.lock().named.contains(output.target())
+        self.run.lock().named.contains(output.target())
     }
 
     /// The chunk of an output ended well: nobody will ask for it.
     pub(crate) fn settle(&self, output: &OutputPath) {
-        self.0.lock().named.remove(output.target());
+        self.run.lock().named.remove(output.target());
     }
 
     /// Ends the run, well or not: every file that is not committed is removed,
     /// or kept when the user asked for it and nobody discarded it, and every
     /// directory that was made for one and holds nothing. Called again, it tries again what failed.
     pub fn end(&self) -> Leftovers {
-        let mut state = self.0.lock();
+        let mut state = self.run.lock();
         state.ended = true;
         let mut left = Leftovers::default();
-        state.open.retain(|_, Part { path, is_discarded }| {
-            if self.0.keep && !*is_discarded {
-                left.kept.push(path.clone());
-                return true;
-            }
-            let Err(error) = remove(path) else {
-                return false;
-            };
-            left.not_removed.push(OutputError::File {
-                doing: "remove the temporary file",
-                name: printable(&path.to_string_lossy()).into_owned(),
-                error,
-            });
-            true
-        });
+        state.open.retain(
+            |_,
+             Part {
+                 path, is_discarded, ..
+             }| {
+                if self.run.keep && !*is_discarded {
+                    left.kept.push(path.clone());
+                    return true;
+                }
+                let Err(error) = remove(path) else {
+                    return false;
+                };
+                left.not_removed.push(OutputError::File {
+                    doing: "remove the temporary file",
+                    name: printable(&path.to_string_lossy()).into_owned(),
+                    error,
+                });
+                true
+            },
+        );
         // The system removes none that holds something. Those of files that could
         // not be removed are for the next call.
         let mut stay = Vec::new();
         while let Some(dir) = state.made.pop() {
-            if fs::remove_dir(&dir).is_err() && !state.open.is_empty() {
-                stay.push(dir);
+            if fs::remove_dir(&dir).is_err() {
+                state.renamed.insert(dir_of(&dir));
+                if !state.open.is_empty() {
+                    stay.push(dir);
+                }
             }
         }
         stay.reverse();
@@ -334,7 +493,10 @@ impl OutputFiles {
 
 impl Drop for OutputFiles {
     fn drop(&mut self) {
-        self.end();
+        // The run goes on after a chunk.
+        if self.of.is_none() {
+            self.end();
+        }
     }
 }
 
@@ -360,7 +522,31 @@ pub struct OutputFile {
     output: OutputPath,
     path: PathBuf,
     /// `None` once it is closed.
-    file: Option<File>,
+    file: Option<Arc<Open>>,
+}
+
+impl Open {
+    /// Sends what was written to the disk, unless it is there.
+    fn sync(&self, run: &Shared, output: &OutputPath) -> Result<(), OutputError> {
+        if self.is_synced.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        // A network disk says only here that it is full, and without it a
+        // power cut could leave an empty file under the name (D205).
+        (run.sync)(&self.file, output.target()).map_err(|error| {
+            self.is_synced.store(false, Ordering::Relaxed);
+            OutputError::File {
+                doing: "write",
+                name: printable(output.name()).into_owned(),
+                error,
+            }
+        })
+    }
+}
+
+/// The error of a stage that writes when the outputs are to get their names: a defect.
+fn too_late() -> io::Error {
+    io::Error::other("every output of the run is complete")
 }
 
 impl OutputFile {
@@ -376,7 +562,7 @@ impl OutputFile {
 
     /// Cuts the file to its first `bytes` bytes.
     pub(crate) fn cut(&mut self, bytes: u64) -> io::Result<()> {
-        self.file()?.set_len(bytes)
+        self.written()?.set_len(bytes)
     }
 
     /// Sends what was written to the disk and closes the file, which waits for its name:
@@ -390,13 +576,7 @@ impl OutputFile {
         let Some(file) = self.file.take() else {
             return Ok(());
         };
-        // A network disk says only here that it is full, and without it a
-        // power cut could leave an empty file under the name (D205).
-        synced(&file).map_err(|error| OutputError::File {
-            doing: "write",
-            name: printable(self.output.name()).into_owned(),
-            error,
-        })
+        file.sync(&self.run, &self.output)
     }
 
     /// Ends the file: what was written goes to the disk, and the file takes its
@@ -426,6 +606,7 @@ impl OutputFile {
             state.open.remove(&self.id);
             state.settled(self.output.target());
             state.named.insert(self.output.target().to_owned());
+            state.renamed.insert(dir_of(self.output.target()));
         });
         renamed.map_err(|error| match error {
             Some(error) => failed("give its name to", error),
@@ -449,8 +630,22 @@ impl OutputFile {
         }
     }
 
-    fn file(&mut self) -> io::Result<&mut File> {
-        (self.file.as_mut()).ok_or_else(|| io::Error::other("the file is closed"))
+    fn file(&self) -> io::Result<&File> {
+        let open = self.file.as_ref();
+        let open = open.ok_or_else(|| io::Error::other("the file is closed"))?;
+        Ok(&open.file)
+    }
+
+    /// The file, to change it.
+    fn written(&self) -> io::Result<&File> {
+        let file = self.file()?;
+        if self.run.is_complete.load(Ordering::Relaxed) {
+            return Err(too_late());
+        }
+        if let Some(open) = &self.file {
+            open.is_synced.store(false, Ordering::Relaxed);
+        }
+        Ok(file)
     }
 }
 
@@ -471,7 +666,7 @@ impl Drop for OutputFile {
 
 impl Write for OutputFile {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.file()?.write(bytes)
+        self.written()?.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -767,6 +962,14 @@ fn make_dir(dir: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
     Err(error)
 }
 
+/// The directory that a file is in.
+fn dir_of(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(dir) if dir != Path::new("") => dir.to_owned(),
+        _ => PathBuf::from("."),
+    }
+}
+
 /// Whether something has this name, be it a link that leads nowhere.
 fn is_there(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
@@ -929,6 +1132,16 @@ mod tests {
     use super::*;
 
     /// A temporary name that another run has is not taken.
+    /// D404: a file system that cannot send a directory to the disk is no error.
+    #[test]
+    #[cfg(target_os = "linux")]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn a_directory_without_a_disk_is_no_error() {
+        let dir = File::open("/proc/self").unwrap();
+        assert!(dir.sync_all().is_err());
+        assert!(synced(&dir).is_ok());
+    }
+
     #[test]
     fn a_file_of_another_run_is_not_opened() {
         let dir = std::env::temp_dir().join(format!("lasr-part-{}", std::process::id()));
@@ -973,7 +1186,10 @@ mod tests {
 
         let files = OutputFiles::new(false, None).unwrap();
         let mut file = files.create(&output).unwrap();
-        file.file = Some(OpenOptions::new().write(true).open("/dev/full").unwrap());
+        file.file = Some(Arc::new(Open {
+            file: OpenOptions::new().write(true).open("/dev/full").unwrap(),
+            is_synced: AtomicBool::new(false),
+        }));
         let error = file.write_all(b"after").unwrap_err();
         assert_eq!(error.kind(), ErrorKind::StorageFull);
         drop(file);

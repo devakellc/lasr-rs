@@ -429,19 +429,32 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             r#loop: object.boolean("loop")?.unwrap_or(false),
         },
         "rasterize" => {
-            if object.take("connect").is_some() {
-                let form = Some("with `connect`");
-                return Err(Fault::Unsupported(form, catalogue::TRIANGULATION));
-            }
             let res = object.required("res", Object::number)?;
-            Operation::Rasterize {
-                res,
-                window: object.number("window")?.unwrap_or(res),
-                method: object.required("method", Object::metrics)?,
-                // Rounded as lasR rounds it.
-                default_value: object.number("default_value")?.map(|value| value as f32),
+            if object.members.contains_key("connect") {
+                for key in ["window", "method", "default_value"] {
+                    if object.take(key).is_some() {
+                        let reason = format!(
+                            "`{key}` has no meaning with `connect`: the values are those of the \
+                             triangulation at the centres of the cells"
+                        );
+                        return Err(reason.into());
+                    }
+                }
+                Operation::RasterizeTriangulation { res }
+            } else {
+                Operation::Rasterize {
+                    res,
+                    window: object.number("window")?.unwrap_or(res),
+                    method: object.required("method", Object::metrics)?,
+                    // Rounded as lasR rounds it.
+                    default_value: object.number("default_value")?.map(|value| value as f32),
+                }
             }
         }
+        "triangulate" => Operation::Triangulate {
+            max_edge: object.required("max_edge", Object::number)?,
+            attribute: object.required("use_attribute", Object::text)?,
+        },
         "load_raster" => {
             let file = object.required("file", Object::text)?;
             let file = Location::parse(&file)

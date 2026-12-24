@@ -242,8 +242,9 @@ fn the_cells_behind_a_matrix_count_where_they_are() {
     };
     let mut scaled = IDENTITY;
     (scaled[0], scaled[5]) = (100.0, 100.0);
-    // 100 by 100.01 m and the buffer, 4 bytes a cell, and up to a byte of rounding. The
-    // box around a square that is turned by 45 degrees is twice as large.
+    // 100 by 100.01 m and the buffer, 4 bytes a cell and 1.5 for the marks of the lookup,
+    // and up to a byte of rounding. The box around a square that is turned by 45 degrees
+    // is twice as large.
     // The points take the same with each.
     let eighth = turns(std::f64::consts::FRAC_PI_4)[0];
     let sides = |buffer: f64| [100.0 + 2.0 * buffer, 100.01 + 2.0 * buffer];
@@ -260,7 +261,7 @@ fn the_cells_behind_a_matrix_count_where_they_are() {
         let (found, buffer) = cells(matrix);
         let (found, area) = ((found - of_points) as f64, area(sides(buffer)));
         assert!(
-            (found - 4.0 * (area - still)).abs() <= 1.0,
+            (found - 5.5 * (area - still)).abs() <= 1.0,
             "{found} {area}"
         );
     }

@@ -1634,6 +1634,20 @@
       "deviations": []
     },
     {
+      "id": "dtm_half_metre",
+      "file": "tests/corpus/dtm_half_metre.json",
+      "handwritten": false,
+      "description": "dtm() at 0.5 m, on ground under trees: the finest cells of the exit of phase 3.",
+      "covers": "triangulate, rasterize a triangulation (ST-11, ST-12)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
       "id": "dtm_lattice",
       "file": "tests/corpus/dtm_lattice.json",
       "handwritten": false,
@@ -2822,6 +2836,29 @@
             "band.laz#extra_bytes",
             "band.laz#points"
           ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "band.laz#records",
+            "band.laz#header:global_encoding",
+            "band.laz#header:number_of_vlrs",
+            "band.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "band.laz#header:version",
+            "band.laz#header:header_size",
+            "band.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2837,7 +2874,42 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "the values between the centres within half a cell of the edge of the query, where lasR has no cells beyond it",
+          "fields": [
+            "loaded.laz#attribute:between",
+            "loaded.laz#extra_bytes",
+            "loaded.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "loaded.laz#records",
+            "loaded.laz#header:global_encoding",
+            "loaded.laz#header:number_of_vlrs",
+            "loaded.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "loaded.laz#header:version",
+            "loaded.laz#header:header_size",
+            "loaded.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "load_raster_outside",
@@ -2974,7 +3046,30 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "5 heights within 5 m of the north edge of the query, by up to 3.2 mm, and 33 cells of dtm.tif in its rows 0 to 3, columns 5 to 16, by up to 0.051 m, where lasR reads 20 m beyond the edge and lasr-rs the cells of the raster besides: with a buffer of 24 m lasR has all but one of the heights and cells, by a step of the file and 0.06 mm",
+          "fields": [
+            "normalized_raster.laz#attribute:Z",
+            "normalized_raster.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_raster.laz#records",
+            "normalized_raster.laz#header:global_encoding",
+            "normalized_raster.laz#header:number_of_vlrs",
+            "normalized_raster.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_raster_chunks",
@@ -2988,7 +3083,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_raster_nearest",
@@ -3002,7 +3110,30 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "439 heights near the edge of the query, where the nearest cell with a value lies beyond it, which lasR does not read",
+          "fields": [
+            "normalized_nearest.laz#attribute:Z",
+            "normalized_nearest.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_nearest.laz#records",
+            "normalized_nearest.laz#header:global_encoding",
+            "normalized_nearest.laz#header:number_of_vlrs",
+            "normalized_nearest.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_topography",
@@ -6088,6 +6219,146 @@
           ]
         }
       ]
+    },
+    {
+      "id": "user_chm_smooth",
+      "file": "tests/corpus/user_chm_smooth.json",
+      "handwritten": false,
+      "description": "A canopy model of 1 m, its pits filled, then smoothed, as in the tutorial of lasR's Python package. The buffer is given, since lasR keeps one of 3 m, too few for pit_fill (V311).",
+      "covers": "rasterize, pit_fill and focal, each on the one before (ST-10)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_csf_normalize",
+      "file": "tests/corpus/user_csf_normalize.json",
+      "handwritten": false,
+      "description": "Ground found by the cloth, then heights above it, as in the tutorial of lasR's Python package, without the sampling, which is random. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "covers": "classify_with_csf before triangulate and transform_with (ST-11, ST-13, ST-18)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_denoise",
+      "file": "tests/corpus/user_denoise.json",
+      "handwritten": false,
+      "description": "The command `denoise` of lasR's script: isolated points left out of the files.",
+      "covers": "classify_with_ivf and write_las with a filter (ST-17)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_dsm_dtm",
+      "file": "tests/corpus/user_dsm_dtm.json",
+      "handwritten": false,
+      "description": "The pipeline of lasR's README: noise found and deleted, then a surface and a terrain model of 1 m, over two tiles. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "covers": "classify_with_sor, filter, rasterize with max, triangulate and its raster, one after the other (ST-11, ST-12, ST-17)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_dtm_ground_only",
+      "file": "tests/corpus/user_dtm_ground_only.json",
+      "handwritten": false,
+      "description": "A terrain model as lasR's benchmark makes it: the reader keeps the ground alone.",
+      "covers": "a filter of the reader before triangulate (EN-13, ST-11, ST-12)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_ground_dtm",
+      "file": "tests/corpus/user_ground_dtm.json",
+      "handwritten": false,
+      "description": "Ground found by the densification, and the terrain model of what it finds. The buffer is given, since the classes depend on it: the stages together need 51 m, which lasr-rs reads, and lasR keeps one of 50 (V370).",
+      "covers": "classify_with_ptd before triangulate, by file (ST-11, ST-12, ST-19, D344)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_normalize_chm",
+      "file": "tests/corpus/user_normalize_chm.json",
+      "handwritten": false,
+      "description": "A canopy model before and after the heights are normalised, as in lasR's tutorial.",
+      "covers": "rasters of the points before and after transform_with (ST-13, EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_normalize_write",
+      "file": "tests/corpus/user_normalize_write.json",
+      "handwritten": false,
+      "description": "The ground of each tile and its normalised points, two files for each, as in lasR's tutorial.",
+      "covers": "write_las before and after transform_with (ST-13, EN-29)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_plots",
+      "file": "tests/corpus/user_plots.json",
+      "handwritten": false,
+      "description": "Plots of an inventory: circles of 11.28 m, each written as it is and normalised, with metrics of its heights. The second lies on both tiles.",
+      "covers": "circles with a buffer for triangulate, and summarise of heights (ST-3, ST-11, ST-13, EN-12)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
+    },
+    {
+      "id": "user_products",
+      "file": "tests/corpus/user_products.json",
+      "handwritten": false,
+      "description": "All products in one run, as in lasR's benchmark, without the trees: normalised points, terrain and canopy model.",
+      "covers": "one triangulation that two stages take, one of them after the points were normalised (ST-10 to ST-13)",
+      "shows": "",
+      "golden": true,
+      "golden_stdout": false,
+      "expect": {
+        "outcome": "ok"
+      },
+      "deviations": []
     },
     {
       "id": "write_las_buffer_only_chunk",

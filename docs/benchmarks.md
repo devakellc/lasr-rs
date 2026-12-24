@@ -4256,3 +4256,196 @@ a row, with and without the store:
 - Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
   in C. Nothing was profiled. That is seconds for 100 million cells, and no
   reason for another dependency now; P2b-4 measures a whole run.
+
+## P3b-4: `triangulate` and `rasterize` with `connect`
+
+`lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
+2026-12-24, on the machine of P3-0, with the pipeline of `dtm_topography`: the
+ground points (`Classification %in% 2 9`) and rasters of 1 and 0.5 m, in one
+chunk. "Square" is that of P3-0, "tile" the whole tile 502378 of 45,243,335
+points.
+
+Cells that differ by more than 1 mm or have data in one only, and the largest
+difference (exit: 1 in 5,000, and 0.1 m):
+
+| Raster | Cells with data | Differ | Largest |
+|---|---|---|---|
+| 1 m, `Topography.las` | 81,653 | 0 | 0.1 mm |
+| 0.5 m, `Topography.las` | 326,151 | 1 | 0.5 mm |
+| 1 m, `MixedConifer.las` | 8,085 | 0 | 0.01 mm |
+| 0.5 m, `MixedConifer.las` | 32,270 | 0 | 0.02 mm |
+| 1 m, square | 40,401 | 4 | 18 mm |
+| 0.5 m, square | 160,801 | 7 | 4.2 mm |
+| 1 m, tile | 1,000,000 | 81 | 44 mm |
+
+The tile, one run each, pinned to the same CPUs:
+
+| | Wall, s | CPU, s | Most memory, MiB |
+|---|---|---|---|
+| lasr-rs, 1 CPU | 88.4 | 60.3 | 2,125 |
+| lasR, 1 CPU | 109.6 | 107.9 | 5,192 |
+| lasr-rs, 8 CPUs | 51.2 | 58.6 | 2,036 |
+| lasR, 8 CPUs | 61.4 | 109.8 | 5,199 |
+
+- The machine was not quiet: 98 to 210 programs wanted its 36 CPUs, and the runs
+  shared theirs, which the wall times show and the CPU times less. This is not
+  the measurement of the exit of phase 3.
+- With 8 threads the sweep of the triangulation is still one thread's work.
+- `Topography.las` in chunks of 100 m, `classify_with_sor` with its defaults before
+  the triangulation of the points that are not noise: 3,036 cells that are called
+  sure differ from the run in one chunk, beside 864 that the warning counts
+  (found by the review). The threshold is that of each chunk (D254), which a
+  warning says since.
+
+## Stages on the batches of a loaded run (P3c-4)
+
+What `delete_points` costs at the start of a loaded run, before and after EN-26
+let such stages work on each batch as it is decoded. One benchmark tile of
+45,243,335 points, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, as one chunk;
+`lasr run` with 4 threads and a budget of 16 GiB, two runs of each in turn, on
+2026-12-24. Other jobs kept the 36 CPUs of the machine busy: the memory and the
+CPU time are to be compared, and not the wall time.
+"Before" is commit a99f6cb5. The last stage of each is `summarise` with `z_p95`,
+which needs the whole chunk, but for the first row: a raster of `z_mean` and
+`z_p95` at 1 m, whose "before" is commit bdcbe49e, the first that has it.
+
+| Pipeline | Engine | Highest memory, MiB | CPU time, s | Wall time, s |
+|---|---|---|---|---|
+| `delete_points` of all but ground, `rasterize` | before | 1,229, 1,230 | 29.8, 29.8 | 20.3, 25.6 |
+| | after | 647, 650 | 28.6, 29.0 | 20.8, 21.5 |
+| `delete_points` of all but ground, 34 % stay | before | 1,623, 1,592 | 34.9, 34.8 | 39.2, 26.9 |
+| | after | 775, 776 | 34.0, 33.5 | 33.8, 20.0 |
+| the same as a filter of the reader | after | 771, 782 | 32.3, 33.1 | 8.8, 12.5 |
+| the same, and `write_las` at the end | before | 2,804, 2,803 | 44.6, 40.4 | 35.2, 15.2 |
+| | after | 1,180, 1,179 | 41.6, 37.7 | 21.4, 13.0 |
+| `delete_points` of a class that is not there | before | 2,140, 1,905 | 37.0, 36.3 | 32.4, 19.2 |
+| | after | 2,116, 1,991 | 36.4, 36.4 | 27.6, 23.1 |
+| `edit_attribute` of the ground points | before | 1,993, 2,288 | 34.4, 34.1 | 10.6, 10.6 |
+| | after | 2,069, 2,235 | 33.9, 34.2 | 10.6, 11.7 |
+
+- Points that go cost no more memory than those the reader drops: about half
+  of the memory went with two thirds of the points.
+- Where nothing is deleted, no cost is seen in the CPU time.
+- The results, and the files, are the same bytes before and after.
+- As many points and bytes are read as before: fewer are kept. No pipeline of the
+  corpus that runs so far gains by it. Of those that load their chunks one has a
+  stage that leads, `stop_if_chunk_id_below`, and it deletes nothing.
+
+Stages that add attributes led too at first, and took more memory for it. Since
+D376 stages lead only as far as one that can delete points. The same tile as one
+chunk, 8 threads, a budget of 12 GiB, `summarise` with `z_p95` at the end;
+highest memory in MiB. The first two columns are one run each of the review, the
+third two runs of the commit with D376 on the same day, one at a time.
+
+| Pipeline | No stage leads | All that can lead | D376 |
+|---|---|---|---|
+| `add_rgb`, the three set | 2,206 | 2,697 | 2,235, 2,232 |
+| one `double` added and set | 2,320 | 2,854 | 2,297, 2,268 |
+| four added and set | 3,247 | 4,411 | 3,303, 3,369 |
+| four added, not set | 1,948 | 4,588 | 1,905, 1,932 |
+| `delete_points` of all but ground, then four added and set | | | 1,246, 1,240 |
+
+The third row is 2 to 4 % above the one run without stages that lead, though
+nothing leads there: single runs differ by as much.
+
+## P3-2: the exit of phase 3 beside lasR
+
+`tools/bench/terrain.sh` runs each line of the exit but the time on both
+programs, lasR on one thread in the reference image, and prints this table. "The
+square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
+the machine of P3-0, with 034f55c0, in 4 minutes:
+
+```sh
+sg docker -c 'tools/bench/terrain.sh OUT'
+```
+
+| Line | Cloud | Cells or points | Differ | Largest | Allowed | Met |
+|---|---|---|---|---|---|---|
+| DTM of 1 m | Topography.las | 81,653 | 0, and 0 with data in one only | 6.1e-05 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | Topography.las | 326,151 | 0, and 1 with data in one only | 0.000549 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | MixedConifer.las | 8,085 | 0, and 0 with data in one only | 6.57e-06 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | MixedConifer.las | 32,270 | 1, and 0 with data in one only | 0.00635 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | The square | 40,000 | 2, and 0 with data in one only | 0.005 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | The square | 159,995 | 5, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| `max`, 2 m | Topography.las | 17,182 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 2 m | Topography.las | 15,717 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, 0.5 m | MixedConifer.las | 23,156 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 0.5 m | MixedConifer.las | 23,472 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, 0.5 m | The square | 159,619 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 0.5 m | The square | 157,750 | 0, and 0 with data in one only | 0 m | none | yes |
+| `spikefree` | Topography.las, the first point of each height | 326,920 | 0, and 0 with data in one only | 0 m | 1 in 10,000 | yes |
+| `spikefree` | Topography.las | 326,940 | 0, and 0 with data in one only | 0 m | 1 in 200 | yes |
+| `spikefree` | MixedConifer.las | 32,375 | 31, and 0 with data in one only | 13.5 m | 1 in 200 | yes |
+| `spikefree` | The square | 160,000 | 716, and 0 with data in one only | 26.7 m | 1 in 200 | yes |
+| First returns | Topography.las | 326,914 | 15 outside; of a further run of lasR 0 | 0.0658 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | Topography.las | 323,972 | 4 outside; of a further run of lasR 0 | 0.00232 m | 1 in 1,000 (*) | yes |
+| First returns | MixedConifer.las | 32,375 | 2 outside; of a further run of lasR 0 | 0.448 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | MixedConifer.las | 31,375 | 0 outside; of a further run of lasR 0 | 0.00034 m | 1 in 1,000 (*) | yes |
+| First returns | The square | 160,000 | 11 outside; of a further run of lasR 1 | 9.67 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | The square | 157,265 | 23 outside; of a further run of lasR 5 | 1.58 m | 1 in 1,000 (*) | yes |
+| `classify_with_csf` | Topography.las | 73,403 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_csf` | MixedConifer.las | 37,657 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_csf` | The square | 1,601,917 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_ptd` | Topography.las | 73,403 | 2; ground 542, outliers 540 |  | 1 in 1,000 | yes |
+| `classify_with_ptd` | MixedConifer.las | 37,657 | 2; ground 81, outliers 79 |  | 1 in 1,000 | yes |
+| `classify_with_ptd` | The square | 1,601,917 | 166; ground 174, outliers 8 |  | 1 in 1,000 | yes |
+
+(*) Outside the range of 20 runs of lasR, widened by 1 mm. These are evidence:
+the ten runs in the golden files of `chm_tin_first` decide that line (D413).
+
+- Normalised heights are not in the table: `transform_with` a triangulation was
+  not there yet (P3b-5).
+- `max` and `pit_fill` are two runs of lasR, the second on the file of the
+  first. In one pipeline lasR gives the points a buffer, and those on the
+  southern edge of the square, which is a line between cells, are then in no
+  cell (V21): 15 cells of `max` differ, and 106 after `pit_fill`.
+- Of `classify_with_ptd` the first number is what the exit counts, points that
+  are ground or an outlier in one only. Which of the two they are is in the
+  others (D320).
+
+### How far the ten runs decide the last line
+
+lasR ran 60 times on the square, one thread each. A range of so many of them,
+drawn 1,000 times, leaves these cells of 157,265 outside after `pit_fill`, where
+the exit allows 157: of lasr-rs, and of one more run of lasR.
+
+| Runs in the range | lasr-rs: median, 95 %, most | Over 157 | lasR: median, 95 %, most | Over 157 |
+|---|---|---|---|---|
+| 10 | 67, 125, 200 | 7 of 1,000 | 23, 82, 156 | 0 |
+| 15 | 40, 74, 124 | 0 | 4, 35, 78 | 0 |
+| 20 | 31, 52, 103 | 0 | 0, 18, 82 | 0 |
+| 30 | 23, 35, 50 | 0 | 0, 6, 22 | 0 |
+
+- lasR passes more clearly than lasr-rs. Before `pit_fill` 9 cells of 160,000
+  lie outside all 60 runs, and each has its reason: in one, 2 mm, lasR takes the
+  plane of a neighbouring triangle (V329); in eight, by up to 9.7 m, four first
+  returns lie exactly on one circle, so that both diagonals are right, and lasR
+  takes the one in every run and lasr-rs the other (QR-13).
+- That lasR does not waver there comes from its noise, which is below the last
+  bit of a Y of 4,378,500: on the same points moved to Y 0 it took both
+  diagonals in each of the eight within 20 runs, and moved to X 0 alone the same
+  one, but for one run in one cell (V296).
+- The rest is chance. In 1,021 cells lasR changes between values from run to
+  run, each about half of the time, and `pit_fill` spreads them to 5,881.
+- 100 more runs of lasR give more: with all 160, 16 of 1,000 draws of ten leave
+  more than 157 cells of lasr-rs outside, and 1 of lasR. Of 18 tens as they came
+  three did, with 162, 174 and 185, which is more than these draws expect.
+  Nothing else was different: one thread, the same points, the same raster of
+  lasr-rs, and runs that follow each other are no nearer to each other than
+  others.
+
+## P5b-2: `write_lax`
+
+- *The indexes in lasR and LASlib* (2026-12-24, reference image). `write_lax`
+  made the indexes of seven files, four LAS and three LAZ, beside them and, for
+  the LAZ files, inside too. For each file one rectangle around all points and 24
+  rectangles and circles at random were asked of lasR with and without the index,
+  and of LASlib's reader with it: 175 regions, and no difference between lasR with
+  either index and without one. LASlib finds as many points as lasR, or as a count
+  over all points of a LAS file gives. The two are not one in
+  `header_bounds_stale.las`, whose header has a wrong box: 77 points lie in the
+  first region and LASlib finds them, and lasR finds 64, with an index or not.
+- *Memory.* A LAZ file of 59,552,763 points, 322 MB, on 4 threads (release
+  build): 27 MiB resident at the peak with the index beside it, and 35 MiB with
+  the index inside a new copy. The index has 198 KB. Times were not taken: the
+  machine was under load.

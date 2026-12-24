@@ -152,6 +152,18 @@ pub fn rasterize(
     Stage::new(operation, owned(filter), ofile)
 }
 
+/// Writes the values of the triangulation of the stage whose identifier is `connect` at
+/// the centres of the cells (ST-12): a terrain model of ground points, say. Without
+/// `ofile`, empty, the raster is not written.
+///
+/// # Errors
+///
+/// A `res` that is not above 0.
+pub fn rasterize_triangulation(res: f64, connect: &str, ofile: &str) -> Result {
+    let operation = Operation::RasterizeTriangulation { res };
+    Ok(Stage::new(operation, Vec::new(), ofile)?.with_connect(connect))
+}
+
 /// Makes a raster of the canopy without pits (ST-16), of all points or of the first
 /// returns. lasR's `res` is 0.5, its `freeze_distance` 1, where 0 takes it from the
 /// density, and its `height_buffer` 0.5; without `ofile`, empty, the raster is not
@@ -372,6 +384,21 @@ pub fn stop_if_outside(xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Result {
 /// None.
 pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
+}
+
+/// Triangulates the points that match the filter, for the stages that connect to it
+/// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. It has
+/// no output yet.
+///
+/// # Errors
+///
+/// A `max_edge` that is not finite, no attribute.
+pub fn triangulate(max_edge: f64, filter: &[&str], use_attribute: &str) -> Result {
+    let operation = Operation::Triangulate {
+        max_edge,
+        attribute: use_attribute.to_owned(),
+    };
+    Stage::new(operation, owned(filter), "")
 }
 
 /// Reads the band `band`, lasR's 1, of a GeoTIFF file for a [`transform_with`]

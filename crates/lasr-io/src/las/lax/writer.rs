@@ -157,7 +157,7 @@ impl LaxBuilder {
 
     /// Its cells.
     pub fn cells(&self) -> LaxCells {
-        LaxCells(self.tree.clone())
+        LaxCells(self.tree)
     }
 
     /// [`LaxCells::part`] of its cells.

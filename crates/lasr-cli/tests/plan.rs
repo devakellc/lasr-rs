@@ -600,6 +600,52 @@ fn warnings_of_a_stage() {
     assert_eq!(report.matches("no field for").count(), 1, "{report}");
 }
 
+/// EN-15: a buffer that the user gave and that the stages need more of is said, in the
+/// plan and in the log of the run (V370); one that is as large, or none, is not.
+#[test]
+fn a_buffer_that_is_raised_is_said() {
+    let scratch = Scratch::new();
+    let log = scratch.0.join("log.txt");
+    let more = |width: &str, asked: &str| {
+        format!("{width}, not the {asked} asked for: the stages need more")
+    };
+    let sum = "0.30000000000000004";
+    for (radii, asked, plan, run_says) in [
+        ([3.0, 3.0], "0", "6".to_string(), "6.0".to_string()),
+        ([3.0, 3.0], "5", more("6", "5"), more("6", "5")),
+        ([3.0, 3.0], "6", "6".into(), "6.0".into()),
+        ([3.0, 3.0], "7.5", "7.5".into(), "7.5".into()),
+        // Both as they are, though they round to one number.
+        (
+            [3.0, 3.375],
+            "6.37",
+            more("6.375", "6.37"),
+            more("6.375", "6.37"),
+        ),
+        // More by the rounding of the sum alone.
+        ([0.1, 0.2], "0.3", sum.into(), "0.3".into()),
+    ] {
+        let ipf = radii.map(|radius| {
+            format!(r#", {{"algoname": "classify_with_ipf", "radius": {radius}, "n": 1}}"#)
+        });
+        let mut text: serde_json::Value =
+            serde_json::from_str(&pipeline(WEST, &ipf.concat())).unwrap();
+        text["pipeline"][0]["buffer"] = serde_json::from_str(asked).unwrap();
+        text["processing"]["log_file"] = log.to_str().unwrap().into();
+        let file = scratch.write("p.json", text.to_string());
+        let (status, out, error) = run(&["plan", &file]);
+        assert_eq!(status, Some(0), "{error}");
+        assert!(out.contains(&format!("\nbuffer       {plan}\n")), "{out}");
+        let (status, _, error) = run(&["run", &file, "--no-progress"]);
+        assert_eq!(status, Some(0), "{error}");
+        let said = fs::read_to_string(&log).unwrap();
+        assert!(
+            said.contains(&format!("\n  Buffer: {run_says}\n")),
+            "{said}"
+        );
+    }
+}
+
 /// A name of no attribute is told by both commands, once, though the plan of the run
 /// has several chunks (ST-6).
 #[test]
@@ -952,8 +998,8 @@ fn a_stage_that_is_not_built_is_a_warning() {
     let text = r#"{"pipeline": [
         {"algoname": "build_catalog", "files": ["west.las"]},
         {"algoname": "reader"},
-        {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
-        {"algoname": "transform_with", "connect": "r"}]}"#;
+        {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
+        {"algoname": "transform_with", "connect": "t"}]}"#;
     let file = scratch.write("pipeline.json", text);
     let output = lasr(&scratch.0, &["plan", &file]);
     let error = String::from_utf8(output.stderr).unwrap();
@@ -961,7 +1007,22 @@ fn a_stage_that_is_not_built_is_a_warning() {
     assert!(error.contains("stage 4, 'transform_with': "), "{error}");
     assert!(error.contains("does not run this stage yet"), "{error}");
     assert_eq!(error.lines().count(), 1, "{error}");
-    // What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
+}
+
+/// What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
+#[test]
+fn a_raster_that_a_stage_takes_is_loaded() {
+    let scratch = Scratch::new();
+    let west = data().join("synthetic/edges/tiles/west.las");
+    fs::copy(west, scratch.0.join("west.las")).unwrap();
+    let text = r#"{"pipeline": [
+        {"algoname": "build_catalog", "files": ["west.las"]},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
+        {"algoname": "transform_with", "connect": "r"}]}"#;
+    let file = scratch.write("pipeline.json", text);
+    let output = lasr(&scratch.0, &["plan", &file]);
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
     let printed = String::from_utf8(output.stdout).unwrap();
     assert!(printed.starts_with("mode         loaded"), "{printed}");
     let taker = ",\n        {\"algoname\": \"transform_with\", \"connect\": \"r\"}";

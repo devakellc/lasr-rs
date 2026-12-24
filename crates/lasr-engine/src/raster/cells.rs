@@ -320,14 +320,17 @@ impl MergedCells {
     }
 
     /// The cells that each chunk writes of a raster without a window: those of its aligned
-    /// region, and those that DM-29 gives to its box, which a corner of the block around
-    /// both can be beside.
-    pub(super) fn written(&self, chunks: &Chunks) -> Result<Vec<Block>, Error> {
+    /// region, and with [`Beyond::Points`] those that DM-29 gives to its box, which a
+    /// corner of the block around both can be beside.
+    pub(super) fn written(&self, chunks: &Chunks, beyond: Beyond) -> Result<Vec<Block>, Error> {
         let mut all = Vec::new();
         for core in self.cores(chunks) {
             let core = core?;
             let aligned = Grid::aligned(&core, self.grid.resolution())?;
-            all.extend([block_of(&self.grid, &aligned), self.closed(&core)]);
+            all.push(block_of(&self.grid, &aligned));
+            if beyond == Beyond::Points {
+                all.push(self.closed(&core));
+            }
         }
         all.dedup();
         Ok(all)
@@ -630,6 +633,16 @@ impl MergedCells {
     }
 }
 
+/// What a chunk writes in the row or the column beyond its aligned region, when an edge
+/// of the region lies on the line before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beyond {
+    /// Its cells: a point on that edge is in one of them (DM-29).
+    Points,
+    /// None: a value is that of the centre of its cell, which lies in no region.
+    Nothing,
+}
+
 /// The cells of rasters that are written one file per chunk (DM-33).
 #[derive(Clone, Copy, Debug)]
 pub struct FileCells {
@@ -790,6 +803,12 @@ impl ChunkCells {
         } else {
             Rank::Core
         })
+    }
+
+    /// Whether a cell is one of the aligned core region of the chunk, or of the window
+    /// that later stages see.
+    pub fn is_aligned(&self, cell: Cell) -> bool {
+        self.parts.aligned.contains(cell)
     }
 
     /// Whether the mask of a circle blanks a cell (DM-31): the only cells that a
