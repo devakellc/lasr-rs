@@ -1,5 +1,5 @@
 //! Pipelines that write point clouds, on the engine: [`Engine`] with every stage of
-//! the product, and those of the tests for what it does not run yet (P2a-6b).
+//! the product, and a `nothing` that does what a test wants.
 
 use std::num::NonZeroUsize;
 
@@ -13,8 +13,6 @@ use lasr_engine::result::to_json;
 use lasr_engine::runner::{Error, Pool};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::{Value, json};
-
-use super::run::apply;
 
 /// What a `nothing` of the pipeline does with the points of a chunk.
 pub type Hook<'a> = &'a (dyn Fn(&StageChunk<'_>, &mut PointCloud) -> Result<(), Error> + Sync);
@@ -90,22 +88,8 @@ pub fn on_engine(document: &Value, on: On<'_>) -> Result<Gave, String> {
     };
     assert!(on.any_mode || plan.mode() == expected, "{:?}", plan.mode());
     let engine = Engine::with(&plan, |setup| {
-        let stage = setup.stage();
-        match stage.operation() {
-            Operation::Nothing { .. } => Some(Own::new(Points(on.hook))),
-            Operation::EditAttribute { .. }
-            | Operation::AddAttribute(_)
-            | Operation::RemoveAttributes(_)
-            | Operation::KeepAttributes(_)
-            | Operation::AddRgb
-            | Operation::RemoveRgb => Some(Own::new(Points(
-                move |_: &StageChunk<'_>, points: &mut PointCloud| {
-                    apply(stage, points);
-                    Ok(())
-                },
-            ))),
-            _ => None,
-        }
+        let is_hook = matches!(setup.stage().operation(), Operation::Nothing { .. });
+        is_hook.then(|| Own::new(Points(on.hook)))
     });
     let engine = engine.map_err(|e| e.to_string())?;
     (on.made)();

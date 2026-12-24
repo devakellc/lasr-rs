@@ -371,6 +371,30 @@ fn large_fixtures_the_corpus_gives_what_lasr_gives() {
     );
 }
 
+/// The texts of `info` go to standard error, in the order of the chunks, and an
+/// edited attribute shows in the result (CL-2, V23, ST-4).
+#[test]
+fn the_texts_of_info_are_no_result() {
+    let scratch = Scratch::new();
+    let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let stages = r#", {"algoname": "edit_attribute", "attribute": "Classification", "value": 7},
+        {"algoname": "info"}, {"algoname": "summarise"}"#;
+    let file = scratch.pipeline(&[&west, &east], stages);
+    let (status, printed, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    let points = error.lines().filter(|line| line.starts_with("Points "));
+    let points: Vec<&str> = points.collect();
+    assert_eq!(
+        points,
+        ["Points       : 113.00", "Points       : 112.00"],
+        "{error}"
+    );
+    let result: Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(result.as_array().unwrap().len(), 1);
+    let classes = &result[0]["summary"]["npoints_per_class"];
+    assert_eq!(*classes, serde_json::json!([[7, 225]]));
+}
+
 /// A run that did all: the result alone on standard output, or in its file, and
 /// the report in its own.
 #[test]
@@ -597,8 +621,8 @@ fn a_signal_while_nobody_reads_the_result() {
 }
 
 #[cfg(unix)]
-fn pipe_at(scratch: &Scratch) -> String {
-    let pipe = scratch.at("pipe");
+fn pipe_at(scratch: &Scratch, name: &str) -> String {
+    let pipe = scratch.at(name);
     let made = Command::new("mkfifo").arg(&pipe).status().unwrap();
     assert!(made.success());
     pipe
@@ -631,7 +655,7 @@ fn a_signal_while_nobody_reads_a_pipe() {
         let source = data("synthetic/edges/tiles/west.las");
         // More than a pipe holds.
         let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
-        let pipe = pipe_at(&scratch);
+        let pipe = pipe_at(&scratch, "pipe");
         let mut arguments = vec!["run", &file];
         let is_of_run = match name {
             "/dev/stdout" => {
@@ -685,7 +709,7 @@ fn a_reader_that_leaves_during_a_run() {
             text.replacen("\"files\"", "\"chunk\": 3, \"files\"", 1),
         )
         .unwrap();
-        let pipe = pipe_at(&scratch);
+        let pipe = pipe_at(&scratch, "pipe");
         with_options(&file, &format!("\"{name}\": \"{pipe}\""));
         let mut child = Running::of(lasr(&["run", &file, "--no-progress"]).spawn().unwrap());
         // Reads what there is first, one byte, and is gone.
@@ -705,6 +729,28 @@ fn a_reader_that_leaves_during_a_run() {
             serde_json::from_slice::<Value>(&output.stdout).is_ok(),
             "{name}"
         );
+    }
+}
+
+/// A script that reads the pipe of the progress, the log or the timings to its end,
+/// and then that of the result, gets both (EN-48).
+#[cfg(unix)]
+#[test]
+fn one_pipe_read_after_the_other() {
+    for name in ["progress_file", "log_file", "profile_file"] {
+        let scratch = Scratch::new();
+        let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+        let (first, second) = (pipe_at(&scratch, "first"), pipe_at(&scratch, "second"));
+        with_options(&file, &format!("\"{name}\": \"{first}\""));
+        let arguments = ["run", &file, "--no-progress", "--result", &second];
+        let mut child = Running::of(lasr(&arguments).spawn().unwrap());
+        let mut reader = Command::new("sh");
+        let script = r#"test -n "$(cat "$0")" && cat "$1""#;
+        set(&mut reader, &["-c", script, &first, &second]);
+        let read = running::output(&mut reader);
+        assert_eq!(child.status().code(), Some(0), "{name}: {}", child.error());
+        let result = serde_json::from_slice::<Value>(&read.stdout);
+        assert!(result.is_ok(), "{name}: {result:?}");
     }
 }
 
@@ -743,7 +789,7 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
     let text = fs::read_to_string(&file).unwrap();
     let cut = text.replacen("\"files\"", "\"chunk\": 2, \"files\"", 1);
     fs::write(&file, cut).unwrap();
-    let (pipe, timings) = (pipe_at(&scratch), scratch.at("timings"));
+    let (pipe, timings) = (pipe_at(&scratch, "pipe"), scratch.at("timings"));
     let options = format!("\"log_file\": \"{pipe}\", \"profile_file\": \"{timings}\"");
     with_options(&file, &options);
     // For reading and writing, which waits for nobody.
@@ -784,7 +830,7 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
 fn an_interrupt_that_is_ignored() {
     let scratch = Scratch::new();
     let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
-    let pipe = pipe_at(&scratch);
+    let pipe = pipe_at(&scratch, "pipe");
     let arguments = ["run", &file, "--report", &pipe];
     let mut child = through_shell(Command::new("sh"), "trap '' INT", &arguments);
     child.says("100 %");

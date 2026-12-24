@@ -102,7 +102,7 @@ fn input(location: &Location) -> PathBuf {
 
 /// What a stage does to the attributes of points of this schema, found before
 /// anything is read.
-fn plan(
+pub fn plan(
     stage: &Stage,
     schema: &Schema,
     descriptors: Descriptors,

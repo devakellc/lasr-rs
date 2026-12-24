@@ -1,6 +1,6 @@
 //! Every case of the corpus whose stages are all point stages, or point stages
 //! and `write_las`: run and compared with its golden file, refused, or named
-//! here with the package that runs it. Each case is with the deviations that
+//! here with the tests that run it. Each case is with the deviations that
 //! touch what is compared, and no other field may differ.
 
 use std::collections::BTreeSet;
@@ -197,9 +197,11 @@ const REFUSED: [(&str, &str); 11] = [
 /// first chunk of a streaming run (V18).
 const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streaming"];
 
-/// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 1] = [("the text of `info` (P2a-6b)", &["info_example"])];
+/// What it gives is a text (V23): `the_text_is_that_of_lasr_but_for_what_is_named`, of
+/// the tests of the engine, compares it.
+const TEXT: [&str; 1] = ["info_example"];
 
+/// The cases that wait for the engine, by what they wait for.
 /// The cases that only write point clouds: `tests/write_las` compares the files.
 const FILES_ALONE: [&str; 27] = [
     "crs_wkt_and_geotiff_pdrf6",
@@ -316,7 +318,7 @@ fn every_case_of_point_stages_is_named() {
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(NOT_IN_LASR);
-    named.extend(WAITING.iter().flat_map(|(_, ids)| *ids));
+    named.extend(TEXT);
     named.extend(FILES_ALONE);
     named.sort_unstable();
     let index = super::golden::json(&super::golden::path("tests/corpus/index.json"));
