@@ -1391,8 +1391,8 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
 
 **Start.** The kernels and the vector file, P4a, need neither the engine nor a
 stage of phase 3. The stages wait for P4b, and that for the products of P3a-2.
-The lasR pin is checked when the first stage starts (2.2). OQ-350 to OQ-358 are
-answered by D360 to D368.
+The lasR pin is checked when the first stage starts (2.2). OQ-350 to OQ-360 are
+answered by D360 to D368, D374 and D375.
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
@@ -1407,7 +1407,7 @@ answered by D360 to D368.
 | P4b-2 | Vector files in the engine | EN-30, EN-34 to EN-39, EN-46, IO-61 | One file for the run, in the order of the chunks, through the ordered sink with its spill file, or one for each chunk; committed, replaced and removed like others. A run without a feature, one that fails and one with `--keep-going` leave what the specification says. The bytes are the same for every thread count |
 | P4c-1 | The stage `local_maximum` | ST-30, ST-31 | Tops in chunks of 37, 50 and 100 m are those of one chunk with the same buffer or more, each once. Corpus cases: `tops_*` |
 | P4c-2 | The stage `region_growing` | ST-32 | Crowns in chunks of 50 and 100 m are those of one chunk on the two clouds of the exit. A merged file, one for each chunk and a VRT show the same numbers as the features. Corpus cases: `crowns_*` |
-| P4c-3 | `hulls`, and `triangulate` with `output` | ST-33, ST-34 | Where the triangles are sure, those of all chunks are those of one, each once, and the hulls of chunks have the area of the hull of one. Corpus cases: `hulls_*`, `mesh_*` |
+| P4c-3 | `hulls`, and `triangulate` with `output` | ST-33, ST-34 | Where the triangles are sure, those of all chunks are those of one, each once, and the hulls of chunks have the area of the hull of one. A chunk of 50,001 triangles writes two features, and GDAL opens the file of a chunk of 200,000 (D375). Corpus cases: `hulls_*`, `mesh_*` |
 | P4c-4 | The stage `svd` | ST-35 | With 10 m, `k` 10 and chunks of 50 m every attribute of `MixedConifer.las` is that of one chunk (V394: lasR differs in one point, by a tie). Corpus cases: `svd_*` |
 | P4c-5 | The stage `neighborhood_metrics` | ST-36 | The features carry the numbers of the tops. Corpus cases: `neighborhood_*` |
 | P4-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
@@ -1470,7 +1470,7 @@ nothing else is said; vectors to `.geojson`:
   (V393), `mesh_topography`, `mesh_chunks`, `mesh_none` (V391, a crash).
 - `svd_nearest`, `svd_sphere` (`r` 1, V305), `svd_letters`, `svd_few` (V396),
   `neighborhood_nearest`, `neighborhood_sphere`, `neighborhood_none` (V395).
-  lasR has no public builder for the last three.
+  lasR does not export the builder of the last three.
 
 **Exit.** Each number is compared with lasR on one thread and in one chunk,
 since it differs from itself on more: with 8 threads by up to 4 of the 3,743

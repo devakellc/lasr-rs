@@ -387,6 +387,8 @@ with evidence; the step is named.
 | D366 | Two seeds of `region_growing` in one cell | The higher has the crown, of equal ones the first, and a warning counts the trees without one (FX-33). Answers OQ-356 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D367 | The need of `svd` and `neighborhood_metrics` when `k` alone is given | 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond (ST-35). Answers OQ-357 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D368 | `svd` where there is no direction | Not a number for the normal, the inclination and `coeff`, and for the ratios as in lasR (FX-35). Answers OQ-358 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D374 | The `filter` of `local_maximum` with `connect` | An error at plan time, whose text names `min_height` (ST-31). Answers OQ-359 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D375 | How many triangles a feature of `triangulate` holds | At most 50,000: a chunk with more writes several features, in the order of ST-34. Answers OQ-360 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5786,9 +5788,10 @@ vectors (DM-34, IO-61).
   - `store_in_attribute` names an attribute that the points have, which gets 1
     at a top and 0 at all other points. The stage then changes points by their
     neighbours, and its need is added to those of later stages.
-  - With `connect`, a `filter` (OQ-359), `use_attribute` other than `Z`,
-    `record_attributes` and `store_in_attribute` are errors, and so are a
-    window, a table or a `min_height` that FX-31 or `f64` does not allow.
+  - With `connect`, a `filter` (D374), whose error names `min_height`,
+    `use_attribute` other than `Z`, `record_attributes` and `store_in_attribute`
+    are errors, and so are a window, a table or a `min_height` that FX-31 or
+    `f64` does not allow.
 - **ST-32.** `region_growing`. The cells are those of the raster of `connect1`,
   its first band; the seeds are the trees of `connect2` (FX-33). Warnings as in
   lasR: seeds of points, or of another raster than that of `connect1`. Cells
@@ -5805,16 +5808,18 @@ vectors (DM-34, IO-61).
 - **ST-33.** `hulls`. Without `connect` a feature is the box of the core region
   of each chunk, as in lasR. With a triangulation it is the outline (FX-34) of
   the triangles that the chunk owns, a multipolygon without Z, one feature a
-  chunk (OQ-355). A triangle belongs to the chunk of its first corner by X and
-  then Y. A chunk without one has no feature. Where the triangles are sure
-  (AL-3) the polygons of the chunks do not overlap and together are the outline
-  of a run in one chunk; those that are not sure are counted in the warning of
-  ST-11.
-- **ST-34.** `triangulate` with `output`. A feature is a multipolygon with Z a
-  chunk, a triangle a polygon, counterclockwise, of the kept triangles that the
-  chunk owns (ST-33), in the order of their corners. lasR takes those whose
-  centroid lies in the box of the chunk (V391). A chunk without one has no
-  feature.
+  chunk (OQ-355), whatever its size: a polygon cannot be cut, and the writer
+  warns of one that GDAL may refuse. A triangle belongs to the chunk of its
+  first corner by X and then Y. A chunk without one has no feature. Where the
+  triangles are sure (AL-3) the polygons of the chunks do not overlap and
+  together are the outline of a run in one chunk; those that are not sure are
+  counted in the warning of ST-11.
+- **ST-34.** `triangulate` with `output`. A feature is a multipolygon with Z, a
+  triangle a polygon, counterclockwise, of the kept triangles that the chunk
+  owns (ST-33), in the order of their corners. It holds at most 50,000
+  triangles; a chunk with more has several, each with the next 50,000 in that
+  order (D375, V397). lasR takes those whose centroid lies in the box of the
+  chunk (V391). A chunk without one has no feature.
 - **ST-35.** `svd`. FX-35 over the points that pass the filter; the others keep
   the attributes at 0. `k` above 0 and `r` 0 is the nearest `k`, `k` 0 those
   within `r`, both the nearest `k` of those within `r`; a radius is a radius
@@ -6591,6 +6596,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V394 | `svd` and `neighborhood_metrics` ask for no buffer. `MixedConifer.las`, `k` 10, chunks of 50 m: 2,181 of 37,657 points have other features than in one chunk; with a buffer of 1 m 323, of 2 m 41, of 5 and of 10 m one, whose neighbours are equally near (run in the reference image) | A need of `r`, or of 10 m, and a warning (ST-35, OQ-357) | Defect |
 | V395 | A tree without a neighbour has `count` −9999 in `neighborhood_metrics`, and −9999 for every other metric (run in the reference image) | 0, and nothing for the others (ST-36) | A count is a count, and no mean is −9999 |
 | V396 | With fewer than three neighbours, or all at one place, `svd` gives the normal (1, 0, 0) and an inclination of 90 degrees; the ratios are not a number (run in the reference image) | Neither a direction nor an inclination: not a number (FX-35, OQ-358) | They look like a vertical wall |
+| V397 | `triangulate` with an `output` writes one feature a chunk, however many triangles it has (`triangulate.cpp`, read). GDAL 3.8.4 opens no GeoJSON file with a feature that takes more than 200 MiB of its memory, about 198,600 triangles with Z (measured on files of lasr-rs, P4a-1) | Features of at most 50,000 triangles (ST-34, OQ-360) | A file that is written can be read |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6866,7 +6872,8 @@ they stay cheap:
 | OQ-356 | Two seeds in one cell (V389). Options: (a) the higher has the crown, and a warning counts the trees without one; (b) the last, as lasR. Recommendation: (a). Answered on 2026-12-24 (D366): (a) | Answered; to be built by P4a-3 |
 | OQ-357 | The need of `svd` and `neighborhood_metrics` when `k` alone is given (V394). Options: (a) 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond; (b) 0 as lasR, and the warning. Recommendation: (a). Answered on 2026-12-24 (D367): (a) | Answered; to be built by P4c-4 |
 | OQ-358 | `svd` where there is no direction (V396). Options: (a) not a number for normal, inclination and `coeff`, and for the ratios as in lasR; (b) as lasR. Recommendation: (a). Answered on 2026-12-24 (D368): (a) | Answered; to be built by P4a-5 |
-| OQ-359 | The `filter` of `local_maximum` with `connect`. lasR makes a cloud of the cells and applies the filter to it, so that one on `Z`, `X` or `Y` works, and one on any other attribute compares 0. Options: (a) an error at plan time: `min_height` does what a filter on `Z` is for; (b) `X`, `Y` and `Z` of the cells are allowed, any other name an error; (c) as lasR. Recommendation: (a), as the most careful, and (b) when somebody asks. How to undo: allow it in the parser of the stage and pass a mask to the kernel | Open; before P4c-1 |
+| OQ-359 | The `filter` of `local_maximum` with `connect`. lasR makes a cloud of the cells and applies the filter to it, so that one on `Z`, `X` or `Y` works, and one on another attribute has nothing to compare (read, not run). Options: (a) an error at plan time: `min_height` does what a filter on `Z` is for; (b) `X`, `Y` and `Z` of the cells are allowed, any other name an error; (c) as lasR. Recommendation: (a), as the most careful, and (b) when somebody asks. How to undo: allow it in the parser of the stage and pass a mask to the kernel. Answered on 2026-12-24 (D374): (a) | Answered; to be built by P4c-1 |
+| OQ-360 | How many triangles a feature of `triangulate` holds. GDAL 3.8.4 does not open a GeoJSON file at all when one feature takes more than 200 MiB in its memory: with Z about 198,600 triangles in one multipolygon, 23 MB of text (measured by P4a-1 in the reference image). With one feature a chunk, 100,000 ground points can make a file that GDAL refuses. Options: (a) a feature for each triangle; (b) several features a chunk, each of at most 50,000 triangles; (c) one a chunk, with a warning. Recommendation: (b): a chunk below that is as in lasR. Answered on 2026-12-24 (D375): (b) | Answered; to be built by P4c-3 |
 
 ## 15. References
 
@@ -9096,5 +9103,5 @@ P4-0, the plan of phase 4 (2026-12-24):
   (`docs/benchmarks.md`, P4-0) or, where they say so, read.
 - DM-34: what a layer says before its first feature, the rings, missing values.
   IO-62: the form of the file, and how numbers are written.
-- New: V380 to V396, and OQ-350 to OQ-359, of which D360 to D368 answer the
-  first nine.
+- New: V380 to V397, and OQ-350 to OQ-360, answered by D360 to D368, D374 and
+  D375.
