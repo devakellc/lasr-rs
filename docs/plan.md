@@ -1685,13 +1685,14 @@ exits.
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
+| AL-1 to AL-5 | P3b-1 |
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |
 | QR-3, QR-5 to QR-7 | P2b-4 |
 | QR-8 | Each parser's work package |
 | QR-9 to QR-12, QR-14, QR-15 | P0-1 |
-| QR-13 | Phase 3b |
+| QR-13 | P3b-1 |
 | VF-1, VF-2 | P0-2 |
 | VF-3 | P2a-6 |
 | VF-4 | Exits of phases 1, 2a and 2b |

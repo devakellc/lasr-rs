@@ -144,7 +144,8 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/delaunay` for `delaunay`, `tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
+`tests/golden/delaunay` for `delaunay`, `tests/golden/inputs` for `inputs`,
+`tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
 `tests/data` for `fixtures`),

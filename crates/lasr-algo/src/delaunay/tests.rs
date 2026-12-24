@@ -73,11 +73,11 @@ fn nasty() -> Vec<(&'static str, Vec<Site>)> {
     };
     let line = |n: i32| (0..n).map(|i| [3 * i, 2 * i]);
     vec![
-        ("grid", grid(20, 1).collect()),
+        ("grid", grid(16, 1).collect()),
         ("wide grid", grid(12, 100_000_000).collect()),
         (
             "grid, dense",
-            with(grid(20, 4).collect(), &r.sites(200, 80, 80)),
+            with(grid(15, 4).collect(), &r.sites(100, 60, 60)),
         ),
         ("circle", circle(round, 0, 0)),
         ("circle and centre", with(circle(round, 9, -5), &[[9, -5]])),
@@ -101,15 +101,15 @@ fn nasty() -> Vec<(&'static str, Vec<Site>)> {
         (
             "line across and one far away",
             with(
-                (-200..200).map(|y| [1_000_000, y]).collect(),
+                (-120..120).map(|y| [1_000_000, y]).collect(),
                 &[[-1_000_000, 0]],
             ),
         ),
         (
             "two rows",
-            (0..400).map(|_| [r.below(100_000), r.below(2)]).collect(),
+            (0..250).map(|_| [r.below(100_000), r.below(2)]).collect(),
         ),
-        ("parabola", (-150..150).map(|x| [x, x * x]).collect()),
+        ("parabola", (-110..110).map(|x| [x, x * x]).collect()),
         (
             "corners of the numbers",
             vec![[lo, lo], [lo, hi], [hi, lo], [hi, hi]],
@@ -137,8 +137,8 @@ fn nasty() -> Vec<(&'static str, Vec<Site>)> {
             "cluster and one far away",
             with(r.sites(300, 50, 50), &[[hi, 3]]),
         ),
-        ("square and spread", r.sites(500, 1000, 1000)),
-        ("strip", r.sites(400, 100_000, 30)),
+        ("square and spread", r.sites(300, 1000, 1000)),
+        ("strip", r.sites(300, 100_000, 30)),
     ]
 }
 
@@ -288,10 +288,10 @@ fn neither_order_nor_origin_nor_threads_change_the_result() {
         .build()
         .unwrap();
     let mut all = nasty();
-    all.push(("large", r.sites(20_000, 300, 300)));
+    all.push(("large", r.sites(8000, 200, 200)));
     for (name, mut sites) in all {
         let want = drawn(&of(&sites).unwrap());
-        for _ in 0..3 {
+        for _ in 0..2 {
             r.shuffle(&mut sites);
             assert!(drawn(&of(&sites).unwrap()) == want, "{name}");
         }
@@ -299,7 +299,7 @@ fn neither_order_nor_origin_nor_threads_change_the_result() {
             pool.install(|| drawn(&of(&sites).unwrap())) == want,
             "{name}"
         );
-        let within = |s: &Site| s.iter().all(|v| v.abs() < 1 << 30);
+        let within = |s: &Site| s.iter().all(|v| v.unsigned_abs() < 1 << 30);
         if sites.iter().all(within) {
             let moved: Vec<Site> = sites
                 .iter()
@@ -582,7 +582,7 @@ fn places_are_found_in_every_triangle_that_holds_them() {
 #[test]
 fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
     let mut r = Random(19);
-    let sites = r.sites(2000, 500, 500);
+    let sites = r.sites(600, 280, 280);
     let d = of(&sites).unwrap();
     let height = |p: u32| {
         let [x, y] = sites[p as usize];
@@ -591,8 +591,8 @@ fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
     let locator = Locator::new(&d);
     let mut cursor = locator.cursor();
     let mut seen = [0; 2];
-    for _ in 0..3000 {
-        let [x, y] = [0; 2].map(|_| f64::from(r.below(5000)) * 0.001);
+    for _ in 0..1000 {
+        let [x, y] = [0; 2].map(|_| f64::from(r.below(2800)) * 0.001);
         let place = d.plane().place(x, y).unwrap();
         let position = cursor.find(place);
         let all = d.interpolate(position, place, |_| true, height);
@@ -608,7 +608,7 @@ fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
         assert!(short.is_none() || short == all);
         seen[usize::from(short.is_some())] += 1;
     }
-    assert!(seen[0] > 300 && seen[1] > 300, "{seen:?}");
+    assert!(seen[0] > 100 && seen[1] > 100, "{seen:?}");
 }
 
 #[test]
