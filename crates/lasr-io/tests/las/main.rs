@@ -6,6 +6,8 @@
 //!   lasR's reading of the formats PDAL does not read;
 //! - `cases`: the corpus cases of the plan's P1-2 row at the level of the
 //!   reader, against their golden files and deviations;
+//! - `cursor`: one pass over a LAZ file in batches, with and without its
+//!   chunk table, the requests it costs, and files made from their header;
 //! - `cut`: files that are cut short, and what is told of them (D178);
 //! - `defects`: the tolerated and refused defects of IO-24 and LAS 1.5;
 //! - `descriptor_limit`: the most extra-bytes descriptors that are read, and
@@ -52,6 +54,7 @@ use fuzz_las as las;
 mod test_server;
 
 mod cases;
+mod cursor;
 mod cut;
 mod defects;
 mod descriptor_limit;

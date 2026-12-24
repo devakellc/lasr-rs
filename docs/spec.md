@@ -262,7 +262,10 @@ with evidence; the step is named.
 | D213 | A panic in the work of a chunk with `--keep-going` | The chunk has failed, as after any error of it, and the others run; the message says that it is a defect to be reported, and the exit status is 1. The stages are shared and never changed, so that nothing of the panic is left. A panic of an output, or while a header is read (EN-44), ends the run. Answers OQ-152 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D214 | The numbers of the runner that nobody had set | At most two chunks at once for each thread of the pool; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at an ordered output; a budget of 1 GiB when the system does not tell its memory. None is measured: P2a-4f checks them on the benchmark tiles and on the replay of the remote query, and may change them. Answers OQ-153 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D215 | The limit of a control group that others share | At each level the limit, `memory.high` included, less what the group holds beyond its file cache, inactive and active, which the kernel takes back when memory is short: so that 'available' means the same as for the system (EN-22). Answers OQ-154 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D216 | Signals beside the interrupt | `SIGTERM` and `SIGHUP` cancel the run as the interrupt does (EN-45), with the exit statuses 143 and 129, so that a batch system or `docker stop` leaves no temporary file. A second signal of any of the three ends the program at once, and one that was ignored when the program started stays ignored. Answers OQ-155 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D216 | Signals beside the interrupt | `SIGTERM` and `SIGHUP` cancel the run as the interrupt does (EN-45), with the exit statuses 143 and 129, so that a batch system or `docker stop` leaves no temporary file. Only a `SIGINT` that comes half a second or more after the first signal of any of the three ends the program at once: one signal often comes twice, as when a terminal is closed or from `timeout`. One that was ignored when the program started stays ignored. Answers OQ-155 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D217 | A chunk of a LAZ file, or the list of its chunks, that takes more than the whole memory budget | An error that ends the run and names the length and the limit, also with `--keep-going`, so that what a run gives does not depend on the memory of the machine. A unit up to the whole budget is read, alone and with the warning of EN-25. Answers OQ-161 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D218 | How much of a remote header the catalog keeps for the reader of the points | Up to 16 KiB a file: ordinary headers take 1 to 6 KB and cost no second request, and 10,000 files hold 164 MB at the very most (IO-33). A longer one is asked for again. Answers OQ-162 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D219 | A remote file replaced by another of the same length after the catalog read its header | The catalog keeps `ETag` and `Last-Modified` too. Where one differs at the first answer for the points, the header is read again: the same one goes on, since servers behind a balancer give different tags for one file, and another is the error that the file changed (IO-1). Until P2a-4e builds it such a file is read with the old header, without a word. Answers OQ-163 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -2284,14 +2287,32 @@ proxy; and URLs with their query string at the trace level of its logs
   formats 0 to 5 and 39 MB for formats 6 to 10, at the 4,096 extra bytes that
   are read (D48). It is made for each chunk that a thread decodes and dropped
   with it, so a process holds that much for each thread that decodes at once;
-  and only for a chunk that holds a first point. A range of a file read as one
-  sequential unit decodes the file from its first point and fetches the bytes
-  of all its points, whatever the range: its time and the bytes it holds do not
-  follow the range, and reading it in batches takes a pass for each. EN-27 is
-  not true of such a file before phase 2a, which streams it through a
-  sequential cursor (D44, P2a-4). A unit can be decoded from bytes that the
-  caller holds (a COPC node, a cached unit), and gives the points that reading
-  it gives.
+  and only for a chunk that holds a first point. A unit can be decoded from
+  bytes that the caller holds (a COPC node, a cached unit), and gives the points
+  that reading it gives.
+
+  A file read as one sequential unit is streamed through a cursor (D44,
+  `UnitCursor`), which keeps the decompressor and its place in the bytes from
+  one batch to the next. It decodes the unit once, from its first point to the
+  last asked for, in batches formed from the count, the records asked for and
+  the size of a batch alone (EN-40), with the points, bit for bit, that the file
+  gives with its table. Its bytes are fetched once, in ranges of 4 MiB of a
+  remote file, at most 16 MiB received or asked for ahead of the points, and of
+  1 MiB of a local one. The first range is asked for alone, and each that
+  arrives lets two more start, four at most. A range that fails is retried alone
+  (IO-9); when it fails for good, what arrived stays, and the cursor can go on
+  from there. Waiting for bytes and decoding them are two calls, so that no
+  thread of the pool waits (EN-19). A chunk of formats 0 to 5 is decoded as its
+  bytes come. The layers of a chunk of formats 6 to 10 lie one after the other
+  and are decoded side by side, so that such a chunk is held whole, within the
+  bound of EN-42. After an outage each range in flight gives its own error, so
+  that a cursor may fail up to four times before it goes on; no point is lost or
+  given twice. Measured in a release build on a local tile of 212 MB without its
+  table, all its 45 million points of format 6 read in batches of 16,384: the
+  process held 9 MB at its peak, and one thread decoded 1.30 million points a
+  second, against 1.26 million from the tile with its table, chunk by chunk, on
+  a loaded machine. A read of a range that is no cursor starts at the first point
+  each time, and holds as little of the bytes.
 - **IO-30.** For point formats 6 to 10 the reader decodes only the layers that
   hold the attributes the pipeline uses (EN-11). The mapping is the one of the
   `laz` crate: Z, classification, flags, intensity, scan angle, user data,
@@ -2378,27 +2399,29 @@ proxy; and URLs with their query string at the trace level of its logs
     time.
   - The chunk table of a LAZ file: 10,000,000 chunks in 64 MiB; a longer one
     cannot be used (IO-29). This limit is as built, not one of D134. Its
-    entries take 16 bytes each, 160 MB at the limit, and 269 MB while the units
-    are listed for a read of the points. A table that is read only to choose
-    between two point counts (IO-24) is counted, its entries kept up to 65,536
-    chunks; one of more than 1 MiB is not read further for that, and the 64-bit
-    count is used. That of the probe tile of an EPT dataset is expanded when the
-    catalog is built, for its warnings (IO-47): a tile of 66 MB made of 2,350,000
-    chunks takes 216 MB then, in place of 73.
+    entries take 16 bytes each. When the units are listed for a read of the
+    points, entries and units take at most 80 bytes a chunk, 800 MB at the
+    limit; a table for which that is more than a unit may take is an error of
+    the run, found before any entry is decoded (EN-42). A table that is read
+    only to choose between two point counts (IO-24) is counted, its entries kept
+    up to 65,536 chunks; one of more than 1 MiB is not read further for that, and
+    the 64-bit count is used. That of the probe tile of an EPT dataset is
+    expanded when the catalog is built, for its warnings (IO-47): a tile of 66 MB
+    made of 2,350,000 chunks takes 216 MB then, in place of 73.
 
   The bytes of the records exist about twice while a header is read. Measured
   on made-up files, as the most that was allocated for one header:
 
   - 9 MB with 4 MiB of variable-length records, GeoTIFF key directories among
     them, and 10 or 11 MB when they are 59,900 small directories or 77,600
-    empty records, with or without 1 MiB of an extended WKT; 12 MB with the
-    extended WKT that costs the most to parse, and 14 MB with 1 MiB of extended
+    empty records, with or without 1 MiB of an extended WKT; and 12 MB with the
+    extended WKT that costs the most to parse, or with 1 MiB of extended
     descriptors;
   - 2 MB for 10,000,000 equal chunks, and 1 MB for 1,000 extended records of
     1 MiB each;
-  - 11 MB with 21,483 extra-bytes descriptors in variable-length records, of
+  - 9 MB with 21,483 extra-bytes descriptors in variable-length records, of
     which 5,461 are read, in a file whose point records hold a byte for each
-    (32 MB before D166); 15 MB with 5,461 of them, 57,000 other records and
+    (32 MB before D166); 11 MB with 5,461 of them, 57,000 other records and
     1 MiB of an extended WKT; and 17 MB, the most that was found, with 77,600
     empty records and the WKT that costs the most beside 4,942 extended
     descriptors, 1 MiB together. The catalog keeps 3.5 to 4.6 MB of a file
@@ -2406,10 +2429,23 @@ proxy; and URLs with their query string at the trace level of its logs
 
   A catalog that also keeps the list of the records, as `lasr info` asks for,
   takes up to 17 MB for a header of empty records whose names fill their
-  fields, 21 MB with 5,461 descriptors besides, and 23 MB, the most, with 1 MiB
+  fields, 18 MB with 5,461 descriptors besides, and 20 MB, the most, with 1 MiB
   of extended ones, and keeps 8.7 MB of each file for the list. Tests hold these
   figures, but for those of the chunks and of the 1,000 extended records
   (`fuzz/tests/headers.rs`).
+
+  For the reader of the points the catalog keeps the parsed header of a remote
+  file, its records among it, when that takes at most 16 KiB beside the schema,
+  which it keeps in any case, and drops it otherwise (D74): `Catalog::open` then
+  gives the file without a request, and with one when the header was dropped.
+  The length of the object is kept with it, so that a file that has another
+  length since is an error (IO-1). One that was replaced by a file of the same
+  length is read with the old header, and nothing says so, until P2a-4e (D219).
+  A local file is opened again, which costs no request. An
+  ordinary header takes 1 to 3 KB, 6 KB with 25 described extra attributes; a
+  catalog of 1,000 copies of a `bcts` tile, whose header takes 2.2 KB, made 7 to
+  8 MB more resident in all, and the bound allows 164 MB for 10,000 files. Every
+  hostile header above takes 100 KB to 6 MB and is not kept.
 
   The process holds more than is allocated: the memory allocator of the system
   keeps what was freed, in pieces that small blocks still use hold back. What
@@ -3078,14 +3114,13 @@ a neighbour, or the area of a query.
     An interval of an uncompressed file is cut every million records, and
     only the bytes of the candidates are read. The reads depend on the file
     and the region alone, and any number of threads take them.
-  - A file read as one sequential unit (IO-29) is one read for a query: the
-    bytes of all its points are fetched, and it is decoded once from its
-    first point to its last candidate. The read holds those bytes and, as
-    above, all the candidates of the region. The index spares it the points
-    after the last candidate and the columns of the others, little: over the
-    same regions the `bcts` tiles, if they had no chunk table, would decode
-    80 to 87 % of their points. Each query costs such a read, until phase 2a
-    streams these files (D44).
+  - A file read as one sequential unit (IO-29) is one read for a query: it is
+    fetched and decoded once from its first point to its last candidate. The
+    cursor of IO-29 gives the candidates in batches, holds one of them, and
+    checks each against the index before it gives it. The index spares it the
+    points after the last candidate and the columns of the others, little: over
+    the same regions the `bcts` tiles, if they had no chunk table, would decode
+    80 to 87 % of their points. Each query costs such a pass.
 - **IO-49.** Otherwise the file is decoded and filtered by position. While
   doing so the reader records the bounding box of each LAZ chunk and keeps it
   for the run, so later reads of the same file decode only the chunks that
@@ -3501,8 +3536,7 @@ Before reading any point the planner decides what to read and how.
   proportional to the batch size and the thread count, not to the chunk: a
   streaming `rasterize` adds the cells a batch touches to the raster store
   and holds no window of the whole chunk. A LAZ file without a usable chunk
-  table is read through a sequential cursor to be so (D44, IO-29), which
-  phase 2a builds.
+  table is read through a sequential cursor to be so (D44, IO-29).
 - **EN-28.** The engine measures the resident memory of the process during
   the run and reports the peak: the one that the system keeps, when it rose
   during the run, and otherwise, when the process held more before the run, the
@@ -3692,11 +3726,21 @@ pub trait StreamingStage: Stage {
   that input, and no object is read whole without a maximum
   (IO-15). A range is as long as its reader asks for. What is read of the
   records of a file is bounded whatever its header or its server says (IO-33,
-  D134). One gap is left, for P2a-4, which reads point data within the budget
-  (EN-22): a LAZ chunk is asked for whole, as long as its table says, a node of
-  a COPC file as long as its hierarchy says, which is checked only against the
-  length of the file, where that is known, and the bytes of the other nodes and
-  pages, and a file without a usable chunk table as long as its server says.
+  D134). A LAZ file is not asked for in larger pieces than a unit may take,
+  `LasFile::with_max_unit_bytes`, 4 GiB unless a run gives its budget (EN-22):
+  the whole of it, not what other chunks leave. A unit up to that is read, alone
+  and with the warning of EN-25 when it has to be; only one beyond it is too
+  long.
+  Chunks that are longer together are fetched one after the other, and a longer
+  chunk of formats 0 to 5, like a file without a usable chunk table, in the
+  pieces of IO-29. A longer chunk of formats 6 to 10, and a chunk table whose
+  list takes more (IO-33), are errors that name the file, the chunk and its
+  length, which its first bytes tell. They end the run (`concerns_run`),
+  since the file may be sound, and what a run gives must not depend on the
+  memory of the machine (D217). One gap is left, for P2a-4c: a node of
+  a COPC file is asked for whole, as long as its hierarchy says, which is checked
+  only against the length of the file, where that is known, and the bytes of the
+  other nodes and pages.
 - **EN-43.** The first error cancels the run. The first is the one that a single
   thread would meet, chunk after chunk and in a chunk batch after batch, not the
   first in time, so that a run gives the same error for the same input whatever
@@ -3719,6 +3763,7 @@ pub trait StreamingStage: Stage {
   out (EN-44); `lasr info` names the source and prints the others (D173, CL-4).
   The thread goes on with the next file. The text of such a panic, and of one in
   an attempt of a request (5.2), is repeated only when it is a literal of the
+
   code: one made as the program ran may hold a part of a location that no
   message shows (IO-4). The program prints on standard error the place of each
   panic in the code, once for each place, without its text, and what called it
@@ -4953,6 +4998,9 @@ they stay cheap:
 | OQ-153 | Numbers that EN-22, EN-24 and EN-30 leave open. As built, none measured: at most two chunks at once for each thread of the pool, so that some wait for data while others compute; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at each ordered output; a budget of 1 GiB when the system does not tell its memory. Options: (a) these, checked on the benchmark tiles and on the replay of the remote query by P2a-4f, which has readers and stages; (b) more chunks at once with few threads, for remote sources whose requests wait longer than the points take to decode, which read-ahead (IO-14) is to cover; (c) no limit of the spill file but the disk. Recommendation: (a). Answered on 2026-12-24 (D214): (a) | Answered; checked by P2a-4f |
 | OQ-154 | The limit of the control group when others share the group. The limit itself says nothing of what other processes of the group hold: a job of 8 GiB whose other program holds 6 would have a budget of 4.8 GiB. Options: (a) the limit alone; (b) at each level the limit less what the group holds and cannot give back, so that "available" means the same as for the system, as built and as EN-22 says. What it can give back is its file cache, the inactive and the active part: both are taken back when memory is short, and the active one alone can be most of what a group holds (51 of 83 GB in one that was looked at), so that `memory.current` less `inactive_file`, which container tools show, would leave much too little. `memory.high`, above which the kernel slows a group down and does not end a process, counts as a limit too. Recommendation: (b). Answered on 2026-12-24 (D215): (b) | Answered |
 | OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, and `SIGHUP`, which comes when a terminal is closed, end a program that does not listen to them at once, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to; (b) both cancel the run in the same way, with the exit statuses 143 and 129 that a shell gives for them, and only a `SIGINT` that comes half a second or more after the first of any of the three ends the program at once, since one signal often comes twice, as EN-45 says. On Windows only Ctrl-C and Ctrl-Break are listened to in both. Recommendation: (b). Answered on 2026-12-24 (D216): (b) | Answered |
+| OQ-161 | A chunk of point formats 6 to 10, or the list of the chunks of a table, that takes more than a run may hold of a unit (EN-42), in a file that may be sound. Options: (a) an error that ends the run, `--keep-going` or not, and says the length and the limit, as built: nothing is lost in silence, and the same run gives the same points on a machine with more memory; (b) the chunk fails, and `--keep-going` leaves it out: what a run gives then depends on the memory of the machine; (c) each layer is streamed from its own range, so that no chunk is too long: up to 9 requests and more side by side for each chunk, and work inside the decoder of `laz`, for a chunk of more than 4 GiB by default, where ordinary writers put 50,000 points in one; (d) such a unit is read alone, with a warning, up to a fixed limit. Recommended: (a), with the whole memory budget of the run as the limit (EN-22). It covers (d): a unit up to the whole budget is read alone, with the warning of EN-25, and one beyond it could not be held. Answered on 2026-12-24 (D217): (a) | Answered |
+| OQ-162 | How much of a remote header the catalog keeps for the reader of the points (D74, IO-33). Options: (a) up to 16 KiB a file, as built: ordinary headers take 1 to 6 KB and cost no second request, one of 99 fixtures, with 45 KB, costs one, and 10,000 files hold 164 MB at the very most; (b) every header, up to 6 MB for a hostile one, so that no file costs a second request and a catalog has no useful bound; (c) up to a sum for the whole catalog, which spares more requests, and makes them depend on the order in which the files are read. Recommended: (a). Answered on 2026-12-24 (D218): (a) | Answered |
+| OQ-163 | A remote file that is replaced by another of the same length between the catalog and the read of its points. Before D74 its header was read again with the points; now the points are read with the header that the catalog kept, without a word. IO-1 promises only that another length is an error. Options: (a) the length only, as built; (b) the catalog also keeps `ETag` and `Last-Modified`, and where one differs at the first answer for the points, the header is read again: one that is the same goes on, since servers behind a balancer give different tags for one file, and another one is the error that the file changed. It costs a request only where a tag differs. Recommended: (b), in P2a-4e. Answered on 2026-12-24 (D219): (b) | Answered; built by P2a-4e |
 | OQ-166 | An output of `write_las` that ends neither with `.las` nor with `.laz`. LASlib goes by the extension and writes text, other formats, or a LAS file under another name than the result gives (V226). Options: (a) an error with the pipeline, before anything is read, as built; (b) as lasR, which needs a writer of text that nothing else asks for; (c) a LAS file under the name as given. `a.copc.las`, which no option of COPC makes, is written as `a.las`, as lasR does. Recommendation: (a). Answered on 2026-12-24 (D204): (a) | Answered |
 | OQ-167 | Whether an output is sent to the disk (`fsync`) before it takes its name (EN-37). Without it a power cut can leave an empty or cut file under the final name on some file systems, and some network disks say that they are full only then. Measured on 2026-12-24 on the development machine (ext4 on a cloud disk, other work running): 11 to 44 ms more for each file of 100 kB, and no difference beyond the noise for files of 20 MB and 1 GB. Options: (a) always, as built; (b) never; (c) a setting. Recommendation: (a): the coordinator of a chunk waits, not a thread of the pool. Answered on 2026-12-24 (D205): (a) | Answered |
 | OQ-168 | A `.lax` index that lies beside an existing `a.las` or `a.laz` when the output of that name replaces the file. It describes the points of the old file: lasR and other LASlib programs then use it (V86), and lasr-rs drops it with a warning or ends a later run with an error (IO-48, D191). Options: (a) it is left, as lasR does, and as built; (b) it is left, with a warning that names it; (c) it is removed when the new file is committed, as IO-56 does with a stale `.aux.xml`. The old index is wrong unless the new file holds the same points in the same order, as after a rerun. But `a.las` and `a.laz` share `a.lax`, so that removing it could take the index of an input, and a run does not delete a file that it did not make. Recommendation: (b). P2a-7 would build it. Answered on 2026-12-24 (D206): (b) | Answered; built by P2a-7 |
@@ -6703,6 +6751,18 @@ cloud (2026-12-24):
   merged file with buffers, and ST-2 says how often `info` prints (D208).
 - The corpus names V17 for the two flags that lasR clears with `Withheld` in
   `remove_attributes`, which its header had left out.
+
+P2a-4d reads a LAZ file without a usable chunk table in one pass (2026-12-24):
+
+- IO-29 describes the cursor of D44, what it holds and what it asks for; EN-27
+  is now true of such a file, and IO-48 of a query through an index on one.
+- EN-42 bounds what a chunk table makes the reader ask for, and IO-33 what the
+  list of the chunks takes, which it gave without the units (D217).
+- IO-33 says what the catalog keeps of a header for the reader of the points,
+  the second step of D74 (D218), and what it does not notice (D219). The
+  schema of a file is no longer copied for the catalog, which lowers the figures
+  of headers with many descriptors, by up to 4 MB; the table of the resident
+  memory was measured before that.
 
 P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
 (2026-12-24), in `lasr_engine::runner` and `lasr_engine::platform`:

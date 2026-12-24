@@ -563,11 +563,14 @@ fn synced(file: &File) -> io::Result<()> {
 /// The first wait for an error that may pass; each next one is twice as long.
 const FIRST_WAIT: Duration = Duration::from_millis(10);
 
-/// Whether to try again after this wait, the last below a second: on Windows
-/// alone, where a file that is held for a moment and a directory that is being
-/// removed refuse what is asked of them.
+/// Whether to try again after this wait, the last below a second: on Windows,
+/// where a file that is held for a moment and a directory that is being removed
+/// refuse what is asked of them, and on macOS, where a file cannot be made in
+/// such a directory for another reason (`EINVAL`) than in one that is gone.
 fn may_pass(error: &io::Error, wait: Duration) -> bool {
-    cfg!(windows) && is_held(error) && wait < Duration::from_secs(1)
+    let passes = (cfg!(windows) && is_held(error))
+        || (cfg!(target_os = "macos") && error.kind() == ErrorKind::InvalidInput);
+    passes && wait < Duration::from_secs(1)
 }
 
 /// Whether Windows refuses a file since another program holds it for a moment,

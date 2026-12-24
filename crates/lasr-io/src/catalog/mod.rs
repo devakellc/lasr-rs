@@ -506,6 +506,41 @@ impl Catalog {
         Ok(())
     }
 
+    /// Opens the file of the source at `index` to read its points: one that is
+    /// remote without a request when the catalog kept its header (D74), which
+    /// it does unless its records are long. A file that was not opened yet
+    /// fills its source ([`fill`](Self::fill)).
+    ///
+    /// Of a remote file that was replaced since the catalog read its header,
+    /// only another length is noticed (IO-1), by the first read. One of the same
+    /// length is read with the old header, until `ETag` and `Last-Modified` are
+    /// kept too (D219, P2a-4e).
+    ///
+    /// What the file
+    /// [tolerated](LasFile::warnings) until now is among the
+    /// [`warnings`](Self::warnings) of the catalog.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LasFile::open`] and [`fill`](Self::fill); an EPT dataset,
+    /// whose tiles are read from it ([`CatalogSource::ept`]).
+    pub fn open(&self, index: usize, sources: &ByteSources) -> Result<LasFile, Error> {
+        let source = self.sources.get(index).filter(|s| s.ept.is_none());
+        let Some(source) = source else {
+            return Err(Error::Catalog {
+                reason: format!("its source {index} is no file"),
+            });
+        };
+        let bytes = header::open(sources, &source.location)?;
+        if let Some(header) = source.header().and_then(|h| h.file.as_ref()) {
+            return LasFile::from_header(bytes, header);
+        }
+        let file = guarded(&source.location, || LasFile::open(bytes))
+            .map_err(|error| beside(self.redirected.as_deref(), error))?;
+        self.fill(index, &file)?;
+        Ok(file)
+    }
+
     /// Keeps the header of a source, with its warnings, unless another thread
     /// did.
     fn set(&self, source: &CatalogSource, header: SourceHeader) {
