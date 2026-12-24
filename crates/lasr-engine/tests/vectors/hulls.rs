@@ -277,6 +277,120 @@ fn queries_behind_a_matrix_write_each_triangle_once() {
     assert_eq!(of_mesh, of_hulls);
 }
 
+/// D420: queries that overlap write each triangle once into the file of the run, that of the
+/// first query that owns its first corner, whatever the number of threads. D423: a file for
+/// each query has the triangles that the query has alone, those with a corner in it.
+/// Circles are among them.
+#[test]
+fn queries_that_overlap_write_each_triangle_once() {
+    let mut r = Random::new(420);
+    let dir = Dir::new();
+    let points: Vec<_> = (0..3000)
+        .map(|_| [r.below(10_001), r.below(10_001), r.below(500)].map(|v| v as i32))
+        .collect();
+    let file = [write_las(&dir, "all.las", &points)];
+    is_well(&ran_over(&file, &json!({}), &both(&dir, 0.0, "Z"), 2));
+    let all = read(&dir).0;
+    let boxes = |b: &[[f64; 4]]| {
+        let of = |k: usize| b.iter().map(|b| b[k]).collect::<Vec<_>>();
+        json!({"algoname": "reader",
+            "xmin": of(0), "ymin": of(1), "xmax": of(2), "ymax": of(3)})
+    };
+    let discs = |c: &[[f64; 3]]| {
+        let of = |k: usize| c.iter().map(|c| c[k]).collect::<Vec<_>>();
+        json!({"algoname": "reader", "xcenter": of(0), "ycenter": of(1), "radius": of(2)})
+    };
+    type Holds = Box<dyn Fn([f64; 2]) -> bool>;
+    let rectangle = |b: [f64; 4]| -> Holds {
+        Box::new(move |[x, y]| b[0] <= x && x <= b[2] && b[1] <= y && y <= b[3])
+    };
+    let disc = |[cx, cy, radius]: [f64; 3]| -> Holds {
+        Box::new(move |[x, y]| (x - cx).powi(2) + (y - cy).powi(2) <= radius * radius)
+    };
+    let two = [
+        [20.005, 20.005, 60.005, 70.005],
+        [40.005, 30.005, 80.005, 80.005],
+    ];
+    // The last holds the middle of both others.
+    let three = [two[1], two[0], [30.005, 10.005, 70.005, 60.005]];
+    let round = [
+        [35.0, 40.0, 20.005],
+        [55.0, 45.0, 22.005],
+        [45.0, 60.0, 18.005],
+    ];
+    for (reader, queries) in [
+        (boxes(&two), two.map(rectangle).into_iter().collect()),
+        (boxes(&three), three.map(rectangle).into_iter().collect()),
+        (
+            discs(&round),
+            round.map(disc).into_iter().collect::<Vec<Holds>>(),
+        ),
+    ] {
+        let holds = |query: usize, corner: &[i64; 3]| {
+            queries[query]([0, 1].map(|k| corner[k] as f64 * 1e-5))
+        };
+        // The queries that own the first corner that any owns.
+        let owners = |triangle: &Vec<[i64; 3]>| -> Vec<usize> {
+            let mut corners = triangle.clone();
+            corners.sort_unstable();
+            let of = |corner| (0..queries.len()).filter(move |&query| holds(query, corner));
+            let mut owners = corners.iter().map(|corner| of(corner).collect::<Vec<_>>());
+            owners.find(|owners| !owners.is_empty()).unwrap_or_default()
+        };
+        let runs = |stages: &Value, threads: usize| {
+            let mut document = vec![
+                json!({"algoname": "build_catalog", "files": file, "buffer": 200}),
+                reader.clone(),
+            ];
+            document.extend(stages.as_array().unwrap().iter().cloned());
+            let input = Input::of(json!({ "pipeline": document }).to_string().as_bytes());
+            let plan = input.plan();
+            assert_eq!(plan.chunks().len(), queries.len());
+            let files = no_files();
+            let engine = Engine::new(&plan).unwrap();
+            is_well(&run(engine, &pool(threads), &files, |_| {}));
+        };
+        let expected: Vec<_> = all.iter().filter(|t| !owners(t).is_empty()).collect();
+        let several = expected.iter().filter(|t| owners(t).len() > 1).count();
+        assert!(
+            several > 200 && expected.len() < all.len() - 500,
+            "{several}"
+        );
+        for threads in [1, 4] {
+            runs(&both(&dir, 0.0, "Z"), threads);
+            let (found, of_mesh, of_hulls) = read(&dir);
+            assert!(found.iter().eq(expected.iter().copied()), "{}", found.len());
+            assert_eq!(of_mesh, of_hulls);
+        }
+        // A file for each query.
+        let own = Dir::new();
+        let mut stages = both(&own, 0.0, "Z");
+        stages[0]["output"] = own.text("mesh*.geojson").into();
+        stages[1]["output"] = own.text("hulls*.geojson").into();
+        runs(&stages, 4);
+        let names = own.names();
+        let of = |what: &str| -> Vec<&String> {
+            names.iter().filter(|name| name.starts_with(what)).collect()
+        };
+        let (meshes, hulls) = (of("mesh"), of("hulls"));
+        assert_eq!((meshes.len(), hulls.len()), (queries.len(), queries.len()));
+        let mut found = std::collections::BTreeSet::new();
+        for (mesh, hull) in meshes.into_iter().zip(hulls) {
+            for (from, to) in [(mesh, "mesh.geojson"), (hull, "hulls.geojson")] {
+                std::fs::rename(own.0.join(from), own.0.join(to)).unwrap();
+            }
+            let (triangles, of_mesh, of_hulls) = read(&own);
+            assert_eq!(of_mesh, of_hulls);
+            let of = |&query: &usize| {
+                let has = |t: &&Vec<[i64; 3]>| t.iter().any(|corner| holds(query, corner));
+                all.iter().filter(has).eq(triangles.iter())
+            };
+            let query = (0..queries.len()).find(of);
+            assert!(query.is_some_and(|query| found.insert(query)), "{mesh}");
+        }
+    }
+}
+
 /// A lake at the edge of two files: the triangles across it have corners that a chunk does
 /// not read with a small buffer, and are missing. The warning says so, and with the buffer
 /// that it asks for all are there (ST-11).

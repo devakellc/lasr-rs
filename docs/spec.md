@@ -408,6 +408,8 @@ with evidence; the step is named.
 | D388 | The chunk of a triangle | That of its first corner, by X and then Y, among the corners that belong to a chunk, so that under a query a triangle with one corner in it has an owner whichever side it lies on (ST-33, ST-34) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D389 | A triangle where the boxes of three files meet | Replaced by D407: the points now say which chunk owns them. It said: by file, with `noprocess` sources or files that share points, a triangle can be missing or be written twice, and `chunk` with a size avoids it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D407 | The chunk that owns a point of the buffer | It is known from the file that gave the point and the coordinates that it gave, and not from the boxes of files: a mark on each point, a byte, made when it is read, in runs of several chunks with a stage that writes the triangles of a chunk (ST-33). No triangle is missing or written twice where boxes overlap. Replaces D389 and answers OQ-347 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D420 | A triangle that several queries own | In one file of the run it is there once, from the first query that owns it by its first corner (D388, D407), as D403 has it for points and D408 for trees. Files for each query have it each (D423). What the first owner cannot call sure is counted in its warning and not taken from a later query, so that a run does not depend on the order in which its chunks end | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D423 | The triangles in a file for each query, where queries overlap | Each file has all triangles that its query would have alone. D388 decides the owner within one query and its pieces, and the file of the run has each triangle once (D420). With files for each chunk that are chunks of one area, without queries, nothing changes: a triangle is there once over all files | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -6059,8 +6061,12 @@ vectors (DM-34, IO-61).
   buffer is found when it is read, from its source and the coordinates that the
   source gives (D407): the boxes of files, which overlap, do not say which file
   has a point, and a matrix moves points. A place where points of several chunks
-  lie, as files can share them, belongs to the first of these chunks. So every
-  triangle that is sure is written once.
+  lie, as files can share them, belongs to the first of these chunks, and in a
+  file of the run so does a point that several queries hold (D420): every
+  triangle that is sure is in it once. One that the first owner cannot call sure
+  is not taken from a later query, but counted in the warning of the first. In
+  a file for each chunk a query has the triangles that it would have alone,
+  whichever other query has them too: D388 decides between its pieces (D423).
 - **ST-34.** `triangulate` with `output`. A feature is a multipolygon with Z, a
   triangle a polygon, counterclockwise, of the kept triangles that the chunk
   owns (ST-33), in the order of their corners. It holds at most 50,000
@@ -9519,4 +9525,6 @@ P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
   D389 and answers OQ-347), and the warning of ST-11 counts where triangles can
   be missing.
 - EN-22: a run says when the sides of an outline took a chunk beyond the memory.
-- New: D389, D407, OQ-347.
+- ST-33: where queries overlap a file of the run has a triangle once (D420),
+  and one for each query all that the query has alone (D423).
+- New: D389, D407, D420, D423, OQ-347.

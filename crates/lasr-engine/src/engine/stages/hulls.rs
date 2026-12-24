@@ -6,6 +6,7 @@ use lasr_core::PointCloud;
 use lasr_core::vector::{Feature, Geometry, GeometryType, Layer};
 
 use super::mesh::{self, Unsure};
+use super::triangulate::Share;
 use super::{Refused, Triangulation};
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
@@ -212,7 +213,7 @@ impl Execute for Hulls {
                 let made: &Triangulation = chunk.connected(ConnectKey::Connect)?;
                 let runner = chunk.runner();
                 runner.compute(|| {
-                    let own = made.own();
+                    let own = made.own(Share::of(&self.vectors));
                     let beyond = Beyond::counted(runner, own.outline_bytes());
                     (own.outline(), own.unsure(), beyond)
                 })?

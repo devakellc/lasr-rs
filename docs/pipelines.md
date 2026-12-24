@@ -643,10 +643,12 @@ points, which is one chunk, as far as the memory allows.
 
 Each triangle belongs to one chunk, so that the polygons of neighbouring chunks
 do not overlap, but meet along the sides of triangles and not at the edge of the
-chunk. A warning counts the triangles that points outside the buffer could
-change, and the points at which triangles can be missing, as at a lake that lies
-across the edge of a file and is wider than the buffer: a larger `buffer` makes
-both fewer. Behind a matrix `hulls` needs a `connect`.
+chunk. Where queries overlap it belongs to the first of them; a file for each
+query has all triangles that the query has alone. A warning counts the triangles
+that points outside the buffer could change, and the points at which triangles
+can be missing, as at a lake that lies across the edge of a file and is wider
+than the buffer: a larger `buffer` makes both fewer. Behind a matrix `hulls`
+needs a `connect`.
 
 Unlike lasR: the polygons are valid, with a hole in the part that has it, and
 leave out the triangles of the buffer; a chunk without a triangle has no polygon.

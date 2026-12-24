@@ -12,7 +12,7 @@ use crate::flags::{self, Flag};
 use crate::places::{self, SourcePlaces};
 use crate::record::Record;
 use crate::schema::{AttributeId, Schema};
-use crate::whose::Whose;
+use crate::whose::Owner;
 
 /// The meaning of the GPS times of a LAS file: bit 0 of its global
 /// encoding.
@@ -104,7 +104,7 @@ pub struct PointCloud {
     /// Of as many points as there are.
     places: Option<SourcePlaces>,
     /// Of as many points as there are.
-    owners: Option<Vec<Whose>>,
+    owners: Option<Vec<Owner>>,
 }
 
 /// Mutable access to every column of a cloud at once, for the code that
@@ -134,7 +134,7 @@ pub struct Parts {
     /// The coordinates that the sources give, when the cloud holds them.
     pub places: Option<SourcePlaces>,
     /// Which chunks own the points, when the cloud holds it.
-    pub owners: Option<Vec<Whose>>,
+    pub owners: Option<Vec<Owner>>,
 }
 
 impl PointCloud {
@@ -423,12 +423,12 @@ impl PointCloud {
 
     /// Which chunk owns each point, when the cloud holds it. It goes along with the
     /// points, also when they are moved.
-    pub fn owners(&self) -> Option<&[Whose]> {
+    pub fn owners(&self) -> Option<&[Owner]> {
         self.owners.as_deref()
     }
 
     /// Takes them out of the cloud.
-    pub fn take_owners(&mut self) -> Option<Vec<Whose>> {
+    pub fn take_owners(&mut self) -> Option<Vec<Owner>> {
         self.owners.take()
     }
 
@@ -437,7 +437,7 @@ impl PointCloud {
     /// # Panics
     ///
     /// When they are of another number of points.
-    pub fn set_owners(&mut self, owners: Option<Vec<Whose>>) {
+    pub fn set_owners(&mut self, owners: Option<Vec<Owner>>) {
         if let Some(owners) = &owners {
             assert_eq!(owners.len(), self.len, "the owners of other points");
         }

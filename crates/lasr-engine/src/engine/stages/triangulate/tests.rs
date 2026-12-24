@@ -469,7 +469,7 @@ type Corners = [[i64; 3]; 3];
 /// The triangles of the features of a chunk, in their order, and the area of its outline,
 /// in square steps, twice; and how many of them are not sure.
 fn own(made: &Triangulation) -> (Vec<Corners>, i128, u64) {
-    let triangles = made.own();
+    let triangles = made.own(Share::OfRun);
     let (count, unsure) = (triangles.len(), triangles.unsure().triangles);
     let step = |v: f64| (v / STEP).round() as i64;
     let area = |ring: &[[i64; 2]]| -> i128 {
@@ -620,7 +620,7 @@ fn each_triangle_is_of_one_chunk() {
                     flags.push(place == plan::Place::Buffer);
                     let [x, y] = [0, 1].map(|axis| scaling.coordinate(point.0[axis]));
                     owners.push(match place {
-                        plan::Place::Core => Whose::Own,
+                        plan::Place::Core => of_buffer.of_core(source.index, x, y),
                         _ => of_buffer.whose(source.index, x, y),
                     });
                 }
@@ -674,6 +674,60 @@ fn each_triangle_is_of_one_chunk() {
     );
 }
 
+/// ST-11: the points at which triangles can be missing are those on the hull that the chunk
+/// owns, beyond a side of which it did not read all, and around which it did not read as
+/// far as `max_edge`; without a triangle too. A file for the run leaves those out that an
+/// earlier query owns (D420).
+#[test]
+fn the_points_at_an_unread_lake_are_counted() {
+    let bounds = |west: f64| BoundingBox::new(west, 0.0, west + 50.0, 100.0).unwrap();
+    let sources = [0.0, 50.0].map(|west| Source {
+        stem: "s".into(),
+        bounds: bounds(west),
+    });
+    let cutting = Cutting {
+        buffer: Buffer::new(10.0, []).unwrap(),
+        ..Cutting::default()
+    };
+    let chunks = Chunks::new(sources.into(), &cutting).unwrap();
+    let chunk = chunks.get(0).unwrap();
+    // Nothing is there from 30 m to the edge at 50 m, nor in the buffer up to 60 m. Eleven
+    // points in a column at the west edge, beyond which nothing is, and one at 30 m: the
+    // ends of the column count, whose other side sees the unread, and those between do not.
+    let column = |x: i32| (0..=10).map(move |y| ([x, y * 1000, 0], 0));
+    let mut triangles: Vec<_> = column(0).collect();
+    triangles.push(([3000, 5000, 0], 0));
+    // A column alone, all of which counts.
+    let line: Vec<_> = column(3000).collect();
+    // The discs of 15 and 29 m are read, and that of 31 m around a point at 30 m is not.
+    for (points, has_triangles, expected) in [
+        (triangles, true, [3, 0, 0, 1]),
+        (line, false, [11, 0, 0, 11]),
+    ] {
+        let mut cloud = cloud(&points);
+        for (max_edge, expected) in [0.0, 15.0, 29.0, 31.0].into_iter().zip(expected) {
+            let known = Known::new(&chunks, &chunk, (None, &[]), STEP, 0.0, 0.0);
+            let of = |cloud: &PointCloud, known: Known, share: Share| {
+                let made = made(cloud, "Z", max_edge, known);
+                assert_eq!(made.has_triangles(), has_triangles);
+                made.own(share).unsure().corners
+            };
+            assert_eq!(
+                of(&cloud, known.clone(), Share::OfRun),
+                expected,
+                "{max_edge}"
+            );
+            cloud.set_owners(Some(vec![
+                Owner::new(Whose::Earlier, Whose::Own);
+                cloud.len()
+            ]));
+            assert_eq!(of(&cloud, known.clone(), Share::OfQuery), expected);
+            assert_eq!(of(&cloud, known, Share::OfRun), 0);
+            cloud.set_owners(None);
+        }
+    }
+}
+
 /// D375: a feature holds 50,000 triangles at most, and the next has those that follow.
 #[test]
 #[cfg_attr(miri, ignore = "many points")]
@@ -687,7 +741,7 @@ fn a_chunk_of_many_triangles_has_several_features() {
     };
     let sizes = |made: &Triangulation| -> Vec<usize> {
         let heights = vec![1.5; made.vertices().len()];
-        let meshes = made.own().meshes(Some(&heights));
+        let meshes = made.own(Share::OfRun).meshes(Some(&heights));
         let sizes = meshes.map(|mesh| {
             let mut positions = mesh.lines().flatten();
             assert!(positions.all(|p| p.z == Some(1.5)));
@@ -697,13 +751,16 @@ fn a_chunk_of_many_triangles_has_several_features() {
     };
     assert_eq!(sizes(&lattice(250, 100, &[])), [50_000]);
     let one_more = lattice(250, 100, &[[-100, 50]]);
-    let count = one_more.own().len();
+    let count = one_more.own(Share::OfRun).len();
     assert!(count > 50_000);
     assert_eq!(sizes(&one_more), [50_000, count - 50_000]);
     // Without a triangle there is no feature.
     for points in [vec![], vec![([0, 0, 0], 0), ([100, 0, 0], 0)]] {
         let made = made(&cloud(&points), "Z", 0.0, Known::everything());
-        assert!(made.own().meshes(None).next().is_none() && made.own().outline().is_none());
+        assert!(
+            made.own(Share::OfRun).meshes(None).next().is_none()
+                && made.own(Share::OfRun).outline().is_none()
+        );
     }
     let none = made(
         &cloud(&[([0, 0, 0], 0), ([300, 0, 0], 0), ([0, 400, 0], 0)]),
@@ -711,7 +768,10 @@ fn a_chunk_of_many_triangles_has_several_features() {
         1.0,
         Known::everything(),
     );
-    assert!(none.own().meshes(None).next().is_none() && none.own().outline().is_none());
+    assert!(
+        none.own(Share::OfRun).meshes(None).next().is_none()
+            && none.own(Share::OfRun).outline().is_none()
+    );
 }
 
 /// The most bytes that this takes beside what is there.
@@ -786,7 +846,7 @@ fn outlines_take_what_is_counted() {
                 );
             };
 
-            let (taken, triangles) = peak(|| made.own());
+            let (taken, triangles) = peak(|| made.own(Share::OfRun));
             is_counted(
                 "the triangles of the chunk",
                 taken,
