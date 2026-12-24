@@ -4451,7 +4451,9 @@ pub trait Execute: Sync {
   They lose their name as they are created or, on Windows, when they are closed,
   so that nothing is left of them however the program ends. A per-chunk file is
   committed when its chunk completes; a merged file, and a VRT with its files
-  (IO-58), at the end of the run.
+  (IO-58), at the end of the run. A per-chunk vector file whose features carry
+  numbers of the run is written and committed once the chunks before have ended,
+  which give the first of them.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
@@ -4613,7 +4615,8 @@ pub trait Execute: Sync {
   per-chunk raster file is
   still written, all no-data, and listed in chunk order (lasR lists wrong
   names, V34), but none for a chunk whose core region is empty (DM-19), since it
-  has no window: lasR ends the run there with an error of GDAL (D203); no
+  has no window: lasR ends the run there with an error of GDAL (D203); a
+  per-chunk vector file is written likewise, without a feature, as in lasR; no
   point cloud file is written for a chunk without core points (lasR writes one
   of 0 points for a chunk of buffer points, V35); a merged
   raster covers the grid of DM-27 even when no chunk held a point, and also when
@@ -9090,3 +9093,8 @@ P4a-1, the vector model and the writer of GeoJSON files (2026-12-24), in
 
 - QR-8: the target `geojson_write`, which reads back what was written.
 - New: V430 to V433.
+
+P4b-2, vector files in the engine (2026-12-24), in `lasr_engine::vectors`:
+
+- EN-46 has the vector file of a chunk without a point or a feature, and EN-37
+  when a file of a chunk is written whose features carry numbers of the run.

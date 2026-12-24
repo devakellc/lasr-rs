@@ -40,6 +40,7 @@ pub mod result;
 pub mod run;
 pub mod runner;
 pub mod summarise;
+pub mod vectors;
 pub mod write_las;
 
 pub use describe::Description;
