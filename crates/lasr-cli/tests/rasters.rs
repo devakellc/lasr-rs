@@ -317,10 +317,10 @@ fn a_vrt_has_more_files_than_a_process_may_have_open() {
         let file = document("rasterize_cell_lines_per_chunk", &dir, &out, |text| {
             let mut document: Value = serde_json::from_str(&text).unwrap();
             let stages = document["pipeline"].as_array_mut().unwrap();
-            stages[0]["chunk"] = 5.into();
+            stages[0]["chunk"] = 7.into();
             let raster = stages.last_mut().unwrap();
             raster["output"] = out.0.join("a.vrt").to_str().unwrap().into();
-            document["processing"]["chunk"] = 5.into();
+            document["processing"]["chunk"] = 7.into();
             document.to_string()
         });
         std::fs::write(out.0.join("a.vrt"), "before").unwrap();

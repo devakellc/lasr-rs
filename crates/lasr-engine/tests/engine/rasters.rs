@@ -160,7 +160,7 @@ fn each_point_has_its_cell_in_every_chunk() {
 
 /// A TIFF of tiles of 256 by 256 cells of `f32` that are all one tile of the file, in
 /// which the value of a cell is its number, but for the first, a NaN.
-fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+pub(super) fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
     let value = |at: u32| if at == 0 { f32::NAN } else { at as f32 };
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
@@ -346,12 +346,22 @@ fn the_tiles_of_a_packed_raster_are_kept_for_the_next_chunk() {
         let (mut found, _, ended) = looked_up(input, 4, budget);
         assert!(ended.error.is_none(), "{:?}", ended.message);
         found.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        (found, ended.report.to_json().contains("each ran alone"))
+        (found, ended.report.to_json())
     };
-    let (of_plain, of_packed) = (sorted(&plain), sorted(&packed));
-    assert!(of_plain.0.len() > 100 && of_plain.0 == of_packed.0);
+    let ((of_plain, plain), (of_packed, packed)) = (sorted(&plain), sorted(&packed));
+    let other = of_plain.iter().zip(&of_packed).find(|(a, b)| a != b);
+    assert!(
+        of_plain.len() > 100 && of_plain.len() == of_packed.len() && other.is_none(),
+        "{} points and {}: {other:?}\n{plain}\n{packed}",
+        of_plain.len(),
+        of_packed.len()
+    );
     // With what waits taken off too, no chunk has room beside the tiles.
-    assert_eq!((of_plain.1, of_packed.1), (false, true));
+    let alone = |report: &str| report.contains("each ran alone");
+    assert!(
+        !alone(&plain) && alone(&packed),
+        "{bytes} bytes of tiles\n{plain}\n{packed}"
+    );
 }
 
 /// EN-23: all files of a run keep an eighth of the budget at most.
@@ -634,7 +644,9 @@ fn a_damaged_raster_fails_the_chunk() {
 fn a_cell_beyond_the_window_has_no_value() {
     let points = [data("heights/topography.laz")];
     let taken = json!({"algoname": "transform_with", "connect": "r"});
-    let stages = json!([{"algoname": "filter"}, load(&data(BESIDE), 1), taken]);
+    // It gets the whole chunk, when all is known that its points take.
+    let whole = json!({"algoname": "nothing", "loop": true});
+    let stages = json!([whole, load(&data(BESIDE), 1), taken]);
     let input = Input::new(&points, &json!({"chunk": 60}), &stages);
     let plan = input.plan();
     let counted = Mutex::new(BTreeMap::new());

@@ -4,6 +4,7 @@
 //! - `contract`: the order of the calls, chunks that are stopped or empty;
 //! - `ending`: the files that a run writes and leaves, its result, report, progress and
 //!   logs, with everything that can fail;
+//! - `leading`: the stages that get the batches of a loaded chunk while they are decoded;
 //! - `late`: what is known once the last point is read: units left out, points beside
 //!   boxes, a server that sends something else;
 //! - `holds`: what holds chunks back: memory, a signal, an output;
@@ -27,6 +28,7 @@ mod ending;
 mod holds;
 mod info;
 mod late;
+mod leading;
 mod made;
 mod matrix;
 mod products;
