@@ -1,12 +1,14 @@
 //! Whole runs (6.4 of the specification): a read plan on the runner, with stages
 //! of the tests.
 //!
+//! - `behave`: units decoded once, errors, cancels, estimates that are wrong;
 //! - `corpus`: cases of the corpus, chunk by chunk;
 //! - `engine`: what the tests run, and stages that keep what they are given;
 //! - `whole`: the points that each chunk is to get, made from the whole files, one
 //!   point after the other;
 //! - `random`: files of every kind, cut and filtered in every way, read in both
 //!   modes by 1, 2 and 8 threads;
+//! - `remote`: the same from a server, with an ordered output on one thread;
 //! - `made`: sources of every kind, those of the tests of the chunks.
 
 // Miri isolates the tests from the file system.
@@ -21,9 +23,16 @@ mod lax_index;
 #[path = "../chunks/made.rs"]
 mod made;
 
+mod behave;
 mod corpus;
 mod engine;
 mod random;
+#[cfg(feature = "remote")]
+mod remote;
+#[cfg(feature = "remote")]
+#[allow(dead_code)]
+#[path = "../requests/server.rs"]
+mod server;
 mod whole;
 
 /// The bytes of a file of the repository.

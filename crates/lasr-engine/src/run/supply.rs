@@ -12,13 +12,10 @@ use lasr_io::{Batch, BatchRead, ChunkUnits, UnitBytes};
 
 use super::decode::Source;
 use super::shared::{Claim, Part, Turn};
-use super::window::{self, MOST_BYTES, WindowRun};
-use super::{Run, error_of};
+use super::window::{self, WindowRun};
+use super::{Run, RunSettings, error_of};
 use crate::reads::{FilePiece, Plain, ReadUnit, Reader, UnitId};
 use crate::runner::{self, Error};
-
-/// The points of a batch of a file that is read through a cursor.
-pub(super) const CURSOR_POINTS: u64 = if cfg!(test) { 1 << 10 } else { 1 << 18 };
 
 /// What a job gets.
 pub(super) struct Item<'w> {
@@ -141,7 +138,11 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             if self.before.0 != source.ordinal {
                 self.before = (source.ordinal, 0);
             }
-            let nth = self.before.1;
+            // The records of a plain file tell its batches apart.
+            let nth = match of.unit {
+                ReadUnit::Piece(_) => 0,
+                _ => self.before.1,
+            };
             self.before.1 += 1;
             match self.unit(unit, source, nth) {
                 Ok(Some(item)) => return Ok(Some(item)),
@@ -173,49 +174,54 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 claim,
             })
         };
-        match (open.reader(), &of.unit) {
-            (Reader::Plain(plain), ReadUnit::Piece(piece)) => {
-                let place = self.runner.place();
-                let may_hold = self.run.plan.may_hold(of, place).map_err(error_of)?;
-                if !may_hold {
-                    self.pass_over(unit);
-                    return Ok(None);
+        let place = self.runner.place();
+        if !self.run.plan.may_hold(of, place).map_err(error_of)? {
+            self.pass_over(unit);
+            return Ok(None);
+        }
+        let claim = match self.turn(unit, source)? {
+            Turn::Ready(parts) => {
+                self.pass_over(unit);
+                for part in parts {
+                    // Of a node or a tile, whose records count from 0, there is one.
+                    let first = nth.saturating_add(part.first);
+                    self.ready.extend(item(first, Work::Ready(part), None));
                 }
-                let turn = self.turn(unit, source)?;
-                let claim = match turn {
-                    Turn::Ready(parts) => {
-                        self.pass_over(unit);
-                        for part in parts {
-                            let (first, work) = (part.first, Work::Ready(part));
-                            self.ready.extend(item(first, work, None));
-                        }
-                        return Ok(None);
-                    }
-                    Turn::Claimed(claim) => Some(Arc::new(claim)),
-                    Turn::Alone => None,
-                };
-                if window::is_serial(plain.file(), piece) {
-                    self.serial = Some(serial(source, plain, piece, id, claim)?);
-                    return Ok(None);
-                }
+                return Ok(None);
+            }
+            Turn::Claimed(claim) => Some(Arc::new(claim)),
+            Turn::Alone => None,
+        };
+        if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &of.unit)
+            && window::is_serial(plain.file(), piece, self.run.settings.record_bytes)
+        {
+            self.serial = Some(serial(source, plain, piece, id, claim, self.run.settings)?);
+            return Ok(None);
+        }
+        let (first, work) = match (open.reader(), &of.unit) {
+            (Reader::Plain(_), ReadUnit::Piece(piece)) => {
                 let bytes = self.bytes(unit, source)?;
-                if let Some(claim) = &claim {
-                    claim.has_bytes();
-                    claim.gives();
-                    claim.is_all();
-                }
-                Ok(item(piece.records().start, Work::Bytes(unit, bytes), claim))
+                (piece.records().start, Some(Work::Bytes(unit, bytes)))
             }
             (Reader::Copc(_), ReadUnit::Node(_)) => {
                 let bytes = self.bytes(unit, source)?;
-                Ok(item(nth, Work::Bytes(unit, bytes), None))
+                (nth, Some(Work::Bytes(unit, bytes)))
             }
             (Reader::Ept(dataset), ReadUnit::Tile(node)) => {
                 let tile = self.tile(unit, source, dataset, node)?;
-                Ok(tile.and_then(|tile| item(nth, Work::Tile(tile), None)))
+                (nth, tile.map(Work::Tile))
             }
-            _ => Err(Error::Misused("a unit of another kind of source")),
+            _ => return Err(Error::Misused("a unit of another kind of source")),
+        };
+        if let Some(claim) = &claim {
+            claim.has_bytes();
+            claim.is_all();
+            // A tile that is left out has no batch, for nobody.
+            if work.is_some() {
+                claim.gives();
+            }
         }
+        Ok(work.and_then(|work| item(first, work, claim)))
     }
 
     /// Whose turn it is to decode a piece.
@@ -286,7 +292,12 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         if let Some(bytes) = self.arrived(unit) {
             return Ok(bytes?);
         }
-        let read = window::read_of(self.run.plan, &source.open, &self.window.unit(unit).unit)?;
+        let read = window::read_of(
+            self.run.plan,
+            &source.open,
+            &self.window.unit(unit).unit,
+            self.run.settings.record_bytes,
+        )?;
         let read = read.ok_or(Error::Misused("a unit without bytes"))?;
         Ok(self.read(read)?)
     }
@@ -304,7 +315,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             Some(bytes) => Some(bytes),
             // One that could not be opened gives its error again here.
             None => {
-                let found = window::read_of(self.run.plan, &source.open, &ReadUnit::Tile(*node));
+                let found = window::read_of(self.run.plan, &source.open, &ReadUnit::Tile(*node), 0);
                 match found {
                     Ok(read) => read.map(|read| self.read(read)),
                     Err(error) => Some(Err(error)),
@@ -407,6 +418,7 @@ fn serial<'w>(
     piece: &FilePiece,
     id: UnitId,
     claim: Option<Arc<Claim<'w>>>,
+    settings: RunSettings,
 ) -> Result<Serial<'w>, Error> {
     let file = plain.file();
     let from = if file.is_compressed() {
@@ -414,10 +426,10 @@ fn serial<'w>(
         let selected = selected.ok_or(Error::Misused("a file without a selection"))?;
         let own = Unit::chunk(piece.records(), piece.bytes());
         let unit = piece.units(file)?.first().unwrap_or(&own);
-        let cursor = UnitCursor::new(Arc::clone(file), unit, selected, CURSOR_POINTS)?;
+        let cursor = UnitCursor::new(Arc::clone(file), unit, selected, settings.cursor_points)?;
         From::Cursor(Box::new(cursor))
     } else {
-        let size = MOST_BYTES / u64::from(file.record_length()).max(1);
+        let size = settings.record_bytes / u64::from(file.record_length()).max(1);
         From::Records(piece.records(), size.max(1))
     };
     let intervals = source.indexed.as_ref().map(|i| i.candidates.intervals());

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use lasr_io::copc::CopcFile;
 use lasr_io::las::{CandidateRead, Candidates, LasFile, Selected, Selection};
-use lasr_io::{BatchRead, Error, ReadKind, SourceKind, Units};
+use lasr_io::{BatchRead, Error, ReadKind, Units};
 
 use super::memory::{Admission, Kept, Shortfalls, keeping};
 use super::shared::Shared;
@@ -18,34 +18,26 @@ use crate::reads::{
     Window, WindowUnit,
 };
 
-/// The bytes beyond which a piece of an uncompressed file, whose records can be
-/// long, is read and decoded in parts.
-pub(super) const MOST_BYTES: u64 = 64 << 20;
-
-/// Whether the chunks of a run share pieces of plain files: those that cut files,
-/// by a grid or by queries. A chunk by file reads the whole of its own, and strips
-/// of its neighbours for the buffer (OQ-9).
+/// Whether the chunks of a run share units: those that cut files, by a grid, by
+/// queries or by themselves (EN-12). A chunk by file reads the whole of its own, and
+/// strips of its neighbours for the buffer, which are decoded again (OQ-9).
 pub(super) fn shares(plan: &ReadPlan<'_>) -> bool {
+    let chunks = plan.chunks();
+    let mut all = chunks.iter();
     let cuts = plan.pipeline().catalog().chunk != 0.0
-        || plan
-            .chunks()
-            .iter()
-            .next()
-            .is_some_and(|c| c.query().is_some());
-    let mut sources = plan.catalog().sources().iter();
-    // A COPC file whose hierarchy cannot be used is read as a plain one.
-    cuts && plan.chunks().len() > 1 && sources.any(|s| s.kind() != Some(SourceKind::Ept))
+        || all.any(|c| c.query().is_some() || c.piece().is_some());
+    cuts && chunks.len() > 1 && plan.mode() != Mode::NoPoints
 }
 
 /// Whether a piece of a file is read in one go after another: through a cursor when
 /// the file has no usable chunk table or the chunk is longer than may be held
 /// (IO-29), and in parts when its records take many bytes.
-pub(super) fn is_serial(file: &LasFile, piece: &FilePiece) -> bool {
+pub(super) fn is_serial(file: &LasFile, piece: &FilePiece, record_bytes: u64) -> bool {
     let bytes = piece.bytes();
     let most = if file.is_compressed() {
         file.source().max_unit_bytes()
     } else {
-        MOST_BYTES
+        record_bytes
     };
     piece.is_sequential() || bytes.end.saturating_sub(bytes.start) > most
 }
@@ -124,6 +116,7 @@ pub(super) struct Listed {
 
 pub(super) struct WindowRun {
     places: Range<usize>,
+    record_bytes: u64,
     units: Vec<WindowUnit>,
     /// What each chunk reads, until it does.
     chunks: Mutex<Vec<Option<Result<Listed, ReadError>>>>,
@@ -131,10 +124,11 @@ pub(super) struct WindowRun {
     /// its number among them.
     ahead: Units,
     numbers: Vec<Option<usize>>,
-    /// The pieces that several chunks need, and which these are.
+    /// The units that several chunks need, and which these are.
     pub(super) shared: Shared,
     is_shared: Vec<bool>,
-    /// The first chunk that needs each shared piece, which its bytes come to.
+    /// The first chunk that needs a shared piece of a plain file, which alone its
+    /// bytes come to.
     first: Vec<Option<usize>>,
     others: Vec<OnceLock<Option<Other>>>,
 }
@@ -145,9 +139,12 @@ pub(super) fn read_of(
     plan: &ReadPlan<'_>,
     open: &OpenSource<'_>,
     unit: &ReadUnit,
+    record_bytes: u64,
 ) -> Result<Option<BatchRead>, Error> {
     match (open.reader(), unit) {
-        (Reader::Plain(plain), ReadUnit::Piece(piece)) if !is_serial(plain.file(), piece) => {
+        (Reader::Plain(plain), ReadUnit::Piece(piece))
+            if !is_serial(plain.file(), piece, record_bytes) =>
+        {
             let source = Arc::clone(plain.file().source());
             Ok(Some(BatchRead::range(
                 source,
@@ -179,6 +176,10 @@ impl WindowRun {
         let mut numbers = Vec::with_capacity(units.len());
         let mut is_shared = vec![false; units.len()];
         let mut is_serial_unit = vec![false; units.len()];
+        // Of a piece of a plain file the bytes come to one chunk alone; those of a
+        // node or a tile are kept for the others beside their points (IO-12).
+        let mut is_plain = vec![false; units.len()];
+        let mut is_remote = vec![false; units.len()];
         for (at, unit) in units.iter().enumerate() {
             let open = sources
                 .entry(unit.source)
@@ -187,14 +188,14 @@ impl WindowRun {
                 numbers.push(None);
                 continue;
             };
+            is_shared[at] = shares && unit.chunks > 1;
+            is_remote[at] = open.location().is_remote();
             if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &unit.unit) {
-                is_shared[at] = shares && unit.chunks > 1;
-                is_serial_unit[at] = is_serial(plain.file(), piece);
+                is_plain[at] = true;
+                is_serial_unit[at] = is_serial(plain.file(), piece, settings.record_bytes);
             }
-            let read = open
-                .location()
-                .is_remote()
-                .then(|| read_of(plan, open, &unit.unit));
+            let read =
+                is_remote[at].then(|| read_of(plan, open, &unit.unit, settings.record_bytes));
             let read = read.and_then(Result::ok).flatten();
             numbers.push(read.map(|read| {
                 reads.push(read);
@@ -206,9 +207,7 @@ impl WindowRun {
         for (place, listed) in places.clone().zip(&chunks) {
             let mut own = Vec::new();
             for &unit in listed.iter().flat_map(|(units, _)| units) {
-                // The points of a shared piece are routed: its bytes go to the first
-                // chunk alone.
-                let is_first = !is_shared[unit] || needed[unit].is_empty();
+                let is_first = !is_shared[unit] || !is_plain[unit] || needed[unit].is_empty();
                 own.extend(numbers[unit].filter(|_| is_first));
                 if is_shared[unit] {
                     needed[unit].insert(place);
@@ -216,11 +215,13 @@ impl WindowRun {
             }
             ahead.push(own);
         }
-        let first = needed.iter().map(|p| p.first().copied()).collect();
+        let of_plain = needed.iter().zip(&is_plain);
+        let first = of_plain.map(|(p, plain)| p.first().copied().filter(|_| *plain));
+        let first = first.collect();
         let shared = Shared::new(settings.shared_bytes);
         for (unit, places) in needed.into_iter().enumerate() {
             if is_shared[unit] {
-                shared.add(unit, places, numbers[unit].is_some(), is_serial_unit[unit]);
+                shared.add(unit, places, is_remote[unit], is_serial_unit[unit]);
             }
         }
         let others = chunks.iter().map(|_| OnceLock::new()).collect();
@@ -247,6 +248,7 @@ impl WindowRun {
             chunks: Mutex::new(listed.map(Some).collect()),
             ahead: Units::new(reads, ahead),
             places,
+            record_bytes: settings.record_bytes,
             units,
             numbers,
             shared,
@@ -338,7 +340,7 @@ impl WindowRun {
         let is_long = |&unit: &usize| match &self.units[unit].unit {
             ReadUnit::Piece(piece) => {
                 let bytes = piece.bytes();
-                piece.is_sequential() || bytes.end.saturating_sub(bytes.start) > MOST_BYTES
+                piece.is_sequential() || bytes.end.saturating_sub(bytes.start) > self.record_bytes
             }
             _ => false,
         };

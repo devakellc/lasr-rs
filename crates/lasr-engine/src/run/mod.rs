@@ -208,6 +208,14 @@ pub struct RunSettings {
     pub shared_bytes: u64,
     /// How many chunks are listed at a time. The points do not depend on it.
     pub window: WindowLimits,
+    /// The points of a batch of a file that is read in one pass, for want of a
+    /// chunk table (IO-29), 1 at least. The points do not depend on it, but their
+    /// batches do, and what is drawn at random for each (EN-41).
+    pub cursor_points: u64,
+    /// The bytes up to which the records of a piece of an uncompressed file are
+    /// read together; one with longer records is read in several batches, on which
+    /// it bears as [`cursor_points`](Self::cursor_points) does.
+    pub record_bytes: u64,
 }
 
 impl Default for RunSettings {
@@ -215,6 +223,8 @@ impl Default for RunSettings {
         Self {
             shared_bytes: 256 << 20,
             window: WindowLimits::default(),
+            cursor_points: 1 << 18,
+            record_bytes: 64 << 20,
         }
     }
 }

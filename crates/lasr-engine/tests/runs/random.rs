@@ -61,7 +61,7 @@ pub fn las_of(
             record[4 * axis..][..4].copy_from_slice(&stored.to_le_bytes());
         }
         record[8..12].copy_from_slice(&(i as i32).to_le_bytes());
-        record[12..14].copy_from_slice(&(i as u16 * 7 % 100).to_le_bytes());
+        record[12..14].copy_from_slice(&((i % 1000) as u16 * 7 % 100).to_le_bytes());
         record[15] = (i % 5) as u8;
         record[18..20].copy_from_slice(&(i as u16).to_le_bytes());
         record[20..28].copy_from_slice(&(i as f64 * 0.5).to_le_bytes());
@@ -121,6 +121,16 @@ pub fn file(r: &mut Rng) -> Vec<u8> {
     las_of(&points, scale, offset, e)
 }
 
+/// A LAZ file without its chunk table, as of a writer that was stopped: it is read
+/// in one pass (IO-29).
+pub fn without_table(mut laz: Vec<u8>) -> Vec<u8> {
+    let start = u32::from_le_bytes(laz[96..100].try_into().unwrap()) as usize;
+    let table = i64::from_le_bytes(laz[start..start + 8].try_into().unwrap());
+    laz.truncate(table as usize);
+    laz[start..start + 8].copy_from_slice(&(-1i64).to_le_bytes());
+    laz
+}
+
 /// Files of a kind at random, their paths, and what holds them.
 pub fn files(r: &mut Rng, kind: Kind) -> (Vec<String>, Directory) {
     let directory = directory();
@@ -129,6 +139,10 @@ pub fn files(r: &mut Rng, kind: Kind) -> (Vec<String>, Directory) {
     let of = |f| {
         let chunk = Some(r.one(&[30, 7, 100]));
         let path = write_in_chunks(&directory, &format!("f{f}"), &file(r), kind, CUBE, chunk);
+        if kind == Kind::Laz && r.below(3) == 0 {
+            let bytes = without_table(std::fs::read(&path).unwrap());
+            std::fs::write(&path, bytes).unwrap();
+        }
         path.to_str().unwrap().to_owned()
     };
     ((0..count).map(of).collect(), directory)
@@ -240,6 +254,8 @@ fn check(seed: u64, cuts: usize) {
         for kind in KINDS {
             let (files, _directory) = files(&mut r, kind);
             for _ in 0..cuts {
+                let cursor_points = r.one(&[1, 23, 1 << 18]);
+                let record_bytes = r.one(&[500, 1 << 20]);
                 let (catalog, mut reader) = cut(&mut r);
                 reader["filter"] = json!(filter(&mut r));
                 let merges = r.below(3) == 0;
@@ -262,6 +278,8 @@ fn check(seed: u64, cuts: usize) {
                         let plan = input.plan();
                         let settings = RunSettings {
                             shared_bytes: r.one(&[0, 3000, 1 << 20]),
+                            cursor_points,
+                            record_bytes,
                             window: WindowLimits {
                                 chunks: 1 + r.below(30) as usize,
                                 units: 1 + r.below(100) as usize,

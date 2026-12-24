@@ -1,0 +1,528 @@
+//! What a run does beside the points: units decoded once, errors and panics in
+//! their places, cancels, chunks that read nothing, estimates that are wrong.
+
+use std::collections::BTreeSet;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::time::{Duration, Instant};
+
+use lasr_core::PointCloud;
+use lasr_core::flags::BUFFERED;
+use lasr_engine::platform::Signal;
+use lasr_engine::reads::{Mode, Reader};
+use lasr_engine::run::{RunOutcome, RunSettings, RunningChunk, Stages, run};
+use lasr_engine::runner::{Error, Runner};
+use serde_json::{Value, json};
+
+use super::engine::{Input, Keep, keep, pipeline, pool, rows};
+use super::made::{Kind, directory, laz_in_chunks, write_in_chunks};
+use super::random::{CUBE, Rng, las_of, stages, without_table};
+use super::whole;
+
+/// Points along X, 30 m of it from (990, 1990) on, in columns of 20 points over
+/// 30 m of Y.
+fn strips(points: u32) -> Vec<[f64; 2]> {
+    let step = 30.0 / f64::from(points.div_ceil(20));
+    let of = |i: u32| {
+        let column = f64::from(i / 20) + 0.5;
+        [990.0 + column * step, 1990.75 + f64::from(i % 20) * 1.5]
+    };
+    (0..points).map(of).collect()
+}
+
+fn strips_file(points: u32) -> Vec<u8> {
+    let bounds = [990.0, 1990.0, 1020.0, 2020.0];
+    las_of(&strips(points), [0.001; 2], [1000.0, 2000.0], bounds)
+}
+
+/// Counts, and does something where it is told to.
+struct Do<F> {
+    /// Told the step, the chunk and the batch.
+    act: F,
+}
+
+impl<F: Fn(&str, usize, u64) -> Result<(), Error> + Sync> Stages for Do<F> {
+    type State = u64;
+    type Part = u64;
+    type Output = u64;
+
+    fn begin(&self, chunk: &RunningChunk<'_>) -> Result<u64, Error> {
+        (self.act)("begin", chunk.plan().place(), 0)?;
+        Ok(0)
+    }
+
+    fn points(
+        &self,
+        chunk: &RunningChunk<'_>,
+        batch: u64,
+        points: PointCloud,
+    ) -> Result<u64, Error> {
+        (self.act)("points", chunk.plan().place(), batch)?;
+        Ok(points.len() as u64)
+    }
+
+    fn take(&self, chunk: &RunningChunk<'_>, state: &mut u64, part: u64) -> Result<(), Error> {
+        (self.act)("take", chunk.plan().place(), 0)?;
+        *state += part;
+        Ok(())
+    }
+
+    fn end(&self, chunk: &RunningChunk<'_>, state: u64) -> Result<u64, Error> {
+        (self.act)("end", chunk.plan().place(), 0)?;
+        Ok(state)
+    }
+}
+
+fn text<T>(run: &RunOutcome<T>) -> (Option<usize>, String) {
+    let failure = run.outcome.error.as_ref().expect("an error");
+    (failure.chunk, failure.error.to_string())
+}
+
+/// Hundreds of small chunks over one tile, and queries that overlap: each piece is
+/// decoded once for all of them as long as the points that wait have room, and
+/// otherwise again.
+#[test]
+fn a_piece_that_many_chunks_need_is_decoded_once() {
+    let directory = directory();
+    let data = strips_file(600);
+    for kind in [Kind::Las, Kind::Laz, Kind::LazWithLax] {
+        let path = write_in_chunks(&directory, "strips", &data, kind, CUBE, Some(200));
+        let files = [path.to_str().unwrap().to_owned()];
+        let mut queries: [Vec<f64>; 3] = Default::default();
+        for i in 0..200 {
+            queries[0].push(992.0 + f64::from(i % 20));
+            queries[1].push(1993.0 + f64::from(i / 20) * 2.0);
+            queries[2].push(3.0);
+        }
+        let circles = json!({"xcenter": queries[0], "ycenter": queries[1], "radius": queries[2]});
+        for (catalog, reader) in [
+            (json!({"chunk": 2.0, "buffer": 1.0}), json!({})),
+            (json!({"buffer": 1.0}), circles),
+        ] {
+            let input = Input::of(pipeline(&files, &catalog, &reader, &stages(true, false)));
+            let plan = input.plan();
+            assert!(plan.chunks().len() >= 200);
+            let pieces = match plan.source(0).unwrap().reader() {
+                Reader::Plain(plain) => plain.pieces().len() as u64,
+                _ => panic!("no octree"),
+            };
+            for threads in [1, 8] {
+                let run = keep(&input.plan(), &pool(threads), RunSettings::default());
+                assert!(run.outcome.error.is_none());
+                assert_eq!(run.decoded.units, pieces, "{kind:?} {catalog}");
+                assert_eq!(run.decoded.points, 600);
+                if kind != Kind::Las {
+                    continue;
+                }
+                let none = RunSettings {
+                    shared_bytes: 0,
+                    ..RunSettings::default()
+                };
+                let again = keep(&input.plan(), &pool(threads), none);
+                assert!(again.decoded.units > 50, "{}", again.decoded.units);
+                let points = |run: RunOutcome<Vec<(u64, PointCloud)>>| -> Vec<_> {
+                    let all = run.outcome.results.into_iter().map(Option::unwrap);
+                    all.map(|c| c.iter().map(|(_, c)| rows(c)).collect::<Vec<_>>())
+                        .collect()
+                };
+                assert!(points(run) == points(again));
+            }
+        }
+    }
+}
+
+/// A file without a chunk table is read in one pass, in batches, also when chunks
+/// and an ordered output on one thread wait for each other.
+#[test]
+fn a_file_without_a_chunk_table_is_read_in_passes() {
+    let directory = directory();
+    let path = directory.0.join("cut.laz");
+    std::fs::write(&path, without_table(laz_in_chunks(&strips_file(3000), 500))).unwrap();
+    let files = [path.to_str().unwrap().to_owned()];
+    for (catalog, chunks) in [(json!({}), 1), (json!({"chunk": 10.0, "buffer": 1.0}), 9)] {
+        let input = Input::of(pipeline(&files, &catalog, &json!({}), &stages(true, false)));
+        let plan = input.plan();
+        assert_eq!(plan.chunks().len(), chunks);
+        let is_sequential = match plan.source(0).unwrap().reader() {
+            Reader::Plain(plain) => plain.pieces().iter().all(|p| p.is_sequential()),
+            _ => false,
+        };
+        assert!(is_sequential);
+        let expected = whole::points(&input, &plan);
+        for threads in [1, 8] {
+            let settings = RunSettings {
+                cursor_points: 100,
+                ..RunSettings::default()
+            };
+            let run = keep(&input.plan(), &pool(threads), settings);
+            assert!(run.outcome.error.is_none());
+            // Chunks that read by themselves, since a later one is ahead, take a
+            // pass of their own.
+            assert!(run.decoded.units >= 30, "{}", run.decoded.units);
+            assert_eq!(run.decoded.units % 30, 0);
+            let results = run.outcome.results.into_iter().map(Option::unwrap);
+            for (chunk, expected) in results.zip(&expected) {
+                assert!(chunks > 1 || chunk.len() == 30);
+                let found: Vec<_> = chunk.iter().flat_map(|(_, c)| rows(c)).collect();
+                assert!(found == *expected);
+            }
+        }
+    }
+}
+
+/// The first error is the one that one thread would meet, whatever the threads do:
+/// here that of the third node of eight, the sixth being damaged too. A `head n`
+/// that the first two fill never comes to it.
+#[test]
+fn errors_stand_in_the_order_of_the_batches() {
+    let directory = directory();
+    let data = strips_file(4000);
+    let path = write_in_chunks(&directory, "s", &data, Kind::Copc, CUBE, None);
+    let files = [path.to_str().unwrap().to_owned()];
+    let input = |reader: &Value, streams| {
+        let stages = stages(streams, false);
+        Input::of(pipeline(&files, &json!({}), reader, &stages))
+    };
+    let whole = input(&json!({}), true);
+    let plan = whole.plan();
+    let reads = plan.units(&plan.chunks().get(0).unwrap()).unwrap();
+    let first_two: u64 = reads.sources[0].units[..2]
+        .iter()
+        .map(|u| u.unit.points())
+        .sum();
+    let nodes = reads.sources[0]
+        .units
+        .iter()
+        .map(|u| u.unit.range().unwrap());
+    let nodes: Vec<_> = nodes.collect();
+    assert!(nodes.len() >= 4, "{}", nodes.len());
+    let mut bytes = std::fs::read(&path).unwrap();
+    for node in [2, 3] {
+        let of = nodes[node].start as usize + 60..nodes[node].end as usize;
+        bytes[of].fill(0xFF);
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    for streams in [true, false] {
+        let mut told = BTreeSet::new();
+        for threads in [1, 2, 8] {
+            for _ in 0..5 {
+                let input = input(&json!({}), streams);
+                let run = keep(&input.plan(), &pool(threads), RunSettings::default());
+                told.insert(text(&run));
+            }
+            let first = json!({"filter": [format!("head {first_two}")]});
+            let run = keep(
+                &input(&first, streams).plan(),
+                &pool(threads),
+                RunSettings::default(),
+            );
+            assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+            assert_eq!(run.decoded.units, 2);
+        }
+        assert_eq!(told.len(), 1, "{told:?}");
+        let (chunk, text) = told.first().unwrap();
+        assert_eq!(*chunk, Some(0));
+        let at = text
+            .split("at byte ")
+            .nth(1)
+            .and_then(|t| t.split(',').next());
+        let at: u64 = at.unwrap_or_else(|| panic!("{text}")).parse().unwrap();
+        assert!(nodes[2].contains(&at), "{text} {nodes:?}");
+    }
+}
+
+/// A file of several pieces, whose boxes the first chunk learns: by file with a
+/// buffer the other chunks then pass over what lies beside them (IO-49), and by grid
+/// nothing is decoded twice (IO-50).
+#[test]
+fn the_boxes_of_pieces_are_learned() {
+    let directory = directory();
+    let data = strips_file(100_000);
+    let path = write_in_chunks(&directory, "s", &data, Kind::Laz, CUBE, Some(50_000));
+    // Beside it on the east, a file that needs little of it.
+    let beside = las_of(
+        &[[1020.5, 2000.0], [1025.0, 2010.0]],
+        [0.001; 2],
+        [1000.0, 2000.0],
+        [1020.5, 2000.0, 1025.0, 2010.0],
+    );
+    let other = directory.0.join("t.las");
+    std::fs::write(&other, beside).unwrap();
+    let files = [path, other].map(|p| p.to_str().unwrap().to_owned());
+    for (catalog, units) in [
+        // Two pieces and the small file, one piece again, and the small file again.
+        (json!({"buffer": 1.0}), 5),
+        (json!({"chunk": 10.0, "buffer": 0.5}), 3),
+    ] {
+        let input = Input::of(pipeline(&files, &catalog, &json!({}), &stages(true, false)));
+        let plan = input.plan();
+        // One chunk after the other, so that what the first learns is known.
+        let pool = pool(2);
+        let mut runner = Runner::new(&pool, 1 << 30);
+        runner.most = std::num::NonZeroUsize::MIN;
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Keep);
+        assert!(run.outcome.error.is_none());
+        assert_eq!(run.decoded.units, units, "{catalog}");
+        let core = |c: &PointCloud| c.flags().iter().filter(|&f| f & BUFFERED == 0).count();
+        let chunks = run.outcome.results.iter().flatten().flatten();
+        assert_eq!(
+            chunks.map(|(_, c)| core(c)).sum::<usize>(),
+            100_002,
+            "{catalog}"
+        );
+    }
+}
+
+/// Each step of the stages may fail or panic, and the chunk before is complete.
+#[test]
+fn stages_that_fail_and_panic() {
+    let directory = directory();
+    let data = strips_file(2000);
+    let path = write_in_chunks(&directory, "s", &data, Kind::Laz, CUBE, Some(300));
+    let files = [path.to_str().unwrap().to_owned()];
+    let catalog = json!({"chunk": 10.0, "buffer": 1.0});
+    for streams in [true, false] {
+        let input = Input::of(pipeline(
+            &files,
+            &catalog,
+            &json!({}),
+            &stages(streams, false),
+        ));
+        for step in ["begin", "points", "take", "end"] {
+            for panics in [false, true] {
+                for threads in [1, 8] {
+                    let act = |at: &str, chunk: usize, _: u64| {
+                        if at != step || chunk < 2 {
+                            return Ok(());
+                        }
+                        assert!(!panics, "no {step}");
+                        Err(Error::Stage(format!("no {step} of {chunk}").into()))
+                    };
+                    let (plan, pool) = (input.plan(), pool(threads));
+                    let runner = Runner::new(&pool, 1 << 30);
+                    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+                    let (chunk, text) = text(&run);
+                    assert_eq!(chunk, Some(2));
+                    let says = if panics { "a panic at" } else { "no " };
+                    assert!(text.contains(says), "{text}");
+                    assert!(run.outcome.results[..2].iter().all(Option::is_some));
+                    // Nothing holds the source.
+                    drop(plan);
+                }
+            }
+        }
+        // A run that keeps going goes on with the others.
+        let act = |at: &str, chunk: usize, _: u64| {
+            if at == "points" && chunk % 3 == 1 {
+                return Err(Error::Stage("no points".into()));
+            }
+            Ok(())
+        };
+        let (plan, pool) = (input.plan(), pool(4));
+        let mut runner = Runner::new(&pool, 1 << 30);
+        runner.keep_going = true;
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+        assert!(run.outcome.error.is_none());
+        let failed: Vec<usize> = run.outcome.failed.iter().map(|(chunk, _)| *chunk).collect();
+        assert_eq!(failed, [1, 4, 7]);
+        assert_eq!(run.outcome.results.iter().flatten().count(), 6);
+    }
+}
+
+/// A run that is interrupted at any moment ends soon, and one after it is as if it
+/// had not been.
+#[test]
+fn a_run_is_cancelled_at_any_moment() {
+    let directory = directory();
+    let data = strips_file(800);
+    let mut r = Rng::of(7);
+    for kind in [Kind::Laz, Kind::Copc, Kind::Ept] {
+        let path = write_in_chunks(&directory, "s", &data, kind, CUBE, Some(300));
+        let files = [path.to_str().unwrap().to_owned()];
+        let catalog = json!({"chunk": 5.0, "buffer": 1.0});
+        for streams in [true, false] {
+            let input = Input::of(pipeline(
+                &files,
+                &catalog,
+                &json!({}),
+                &stages(streams, false),
+            ));
+            let steps = AtomicU64::new(0);
+            let count = |_: &str, _: usize, _: u64| {
+                steps.fetch_add(1, SeqCst);
+                Ok(())
+            };
+            let pool = pool(3);
+            let whole = run(
+                &input.plan(),
+                &Runner::new(&pool, 1 << 30),
+                RunSettings::default(),
+                &[],
+                &Do { act: count },
+            );
+            assert!(whole.outcome.error.is_none());
+            let all = steps.swap(0, SeqCst);
+            for _ in 0..3 {
+                let at = r.below(all);
+                steps.store(0, SeqCst);
+                let input = Input::of(pipeline(
+                    &files,
+                    &catalog,
+                    &json!({}),
+                    &stages(streams, false),
+                ));
+                let plan = input.plan();
+                let is_time = || (steps.load(SeqCst) > at).then_some(Signal::Interrupt);
+                let mut runner = Runner::new(&pool, 1 << 30);
+                runner.interrupted = &is_time;
+                let ended = run(
+                    &plan,
+                    &runner,
+                    RunSettings::default(),
+                    &[],
+                    &Do { act: count },
+                );
+                // It can be over before the signal is seen.
+                if let Some(failure) = ended.outcome.error {
+                    assert!(
+                        matches!(failure.error, Error::Interrupted(_)),
+                        "{failure:?}"
+                    );
+                }
+            }
+            let again = run(
+                &input.plan(),
+                &Runner::new(&pool, 1 << 30),
+                RunSettings::default(),
+                &[],
+                &Do { act: count },
+            );
+            assert_eq!(again.outcome.results, whole.outcome.results);
+        }
+    }
+}
+
+/// `head n` spares what comes after, and what is wrong with it.
+#[test]
+fn head_reads_no_further() {
+    let directory = directory();
+    let data = strips_file(2000);
+    let path = write_in_chunks(&directory, "s", &data, Kind::Las, CUBE, None);
+    let files = [path.to_str().unwrap().to_owned()];
+    let reader = json!({"filter": ["head 1250"]});
+    for streams in [true, false] {
+        let input = Input::of(pipeline(
+            &files,
+            &json!({}),
+            &reader,
+            &stages(streams, false),
+        ));
+        for threads in [1, 8] {
+            let settings = RunSettings {
+                // Batches of 500 points.
+                record_bytes: 14_000,
+                ..RunSettings::default()
+            };
+            let run = keep(&input.plan(), &pool(threads), settings);
+            assert!(run.outcome.error.is_none());
+            assert_eq!(run.decoded.units, 3);
+            let points = run.outcome.results[0].as_ref().unwrap();
+            assert_eq!(points.iter().map(|(_, c)| c.len()).sum::<usize>(), 1250);
+        }
+    }
+}
+
+/// A box that is far too wide gives estimates that are far too low: they are made
+/// again once the first chunk shows it, and the runner lets no more chunks in than
+/// there is room for.
+#[test]
+fn a_wrong_box_corrects_the_estimates() {
+    let directory = directory();
+    let n = 400_000;
+    let points: Vec<[f64; 2]> = (0..n)
+        .map(|i: u32| [f64::from(i % 1000) * 0.1, f64::from(i / 1000) * 0.1])
+        .collect();
+    let data = las_of(
+        &points,
+        [0.01; 2],
+        [0.0; 2],
+        [-5000.0, -5000.0, 5000.0, 5000.0],
+    );
+    let path = directory.0.join("wide.las");
+    std::fs::write(&path, data).unwrap();
+    let files = [path.to_str().unwrap().to_owned()];
+    // Each has all of the points.
+    let ones = vec![50.0; 6];
+    let reader = json!({"xcenter": ones, "ycenter": ones, "radius": vec![300.0; 6]});
+    let input = Input::of(pipeline(&files, &json!({}), &reader, &stages(false, false)));
+    let plan = input.plan();
+    assert_eq!((plan.mode(), plan.chunks().len()), (Mode::Loaded, 6));
+    let estimate = plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate;
+    assert!(estimate.reads.kept < 10_000.0, "{estimate:?}");
+    let per_chunk = f64::from(n) * estimate.per_point;
+    let (running, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let told = Mutex::new(Vec::new());
+    let act = |step: &str, chunk: usize, _: u64| {
+        match step {
+            "points" => {
+                let now = running.fetch_add(1, SeqCst) + 1;
+                // Those that ran before anything was known.
+                if chunk > 2 {
+                    most.fetch_max(now, SeqCst);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                told.lock().unwrap().push(chunk);
+            }
+            "end" => {
+                running.fetch_sub(1, SeqCst);
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+    let pool = pool(1);
+    // Room for one, and for the units of others.
+    let runner = Runner::new(&pool, ((estimate.memory as f64 + per_chunk) * 1.7) as u64);
+    let run = run(&plan, &runner, RunSettings::default(), &[], &Do { act });
+    assert!(run.outcome.error.is_none());
+    assert!(run.outcome.results.iter().all(|r| *r == Some(u64::from(n))));
+    assert_eq!(most.load(SeqCst), 1);
+    // Those let in with the real size find room one by one, none too large.
+    assert_eq!(run.outcome.warnings, []);
+}
+
+/// A chunk that `stop_if` stops first of all reads nothing; it begins and ends.
+#[test]
+fn chunks_that_read_nothing_begin_and_end() {
+    let directory = directory();
+    let path = directory.0.join("s.las");
+    std::fs::write(&path, strips_file(2000)).unwrap();
+    let files = [path.to_str().unwrap().to_owned()];
+    let nothing = json!([{"algoname": "nothing", "read": false, "stream": false, "loop": false}]);
+    let catalog = json!({"chunk": 10.0});
+    let input = Input::of(pipeline(&files, &catalog, &json!({}), &nothing));
+    let plan = input.plan();
+    assert_eq!(plan.mode(), Mode::NoPoints);
+    let chunks = plan.chunks().len();
+    let steps = Mutex::new(Vec::new());
+    let act = |step: &str, chunk: usize, _: u64| {
+        steps.lock().unwrap().push((chunk, step.to_owned()));
+        Ok(())
+    };
+    let start = Instant::now();
+    let pool = pool(2);
+    let run = run(
+        &plan,
+        &Runner::new(&pool, 1),
+        RunSettings::default(),
+        &[],
+        &Do { act },
+    );
+    assert!(start.elapsed() < Duration::from_secs(60));
+    assert_eq!(run.outcome.results, vec![Some(0); chunks]);
+    assert_eq!(run.decoded.units, 0);
+    let mut steps = steps.into_inner().unwrap();
+    steps.sort();
+    let of = |chunk| ["begin", "end"].map(|step| (chunk, step.to_owned()));
+    assert_eq!(steps, (0..chunks).flat_map(of).collect::<Vec<_>>());
+}

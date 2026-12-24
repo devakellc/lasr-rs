@@ -45,8 +45,12 @@ impl Input {
 
     pub fn with(pipeline: Pipeline, sources: ByteSources) -> Self {
         let catalog = Catalog::build(&pipeline.catalog().files, &sources);
+        Self::made(pipeline, catalog.unwrap_or_else(|e| panic!("{e}")), sources)
+    }
+
+    pub fn made(pipeline: Pipeline, catalog: Catalog, sources: ByteSources) -> Self {
         Self {
-            catalog: catalog.unwrap_or_else(|e| panic!("{e}")),
+            catalog,
             pipeline,
             sources,
             settings: ReadSettings::default(),

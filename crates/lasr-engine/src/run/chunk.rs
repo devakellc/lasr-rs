@@ -148,6 +148,10 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             Work::Ready(part) => part,
             work => {
                 let Some(raw) = decode(window, source, work, claim.is_some())? else {
+                    // A tile that is left out, for the others too.
+                    if let Some(claim) = &claim {
+                        claim.is_done();
+                    }
                     return Ok(Taken {
                         points: None,
                         found: Default::default(),
