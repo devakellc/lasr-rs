@@ -171,6 +171,26 @@ impl Patch {
         };
     }
 
+    /// A patch with every cell of a block and one band, which has these values, row by row:
+    /// for a stage that computes each cell itself.
+    ///
+    /// # Panics
+    ///
+    /// When the raster has another number of bands than one, or there are not as many
+    /// values as cells.
+    pub fn of_values(layout: &Layout, block: Block, values: Vec<f32>) -> Self {
+        let [(_, rule)] = layout.bands() else {
+            panic!("one band");
+        };
+        assert_eq!(values.len() as u64, block.len(), "a value for each cell");
+        // In the same memory.
+        let bits = values.into_iter().map(f32::to_bits).collect();
+        Self {
+            place: Place::Block(block),
+            bands: vec![(*rule, bits)],
+        }
+    }
+
     /// Merges another patch of the same cells into this one, for work that was
     /// shared by several threads. Of two values that do not stream the one here
     /// stays.

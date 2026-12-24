@@ -501,6 +501,7 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::Rasterize { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use super::{PipelineError, Stage, StageName};
+use super::{Operation, PipelineError, Stage, StageName};
 
 /// What a stage makes for later ones that [connect](Stage::with_connect) to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -140,7 +140,8 @@ pub(super) fn resolve(stages: &[Stage], first: usize) -> Result<Vec<Option<usize
             }
         };
         let Some(uid) = stage.connect() else {
-            return match links.alone {
+            let is_alone = !matches!(stage.operation, Operation::RasterizeTriangulation { .. });
+            return match links.alone && is_alone {
                 true => Ok(None),
                 false => refused(format!(
                     "`connect`, the `uid` of an earlier stage that makes {}, is missing",
@@ -148,6 +149,11 @@ pub(super) fn resolve(stages: &[Stage], first: usize) -> Result<Vec<Option<usize
                 )),
             };
         };
+        if let Operation::Rasterize { .. } = stage.operation {
+            return refused(
+                "with `connect` it takes the values of a triangulation, and no metrics".into(),
+            );
+        }
         if links.takes.is_empty() {
             return refused("it takes no `connect`".into());
         }

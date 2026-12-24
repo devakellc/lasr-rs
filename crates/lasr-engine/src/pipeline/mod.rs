@@ -166,7 +166,9 @@ impl Stage {
         if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
             // Ignored, the filter would not leave the points it was meant to.
             let changes = match operation.needs_points() {
-                true if !matches!(operation, Operation::Nothing { .. }) => {
+                true if !matches!(operation, Operation::Nothing { .. })
+                    && !operation.makes_raster() =>
+                {
                     ", and would change every point"
                 }
                 _ => "",
@@ -330,6 +332,12 @@ pub enum Operation {
         /// The value of a cell whose points the filter all rejects (FX-14).
         default_value: Option<f32>,
     },
+    /// `rasterize` with `connect` (ST-12): the values of a triangulation at the centres
+    /// of the cells.
+    RasterizeTriangulation {
+        /// The size of a cell.
+        res: f64,
+    },
     /// `triangulate` (ST-11): makes the triangles of the points.
     Triangulate {
         /// Which triangles count: all for 0, for a number above 0 those whose longest
@@ -421,7 +429,7 @@ impl Operation {
             Self::SetCrs { .. } => "set_crs",
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
-            Self::Rasterize { .. } => "rasterize",
+            Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
             Self::Triangulate { .. } => "triangulate",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
@@ -433,6 +441,11 @@ impl Operation {
     /// earlier ones (ST-10).
     pub fn links(&self) -> Links {
         connect::links(self.algoname())
+    }
+
+    /// Whether it makes a raster.
+    pub(crate) fn makes_raster(&self) -> bool {
+        self.links().makes == Some(ProductKind::Raster)
     }
 
     /// Whether it needs the points of a chunk, and so a reader before it
@@ -469,7 +482,7 @@ impl Operation {
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+        self.makes_raster() || matches!(self, Self::WriteLas { .. })
     }
 
     /// Checks the parameters alone.
@@ -544,6 +557,7 @@ impl Operation {
                 }
                 Ok(())
             }
+            Self::RasterizeTriangulation { res } => positive("res", *res),
             Self::Triangulate {
                 max_edge,
                 attribute,

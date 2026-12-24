@@ -207,7 +207,7 @@ fn chunks_that_share_places_agree_on_their_values() {
         {"algoname": "edit_attribute", "attribute": "Intensity", "value": 500},
         {"algoname": "write_las", "output": copy},
     ]);
-    let input = Input::new(&[tile.clone()], &json!({}), &stages_of_copy);
+    let input = Input::new(std::slice::from_ref(&tile), &json!({}), &stages_of_copy);
     let plan = input.plan();
     let files = OutputFiles::new(false, None).unwrap();
     let pool = pool(2);

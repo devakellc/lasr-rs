@@ -156,6 +156,11 @@ fn construct(json: &Value) -> Stage {
             let [r, s, l] = ["read", "stream", "loop"].map(|k| boolean(take(k)));
             stages::nothing(r, s, l)
         }
+        "rasterize" if json.get("connect").is_some() => {
+            assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+            let (res, connect) = (number(take("res")), string(take("connect")));
+            stages::rasterize_triangulation(res, connect, output)
+        }
         "rasterize" => {
             let [res, window] = ["res", "window"].map(|k| number(take(k)));
             let default = take("default_value").as_f64().map(|v| v as f32);

@@ -148,6 +148,18 @@ pub fn rasterize(
     Stage::new(operation, owned(filter), ofile)
 }
 
+/// Writes the values of the triangulation of the stage whose identifier is `connect` at
+/// the centres of the cells (ST-12): a terrain model of ground points, say. Without
+/// `ofile`, empty, the raster is not written.
+///
+/// # Errors
+///
+/// A `res` that is not above 0.
+pub fn rasterize_triangulation(res: f64, connect: &str, ofile: &str) -> Result {
+    let operation = Operation::RasterizeTriangulation { res };
+    Ok(Stage::new(operation, Vec::new(), ofile)?.with_connect(connect))
+}
+
 /// Reads the whole catalog (ST-1). A `depth` limits that of octree sources
 /// (FX-6).
 ///

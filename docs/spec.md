@@ -5175,7 +5175,23 @@ the filters of cells, whose needs are in their own requirements.
   whose centre is in no triangle that is kept, or whose chunk has no
   triangulation, is no data, and counts in the warning of ST-11 when that is not
   sure. `window`, `method` and `default_value` have no meaning here and are
-  errors.
+  errors, as is a `filter`: the points are those of the triangulation.
+
+  A chunk writes cells of its aligned core region (DM-30) that the mask of a
+  circle leaves (DM-31), and in a merged raster each cell has one chunk that
+  writes it and counts it. Aligned regions overlap where an edge of a chunk lies
+  within a cell, and no point says whose the cell is: it is that of the first
+  chunk, in the order of the catalog, whose core region holds its centre, and
+  otherwise that of the first that has it. Behind a matrix that keeps distances
+  the centre is taken back first, and a chunk has only the cells that touch its
+  core region, not all of the box around it. In files written per chunk every
+  chunk writes and counts all of its own. A cell of a merged raster that lies in
+  the region of no chunk, as in a gap between the files of a run by file, is no
+  data, as in lasR, and is not counted: no buffer would change it (OQ-339).
+
+  For later stages (EN-32) the window has the value of every cell of the chunk
+  with its buffer, the mask of a circle not applied. Its complete cells (DM-30)
+  are the largest block of cells that are all sure.
 - **ST-13.** `transform_with` a raster or a triangulation. `operator` is `-`,
   `+` or `=`. The value goes to Z, or to `store_in_attribute`, which `=` needs
   and which must be an attribute of type `i32` or `f64`, as in lasR. An `i32`
@@ -6273,6 +6289,7 @@ they stay cheap:
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
 | OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Recommended: (b). Answered on 2026-12-24 (D336): (b) | Answered; built |
+| OQ-339 | A cell of the merged raster of a triangulation that lies in the region of no chunk (ST-12): in a run by file, the gaps between files that do not touch, of less than a cell or of kilometres. In one chunk a triangle can span the gap and give it a value. Options: (a) no data, as in lasR, not counted in the warning of ST-11, which names a `buffer` that would not help, as built; (b) no data, with a warning of its own that counts them; (c) the nearest chunk writes them, so that the raster is that of one chunk, at the price of long triangles over what was never flown. Recommended: (a) | Open, recommendation built |
 | OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
 
 ## 15. References
@@ -8382,3 +8399,10 @@ P3b-4, first part, `triangulate` (2026-12-24):
   matrices that keep distances only within 10⁻⁶.
 - New: OQ-338, equal points when an attribute other than Z is interpolated,
   answered by D336.
+
+P3b-4, second part, `rasterize` with `connect` (2026-12-24):
+
+- ST-12 says which chunk writes and counts a cell that several have, what a cell
+  between the chunks holds, what a `filter` means there, and what later stages
+  see.
+- New: OQ-339, the cells of gaps between files.

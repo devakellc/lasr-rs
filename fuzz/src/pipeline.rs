@@ -57,25 +57,9 @@ pub const WAITING: &[(&str, &[&str])] = &[
         &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
     ),
     (
-        "`rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "dtm_attribute",
-            "dtm_chunks",
-            "dtm_collinear",
-            "dtm_lattice",
-            "dtm_max_edge",
-            "dtm_no_ground",
-            "dtm_topography",
-        ],
-    ),
-    (
-        "`rasterize` with `connect` (P3b-4), then `transform_with` its raster (P3b-5)",
-        &["normalize_raster"],
-    ),
-    (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
+            "chm_tin_first",
             "focal_functions",
             "focal_small_cells",
             "focal_window",
@@ -342,9 +326,13 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
             | Operation::LoadMatrix { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
     );
-    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+    if matches!(
+        stage.operation(),
+        Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
+    ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else {
         assert_eq!(stage.connect(), None);
@@ -455,6 +443,10 @@ fn check(stage: &Stage, element: &Value) {
         } => {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
+        }
+        Operation::RasterizeTriangulation { res } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert!(stage.connect().is_some());
         }
         Operation::Rasterize {
             res,

@@ -48,9 +48,6 @@ const USER_CODE: Unsupported = Unsupported::NotPlanned("it runs R or Python code
 /// `type`.
 pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an object of R");
 
-/// Of `rasterize` with `connect`.
-pub(super) const TRIANGULATION: Unsupported = Unsupported::Planned(3);
-
 /// Of `triangulate` with an `output`.
 pub(super) const VECTORS: Unsupported = Unsupported::Planned(4);
 

@@ -6,11 +6,13 @@ use std::io::{self, BufWriter};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lasr_algo::StageFilter;
+use lasr_algo::{Matrix, StageFilter};
 use lasr_core::{Crs, Grid, PointCloud, ReadTiles, Tile};
 use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
+use super::Triangulation;
+use super::interpolate::{Interpolated, Neighbours, Writer, Writes};
 use crate::describe::Description;
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
@@ -18,8 +20,8 @@ use crate::pipeline::Operation;
 use crate::plan;
 use crate::printable;
 use crate::raster::{
-    ChunkCells, Cloud, FileCells, Layout, MergedCells, Metrics, Moved, Patch, RasterWindow, Store,
-    store_memory,
+    ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Moved, Patch, RasterWindow,
+    Store, store_memory,
 };
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
@@ -50,6 +52,9 @@ pub(super) struct Rasterize<'p, 'c> {
 enum Makes<'c> {
     /// `rasterize`: metrics, of the points that the filter has.
     Metrics(Metrics, Option<&'c StageFilter>),
+    /// `rasterize` with `connect`: the values of a triangulation (ST-12), behind these
+    /// matrices.
+    Triangles(Option<Matrix>),
 }
 
 impl Makes<'_> {
@@ -57,12 +62,18 @@ impl Makes<'_> {
     fn names(&self) -> &[String] {
         match self {
             Self::Metrics(metrics, _) => metrics.names(),
+            // lasR gives its band no name.
+            Self::Triangles(_) => {
+                static ONE: [String; 1] = [String::new()];
+                &ONE
+            }
         }
     }
 
     fn layout(&self, grid: Grid) -> Result<Layout, lasr_core::Error> {
         match self {
             Self::Metrics(metrics, _) => metrics.layout(grid),
+            Self::Triangles(_) => Layout::new(grid, [(String::new(), Merge::First)]),
         }
     }
 }
@@ -93,6 +104,8 @@ struct Mosaic {
 /// The raster of the run.
 struct Merged {
     cells: MergedCells,
+    /// Of the values of a triangulation, which chunk writes which cell.
+    neighbours: Option<Neighbours>,
     layout: Layout,
     file: GeoTiffPlan,
     path: OutputPath,
@@ -110,14 +123,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         warnings: &mut Vec<String>,
     ) -> Result<Option<Self>, Refusal> {
         let (plan, index, stage) = (setup.plan(), setup.index(), setup.stage());
-        let Operation::Rasterize {
-            res,
-            window,
-            method,
-            default_value,
-        } = stage.operation()
-        else {
-            return Ok(None);
+        let (res, window) = match stage.operation() {
+            Operation::Rasterize { res, window, .. } => (*res, *window),
+            Operation::RasterizeTriangulation { res } => (*res, *res),
+            _ => return Ok(None),
         };
         if stage.output().is_none() && !setup.is_taken() {
             return Ok(None);
@@ -135,15 +144,20 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 return Err(reason.into());
             }
         }
-        // Also where a connection has the points loaded: the file is the same.
-        let streams = Description::of(stage).streams();
-        let metrics = Metrics::new(
-            method.names(),
-            method.set().clone(),
-            streams,
-            *default_value,
-        );
-        let makes = Makes::Metrics(metrics, stage.filter().of_stage());
+        let makes = match stage.operation() {
+            Operation::Rasterize {
+                method,
+                default_value,
+                ..
+            } => {
+                // Also where a connection has the points loaded: the file is the same.
+                let streams = Description::of(stage).streams();
+                let set = method.set().clone();
+                let metrics = Metrics::new(method.names(), set, streams, *default_value);
+                Makes::Metrics(metrics, stage.filter().of_stage())
+            }
+            _ => Makes::Triangles(setup.moved()),
+        };
         let crs = setup.crs()?;
         let owner = setup.name().to_string();
         let chunks = plan.chunks();
@@ -159,7 +173,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         };
         let independent = plan.pipeline().catalog().independent_files;
         let moved = moved_before(setup)?;
-        let of_run = || MergedCells::behind(chunks, moved, *res, *window, independent);
+        let of_run = || MergedCells::behind(chunks, moved, res, window, independent);
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -178,8 +192,14 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let mut claims = plan.claims();
                 claims.claim_beside(&owner, path, AUX)
             });
+            // Behind a matrix that tilts, regions do not say which cells they share.
+            let is_shared = match &makes {
+                Makes::Triangles(moved) => moved.is_none_or(|moved| moved.keeps_distances()),
+                Makes::Metrics(..) => false,
+            };
             To::Run(Box::new(Merged {
                 cells,
+                neighbours: is_shared.then(|| Neighbours::new(chunks)).flatten(),
                 layout,
                 file,
                 path: path.clone(),
@@ -187,7 +207,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 store: None,
             }))
         } else {
-            let cells = FileCells::new(chunks.buffer(), *res, *window).behind(moved);
+            let cells = FileCells::new(chunks.buffer(), res, window).behind(moved);
             // Whether a raster can be written goes by its sides and its tiles.
             let mut widest: Option<(u32, OutputPath, Grid)> = None;
             let mut largest: Option<(u64, OutputPath, Grid)> = None;
@@ -287,13 +307,13 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         &self,
         cells: &ChunkCells,
         points: &PointCloud,
+        (metrics, filter): (&Metrics, Option<&StageFilter>),
         of_core: bool,
         check: &(dyn Fn() -> Result<(), Error> + Sync),
     ) -> Result<Vec<Patch>, Error> {
-        let Makes::Metrics(metrics, filter) = &self.makes;
         let cloud = Cloud {
             points,
-            filter: *filter,
+            filter,
             metrics,
             layout: &self.layout(cells)?,
             cells,
@@ -315,6 +335,42 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let complete = windows.complete(chunk).map_err(of_grid)?;
         let layout = self.layout(&cells)?;
         Ok(RasterWindow::new(&cells, &complete, &layout, patches))
+    }
+
+    /// What the triangulation of a chunk gives to the cells that it writes, and to the
+    /// window for later stages.
+    fn interpolated(&self, chunk: &StageChunk<'_>, moved: Option<&Matrix>) -> Result<Part, Error> {
+        let made: &Triangulation = chunk.connected()?;
+        let check = || chunk.runner().check();
+        let mut part = Part::default();
+        if let Some(cells) = self.cells(chunk.plan())? {
+            let of_run = match &self.to {
+                To::Run(merged) => merged.neighbours.as_ref().map(|all| (all, &merged.cells)),
+                _ => None,
+            };
+            let others =
+                of_run.map(|(all, merged)| all.of(chunk.plan(), self.plan.chunks(), merged));
+            let others = others.transpose()?.unwrap_or_default();
+            let writer = Writer::new(cells, chunk.plan());
+            let writes = Writes::new(&writer, &others, moved);
+            let cells = writer.cells();
+            let block = cells.block();
+            let of = Interpolated::new(made, cells.grid(), block, |cell| writes.has(cell), check)?;
+            part.unsure = of.unsure();
+            let layout = self.layout(cells)?;
+            let patch = Patch::of_values(&layout, block.clone(), of.values);
+            part.patches.push(patch);
+        }
+        if let Some(windows) = &self.windows {
+            let cells = windows.around(chunk.plan()).map_err(of_grid)?;
+            let block = cells.block();
+            let of = Interpolated::new(made, cells.grid(), block, |_| true, check)?;
+            let (complete, layout) = (of.complete(block), self.layout(&cells)?);
+            let patch = Patch::of_values(&layout, block.clone(), of.values);
+            let window = RasterWindow::new(&cells, &complete, &layout, vec![patch]);
+            part.window = Some(window);
+        }
+        Ok(part)
     }
 
     /// Whether chunks add their cells to the raster of the run as they come: in a run
@@ -686,13 +742,19 @@ pub(super) struct State {
     gathered: Gathered,
     /// For later stages.
     window: Option<RasterWindow>,
+    /// Whether points came.
+    has_points: bool,
+    unsure: u64,
 }
 
 /// What the points of a call give.
+#[derive(Default)]
 pub(super) struct Part {
     patches: Vec<Patch>,
     /// For later stages: that of the whole chunk, whose points come in one call.
     window: Option<RasterWindow>,
+    /// The cells of a triangulation that the chunk writes and that are not sure.
+    unsure: u64,
 }
 
 /// What a chunk gives.
@@ -703,6 +765,7 @@ pub(super) struct Made {
     /// The file of the chunk, until it has its name.
     files: Option<Files>,
     name: Option<String>,
+    unsure: u64,
 }
 
 /// What the run made.
@@ -715,6 +778,8 @@ pub(super) struct Sum {
     /// The chunks that came to the stage, and those of them that failed.
     chunks: u64,
     failed: u64,
+    /// The cells of a triangulation that are not sure, in the chunks that write them.
+    unsure: u64,
 }
 
 impl Execute for Rasterize<'_, '_> {
@@ -727,8 +792,7 @@ impl Execute for Rasterize<'_, '_> {
         let outputs = self.plan.outputs();
         let stages = self.plan.pipeline().stages().iter().enumerate();
         let rasters = stages.filter(|(index, stage)| {
-            matches!(stage.operation(), Operation::Rasterize { .. })
-                && outputs.of_run(*index).is_some()
+            stage.operation().makes_raster() && outputs.of_run(*index).is_some()
         });
         self.limit = store_memory(run.budget, rasters.count());
         self.keep_going = run.keep_going;
@@ -775,30 +839,44 @@ impl Execute for Rasterize<'_, '_> {
             store,
             gathered: Gathered::default(),
             window: None,
+            has_points: false,
+            unsure: 0,
         })
     }
 
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Part, Error> {
+        let (metrics, filter) = match &self.makes {
+            Makes::Metrics(metrics, filter) => (metrics, *filter),
+            Makes::Triangles(moved) => return self.interpolated(chunk, moved.as_ref()),
+        };
         if self.goes_by_sources && chunk.keeps_places() && points.source_places().is_none() {
             return Err(Error::Misused("points without the places of their sources"));
         }
         let check = || chunk.runner().check();
         let of_core = matches!(self.to, To::Run(_));
         let cells = self.cells(chunk.plan())?;
-        let patches = cells.map(|cells| self.patches(&cells, points, of_core, &check));
+        let patches =
+            cells.map(|cells| self.patches(&cells, points, (metrics, filter), of_core, &check));
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
-            let patches = self.patches(&cells, points, false, &check)?;
+            let patches = self.patches(&cells, points, (metrics, filter), false, &check)?;
             self.window(windows, chunk.plan(), patches)
         });
         Ok(Part {
             patches: patches.transpose()?.unwrap_or_default(),
             window: window.transpose()?,
+            unsure: 0,
         })
     }
 
     fn take(&self, _: &StageChunk<'_>, state: &mut State, part: Part) -> Result<(), Error> {
-        let Part { patches, window } = part;
+        let Part {
+            patches,
+            window,
+            unsure,
+        } = part;
+        state.has_points = true;
+        state.unsure += unsure;
         // Its points came in one call: the run is loaded.
         state.window = window.or(state.window.take());
         let Some(cells) = &state.cells else {
@@ -820,12 +898,19 @@ impl Execute for Rasterize<'_, '_> {
         Ok(())
     }
 
-    fn end(&self, chunk: &StageChunk<'_>, state: State) -> Result<Made, Error> {
+    fn end(&self, chunk: &StageChunk<'_>, mut state: State) -> Result<Made, Error> {
+        if let (Makes::Triangles(moved), false) = (&self.makes, state.has_points) {
+            // Its cells have no value, and are not sure all the same.
+            let part = self.interpolated(chunk, moved.as_ref())?;
+            self.take(chunk, &mut state, part)?;
+        }
         let State {
             cells,
             store,
             gathered,
             window,
+            has_points: _,
+            unsure,
         } = state;
         if let Some(windows) = &self.windows {
             // Also of a chunk without points.
@@ -835,6 +920,7 @@ impl Execute for Rasterize<'_, '_> {
         let To::Chunks { aux, vrt, .. } = &self.to else {
             return Ok(Made {
                 gathered: cells.map(|cells| (cells, gathered)),
+                unsure,
                 ..Made::default()
             });
         };
@@ -854,6 +940,7 @@ impl Execute for Rasterize<'_, '_> {
         }
         Ok(Made {
             files: Some(files),
+            unsure,
             ..Made::default()
         })
     }
@@ -891,6 +978,7 @@ impl Execute for Rasterize<'_, '_> {
         match made {
             Some(made) => {
                 sum.names.extend(made.name);
+                sum.unsure += made.unsure;
                 sum.listed
                     .extend(made.files.map(|files| (chunk.place(), files)));
             }
@@ -900,6 +988,15 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
+        if sum.unsure > 0 {
+            let width = self.plan.chunks().buffer().width();
+            run.warn(format!(
+                "{} cells of the raster are not sure: points that their chunks did not read could \
+                 change their values, or that they have none; a `buffer` larger than {width} makes \
+                 them fewer",
+                sum.unsure
+            ));
+        }
         let merged = match &self.to {
             To::Nothing => return Ok(()),
             To::Run(merged) => merged,

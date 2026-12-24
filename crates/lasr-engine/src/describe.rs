@@ -342,6 +342,12 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                 let values = CELL * method.names().len() as f64;
                 description.memory.product_per_area = values / (res * res);
             }
+            if let (true, Operation::RasterizeTriangulation { res }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                description.memory.product_per_area = CELL / (res * res);
+                description.memory.per_area += SURE / (res * res);
+            }
             if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
@@ -371,7 +377,7 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
-        Operation::Rasterize { res, .. } => Some(*res),
+        Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => Some(*res),
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -412,6 +418,9 @@ const POINT_OF_CELL: f64 = 8.0;
 /// A value of a band.
 const CELL: f64 = 4.0;
 
+/// Whether the value of a cell is sure.
+const SURE: f64 = 1.0;
+
 /// The row and the column of a cell of a `raster::Patch` that has not all cells of
 /// a block.
 const CELL_OF_PATCH: f64 = 8.0;
@@ -423,7 +432,7 @@ impl Description {
     /// That of a stage.
     pub fn of(stage: &Stage) -> Self {
         let operation = stage.operation();
-        let is_raster = matches!(operation, Operation::Rasterize { .. });
+        let is_raster = operation.makes_raster();
         let files = Files::of(stage.output(), is_raster);
         let filter = stage.filter();
         let mut description = Self {
@@ -553,6 +562,20 @@ impl Description {
                         d.memory.patch_per_point = met * (CELL_OF_PATCH + values);
                     }
                 }
+            }
+            Operation::RasterizeTriangulation { res } => {
+                // On top of that of the triangulation: a cell can lie so far beyond the
+                // core region.
+                d.buffer = Some(buffer(*res, *res, files));
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("rasterize");
+                d.loads = Some(Loads::Connection);
+                d.memory.per_area = match files {
+                    Files::None => 0.0,
+                    Files::Merged => CELL + SURE,
+                    // The patch of the chunk and what it is merged into.
+                    Files::PerChunk => 2.0 * CELL + SURE,
+                } / (res * res);
             }
             Operation::Triangulate { attribute, .. } => {
                 let z = canonical::Z;

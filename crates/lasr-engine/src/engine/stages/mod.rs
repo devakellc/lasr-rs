@@ -4,6 +4,7 @@
 mod attributes;
 mod delete;
 mod info;
+mod interpolate;
 mod matrix;
 mod rasterize;
 mod summarise;
@@ -104,7 +105,7 @@ pub(super) fn made<'p, 'c: 'p>(
             max_edge,
             attribute,
         } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
-        Operation::Rasterize { .. } => {
+        Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),
