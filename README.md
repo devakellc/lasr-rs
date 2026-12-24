@@ -3,11 +3,12 @@
 A rewrite of the [lasR](https://github.com/r-lidar/lasR) point cloud
 processing engine in Rust.
 
-Status: phase 1 of the plan. `lasr info` prints the headers of LAS, LAZ and COPC
-files, virtual point clouds and EPT datasets, on this machine, over HTTP or on
-S3, and of the files of local directories. A file or a directory that is missing
-or cannot be read is named on standard error and does not hide the others; the
-exit status is then 1. No pipeline runs yet.
+Status: phase 1 of the plan is done, and phase 2a, the engine, is under way.
+`lasr info` prints the headers of LAS, LAZ and COPC files, virtual point clouds
+and EPT datasets, on this machine, over HTTP or on S3, and of the files of local
+directories. A file or a directory that is missing or cannot be read is named on
+standard error and does not hide the others; the exit status is then 1. No
+pipeline runs yet.
 
 ```sh
 lasr info tiles/ --json

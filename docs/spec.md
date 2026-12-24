@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Status | Draft 5, phase 1: draft 4 with the reference moved to lasR v0.23, the decisions since and what the packages of phase 1 built (appendix C) |
-| Date | 2026-12-23 |
+| Status | Draft 5, at the end of phase 1: draft 4 with the reference moved to lasR v0.23, the decisions since and what the packages of phase 1 built (appendix C) |
+| Date | 2026-12-24 |
 | Working name | `lasr-rs` (binary `lasr`) |
 | Reference implementation | lasR, tag `v0.23`, commit `c16f7aa9` (2026-12-19), the head of `devel` that day |
 | Reference for COPC writing | lasR, branch `copc-stack`, commit `4c33c16a` (2026-10-01), the head of lasR pull request 341 |
@@ -235,6 +235,7 @@ with evidence; the step is named.
 | D186 | `lasr info` over many files of a server that is overloaded or failing | A file whose request still fails after all the retries of IO-9 with 408, 429, 500, 502, 503 or 504 counts among the 3 in a row of D168, as one that gets no answer does. An answer that says something of the file, such as 404, 403 or 410, or a file that is damaged or none, still ends the row, and a server that has given a file is never given up. The message of the files that are not asked for says what happened (IO-45, CL-4). As built before, 1,000 files took about 35 minutes. Answers OQ-130 with option (b). D187 widens it | Main session, 2026-12-23, on the owner's delegation of that day |
 | D187 | `lasr info` over many files of a server that does not finish its answers, and any other failure that lasts | Every request for a file that still fails after all its retries counts among the 3 in a row of D168, whatever the reason, since it says nothing of the file: no answer, the statuses of D186, a lost connection, a body that stops or is cut. What is not retried still ends the row: 404, 403 and 410, a file that is damaged or none, a length that changed. The message says what happened, and does not call a server overloaded that stops in the middle of its answers (IO-45, CL-4). As built before, 1,000 files would have taken about 37 hours (calculated). Answers OQ-131 with option (b) | Main session, 2026-12-23, on the owner's delegation of that day |
 | D188 | The names in a VPC on this machine or on S3 | They are plain paths and the locations of IO-2, as built (IO-46): a name with `%20` for a space is a file that is not found, an error that names the file, and a `file://` URL is refused, an error that names the VPC, the number of the feature and the scheme, and on purpose not the `href` (IO-4), so that nothing is lost silently. It is looked at again when such a VPC is met. Answers OQ-54 with option (a) for a VPC that is not read over HTTP, for which D107 does | Main session, 2026-12-23, on the owner's delegation of that day |
+| D189 | The end of phase 1 without the owner's read of a private S3 bucket | Phase 1 ends, and the owner makes the read later (P1-6). Until then the read of the S3 server of the nightly workflow, a fork of MinIO (D97), stands in, as the plan allows, and the plan names the gap: S3 itself has not been read with real credentials, as far as is recorded (section 5, Exit). Nothing in phase 2a waits for it | User, 2026-12-24 |
 
 ## 2. Terms
 
@@ -6382,3 +6383,6 @@ P1-12 closes the texts of phase 1 (2026-12-23):
   reader of COPC reads a file that is warned of; IO-45 that only a refusal of
   S3 counts as an answer that is not finished; and IO-4 that the `Debug` of a
   location shows no secret, which that of a local path did.
+
+Phase 1 ended on 2026-12-24 (D189), without the owner's read of a private S3
+bucket, which is still to come (section P1-6 of `docs/benchmarks.md`).
