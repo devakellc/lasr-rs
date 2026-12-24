@@ -41,10 +41,11 @@ fn say(file: &Arc<Vec<u8>>, tag: &str, date: &str) -> Told {
 
 /// Sources, the catalog of the file at [`PATH`] as `rule` gives it, and the file.
 struct Opened {
-    server: TestServer,
     sources: ByteSources,
     catalog: Catalog,
     file: LasFile,
+    /// Dropped last, once nothing holds a connection to it.
+    server: TestServer,
 }
 
 fn open(ceiling: usize, rule: impl Fn(u64) -> Told + Send + Sync + 'static) -> Opened {

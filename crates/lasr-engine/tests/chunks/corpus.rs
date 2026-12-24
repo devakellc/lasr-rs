@@ -10,6 +10,15 @@ use serde_json::{Value, json};
 use super::golden;
 use super::made::{Made, byte_sources, places};
 
+/// A path as a document of the corpus takes it in the place of a placeholder:
+/// without what Windows puts before a canonical path, which then takes no `/`,
+/// and the documents have one after the placeholder.
+pub fn quoted(path: PathBuf) -> String {
+    let path = path.to_str().unwrap();
+    let text = json!(path.strip_prefix(r"\\?\").unwrap_or(path)).to_string();
+    text[1..text.len() - 1].to_owned()
+}
+
 /// The document of a case, its placeholders replaced.
 pub fn document(id: &str) -> Pipeline {
     let folder = if id.starts_with("hw_") {
@@ -18,13 +27,6 @@ pub fn document(id: &str) -> Pipeline {
         ""
     };
     let path = golden::path(&format!("tests/corpus/{folder}{id}.json"));
-    let quoted = |path: PathBuf| {
-        // Without what Windows puts before a canonical path, which then takes no
-        // `/`, and the documents have one after the placeholder.
-        let path = path.to_str().unwrap();
-        let text = json!(path.strip_prefix(r"\\?\").unwrap_or(path)).to_string();
-        text[1..text.len() - 1].to_owned()
-    };
     let mut text = std::fs::read_to_string(path).unwrap();
     text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
     if text.contains("@DATA@") {

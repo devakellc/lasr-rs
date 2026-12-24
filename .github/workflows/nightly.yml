@@ -1,14 +1,19 @@
 # Jobs that need a nightly toolchain or a long time (plan 2.5).
 name: Nightly
 
-# Started by hand: it has no schedule. The jobs have the substance now that one
-# was to wait for, but its runs would use billed minutes, so whether there is
-# one, and how often, is the owner's to decide.
+# Every night on main, which costs nothing while the repository is public, and
+# by hand for a branch:
+#   gh workflow run nightly.yml --ref <branch>
 # A long run of the fuzz targets alone, an hour each:
 #   gh workflow run nightly.yml --ref <branch> -f fuzz_seconds=3600 -f fuzz_only=true
 # The reads from an S3 server alone:
 #   gh workflow run nightly.yml --ref <branch> -f s3_only=true
+# The corpus through lasR and the tests of the large fixtures alone, for a
+# branch that is to be merged:
+#   gh workflow run nightly.yml --ref <branch> -f reference_only=true
 on:
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       fuzz_seconds:
@@ -17,6 +22,10 @@ on:
         default: 300
       fuzz_only:
         description: Run the fuzz targets only, and no other job
+        type: boolean
+        default: false
+      reference_only:
+        description: Run the corpus through lasR and the tests of the large fixtures only
         type: boolean
         default: false
       s3_only:
@@ -33,7 +42,7 @@ env:
 jobs:
   miri:
     name: Miri on lasr-core
-    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -113,11 +122,6 @@ jobs:
       - run: tools/reference/run.sh info --check
       # What lasR, PDAL and LAStools read from files that lasr-rs wrote.
       - run: tools/reference/run.sh written --check
-      # The tests that need lasR's large fixtures, fetched above, and not
-      # those that need the network.
-      - run: cargo test --workspace -- --ignored large_fixtures
-        env:
-          LASR_RS_DATA: ${{ github.workspace }}/data
       - name: Keep the runs and the regenerated golden files
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -133,6 +137,23 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The tests that need lasR's large fixtures, and not those that need the
+  # network. A job of its own, since they need no lasR and take as long as
+  # everything above.
+  large:
+    name: Tests of the large fixtures
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 tools/data/fetch.py --group lasr
+      - run: cargo test --workspace -- --ignored large_fixtures
+        env:
+          LASR_RS_DATA: ${{ github.workspace }}/data
+
   # Reads through lasr-io from an S3 server that is not ours, with signed
   # requests (IO-18 to IO-21, crates/lasr-io/tests/s3_store.rs). A job of its
   # own beside the one above: it needs neither lasR nor its image, and takes a
@@ -144,7 +165,7 @@ jobs:
   # alone.
   s3:
     name: Read from an S3 server
-    if: ${{ !inputs.fuzz_only }}
+    if: ${{ !inputs.fuzz_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -262,7 +283,7 @@ jobs:
   # that the remote benchmark reads; the test names it.
   public-server:
     name: Read 64 bytes of public USGS data from AWS
-    if: ${{ !inputs.fuzz_only && !inputs.s3_only }}
+    if: ${{ !inputs.fuzz_only && !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -305,7 +326,7 @@ jobs:
   # another name, fuzz-corpus-failed-<target>, from which no run starts.
   fuzz-targets:
     name: List the fuzz targets
-    if: ${{ !inputs.s3_only }}
+    if: ${{ !inputs.s3_only && !inputs.reference_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
