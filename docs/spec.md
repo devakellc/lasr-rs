@@ -5619,8 +5619,8 @@ classes. Its buffer need is in the table of 8.3.
     without `Classification`, as for `edit_attribute`.
   - The estimate of a chunk (EN-24) counts the cloth over its core and its
     buffer, at most the largest that can be made; a chunk whose points lie
-    beyond the box that its source declares counts with the larger cloth from
-    then on.
+    beyond the box that its source declares counts from then on with what the
+    larger cloth takes beyond that, on top of all else that it holds.
 
 ## 9. Command line
 

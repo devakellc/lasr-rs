@@ -1015,6 +1015,15 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The bytes that the estimate of a chunk has for its cloths (ST-18): those of the
+    /// largest, since each goes with its stage.
+    pub(crate) fn cloth_memory(&self, chunk: &Chunk) -> u64 {
+        let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
+        let all = self.descriptions.iter().enumerate().take(stopped);
+        let cloths = all.filter_map(|(stage, d)| Some(self.cloth(stage, chunk, &d.memory.cloth?)));
+        cloths.max().unwrap_or(0)
+    }
+
     /// The bytes of the cloth of the stage at a place over a chunk and its buffer
     /// (ST-18), where a matrix has moved the points included.
     fn cloth(&self, stage: usize, chunk: &Chunk, of: &csf::Parameters) -> u64 {
@@ -1101,7 +1110,6 @@ impl<'c> ReadPlan<'c> {
         let schemas = checks::schemas(self.pipeline, schema.schema());
         let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
         let mut products = 0.0;
-        let mut cloth = 0;
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         let all = schemas.iter().zip(&self.descriptions).enumerate();
         for (index, (schema, d)) in all.take(stopped) {
@@ -1124,8 +1132,6 @@ impl<'c> ReadPlan<'c> {
                 cells += all;
             }
             products += d.memory.product_per_point;
-            // It goes with its stage: they are never there together.
-            cloth = cloth.max(d.memory.cloth.map_or(0, |of| self.cloth(index, chunk, &of)));
         }
         // Products stay, whichever stage needs most.
         per_point += held + products + places;
@@ -1135,7 +1141,7 @@ impl<'c> ReadPlan<'c> {
             Mode::Loaded => reads.kept,
         };
         let batch = points * per_point + decoding;
-        let memory = batch + cells + cloth as f64;
+        let memory = batch + cells + self.cloth_memory(chunk) as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),

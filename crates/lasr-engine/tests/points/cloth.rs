@@ -28,7 +28,7 @@ use super::{engine, pruning::Rng};
 /// 3002 points of ten classes on 32 m.
 const FILE: &str = "tests/data/synthetic/pdrf6/dataset.las";
 
-/// What a stage `nothing` does here instead, by its place in the pipeline.
+/// What a stage `nothing` or `transform_with` does here instead, by its place in the pipeline.
 type Hook<'h> = &'h (dyn Fn(usize, &StageChunk<'_>, &mut PointCloud) -> Result<(), Error> + Sync);
 
 /// Runs these stages on that file, by a grid of this size, and gives the points that
@@ -71,7 +71,11 @@ fn run_hooked(
     assert_eq!(plan.mode(), Mode::Loaded);
     let kept = Mutex::default();
     let own = |setup: &Setup<'_, '_>| {
-        if matches!(setup.stage().operation(), Operation::Nothing { .. }) {
+        let operation = setup.stage().operation();
+        if matches!(
+            operation,
+            Operation::Nothing { .. } | Operation::TransformWith { .. }
+        ) {
             let index = setup.index();
             return Some(Own::new(Points(
                 move |chunk: &StageChunk<'_>, points: &mut PointCloud| hook(index, chunk, points),
@@ -374,51 +378,70 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
     assert!((wide..wide + 200_000).contains(&more), "{more} for {wide}");
 }
 
-/// EN-24: a cloth over points beyond the box of the chunk counts with what it takes, the
-/// points and what is made of them included.
+/// EN-24: a cloth over points beyond the box of the chunk counts with what it takes
+/// beyond that of the estimate, on top of all else that the chunk holds, as a raster that
+/// a later stage takes.
 #[test]
 fn a_cloth_that_is_larger_than_the_plan_says_counts_with_that() {
     let nothing = json!({"algoname": "nothing", "loop": true});
     let stage = cloth(json!({"iterations": 1}));
-    let counted = Mutex::new(Vec::new());
-    let hook = |index: usize, chunk: &StageChunk<'_>, points: &mut PointCloud| {
-        if index == 1 {
-            // 2 km to the east.
-            let scale = points.schema().coordinates()[0].scale();
-            let ValuesMut::I32(x) = points.values_mut(0) else {
-                panic!("X is stored in 32 bits")
-            };
-            x[0] += (2000.0 / scale) as i32;
-        }
-        let at = Coordinates::of(points);
-        let ends = |axis: usize| {
-            let values = (0..points.len()).map(|point| at.at(point)[axis]);
-            values.fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), v| {
-                (min.min(v), max.max(v))
-            })
+    let alone = vec![nothing.clone(), stage.clone(), nothing.clone()];
+    let with_raster = vec![
+        json!({"algoname": "rasterize", "uid": "r", "res": 0.1, "window": 0.1, "method": ["max"]}),
+        json!({"algoname": "transform_with", "connect": "r"}),
+        json!({"algoname": "summarise"}),
+        stage,
+        nothing,
+    ];
+    let mut held = Vec::new();
+    // The buffer: 5 cells of the cloth, and the cells of the raster.
+    for (stages, first, buffer) in [(alone, 1, 2.5), (with_raster, 2, 2.7)] {
+        let counted = Mutex::new(Vec::new());
+        let hook = |index: usize, chunk: &StageChunk<'_>, points: &mut PointCloud| {
+            let mut cloth = 0;
+            if index == first {
+                // 2 km to the east.
+                let scale = points.schema().coordinates()[0].scale();
+                let ValuesMut::I32(x) = points.values_mut(0) else {
+                    panic!("X is stored in 32 bits")
+                };
+                x[0] += (2000.0 / scale) as i32;
+                let at = Coordinates::of(points);
+                let ends = |axis: usize| {
+                    let values = (0..points.len()).map(|point| at.at(point)[axis]);
+                    values.fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), v| {
+                        (min.min(v), max.max(v))
+                    })
+                };
+                let ((xmin, xmax), (ymin, ymax)) = (ends(0), ends(1));
+                let found = BoundingBox::new(xmin, ymin, xmax, ymax).unwrap();
+                let core = chunk.plan().core().bounds().unwrap();
+                let planned = BoundingBox::new(
+                    core.xmin() - buffer,
+                    core.ymin() - buffer,
+                    core.xmax() + buffer,
+                    core.ymax() + buffer,
+                );
+                let [found, planned] =
+                    [found, planned.unwrap()].map(|b| csf::memory(&b, &Cloth::default()));
+                assert!(found > planned);
+                cloth = found - planned;
+            }
+            let now = chunk.runner().counted();
+            counted.lock().unwrap().push((now, cloth));
+            Ok(())
         };
-        let ((xmin, xmax), (ymin, ymax)) = (ends(0), ends(1));
-        let bounds = BoundingBox::new(xmin, ymin, xmax, ymax).unwrap();
-        let attributes = points.schema().attributes().iter();
-        let width: usize = attributes.map(|a| a.storage().size()).sum();
-        // The flags; three coordinates and whether each point is ground.
-        let needed = points.len() * (width + 1 + 3 * 8 + 1);
-        let needed = csf::memory(&bounds, &Cloth::default()) + needed as u64;
-        counted
-            .lock()
-            .unwrap()
-            .push((chunk.runner().counted(), needed));
-        Ok(())
-    };
-    let stages = [nothing.clone(), stage, nothing];
-    let (ended, _, _) = run_hooked(ONE, &stages, 2, &|| None, &hook).unwrap();
-    assert!(ended.message.is_none(), "{:?}", ended.message);
-    let counted = counted.into_inner().unwrap();
-    let [(before, needed), (after, _)] = counted[..] else {
-        panic!("{counted:?}")
-    };
-    assert!(before < needed, "{before} of {needed}");
-    assert_eq!(after, needed);
+        let (ended, _, _) = run_hooked(ONE, &stages, 2, &|| None, &hook).unwrap();
+        assert!(ended.message.is_none(), "{:?}", ended.message);
+        let counted = counted.into_inner().unwrap();
+        let [(before, more), (after, _)] = counted[..] else {
+            panic!("{counted:?}")
+        };
+        assert_eq!(after, before + more);
+        held.push(before);
+    }
+    // 320 cells on a side, of 4 bytes.
+    assert!(held[1] > held[0] + 400_000, "{held:?}");
 }
 
 /// A coordinate that is not finite is told with the place of its point in the chunk,
