@@ -370,6 +370,7 @@ with evidence; the step is named.
 | D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that a reader never finds a VRT that shows old and new files together. For that an older VRT of the same name is taken away before the first of the files that it may list is replaced: a run that is killed among the renames, or whose rename fails, then leaves no VRT, and in the second case the error says how many files are new. Where nothing was replaced yet, the older one is put back. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D329 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split | It is cut like others: with chunks of any kind the threshold is that of each, and a whole EPT dataset as one chunk may not fit in memory. The split target is a fixed number of points, so the classes are the same on every machine. The text on the stage for users says that the size of the chunks takes part in the threshold. Answers OQ-313 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D358 | What a chunk counts with when stages that lead delete points (EN-26) | As if they deleted nothing, before the chunk and while it runs, as for a filter of the reader. The run stays within its budget, and where most points go fewer chunks run at once than would fit. If a run that matters is seen to wait for it, a chunk counts with less once its points are together, option (c). Answers OQ-314 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D376 | Which stages of a loaded run lead (EN-26) | Those up to the last one that can delete points, counted before the first that adds an attribute. Where nothing can be deleted nothing leads, and a run is as it was before there were such stages. Only what is deleted makes a chunk smaller; what is added to the batches makes them larger, and the memory that they took stays with the allocator beside the chunk: `add_rgb` on one tile took 2.7 GiB instead of 2.2 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4168,21 +4169,24 @@ Before reading any point the planner decides what to read and how.
   did, those count that the run had come to, which depends on time.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
-  The stages at the start of the pipeline, up to the first that cannot lead,
-  do their work before that, on each batch as it is decoded, and only what
-  they leave comes into the cloud: a point that `delete_points` removes there
-  costs no more memory than one that the filter of the reader drops. A stage
-  leads when it can stream, its result does not depend on the order of the
-  points, it makes neither a raster nor a file of points, whose bytes would go
-  by the batches, and keeps nothing for each point: `delete_points`, the
-  stages that edit, add and remove attributes, `summarise` without metrics,
-  `info`, `set_crs`, `load_matrix`, `transform_with` a matrix, `stop_if` and a
-  `nothing` that streams. The run gives what it would without this, but for
-  its times. In work at once are as many units as the memory for chunks
-  allows, one at least; of a chunk that is beyond it with one (EN-25), as many
-  as take an eighth of what the rest of the chunk does. What they took a stage
-  may use once all are decoded: `rasterize` does for cells that hold a large
-  part of the points.
+  The stages at the start of the pipeline that can lead, up to the last of them
+  that can delete points, do their work before that, on each batch as it is
+  decoded, and only what they leave comes into the cloud: a point that
+  `delete_points` removes there costs no more memory than one that the filter of
+  the reader drops. None leads from the first on that adds an attribute, and
+  none at all where nothing can be deleted (D376). A stage can lead when it can
+  stream, its result does not depend on the order of the points, it makes
+  neither a raster nor a file of points, whose bytes would go by the batches,
+  and keeps nothing for each point: `delete_points`, the stages that edit, add
+  and remove attributes, `summarise` without metrics, `info`, `set_crs`,
+  `load_matrix`, `transform_with` a matrix, `stop_if` and a `nothing` that
+  streams. The run gives what it would without this, but for its times, and but
+  for a chunk that has two errors: that of a stage which leads comes before that
+  of a damaged unit behind it. In work at once are as many units as the memory
+  for chunks allows, one at least; of a chunk that is beyond it with one
+  (EN-25), as many as take an eighth of what the rest of the chunk does. What
+  they took a stage may use once all are decoded: `rasterize` does for cells
+  that hold a large part of the points.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
   and is dropped. Batches of one chunk are processed in parallel. Memory is
   proportional to the batch size and the thread count, not to the chunk: a
@@ -8722,4 +8726,4 @@ P3c-4, the stages at the start of a loaded run on the batches (2026-12-24):
 - EN-26 says which stages lead, and that the result is that without it. EN-24 says
   what a chunk is estimated to hold then, and 6.5 what calls these stages get.
 - EN-49: the time of a stage that gets batches is a sum over calls at once.
-- New: OQ-314, answered by D358.
+- New: OQ-314, answered by D358. After the review: D376, how far the stages lead.

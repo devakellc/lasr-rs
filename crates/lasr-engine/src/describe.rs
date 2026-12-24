@@ -618,6 +618,12 @@ impl Description {
     /// of what they are given, a file or a raster: these get the chunk. So does one that
     /// keeps something for each point: a chunk may count with the points that come
     /// together alone (EN-24).
+    ///
+    /// Which of them do lead is up to the plan
+    /// ([`ReadPlan::in_batches`](crate::reads::ReadPlan::in_batches)).
+    ///
+    /// For the author of a stage: `points` of one that leads is called for each batch, so
+    /// that a warning given there comes once for each. Give it at the end of the chunk.
     pub fn can_lead(&self) -> bool {
         let is_file = matches!(self.product, Product::Raster(_) | Product::Points(_));
         let keeps_points = self.memory.product_per_point > 0.0;

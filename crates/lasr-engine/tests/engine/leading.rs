@@ -130,7 +130,7 @@ fn gave(
         settings.log_file = Some(&path);
     });
     assert!(ended.error.is_none(), "{:?}", ended.message);
-    assert!(!plain || plan.in_batches().len() == before);
+    assert!(!plain || plan.in_batches().is_empty());
     // As it is, and as JSON has it, which doubles a backslash.
     let in_json = json!(dir.text("")).to_string();
     let without_dir = |text: String| {
@@ -259,7 +259,16 @@ fn check(seeds: std::ops::Range<u64>) {
             json!({"algoname": "reader", "filter": ["Classification != 1"]}),
         ]);
         let mut stages: Vec<Value> = (0..1 + r.below(5)).flat_map(|_| leads(&mut r)).collect();
-        let first = stages[0]["algoname"].clone();
+        // Without one that deletes points none leads (D376).
+        if r.below(4) > 0 {
+            let filter = json!({"algoname": "filter", "filter": ["Intensity > 200"]});
+            stages.insert(r.below(stages.len() + 1), filter);
+        }
+        let mut before = stages.iter().take_while(|stage| {
+            let adds = ["add_attribute", "add_rgb"].map(Value::from);
+            !adds.contains(&stage["algoname"])
+        });
+        let is_led = before.any(|stage| stage["algoname"] == "filter");
         // The first that needs the chunk, and one that comes after it all the same.
         if r.below(3) == 0 {
             stages.push(json!({"algoname": "classify_with_ipf", "radius": 2, "n": 3}));
@@ -310,7 +319,7 @@ fn check(seeds: std::ops::Range<u64>) {
         }
         match plain {
             Ok(gave) => {
-                led += usize::from(first != "stop_if");
+                led += usize::from(is_led);
                 emptied += usize::from(gave.stages.iter().any(|(_, _, left)| *left == 0));
             }
             Err(_) => refused += 1,

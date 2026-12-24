@@ -291,12 +291,11 @@ fn counts_with_what_it_keeps(deletes: bool) {
                 let wait = all.wait_timeout_while(has_all.lock().unwrap(), LIMIT, |has| !*has);
                 assert!(*wait.unwrap().0, "chunk 1 did not run beside chunk 0");
             }
-            // In as many batches as there are.
-            ("lead", 1) => {
+            // All were taken, and only now the first ends: the third would wait if this
+            // one counted with what was read.
+            ("end", 1) if deletes => {
                 *has_all.lock().unwrap() = true;
                 all.notify_all();
-            }
-            ("end", 1) if deletes => {
                 assert!(begun.has(2, LIMIT), "chunk 2 waits for chunk 1");
             }
             ("points", 1) => {
@@ -323,6 +322,42 @@ fn counts_with_what_it_keeps(deletes: bool) {
     assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
     let kept = if deletes { 0 } else { u64::from(n) };
     assert_eq!(run.outcome.results, [Some(0), Some(kept), Some(0)]);
+}
+
+/// EN-41: a stage that leads gets each batch with its number, that of a streaming run.
+#[test]
+fn a_batch_has_its_number_where_stages_lead() {
+    let directory = directory();
+    let path = file(&directory, &grid(10), [0.0, 0.0, 100.0, 1.0], true);
+    let numbers = |streams: bool, step: &str| {
+        let files = [path.clone()];
+        let stages = stages(streams, false);
+        let input = Input::of(pipeline(&files, &json!({}), &json!({}), &stages));
+        let plan = input.plan();
+        assert_eq!(plan.mode() == Mode::Streaming, streams);
+        let all = Mutex::new(Vec::new());
+        let act = |at: &str, _: usize, batch: u64| {
+            if at == step {
+                all.lock().unwrap().push(batch);
+            }
+            Ok(())
+        };
+        let stages = Deletes {
+            does: !streams,
+            then: Do { act },
+        };
+        let pool = pool(2);
+        let runner = Runner::new(&pool, 1 << 30);
+        let run = run(&plan, &runner, RunSettings::default(), &[], &stages);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        let mut all = all.into_inner().unwrap();
+        all.sort_unstable();
+        all
+    };
+    let of_batches = numbers(true, "points");
+    assert!(of_batches.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(of_batches.len() > 1, "{of_batches:?}");
+    assert_eq!(numbers(false, "lead"), of_batches);
 }
 
 /// A chunk that runs counts with what it was let in with, corrected by the chunks
@@ -460,6 +495,38 @@ fn estimates_follow_what_others_kept() {
     }
 }
 
+/// EN-26, D376: the stages lead as far as the last that can delete points, before the
+/// first that adds an attribute.
+#[test]
+fn stages_lead_where_points_can_be_deleted() {
+    let directory = directory();
+    let path = file(&directory, &grid(1), [0.0, 0.0, 99.9, 0.0], false);
+    let delete = json!({"algoname": "filter", "filter": ["Z > 1"]});
+    let add = json!({"algoname": "add_attribute", "name": "more", "description": "x",
+        "data_type": "double"});
+    let remove = json!({"algoname": "remove_attributes", "names": ["Intensity"]});
+    let rgb = json!({"algoname": "add_rgb"});
+    let info = json!({"algoname": "info"});
+    let whole = json!({"algoname": "nothing", "read": true});
+    for (stages, expected) in [
+        (json!([whole]), 0),
+        (json!([remove, info, whole]), 0),
+        (json!([add, delete, whole]), 0),
+        (json!([rgb, delete, whole]), 0),
+        (json!([whole, delete]), 0),
+        (json!([delete, whole, delete]), 1),
+        (json!([delete, remove, info, whole]), 1),
+        (json!([remove, delete, info, delete, info, whole]), 4),
+        (json!([delete, rgb, delete, whole]), 1),
+    ] {
+        let files = [path.clone()];
+        let input = Input::of(pipeline(&files, &json!({}), &json!({}), &stages));
+        let plan = input.plan();
+        assert_eq!(plan.mode(), Mode::Loaded);
+        assert_eq!(plan.in_batches().len(), expected, "{stages}");
+    }
+}
+
 /// What the plan and the run take a chunk for when stages lead (EN-24, EN-26): all points
 /// that it keeps, as wide as these stages leave them, whatever they delete; and what
 /// the stages take themselves for the units in work alone.
@@ -489,21 +556,22 @@ fn estimates_of_a_run_with_leading_stages() {
     let [units, of_plain] = [&deleted, &plain].map(|e| e.decoding - e.reads.largest_bytes);
     assert!(units > of_plain, "{units} {of_plain}");
     assert_eq!(deleted.memory - plain.memory, units - of_plain);
-    // What was added stays with the points, and what was removed does not.
-    let added = of(json!([add(1), whole]));
-    // It is twice there while the units come together, where a coordinate was before.
-    assert_eq!(added.per_point, plain.per_point + 8.0 + 4.0);
-    let removed = of(json!([
-        add(1),
-        {"algoname": "remove_attributes", "names": ["more1"]},
-        whole
-    ]));
-    assert_eq!(removed.per_point, plain.per_point);
-    assert_eq!(removed.decoding, added.decoding);
+    // What adds an attribute leads no more, with what comes after it (D376): the units are
+    // as without it.
+    let added = of(json!([delete, add(1), delete, whole]));
+    let chunk = of(json!([whole, add(1), delete]));
+    assert_eq!(added.decoding, deleted.decoding);
+    assert_eq!(added.per_point, chunk.per_point);
     // Behind a stage that needs the chunk, each stage has all of its points.
-    let behind = of(json!([whole, add(1), delete]));
-    assert!(behind.per_point > added.per_point);
-    assert_eq!(behind.decoding, plain.decoding);
+    assert_eq!(chunk.decoding, plain.decoding);
+    assert!(chunk.per_point > plain.per_point);
+    // What was removed before does not come into the chunk.
+    let remove = json!({"algoname": "remove_attributes", "names": ["Intensity"]});
+    let reads = json!({"algoname": "filter", "filter": ["Intensity > 1"]});
+    let removed = of(json!([reads, remove, delete, whole]));
+    let kept = of(json!([reads, delete, whole]));
+    assert_eq!(removed.per_point, kept.per_point - 2.0);
+    assert_eq!(removed.decoding, kept.decoding);
 }
 
 /// The places that sources with scales of their own give stay with the points until the

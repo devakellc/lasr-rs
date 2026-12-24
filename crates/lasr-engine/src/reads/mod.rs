@@ -705,15 +705,27 @@ impl<'c> ReadPlan<'c> {
 
     /// The stages that get the points of a chunk in batches, while these are decoded, by
     /// their places: every one after the reader in a streaming run, and in a loaded run
-    /// those up to the first that [cannot lead](Description::can_lead) (EN-26). The
-    /// others of a loaded run get what these leave of the chunk, at once.
+    /// those up to the last that can delete points (EN-26), of those before the first that
+    /// [cannot lead](Description::can_lead) or adds an attribute. The others of a loaded
+    /// run get what these leave of the chunk, at once.
+    ///
+    /// Only what is deleted makes a chunk smaller. An attribute that is added to the
+    /// batches makes them larger, and what they took stays with the allocator beside the
+    /// chunk that is made of them (D376).
     pub fn in_batches(&self) -> Range<usize> {
         let first = self.reader().map_or(self.descriptions.len(), |r| r + 1);
         let after = &self.descriptions[first..];
         let count = match self.mode {
             Mode::NoPoints => 0,
             Mode::Streaming => after.len(),
-            Mode::Loaded => after.iter().take_while(|d| d.can_lead()).count(),
+            Mode::Loaded => {
+                let stages = self.pipeline.stages()[first..].iter().zip(after);
+                let leading =
+                    stages.take_while(|(_, d)| d.can_lead() && d.attributes.adds.is_empty());
+                let deletes = |stage: &Stage| matches!(stage.operation(), Operation::DeletePoints);
+                let last = leading.enumerate().filter(|(_, (stage, _))| deletes(stage));
+                last.last().map_or(0, |(at, _)| at + 1)
+            }
         };
         first..first + count
     }

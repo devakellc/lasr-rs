@@ -282,6 +282,7 @@ impl<'e> Work<'e, '_, '_> {
                 let of = self.of(chunk, stage, Some(products), warnings, running.held);
                 self.timed(stage, &mut running.counted[stage], || {
                     state.end(&of)?;
+                    // No stage that leads makes a product of the chunk yet.
                     self.has_given(stage, products)
                 })?;
             }

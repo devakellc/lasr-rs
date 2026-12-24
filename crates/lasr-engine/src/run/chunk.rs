@@ -500,6 +500,8 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let memory = admission.estimate.saturating_add(more.ceil() as u64);
                 running.runner.needs(memory);
             }
+            // An empty one would change nothing but the memory: it may hold what its points
+            // took.
             if !points.is_empty() {
                 parts.push(points);
             }
