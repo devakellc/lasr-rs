@@ -93,10 +93,12 @@ reachable as `refs/pull/341/head` of `r-lidar/lasR`.
   directory, `LASR_RS_DATA`, on an internal disk.
 - **Remote benchmark.** The query of lasR's EPT benchmark: a 10,000-acre
   rectangle of the USGS 3DEP EPT `AZ_BrawleyRillito_TL_2018`, which returns
-  58,636,837 points. P2a-4 records a replay of its traffic: `ept.json`, the
-  9 hierarchy files and the bodies of the 1,592 tiles of the query, about
-  391 MB, kept in `LASR_RS_DATA` with their checksums in
-  `tools/data/manifest.json`.
+  58,636,837 points. A recording of what it asks for, `ept.json`, the 9
+  hierarchy files and the bodies of the 1,592 tiles, 391 MB, is fetched into
+  `LASR_RS_DATA` by `tools/data/fetch.py --group replay`, with the checksums in
+  `tools/data/manifest.json`, and the local test server serves it. Grown by up
+  to 30 m the query needs the same files, so that chunks may have buffers up to
+  that width.
 - Tests that need the network are optional. They report requests and bytes,
   not wall time.
 
@@ -1009,13 +1011,14 @@ seven parts need only what phase 1 left.
 |---|---|---|
 | P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing. Done 2026-12-24, pull request 58 | |
 | P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public. Done 2026-12-24, pull request 55 | |
-| P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, what a control group leaves, the signals that stop a run (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink. Done 2026-12-24 | |
-| P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42). Done 2026-12-24 | |
-| P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74). Done 2026-12-24 | |
+| P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, what a control group leaves, the signals that stop a run (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink. Done 2026-12-24, pull request 59 | |
+| P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42). Done 2026-12-24, pull request 59 | |
+| P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74). Done 2026-12-24, pull request 59 | |
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49). Done 2026-12-24, pull request 58 | |
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage). Done 2026-12-24, pull request 58 | |
-| P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191) | Done 2026-12-24 |
-| P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219) | P2a-4c |
+| P2a-3b | Read plans: the units of a chunk for each kind of source, which chunks share one, estimates, attribute pruning, the checks before reading (EN-10, EN-11, EN-13, EN-14, EN-16, IO-48 to IO-51, DM-12, D137), and an index found wrong as an error of the run (D191). Done 2026-12-24, pull request 59 | P2a-3a, P2a-4a to P2a-4d |
+| P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24, pull request 59 | P2a-4c |
+| P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
@@ -1068,8 +1071,6 @@ What P2a-4c leaves to the parts that build on it:
   `SchedulerSettings::with_budget(budget)` and takes `reserved_bytes()` off the
   budget first (EN-23). What a hostile server can make arrive beyond that is in
   IO-14.
-- P2a-4e. `IoCounts` has `refetched`, for QR-4, and `stopped`, which the replay
-  should show as 0.
 - P2a-5a. The report gets `Counts::stopped` too.
 
 What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
@@ -1172,6 +1173,45 @@ What P2a-4d leaves:
   box of a chunk of such a file can be taken, but a later read of the file still
   decodes from its first point, since only a table says where a chunk starts.
 
+What P2a-4g leaves:
+
+- P2a-4h. Any number of `LocalFile`s may be held, and a source stays
+  open for as long as it is of use: nothing has to be closed or counted. A
+  thread that reads may wait for reads of others that are in progress, once more
+  than 96 files are read at the same moment. The probe `cost_of_many_files` of
+  the review of P2a-3b is to be run again with both.
+- P2a-5b and P2a-7. The outputs are not bounded: one file for each running
+  chunk, of which there are two for each thread at most (EN-24), and each
+  writer, and one spill file for each merged output. No idle local file is
+  closed for an output or a connection that finds no descriptor: only the reads
+  of local files know of the bound. With 2,000 sources held, a limit of 256
+  leaves 157 for everything else, and one of 64 nothing: what is opened before
+  the sources gets its descriptors. With `MAX_OPEN_FILES` and the 64
+  connections, 96 outputs reach 256, and 864 reach 1,024.
+- P2a-8b. The program, and not the library, raises its soft limit of open files
+  to the hard one when it starts, in the `platform` module (OQ-188), before the
+  first file is opened: a bound that the system lowered rises only when no
+  `LocalFile` is held any more, so not during a run.
+- P2a-5b. A run whose bound was lowered is slower and says nothing of it. The
+  bound is of the process, and no source has a place for such a warning
+  (`ByteSources::warnings` is of S3 access). The report of a run could give it
+  once: `OpenFiles` in `lasr-io` knows when it lowers the bound, and does not
+  tell it yet.
+
+What P2a-4e leaves to the parts that build on it:
+
+- P2a-6b, a replaced file. The error ends the run (IO-17) and may
+  come with any answer for a file, after chunks were written. Only sources that
+  come from the catalog, or that read the header themselves, know what the file
+  was: a file is not opened by its location alone for its points.
+- P2a-5b, a file that may have been written again (IO-1). The warning,
+  `WarningKind::MayBeRewritten`, comes while points are read, after the catalog
+  gave its own. It is in `ByteSources::warnings`, with those of S3, whichever
+  reader met it, once for each file, of which four are named and the others
+  counted. The engine asks for that list once, after the last read of the run,
+  and hands it to the report; it is not in `Catalog::warnings` nor in
+  `LasFile::warnings`.
+
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.
 
@@ -1234,8 +1274,7 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
   of the tests or by none.
 - P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
   each neighbour whole once more until its boxes are known (OQ-9); units are
-  decoded in reading order, not as they arrive; QR-4 through the engine on the
-  replay of the remote query; and the numbers of D214 (OQ-193).
+  decoded in reading order, not as they arrive; and the numbers of D214 (OQ-193).
 
 What P2a-1 leaves to the packages that build on it:
 
@@ -1489,7 +1528,7 @@ exits.
 | DM-37 | P2a-6 |
 | DM-38 | P2a-7 |
 | DM-39 | P1-9 |
-| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5; the maximum of IO-15: P1-5e; the bound of what IO-11 keeps (D135): P2a-4 |
+| IO-1 to IO-11, IO-13, IO-15 to IO-17 | P1-5; the bound of the open files of IO-5: P2a-4g; the maximum of IO-15: P1-5e; the bound of what IO-11 keeps (D135): P2a-4 |
 | IO-12, IO-14 | P2a-4 |
 | QR-4 | P2a-4 |
 | IO-18 to IO-21 | P1-6 |

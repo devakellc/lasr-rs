@@ -175,6 +175,7 @@ those already present and correct.
 ```sh
 python3 tools/data/fetch.py                  # everything, from the URLs
 python3 tools/data/fetch.py --group lasr     # lasR's files only
+python3 tools/data/fetch.py --group replay   # the recording of the remote query
 python3 tools/data/fetch.py --group benchmark --from-dir /path/to/tiles
 python3 tools/data/fetch.py --list           # what is present
 ```
@@ -186,3 +187,13 @@ The `lasr` group (18 MB) comes from the raw files of the public repository
 Program. The first, `USGS_LPC_CA_NorthCoastRanges_B23_502378.laz`, is the
 45,243,335-point tile of lasR's COPC benchmarks. The USGS server answers
 HTTP 429 to bursts of requests; the script retries with pauses.
+
+The `replay` group is what the remote benchmark query of the plan (2.3) asks
+for: the `ept.json`, 9 hierarchy files and 1,592 tiles of the USGS 3DEP dataset
+`AZ_BrawleyRillito_TL_2018` (391 MB, public domain), from the public bucket
+`usgs-lidar-public`, four files at a time. The local test server serves it to
+the tests of the requirement QR-4, which run on request:
+
+```sh
+LASR_RS_DATA=$PWD/data cargo test -p lasr-io --test ept -- --ignored replay
+```

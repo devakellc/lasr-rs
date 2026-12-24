@@ -344,6 +344,53 @@ fn an_index_of_other_points_is_found_out() {
     indexed(&data, 300, &reversed, false);
 }
 
+/// An index that is wrong only where the later chunks look: the chunk that decodes
+/// the points for all finds nothing wrong with its own, and each other has to look
+/// at its candidates among the points that it is given. Which chunk is told does not
+/// depend on who decodes.
+#[test]
+fn each_chunk_holds_an_index_against_the_points_it_is_given() {
+    let directory = directory();
+    let mut points = strips(3000);
+    let data = strips_file(3000);
+    // The last 10 m, from X = 1010 on.
+    points[2000..].reverse();
+    let bounds = [990.0, 1990.0, 1020.0, 2020.0];
+    let wrong = las_of(&points, [0.001; 2], [1000.0, 2000.0], bounds);
+    let index = index(&las(wrong), ([1000.0, 2000.0, 0.0], 32.0));
+    // One piece for all chunks.
+    let laz = laz_in_chunks(&data, 5000);
+    for (name, bytes) in [("table", laz.clone()), ("none", without_table(laz))] {
+        let path = directory.0.join(format!("{name}.laz"));
+        std::fs::write(&path, bytes).unwrap();
+        std::fs::write(path.with_extension("lax"), &index).unwrap();
+        let files = [path.to_str().unwrap().to_owned()];
+        let queries = json!({"xmin": [991.0, 1000.0, 1011.0], "ymin": vec![1991.0; 3],
+            "xmax": [996.0, 1006.0, 1016.0], "ymax": vec![2010.0; 3]});
+        for streams in [true, false] {
+            for (threads, shared_bytes) in [(1, 1 << 20), (8, 1 << 20), (8, 0)] {
+                let of = pipeline(&files, &json!({}), &queries, &stages(streams, false));
+                let input = Input::of(of);
+                let settings = RunSettings {
+                    shared_bytes,
+                    ..RunSettings::default()
+                };
+                let run = keep(&input.plan(), &pool(threads), settings);
+                let what = format!("{name} {streams} {threads} {shared_bytes}");
+                let failure = run
+                    .outcome
+                    .error
+                    .unwrap_or_else(|| panic!("{what}: no error"));
+                let is_told = matches!(
+                    failure.error,
+                    Error::Io(lasr_io::Error::IndexMismatch { .. })
+                );
+                assert!(is_told && failure.chunk == Some(2), "{what}: {failure:?}");
+            }
+        }
+    }
+}
+
 /// The same where pieces of many LAZ chunks are decoded whole.
 #[test]
 #[ignore = "takes a minute without optimizations"]

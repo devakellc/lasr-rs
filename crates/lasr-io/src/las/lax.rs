@@ -798,9 +798,9 @@ mod tests {
     use super::*;
 
     /// A `.lax` file that grows between the look at its length and the read
-    /// of its bytes, past what an index can be: the bytes it had when it was
-    /// opened are read, never more than the maximum, and none is an error of
-    /// the run.
+    /// of its bytes, past what an index can be: never more than the maximum is
+    /// read of it, it changed and is no index (IO-5), which is a warning and no
+    /// error of the run.
     #[test]
     fn an_index_that_grows_while_it_is_read() {
         let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data/lasr");
@@ -814,15 +814,15 @@ mod tests {
             let source = LocalFile::open(&path).unwrap();
             let mut end = std::fs::File::options().append(true).open(&path).unwrap();
             end.write_all(&vec![8; 2 * most]).unwrap();
-            let read = file.index_bytes(&source);
-            if length <= most {
-                assert_eq!(read, Ok(vec![7; length]));
-                // No index, which is a warning.
-                assert!(file.fitting_index(&vec![7; length]).is_err());
+            // Windows may tell of a write only then.
+            drop(end);
+            let reason = file.index_bytes(&source).unwrap_err();
+            let says = if length <= most {
+                "the file changed while it was read"
             } else {
-                let reason = read.unwrap_err();
-                assert!(reason.starts_with("it holds 1025 bytes, and"), "{reason}");
-            }
+                "it holds 1025 bytes, and"
+            };
+            assert!(reason.contains(says), "{reason}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -4,6 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use lasr_core::PointCloud;
+use lasr_core::flags::BUFFERED;
 use lasr_engine::platform::Signal;
 use lasr_engine::run::{RunSettings, RunningChunk, Stages, run};
 use lasr_engine::runner::{Commit, Error, OrderedSink, Runner};
@@ -292,6 +293,96 @@ fn a_page_that_cannot_be_read_is_asked_for_once() {
             .count();
         // The others that were asked for with one that fails may be again.
         assert!((1..=16).contains(&asked), "{asked} for {failed} chunks");
+    }
+}
+
+/// The remote benchmark query (plan 2.3) cut into chunks with buffers of 20 m, from
+/// its recording: each tile is asked for once and decoded once (QR-4, IO-12), and
+/// the points are those of the query in one piece.
+#[test]
+#[ignore = "needs the recording: tools/data/fetch.py --group replay, LASR_RS_DATA"]
+fn replay_of_the_remote_benchmark_query() {
+    let data = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA");
+    let recording = Path::new(&data).join("replay/AZ_BrawleyRillito_TL_2018");
+    let server = Server::start();
+    put(&server, &recording, "/r");
+    let ept = [server.url("/r/ept.json")];
+    let [xmin, ymin, xmax, ymax] = [-12_416_511.5, 3_755_441.5, -12_410_150.5, 3_761_802.5];
+    let tiles = |asked: Vec<String>| {
+        let tiles = asked.into_iter().filter(|path| path.contains("/ept-data/"));
+        let mut tiles: Vec<_> = tiles.collect();
+        let all = tiles.len();
+        tiles.sort();
+        tiles.dedup();
+        (all, tiles.len())
+    };
+    let mut whole = None;
+    for (cuts, streams) in [(1, true), (4, true), (8, true), (4, false)] {
+        let of = |i: u32| f64::from(i) / f64::from(cuts);
+        let mut sides: [Vec<f64>; 4] = Default::default();
+        for (row, column) in (0..cuts).flat_map(|r| (0..cuts).map(move |c| (r, c))) {
+            sides[0].push(xmin + (xmax - xmin) * of(column));
+            sides[1].push(ymin + (ymax - ymin) * of(row));
+            sides[2].push(xmin + (xmax - xmin) * of(column + 1));
+            sides[3].push(ymin + (ymax - ymin) * of(row + 1));
+        }
+        let [west, south, east, north] = sides;
+        let reader = json!({"xmin": west, "ymin": south, "xmax": east, "ymax": north});
+        let catalog = json!({"buffer": 20.0});
+        let of = pipeline(&ept, &catalog, &reader, &stages(streams, false));
+        server.asked();
+        let input = Input::of(of);
+        let plan = input.plan();
+        let pool = pool(8);
+        let runner = Runner::new(&pool, 4 << 30);
+        let run = run(&plan, &runner, RunSettings::default(), &[], &Core);
+        assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+        let points: u64 = run.outcome.results.iter().flatten().sum();
+        let (all, once) = tiles(server.asked());
+        let counts = input.sources.counts().total.points;
+        println!(
+            "{} chunks, {:?}: {points} points; {once} tiles, {all} requests, {} decoded, {} \
+             bytes; {} again; peak {:?} MiB",
+            plan.chunks().len(),
+            plan.mode(),
+            run.decoded.units,
+            counts.bytes,
+            counts.refetched,
+            run.outcome.peak_memory.map(|p| p >> 20),
+        );
+        assert_eq!((all, counts.refetched), (once, 0));
+        // Queries hold their edges, and a point on a line between two is of both.
+        let whole = *whole.get_or_insert(points);
+        assert!(
+            (whole..whole + whole / 1000).contains(&points),
+            "{points} of {whole}"
+        );
+    }
+}
+
+/// Counts the core points.
+struct Core;
+
+impl Stages for Core {
+    type State = u64;
+    type Part = u64;
+    type Output = u64;
+
+    fn begin(&self, _: &RunningChunk<'_>) -> Result<u64, Error> {
+        Ok(0)
+    }
+
+    fn points(&self, _: &RunningChunk<'_>, _: u64, points: PointCloud) -> Result<u64, Error> {
+        Ok(points.flags().iter().filter(|&f| f & BUFFERED == 0).count() as u64)
+    }
+
+    fn take(&self, _: &RunningChunk<'_>, state: &mut u64, part: u64) -> Result<(), Error> {
+        *state += part;
+        Ok(())
+    }
+
+    fn end(&self, _: &RunningChunk<'_>, state: u64) -> Result<u64, Error> {
+        Ok(state)
     }
 }
 
