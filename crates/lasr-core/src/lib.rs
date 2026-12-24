@@ -45,7 +45,7 @@ pub use error::Error;
 pub use flags::Flag;
 pub use grid::{BoundingBox, Cell, Grid, IntegerGrid, Refusal};
 pub use places::SourcePlaces;
-pub use raster::{Band, NODATA, Raster, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
+pub use raster::{Band, NODATA, Raster, RasterView, ReadTiles, TILE_CELLS, TILE_SIZE, Tile};
 pub use record::{Payload, Record};
 pub use schema::{AttributeId, Schema};
 
