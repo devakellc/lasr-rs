@@ -12,7 +12,9 @@ standard error and does not hide the others; the exit status is then 1.
 `lasr run` runs one of the stages that are built so far: the reader with its
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
-`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), and
+`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
+thin, classify or order points (`filter_grid`, `sampling_voxel`,
+`sampling_pixel`, `sampling_poisson`, `classify_with_ivf`, `sort`), and
 `summarise`, `info` and `nothing`. A pipeline with another stage is refused
 before anything is read.
 

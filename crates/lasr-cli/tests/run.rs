@@ -18,7 +18,11 @@ use std::time::Duration;
 use running::Running;
 use serde_json::Value;
 
-const NOT_YET: &str = "does not run this stage yet";
+/// What is said of a stage that is not built: by the run, and by the reader of the pipeline.
+const NOT_YET: [&str; 2] = [
+    "does not run this stage yet",
+    "is not supported yet: it is planned",
+];
 /// The cases that run when this was written: that none of them is lost.
 const LEAST: usize = 66;
 const LEAST_LARGE: usize = 53;
@@ -210,7 +214,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if error.contains(NOT_YET) {
+        if NOT_YET.iter().any(|text| error.contains(text)) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return false;
         }
@@ -323,6 +327,39 @@ fn the_texts_of_info_are_no_result() {
     assert_eq!(result.as_array().unwrap().len(), 1);
     let classes = &result[0]["summary"]["npoints_per_class"];
     assert_eq!(*classes, serde_json::json!([[7, 225]]));
+}
+
+/// The stages on voxels and cells: `plan` names the buffer that they need together, and
+/// `run` gives one point of each cell, here by file and in one chunk (FX-19, EN-15).
+#[test]
+fn stages_on_cells_leave_one_point_of_each() {
+    let scratch = Scratch::new();
+    let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let stages = r#", {"algoname": "filter_grid", "res": 40, "operator": "max"},
+        {"algoname": "classify_with_ivf", "res": 20, "n": 1}, {"algoname": "sort"},
+        {"algoname": "summarise"}"#;
+    let file = scratch.pipeline(&[&west, &east], stages);
+    let (status, plan, error) = run(&["plan", &file, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    let plan: Value = serde_json::from_str(&plan).unwrap();
+    // 40 and twice 20.
+    let told = plan.to_string();
+    assert!(told.contains(r#""buffer":80.0"#), "{told}");
+    let mut summaries = Vec::new();
+    for chunk in ["", r#""chunk": 1e6, "#] {
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replace(r#""files""#, &format!(r#"{chunk}"files""#)),
+        )
+        .unwrap();
+        let (status, printed, error) = run(&["run", &file, "--no-progress"]);
+        assert_eq!(status, Some(0), "{error}");
+        let result: Value = serde_json::from_str(&printed).unwrap();
+        summaries.push(result[0]["summary"]["npoints"].as_u64().unwrap());
+    }
+    assert_eq!(summaries[0], summaries[1]);
+    assert!((9..=24).contains(&summaries[0]), "{summaries:?}");
 }
 
 /// A run that did all: the result alone on standard output, or in its file, and
