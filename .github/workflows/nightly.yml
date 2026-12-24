@@ -92,8 +92,10 @@ jobs:
           fi
       # Said by the step above, not asked of the archive: `hashFiles` on it can
       # take longer than the 120 seconds it is given, which fails the job.
+      # On `main` alone: what another branch saves, no other branch can restore,
+      # and the image takes the room of the build caches.
       - name: Save the reference image
-        if: steps.load.outputs.built == 'true'
+        if: steps.load.outputs.built == 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: reference-image.tar.zst
@@ -152,7 +154,9 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 tools/data/fetch.py --group lasr
-      - run: cargo test --workspace -- --ignored large_fixtures
+      # Without the tests of a benchmark tile, which is not fetched here: 1 GB
+      # from a server that gives 100 kB/s.
+      - run: cargo test --workspace -- --ignored large_fixtures --skip large_fixtures_benchmark
         env:
           LASR_RS_DATA: ${{ github.workspace }}/data
 
