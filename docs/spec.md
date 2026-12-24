@@ -8359,3 +8359,5 @@ P3a-4, raster files read by window (2026-12-24):
   take a raster need not know where it comes from.
 - New: OQ-322, a NaN in a raster file, answered by D321; V358, coordinates that
   a matrix moves beyond what can be stored, which a case of the corpus showed.
+- EN-23 has the strips and tiles that are kept unpacked, and the I/O layer of a
+  run with a remote raster.

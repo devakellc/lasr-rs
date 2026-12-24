@@ -468,16 +468,16 @@ impl<'c> ReadPlan<'c> {
             let chunks = self.chunks.iter().filter(|chunk| self.reads(chunk));
             let areas = chunks.filter_map(|chunk| self.raster_area(stage, &chunk));
             let windows = areas.map(|area| file.grid().window(area));
-            let (mut count, mut rows, mut cols) = (0, 0, u32::MAX..0);
+            let (mut count, mut rows, mut west, mut east) = (0, 0, u32::MAX, 0);
             for [down, across] in windows.filter(|window| !window[0].is_empty()) {
                 count += 1;
                 rows = rows.max(down.end - down.start);
-                cols = cols.start.min(across.start)..cols.end.max(across.end);
+                (west, east) = (west.min(across.start), east.max(across.end));
             }
             // One chunk reads each strip and tile once.
             self.rasters[stage] = Some(match count {
                 0 | 1 => file,
-                _ => file.with_store([rows, cols.end - cols.start], most / taken.len() as u64),
+                _ => file.with_store([rows, east - west], most / taken.len() as u64),
             });
         }
     }
