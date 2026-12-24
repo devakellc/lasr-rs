@@ -423,6 +423,37 @@ impl Strip {
 mod tests {
     use super::*;
 
+    /// A band that panics frees those that wait for it, and the panic comes to the
+    /// caller, who would wait for ever otherwise.
+    #[test]
+    fn a_panic_in_a_band_ends_the_work() {
+        let (columns, rows) = (400, 200);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let fabric = Fabric {
+                positions: (0..columns * rows).map(|_| AtomicU64::new(0)).collect(),
+                // The bands from the fifth on find that rows are missing.
+                movable: vec![true; columns * 40],
+                both: 0.3,
+                one: 0.3,
+                columns,
+                rows,
+                threads: usize::MAX,
+            };
+            let pool = rayon::ThreadPoolBuilder::new().num_threads(4);
+            let pool = pool.build().unwrap();
+            for _ in 0..10 {
+                let draw = || pool.install(|| fabric.draw());
+                let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(draw));
+                sender.send(caught.is_err()).unwrap();
+            }
+        });
+        for _ in 0..10 {
+            let limit = std::time::Duration::from_secs(60);
+            assert!(receiver.recv_timeout(limit).expect("the threads wait"));
+        }
+    }
+
     /// D322: a cloth that would take all threads of the pool takes no more than it may.
     #[test]
     fn a_cloth_takes_no_more_threads_than_it_may() {

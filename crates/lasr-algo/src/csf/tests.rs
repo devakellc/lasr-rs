@@ -508,6 +508,64 @@ fn compare_search(points: &[[f64; 3]]) {
     assert!(found == expected, "{points:?}");
 }
 
+/// The limits of `slope_smooth`: the ground beside one that lies must be less than 0.3
+/// higher or lower, and less than 9,999 under the cloth.
+#[test]
+fn the_limits_of_smoothing_are_those_of_lasr() {
+    let cloth = Cloth {
+        columns: 60,
+        rows: 3,
+        x: 0.0,
+        y: 0.0,
+        start: 1.0,
+        step: 1.0,
+    };
+    // A row of 58 that move, whose first one lies beside one on the ground.
+    let row = 61..119;
+    let below = |v: f64| f64::from_bits(v.to_bits() - 1);
+    for (step, height, laid) in [
+        (below(0.3), 1.0, true),
+        (0.3, 1.0, false),
+        (-below(0.3), 1.0, true),
+        (-0.3, 1.0, false),
+        (0.0, below(9999.0), true),
+        (0.0, 9999.0, false),
+    ] {
+        let mut movable: Vec<bool> = (0..cloth.len()).map(|i| row.contains(&i)).collect();
+        // The rows beside are too low or high to count.
+        let mut ground = vec![-5.0; cloth.len()];
+        ground[60] = 0.0;
+        ground[row.clone()].fill(step);
+        ground[row.end] = 5.0;
+        let mut positions = ground.clone();
+        positions[row.clone()].fill(step + height);
+        let marks = vec![0; cloth.len()];
+        smoothing::run(&mut positions, &mut movable, &ground, marks, &cloth).unwrap();
+        let lie = !movable[row.clone()].contains(&true);
+        assert_eq!(lie, laid, "{step} {height}");
+        assert_eq!(movable.contains(&true), !laid, "{step} {height}");
+    }
+}
+
+/// The steps end when the largest movement is below 0.005: one that falls by a little
+/// less in its first step stops there, and one that falls by a little more goes on.
+#[test]
+fn a_movement_of_five_millimetres_goes_on() {
+    let cloud = Cloud::new(&[[0.0, 0.0, 0.0], [9.0, 9.0, 0.0]]);
+    // 0.2 times the fourth power is the fall of a step.
+    let time = (0.005f64 / 0.2).powf(0.25);
+    for (factor, goes_on) in [(1.0 - 1e-5, false), (1.0 + 1e-5, true)] {
+        let of = |iterations| Parameters {
+            cloth_resolution: 1.0,
+            time_step: (time * factor) as f32,
+            iterations,
+            ..Parameters::default()
+        };
+        let [one, many] = [1, 500].map(|iterations| cloud.drape(&of(iterations)));
+        assert_eq!(one != many, goes_on, "{factor}");
+    }
+}
+
 /// A particle that the search for a height left marked is in no group, and stays.
 #[test]
 fn a_marked_particle_is_not_smoothed() {
