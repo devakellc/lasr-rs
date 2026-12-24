@@ -3,8 +3,8 @@
 //! `std::mt19937`, whose numbers the C++ standard fixes, and what it leaves open,
 //! as libstdc++ of GCC 13 has it, which built the reference image: the two
 //! distributions and the order in which `std::sort` leaves equal elements.
-//! They follow the descriptions of these algorithms: the ranges of D. Lemire
-//! (2019), and the introspective sort of D. Musser (1997).
+//! The algorithms are the ranges of D. Lemire (2019) and the introspective sort
+//! of D. Musser (1997), in the steps of libstdc++.
 
 /// The Mersenne twister MT19937 (M. Matsumoto and T. Nishimura, 1998).
 pub(super) struct Mt19937 {

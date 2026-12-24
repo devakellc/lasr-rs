@@ -4745,6 +4745,22 @@ The stages are parts of phase 3.
   over all of them, whatever the size of the cells in which the changes are
   noted. The memory is known beforehand (EN-13): at most 156 bytes for each
   point, of which 64 are for the cells.
+- **AL-9.** `lasr_algo::ptd` finds the ground for `classify_with_ptd`, step by
+  step as lasR: the lowest point of each cell of `spacing` is a candidate; the
+  lowest candidates of the cells of `res`, in two grids half a cell apart, are
+  the seeds; around them lies a ring of virtual points, whose places are random
+  numbers (D257); then the candidates are looked at from the lowest on, pass
+  after pass, and those near the plane of their triangle go in at once; at last
+  the vertices far from a plane through those around them become outliers.
+  Points at one height come in the order in which libstdc++'s `std::sort` leaves
+  the candidates of all cells (D286). The result does not depend on the number
+  of threads, nor on the order of the points but for those in one cell of
+  `spacing` at one height, of which the first counts. A side of the ring has at
+  most 1,000 virtual points. Without a ring (`buffer_size` 0) points beyond the
+  seeds are not ground, and a `spacing` of 0 is an error, as in lasR. A point
+  whose X or Y is the least or the greatest `i32` is not ground. Where no point
+  lies on a side of a triangle the classes are lasR's (V344, OQ-306). The memory
+  is known beforehand (EN-13): at most 301 bytes for each point.
 
 ## 9. Command line
 
@@ -5387,6 +5403,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V322 | `classify_with_ptd` leaves out, in each pass, the points whose cell of 1 unit had no change in the pass before, also when the present pass has already changed it, so that the size of the cells is a part of the result: with cells of 5 units in place of 1, 5 of some 72,700 ground points differ (the first 300,000 points of a benchmark tile, `res` 20, lasR's code compiled with either size) | A point is left out only when nothing changed since it was looked at (AL-8) | The cells are there for speed |
 | V323 | `spikefree` sorts by Z in single precision and `classify_with_ptd` by Z, both with `std::sort`, which leaves the order of equal heights open. The same points in another order in the file give another surface: 25 of 6,938 cells differ, by up to 12.6 m (the first 300,000 points of a benchmark tile, 1 m cells, `freeze_distance` 2, lasR's code compiled alone) | An order without ties (AL-7, OQ-281) | EN-40 |
 | V324 | The outer square of the incremental triangulation has its corners 10⁸ units from the middle of the box of the points | At the ends of the numbers that can be stored (AL-6, OQ-280). Slivers along the hull are missing in both, but not the same ones | Every test is on whole numbers, and the box decides nothing |
+| V343 | `classify_with_ptd` fails with "Invalid grid dimensions." when the points, or their middle moved by half of `res`, lie on one line along an axis at a whole number of units: 60 points along X at Y = 0 and `res` 5, or at Y = 0.5 (lasR's code compiled alone) | They are classified | Defect |
+| V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las` | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
+| V345 | With a `res` of more than twice the width of the points and their ring `classify_with_ptd` divides by 0, and the ring loses its points or gets places that are no numbers (`make_buffer`, read) | A ring of at least the four corners | Defect |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5584,6 +5603,7 @@ they stay cheap:
 | OQ-279 | A point on the side between a frozen triangle and one that is not (AL-7). Options: (a) it is refused, as in the frozen triangle, as built; (b) it splits both, as lasR does when it finds the other triangle first (V321), and both halves of the frozen one stay frozen; (c) as lasR, whichever is found first. With (a) the point is lost for the triangle beyond too, which for points of a survey is rare and for gridded ones is not. Recommendation: (a). Answered on 2026-12-24 (D284): (a) | Answered; built |
 | OQ-280 | The outer square of the incremental triangulation (AL-6). Options: (a) at the ends of the numbers that can be stored, as built: the triangles depend on the points alone, but a cloud whose X and Y are both stored as numbers near ±2³¹ loses more slivers along its hull, and a point on the last step is refused, which the stage reports; (b) around the box of the points, as lasR: the box is a part of the result, and points in the whole range of the numbers do not fit; (c) corners at infinity, which loses no sliver, with a test of its own for every triangle along the hull. Recommendation: (a). Answered on 2026-12-24 (D285): (a) | Answered; built |
 | OQ-281 | The order of points at one height, where the order decides the result: `classify_with_ptd` and `spikefree` (AL-7). lasR leaves it open (V323). Options: (a) by the place in the cloud, so that the order of the points in the file is a part of the result, and that of the files of a chunk; (b) by X, then Y, then the place in the cloud: the surface is a function of the set of points, for one more comparison between equal heights. Recommendation: (b). Answered on 2026-12-24 (D286): (b) for `spikefree`, (a) in lasR's order for `classify_with_ptd` | Answered |
+| OQ-306 | How the classes of `classify_with_ptd` are compared with lasR's. The exit asks for all but 1 of 1,000 points, and of the outliers all but 1 of 100. The vertices of the triangulation, ground and outliers together, agree far better than that: 2 points of `Topography.las`, 2 of `MixedConifer.las`, 11 of `Megaplot.las` and 162 of the 1,601,917 of the square are vertices in one only. Which of them are outliers does not agree (V344): 540 of 1,269 on `Topography.las`, which is 7 of 1,000 points. On two of the clouds lasR built with another compiler is as far from itself. Options: (a) the limit of 1 in 1,000 holds for the vertices, and the outliers are compared on points of which none lies on a side, where they agree one by one, as `tests/golden/delaunay/ptd.txt` has it; (b) lasR's lists of triangles by cell and its order of turns are built again, which costs most of its time, 3 times that of lasr-rs, and still follows one build of lasR only; (c) the random planes are seeded from the coordinates of a point, so that no point elsewhere changes an outlier, and no outlier can be compared. Recommendation: (a); (c) is better for users, but gives up the comparison that D257 chose | Open; built as (a) |
 
 ## 15. References
 
@@ -7446,6 +7466,10 @@ P3b-2, the triangulation to which points are added one by one (2026-12-24), in
 
 - New: AL-6 to AL-8; V321 to V324; OQ-279 to OQ-281.
 - QR-13 names it, and `spade` is no longer listed in QR-12.
+
+P3c-3b, the kernel of `classify_with_ptd` (2026-12-24), in `lasr_algo::ptd`:
+
+- New: AL-9; V343 to V345; OQ-306.
 
 P2a-7a, what `write_las` writes, before it is a stage of the engine
 (2026-12-24), in `lasr_engine::write_las`:

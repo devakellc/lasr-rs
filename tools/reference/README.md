@@ -19,6 +19,7 @@ without any tool (spec VF-1, VF-2).
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
 | [frozen_cases.cpp](frozen_cases.cpp) | Triangulates points with lasR's incremental code and frozen triangles, for `delaunay_cases.py` |
+| [ptd_cases.cpp](ptd_cases.cpp) | Classifies points with lasR's `PTD`, for `delaunay_cases.py`, and times it |
 | [index_cases.cpp](index_cases.cpp), [index_cases.py](index_cases.py) | Find neighbours and the points of shapes with lasR's own indexes, into `tests/golden/index` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
 | [lax_intervals.cpp](lax_intervals.cpp), [lax.py](lax.py) | Record the intervals of points LASlib selects with `.lax` files, and what lasR does with damaged ones, into `tests/golden/lax` |
@@ -178,7 +179,8 @@ directory alone. It needs no run of the corpus and takes a few seconds.
 the same way, and writes the triangles that it makes of ground points of
 `Topography.las` and of generated points, 1,480 in six sets (spec AL-1); and
 `frozen_cases.cpp` against its vendored hporro, for triangulations with frozen
-triangles (AL-6). It needs no run of the corpus either.
+triangles (AL-6), and `ptd_cases.cpp` against its vendored PTD, for the classes
+of `classify_with_ptd` (AL-9). It needs no run of the corpus either.
 
 `index` compiles `index_cases.cpp` against lasR's nanoflann, `GridPartition` and
 `Shape` in the same way, and writes what they find around points of three

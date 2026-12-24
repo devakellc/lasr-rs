@@ -160,11 +160,12 @@ fn triangles_shorter_than_the_spacing_are_not_refined() {
         assert!((longest2(corners) - 5.0).abs() < 1e-12);
     }
     // Four points around the corner of four cells of 10, the last, a little
-    // higher, in the triangle of the others; and two that make the box.
+    // higher, in the triangle of the others; two that make the box, and one that is
+    // the seed in its place in the second grid.
     let columns = [
-        vec![990, 1010, 990, 1001, 0, 2000],
-        vec![990, 990, 1020, 1001, 0, 2000],
-        vec![0, 0, 0, 10, 50, 50],
+        vec![990, 1010, 990, 1001, 0, 3000, 2400],
+        vec![990, 990, 1020, 1001, 0, 3000, 1200],
+        vec![0, 0, 0, 10, 50, 50, 0],
     ];
     let ground = |spacing| {
         let p = Parameters {
@@ -176,7 +177,8 @@ fn triangles_shorter_than_the_spacing_are_not_refined() {
         };
         of(&columns, scales(0.01), None, &p).ground
     };
-    assert_eq!(ground(10.0), [0, 1, 2]);
+    assert_eq!(ground(10.0)[..3], [0, 1, 2]);
+    assert!(!ground(10.0).contains(&3));
     assert!(ground(0.1).starts_with(&[0, 1, 2, 3]));
 }
 

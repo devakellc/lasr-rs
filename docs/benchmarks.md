@@ -3374,6 +3374,27 @@ taskset -c 9 target/release/examples/incremental gen spread 1000000 spread.xyz
 taskset -c 9 target/release/examples/incremental insert spread.xyz
 ```
 
+## The densification (P3c-3b)
+
+`lasr_algo::ptd` beside lasR's own code (`tools/reference/ptd_cases.cpp`,
+`v0.23`, compiled with `g++ -O2`), on 2026-12-24, one thread, both pinned to one
+CPU and one after the other, three rounds, on a busy machine (a load of 60 on 36
+CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
+
+| Points | lasr-rs, s | lasR, s |
+|---|---|---|
+| `Topography.las`, 73,403 | 0.25 to 0.29 | 0.69 to 0.86 |
+| The square of P3-0, 1,601,917 | 3.4 to 3.6 | 9.9 to 11.5 |
+
+- The memory that the second took was 67 MB, beside the 482 MB that are told
+  beforehand, which are for points that are all candidates; with cells of 1 cm
+  they nearly were, and took 315 MB.
+
+```sh
+cargo build --release -p lasr-algo --example ptd
+RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
+```
+
 ## P3a-1: the spatial indexes
 
 Measured on 2026-12-24 on the first 10 million points of the first benchmark
