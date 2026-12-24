@@ -28,6 +28,7 @@ pub mod mask;
 pub mod metric;
 mod number;
 pub mod operand;
+pub mod plane;
 pub mod removal;
 
 pub use attributes::{AttributeError, Change, Descriptors};
