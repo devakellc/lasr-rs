@@ -28,6 +28,7 @@ tests/golden/
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
+  delaunay/ptd.txt         ground and outliers, from lasR's PTD
   raster_filters/          what lasR's focal and pit_fill make of rasters
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
@@ -372,6 +373,14 @@ The tier 1 test is `golden_files_of_lasr` of
 `crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
 bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
 141 cells of V310.
+
+`delaunay/ptd.txt` is made by the same step with lasR's `PTD`: the classes of
+4,061 generated points in seven sets, and before them random numbers and orders
+of equal keys from the C++ library. The format is at the head of
+[ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
+`crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
+that of the first seed (V335), and those of
+`crates/lasr-algo/src/ptd/like_cpp.rs`.
 
 ## The fixtures as PDAL reads them
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes tests/golden/delaunay/triangles.txt: triangulations made by lasR's
 own delaunator (spec AL-1), and frozen.txt beside it: triangulations with frozen
-triangles made by lasR's incremental code (AL-6), for the tier 1 tests of
-lasr-algo.
+triangles made by lasR's incremental code (AL-6), and ptd.txt: the classes of
+lasR's classify_with_ptd (AL-9), for the tier 1 tests of lasr-algo.
 
 Run inside the reference image, through run.sh:
 
@@ -11,7 +11,8 @@ Run inside the reference image, through run.sh:
 
 delaunay_cases.cpp is compiled against src/vendor/delaunator and the predicates
 of src/vendor/hporro of lasR's source in the image (/opt/lasr/src), and
-frozen_cases.cpp against all of the latter, with the compiler and the flags R
+frozen_cases.cpp against all of the latter, ptd_cases.cpp against these and
+src/vendor/ptd, with the compiler and the flags R
 built lasR with, then run on points of lasR's Topography.las and on generated
 points. The files name no commit: they change only when lasR's results change.
 """
@@ -89,6 +90,36 @@ def frozen_sets(lasr: Path):
                             (50, -100, 20), (40, -10, 10)]
 
 
+def ground_sets(lasr: Path):
+    """Points for classify_with_ptd, with the scale and the parameters distance,
+    angle, res, spacing and max_iter."""
+    numbers = random_numbers(3)
+
+    def terrain(count: int, side: int, step: int, height: int) -> list:
+        # Slopes, a building of 12 m, plants, and a few points far below and
+        # above. Heights are multiples of `height`, so that many are equal.
+        points = []
+        for _ in range(count):
+            x, y = next(numbers) % side, next(numbers) % side
+            z = x // 10 + abs(y - side // 2) // 5
+            if side // 3 < x < side // 3 + 12000 and side // 3 < y < side // 3 + 12000:
+                z += 6000
+            elif next(numbers) % 3 == 0:
+                z += next(numbers) % 4000
+            elif next(numbers) % 60 == 0:
+                z += next(numbers) % 6000 - 3000
+            points.append((x * step, y * step, z // height * height))
+        return points
+
+    yield "terrain", "0.001 1 30 15 0.25 50", terrain(1500, 50000, 1, 100)
+    yield "wide", "0.001 1.5 12 10 1 50", terrain(800, 60000, 1, 500)
+    yield "coarse", "0.001 3 80 20 6 50", terrain(900, 60000, 1, 500)
+    yield "seeds", "0.001 1 30 10 0.25 0", terrain(300, 40000, 1, 100)
+    yield "once", "0.001 1 30 10 0.25 1", terrain(500, 40000, 1, 100)
+    yield "one", "0.01 1 30 10 0.25 50", [(1234, 5678, 9)]
+    yield "line", "0.01 1 30 5 0.25 50", [(137 * i, 30, i % 7) for i in range(60)]
+
+
 def table(lasr: Path, program: str, sources: list, text: list) -> str:
     vendor = lasr / "src" / "vendor"
     with tempfile.TemporaryDirectory() as tmp:
@@ -116,6 +147,14 @@ def tables(lasr: Path):
     yield "frozen.txt", table(
         lasr, "frozen_cases.cpp",
         ["hporro/delaunay.cpp", "hporro/index.cpp", "hporro/pred3d.cpp"], text)
+    text = []
+    for name, parameters, points in ground_sets(lasr):
+        text.append(f"S {name} {len(points)} {parameters}\n")
+        text.extend(f"P {x} {y} {z}\n" for x, y, z in points)
+    yield "ptd.txt", table(
+        lasr, "ptd_cases.cpp",
+        ["ptd/PTD.cpp", "hporro/delaunay.cpp", "hporro/index.cpp",
+         "hporro/pred3d.cpp"], text)
 
 
 def main() -> int:

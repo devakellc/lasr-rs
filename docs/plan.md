@@ -1506,6 +1506,7 @@ exits.
 | ST-18, ST-19 | P3c-3a to P3c-3c |
 | ST-20 | P3c-1b |
 | AL-6 to AL-8 | P3b-2 |
+| AL-9 | P3c-3b |
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |
