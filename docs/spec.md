@@ -296,6 +296,8 @@ with evidence; the step is named.
 | D288 | What a radius of a neighbourhood is | The radius, in the unit of the coordinates. lasR hands it to its index as a squared one, so that 20 looks 4.47 far (V305): what a user of lasR wrote as r is √r here, which the documentation of each such stage says, and a run warns of once. Answers OQ-259 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D289 | In which numbers distances between points are compared | In the stored integers, so that ties and points at the radius are the same on every machine and in every chunk. Answers OQ-260 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D290 | A point exactly at the radius | It is outside: circles and spheres are open, boxes and triangles closed. Answers OQ-261 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D291 | An `m` of `classify_with_sor` that is no whole number | It is used as given, where lasR cuts it (V349). lasR's builders write whole numbers, for which both are the same. Answers OQ-311 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D292 | A point of `classify_with_sor` with fewer than `k` neighbours | The mean over those there are; a point that has none is not judged. lasR then classifies nothing, without a word (V350). Answers OQ-312 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
