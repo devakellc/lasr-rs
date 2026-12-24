@@ -5484,10 +5484,10 @@ own requirements, and where the table names another.
   noise is added to the coordinates (V296). `use_attribute` names what is
   interpolated, `Z` by default; the JSON must have it and `max_edge`, as lasR's
   builders write them. With an `output` the triangles are written (ST-34).
-  Nothing is triangulated when no stage takes it and it has no output. A signal ends it while it computes
-  (EN-45): the sort, the sweep and the grid by which places are found ask for
-  one every some ten milliseconds, but for the first steps of the sort, which
-  take half a second for 20 million points.
+  Nothing is triangulated when no stage takes it and it has no output. A signal
+  ends it while it computes (EN-45): the sort, the sweep and the grid by which
+  places are found ask for one every some ten milliseconds, but for the first
+  steps of the sort, which take half a second for 20 million points.
 
   When a place is sure, for ST-12 and ST-13. A chunk knows the points of its
   region, the core with the buffer. A shape in the plane is *covered* when the
@@ -6029,13 +6029,13 @@ vectors (DM-34, IO-61).
   of each chunk, as in lasR. A chunk that is split for its size (EN-12) writes
   its box once, and a region without area has none. No point is read for it, so
   behind a stage that moves points by a matrix it is an error before anything is
-  read. With a triangulation it is the outline (FX-34) of
-  the triangles that the chunk owns, a multipolygon without Z, one feature a
-  chunk (OQ-355), whatever its size: a polygon cannot be cut, and the writer
-  warns of one that GDAL may refuse. A chunk without a triangle has no
-  feature. Where the triangles are sure (AL-3) the polygons of the chunks do not
-  overlap and together are the outline of a run in one chunk; those that are not
-  sure are counted in the warning of ST-11.
+  read. With a triangulation it is the outline (FX-34) of the triangles that the
+  chunk owns, a multipolygon without Z, one feature a chunk (OQ-355), whatever
+  its size: a polygon cannot be cut, and the writer warns of one that GDAL may
+  refuse. A chunk without a triangle has no feature. Where the triangles are
+  sure (AL-3) the polygons of the chunks do not overlap and together are the
+  outline of a run in one chunk; those that are not sure are counted in the
+  warning of ST-11.
 
   A triangle belongs to the chunk of its first corner, by X and then Y, among
   those that belong to a chunk (D388): under a query some may belong to none.

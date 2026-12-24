@@ -52,6 +52,14 @@ fn typed(element: &Value) -> StageResult {
             key: "local_maximum",
             files: files(),
         },
+        "triangulate" => StageResult::Vectors {
+            key: "triangulate",
+            files: files(),
+        },
+        "hulls" => StageResult::Vectors {
+            key: "hulls",
+            files: files(),
+        },
         // P4c-2 says what it returns; the text is the same.
         "region_growing" => StageResult::Vectors {
             key: "region_growing",
@@ -164,6 +172,8 @@ fn stages_return_the_elements_of_the_golden_files() {
                 {
                     Some("rasterize")
                 }
+                Operation::Triangulate { .. } if stage.output().is_some() => Some("triangulate"),
+                Operation::Hulls if stage.output().is_some() => Some("hulls"),
                 _ => None,
             })
             .collect();

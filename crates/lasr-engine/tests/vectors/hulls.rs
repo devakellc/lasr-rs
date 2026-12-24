@@ -211,7 +211,7 @@ fn sides(polygons: &[&Vec<Value>]) -> Vec<[[i64; 3]; 2]> {
 /// What the deviations of `hulls_parts`, `hulls_chunks` and `mesh_chunks` leave open. Of
 /// parts and holes the sides are those of lasR, which puts them into one polygon (V392). In
 /// chunks the hulls cover what one chunk covers, and the triangles are those of one, each
-/// once, but for some of those that points beyond the buffer change (V391, V393).
+/// once, when the buffer shows them all; else some that are not sure are others (V391, V393).
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_the_triangles_are_those_of_lasr() {
@@ -256,9 +256,13 @@ fn large_fixtures_the_triangles_are_those_of_lasr() {
         covered(&write(&json!({}), 15.0))
     );
 
-    let [chunks, one] = [&squares, &json!({})].map(|catalog| read(&write(catalog, -12.0)).0);
+    let triangles = |catalog: &Value| read(&write(catalog, -12.0)).0;
+    let one = triangles(&json!({}));
+    assert_eq!(triangles(&json!({"chunk": 100, "buffer": 500})), one);
+    // 33 are counted as not sure.
+    let chunks = triangles(&squares);
     assert!(chunks.windows(2).all(|pair| pair[0] != pair[1]));
-    let shared = chunks.iter().filter(|t| one.binary_search(t).is_ok());
-    let shared = shared.count();
-    assert!(shared * 10 > one.len() * 9, "{shared} of {}", one.len());
+    let others = chunks.iter().filter(|t| one.binary_search(t).is_err());
+    let others = others.count();
+    assert!(others <= 33, "{others} of {}", chunks.len());
 }

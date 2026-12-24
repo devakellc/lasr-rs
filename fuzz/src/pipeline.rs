@@ -621,7 +621,11 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
             assert_eq!(f64::from(*class), number("class", 2.0));
         }
-        Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
+        Operation::Info
+        | Operation::DeletePoints
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::Hulls => {}
         other => panic!("an operation that is not compared: {other:?}"),
     }
 }

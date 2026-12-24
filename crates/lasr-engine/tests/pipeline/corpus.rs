@@ -195,7 +195,7 @@ fn construct(json: &Value) -> Stage {
             stages::triangulate(max_edge, &filter, string(take("use_attribute")), output)
         }
         "hulls" => {
-            let connect = json.get("connect").map(string);
+            let connect = json.get("connect").map(|_| string(take("connect")));
             stages::hulls(connect, output)
         }
         "load_raster" => {
@@ -356,9 +356,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and fourteen
-    // of phase 3.
-    assert_eq!(seen.len(), 29, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, fourteen of
+    // phase 3 and one of phase 4.
+    assert_eq!(seen.len(), 30, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
