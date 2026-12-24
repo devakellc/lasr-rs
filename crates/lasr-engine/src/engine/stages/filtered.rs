@@ -98,26 +98,37 @@ impl Filtered {
         }
     }
 
-    /// The bytes that a chunk needs, beside those that go by its area, for the cells
-    /// that `pit_fill` is given around its window.
+    /// The bytes that a chunk needs, beside those that go by its area, for the cells of
+    /// its window around its region, and for those that `pit_fill` is given around that.
     pub(super) fn memory(
         &self,
         plan: &ReadPlan<'_>,
         windows: &MergedCells,
     ) -> Result<u64, lasr_core::Error> {
-        let Filter::PitFill(parameters) = &self.filter else {
-            return Ok(0);
+        const CELL: u64 = size_of::<f32>() as u64;
+        // The results, the patch of the chunk and what later stages take.
+        let of_window = 3 * CELL * self.names.len() as u64;
+        let (of_window, of_margin, more) = match &self.filter {
+            Filter::Focal(..) => (of_window, 0, 0),
+            Filter::PitFill(parameters) => {
+                let more = 2 * u64::from(parameters.reach());
+                (of_window + PIT_FILL_CELL, PIT_FILL_CELL + CELL, more)
+            }
         };
-        let more = 2 * u64::from(parameters.reach());
         let mut most = 0;
         for chunk in plan.chunks().iter() {
             let window = windows.around(&chunk)?;
             let sides = [&window.block().rows, &window.block().cols].map(|r| r.len() as u64);
             let all = sides.map(|side| side.saturating_add(more));
             let all = all[0].saturating_mul(all[1]);
-            most = most.max(all - sides[0] * sides[1]);
+            let window = sides[0] * sides[1];
+            // By the area, as the rest of what the chunk needs is counted.
+            let own = (chunk.core().area() / (self.res * self.res)) as u64;
+            let around = window.saturating_sub(own).saturating_mul(of_window);
+            let margin = (all - window).saturating_mul(of_margin);
+            most = most.max(around.saturating_add(margin));
         }
-        Ok(most.saturating_mul(PIT_FILL_CELL + 4))
+        Ok(most)
     }
 
     /// The results for the cells of a window.

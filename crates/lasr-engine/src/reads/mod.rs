@@ -42,10 +42,11 @@ use lasr_io::ept::EptQuery;
 use lasr_io::las::{Conversion, Region};
 use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKind};
 
-use crate::describe::{Description, Files, KeepsChunks, Loads, Product, describe};
+use crate::describe::{self, Description, Files, KeepsChunks, Loads, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
+use crate::raster::MergedCells;
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -204,6 +205,8 @@ pub struct ReadPlan<'c> {
     chunks: Chunks,
     /// Why no chunk of the run was split.
     whole: Option<Whole>,
+    /// The cells beyond the region of a chunk that each stage writes (D356).
+    beyond: Vec<u32>,
     /// The source that decides the schema of every chunk, in a run that writes a
     /// merged file of points (D195).
     of_run: Option<usize>,
@@ -271,6 +274,53 @@ fn needs(
     }
     let changes = |stage: usize| descriptions[stage].product == Product::None;
     add_up(&own, |stage| pipeline.connection(stage), changes)
+}
+
+/// How many cells around the region of each chunk a filter of cells writes into the raster
+/// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
+/// region of no chunk, 0 where the regions leave none. They do not go by the buffer, and
+/// are the same when a chunk is split.
+fn cells_beyond(
+    pipeline: &Pipeline,
+    catalog: &Catalog,
+    descriptions: &[Description],
+) -> Result<Vec<u32>, ReadError> {
+    let mut chunks = None;
+    let mut all = Vec::with_capacity(descriptions.len());
+    for (index, (stage, description)) in pipeline.stages().iter().zip(descriptions).enumerate() {
+        let is_filter = matches!(
+            stage.operation(),
+            Operation::Focal { .. } | Operation::PitFill { .. }
+        );
+        let is_merged = description.product == Product::Raster(Files::Merged);
+        // Behind a matrix a run has one chunk (D251).
+        let is_moved = pipeline.moved_before(index).is_some();
+        let res = describe::cell(pipeline, index);
+        let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, res) else {
+            all.push(0);
+            continue;
+        };
+        let options = pipeline.catalog();
+        let chunks = match &mut chunks {
+            Some(chunks) => &*chunks,
+            none => &*none.insert(Chunks::new(
+                catalog.sources().iter().map(Source::of).collect(),
+                &Cutting {
+                    chunk: options.chunk,
+                    queries: &[],
+                    noprocess: options.noprocess.as_deref(),
+                    buffer: Buffer::NONE,
+                },
+            )?),
+        };
+        let gap = MergedCells::new(chunks, res, res, false)
+            .and_then(|cells| cells.gap(chunks, describe::cells_beyond(pipeline, index)));
+        all.push(gap.map_err(|error| ReadError::Stage {
+            stage: checks::name(pipeline, index),
+            error,
+        })?);
+    }
+    Ok(all)
 }
 
 /// Whether squares along x and y come from what are none where the points are read.
@@ -388,6 +438,7 @@ impl<'c> ReadPlan<'c> {
         };
         let options = pipeline.catalog();
         let queries = queries(pipeline);
+        let mut beyond = vec![0; descriptions.len()];
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
@@ -397,7 +448,17 @@ impl<'c> ReadPlan<'c> {
             }
             let boxes = catalog.sources().iter().map(|source| source.bounds());
             let latitude = farthest_y(boxes, queries);
-            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            let mut needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
+            if queries.is_empty() {
+                beyond = cells_beyond(pipeline, catalog, &descriptions)?;
+                // A chunk needs as much around these cells as around its own.
+                for (stage, need) in needs.iter_mut().enumerate() {
+                    if beyond[stage] > 0 {
+                        let res = describe::cell(pipeline, stage).unwrap_or_default();
+                        need.distance += f64::from(beyond[stage]) * res;
+                    }
+                }
+            }
             Buffer::new(options.buffer, needs)?
         };
         let cutting = Cutting {
@@ -416,6 +477,7 @@ impl<'c> ReadPlan<'c> {
             late: Mutex::default(),
             warnings: Vec::new(),
             whole: None,
+            beyond,
             of_run: None,
             pipeline,
             catalog,
@@ -1001,6 +1063,12 @@ impl<'c> ReadPlan<'c> {
         }
         let estimate = self.estimate(chunk, reads)?;
         Ok(ChunkReads { sources, estimate })
+    }
+
+    /// The cells around the region of a chunk that the stage at a place writes into the
+    /// raster of the run, for those that lie in the region of no chunk (DM-30, D356).
+    pub(crate) fn cells_beyond(&self, stage: usize) -> u32 {
+        self.beyond[stage]
     }
 
     /// The area of the cells that the stage at a place has for a chunk: that of the core

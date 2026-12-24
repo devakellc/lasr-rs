@@ -9,7 +9,7 @@ use lasr_core::{BoundingBox, Crs, PointCloud, Scaling};
 use crate::describe::SURFACE_BUFFER;
 use crate::engine::{Setup, StageChunk};
 use crate::plan::Chunk;
-use crate::raster::{ChunkCells, Layout, Moved, Patch, grown};
+use crate::raster::{ChunkCells, Layout, Moved, Patch, Regions, grown};
 use crate::runner::Error;
 
 /// How far outside the box of the run its coarse cells begin under a query, in metres:
@@ -142,14 +142,24 @@ impl<'c> Spikefree<'c> {
     }
 }
 
-/// The heights of a surface at the centres of these cells.
-pub(super) fn patch(surface: &Surface, layout: &Layout, cells: &ChunkCells) -> Patch {
+/// The heights of a surface at the centres of these cells, or of those in the region of a
+/// chunk alone (D357).
+pub(super) fn patch(
+    surface: &Surface,
+    layout: &Layout,
+    cells: &ChunkCells,
+    regions: Option<&Regions>,
+) -> Patch {
     let block = cells.block().clone();
     let mut values = vec![0.0; block.len() as usize];
     let (rows, cols) = (block.rows.clone(), block.cols.clone());
     surface.fill(layout.grid(), rows, cols, &mut values);
     let mut patch = Patch::of_block(layout, block.clone());
-    for (cell, value) in block.cells().zip(values) {
+    let is_in = regions.map(|regions| regions.of(&block));
+    for (at, (cell, value)) in block.cells().zip(values).enumerate() {
+        if is_in.as_ref().is_some_and(|is_in| !is_in[at]) {
+            continue;
+        }
         if let (Some(_), Some(slot)) = (cells.rank(cell), patch.slot(cell)) {
             patch.add(0, slot, value);
         }

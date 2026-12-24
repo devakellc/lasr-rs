@@ -9,6 +9,8 @@ use lasr_io::las::Region;
 use crate::pipeline::{Matrix, Query};
 use crate::plan::{Buffer, Chunk, Chunks, Core};
 
+use super::gaps;
+
 /// How far beyond an outer edge of a raster, in cells, a point is still on it:
 /// what `snap` allows at every other line (DM-29, V287).
 const ON_THE_EDGE: f64 = 1e-6;
@@ -179,6 +181,8 @@ pub struct MergedCells {
     by_query: bool,
     /// `h` of FX-15; 0 without a window.
     half: f64,
+    /// The cells beyond its region that a chunk writes ([`Self::reaching`]).
+    reached: u32,
     buffer: Buffer,
     independent: bool,
 }
@@ -221,9 +225,49 @@ impl MergedCells {
             moved,
             by_query: chunks.by_query(),
             half: half(res, window),
+            reached: 0,
             buffer: chunks.buffer(),
             independent: independent_files,
         })
+    }
+
+    /// The same, of a stage whose chunks write so many cells more around their regions,
+    /// for those that lie in the region of no chunk (DM-30): [`gap`](Self::gap) says how
+    /// many are needed. With queries or `independent_files` none are written.
+    #[must_use]
+    pub fn reaching(self, cells: u32) -> Self {
+        Self {
+            reached: cells,
+            ..self
+        }
+    }
+
+    /// How many cells around their regions the chunks have to write so that together
+    /// they write every cell that can have a value, which none has that is more than
+    /// `most` cells from every region.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn gap(&self, chunks: &Chunks, most: u32) -> Result<u32, Error> {
+        if most == 0 || self.independent || self.by_query {
+            return Ok(0);
+        }
+        let blocks = self.regions(chunks)?;
+        let size = [self.grid.nrows(), self.grid.ncols()];
+        Ok(gaps::gap(&blocks, size, most))
+    }
+
+    /// The cells of the regions of the chunks: the aligned core region of each and what
+    /// DM-29 gives to its closed box.
+    pub(super) fn regions(&self, chunks: &Chunks) -> Result<Vec<Block>, Error> {
+        let cores = chunks.iter().filter_map(|chunk| chunk.core().bounds());
+        let of = |core: BoundingBox| {
+            let core = moved_by(self.moved.as_ref(), &core)?;
+            let aligned = Grid::aligned(&core, self.grid.resolution())?;
+            Ok(block_of(&self.grid, &aligned).around(&self.closed(&core)))
+        };
+        cores.map(of).collect()
     }
 
     /// The grid of the raster, whatever the chunks.
@@ -477,6 +521,16 @@ impl MergedCells {
         parts.closed = self.closed(core);
         if self.half > 0.0 && !self.independent && chunk.query().is_none() {
             parts.reached = square(grid, self.half, core);
+        }
+        if self.reached > 0 && !self.independent && chunk.query().is_none() {
+            let of = parts.aligned.around(&parts.closed);
+            let ends = |r: &Range<u32>| {
+                let by = i64::from(self.reached);
+                [i64::from(r.start) - by, i64::from(r.end) - 1 + by]
+            };
+            if !of.is_empty() {
+                parts.reached = Block::clipped(grid, ends(&of.rows), ends(&of.cols));
+            }
         }
         Ok(parts)
     }

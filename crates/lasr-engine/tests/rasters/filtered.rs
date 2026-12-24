@@ -26,7 +26,7 @@ fn each(raster: &Image, filter: impl Fn(&[f32], usize, usize) -> Vec<f32>) -> Im
     }
 }
 
-fn focal_of(raster: &Image, size: f64, name: &str) -> Image {
+pub fn focal_of(raster: &Image, size: f64, name: &str) -> Image {
     let window = Window::new(size, raster.origin[2]).unwrap();
     let function = Function::from_name(name).unwrap();
     each(raster, |cells, ncols, nrows| {

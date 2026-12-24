@@ -24,7 +24,7 @@ use crate::plan;
 use crate::printable;
 use crate::raster::{
     ChunkCells, Cloud, FileCells, Layout, Merge, MergedCells, Metrics, Moved, Patch, RasterWindow,
-    Store, store_memory,
+    Regions, Store, store_memory,
 };
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
@@ -47,6 +47,8 @@ pub(super) struct Rasterize<'p, 'c> {
     goes_by_sources: bool,
     /// The windows of the chunks, when a later stage takes the raster.
     windows: Option<MergedCells>,
+    /// The cells of these that a surface has values in: `None` for all.
+    regions: Option<Regions>,
     /// What a filter of cells needs for a chunk beside what goes by its area.
     working: u64,
     to: To,
@@ -218,7 +220,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             Ok(file)
         };
         let independent = plan.pipeline().catalog().independent_files;
-        let of_run = || MergedCells::behind(chunks, moved, res, window, independent);
+        let of_run = || {
+            let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
+            Ok::<_, lasr_core::Error>(cells.reaching(plan.cells_beyond(index)))
+        };
         let windows = match setup.is_taken() {
             true => {
                 let windows = of_run()?;
@@ -226,6 +231,16 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 Some(windows)
             }
             false => None,
+        };
+        // What a surface has between files goes by the points that its chunk has, and is
+        // not in the raster of the run either (D357).
+        let regions = match &windows {
+            Some(windows)
+                if matches!(makes, Makes::Surface(_)) && !chunks.by_query() && moved.is_none() =>
+            {
+                Some(Regions::new(windows, chunks)?)
+            }
+            _ => None,
         };
         let working = match &makes {
             Makes::Filtered(filtered) => filtered.memory(plan, &of_run()?)?,
@@ -326,6 +341,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             threads: 1,
             goes_by_sources: moved.is_none(),
             windows,
+            regions,
             working,
             to,
         }))
@@ -353,14 +369,14 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         cells: &ChunkCells,
         points: &PointCloud,
         values: &Values<'_>,
-        of_core: bool,
+        (of_core, regions): (bool, Option<&Regions>),
         (spare, check): (u64, &(dyn Fn() -> Result<(), Error> + Sync)),
     ) -> Result<Vec<Patch>, Error> {
         let layout = &self.layout(cells)?;
         let (metrics, filter) = match values {
             Values::Metrics(metrics, filter) => (metrics, *filter),
             Values::Surface(surface) => {
-                return Ok(vec![spikefree::patch(surface, layout, cells)]);
+                return Ok(vec![spikefree::patch(surface, layout, cells, regions)]);
             }
         };
         let cloud = Cloud {
@@ -999,11 +1015,17 @@ impl Execute for Rasterize<'_, '_> {
             // At the end, also of a chunk without points.
             Makes::Filtered(_) => return Ok(Part::default()),
         };
-        let patches =
-            cells.map(|cells| self.patches(&cells, points, &values, of_core, (spare, &check)));
+        let patches = cells
+            .map(|cells| self.patches(&cells, points, &values, (of_core, None), (spare, &check)));
         let window = self.windows.as_ref().map(|windows| {
             let cells = windows.around(chunk.plan()).map_err(of_grid)?;
-            let patches = self.patches(&cells, points, &values, false, (spare, &check))?;
+            let patches = self.patches(
+                &cells,
+                points,
+                &values,
+                (false, self.regions.as_ref()),
+                (spare, &check),
+            )?;
             self.window(windows, chunk.plan(), patches)
         });
         Ok(Part {

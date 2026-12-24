@@ -157,7 +157,11 @@ pub fn rasterize(
 ///
 /// In a run of several chunks, triangles of a chunk can differ from those of the whole
 /// near its edges, and with them some cells: a larger `buffer` of the run brings them
-/// closer.
+/// closer. Between files that do not touch such a run has no data, where one chunk has
+/// what its triangles span.
+///
+/// Behind a matrix the raster has values in the whole box around the moved region: beside
+/// a query that was turned it goes on as far as the buffer.
 ///
 /// # Errors
 ///
@@ -183,6 +187,9 @@ pub fn spikefree(
 /// gets a value when there is one around it. Without `ofile`, empty, the raster is not
 /// written.
 ///
+/// Behind a matrix the raster has values in the whole box around the moved region: beside
+/// a query that was turned it goes on as far as the buffer.
+///
 /// # Errors
 ///
 /// A `size` below 0.
@@ -199,6 +206,9 @@ pub fn focal(connect: &str, size: f64, fun: Function, ofile: &str) -> Result {
 /// The cells along the edge of the data and around each larger gap in it are taken for
 /// spikes and lose their value: one line of them with a `dil_radius` of 0, and far more
 /// with a larger one, more than half of a small raster with 2.
+///
+/// Behind a matrix the raster has values in the whole box around the moved region: beside
+/// a query that was turned it goes on as far as the buffer.
 ///
 /// # Errors
 ///

@@ -371,6 +371,9 @@ with evidence; the step is named.
 | D329 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split | It is cut like others: with chunks of any kind the threshold is that of each, and a whole EPT dataset as one chunk may not fit in memory. The split target is a fixed number of points, so the classes are the same on every machine. The text on the stage for users says that the size of the chunks takes part in the threshold. Answers OQ-313 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D330 | Where the coarse cells of `spikefree` begin under a query | At the corner of the box of the run widened by 2 m, lasR's own buffer, converted as in D253: the coarse cells are then lasR's (V367), and one chunk gives its raster but near the edge of the query, where the points of the wider buffer of D307 take part that lasR does not read. Of the 2,601 cells of `spikefree_adaptive` 145 differ, all within 7 cells of the edge of the query, and 429 over the whole raster without the 2 m. The box is that of all queries of the run, so that every chunk has one. Completes D306, answers OQ-334 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D331 | The outermost cells of the window of a chunk that another stage reads | They are there, as in lasR, also those that hold a part of their points alone, and the window tells which cells are complete. A value that comes from another cell is used and counts as not sure in the warning of ST-13: without it the nearest complete cell would be farther away and no surer. Answers OQ-342 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D355 | The cells that `spikefree`, `focal` and `pit_fill` write behind a matrix | Every cell of the box around the moved region in which they have a value: beside a query that was turned the raster goes on as far as the buffer. The rule of ST-14 would leave holes in what they fill. The documentation of the stages says it. Answers OQ-335 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -916,7 +919,16 @@ ymax' = round((ymax − r/2) / r) × r + r
     cells between and around the boxes of the files that hold no point, and
     that only a window reaches, would depend on how the run is cut (V162).
 
-  The last does not apply to queries: a rectangle or a circle writes the cells
+  - for `focal` and `pit_fill`, also the cells around its region of so many rows
+    and columns that together the chunks write every cell of the grid, and no
+    more than a value can reach: `h / r` rounded up for the window of a
+    `rasterize`, and the need of each filter of the chain (D356). It is 0 where
+    the regions of the chunks leave no cell out. A gap wider than twice the reach
+    keeps cells that nobody writes, and these have no value in a run of one chunk
+    either. A `spikefree` writes the cells of its region alone, and its window
+    has no data in the cells of no region (D357).
+
+  The last two do not apply to queries: a rectangle or a circle writes the cells
   of its own region, and the chunks that an automatic split makes of a
   rectangle (EN-12) write only the cells that the whole rectangle would, so
   that the raster does not tell whether the engine split it
@@ -4810,6 +4822,9 @@ added (FX-16).
     of a file (D142): the cells that DM-30 adds reach `h + res` beyond the core
     region at most, and their points `h` beyond that.
 
+  To the need of a `focal` or `pit_fill` with a merged raster the cells are added
+  that it writes around its region (DM-30, D356).
+
   A point exactly at the end of the need can count: with cells of 0.1 and 0.2,
   up to 480 of 12,800 points at `h + res` were computed to lie beyond the sum
   (1015.0 against 1014.6999999999999 + 0.30000000000000004), and none with the
@@ -5278,6 +5293,9 @@ the filters of cells, whose needs are in their own requirements.
   the stages before it go. Under a query the window goes on beyond the raster
   that a run without one has, and a filter has values there too: near the edge of
   the files a filter of such a raster can give others than without the query.
+  Without one the raster ends with that of the run, also for the filters, where
+  lasR's take cells beyond it (V375). Behind a matrix they have values in the
+  whole box around the moved region (D355).
   The bands of a raster that is made out of another have the names of the bands
   of that one, as in lasR.
 - **ST-11.** `triangulate`. Triangulates the points that pass its filter, those
@@ -5392,14 +5410,16 @@ the filters of cells, whose needs are in their own requirements.
   every chunk (D306), whose south and east edges belong to the last row and
   column (D325). Under queries the box is that of all of them, with 2 m more on
   each side, which is lasR's buffer (D330); behind a matrix it is the box around
-  the moved one. The buffer need is 20 m, not lasR's 2 (D307). Both lengths are
-  in metres (D253). Every chunk is triangulated in the scale and offset of the
-  first source of the catalog that the run reads, since the order of points at
-  one height goes by the stored numbers (D308): X and Y of another source are
-  rounded once, from its own, Z where the chunk has another scale than its source
-  twice. A coordinate that does not fit is an error. The band has no name, as in
-  lasR. For later stages (DM-30) a cell is complete where the points within 20 m
-  of it are read.
+  the moved one, and beside a query that was turned the raster goes on as far as
+  the buffer (D355). Between files that do not touch, a run by file has no data,
+  where a run of one chunk has what triangles span (D357). The buffer need is 20
+  m, not lasR's 2 (D307). Both lengths are in metres (D253). Every chunk is
+  triangulated in the scale and offset of the first source of the catalog that
+  the run reads, since the order of points at one height goes by the stored
+  numbers (D308): X and Y of another source are rounded once, from its own, Z
+  where the chunk has another scale than its source twice. A coordinate that
+  does not fit is an error. The band has no name, as in lasR. For later stages
+  (DM-30) a cell is complete where the points within 20 m of it are read.
 - **ST-17.** `classify_with_sor`, `_ipf` and `_ivf`. The neighbours are the points
   that pass the filter, and only these get the class (EN-29, V301). The mean and
   the deviation of `sor` are those of a chunk with its buffer, as in lasR
@@ -6290,6 +6310,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
 | V367 | The box of the cloud that `spikefree` lays its coarse cells over is, under a query, that of the query with the buffer of 2 m around it, not that of the points or of the file: LASlib puts the rectangle that it is asked for in the header (`LASreader::inside_rectangle`, read). Without a query it is that of the file: over `Topography.las` with a `freeze_distance` of 0 the kernel of lasr-rs has 15 of 81,796 cells that are not lasR's, and 10,190 with 2 m more on each side; over the query of `spikefree_adaptive` none of 2,601 with the 2 m | The same corner, for the box of all queries, with a buffer of 20 m (D307, D330) | EN-40 |
 | V368 | The raster of a metric that is computed point by point, such as `max`, holds the points of the buffer too as soon as another stage has the points loaded, `focal` for one: in the cells of its region that reach beyond a query lie points that the query does not have. Alone the same stage has no buffer, and they are empty. Of the 5,041 cells of `max.tif` of `focal_small_cells` 8 have a value so (run in the reference image) | The file is that of the points of the core, whether a later stage takes the raster or not; what `focal` takes has the buffer (DM-30) | A raster does not depend on the stages after it |
+| V375 | `focal` and `pit_fill` take the cells of the buffer of their chunk, which lie beyond the raster of the run too and hold data behind a `focal` or a `rasterize` with a window above `res`: near the edge of the raster lasR's values go by cells that no file shows. Nine `focal` rasters of such chains that differed were lasR's when the filter got a grid that is wider by its reach (run in the reference image) | The raster is filtered as it is written, without a query (ST-10) | What a filter gives can be made again from the file of the raster that it took |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6549,7 +6570,7 @@ they stay cheap:
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
 | OQ-334 | Where the coarse cells of `spikefree` begin under a query. lasR's box holds its buffer there (V367), and that of the run (D306) does not. Options: (a) 2 m outside the box of the run, with the buffer of 20 m: 145 of the 2,601 cells of `spikefree_adaptive` differ, all within 7 cells of the edge of the query; (b) at the box of the run, as decided for a run without a query: 429 differ, all over the raster; (c) as (a) with 2 m of buffer under a query: lasR's cells, but without the buffer of D307. Recommendation: (a). Answered on 2026-12-24 (D330): (a) | Answered and built |
-| OQ-335 | Which cells `spikefree`, `focal` and `pit_fill` write behind a matrix. ST-14 writes a cell when a point of the core counts in it, for the box around the moved region also holds places beside it, where under a query points of the buffer lie. These stages give values to cells without a point, so that this rule would leave holes in what they fill. Options: (a) every cell of that box in which they have a value, so that beside a query that was turned the raster goes on as far as the buffer, as built; (b) the cells of the moved region alone, which needs a test of each centre against the shape; (c) the rule of ST-14, with its holes. Recommendation: (a) | Open |
+| OQ-335 | Which cells `spikefree`, `focal` and `pit_fill` write behind a matrix. ST-14 writes a cell when a point of the core counts in it, for the box around the moved region also holds places beside it, where under a query points of the buffer lie. These stages give values to cells without a point, so that this rule would leave holes in what they fill. Options: (a) every cell of that box in which they have a value, so that beside a query that was turned the raster goes on as far as the buffer, as built; (b) the cells of the moved region alone, which needs a test of each centre against the shape; (c) the rule of ST-14, with its holes. Recommendation: (a). Answered on 2026-12-24 (D355): (a) | Answered; built |
 | OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
 
 ## 15. References
@@ -8738,4 +8759,6 @@ P3b-6, `spikefree`, `focal` and `pit_fill` as stages (2026-12-24):
   stages can take. AL-9 says where a point beyond the box is.
 - ST-10, ST-21 and ST-22 say how the filters of cells run in chunks, and which
   names their bands have.
-- New: D330, V367, V368, OQ-334 and OQ-335.
+- DM-30 and FX-15: `focal` and `pit_fill` write the cells between files, and
+  read what these need.
+- New: D330, D355 to D357, V367, V368, V375, OQ-334 and OQ-335.

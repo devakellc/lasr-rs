@@ -398,6 +398,26 @@ pub(crate) fn cells_around(operation: &Operation, res: f64) -> Option<u32> {
     }
 }
 
+/// How many cells beyond the region of a chunk the raster of a filter of cells can have a
+/// value for the points in that region, by all the stages before it (DM-30): as far as
+/// a window reaches, and then each filter. A `spikefree` has none there (D357).
+pub(crate) fn cells_beyond(pipeline: &Pipeline, stage: usize) -> u32 {
+    let res = cell(pipeline, stage).unwrap_or_default();
+    let (mut at, mut all) = (Some(stage), 0_u32);
+    while let Some(stage) = at {
+        let operation = pipeline.stages()[stage].operation();
+        all = all.saturating_add(match operation {
+            // Saturates.
+            Operation::Rasterize { res, window, .. } => {
+                ((window - res) / (2.0 * res)).ceil().max(0.0) as u32
+            }
+            _ => cells_around(operation, res).unwrap_or_default(),
+        });
+        at = pipeline.connection(stage);
+    }
+    all
+}
+
 /// What a filter of the cells of a raster of resolution `res` needs, which takes the
 /// cells `around` each and makes these bands (ST-21, ST-22).
 fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
@@ -643,7 +663,8 @@ impl Description {
                 d.memory.per_point += of_surface() + 3.0 * COORDINATE;
                 // The heights, the patch of the chunk and the raster that has a file.
                 let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
-                d.memory.per_area = copies * CELL / (res * res);
+                // And whether a cell is in the region of a chunk.
+                d.memory.per_area = (copies * CELL + 1.0) / (res * res);
             }
             Operation::Focal { .. } | Operation::PitFill { .. } => {
                 // `describe` knows the raster that it takes.
