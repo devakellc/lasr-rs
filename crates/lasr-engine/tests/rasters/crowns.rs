@@ -1,7 +1,7 @@
 //! `region_growing` (ST-32): the crowns of trees that a stage of the test hands on.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lasr_algo::cells::Cells;
@@ -33,6 +33,8 @@ struct Heights<'t> {
     cells: MergedCells,
     chunks: &'t Chunks,
     of: fn([f64; 2]) -> f32,
+    /// A chunk that has none.
+    empty: Option<usize>,
 }
 
 /// The stage in the place of `local_maximum`: in each chunk those of these tops that lie
@@ -107,9 +109,11 @@ impl Execute for Heights<'_> {
         let cells = self.cells.around(chunk.plan()).unwrap();
         let layout = Layout::new(*cells.grid(), [("max", Merge::Max)]).unwrap();
         let block = cells.block().clone();
-        let values = block
-            .cells()
-            .map(|cell| (self.of)(cells.grid().centre(cell)));
+        let is_empty = self.empty == Some(chunk.plan().place());
+        let values = block.cells().map(|cell| match is_empty {
+            true => NODATA,
+            false => (self.of)(cells.grid().centre(cell)),
+        });
         let patch = Patch::of_values(&layout, block.clone(), values.collect());
         chunk.give(RasterWindow::new(&cells, &block, &layout, vec![patch]))
     }
@@ -135,10 +139,14 @@ impl Execute for Tops<'_> {
         let trees = seen.map(|&place| Tree {
             key: TreeKey::of_point(place[0], place[1]),
             place,
-            height: place[2],
+            // By another attribute than Z, which says nothing to the crowns.
+            height: 1000.0 - place[2],
             is_owned: owner(self.chunks, place) == chunk.plan().place(),
         });
-        chunk.give(Trees::new(trees.collect()))
+        // What they hold is counted.
+        let mut trees: Vec<_> = trees.collect();
+        trees.shrink_to_fit();
+        chunk.give(Trees::new(trees))
     }
 }
 
@@ -148,6 +156,7 @@ type Taken = ([f64; 2], f32);
 /// The stage in the place of `transform_with`: keeps the cells that it is given.
 struct Takes<'t> {
     to: &'t Mutex<Vec<Taken>>,
+    counted: Option<&'t AtomicU64>,
 }
 
 impl Execute for Takes<'_> {
@@ -155,6 +164,9 @@ impl Execute for Takes<'_> {
 
     fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<(), Error> {
         let raster = chunk.connected_raster(ConnectKey::Connect)?;
+        if let Some(counted) = self.counted {
+            counted.store(chunk.runner().counted(), Ordering::Relaxed);
+        }
         let mut to = self.to.lock().unwrap();
         for row in raster.rows() {
             for col in raster.cols() {
@@ -184,10 +196,14 @@ struct Runs<'t> {
     interrupted: &'t (dyn Fn() -> bool + Sync),
     /// The cells that the stage in the place of `transform_with` takes.
     taken: Option<&'t Mutex<Vec<Taken>>>,
+    /// Where the bytes go that the runner counts for the chunk after the crowns.
+    counted: Option<&'t AtomicU64>,
     /// Whether the tops are those that the stage itself finds, and not `tops`.
     finds: bool,
     /// The chunk whose stage finds none.
     blind: Option<usize>,
+    /// The chunk whose raster holds no height.
+    empty: Option<usize>,
 }
 
 impl Runs<'_> {
@@ -199,8 +215,10 @@ impl Runs<'_> {
             fails: &|_| false,
             interrupted: &|| false,
             taken: None,
+            counted: None,
             finds: false,
             blind: None,
+            empty: None,
         }
     }
 
@@ -220,6 +238,7 @@ impl Runs<'_> {
                         cells: MergedCells::new(plan.chunks(), *res, *res, independent).unwrap(),
                         chunks: plan.chunks(),
                         of,
+                        empty: self.empty,
                     }))
                 }
                 (Operation::LocalMaximum { .. }, _) if !self.finds => Some(Own::new(Tops {
@@ -228,7 +247,10 @@ impl Runs<'_> {
                     fails: self.fails,
                     blind: self.blind,
                 })),
-                (Operation::TransformWith { .. }, _) => self.taken.map(|to| Own::new(Takes { to })),
+                (Operation::TransformWith { .. }, _) => self.taken.map(|to| {
+                    let counted = self.counted;
+                    Own::new(Takes { to, counted })
+                }),
                 _ => None,
             }
         });
@@ -615,7 +637,13 @@ fn equal_trees_at_the_edge_of_two_chunks_have_the_crown_of_the_first() {
 #[test]
 fn a_later_stage_takes_the_numbers_of_the_file() {
     let grid = grid_of(&document(&json!({}), "a.tif"));
-    let tops = tops_of(bumps, &grid);
+    let mut tops = tops_of(bumps, &grid);
+    // Beside each a lower one in its cell, which has no crown.
+    let lower: Vec<_> = tops
+        .iter()
+        .map(|&[x, y, z]| [x + 0.1, y, z - 0.5])
+        .collect();
+    tops.extend(lower);
     let run = |output: &str, dir: &Dir| {
         let output = if output.is_empty() {
             String::new()
@@ -698,9 +726,98 @@ fn a_later_stage_takes_the_numbers_of_the_file() {
     let last: Vec<usize> = shown.range(features..).copied().collect();
     let expected: Vec<usize> = (features..features + last.len()).collect();
     assert!(!last.is_empty() && last == expected, "{features}: {last:?}");
+    // And then those of trees that only cells beside it have. The trees that the chunk
+    // knows and that no cell shows have none.
+    let in_file = last.len();
+    let last: Vec<u32> = numbers.range(features as u32..).copied().collect();
+    let expected: Vec<u32> = (features as u32..).take(last.len()).collect();
+    assert!(
+        last.len() > in_file && last == expected,
+        "{features}: {last:?}"
+    );
     let (made, alone) = run("", &Dir::new());
     assert!(made.ended.results.is_empty());
     assert_eq!(alone, taken);
+}
+
+/// The memory of the crowns is counted: what goes by the cells before the chunk begins, and
+/// what goes by the trees when they are known (EN-23).
+#[test]
+fn the_memory_of_crowns_is_told() {
+    let grid = grid_of(&document(&json!({}), "a.tif"));
+    let cells = (grid.nrows() * grid.ncols()) as usize;
+    let bytes = |seeds: usize| lasr_algo::crowns::bytes(cells, seeds) as f64;
+    let mut tops = tops_of(bumps, &grid);
+    let run = |document: &Value, tops: &[[f64; 3]], budget: u64, dir: &Dir| {
+        let (taken, counted) = (Mutex::new(Vec::new()), AtomicU64::new(0));
+        let mut runs = Runs::new(From::Function(bumps), tops, Way { budget, ..WAYS[0] });
+        (runs.taken, runs.counted) = (Some(&taken), Some(&counted));
+        let made = runs.made(&document.to_string(), dir).well();
+        (made, counted.into_inner() as f64)
+    };
+    // By the warning of a budget that holds nothing.
+    let estimated = |crowns: bool| {
+        let dir = Dir::new();
+        let text = document(&json!({}), &dir.text("a.tif"));
+        let mut document: Value = serde_json::from_str(&text).unwrap();
+        if !crowns {
+            let all = document["pipeline"].as_array_mut().unwrap();
+            all.pop();
+            let raster = all.iter_mut().find(|s| s["algoname"] == "rasterize");
+            raster.unwrap()["output"] = json!(dir.text("b.tif"));
+        }
+        let (made, _) = run(&document, &tops, 1, &dir);
+        let mut of = made.warnings.iter();
+        let of = of.find_map(|w| Some(w.split_once(" of memory, and there ")?.0));
+        let of = of.unwrap_or_else(|| panic!("{:?}", made.warnings));
+        let words: Vec<_> = of.split(' ').collect();
+        let [.., number, unit] = words[..] else {
+            panic!("{of}")
+        };
+        let unit = match unit {
+            "KiB" => 1024.0,
+            "MiB" => 1024.0 * 1024.0,
+            _ => panic!("{of}"),
+        };
+        number.parse::<f64>().unwrap() * unit
+    };
+    let [without, with] = [false, true].map(estimated);
+    let more = with - without;
+    // Beside what the file of the other takes, which the cells of the crowns are more than.
+    assert!(more > 0.5 * bytes(0), "{more} for {}", bytes(0));
+
+    let mut stages = stages(json!(""));
+    stages[2]["uid"] = json!("c");
+    stages.as_array_mut().unwrap().extend([
+        json!({"algoname": "add_attribute", "name": "tree", "data_type": "int",
+            "description": "its number"}),
+        json!({"algoname": "transform_with", "connect": "c", "operator": "=",
+            "store_in_attribute": "tree", "bilinear": false}),
+    ]);
+    let mut document: Value = serde_json::from_slice(&text(&tiles(), &json!({}), &stages)).unwrap();
+    // In one chunk.
+    let corner = |row, col| grid.centre(Cell { row, col });
+    let ([xmin, ymax], [xmax, ymin]) = (corner(0, 0), corner(grid.nrows() - 1, grid.ncols() - 1));
+    let reader = document["pipeline"][1].as_object_mut().unwrap();
+    for (key, value) in [
+        ("xmin", xmin),
+        ("ymin", ymin),
+        ("xmax", xmax),
+        ("ymax", ymax),
+    ] {
+        reader.insert(key.into(), json!([value]));
+    }
+    let mut counted = |more: usize| {
+        let place = tops[0];
+        tops.resize(tops.len() + more, place);
+        let (_, counted) = run(&document, &tops, 1 << 30, &Dir::new());
+        (counted, tops.len())
+    };
+    let [few, many] = [100_000; 2].map(&mut counted);
+    // Beside the trees themselves.
+    let trees = 1e5 * size_of::<Tree>() as f64;
+    let (more, of_kernel) = (many.0 - few.0 - trees, bytes(many.1) - bytes(few.1));
+    assert!(more > 0.9 * of_kernel, "{more} for {of_kernel}");
 }
 
 /// The numbers are known when all chunks have ended (D387).
@@ -799,6 +916,54 @@ fn trees_without_a_crown_are_counted() {
     tops.push([x, y, 9.0]);
     let told = run(&tops);
     assert!(told[0].contains(&format!("2 trees have no crown, {because} their cell")));
+}
+
+/// A tree without a crown that several queries own is counted once (D408), and one of each
+/// file that is run alone.
+#[test]
+fn trees_without_a_crown_of_several_queries_are_counted_once() {
+    // Two trees in one cell, among points that are too low for one.
+    let mut points: Vec<_> = (0..400)
+        .map(|i| [100 * (i % 20) + 50, 100 * (i / 20) + 50, 100])
+        .collect();
+    points.extend([[1010, 1010, 900], [1080, 1080, 800]]);
+    let boxes = |xmax: f64| {
+        json!({"xmin": [2.2, 5.2], "ymin": [2.2, 5.2], "xmax": [xmax, 18.2],
+            "ymax": [14.2, 18.2]})
+    };
+    for (files, catalog, reader, count) in [
+        (1, json!({}), json!({}), 1),
+        (1, json!({}), boxes(14.2), 1),
+        // The first query ends before them.
+        (1, json!({}), boxes(8.2), 1),
+        (2, json!({"independent_files": true}), json!({}), 2),
+    ] {
+        let dir = Dir::new();
+        let names = (0..files).map(|i| dir.text(&format!("{i}.las")));
+        let names: Vec<_> = names.collect();
+        for name in &names {
+            std::fs::write(name, las(&points, 0.01)).unwrap();
+        }
+        let mut stages = stages(json!(dir.text("a.tif")));
+        let tops = stages[1].as_object_mut().unwrap();
+        tops.remove("connect");
+        tops.insert("ws".into(), json!(0.5));
+        let mut document: Value = serde_json::from_slice(&text(&names, &catalog, &stages)).unwrap();
+        let of_reader = document["pipeline"][1].as_object_mut().unwrap();
+        of_reader.extend(reader.as_object().unwrap().clone());
+        let mut runs = Runs::new(From::Points, &[], WAYS[1]);
+        runs.finds = true;
+        let made = runs.made(&document.to_string(), &dir).well();
+        let expected = match count {
+            1 => "1 tree has no crown".to_owned(),
+            _ => format!("{count} trees have no crown"),
+        };
+        let told = warned(&made);
+        assert!(
+            told.iter().any(|told| told.contains(&expected)),
+            "{catalog} {reader}: {told:?}"
+        );
+    }
 }
 
 /// As lasR, for seeds of the points or of another raster.
@@ -981,6 +1146,138 @@ fn files_that_are_run_alone_have_numbers_of_their_own() {
             .flatten()
             .all(|&number| number < 2 * tops.len())
     );
+}
+
+/// The cells that only the window of the raster reaches or a filter of its cells (D142,
+/// D356), here north of the lower of two files, have crowns as they have heights.
+#[test]
+fn crowns_have_the_cells_beyond_the_files() {
+    let points: Vec<_> = (0..=40)
+        .flat_map(|x| (0..=20).map(move |y| [50 * x, 50 * y]))
+        .filter(|[x, y]| *x < 1000 || *y < 900)
+        .map(|[x, y]| {
+            let away = f64::from(x - 1500).hypot(f64::from(y - 800));
+            [x, y, (2000.0 - away) as i32]
+        })
+        .collect();
+    let west = points.partition_point(|point| point[0] < 1000);
+    for (window, filter) in [
+        (4, None),
+        (1, Some(json!({"algoname": "focal", "size": 5}))),
+        (3, Some(json!({"algoname": "focal", "size": 5}))),
+    ] {
+        let cells = |parts: &[&[[i32; 3]]], way| {
+            let dir = Dir::new();
+            let names: Vec<_> = (parts.iter().enumerate())
+                .map(|(i, points)| {
+                    let name = dir.text(&format!("{i}.las"));
+                    std::fs::write(&name, las(points, 0.01)).unwrap();
+                    name
+                })
+                .collect();
+            let mut stages = stages(json!(dir.text("a.tif")));
+            stages[0]["window"] = json!(window);
+            stages[1]["ws"] = json!(5);
+            stages[1].as_object_mut().unwrap().remove("connect");
+            let all = stages.as_array_mut().unwrap();
+            if let Some(filter) = &filter {
+                let mut filter = filter.clone();
+                filter["connect"] = json!("r");
+                filter["uid"] = json!("f");
+                filter["output"] = json!(dir.text("heights.tif"));
+                all[2]["connect1"] = json!("f");
+                all.insert(1, filter);
+            } else {
+                all[0]["output"] = json!(dir.text("heights.tif"));
+            }
+            let document = String::from_utf8(text(&names, &json!({}), &stages)).unwrap();
+            let mut runs = Runs::new(From::Points, &[], way);
+            runs.finds = true;
+            let made = runs.made(&document, &dir).well();
+            let of = |name: &str| {
+                let image = made.image(name);
+                (image.origin, image.size, image.bands[0].1.clone())
+            };
+            (of("heights.tif"), of("a.tif"))
+        };
+        let (heights, one) = cells(&[&points], FAR[0]);
+        let crowns = one.2.iter().filter(|&&value| value != NODATA).count();
+        assert!(crowns > 40, "{crowns}");
+        for way in FAR {
+            let (by_file, crowns) = cells(&[&points[..west], &points[west..]], way);
+            assert!(by_file == heights, "{window} {filter:?}");
+            assert!(crowns == one, "{window} {filter:?}");
+        }
+    }
+}
+
+/// Of two queries that overlap one has no height there: the crowns of the other hold,
+/// whichever comes first (DM-32).
+#[test]
+fn a_query_without_heights_takes_no_crown_away() {
+    let grid = grid_of(&document(&json!({}), "a.tif"));
+    let tops = tops_of(bumps, &grid);
+    let [x, y] = grid.centre(Cell {
+        row: grid.nrows() / 2,
+        col: grid.ncols() / 2,
+    });
+    let boxes = [[x - 20.2, y - 9.7], [x - 4.3, y - 7.2]];
+    let image = |order: &[usize], empty: Option<usize>| {
+        let of = |axis: usize, more: f64| -> Vec<f64> {
+            order.iter().map(|&i| boxes[i][axis] + more).collect()
+        };
+        let reader = json!({"xmin": of(0, 0.0), "ymin": of(1, 0.0), "xmax": of(0, 24.6),
+            "ymax": of(1, 17.1)});
+        let dir = Dir::new();
+        let mut runs = Runs::new(From::Function(bumps), &tops, WAYS[2]);
+        runs.empty = empty.and_then(|empty| order.iter().position(|&i| i == empty));
+        let mut owned = Vec::new();
+        let made = runs.with(&queried(&reader, &dir.text("a.tif")), &dir, |chunks| {
+            let numbers = numbers(chunks, &tops);
+            let all = tops.iter().zip(numbers);
+            let all = all.filter(|&(&top, _)| Some(owner(chunks, top)) == runs.empty);
+            owned.extend(all.map(|(_, number)| number));
+        });
+        let made = made.well();
+        let image = made.image("a.tif");
+        // Those that the query without heights owns, but for those whose crown the other has.
+        let cells = &image.bands[0].1;
+        let without = owned
+            .iter()
+            .filter(|number| !cells.contains(number))
+            .count();
+        let told = format!("{without} trees have no crown");
+        let warned = warned(&made);
+        assert!(empty.is_none() || without > 1 && warned.iter().any(|w| w.contains(&told)));
+        assert!(runs.empty != Some(0) || without < owned.len(), "{without}");
+        image
+    };
+    for empty in [0, 1] {
+        let alone = image(&[1 - empty], None);
+        let shown = |image: &Image| {
+            let [west, north, res] = image.origin;
+            let cells = (0..).zip(&image.bands[0].1);
+            let cells = cells.filter(|&(_, &value)| value != NODATA);
+            let cells = cells.map(|(at, _): (u64, _)| {
+                let (row, col) = (at / image.size[0], at % image.size[0]);
+                [west + col as f64 * res, north - row as f64 * res].map(f64::to_bits)
+            });
+            cells.collect::<BTreeSet<_>>()
+        };
+        let expected = shown(&alone);
+        let overlap = |cell: &&[u64; 2]| {
+            let [x, y] = cell.map(f64::from_bits);
+            let [west, south] = boxes[empty];
+            x > west && x < west + 24.0 && y > south + 1.0 && y < south + 17.0
+        };
+        assert!(expected.iter().filter(overlap).count() > 20);
+        for order in [[0, 1], [1, 0]] {
+            assert!(
+                shown(&image(&order, Some(empty))) == expected,
+                "{order:?}, {empty}"
+            );
+        }
+    }
 }
 
 /// Of files that are run alone and of queries, which overlap, the raster of the run has in
