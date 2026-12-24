@@ -494,8 +494,13 @@ pub(super) fn returned(described: &[&Attribute]) -> Option<WarningKind> {
 
 /// The warning of the attributes that PDAL takes for dimensions of its own,
 /// with the descriptors in `records`, in a LAS 1.4 file of the format `format`
-/// (D141). PDAL 2.9 compares the names of the scalar ones without regard to
-/// case.
+/// (D141). PDAL 2.9 was run in the reference image on LAS 1.4 files of formats
+/// 3, 6, 7 and 8, each with one extra-bytes attribute, named as each alias of
+/// appendix A of the specification, each canonical name and some others: it
+/// compares names without regard to case with those of its own dimensions, and
+/// the values of the attribute replace the dimension's. It takes no other
+/// alias; `time` becomes a dimension that no LAS file has. A descriptor of type
+/// 0 is not taken, nor any attribute of an older file (V93).
 pub(super) fn taken_by_pdal(records: &[Record], format: PointFormat) -> Option<WarningKind> {
     let is_dimension = |name: &str| match name {
         "x" | "y" | "z" | "intensity" | "returnnumber" | "numberofreturns" | "classification"

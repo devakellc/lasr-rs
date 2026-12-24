@@ -1971,10 +1971,10 @@ proxy; and URLs with their query string at the trace level of its logs
   (D174): the bytes stay where they are, without descriptor, and a warning
   gives the number of the attributes whose bytes the points hold and the names
   of the first 8. A copy that keeps the records of its source keeps their
-  minimum, maximum and no-data values too, also when a stage has changed the
-  values. When more than 5,461
-  attributes are written the warning of DM-3 is given for the written file. A
-  name or a description that the source gave in bytes that are not UTF-8 is
+  minimum, maximum and no-data values too, but those of an attribute whose
+  values a stage wrote, which are cleared with their option bits. When more than
+  5,461 attributes are written the warning of DM-3 is given for the written file.
+  A name or a description that the source gave in bytes that are not UTF-8 is
   written back as those bytes. A name longer than the 32 bytes of its field is
   cut to 31 at most, at a character, with a warning (D60, V90); a longer
   description is cut. A typed attribute is always the first descriptor of
@@ -1990,7 +1990,7 @@ proxy; and URLs with their query string at the trace level of its logs
   them. When a stage only removes the first, the bytes of the second stay with
   their descriptor (D26), and a reader of the written file finds an attribute of
   the name that was removed, with the values of the second (lasR writes one that
-  holds 0): the plan gives a warning that says so (P2a-7). A name that is empty
+  holds 0): the plan gives a warning that says so. A name that is empty
   or holds a NUL, which ends it, is an error at plan time too. More than the 341
   descriptors that one record holds go into several, one after the other (V91).
   An attribute that PDAL takes for one of its own dimensions, such as `z` or
@@ -2218,7 +2218,9 @@ proxy; and URLs with their query string at the trace level of its logs
   vertical key too: LAS 1.4 R15 gives its minor revision as always 0, and
   LAStools' `lasinfo` warns of another, where IO-56 writes 1.1.1 in a GeoTIFF
   file. Key records that a source holds in extended records are written as
-  ordinary ones when they fit, as a WKT is.
+  ordinary ones when they fit, as a WKT is. Of several key directories (D155)
+  every one is copied, in its order; when one of them does not fit, each stays
+  the kind of record that it was.
 
   The WKT record ends with one NUL, as the LAS standard asks (LAS 1.4 R15,
   "OGC Coordinate System WKT Record": "shall be a null-terminated string"): a
@@ -2267,8 +2269,14 @@ proxy; and URLs with their query string at the trace level of its logs
   week, convert the times too, the first only when the header says adjusted,
   so that a wrong header is corrected before) (D137;
   lasR writes the mix, V97). The encoding of a source is what its header says,
-  also when its times are all 0 (D139). For headers that are wrong, an option
-  of `write_las` states the encoding of the times instead (D140, P2a-7). A
+  also when its times are all 0 (D139). For headers that are wrong, the key
+  `gps_time_type` of `write_las`, `week` or `adjusted`, states the encoding of
+  the times of all its sources instead (D140): bit 0 is the one stated, nothing
+  is refused for two encodings, and no time is changed. lasR has no such key. For
+  a file without `gpstime` a warning says that it has no effect. A time that a
+  stage sets is taken to be of the encoding of the file; when a stage sets that
+  of every point, no time of a source is left, sources of both encodings go into
+  one file, and the bit is that of the first source, or the one stated. A
   source whose point format has no GPS time has none, whatever its bit says:
   its times read as 0 (DM-9), and the bit is that of the sources that have
   times. Times are not converted: the week that would make a week time
@@ -4314,7 +4322,10 @@ is an execution detail and does not change results.
 - **ST-8.** `rasterize`. Cells are computed from the points of DM-32 or
   DM-33; a `.vrt` output follows IO-58.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
-  chunk without core points (V35).
+  chunk without core points (V35), nor for one of which the condition of the
+  stage leaves no point (V253). The file of a run is written also when no chunk
+  gave it a point, with 0 points (V254, OQ-199), but not when `stop_if` stopped
+  every chunk before the stage (EN-47).
 
 ## 9. Command line
 
@@ -4929,6 +4940,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
+| V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5099,6 +5112,8 @@ they stay cheap:
 | OQ-177 | Which chunk decides the schema of a merged file when `stop_if` stops the first ones. D195 names chunk 0. Options: (a) the first chunk whose points are read, as built; (b) chunk 0 all the same: the file would take the attributes and the scale of a source of which it holds no point. Recommendation: (a) | Open |
 | OQ-178 | Whether an uncompressed LAS file is read in pieces whose boxes are kept, as IO-49 says for the chunks of a LAZ file. Options: (a) yes, by the million records, as built: 16 bytes for each piece, and later chunks leave out what lies beside them; (b) no: each chunk reads the whole file. Recommendation: (a) | Open |
 | OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) of local sources while the run is planned, whenever they have more points together than the limit, which costs no request; of remote ones while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk of every source while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
+| OQ-199 | What a `write_las` to one file for the run does when no chunk gives it a point. lasR writes a file of 0 points when the condition of the stage leaves none, and none when the reader keeps none (V254). Options: (a) a file of 0 points for both, as built: it has the header and the CRS, and a file of an earlier run does not stay under the name as if it were the result; (b) as lasR; (c) no file, as by chunk (V35), with a warning. Recommendation: (a) | Open |
+| OQ-200 | How the points of small chunks are compressed in one LAZ file. A run of points that is compressed on its own ends with its chunk, so that a run of the engine that fails a chunk can take it back (D212) and every thread works alone. The four `bcts` files, 2,834,350 points, take 12.35 MB from 4 chunks, 12.89 MB from 110 and 15.33 MB from 1,024, of 2,800 points each. Options: (a) as built; (b) the last points of a chunk wait for the first of the next: files as small as from large chunks, for a copy of those points and work under the lock of the output. Recommendation: (a), with a word in the manual that `chunk` costs size | Open |
 
 ## 15. References
 
@@ -6491,7 +6506,7 @@ of P1-4b:
 The owner answered on 2026-12-23: OQ-96 with (a) (D139), OQ-97 with (a) now
 and (b) in P2a-7 (D140), and that a written attribute that PDAL takes for a
 dimension of its own gets a warning (D141, IO-23). Which names those are was
-run in the reference image and stands in the plan's notes for P2a-7.
+run in the reference image and stands beside `taken_by_pdal` in `lasr-io`.
 
 P2a-1, the pipeline model, its JSON and the result JSON (2026-12-22), started
 phase 2a (D110). It was built against lasR's parser, its builders and the
@@ -6909,3 +6924,22 @@ P2a-3b, read plans: what a run reads, decided before it reads points
   sequential unit, and EN-10 which errors come later.
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179.
+
+P2a-7a, what `write_las` writes, before it is a stage of the engine
+(2026-12-24), in `lasr_engine::write_las`:
+
+- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
+  what the encoding of times is that a stage sets.
+- IO-23: the minimum, the maximum and the no-data value of an attribute whose
+  values a stage wrote are cleared in copied descriptors too. The warnings of an
+  attribute that comes back and of names that PDAL takes for its own (D141) are
+  given, once for a run.
+- IO-25: a file that may receive more points than an old version counts is LAS
+  1.4 by the counts of the catalog (D61).
+- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
+  kept the first alone when one was in an extended record.
+- ST-9 says which files are written without a point, and V253 and V254 what lasR
+  does.
+- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
+  the last byte, that of the chunks that did not fail.
+- New: OQ-199 and OQ-200.
