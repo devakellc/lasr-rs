@@ -5,7 +5,8 @@ use std::sync::Arc;
 use lasr_core::PointCloud;
 use lasr_core::vector::{Feature, Geometry, GeometryType, Layer};
 
-use super::{Refused, Triangulation, mesh};
+use super::mesh::{self, Unsure};
+use super::{Refused, Triangulation};
 use crate::engine::{Execute, Needs, Setup, StageChunk, StageRun};
 use crate::output::OutputFiles;
 use crate::pipeline::ConnectKey;
@@ -55,11 +56,11 @@ pub(super) struct Hulls {
     width: f64,
 }
 
-/// What the chunks gave: their features, and how many triangles in them are not sure.
+/// What the chunks gave: their features, and what in them is not sure.
 #[derive(Default)]
 pub(super) struct Sum {
     vectors: VectorSum,
-    unsure: u64,
+    unsure: Unsure,
 }
 
 impl Sum {
@@ -68,10 +69,10 @@ impl Sum {
         &mut self,
         run: &StageRun<'_>,
         vectors: &VectorOutput,
-        output: Option<(VectorsOfChunk, u64)>,
+        output: Option<(VectorsOfChunk, Unsure)>,
     ) -> Result<(), Error> {
-        let (of_chunk, unsure) = output.map_or((None, 0), |(of, unsure)| (Some(of), unsure));
-        self.unsure += unsure;
+        let (of_chunk, unsure) = output.unzip();
+        self.unsure.add(unsure.unwrap_or_default());
         vectors.join(run, &mut self.vectors, of_chunk)
     }
 
@@ -90,7 +91,7 @@ impl Sum {
         vectors: &VectorOutput,
         width: f64,
     ) -> Result<Vec<String>, Error> {
-        if let Some(warning) = mesh::warning(self.unsure, width) {
+        if let Some(warning) = self.unsure.warning(width) {
             run.warn(format_args!("{}: {warning}", run.name()));
         }
         vectors.result(run, self.vectors)
@@ -128,7 +129,7 @@ impl Hulls {
 impl Execute for Hulls {
     type State = ();
     type Part = ();
-    type Output = (VectorsOfChunk, u64);
+    type Output = (VectorsOfChunk, Unsure);
     type Sum = Sum;
 
     fn needs(&self, threads: usize) -> Needs {
@@ -158,7 +159,7 @@ impl Execute for Hulls {
 
     fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<Self::Output, Error> {
         let (geometry, unsure) = match self.is_connected {
-            false => (mesh::frame(chunk.plan()), 0),
+            false => (mesh::frame(chunk.plan()), Unsure::default()),
             true => {
                 let made: &Triangulation = chunk.connected(ConnectKey::Connect)?;
                 let runner = chunk.runner();

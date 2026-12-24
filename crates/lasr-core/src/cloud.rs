@@ -12,6 +12,7 @@ use crate::flags::{self, Flag};
 use crate::places::{self, SourcePlaces};
 use crate::record::Record;
 use crate::schema::{AttributeId, Schema};
+use crate::whose::Whose;
 
 /// The meaning of the GPS times of a LAS file: bit 0 of its global
 /// encoding.
@@ -102,6 +103,8 @@ pub struct PointCloud {
     header: Header,
     /// Of as many points as there are.
     places: Option<SourcePlaces>,
+    /// Of as many points as there are.
+    owners: Option<Vec<Whose>>,
 }
 
 /// Mutable access to every column of a cloud at once, for the code that
@@ -130,6 +133,8 @@ pub struct Parts {
     pub header: Header,
     /// The coordinates that the sources give, when the cloud holds them.
     pub places: Option<SourcePlaces>,
+    /// Which chunks own the points, when the cloud holds it.
+    pub owners: Option<Vec<Whose>>,
 }
 
 impl PointCloud {
@@ -142,6 +147,7 @@ impl PointCloud {
             crs: self.crs,
             header: self.header,
             places: self.places,
+            owners: self.owners,
         }
     }
 
@@ -168,6 +174,7 @@ impl PointCloud {
             crs: None,
             header: Header::default(),
             places: None,
+            owners: None,
         }
     }
 
@@ -213,6 +220,7 @@ impl PointCloud {
             crs: None,
             header: Header::default(),
             places: None,
+            owners: None,
         })
     }
 
@@ -364,8 +372,9 @@ impl PointCloud {
     /// Replaces the flags column, and each column by what `map` makes of it,
     /// one after the other, so that no more than one column is there twice
     /// (DM-10). The schema, the CRS and the header fields stay. The
-    /// [`source_places`](Self::source_places) go, since nothing says which points
-    /// stay: who removes points takes them before and gives them back.
+    /// [`source_places`](Self::source_places) and the [`owners`](Self::owners) go, since
+    /// nothing says which points stay: who removes points takes them before and gives them
+    /// back.
     ///
     /// # Errors
     ///
@@ -410,6 +419,29 @@ impl PointCloud {
             assert_eq!(places.len(), self.len, "the places of other points");
         }
         self.places = places;
+    }
+
+    /// Which chunk owns each point, when the cloud holds it. It goes along with the
+    /// points, also when they are moved.
+    pub fn owners(&self) -> Option<&[Whose]> {
+        self.owners.as_deref()
+    }
+
+    /// Takes them out of the cloud.
+    pub fn take_owners(&mut self) -> Option<Vec<Whose>> {
+        self.owners.take()
+    }
+
+    /// Gives the cloud the owners of its points.
+    ///
+    /// # Panics
+    ///
+    /// When they are of another number of points.
+    pub fn set_owners(&mut self, owners: Option<Vec<Whose>>) {
+        if let Some(owners) = &owners {
+            assert_eq!(owners.len(), self.len, "the owners of other points");
+        }
+        self.owners = owners;
     }
 
     /// Calls `each` with the index of these points and the X and Y that decide on

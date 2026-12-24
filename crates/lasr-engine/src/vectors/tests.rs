@@ -160,6 +160,30 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
     }
 }
 
+/// What waits counts against the memory with its keys, and comes back from the file as it
+/// was.
+#[test]
+fn a_piece_holds_its_keys() {
+    use crate::runner::Piece as _;
+    let layer = Layer::new("layer", GeometryType::Point, false, Vec::new(), None).unwrap();
+    let plan = GeoJsonPlan::new(&Location::Local("a.geojson".into()), layer);
+    let of = |keys: Vec<TreeKey>| Encoded {
+        features: plan.encode(&[]).unwrap(),
+        keys,
+        file: None,
+    };
+    let keys: Vec<_> = (0..1000)
+        .map(|i| TreeKey::of_point(f64::from(i), 0.5))
+        .collect();
+    let mut piece = of(keys.clone());
+    let more = keys.len() * size_of::<TreeKey>();
+    assert!(piece.held() >= of(Vec::new()).held() + more);
+    let bytes = piece.take_bytes();
+    assert!(piece.keys.is_empty());
+    piece.put_bytes(bytes);
+    assert!(piece.keys == keys);
+}
+
 #[test]
 fn the_first_warnings_are_told() {
     let mut sum = VectorSum::default();

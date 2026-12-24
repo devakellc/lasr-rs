@@ -37,6 +37,7 @@ pub mod raster;
 pub mod record;
 pub mod schema;
 pub mod vector;
+mod whose;
 
 pub use alias::canonical_of_alias;
 pub use attribute::{Attribute, EXTRA_BYTES_DESCRIPTOR, Scaling, StorageType, extra_bytes_size};
@@ -51,6 +52,7 @@ pub use raster::{Band, NODATA, Raster, RasterView, ReadTiles, TILE_CELLS, TILE_S
 pub use record::{Payload, Record};
 pub use schema::{AttributeId, Schema};
 pub use vector::{Feature, Field, FieldType, FieldValue, Geometry, Layer, Polygon, Position};
+pub use whose::Whose;
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

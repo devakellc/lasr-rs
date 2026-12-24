@@ -643,10 +643,10 @@ points, which is one chunk, as far as the memory allows.
 
 Each triangle belongs to one chunk, so that the polygons of neighbouring chunks
 do not overlap, but meet along the sides of triangles and not at the edge of the
-chunk. Triangles that points outside the buffer could change are counted in a
-warning. Where the boxes of three files meet and files have the same points, or
-some are `noprocess`, a triangle can be missing or written twice; a `chunk` with
-a size avoids that. Behind a matrix `hulls` needs a `connect`.
+chunk. A warning counts the triangles that points outside the buffer could
+change, and the points at which triangles can be missing, as at a lake that lies
+across the edge of a file and is wider than the buffer: a larger `buffer` makes
+both fewer. Behind a matrix `hulls` needs a `connect`.
 
 Unlike lasR: the polygons are valid, with a hole in the part that has it, and
 leave out the triangles of the buffer; a chunk without a triangle has no polygon.
@@ -804,7 +804,9 @@ Z, and later stages can take them.
 Of several points of the same height in one window the first is the top, in the
 order of the sources and of the points in them. The `id` of a top in the file is
 its number, from 0: by chunk, and in a chunk in the order of the points, or of
-the cells row by row from the north.
+the cells row by row from the north. The files for each chunk are therefore
+written one after the other, once the chunks before are done: many thousands of
+small files take as long as the disk needs to store them one by one.
 
 It needs a buffer of half the largest window, and with `connect` a cell and the
 buffer of the raster more, which the run adds. So a tree at the edge of a chunk
