@@ -5,6 +5,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use super::reader::Tag;
 use super::*;
 
 /// A value of any kind that a cell may hold.
@@ -132,6 +133,96 @@ fn the_bytes_are_the_same_for_every_number_of_threads() {
             .unwrap();
         assert!(out.into_inner() == first, "{threads} threads, in the pool");
     }
+}
+
+/// An output that knows what was read when the first tile was written, and
+/// whether the last bytes were flushed.
+struct Watched<'a> {
+    out: Cursor<Vec<u8>>,
+    tiles_at: u64,
+    read: &'a AtomicU64,
+    first: Option<u64>,
+    flushed: bool,
+}
+
+impl Write for Watched<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.out.position() == self.tiles_at {
+            let read = self.read.load(Ordering::Relaxed);
+            self.first.get_or_insert(read);
+        }
+        self.flushed = false;
+        self.out.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.flushed = true;
+        Ok(())
+    }
+}
+
+impl Seek for Watched<'_> {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.out.seek(to)
+    }
+}
+
+/// While the first tile is compressed, the tiles left out behind it are not
+/// all read: their places would be kept, whatever their number.
+#[test]
+fn few_tiles_wait_for_one_before_them() {
+    let mut raster = Raster::new(grid(0.0, 0.0, 512 * 200, 1, 1.0), ["a"]).unwrap();
+    raster.bands_mut()[0].cells_mut()[0] = 1.0;
+    let plan = plan(&raster, None);
+    let (expected, _) = write_with(&plan, &raster, pool(), 3);
+    let tiles_at = read(&expected, |tiff| {
+        let Some(Tag::Integers(offsets)) = tiff.tags.get(&324) else {
+            panic!("no offsets");
+        };
+        offsets[0]
+    });
+    // One thread, which is at something else at first.
+    let pool = pool_of(1);
+    pool.spawn(|| std::thread::sleep(Duration::from_millis(200)));
+    let cells = Slow(&raster, AtomicU64::new(0));
+    let out = Watched {
+        out: Cursor::new(vec![9; 100]),
+        tiles_at,
+        read: &cells.1,
+        first: None,
+        flushed: false,
+    };
+    // What the output held is written over, wherever it stands.
+    let mut out = out;
+    out.out.set_position(50);
+    let (out, _) = plan.write(&cells, &pool, 3, out).unwrap();
+    assert!(out.first.unwrap() <= 1 + 2 * 3, "{:?} tiles", out.first);
+    assert!(out.flushed);
+    assert!(out.out.into_inner() == expected);
+}
+
+#[test]
+fn as_many_tiles_at_once_as_can_be_counted() {
+    let raster = Raster::new(grid(0.0, 0.0, 1025, 1, 1.0), ["a"]).unwrap();
+    let (bytes, _) = write_with(&plan(&raster, None), &raster, pool(), usize::MAX);
+    assert_holds(&bytes, &raster, "at once");
+}
+
+/// Both tables are longer than what is written of them at once, 64 KiB.
+#[test]
+fn long_tables() {
+    let bytes = LastTile::new(17_000).write();
+    read(&bytes, |tiff| {
+        let entries = [324, 325].map(|tag| match &tiff.tags[&tag] {
+            Tag::Integers(values) => values.clone(),
+            other => panic!("{other:?}"),
+        });
+        for values in &entries {
+            assert_eq!(values.len(), 17_000);
+            assert!(values[..16_999].iter().all(|&v| v == 0));
+        }
+        assert!(entries[0][16_999] > 12 * 17_000 && entries[1][16_999] > 0);
+        assert_eq!(tiff.tile(0, 0, 16_999).unwrap()[..2], [7.0, NODATA]);
+    });
 }
 
 /// An output that ends after some bytes.

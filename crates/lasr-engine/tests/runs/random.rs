@@ -291,6 +291,7 @@ fn check(seed: u64, cuts: usize) {
                                 units: 1 + r.below(100) as usize,
                                 sources: 1 + r.below(3) as usize,
                             },
+                            beside: 0,
                         };
                         let run = keep(&plan, pool, settings);
                         assert!(

@@ -66,7 +66,7 @@ pub use error::{Error, Failure, ServerFailures, literal_message};
 pub use http::{Answer, EndpointClient, HttpClient, HttpObject};
 pub use location::{Location, Url};
 pub use memory::MemorySource;
-pub use open_files::MAX_OPEN_FILES;
+pub use open_files::{MAX_OPEN_FILES, open_files_lowered};
 pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile, count_refetched};
 pub use units::{ChunkUnits, UnitBytes, Units};

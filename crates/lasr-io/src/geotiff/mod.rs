@@ -16,6 +16,12 @@
 //! tiles are known last: the output is written from its start to its end, then
 //! the tables are written over, so that it must seek ([`Seek`]).
 //!
+//! A file that was not written to its end opens as a sound raster, whose cells
+//! are all no-data: its directory is there, and its tables are still zeros. Who
+//! writes one to a file must therefore write it under another name and rename it
+//! when [`GeoTiffPlan::write`] has returned without an error, as EN-39 asks of
+//! every output.
+//!
 //! The CRS that a GeoTIFF file cannot hold goes into another beside it
 //! ([`GeoTiffPlan::aux_xml`], [`aux_xml_path`]). Who replaces a raster removes
 //! what the old one left beside it ([`remove_beside`]).
@@ -23,6 +29,7 @@
 mod crs;
 mod directory;
 mod tile;
+mod vertical;
 mod vrt;
 mod xml;
 
@@ -169,7 +176,9 @@ impl GeoTiffPlan {
     /// # Errors
     ///
     /// Those of `cells` and of `out`, and cells of another grid or other bands
-    /// than the plan's, a fault of the caller. The output is then incomplete.
+    /// than the plan's, a fault of the caller. The output is then incomplete, and GDAL may read
+    /// it as a raster without data all the same: it must not get the name of
+    /// the raster.
     pub fn write<W: Write + Seek>(
         &self,
         cells: &dyn ReadTiles,
@@ -228,7 +237,7 @@ impl GeoTiffPlan {
             while written < self.tiles {
                 // A tile left out holds nothing: its place alone is kept, for
                 // no more of them than twice the tiles held.
-                let room = ready.len() < 2 * at_once;
+                let room = ready.len() < at_once.saturating_mul(2);
                 let slot = if read < self.tiles && room {
                     free.pop().or_else(|| {
                         (made < at_once).then(|| {
