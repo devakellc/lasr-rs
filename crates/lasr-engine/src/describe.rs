@@ -204,7 +204,7 @@ pub enum KeepsChunks {
     BufferOfChunk,
     /// It tests the index or the box of the chunk.
     StopIf,
-    /// It keeps the first points of each chunk (FX-16, OQ-171).
+    /// It keeps the first points of each chunk (FX-16, D208).
     Head,
 }
 
@@ -302,7 +302,7 @@ impl Description {
             }
             Operation::Info => {
                 // It describes the source: one text serves the pieces of a
-                // chunk (OQ-171).
+                // chunk (D208).
                 d.product = Product::Text;
             }
             Operation::Summarise { metrics, .. } => {

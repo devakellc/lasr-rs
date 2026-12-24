@@ -97,7 +97,34 @@ pub struct PartsMut<'a> {
     pub flags: &'a mut [u8],
 }
 
+/// What a cloud is made of, taken out of it without a copy: for the code that
+/// makes another cloud of its columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parts {
+    /// The schema.
+    pub schema: Schema,
+    /// The columns, in the order of [`Schema::attributes`].
+    pub columns: Vec<Column>,
+    /// The flags column.
+    pub flags: Vec<u8>,
+    /// The CRS.
+    pub crs: Option<Crs>,
+    /// The header fields of the source.
+    pub header: Header,
+}
+
 impl PointCloud {
+    /// Takes the cloud apart, without a copy of its columns.
+    pub fn into_parts(self) -> Parts {
+        Parts {
+            schema: self.schema,
+            columns: self.columns,
+            flags: self.flags,
+            crs: self.crs,
+            header: self.header,
+        }
+    }
+
     /// A cloud of `len` points whose values are all 0, without CRS and with
     /// default header fields.
     pub fn new(schema: Schema, len: usize) -> Self {

@@ -210,7 +210,7 @@ fn what_each_stage_does_to_the_attributes() {
     }
 }
 
-/// EN-12, and OQ-171 for `head n`, `info` and the buffers in a merged file.
+/// EN-12, and D208 for `head n`, `info` and the buffers in a merged file.
 #[test]
 fn what_prevents_the_split_of_a_chunk() {
     let file = Some(KeepsChunks::FilePerChunk);

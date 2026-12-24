@@ -556,6 +556,28 @@ fn a_tile_of_other_opaque_bytes_or_aliases_is_refused() {
     let expected = "'pair' has the extra-bytes type 15, where that has 19";
     assert!(error.to_string().contains(expected), "{error}");
 
+    // Another scale, that of the first element or of the second (D185).
+    let error = read(floats(), las_with("pair", 19, 8, 0.5)).unwrap_err();
+    let expected = "'pair' has the scale 0.5 and the offset 0 in its extra-bytes descriptor, \
+                    where that has 1 and 0";
+    assert!(error.to_string().contains(expected), "{error}");
+    let mut second = floats();
+    second[281 + 120..281 + 128].copy_from_slice(&0.25f64.to_le_bytes());
+    assert!(read(floats(), second).is_err());
+    // A descriptor for one alone: its name is that of bytes without one.
+    let described = || las_with("extrabytes_0", 19, 8, 1.0);
+    let mut bare = described();
+    bare[229..238].copy_from_slice(b"SomeOther");
+    assert_eq!(read(bare.clone(), bare.clone()).unwrap().len(), 2);
+    for (probe, tile, expected) in [
+        (bare.clone(), described(), "has an extra-bytes descriptor"),
+        (described(), bare, "has no extra-bytes descriptor"),
+    ] {
+        let error = read(probe, tile).unwrap_err().to_string();
+        assert!(error.contains("1-0-0-0.laz"), "{error}");
+        assert!(error.contains(expected), "{error}");
+    }
+
     let intensity = || las_with("intensity", 3, 2, 0.5);
     assert_eq!(read(intensity(), intensity()).unwrap().len(), 2);
     let error = read(intensity(), las_with("z", 3, 2, 0.5)).unwrap_err();
