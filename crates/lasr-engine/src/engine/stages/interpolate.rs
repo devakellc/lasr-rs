@@ -401,7 +401,8 @@ mod tests {
             noprocess: None,
             buffer: Buffer::new(2.0, []).unwrap(),
         };
-        let chunks = Chunks::new(vec![source(0.3, 10.0 - 1e-7), source(12.3, 19.7)], &cutting).unwrap();
+        let chunks =
+            Chunks::new(vec![source(0.3, 10.0 - 1e-7), source(12.3, 19.7)], &cutting).unwrap();
         let merged = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
         let grid = merged.grid();
         let writer = |chunk| Writer::new(merged.of(&chunk).unwrap(), &chunk);
