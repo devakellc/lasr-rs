@@ -27,7 +27,7 @@ use crate::printable;
 
 pub use claims::{Claims, OutputPath};
 pub(crate) use files::LineFile;
-pub use files::{Leftovers, OutputFile, OutputFiles, ScratchFile, write_text};
+pub use files::{Leftovers, OutputFile, OutputFiles, ScratchFile, held_open, write_text};
 pub use name::{ChunkTags, OutputName};
 
 /// Why an output cannot be written. A message is one line and names the file.

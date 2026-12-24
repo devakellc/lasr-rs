@@ -15,6 +15,7 @@ use lasr_io::CatalogSource;
 
 use super::Refused;
 use crate::engine::{Execute, Setup, StageChunk, StageRun};
+use crate::pipeline::Operation;
 use crate::plan;
 use crate::printable;
 use crate::reads::{Depths, ReadPlan};
@@ -45,10 +46,12 @@ impl<'p, 'c> Info<'p, 'c> {
                     wanted[ReadPlan::first_of(&chunk)] = true;
                 }
             }
-            // The CRS is that of the first source (DM-39), whose header the plan of a
-            // run with points has read already.
+            // The CRS is that of the first source until a stage sets another (DM-39,
+            // DM-37). The plan of a run with points has read its header already.
+            let mut before = plan.pipeline().stages()[..index].iter();
+            let is_set = before.any(|s| matches!(s.operation(), Operation::SetCrs { .. }));
             if let (Some(first), true) = (sources.first(), wanted.contains(&true)) {
-                wanted[0] |= !first.is_crs_known();
+                wanted[0] |= !first.is_crs_known() && !is_set;
             }
             let filled = catalog.fill_those(plan.sources(), |source| wanted[source]);
             filled.map_err(|error| Refused {
@@ -311,4 +314,54 @@ fn scaled(mut value: f64, units: [&str; 5]) -> String {
         let _ = write!(text, " {}", units[at]);
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_have_the_largest_unit_of_which_they_have_one() {
+        let bytes = |n: f64| scaled(n, BYTES);
+        assert_eq!(bytes(0.0), "0.00 B");
+        assert_eq!(bytes(999.0), "999.00 B");
+        assert_eq!(bytes(1000.0), "1.00 kB");
+        assert_eq!(bytes(999.0e9), "999.00 GB");
+        assert_eq!(bytes(1.0e12), "1.00 TB");
+        // No unit is above the last.
+        assert_eq!(bytes(12.5e18), "12500000.00 TB");
+        assert_eq!(scaled(999.0, NUMBERS), "999.00");
+        assert_eq!(scaled(2.5e12, NUMBERS), "2.50 trillions");
+    }
+
+    #[test]
+    fn what_is_said_of_a_crs() {
+        let of = |text: &str| {
+            let crs = Crs::given(None, Some(text)).unwrap().unwrap().crs;
+            let of = OfCrs::new(Some(&crs));
+            (of.name, of.unit)
+        };
+        let with = |unit: &str| {
+            let geographic = r#"GEOGCS["g",DATUM["d",SPHEROID["s",6378137,298.257]],PRIMEM["p",0],UNIT["degree",0.0174532925199433]]"#;
+            of(&format!(
+                r#"PROJCS["a",{geographic},PROJECTION["Transverse_Mercator"],UNIT["u",{unit}]]"#
+            ))
+        };
+        for (unit, expected) in [
+            ("1", "m"),
+            ("0.3048", "ft"),
+            // Of the survey of the US.
+            ("0.304800609601219", "ft"),
+            // A link and a yard are neither.
+            ("0.201168", "units"),
+            ("0.9144", "units"),
+        ] {
+            assert_eq!(with(unit), ("a".to_owned(), expected), "{unit}");
+        }
+        let hostile = "GEOGCS[\"\u{1b}[2J\",DATUM[\"d\",SPHEROID[\"s\",6378137,298.257]],\
+                       PRIMEM[\"p\",0],UNIT[\"degree\",0.0174532925199433]]";
+        assert_eq!(of(hostile), (r"\u{1b}[2J".to_owned(), "units"));
+        let none = OfCrs::new(None);
+        assert_eq!((none.name.as_str(), none.unit), ("none", "units"));
+    }
 }

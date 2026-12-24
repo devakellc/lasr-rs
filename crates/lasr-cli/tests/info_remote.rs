@@ -12,6 +12,8 @@
 #[path = "../../lasr-io/tests/test_server/mod.rs"]
 mod test_server;
 
+mod running;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -69,7 +71,7 @@ fn info(server: &TestServer, arguments: &[&str], env: &[(&str, &str)]) -> Ran {
             command.env_remove(&name);
         }
     }
-    let output = command
+    command
         .env("AWS_ACCESS_KEY_ID", "QZXJID")
         .env("AWS_SECRET_ACCESS_KEY", "QZXJKEY")
         .env("AWS_SESSION_TOKEN", "QZXJTOKEN")
@@ -83,8 +85,9 @@ fn info(server: &TestServer, arguments: &[&str], env: &[(&str, &str)]) -> Ran {
         .args(arguments)
         .current_dir(repository().join("tests/data"))
         .stdin(Stdio::null())
-        .output()
-        .expect("lasr does not start");
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let output = running::output(&mut command);
     let ran = Ran {
         status: output.status.code(),
         out: String::from_utf8(output.stdout).unwrap(),

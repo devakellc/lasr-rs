@@ -75,3 +75,40 @@ impl ReadPlan<'_> {
         all.swap_remove(stage)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+    use serde_json::json;
+
+    use super::*;
+    use crate::pipeline;
+    use crate::reads::ReadSettings;
+
+    /// A file that no chunk reads is closed after its depths are listed, and one that
+    /// chunks read stays open for them.
+    #[test]
+    fn a_file_stays_open_for_the_chunks_that_read_it() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/synthetic/pdrf6/dataset.copc.laz"
+        );
+        for reads in [false, true] {
+            let text = json!({"pipeline": [
+                {"algoname": "build_catalog", "files": [file]},
+                {"algoname": "reader"},
+                {"algoname": "nothing", "read": reads},
+                {"algoname": "info"},
+            ]});
+            let pipeline = pipeline::read(text.to_string().as_bytes()).unwrap();
+            let pipeline = pipeline.pipeline;
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+            let settings = ReadSettings::default();
+            let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+            let depths = plan.depths(0).unwrap().unwrap();
+            assert_eq!(depths.all.iter().map(|d| d.points).sum::<u64>(), 3002);
+            assert_eq!(lock(&plan.slots[0]).open.is_some(), reads);
+        }
+    }
+}

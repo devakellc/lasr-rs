@@ -380,3 +380,76 @@ fn an_edit_of_a_flag_leaves_the_other_flags() {
     let found = left.iter().flat_map(|cloud| cloud.flags().iter().copied());
     assert!(found.eq(expected));
 }
+
+/// Attributes that a stage used are there until another removes them: those that none
+/// uses are not read at all, and hide a stage that does nothing.
+#[test]
+fn attributes_that_were_used_are_removed() {
+    let path = golden::path("tests/data/synthetic/pdrf6/dataset.las");
+    let whole = [read(path.clone())];
+    let path = path.to_str().unwrap();
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let output = std::env::temp_dir().join("no_file_of_lasr_rs.las");
+    let edit = |name| json!({"algoname": "edit_attribute", "attribute": name, "value": 1});
+    let names = |cloud: &PointCloud| -> Vec<String> {
+        let schema = cloud.schema();
+        let attributes = schema.attributes().iter().map(|a| a.name().to_owned());
+        let flags = schema.flags().map(|flag| flag.name().to_owned());
+        attributes.chain(flags).collect()
+    };
+    let all = names(&whole[0]);
+    let rgb = json!({"algoname": "add_rgb"});
+    let cases = [
+        (
+            vec![
+                edit("UserData"),
+                edit("Withheld"),
+                json!({"algoname": "remove_attributes", "keep": ["gpstime", "Keypoint"]}),
+            ],
+            ["X", "Y", "Z", "gpstime", "Keypoint"]
+                .map(String::from)
+                .to_vec(),
+        ),
+        (
+            vec![
+                edit("UserData"),
+                edit("Withheld"),
+                json!({"algoname": "remove_attributes", "names": ["UserData", "Withheld"]}),
+            ],
+            all.iter()
+                .filter(|n| *n != "UserData" && *n != "Withheld")
+                .cloned()
+                .collect(),
+        ),
+        (
+            vec![rgb.clone(), edit("G"), json!({"algoname": "remove_rgb"})],
+            all.clone(),
+        ),
+        (vec![rgb, edit("G")], {
+            let flags = whole[0].schema().attributes().len();
+            let mut all = all.clone();
+            all.splice(flags..flags, ["R", "G", "B"].map(String::from));
+            all
+        }),
+    ];
+    for (stages, expected) in cases {
+        for loaded in [false, true] {
+            let mut pipeline = vec![
+                json!({"algoname": "build_catalog", "files": [path]}),
+                json!({"algoname": "reader"}),
+                json!({"algoname": "nothing", "read": true, "stream": !loaded}),
+            ];
+            pipeline.extend(stages.iter().cloned());
+            pipeline.push(json!({"algoname": "write_las", "output": output}));
+            let text = json!({ "pipeline": pipeline }).to_string();
+            let found = on_the_engine(&text, 2, loaded).unwrap();
+            let model = on_whole_files(&text, &whole).unwrap();
+            assert!(!found.is_empty());
+            for cloud in &found {
+                assert_eq!(names(cloud), expected, "{text}");
+            }
+            let points: Vec<Row> = found.iter().flat_map(|c| rows(c)[0].clone()).collect();
+            assert!(points == rows(&model[0])[0], "{text}: other points");
+        }
+    }
+}

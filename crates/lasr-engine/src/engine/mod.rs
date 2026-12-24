@@ -218,14 +218,13 @@ impl<'p, 'c> Engine<'p, 'c> {
         }
         let mut reading = RunSettings::default().with_budget(settings.budget);
         reading.beside = needs.chunk;
-        let mut sources = plan.catalog().sources().iter();
-        let io = if sources.any(|source| source.location().is_remote()) {
-            plan.sources().settings().scheduler.reserved_bytes()
-        } else {
-            0
-        };
         let waiting = join::memory(settings.budget);
-        let reserved = [needs.run, reading.reserved_bytes(plan), io, waiting];
+        let reserved = [
+            needs.run,
+            reading.reserved_bytes(plan),
+            plan.io_memory(),
+            waiting,
+        ];
         let mut runner = Runner::new(settings.pool, chunk_memory(settings.budget, &reserved));
         runner.keep_going = settings.keep_going;
         runner.seed = settings.seed;

@@ -487,3 +487,137 @@ fn two_copc_files_have_their_own_depths() {
         assert_eq!(nodes(both), nodes(each));
     }
 }
+
+/// The whole text of a small file, and what is printed of a hostile name.
+#[test]
+fn a_whole_text() {
+    let stages = json!([
+        {"algoname": "add_attribute", "name": "h\u{1b}[2J", "description": "", "data_type": "double",
+         "scale": 1.0, "offset": 0.0},
+        {"algoname": "remove_attributes", "names": ["gpstime", "PointSourceID", "ScanAngle"]},
+        {"algoname": "info"},
+    ]);
+    let expected = r"Source       : LASF (v1.2)
+Size         : 432.00 B
+Extent       : 1011.10 1018.60 2001.10 2001.10 (xmin, xmax, ymin, ymax)
+Points       : 16.00
+Area         : 0.0 units²
+Density      : 0.0 pts/units²
+Coord. ref.  : none
+Schema       :
+14 attributes | 27 bytes per point
+ Name: X                 | int    | Desc: X coordinate
+ Name: Y                 | int    | Desc: Y coordinate
+ Name: Z                 | int    | Desc: Z coordinate
+ Name: Intensity         | ushort | Desc: Pulse return magnitude
+ Name: ReturnNumber      | uchar  | Desc: Pulse return number for a given output pulse
+ Name: NumberOfReturns   | uchar  | Desc: Total number of returns for a given pulse
+ Name: Classification    | uchar  | Desc: Class of the point
+ Name: UserData          | uchar  | Desc: Used at the user's discretion
+ Name: h\u{1b}[2J        | double | Desc: (none)
+ Name: EdgeOfFlightline  | bit    | Desc: The last point of a scan line
+ Name: ScanDirectionFlag | bit    | Desc: Direction in which the scanner mirror was moving
+ Name: Synthetic         | bit    | Desc: Created by a technique other than direct observation
+ Name: Keypoint          | bit    | Desc: A model key-point
+ Name: Withheld          | bit    | Desc: To be considered deleted";
+    let text = one("synthetic/edges/scales/coarse.las", &stages);
+    // The added attribute has no description.
+    assert_eq!(text, expected.replace("(none)", ""));
+}
+
+/// The names of all types, those of extra bytes too.
+#[test]
+fn the_types_have_their_names() {
+    let text = one("synthetic/extrabytes/all_types.las", &just_info());
+    let all = attributes(&text);
+    for (name, storage) in [
+        ("t1_raw", "uchar"),
+        ("t2_raw", "char"),
+        ("t3_raw", "ushort"),
+        ("t4_raw", "short"),
+        ("t5_raw", "uint"),
+        ("t6_raw", "int"),
+        ("t7_raw", "uint64"),
+        ("t8_raw", "int64"),
+        ("t9_raw", "float"),
+        ("t10_raw", "double"),
+        ("t0_undocumented", "3 bytes"),
+        ("Withheld", "bit"),
+    ] {
+        assert!(all.contains(&(name, storage)), "{name}: {all:?}");
+    }
+}
+
+/// D95: an `ept.json` that does not say how many points there are.
+#[test]
+fn a_count_that_is_not_known() {
+    let from = golden::path("tests/data/synthetic/pdrf6/ept");
+    let folder = Dir::new();
+    for part in ["ept-data", "ept-hierarchy"] {
+        std::fs::create_dir(folder.0.join(part)).unwrap();
+        for entry in std::fs::read_dir(from.join(part)).unwrap() {
+            let entry = entry.unwrap();
+            std::fs::copy(entry.path(), folder.0.join(part).join(entry.file_name())).unwrap();
+        }
+    }
+    let mut ept = golden::json(&from.join("ept.json"));
+    ept.as_object_mut().unwrap().remove("points");
+    std::fs::write(folder.0.join("ept.json"), ept.to_string()).unwrap();
+    let input = Input::new(&[folder.text("ept.json")], &json!({}), &just_info());
+    let text = &texts(&input.plan(), 1)[0];
+    for line in ["Size", "Points", "Density"] {
+        assert_eq!(header(text, line), "not known");
+    }
+    assert_eq!(header(text, "Area"), "1022.7 m²");
+}
+
+/// EN-46 skips the stages behind one that left no point, but not the text.
+#[test]
+fn a_chunk_without_points_has_its_text() {
+    let none = json!({"algoname": "filter", "filter": ["Z > -1000"]});
+    for stream in [false, true] {
+        let nothing = json!({"algoname": "nothing", "read": true, "stream": stream});
+        let text = one(
+            "lasr/Example.las",
+            &json!([nothing, none, {"algoname": "info"}]),
+        );
+        assert_eq!(text, one("lasr/Example.las", &just_info()));
+    }
+}
+
+/// D293: only the headers that a text needs are read, also in a run without points.
+#[test]
+fn info_reads_the_headers_that_it_needs() {
+    let folder = Dir::new();
+    let broken = folder.text("broken.las");
+    std::fs::write(&broken, "no LAS file").unwrap();
+    let (info, set) = (
+        json!({"algoname": "info"}),
+        json!({"algoname": "set_crs", "epsg": 2263}),
+    );
+    let refused = |stages: &[Value]| {
+        let input = second_of_a_vpc(&folder, &broken, stages);
+        let plan = input.plan();
+        assert_eq!(plan.mode(), Mode::NoPoints);
+        Engine::new(&plan).err().map(|error| error.to_string())
+    };
+    let error = refused(&[info.clone(), set.clone()]).unwrap();
+    assert!(error.contains("broken.las"), "{error}");
+    assert_eq!(refused(&[set.clone(), info.clone()]), None);
+
+    // Nor that of a chunk that is stopped before the stage.
+    let mut vpc = golden::json(&golden::path("tests/data/synthetic/edges/tiles.vpc"));
+    for (k, file) in [broken, data("synthetic/edges/tiles/east.las")]
+        .iter()
+        .enumerate()
+    {
+        vpc["features"][k]["assets"]["data"]["href"] = json!(file);
+    }
+    let path = folder.text("stopped.vpc");
+    std::fs::write(&path, vpc.to_string()).unwrap();
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    let input = Input::new(&[path], &json!({}), &json!([set, stop, info]));
+    let all = texts(&input.plan(), 1);
+    assert_eq!(all.len(), 1);
+    assert_eq!(header(&all[0], "Points"), "112.00");
+}
