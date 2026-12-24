@@ -381,7 +381,7 @@ impl Operation {
     }
 
     /// Whether the stage writes to its output.
-    fn takes_output(&self) -> bool {
+    pub(crate) fn takes_output(&self) -> bool {
         matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
     }
 
