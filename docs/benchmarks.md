@@ -4336,3 +4336,31 @@ On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
 each of their crowns has cells whose centre is beyond the box of the file
 (V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
 4,383 by file and 4,514 in one chunk (V381).
+
+## P5b-1: FlatGeobuf
+
+2026-12-24, on a machine that others kept busy, with ten processes for each CPU:
+the times are provisional, and a second run at a lower priority took ten times as
+long. The memory is not. `spikes/flatgeobuf/run.sh` writes points with one
+attribute to a file, with the writer of `lasr-io` and with the `flatgeobuf` crate
+7.2.0, both with the index, each in a process of its own.
+
+```sh
+spikes/flatgeobuf/run.sh DIRECTORY             # 10 million points
+spikes/flatgeobuf/run.sh DIRECTORY 1000000
+```
+
+| Points | Writer | Seconds | Peak, MiB | File |
+|---|---|---|---|---|
+| 1 million | `lasr-io` | 2.6 | 61 | 162.7 MB |
+| 1 million | the crate | 9.5 | 65 | 146.7 MB |
+| 10 million | `lasr-io` | 69 | 62 | 1,626.7 MB |
+| 10 million | the crate | 69 | 636 | 1,466.7 MB |
+
+- The peak of `lasr-io` does not grow with the features: it sorts within 64 MiB,
+  and within 8 MiB for the file of a chunk (IO-70). That of the crate does, since
+  it keeps the box of each.
+- The file of `lasr-io` is larger by the 16 bytes that align each of these
+  features (IO-70). Its scratch file had 2,040 MB before the end.
+- A signal stopped the end of the file of 10 million points after 0.01 s. The
+  longest time between two questions whether to go on was 0.8 s in that run.
