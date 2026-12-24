@@ -63,7 +63,7 @@ part of its documented interface, writes it without a run:
 pipeline <- reader() + classify_with_sor() + delete_noise() + dtm(1, ofile = "dtm.tif")
 json <- lasR:::.APIOPERATIONS$generate_json(pipeline, "tiles/",
                                             list(ncores = 4, chunk = 500))
-file.copy(json, "pipeline.json")
+file.copy(json, "pipeline.json", overwrite = TRUE)
 ```
 
 In Python, `pipeline.set_files(["tiles/"])` and
@@ -73,26 +73,55 @@ In Python, `pipeline.set_files(["tiles/"])` and
   into the temporary directory of R, and that path is then in the JSON.
 - The result is JSON with the names of the files, where `exec()` gives R objects.
 - A default in this reference is that of a key that the JSON does not have. The
-  functions of lasR write every key, some with another value: `classify_with_sor()`
-  writes a `k` of 8 and an `m` of 6, `classify_with_ptd()` a `res` of 10 and a
-  `distance` of 2, and `spikefree()` a `res` of 0.5 and a `freeze_distance` of 1.
+  functions of lasR write nearly every key, some with another value:
 
-Most stages have the name of their function. These have not:
+| Function | Writes | Default here |
+|---|---|---|
+| `classify_with_sor()` | `k` 8, `m` 6 | 10, 3 |
+| `classify_with_ptd()` in R | `res` 10, `distance` 2, `filter` `Classification %out% 7 18` | 50, 1, none |
+| `classify_with_ptd()` in Python | `res` 10, `distance` 3, `angle` 20 | 50, 1, 30 |
+| `filter_with_grid()` | `operator` `min` | `max` |
+| `sampling_poisson()` in R | `shuffle_size` 0, the order of the files | 10000, a random order |
+| `spikefree()` | `res` 0.5, `freeze_distance` 1 | 1, 0.5 |
+
+`classify_with_csf()` does not write its `rigidness`, so that lasR always takes
+1: add the key by hand for another.
+
+The R package has 94 functions. These 34 give the stage of their name, which is
+described below or listed as [not here](#stages-of-lasr-that-are-not-here):
+`add_rgb`, `callback`, `classify_with_csf`, `classify_with_ipf`,
+`classify_with_ivf`, `classify_with_ptd`, `classify_with_sor`, `edit_attribute`,
+`focal`, `hulls`, `info`, `load_matrix`, `load_raster`, `local_maximum`,
+`pit_fill`, `rasterize`, `reader`, `region_growing`, `remove_attribute`,
+`remove_attributes`, `remove_rgb`, `sampling_pixel`, `sampling_poisson`,
+`sampling_voxel`, `set_crs`, `spikefree`, `summarise`, `transform_with`,
+`triangulate`, `write_cog`, `write_las`, `write_lax`, `write_pcd` and
+`write_vpc`.
+
+The other 60:
 
 | In lasR | Here |
 |---|---|
-| `exec(on =, with =)` | [`build_catalog`](#the-sources) and [`processing`](#processing) |
-| `reader_las()`, `reader_circles()`, `reader_rectangles()` | [`reader`](#reader) |
-| `reader(depth = 3)` | `"-depth 3"` in the `filter` of the reader |
-| `keep_first()`, `keep_ground()`, `drop_noise()` and such | [Conditions](#filters): `ReturnNumber == 1`, `Classification == 2`, `Classification %out% 7 18` |
-| `delete_points()`, `delete_noise()`, `delete_ground()` | [`filter`](#filter) |
-| `filter_with_grid()` | [`filter_grid`](#filter_grid) |
-| `add_extrabytes()` | [`add_attribute`](#add_attribute) |
-| `sort_points()` | [`sort`](#sort) |
-| `stop_if_outside()` | [`stop_if`](#stop_if) |
-| `dtm()` | [`triangulate`](#triangulate) and [`rasterize`](#rasterize) with `connect` |
-| `dsm()`, `chm()` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm()`, of the first returns |
-| `normalize()`, `hag()` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
+| `exec`, `set_exec_options`, `unset_exec_option` | [`build_catalog`](#the-sources) and [`processing`](#processing) |
+| `sequential`, `concurrent_points`, `concurrent_files`, `nested`, `ncores`, `half_cores`, `set_parallel_strategy`, `unset_parallel_strategy`, `get_parallel_strategy`, `has_omp_support` | `ncores` and `strategy` of [`processing`](#processing) |
+| `reader_las`, `reader_coverage`, `reader_circles`, `reader_rectangles`, `reader_las_coverage`, `reader_las_circles`, `reader_las_rectangles` | [`reader`](#reader); `depth = 3` is `"-depth 3"` in its `filter` |
+| `keep_first`, `keep_class`, `keep_ground`, `keep_ground_and_water`, `keep_noise`, `keep_z_above`, `keep_z_below`, `keep_z_between`, `drop_first`, `drop_class`, `drop_ground`, `drop_noise`, `drop_z_above`, `drop_z_below`, `drop_z_between` | [Conditions](#filters), such as `ReturnNumber == 1` and `Classification %out% 7 18` |
+| `drop_duplicates` | Refused |
+| `delete_points`, `delete_noise`, `delete_ground` | [`filter`](#filter) |
+| `filter_with_grid` | [`filter_grid`](#filter_grid) |
+| `add_extrabytes` | [`add_attribute`](#add_attribute) |
+| `keep_attributes` | [`remove_attributes`](#remove_attribute) with `keep` |
+| `sort_points` | [`sort`](#sort) |
+| `stop_if_outside` | [`stop_if`](#stop_if) |
+| `dtm` | [`triangulate`](#triangulate) and [`rasterize`](#rasterize) with `connect` |
+| `dsm`, `chm` | [`rasterize`](#rasterize) with the `method` `max`; with `tin = TRUE` as `dtm`, of the first returns |
+| `normalize` | [`triangulate`](#triangulate) and [`transform_with`](#transform_with) |
+| `hag` | [`triangulate`](#triangulate), [`add_attribute`](#add_attribute) and [`transform_with`](#transform_with) |
+| `write_copc` | `write_las` to a `.copc.laz` file, [not here yet](#stages-of-lasr-that-are-not-here) |
+| `local_maximum_raster` | `local_maximum`, [not here yet](#stages-of-lasr-that-are-not-here) |
+| `geometry_features` | `svd`, [not here yet](#stages-of-lasr-that-are-not-here) |
+| `temptif`, `templas`, `templaz`, `temppcd`, `tempgpkg`, `tempshp` | None: name the file |
+| `read_cloud`, `install_cmd_tools` | None: they serve R alone |
 
 ## The file
 
@@ -1592,12 +1621,12 @@ heights above the terrain.
   the file already had, class 7, would be in it: a `filter` of
   `"Classification != 7"` on the reader leaves them out from the start.
 - [`transform_with`](#transform_with) takes the terrain model from the height of
-  every point, for all stages after it, so that the last `rasterize` gives heights
-  above the ground. A [`write_las`](#write_las) or a [`summarise`](#summarise)
-  there gets such heights too. The `normalize()` of lasR takes the heights from
-  the triangles and not from a raster of them, which is not here
-  [yet](#stages-of-lasr-that-are-not-here): the values differ a little, most
-  where the ground bends sharply.
+  every point, for all stages after it, so that the last `rasterize` gives
+  heights above the ground. A [`write_las`](#write_las) or a
+  [`summarise`](#summarise) there gets such heights too. To take the heights
+  from the triangles and not from a raster of them, as the `normalize()` of lasR
+  does, name the `triangulate` in the `connect` of `transform_with`: the values
+  differ a little, most where the ground bends sharply.
 - The `chunk` of 1000 puts both small tiles into one chunk. For tiles as they are
   delivered leave it out: each file is then a chunk, and the buffer is read by
   itself. Where a warning counts cells or points that are not sure, give a larger
