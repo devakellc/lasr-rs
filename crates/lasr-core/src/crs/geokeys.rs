@@ -16,6 +16,8 @@ pub const PROJECTED_CS_TYPE: u16 = 3072;
 pub const PROJ_LINEAR_UNITS: u16 = 3076;
 /// `VerticalCSTypeGeoKey`: the EPSG code of a vertical CRS.
 pub const VERTICAL_CS_TYPE: u16 = 4096;
+/// `VerticalUnitsGeoKey`: the EPSG code of the unit of the heights.
+pub(super) const VERTICAL_UNITS: u16 = 4099;
 /// The value of a key that holds a user-defined CRS, datum or unit.
 pub const USER_DEFINED: u16 = 32767;
 

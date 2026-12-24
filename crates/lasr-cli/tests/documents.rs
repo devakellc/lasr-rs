@@ -287,6 +287,8 @@ fn every_key_and_default_is_that_of_the_code() {
         "keep_attributes" => ["name", "names"].contains(&key),
         "build_catalog" => key == "type",
         "processing" => key == "chunk",
+        "classify_with_ptd" => key == "rotation",
+        "classify_with_ivf" => key == "force_map",
         _ => false,
     };
 

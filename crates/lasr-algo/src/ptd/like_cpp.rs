@@ -69,12 +69,22 @@ impl Mt19937 {
 /// Up to so many elements are left to the last pass.
 const FEW: usize = 16;
 
-/// Sorts as `std::sort` does, equal elements coming to lie where it leaves them.
-pub(super) fn sort<T: Copy>(all: &mut [T], less: impl Fn(&T, &T) -> bool + Copy) {
+/// Every so many elements the sort asks whether to stop.
+const ASKS: usize = 1 << 15;
+
+/// Sorts as `std::sort` does, equal elements coming to lie where it leaves them. Once
+/// `stops` has said so the elements are left in any order.
+pub(super) fn sort<T: Copy>(
+    all: &mut [T],
+    less: impl Fn(&T, &T) -> bool + Copy,
+    stops: &dyn Fn() -> bool,
+) {
     let Some(depth) = all.len().checked_ilog2() else {
         return;
     };
-    part(all, 2 * depth, less);
+    if !part(all, 2 * depth, less, stops) {
+        return;
+    }
     // Now every element is less than FEW places away from its own.
     let (first, rest) = (all.len().min(FEW), all.len());
     for i in 1..first {
@@ -85,6 +95,9 @@ pub(super) fn sort<T: Copy>(all: &mut [T], less: impl Fn(&T, &T) -> bool + Copy)
         }
     }
     for i in first..rest {
+        if i.is_multiple_of(ASKS) && stops() {
+            return;
+        }
         sink(all, i, less);
     }
 }
@@ -101,19 +114,30 @@ fn sink<T: Copy>(all: &mut [T], from: usize, less: impl Fn(&T, &T) -> bool) {
 }
 
 /// Quicksort down to parts of [`FEW`]; a part for which that takes too many turns
-/// is sorted by a heap.
-fn part<T: Copy>(mut all: &mut [T], mut depth: u32, less: impl Fn(&T, &T) -> bool + Copy) {
+/// is sorted by a heap. False when it was stopped.
+fn part<T: Copy>(
+    mut all: &mut [T],
+    mut depth: u32,
+    less: impl Fn(&T, &T) -> bool + Copy,
+    stops: &dyn Fn() -> bool,
+) -> bool {
     while all.len() > FEW {
+        if all.len() > ASKS && stops() {
+            return false;
+        }
         if depth == 0 {
             heap_sort(all, less);
-            return;
+            return true;
         }
         depth -= 1;
         let cut = cut(all, less);
         let (low, high) = all.split_at_mut(cut);
-        part(high, depth, less);
+        if !part(high, depth, less, stops) {
+            return false;
+        }
         all = low;
     }
+    true
 }
 
 /// Parts a slice by the median of three of its elements, which goes first.
@@ -245,11 +269,11 @@ mod tests {
                 .each_ref()
                 .map(|line| -> Vec<u32> { line.iter().map(|v| v.parse().unwrap()).collect() });
             let mut all: Vec<(u32, u32)> = keys.into_iter().zip(0..).collect();
-            sort(&mut all, |a, b| a.0 < b.0);
+            sort(&mut all, |a, b| a.0 < b.0, &|| false);
             assert!(all.is_sorted_by_key(|&(key, _)| key));
             let got: Vec<u32> = all.into_iter().map(|(_, place)| place).collect();
             assert_eq!(got, places);
         }
-        sort::<u32>(&mut [], |a, b| a < b);
+        sort::<u32>(&mut [], |a, b| a < b, &|| false);
     }
 }

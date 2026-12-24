@@ -773,6 +773,11 @@ impl Chunk<'_> {
         seed(self.shared.seed, index, piece, batch)
     }
 
+    /// The seed of the run, for what all chunks draw alike (D271).
+    pub fn seed_of_run(&self) -> u64 {
+        self.shared.seed
+    }
+
     /// It turned out to need more memory than its estimate: it counts with so many
     /// bytes from now on, never with fewer than before, and the chunks after it
     /// start when there is room beside that (EN-24). It does not wait itself.

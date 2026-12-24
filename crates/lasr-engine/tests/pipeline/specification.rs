@@ -32,16 +32,24 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-const OF_LATER: [&str; 9] = [
+const OF_LATER: [&str; 17] = [
+    "load_raster",
     "classify_with_csf",
-    "classify_with_ipf",
-    "classify_with_sor",
+    "classify_with_ptd",
     "load_matrix",
     "local_maximum",
     "rasterize",
     "region_growing",
     "transform_with",
     "triangulate",
+    "classify_with_sor",
+    "classify_with_ipf",
+    "classify_with_ivf",
+    "filter_grid",
+    "sampling_voxel",
+    "sampling_pixel",
+    "sampling_poisson",
+    "sort",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -57,6 +65,9 @@ pub(super) fn least(algoname: &str) -> Value {
         "stop_if" => json!({"condition": "chunk_id_below", "index": 1}),
         "rasterize" => json!({"res": 1, "method": "max"}),
         "write_las" => json!({"output": "a.las"}),
+        "sampling_voxel" | "sampling_pixel" | "filter_grid" => json!({"res": 1}),
+        "sampling_poisson" => json!({"distance": 1}),
+        "load_raster" => json!({"file": "a.tif"}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
@@ -158,27 +169,19 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 27,
-        "the stages of phase 2, seven of phase 3 and two of phase 4"
+        supported, 35,
+        "the stages of phase 2, fifteen of phase 3 and two of phase 4"
     );
-    assert_eq!(refused.len(), 22, "{refused:?}");
+    assert_eq!(refused.len(), 14, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "classify_with_ptd",
-        "classify_with_ivf",
-        "filter_grid",
         "focal",
         "hulls",
-        "load_raster",
         "neighborhood_metrics",
         "pit_fill",
-        "sampling_pixel",
-        "sampling_poisson",
-        "sampling_voxel",
         "spikefree",
-        "sort",
         "svd",
         "write_cog",
         "write_vpc",
@@ -247,7 +250,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "sort"}]))).contains("phase 3"));
+    assert!(refusal(&document(json!([{"algoname": "focal"}]))).contains("phase 3"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are
@@ -335,7 +338,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
             }
         }
     }
-    assert!(checked > 80, "{checked}");
+    assert!(checked > 110, "{checked}");
 
     for row in rows(&text, "- **EN-6.**", "- **EN-7.**") {
         for key in ticks(row[0]) {

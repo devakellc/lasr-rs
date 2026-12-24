@@ -31,7 +31,6 @@ mod crs;
 mod directory;
 mod read;
 mod tile;
-mod vertical;
 mod vrt;
 mod xml;
 

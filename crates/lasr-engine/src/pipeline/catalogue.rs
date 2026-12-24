@@ -58,9 +58,7 @@ pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "sort" | "sampling_voxel" | "sampling_pixel" | "sampling_poisson" | "filter_grid"
-        | "load_raster" | "focal" | "pit_fill" | "spikefree" | "classify_with_ivf"
-        | "classify_with_ptd" => Unsupported::Planned(3),
+        "focal" | "pit_fill" | "spikefree" => Unsupported::Planned(3),
         "hulls" | "svd" | "neighborhood_metrics" => Unsupported::Planned(4),
         "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),

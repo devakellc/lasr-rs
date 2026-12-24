@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Loads, describe};
+use lasr_engine::describe::{Loads, describe, describe_with};
 use lasr_engine::pipeline::{ConnectKey, Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -148,6 +148,12 @@ fn what_a_connection_asks_of_the_plan() {
     assert!(run[2].memory.per_area > 0.0);
     let per_chunk = of_triangles("a_*.tif");
     assert!(per_chunk[2].memory.per_area > run[2].memory.per_area);
+    // Of a raster file the plan knows the cells, and their longer side counts.
+    let file = json!({"algoname": "load_raster", "file": "a.tif", "uid": "f"});
+    let of_file = describe_with(&piped(&[file, transform("f")]), |_| Some(7.0));
+    assert_eq!(of_file[1].loads, Some(Loads::Connection));
+    assert!(of_file[1].buffer.is_none());
+    assert_eq!(of_file[2].buffer.unwrap().by_area, 7.0);
     let of_matrix = describe(&piped(&[matrix("a"), transform("a")]));
     assert!(of_matrix.iter().all(|d| d.streams() && d.buffer.is_none()));
     assert_eq!(of_matrix[2].attributes.writes.len(), 3);
