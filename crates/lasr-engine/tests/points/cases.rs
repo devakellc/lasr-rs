@@ -10,8 +10,9 @@ use lasr_algo::{Error, StageFilter};
 use lasr_core::{AttributeId, PointCloud};
 use serde_json::Value;
 
+use super::engine;
 use super::golden::{Case, Manifest};
-use super::pipeline::{Pipeline, filter, stages};
+use super::pipeline::{Pipeline, filter, same_points, stages};
 
 /// The cases that read files of the repository.
 const HERE: [(&str, &[&str]); 45] = [
@@ -106,6 +107,41 @@ const LARGE: [(&str, &[&str]); 40] = [
     ("summarise_metrics_empty_chunks", &["OQ-15", "V30"]),
 ];
 
+/// The cases that only the engine runs: chunks that own points by several files,
+/// and sources that are read by units or listed by another file.
+const ENGINE: [(&str, &[&str]); 14] = [
+    ("reader_copc_depth", &[]),
+    ("reader_ept_depth", &["V33"]),
+    ("reader_head_ept", &["V61"]),
+    ("summarise_edges_tiles", &["V13"]),
+    ("summarise_edges_vpc", &["V13"]),
+    ("summarise_ept", &["V28"]),
+    ("summarise_ept_buffer", &["V1", "V28"]),
+    ("summarise_ept_chunks", &["V1", "V28"]),
+    ("summarise_ept_synthetic", &[]),
+    ("summarise_l_shape_chunks", &["V1"]),
+    ("summarise_overlapping_files", &["V13", "V29"]),
+    ("summarise_scales_chunks", &["V1", "V160"]),
+    ("summarise_scales_y_chunks", &["V1", "V160"]),
+    ("summarise_strays_chunks", &["V28"]),
+];
+
+/// Those that read files of the data directory.
+const ENGINE_LARGE: [(&str, &[&str]); 12] = [
+    ("hw_reader_circles_and_rectangles", &["V45"]),
+    ("processing_noprocess", &["OQ-15", "V30"]),
+    ("query_rectangle_two_tiles", &["V30"]),
+    ("reader_circles_covering", &[]),
+    ("reader_rectangles", &[]),
+    ("stop_if_chunk_id_below", &["V30"]),
+    ("stop_if_outside", &["OQ-15", "V30"]),
+    ("stop_if_streaming_after_reader", &["V18", "V30"]),
+    ("stop_if_streaming_first_kept", &["V30"]),
+    ("summarise_bcts_directory", &["V19", "V30"]),
+    ("summarise_bcts_vpc", &[]),
+    ("summarise_grid_chunks", &["V1", "V30"]),
+];
+
 /// Cases whose stages add, edit or remove attributes before a `write_las`: the
 /// points are compared with those of the file that lasR wrote.
 const WRITTEN: [(&str, &[&str]); 12] = [
@@ -156,57 +192,20 @@ const REFUSED: [(&str, &str); 11] = [
     ("add_attribute_conflict_source", "with another"),
 ];
 
-/// lasR fails on an attribute whose name holds an underscore (V150): the result
-/// has no golden file, and `deviating` tests it.
-const NOT_IN_LASR: [&str; 1] = ["summarise_extrabytes_metrics"];
+/// The cases without a golden file: lasR fails on an attribute whose name holds an
+/// underscore (V150), which `deviating` tests, and crashes where `stop_if` stops the
+/// first chunk of a streaming run (V18).
+const NOT_IN_LASR: [&str; 2] = ["summarise_extrabytes_metrics", "stop_if_streaming"];
 
 /// The cases that wait for the engine, by what they wait for.
-const WAITING: [(&str, &[&str]); 5] = [
-    (
-        "chunks: their regions, which of them owns a point, which sources make none (P2a-3a, P2a-4f)",
-        &[
-            "hw_reader_circles_and_rectangles",
-            "processing_noprocess",
-            "query_rectangle_two_tiles",
-            "reader_circles_covering",
-            "reader_rectangles",
-            "summarise_edges_tiles",
-            "summarise_grid_chunks",
-            "summarise_l_shape_chunks",
-            "summarise_overlapping_files",
-            "summarise_scales_chunks",
-            "summarise_scales_y_chunks",
-            "summarise_strays_chunks",
-        ],
-    ),
-    (
-        "sources that are read by units or listed by another file (P2a-3b, P2a-4f)",
-        &[
-            "reader_copc_depth",
-            "reader_ept_depth",
-            "reader_head_ept",
-            "summarise_bcts_directory",
-            "summarise_bcts_vpc",
-            "summarise_edges_vpc",
-            "summarise_ept",
-            "summarise_ept_buffer",
-            "summarise_ept_chunks",
-            "summarise_ept_synthetic",
-        ],
-    ),
-    (
-        "`stop_if` (P2a-5b)",
-        &[
-            "stop_if_chunk_id_below",
-            "stop_if_outside",
-            "stop_if_streaming",
-            "stop_if_streaming_after_reader",
-            "stop_if_streaming_first_kept",
-        ],
-    ),
+const WAITING: [(&str, &[&str]); 3] = [
     ("the text of `info` (P2a-6b)", &["info_example"]),
     (
-        "files alone, of points that no stage changes (P2a-7)",
+        "files alone, of an EPT dataset (P2a-7b)",
+        &["write_las_ept_query", "write_las_ept_whole"],
+    ),
+    (
+        "files alone, which `tests/write_las` writes until the engine does (P2a-7b)",
         &[
             "crs_wkt_and_geotiff_pdrf6",
             "extrabytes_all_types_write",
@@ -219,8 +218,6 @@ const WAITING: [(&str, &[&str]); 5] = [
             "write_las_buffer_only_chunk",
             "write_las_copc_query",
             "write_las_drop_buffer",
-            "write_las_ept_query",
-            "write_las_ept_whole",
             "write_las_filter",
             "write_las_gps_adjusted_first",
             "write_las_gps_week_first",
@@ -320,6 +317,7 @@ fn every_case_of_point_stages_is_named() {
     ];
     let mut named: Vec<&str> = Vec::new();
     named.extend(HERE.iter().chain(&LARGE).map(|(id, _)| id));
+    named.extend(ENGINE.iter().chain(&ENGINE_LARGE).map(|(id, _)| id));
     named.extend(WRITTEN.iter().map(|(id, _)| id));
     named.extend(REFUSED.iter().map(|(id, _)| id));
     named.extend(NOT_IN_LASR);
@@ -340,12 +338,26 @@ fn every_case_of_point_stages_is_named() {
     assert_eq!(named, found);
 }
 
-/// Runs a case and compares its summaries.
+/// Runs a case, here and on the engine, and compares its summaries.
 fn agrees(id: &str, deviations: &[&str]) {
-    let case = Manifest::load().case(id);
     let run = Pipeline::load(id).map_err(|e| e.to_string());
     let run = run.and_then(|mut pipeline| pipeline.try_run());
-    let results = run.unwrap_or_else(|e| panic!("{id}: {e}")).results;
+    let run = run.unwrap_or_else(|e| panic!("{id}: {e}"));
+    let engine = engine::try_run(id, 3).unwrap_or_else(|e| panic!("{id}: {e}"));
+    assert_eq!(engine.results, run.results, "{id}: on the engine");
+    are_those_of_lasr(id, &run.results, deviations);
+}
+
+/// Runs a case on the engine and compares its summaries.
+fn agrees_on_the_engine(id: &str, deviations: &[&str]) {
+    let of = |threads| engine::try_run(id, threads).unwrap_or_else(|e| panic!("{id}: {e}"));
+    let results = of(1).results;
+    assert_eq!(results, of(8).results, "{id}: 8 threads");
+    are_those_of_lasr(id, &results, deviations);
+}
+
+fn are_those_of_lasr(id: &str, results: &[Value], deviations: &[&str]) {
+    let case = Manifest::load().case(id);
     let golden = case.result();
     let golden = golden.as_array().unwrap();
     assert_eq!(results.len(), golden.len(), "{id}: results");
@@ -364,7 +376,7 @@ fn agrees(id: &str, deviations: &[&str]) {
 
 /// Runs cases, several at a time: a build without optimisation takes a minute
 /// for the largest.
-fn all_agree(cases: &[(&str, &[&str])]) {
+fn all_agree(cases: &[(&str, &[&str])], agrees: impl Fn(&str, &[&str]) + Sync) {
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     std::thread::scope(|scope| {
@@ -380,13 +392,30 @@ fn all_agree(cases: &[(&str, &[&str])]) {
 
 #[test]
 fn the_summaries_are_those_of_lasr() {
-    all_agree(&HERE);
+    all_agree(&HERE, agrees);
+    all_agree(&ENGINE, agrees_on_the_engine);
 }
 
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_the_summaries_are_those_of_lasr() {
-    all_agree(&LARGE);
+    all_agree(&LARGE, agrees);
+    all_agree(&ENGINE_LARGE, agrees_on_the_engine);
+}
+
+/// EN-47: `stop_if` gives in streaming mode, where lasR crashes, what it gives in
+/// loaded mode.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_stop_if_in_a_streaming_run() {
+    let of = |id| engine::try_run(id, 2).unwrap().results;
+    let mut loaded = of("stop_if_outside");
+    // One chunk of the four is left.
+    assert_eq!(loaded[0]["metrics"]["count"].as_array().unwrap().len(), 1);
+    loaded[0].as_object_mut().unwrap().remove("metrics");
+    for id in ["stop_if_streaming", "stop_if_streaming_after_reader"] {
+        assert_eq!(of(id), loaded, "{id}");
+    }
 }
 
 /// The values of an attribute, flags included.
@@ -407,6 +436,7 @@ fn the_points_are_those_that_lasr_writes() {
         let [cloud] = &run.written[..] else {
             panic!("{id}: one chunk")
         };
+        same_points(&engine::try_run(id, 2).unwrap().written, &run.written, id);
         let file = case.files.iter().find(|file| file.ends_with(".las"));
         let file = file.unwrap_or_else(|| panic!("{id}: no file"));
         let golden = super::deviating::read(case.dir.join(file));

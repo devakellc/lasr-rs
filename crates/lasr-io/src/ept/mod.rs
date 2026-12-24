@@ -40,6 +40,7 @@ mod ledger;
 mod reads;
 mod tile;
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::attribute::Scaling;
@@ -113,6 +114,9 @@ pub struct EptDataset {
     info: EptInfo,
     missing: MissingUnits,
     hierarchy: Mutex<EptHierarchy>,
+    /// Why pages of a remote dataset are not there or are damaged, so that they are
+    /// not asked for again for every chunk of a run that needs them.
+    failed: Mutex<BTreeMap<EptKey, Error>>,
     probe: Probe,
     crs: Option<Crs>,
     ledger: Mutex<Ledger>,
@@ -259,6 +263,7 @@ impl EptDataset {
             info,
             missing,
             hierarchy: Mutex::new(hierarchy),
+            failed: Mutex::default(),
             probe,
             crs,
             ledger: Mutex::new(ledger),
@@ -415,6 +420,13 @@ impl EptDataset {
             if wanted.is_empty() {
                 return Ok(());
             }
+            let failed = {
+                let failed = lock(&self.failed);
+                wanted.iter().find_map(|key| failed.get(key)?.of_object())
+            };
+            if let Some(error) = failed {
+                return Err(error);
+            }
             for wanted in wanted.chunks(PAGES_AT_ONCE) {
                 let locations = wanted
                     .iter()
@@ -441,6 +453,12 @@ impl EptDataset {
                             lock(&self.ledger).skip(skipped);
                         }
                         Err(error) => {
+                            // A file of this machine may be put right meanwhile.
+                            if self.location.is_remote()
+                                && let Some(error) = error.of_object()
+                            {
+                                lock(&self.failed).insert(key, error);
+                            }
                             forget_pages(sources, &policy, wanted, reads)?;
                             return Err(error);
                         }

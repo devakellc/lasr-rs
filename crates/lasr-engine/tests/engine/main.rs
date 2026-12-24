@@ -1,0 +1,30 @@
+//! Pipelines on the engine: the calls that a stage gets, how a run ends, and what it
+//! leaves and tells.
+//!
+//! - `contract`: the order of the calls, products, chunks that are stopped or empty;
+//! - `ending`: the files that a run writes and leaves, its result, report, progress and
+//!   logs, with everything that can fail;
+//! - `late`: what is known once the last point is read: units left out, points beside
+//!   boxes, a server that sends something else;
+//! - `holds`: what holds chunks back: memory, a signal, an output;
+//! - `told`: warnings and errors, where they go, how often, and without what;
+//! - `waiting`: the outputs of chunks that wait for one before them;
+//! - `made`: what the tests run.
+
+// Miri isolates the tests from the file system.
+#![cfg(not(miri))]
+
+#[path = "../../../lasr-io/tests/golden/mod.rs"]
+mod golden;
+
+mod contract;
+mod ending;
+mod holds;
+mod late;
+mod made;
+#[cfg(feature = "remote")]
+#[allow(dead_code)]
+#[path = "../requests/server.rs"]
+mod server;
+mod told;
+mod waiting;

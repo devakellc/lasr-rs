@@ -26,6 +26,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
 
@@ -313,6 +314,9 @@ pub enum Operation {
         version: Option<u8>,
         /// The point format, 0 to 10.
         pdrf: Option<u8>,
+        /// Which encoding the GPS times are of, whatever the headers of the
+        /// sources say (D140).
+        gps_time_type: Option<GpsTimeType>,
     },
 }
 
