@@ -319,14 +319,14 @@ fn names_of_no_attribute_are_told() {
     // One warning for a stage, however many sources and chunks there are.
     let both = [format(0), format(1)];
     let stages = json!([
-        remove(json!(["foo", "i", "Intensity", "foo"])),
+        remove(json!(["foo", "i", "foo"])),
         keep(json!(["x", "Z", "c"])),
         count()
     ]);
     let expected = [
         "stage 3, 'remove_attributes': the points that are read have no attribute 'foo', 'i' \
          (write 'Intensity' if that is meant); they are ignored",
-        "stage 4, 'remove_attributes': the points that are read have no attribute 'c' (write \
+        "stage 4, 'remove_attributes' with `keep`, or 'keep_attributes': the points that are read have no attribute 'c' (write \
          'Classification' if that is meant); it is ignored",
     ];
     assert_eq!(of(&both, stages.clone()), expected);
@@ -355,11 +355,35 @@ fn names_of_no_attribute_are_told() {
         "{after:?}"
     );
 
+    // No hint of what the points do not have, where the stage is, or what it names too.
+    let red = remove(json!(["red"]));
+    let hint = |stages: Value| {
+        let told = of(&both, stages);
+        told.last().unwrap().contains("if that is meant")
+    };
+    assert!(!hint(json!([red, count()])));
+    assert!(hint(json!([rgb, red, count()])));
+    assert!(!hint(
+        json!([rgb, {"algoname": "remove_rgb"}, red, count()])
+    ));
+    assert!(!hint(json!([red, rgb, count()])));
+    let i = remove(json!(["i"]));
+    assert!(hint(json!([i, count()])));
+    assert!(!hint(json!([remove(json!(["Intensity"])), i, count()])));
+    assert!(!hint(json!([keep(json!(["R"])), i, count()])));
+    assert!(!hint(json!([remove(json!(["i", "Intensity"])), count()])));
+
     // A long list is cut, and what acts on a terminal is shown as its escape.
     let many: Vec<String> = (0..12).map(|i| format!("\u{1b}{i}")).collect();
     let many = of(&both, json!([remove(json!(many)), count()]));
     assert!(
         many[0].ends_with("'\\u{1b}9' and 2 others that it names; they are ignored"),
+        "{many:?}"
+    );
+    let many: Vec<String> = (0..11).map(|i| format!("a{i}")).collect();
+    let many = of(&both, json!([remove(json!(many)), count()]));
+    assert!(
+        many[0].ends_with("'a9' and 1 other that it names; they are ignored"),
         "{many:?}"
     );
 }

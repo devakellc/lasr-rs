@@ -8,6 +8,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::{Attribute, Crs, Schema};
@@ -28,6 +29,9 @@ use crate::summarise::Summarise;
 /// How many times as many points as its area says a chunk of a remote source with
 /// an octree may hold before its nodes are looked at while the run is planned.
 const DENSER: f64 = 4.0;
+
+/// The most names of descriptors of one name that a warning lists.
+const CARRIED_TOLD: usize = 3;
 
 /// The files that a run writes, each claimed before anything is read (EN-35).
 #[derive(Debug, Default)]
@@ -368,18 +372,69 @@ pub(super) fn names(plan: &ReadPlan<'_>, warnings: &mut Vec<ReadWarning>) {
         }
     }
     for (index, names) in missing {
-        if !names.is_empty() {
-            warnings.push(ReadWarning::NoAttributes {
-                stage: name(plan.pipeline, index),
-                others: names.len().saturating_sub(NAMES_TOLD),
-                names: names
-                    .into_iter()
-                    .take(NAMES_TOLD)
-                    .map(str::to_owned)
-                    .collect(),
-            });
+        if names.is_empty() {
+            continue;
+        }
+        let told = names.iter().take(NAMES_TOLD);
+        warnings.push(ReadWarning::NoAttributes {
+            stage: name(plan.pipeline, index),
+            keeps: matches!(
+                plan.pipeline.stages()[index].operation(),
+                Operation::KeepAttributes(_)
+            ),
+            others: names.len().saturating_sub(NAMES_TOLD),
+            names: told
+                .map(|&name| (name.to_owned(), meant(plan, index, name)))
+                .collect(),
+        });
+    }
+}
+
+/// The attributes that may be meant by a name of none, given to the stage at `index`:
+/// those of descriptors of this very name, which are carried under others (DM-3), or,
+/// when no source has such a descriptor, the one that the name is an alias of. Only
+/// what the points have there, and the stage does not name too.
+fn meant(plan: &ReadPlan<'_>, index: usize, name: &str) -> Vec<String> {
+    let sources = plan.catalog.sources();
+    let schemas = || sources.iter().filter_map(CatalogSource::schema);
+    let before = plan.descriptions.iter();
+    let is_there = |name: &str, is_read: bool| {
+        let named = match plan.pipeline.stages()[index].operation() {
+            Operation::RemoveAttributes(names) | Operation::KeepAttributes(names) => {
+                names.iter().any(|n| **n == *name)
+            }
+            _ => false,
+        };
+        let there = before.clone().take(index).fold(is_read, |there, d| {
+            let adds = d.attributes.adds.iter().any(|a| a.name() == name);
+            (there || adds) && !d.attributes.removes.contains(name)
+        });
+        there && !named
+    };
+    let mut carried = Vec::new();
+    for attribute in schemas().flat_map(|schema| schema.attributes()) {
+        let is_of_name = attribute.name_in_file() == name && attribute.name() != name;
+        if is_of_name && !carried.iter().any(|c| c == attribute.name()) {
+            carried.push(attribute.name().to_owned());
+        }
+        // Files that carry it under more names than these are not told apart.
+        if carried.len() == CARRIED_TOLD {
+            break;
         }
     }
+    if !carried.is_empty() {
+        carried.retain(|name| is_there(name, true));
+        return carried;
+    }
+    // One that was not read may have the name.
+    if sources.iter().any(CatalogSource::has_unread_descriptors) {
+        return Vec::new();
+    }
+    let canonical = canonical_of_alias(name).filter(|canonical| {
+        let is_read = schemas().any(|schema| schema.find(canonical).is_some());
+        is_there(canonical, is_read)
+    });
+    canonical.map(str::to_owned).into_iter().collect()
 }
 
 /// Checks what the stages before `stopped` do to points that have every

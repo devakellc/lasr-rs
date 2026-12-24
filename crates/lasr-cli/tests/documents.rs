@@ -302,6 +302,22 @@ fn every_key_and_default_is_that_of_the_code() {
             read(example.to_string().as_bytes())
         };
 
+        // Whether the stage is read with the keys alone that are said to be required: some
+        // go together, such as those of a disc.
+        let alone = |(example, at): &(Value, String)| {
+            let is_required = |key: &str| {
+                let mut rows = section.lines().filter(|line| line.starts_with('|'));
+                rows.any(|row| {
+                    let cells: Vec<&str> = row.split('|').map(str::trim).collect();
+                    ticks(cells[1]).contains(&key) && cells[2].starts_with("required")
+                })
+            };
+            let mut example = example.clone();
+            let object = example.pointer_mut(at).unwrap().as_object_mut().unwrap();
+            object.retain(|key, _| key == "algoname" || is_required(key));
+            read(example.to_string().as_bytes()).is_ok()
+        };
+
         let mut described = BTreeSet::new();
         let table = section.split("\n| Key | Default | Meaning |\n").nth(1);
         let rows = table.unwrap_or_default().lines().skip(1);
@@ -312,14 +328,27 @@ fn every_key_and_default_is_that_of_the_code() {
             let values: Vec<&str> = default.split(", ").map(|v| v.trim_matches('`')).collect();
             for (i, key) in keys.into_iter().enumerate() {
                 let what = format!("{name}: `{key}`, {default}");
+                // These two are missed when the run is planned, not when the document
+                // is read.
+                let later = [("build_catalog", "files"), ("write_las", "output")];
+                let is_later = later.contains(&(*name, key));
+                if !default.starts_with("required") {
+                    let is_optional = found.iter().any(|example| {
+                        let object = example.0.pointer(&example.1).unwrap();
+                        object[key].is_null() || with(example, key, None).is_ok() || alone(example)
+                    });
+                    // These two need one of their keys, whichever.
+                    let is_one_of_some = ["remove_attribute", "set_crs"].contains(name);
+                    assert!(
+                        (is_optional || is_one_of_some) && !is_later,
+                        "{what}: is required"
+                    );
+                }
                 if default.starts_with("required") {
                     let has = |(e, at): &&(Value, String)| !e.pointer(at).unwrap()[key].is_null();
                     let example = found.iter().find(has);
                     let example = example.unwrap_or_else(|| panic!("{what}: in no example"));
-                    // These two are missed when the run is planned, not when the document
-                    // is read.
-                    let later = [("build_catalog", "files"), ("write_las", "output")];
-                    if !later.contains(&(*name, key)) {
+                    if !is_later {
                         assert!(with(example, key, None).is_err(), "{what}");
                     }
                 } else if default != "none" && !default.contains(' ') || values.len() > 1 {

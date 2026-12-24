@@ -308,7 +308,7 @@ with evidence; the step is named.
 | D305 | A file that is neither sorted nor mixed, whose first units say nothing of a wrong box | It is left: chunks that start before more is known count too little, and the run can go beyond its budget. Looking at units spread over every file costs large and remote ones a round trip, until such a file is met. Answers OQ-295 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D334 | The oldest glibc that the binaries of a release for Linux run with | 2.35, by building on Ubuntu 22.04. Users of older systems, RHEL 8 and 9 among them, build from source, as the README says. A build in a container of an older system follows when somebody asks for it. Answers OQ-330 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D335 | Whether the binaries of a release are signed | They are not, and the README says what to do on macOS and Windows. A certificate costs money each year and is the owner's to buy. Answers OQ-331 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and the full name where a short one is given; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and what the points have that is likely meant: the name under which an attribute of that name is carried, or the full name of a short one; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4709,17 +4709,17 @@ is an execution detail and does not change results.
   lasR's message asks to remove the attribute first (lasR issue 332). Types are
   those of lasR's builder.
 - **ST-6.** `remove_attribute(s)`. Unknown names are ignored, as in lasR, with
-  one warning for each stage (D341, V365): it lists the names, of `keep` too, that
-  no source has and no earlier stage adds, the first 10 of many, and says the
-  full name where an alias (DM-5) is given. It goes by the headers that the plan
-  reads anyway, those of every source that a chunk reads; when no chunk reads
-  one and not every header is known, nothing is said. A name that may be of a
-  descriptor that was not read is an error (D210).
-  Removing `X`, `Y` or `Z` (`x`, `y`, `z`) with `name` or `names` is an
-  error at plan time, as in lasR. `keep` keeps `X`, `Y`, `Z` in addition to
-  the names given. Removing a flag
-  clears that flag only; lasR removes every flag stored in the same byte
-  (V17).
+  one warning for each stage (D341, V365): it lists the names, of `keep` too,
+  that no source has and no earlier stage adds, the first 10 of many. Where the
+  name is that of a descriptor whose attribute is carried under another (DM-3),
+  it gives that one; else, for an alias (DM-5), the full name, if the points
+  have the attribute there. It goes by the headers that the plan reads anyway,
+  those of every source that a chunk reads; when no chunk reads one and not
+  every header is known, nothing is said. A name that may be of a descriptor
+  that was not read is an error (D210). Removing `X`, `Y` or `Z` (`x`, `y`, `z`)
+  with `name` or `names` is an error at plan time, as in lasR. `keep` keeps `X`,
+  `Y`, `Z` in addition to the names given. Removing a flag clears that flag
+  only; lasR removes every flag stored in the same byte (V17).
 - **ST-7.** `add_rgb` does nothing when `R`, `G`, `B` exist; otherwise it adds
   those that are missing as `u16` with a scale of 1 (lasR adds 16-bit signed
   integers with a scale of 0, V38).

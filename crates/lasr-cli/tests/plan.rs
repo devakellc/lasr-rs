@@ -582,7 +582,7 @@ fn a_name_of_no_attribute() {
         let lines: Vec<&str> = error.lines().collect();
         assert_eq!(
             lines[0],
-            "warning: stage 3, 'remove_attributes': the points that are read have no attribute \
+            "warning: stage 3, 'remove_attributes' with `keep`, or 'keep_attributes': the points that are read have no attribute \
              'i' (write 'Intensity' if that is meant); it is ignored"
         );
         // Then what comes of it.
