@@ -61,7 +61,7 @@ fn order_rings(a: &Ring, b: &Ring) -> Ordering {
     by_each(a, b, |a, b| order(a, b))
 }
 
-fn order_polygons(a: &Vec<Ring>, b: &Vec<Ring>) -> Ordering {
+fn order_polygons(a: &[Ring], b: &[Ring]) -> Ordering {
     by_each(a, b, order_rings)
 }
 
@@ -94,7 +94,7 @@ fn feature(place: usize, of: &Value) -> Result<Feature, String> {
         Some("Polygon") => vec![polygon(at)?],
         Some("MultiPolygon") => {
             let mut parts = several(at, polygon)?;
-            parts.sort_by(order_polygons);
+            parts.sort_by(|a, b| order_polygons(a, b));
             parts
         }
         _ => return Err(format!("a geometry of type {kind}")),
@@ -131,7 +131,7 @@ fn sorted(of: &Value) -> Result<Vec<Feature>, String> {
 
 /// The order of features on the map; those at one place in that of their numbers.
 fn at_places(a: &Feature, b: &Feature) -> Ordering {
-    by_each(&a.parts, &b.parts, order_polygons).then(a.id.cmp(&b.id))
+    by_each(&a.parts, &b.parts, |a, b| order_polygons(a, b)).then(a.id.cmp(&b.id))
 }
 
 /// Whether a number is lasR's. One that lasR has as `f32` may be written with fewer digits,
@@ -250,8 +250,9 @@ pub fn compare(text: &str, golden: &Value, is_named: &dyn Fn(&str) -> bool) -> R
     if is_named("features") {
         let mut left = theirs.iter().peekable();
         for feature in &mine {
-            let is_before =
-                |g: &&Feature| by_each(&g.parts, &feature.parts, order_polygons).is_lt();
+            let is_before = |g: &&Feature| {
+                by_each(&g.parts, &feature.parts, |a, b| order_polygons(a, b)).is_lt()
+            };
             while left
                 .next_if(|g| is_before(g) && !is_same_place(feature, g))
                 .is_some()
