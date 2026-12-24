@@ -1,4 +1,4 @@
-//! `lasr plan` and the checks of `lasr run` as a user runs them (section 9,
+//! `lasr plan`, and the checks that `lasr run` shares with it, as a user runs them (section 9,
 //! EN-10, EN-17): the golden files of plans, the options, the exit statuses and
 //! what goes to which stream.
 //!
@@ -394,9 +394,7 @@ fn a_plan_over_more_files_than_may_be_open() {
     assert_eq!(out.matches(r#""index":"#).count(), 400);
 }
 
-/// Every option is taken by both commands, and none of them has a file written.
-/// Only `plan` succeeds: `run` ends with a status that nobody takes for a run
-/// that was done, and prints no result (P2a-8b).
+/// Every option is taken by `lasr plan`, and none of them has a file written.
 #[test]
 fn every_option_is_taken_and_nothing_is_written() {
     let scratch = Scratch::new();
@@ -431,10 +429,6 @@ fn every_option_is_taken_and_nothing_is_written() {
     // Half of 2 GiB is for what the I/O layer keeps (EN-23).
     let memory = r#""memory": {"budget":2147483648,"chunks":1073741824}"#;
     assert!(out.contains(memory), "{out}");
-    let (status, out, error) = run(&[&["run", &file], &options[..]].concat());
-    assert_eq!((status, out.as_str()), (Some(1), ""));
-    assert!(error.contains("does not run pipelines yet"), "{error}");
-    assert_eq!(error.lines().count(), 1, "{error}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
 
@@ -512,11 +506,12 @@ fn warnings_of_a_plan() {
         of_memory.starts_with("warning: `--memory` gives "),
         "{error}"
     );
-    for (command, status, last) in [("plan", 0, 0), ("run", 1, 1)] {
-        let (given, out, error) = run(&[command, &file, "--threads", "1000000"]);
-        assert_eq!(given, Some(status), "{error}");
+    for command in ["plan", "run"] {
+        let options = ["--threads", "1000000", "--no-progress"];
+        let (given, out, error) = run(&[&[command, &file], &options[..]].concat());
+        assert_eq!(given, Some(0), "{error}");
         let lines: Vec<&str> = error.lines().collect();
-        assert_eq!(lines.len(), 3 + last, "{error}");
+        assert_eq!(lines.len(), 3, "{error}");
         assert!(
             lines[..3].iter().all(|l| l.starts_with("warning: ")),
             "{error}"

@@ -1,0 +1,532 @@
+//! `lasr run` as a user runs it (section 9, EN-9, EN-39, EN-44, EN-45): the corpus
+//! against what lasR returned, the exit statuses, what goes to which stream, and
+//! what is left on the disk.
+//!
+//! A case with a stage that this version does not have yet is refused with a
+//! message that says so, and is left out here; it joins once the stage is there.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+
+use serde_json::Value;
+
+const NOT_YET: &str = "does not run this stage yet";
+/// The cases that run when this was written: that none of them is lost.
+const LEAST: usize = 63;
+const LEAST_LARGE: usize = 50;
+
+fn repository() -> PathBuf {
+    // Not made canonical, which on Windows takes no `/` any more.
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+}
+
+fn data(name: &str) -> PathBuf {
+    let root = repository().join("tests").join("data");
+    name.split('/').fold(root, |path, part| path.join(part))
+}
+
+fn json(path: &Path) -> Value {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    serde_json::from_str(&text).unwrap()
+}
+
+/// A directory of a test, removed when it is dropped.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("lasr-run-{}-{n}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn at(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().to_owned()
+    }
+
+    /// A pipeline over these files, with a reader and these stages.
+    fn pipeline(&self, files: &[&Path], stages: &str) -> String {
+        let files: Vec<String> = files.iter().map(|f| in_json(f)).collect();
+        let text = format!(
+            r#"{{"pipeline": [{{"algoname": "build_catalog", "files": [{}]}},
+            {{"algoname": "reader"}}{stages}]}}"#,
+            files.join(", ")
+        );
+        let path = self.at("p.json");
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    fn names(&self) -> BTreeSet<String> {
+        let files = fs::read_dir(&self.0).unwrap();
+        let name = |f: std::io::Result<fs::DirEntry>| f.unwrap().file_name();
+        files.map(|f| name(f).into_string().unwrap()).collect()
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn in_json(path: &Path) -> String {
+    Value::from(path.to_str().unwrap()).to_string()
+}
+
+const SUMMARISE: &str = r#", {"algoname": "summarise"}"#;
+
+fn lasr(arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_lasr"));
+    command.args(arguments).stdin(Stdio::null());
+    command
+}
+
+/// The status, standard output and standard error of a command.
+fn ran(command: &mut Command) -> (Option<i32>, String, String) {
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = command.output().unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (status.code(), text(stdout), text(stderr))
+}
+
+fn run(arguments: &[&str]) -> (Option<i32>, String, String) {
+    ran(&mut lasr(arguments))
+}
+
+/// A LAZ file whose points cannot be decoded, which only a read of them shows.
+fn damaged(scratch: &Scratch) -> PathBuf {
+    let mut bytes = fs::read(data("synthetic/pdrf6/dataset.laz")).unwrap();
+    let points = u32::from_le_bytes(bytes[96..100].try_into().unwrap()) as usize;
+    bytes[points + 48..points + 148].fill(0xff);
+    let path = scratch.0.join("damaged.laz");
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// A case of the corpus with its deviations from lasR.
+struct Case<'a> {
+    id: &'a str,
+    /// Of the index of the corpus.
+    of: &'a Value,
+    /// Those of the manifest, which are more than those of the index; for a case
+    /// without golden files, which it does not have, those of the index.
+    deviations: &'a [Value],
+}
+
+impl Case<'_> {
+    /// Whether a deviation names the value at a JSON pointer of the result, one
+    /// above it, or the whole result (`tests/golden/README.md`).
+    fn skips(&self, pointer: &str) -> bool {
+        let fields = self
+            .deviations
+            .iter()
+            .flat_map(|d| d["fields"].as_array().unwrap());
+        fields.filter_map(Value::as_str).any(|field| {
+            let below = || pointer.strip_prefix(field);
+            field == "result.json"
+                || field.starts_with('/')
+                    && below().is_some_and(|b| b.is_empty() || b.starts_with('/'))
+        })
+    }
+
+    fn compare(&self, pointer: &str, found: &Value, golden: &Value) {
+        let id = self.id;
+        if self.skips(pointer) {
+            return;
+        }
+        match (found, golden) {
+            (Value::Object(found), Value::Object(golden)) => {
+                assert!(found.keys().eq(golden.keys()), "{id}: {pointer}");
+                for (key, found) in found {
+                    self.compare(&format!("{pointer}/{key}"), found, &golden[key]);
+                }
+            }
+            (Value::Array(found), Value::Array(golden)) => {
+                assert_eq!(found.len(), golden.len(), "{id}: {pointer}");
+                for (n, (found, golden)) in found.iter().zip(golden).enumerate() {
+                    self.compare(&format!("{pointer}/{n}"), found, golden);
+                }
+            }
+            // The text of GDAL for a code, or that of the source (V30).
+            _ if pointer.ends_with("/crs/wkt") => {
+                assert_eq!(found == "", golden == "", "{id}: {pointer}");
+            }
+            // The tolerance of the manifest: lasR adds in the order of its threads.
+            _ if ["/area", "/density", "/pulse_density"]
+                .iter()
+                .any(|end| pointer.ends_with(end)) =>
+            {
+                let (found, golden) = (found.as_f64().unwrap(), golden.as_f64().unwrap());
+                let within = 1e-12 * golden.abs();
+                assert!((found - golden).abs() <= within, "{id}: {pointer}: {found}");
+            }
+            _ => assert_eq!(found, golden, "{id}: {pointer}"),
+        }
+    }
+
+    /// Runs the case, and says whether this version has its stages.
+    fn runs(&self, text: &str) -> bool {
+        let id = self.id;
+        let scratch = Scratch::new();
+        let out = scratch.0.join("out");
+        fs::create_dir(&out).unwrap();
+        // As JSON writes a path of Windows.
+        let within = |path: &Path| in_json(path).trim_matches('"').to_owned();
+        let text = text
+            .replace("@TESTDATA@", &within(&data("")))
+            .replace("@OUT@", &within(&out));
+        let pipeline = scratch.at("p.json");
+        fs::write(&pipeline, text).unwrap();
+        let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
+        if error.contains(NOT_YET) {
+            assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
+            return false;
+        }
+        let lines: Vec<&str> = error.lines().collect();
+        let once: BTreeSet<&&str> = lines.iter().collect();
+        assert_eq!(once.len(), lines.len(), "{id}: told twice: {error}");
+        let deviates = !self.deviations.is_empty();
+        let golden = repository().join("tests/golden").join(id);
+        if status == Some(0) {
+            let found: Value = serde_json::from_str(&printed).unwrap();
+            if self.of["expect"]["outcome"] == "ok" {
+                let golden = json(&golden.join("result.json"));
+                let shown = printed.replace(&within(&out), "@OUT@").replace("\\\\", "/");
+                self.compare("", &serde_json::from_str(&shown).unwrap(), &golden);
+            } else {
+                assert!(deviates, "{id}: lasR fails");
+            }
+            for stage in found.as_array().unwrap() {
+                let files = stage
+                    .as_object()
+                    .unwrap()
+                    .values()
+                    .filter_map(Value::as_array);
+                for file in files.flatten().filter_map(Value::as_str) {
+                    assert!(Path::new(file).is_file(), "{id}: {file}");
+                }
+            }
+        } else {
+            let fails = self.of["expect"]["outcome"] != "ok" || deviates;
+            assert!(fails && printed.is_empty(), "{id}: {status:?}: {error}");
+            assert!(matches!(status, Some(1 | 2)), "{id}: {status:?}: {error}");
+            let last = error.lines().last().unwrap_or_default();
+            assert!(last.starts_with("error: "), "{id}: {error}");
+        }
+        let left = fs::read_dir(&out).unwrap();
+        let left = left.map(|file| file.unwrap().file_name().into_string().unwrap());
+        let part: Vec<String> = left.filter(|name| name.contains(".part")).collect();
+        assert!(part.is_empty(), "{id}: {part:?}");
+        true
+    }
+}
+
+/// Runs the cases of the corpus, those on the data directory or the others,
+/// several at a time, and gives how many this version has the stages for.
+fn corpus(large: Option<&Path>) -> usize {
+    let index = json(&repository().join("tests/corpus/index.json"));
+    let manifest = json(&repository().join("tests/golden/manifest.json"));
+    let cases = index["cases"].as_array().unwrap();
+    let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(of) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let file = repository().join(of["file"].as_str().unwrap());
+                    let mut text = fs::read_to_string(file).unwrap();
+                    if text.contains("@DATA@") != large.is_some() {
+                        continue;
+                    }
+                    if let Some(dir) = large {
+                        text = text.replace("@DATA@", in_json(dir).trim_matches('"'));
+                    }
+                    let id = of["id"].as_str().unwrap();
+                    let of_manifest = manifest["cases"][id]["deviations"].as_array();
+                    let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
+                    let case = Case { id, of, deviations };
+                    if case.runs(&text) {
+                        done.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    done.into_inner()
+}
+
+#[test]
+fn the_corpus_gives_what_lasr_gives() {
+    let done = corpus(None);
+    assert!(done >= LEAST, "{done}");
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_corpus_gives_what_lasr_gives() {
+    let dir = std::env::var_os("LASR_RS_DATA").expect("LASR_RS_DATA is not set");
+    let done = corpus(Some(Path::new(&dir)));
+    assert!(done >= LEAST_LARGE, "{done}");
+}
+
+/// A run that did all: the result alone on standard output, or in its file, and
+/// the report in its own.
+#[test]
+fn a_run_that_is_done() {
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    let (status, printed, error) = run(&["run", &file]);
+    assert_eq!(status, Some(0), "{error}");
+    let result: Value = serde_json::from_str(&printed).unwrap();
+    assert!(result[0]["summary"]["npoints"].as_u64() > Some(0));
+    assert!(printed.ends_with("]\n"), "{printed}");
+    assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
+
+    let (result, report) = (scratch.at("result.json"), scratch.at("report.json"));
+    let (status, out, _) = run(&["run", &file, "--result", &result, "--report", &report]);
+    assert_eq!((status, out.as_str()), (Some(0), ""));
+    assert_eq!(fs::read_to_string(&result).unwrap(), printed);
+    assert_eq!(json(Path::new(&report))["outcome"], "completed");
+    let names = ["p.json", "report.json", "result.json"].map(String::from);
+    assert_eq!(scratch.names(), BTreeSet::from(names));
+}
+
+/// A chunk that fails ends the run with 1 and no result. With `--keep-going` the
+/// others run, there is a result, and the status is 1 all the same (EN-44).
+#[test]
+fn a_run_that_fails() {
+    let scratch = Scratch::new();
+    let damaged = damaged(&scratch);
+    let file = scratch.pipeline(&[&damaged, &data("synthetic/pdrf6/dataset.las")], SUMMARISE);
+    let (result, report) = (scratch.at("result.json"), scratch.at("report.json"));
+    fs::write(&result, "of an earlier run").unwrap();
+    let files = ["run", &file, "--result", &result, "--report", &report];
+    let (status, out, error) = run(&files);
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+    let of_chunk = "chunk 0, damaged: cannot read ";
+    assert!(error.contains(&format!("error: {of_chunk}")), "{error}");
+    assert_eq!(fs::read_to_string(&result).unwrap(), "of an earlier run");
+    let told = json(Path::new(&report));
+    assert_eq!(told["outcome"], "failed");
+    assert!(told["error"].as_str().unwrap().starts_with(of_chunk));
+
+    let (status, out, error) = run(&[&files[..], &["--keep-going"]].concat());
+    assert_eq!((status, out.as_str()), (Some(1), ""), "{error}");
+    assert_eq!(error.matches(of_chunk).count(), 1, "{error}");
+    let result = json(Path::new(&result));
+    assert_eq!(result[0]["summary"]["npoints"], 3002);
+    let told = json(Path::new(&report));
+    assert_eq!(told["failed_chunks"]["listed"][0]["index"], 0);
+}
+
+/// Whoever reads the result may stop, and the disk of a redirection may be full:
+/// no panic, and a status that says that the result is not whole.
+#[cfg(target_os = "linux")]
+#[test]
+fn streams_that_take_nothing() {
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    let full = || fs::File::options().write(true).open("/dev/full").unwrap();
+    let (status, _, error) = ran(lasr(&["run", &file, "--no-progress"]).stdout(full()));
+    assert_eq!(status, Some(1));
+    assert!(
+        error.starts_with("error: cannot write to standard output: "),
+        "{error}"
+    );
+    assert_eq!(error.lines().count(), 1, "{error}");
+    // The warnings and errors are lost, not the result.
+    let damaged = scratch.pipeline(
+        &[&data("synthetic/defects/vlr_count_too_large.las")],
+        SUMMARISE,
+    );
+    let (status, out, _) = ran(lasr(&["run", &damaged]).stderr(full()));
+    assert_eq!(status, Some(0));
+    assert!(serde_json::from_str::<Value>(&out).is_ok());
+
+    // A pipe whose reader is gone, on either stream.
+    for closed in ["1", "2"] {
+        let mut child = lasr(&["run", &damaged]);
+        child.stdout(Stdio::piped()).stderr(Stdio::piped());
+        let mut child = child.spawn().unwrap();
+        if closed == "1" {
+            drop(child.stdout.take());
+        } else {
+            drop(child.stderr.take());
+        }
+        let output = child.wait_with_output().unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        let status = if closed == "1" { 1 } else { 0 };
+        assert_eq!(output.status.code(), Some(status), "{error}");
+        assert!(!error.contains("panic"), "{error}");
+    }
+
+    // A full disk under the result or the report: the run is done, and the progress
+    // never says 100, for which somebody may wait (D207).
+    for option in ["--result", "--report"] {
+        let (status, _, error) = run(&["run", &file, option, "/dev/full"]);
+        assert_eq!(status, Some(1));
+        assert!(error.contains("error: cannot write "), "{error}");
+        assert!(error.contains("'/dev/full'"), "{error}");
+        assert!(!error.contains("100 %"), "{error}");
+    }
+}
+
+/// A result or a report in a directory without the right to write.
+#[cfg(unix)]
+#[test]
+fn a_directory_without_rights() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    let dir = scratch.0.join("closed");
+    fs::create_dir(&dir).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(dir.join("root"), "").is_ok() {
+        eprintln!("this user writes everywhere: not tested");
+        return;
+    }
+    for option in ["--result", "--report"] {
+        let output = dir.join("r.json");
+        let (status, _, error) = run(&["run", &file, option, output.to_str().unwrap()]);
+        assert_eq!(status, Some(1), "{error}");
+        assert!(error.contains("error: cannot "), "{error}");
+        assert!(error.contains("closed"), "{error}");
+        assert!(fs::read_dir(&dir).unwrap().next().is_none());
+    }
+}
+
+/// The files of EN-48 are written as the pipeline asks; one that cannot be made
+/// ends the run before a point is read.
+#[test]
+fn the_files_that_the_pipeline_asks_for() {
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    let names = ["progress_file", "log_file", "profile_file"];
+    let dir = scratch.0.join("logs");
+    fs::create_dir(&dir).unwrap();
+    let options = names.map(|name| format!("\"{name}\": {}", in_json(&dir.join(name))));
+    let text = fs::read_to_string(&file).unwrap();
+    let with = format!("{{\"processing\": {{{}}},", options.join(", "));
+    fs::write(&file, text.replacen('{', &with, 1)).unwrap();
+    let (status, out, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!((status, error.as_str()), (Some(0), ""));
+    assert!(serde_json::from_str::<Value>(&out).is_ok());
+    let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+    assert_eq!(text("progress_file"), "100");
+    assert!(names.iter().all(|name| !text(name).is_empty()));
+
+    fs::remove_dir_all(&dir).unwrap();
+    fs::write(&dir, "a file in the place of the directory").unwrap();
+    let (status, out, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(out, "", "{error}");
+    assert!(matches!(status, Some(1 | 2)), "{error}");
+}
+
+/// A pipeline of ten stages warns of each thing once, while it is planned, while it
+/// runs or after it.
+#[test]
+fn every_warning_is_told_once() {
+    let scratch = Scratch::new();
+    let source = data("synthetic/defects/count_smaller_than_file.las");
+    let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(10));
+    let (status, _, error) = run(&["run", &file, "--threads", "1000000", "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    let lines: BTreeSet<&str> = error.lines().collect();
+    assert_eq!(lines.len(), error.lines().count(), "{error}");
+    assert_eq!(error.matches("its header counts 60").count(), 1, "{error}");
+    assert_eq!(error.matches("1000000 threads").count(), 1, "{error}");
+}
+
+/// A signal while the result waits for its reader ends the program, with nothing
+/// left to clean up.
+#[cfg(unix)]
+#[test]
+fn a_signal_while_nobody_reads_the_result() {
+    use std::io::Read;
+
+    let scratch = Scratch::new();
+    // More than a pipe holds.
+    let source = data("synthetic/edges/tiles/west.las");
+    let file = scratch.pipeline(&[&source], &SUMMARISE.repeat(300));
+    let mut child = lasr(&["run", &file, "--threads=1"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    // Once the first byte is there, the run is over.
+    out.read_exact(&mut [0]).unwrap();
+    let kill = format!("kill -TERM {}", child.id());
+    let sent = Command::new("sh").args(["-c", &kill]).status().unwrap();
+    assert!(sent.success());
+    assert_eq!(child.wait().unwrap().code(), Some(143));
+}
+
+/// A run that is stuck where nothing looks for a signal, here at a pipe that nobody
+/// reads: the second Ctrl-C ends it, half a second or more after the first (EN-45).
+/// The program was started with a low limit of open files, which it raised (D230).
+#[cfg(unix)]
+#[test]
+fn a_second_interrupt_ends_a_run_that_is_stuck() {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::process::ExitStatusExt;
+    use std::time::Duration;
+
+    let scratch = Scratch::new();
+    let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
+    let pipe = scratch.at("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let lowered = r#"ulimit -S -n 64; exec "$0" "$@""#;
+    let program = env!("CARGO_BIN_EXE_lasr");
+    let mut child = Command::new("sh")
+        .args(["-c", lowered, program, "run", &file, "--report", &pipe])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The progress starts with the run, and a plan is not interrupted any more.
+    let mut error = BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    error.read_line(&mut line).unwrap();
+    assert!(line.contains(" %, chunk "), "{line}");
+    if cfg!(target_os = "linux") {
+        let limits = fs::read_to_string(format!("/proc/{}/limits", child.id())).unwrap();
+        let of_files = limits.lines().find(|l| l.starts_with("Max open files"));
+        let numbers: Vec<&str> = of_files.unwrap().split_whitespace().skip(3).collect();
+        assert_eq!(numbers[0], numbers[1], "{limits}");
+    }
+    let interrupt = || {
+        let kill = format!("kill -INT {}", child.id());
+        let sent = Command::new("sh").args(["-c", &kill]).status().unwrap();
+        assert!(sent.success());
+    };
+    interrupt();
+    std::thread::sleep(Duration::from_millis(700));
+    interrupt();
+    let status = child.wait().unwrap();
+    // As if nobody listened, or, started with the signal ignored, not at all.
+    assert!(
+        status.signal() == Some(2) || status.code() == Some(130),
+        "{status}"
+    );
+    let names = ["p.json", "pipe"].map(String::from);
+    assert_eq!(scratch.names(), BTreeSet::from(names));
+}
