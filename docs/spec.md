@@ -290,6 +290,9 @@ with evidence; the step is named.
 | D241 | Pieces of the neighbours that a run by file with a buffer decodes more than once | As it is, until P2a-4h has measured it: sharing them holds the strips of a catalog in memory for a long way, and a first look at every file costs all runs. Answers OQ-192 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D242 | How many chunks run at once | Two for each thread (D214), until P2a-4h has measured it on a quiet machine, together with the memory for shared points: the number of units decoded again depends on both. Answers OQ-193 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D243 | Remote pieces that are read in several batches | Their bytes are fetched again by each chunk that needs them and whose points have been let go: files without a usable chunk table, and pieces of more than 64 MiB. The bytes of all other pieces are kept for every chunk (IO-12). Such files are rare, `refetched` counts what they cost, and to keep their bytes needs a cursor that takes them from outside. To be looked at again when such files turn up. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D244 | When the progress of a run reaches 100 | After the files of `--result` and `--report` are written, and not at all when one of them cannot be, so that who waits for it finds them. A result or report that goes to a pipe or a device is written after it, since its reader decides when that ends. Answers OQ-211 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D245 | A chunk whose first file has its name when the second cannot get one | The chunk has failed, its first file stays, whole, and the entry of the chunk in the report names the files that were given their names. The file that it replaced is gone either way, and only the renaming itself can fail so late. Answers OQ-212 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D246 | The bytes read from local files in the report | `null`: nobody counts them. A counter that every thread writes to with every read waits until something needs the number. Answers OQ-213 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D249 | Which of several points at one place a triangulation keeps | The highest, and of equal ones the first: what `max` gives, and right for canopy models, the one use where it matters. For ground points it changes next to nothing: two of 523,664 share a place, at one height. Answers OQ-249 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D250 | The value of a point that no triangle holds, or whose cell has no data, in `transform_with` | That of the nearest vertex or cell with a value among those of the chunk, as in lasR, and a warning that counts the points for which another chunk could have given another value, by the rule of ST-11. The nearest vertex also serves a chunk whose ground points make no triangle; in one without any ground point `-` and `+` delete the points, as in lasR, with a warning (ST-13). Without a value, normalising would delete the points along the edge of every survey. Answers OQ-250 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D251 | What may follow a `transform_with` a matrix | A point belongs to the chunk that owned it before, stages of points follow freely while the matrix keeps distances in x and y, which with `check` false it need not, nor does a rotation that tilts (ST-14), and a stage that makes or reads a raster is refused at plan time unless the run has one chunk: with several, the grid of the run is not known before all points are turned. Answers OQ-251 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -308,6 +311,7 @@ with evidence; the step is named.
 | D278 | The revision of GeoTIFF keys that are copied | 1.1 when key 4096 holds an EPSG code, so that GDAL shows the vertical CRS without being asked. The codes of GeoTIFF 1.0, 5101 to 5112 and 5171, keep their revision, for GDAL loses them at 1.1; they are not replaced by the codes of today, which would change what the source says. Answers OQ-247 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D279 | The level of Deflate for rasters | 6, GDAL's default. P2b-4 measures the whole run. Answers OQ-248 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D287 | Which of several vertices or cells equally near a point gives it its value | That of the smaller X, then of the smaller Y, as QR-13 settles circles: a rule by the number of the point would depend on the chunk. The specification did not say | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D295 | How GeoTIFF files are read | By a reader of our own for the header, the directory and the tables, with `miniz_oxide` for Deflate, `weezl` for LZW and `ruzstd` for ZSTD; the crate `tiff` is not used. Without its native feature `tiff` does not unpack ZSTD, which lasR's own rasters are written with, so that the tiles of the commonest files would need a second path beside it, with the predictors, the bands and the byte orders done again. One path serves every compression, checks each length of a file before anything is allocated (QR-8), and reads the tables in pieces. The cost is some 1,100 lines to keep, which GDAL's files and a fuzz target test | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -1243,8 +1247,9 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   holds a descriptor any more is it an error, of the run (IO-17). The bound
   stays low, and is at least 1, also when descriptors become free: asked for
   again, they would be taken from the outputs and the connections, for which no
-  idle file is closed. It is 96 again once no local file is held any more, open
-  or closed, and so for the next run of a process.
+  idle file is closed. The run warns of a lower bound at its end, with the
+  number. It is 96 again once no local file is held any more, open or closed,
+  and so for the next run of a process.
 
   A local file must have the length and the time of modification that it had when
   it was opened first. The open file is asked for them after the bytes of every
@@ -3430,11 +3435,16 @@ decoded once per run even with buffers, saves little (OQ-9).
      something else: with 2 GDAL moves the raster by half a cell. The revision
      of the keys, 1.0 in LAS files, is written as 1.1 when key 4096 holds an
      EPSG code, for GDAL to show the vertical CRS; not for the codes of GeoTIFF
-     1.0 (5101 to 5112 and 5171, such as 5103 for NAVD88), which GDAL knows in
-     keys of revision 1.0 alone. And records that are not whole are not copied,
-     since GDAL then ignores every key: a directory that declares more keys than
-     it holds or whose version is not 1, a value beyond its record, a record
-     that was not read. The next forms are for them;
+     1.0 (5101 to 5106, 5109 to 5112 and 5171, such as 5103 for NAVD88), which
+     GDAL knows in keys of revision 1.0 alone. And records that are not whole
+     are not copied, since GDAL then ignores every key: a directory that
+     declares more keys than it holds or whose version is not 1, a value in the
+     directory whose count is not 1, a value beyond its record or, for a text,
+     beyond the first NUL of the record, a record that was not read. Nor are
+     keys copied whose codes DM-36 finds and GDAL would not: with a
+     `GTModelTypeGeoKey` (1024) of another kind of CRS, a key 4096 whose code
+     EPSG gives to a CRS that is not vertical, or a key that is there twice with
+     two values. The next forms are for them;
   2. GeoKeys holding the EPSG codes, when the horizontal code and its kind are
      known, from a WKT (DM-36) or from the EPSG table (DM-40): key 3072 for a
      projected CRS or 2048 for a geographic one, and key 4096 for the vertical
@@ -3444,14 +3454,15 @@ decoded once per run even with buffers, saves little (OQ-9).
      (D31; GDAL writes user-defined keys for lasR, V65);
   3. no keys, a warning, and the WKT in a file `<name>.tif.aux.xml` beside the
      raster, in the form GDAL reads, when a WKT is known (read, or from the
-     EPSG table) of at most 100,000 bytes, the most that GDAL reads: with a
-     longer one, GDAL does not open the raster for a program that asks for
-     exceptions;
+     EPSG table) that can be parsed and has at most 100,000 bytes, the most that
+     GDAL reads: with another, GDAL does not open the raster, or does not give
+     its CRS, for a program that asks for exceptions;
   4. nothing, with a warning.
 
   A source without CRS, or whose WKT is blank, gives no warning. When the
-  vertical part of a compound CRS alone has no code, the second form holds the
-  horizontal part, with a warning. GDAL 3.8 shows the vertical part of the
+  vertical part of a compound CRS alone has no code, or one that EPSG gives to
+  another kind of CRS, the second form holds the horizontal part, with a
+  warning. GDAL 3.8 shows the vertical part of the
   first two forms without being asked, but that of a code of GeoTIFF 1.0 only
   with `GTIFF_REPORT_COMPD_CS=YES`.
 
@@ -3467,24 +3478,66 @@ decoded once per run even with buffers, saves little (OQ-9).
   is the same file whatever the number of threads. Tiles that hold only
   no-data are omitted (GDAL reads them as no-data).
 - **IO-58.** An output name ending in `.vrt` makes one GeoTIFF per chunk named
-  `<chunk>_<stem>.tif` and a VRT file that lists them in chunk order and
-  carries the CRS, as in lasR. Where two of these files overlap, the later
-  one shows, as in lasR. The VRT lists the file of every chunk; when chunks
-  have no point, lasR lists the files of the first chunks instead (V34,
-  `rasterize_vrt_empty`). A cell shows the last file that has a value there. The
-  files are named by their path from the directory of the VRT. Its CRS is the
-  WKT, when one is known that GDAL reads, else the EPSG codes
-  (`EPSG:3005+5713`); one of user-defined keys is left out, with a warning.
-  Files whose grids are not whole cells apart, and a VRT of more than
+  `<chunk>_<stem>.tif` and a VRT file that lists them in chunk order and carries
+  the CRS, as in lasR. Where two of these files overlap, the later one shows, as
+  in lasR. The VRT lists the file of every chunk; when chunks have no point,
+  lasR lists the files of the first chunks instead (V34, `rasterize_vrt_empty`).
+  A cell shows the last file that has a value there. The files are named by
+  their path from the directory of the VRT, after `./`, so that GDAL takes no
+  name for something else; one with `<VRTDataset` in it, which GDAL reads as the
+  text of a VRT wherever it stands, is an error. Its CRS is the WKT that is
+  known, when form 3 of IO-56 would write it, else the EPSG codes
+  (`EPSG:3005+5713`); the codes also when the one given with a WKT is another
+  than that of the WKT (DM-37), as in the keys of the files. A vertical code
+  that GDAL does not know would cost it the whole CRS: one of GeoTIFF 1.0 is
+  named by its code of today (5703 for 5103), and with any other the horizontal
+  code stands alone, with a warning. The codes known are those of PROJ 9.4, the
+  database of the reference image. A CRS of user-defined keys is left out, with
+  a warning. Files whose grids are not whole cells apart, and a VRT of more than
   2,147,483,647 columns or rows, are errors.
-- **IO-59.** `load_raster` reads the one band that is asked for from GeoTIFF
-  files of one band or more, stored by pixel or by band, with strips or tiles,
-  uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are ZSTD), with
-  or without predictor, classic or BigTIFF. A tile or strip of zero bytes reads
-  as no-data. The no-data tag may hold a number or `nan`. The pixel-is-point
-  convention (key 1025) is honoured. A rotated or sheared raster and any other
-  format are refused with a message that says why. Only the window a chunk needs
-  is read.
+- **IO-59.** `load_raster` reads the one band that is asked for, counted from 1,
+  from GeoTIFF files, and only the window that a chunk needs (D295). What is
+  read:
+
+  - strips and tiles; the bands of a cell side by side or each band by itself;
+    both byte orders; classic TIFF and BigTIFF;
+  - uncompressed cells, Deflate (compressions 8 and 32946), LZW and ZSTD (lasR's
+    own rasters are ZSTD), with the predictors 1 (none), 2 (differences) and 3
+    (floating point);
+  - the sample types that GDAL writes for real numbers: integers of 8, 16, 32
+    and 64 bits with and without a sign, floating-point numbers of 32 and 64,
+    one type for all bands. A cell becomes the nearest `f32`.
+
+  A tile or strip of zero bytes, or one that is not in the file, reads as
+  no-data (V337). The no-data tag may hold a number or `nan`. Cells of that
+  value become no-data; NaN in a file with another no-data value stays NaN
+  (OQ-297). The cells lie where the pixel scale and the tie point say, or the
+  matrix (tag 34264), as GDAL takes them; the pixel-is-point convention (key
+  1025) is honoured. The cells need not be square (D258). The CRS is that of the
+  GeoTIFF keys. Only the first image of a file is read: the others are overviews
+  and masks. Masks, scales and offsets of a band, and files beside the raster
+  (`.aux.xml`, `.msk`, world files) are not looked at (V338).
+
+  Refused, with a message that names what is not read: any other compression,
+  such as JPEG, PackBits, LERC or the LZW of before TIFF 6; samples of other
+  widths, such as 1, 12 or 24 bits or floating-point numbers of 16, and complex
+  ones; bands of different types; YCbCr colours; bits in reversed order
+  (FillOrder 2); a raster that is rotated or sheared, whose rows run north or
+  columns west, that is placed by ground control points, or that does not say
+  where it lies; a band that the file does not have; and any other format.
+
+  No length that a file gives is believed. A directory has at most 65,535 tags,
+  the GeoTIFF keys at most 65,535 values of each kind, the text of the no-data
+  value at most 256 bytes. The tables of the strips and tiles stay in the file,
+  and 4,096 entries are held at a time. A compressed strip or tile is read when
+  its cells fit in the largest unit that the memory budget allows (EN-42), when
+  the bytes in the file can unpack to as many at all, and when they are no more
+  than twice as many and 64 KiB; it unpacks to the bytes of its cells and never
+  more. A ZSTD frame that says that its copies reach farther back than its strip
+  or tile is long (GDAL writes 128 MiB at the highest level) gets no more memory
+  for that. A strip or tile that is not compressed is read in pieces of 1 MiB,
+  however long it is. Damage is an error that names the file and the strip or
+  tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 
@@ -3710,7 +3763,9 @@ Before reading any point the planner decides what to read and how.
   opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
   so that a damaged page is refused. Whether a file can be written where an
   output goes, on a full disk or in a directory without the permission, is not
-  looked at here: only a write shows it, and `lasr plan` makes none.
+  looked at here: only a write shows it, and `lasr plan` makes none. When a run
+  starts, and before it reads, a file is made in the directory of every output,
+  and is gone at once: this finds the directory, not the disk that fills later.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -3935,47 +3990,87 @@ A stage provides:
   stream and under which condition, whether its result depends on the order
   of points, whether it prevents the automatic split (EN-12), and an estimate
   of the memory it needs per point and per unit of area;
-- `prepare`, called once before reading: checks parameters and connections,
-  declares sinks;
-- for loaded mode, `process`, called once per chunk with the point cloud and
-  the products of earlier stages;
-- for streaming mode, `begin_chunk`, `process_batch` (called concurrently for
-  the batches of a chunk) and `end_chunk`;
-- `finish`, called once after all chunks, in a single thread, with the partial
-  results in chunk order.
+- its making from the read plan: it checks its parameters and connections, and
+  creates nothing (EN-10);
+- `prepare`, called once before reading: it creates the files of the run that
+  the stage writes, and their spill files. `needs` says what memory it takes
+  beside the chunks and for each of them, and `sink` gives its ordered output
+  (EN-30);
+- the calls of a chunk: `begin`; `points`, on the thread pool, which gets the
+  points and may change them; `take`, with what each call of `points` gave, in
+  reading order; `end`; and `commit`, once every stage of the chunk has ended,
+  where the files of the chunk get their names (EN-37);
+- the calls of the run, in a single thread: `join`, with the output of each
+  chunk in the order of the chunks, while others still run (EN-31); after the
+  last chunk `finish` of every stage, then `result` of every stage, which gives
+  its element of the result (EN-9) and commits its merged file.
+
+A stage commits or discards each file that it creates. One that is forgotten,
+when all else went well, is an error of the chunk or of the run: the result
+would name a file that is not there.
+
+The same calls serve both modes. In loaded mode `points` is called once, with
+the whole chunk, and a stage goes from `begin` to `end` before the next one
+begins; in streaming mode the stages of a chunk begin together, `points` is
+called for each batch, several at a time, and the stages end in their order. All
+calls of a chunk but `points` are made on its own thread, and may wait.
+
+| A chunk that | gives a stage |
+|---|---|
+| has no point, or none left (EN-46) | `begin`, `end` and `commit`, without `points` |
+| a `stop_if` before the stage stopped (EN-47) | nothing, `join` included |
+| failed in a run that keeps going (EN-44) | `join` without an output |
 
 A sketch, to fix ideas. Names and signatures are not normative.
 
 ```rust
-pub trait Stage: Send + Sync {
-    fn describe(&self) -> StageInfo;
-    fn prepare(&self, run: &RunContext) -> Result<()>;
-    fn process(
-        &self,
-        cloud: &mut PointCloud,
-        cx: &ChunkContext,
-    ) -> Result<Partial>;
-    fn finish(
-        &self,
-        partials: Vec<(ChunkId, Partial)>,
-        run: &RunContext,
-    ) -> Result<StageResult>;
-}
+pub trait Execute: Sync {
+    type State;
+    type Part: Send;
+    type Output: Send;
+    type Sum: Default + Send;
 
-pub trait StreamingStage: Stage {
-    type State: Sync;
-    fn begin_chunk(&self, cx: &ChunkContext) -> Result<Self::State>;
-    fn process_batch(
+    fn needs(&self, threads: usize) -> Needs;
+    fn prepare(&mut self, files: &OutputFiles) -> Result<()>;
+    fn sink(&self) -> Option<&dyn Ordered>;
+
+    fn begin(&self, chunk: &StageChunk) -> Result<Self::State>;
+    fn points(
         &self,
-        state: &Self::State,
-        batch: &mut Batch,
-        cx: &ChunkContext,
+        chunk: &StageChunk,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Self::Part>;
+    fn take(
+        &self,
+        chunk: &StageChunk,
+        state: &mut Self::State,
+        part: Self::Part,
     ) -> Result<()>;
-    fn end_chunk(
+    fn end(
         &self,
+        chunk: &StageChunk,
         state: Self::State,
-        cx: &ChunkContext,
-    ) -> Result<Partial>;
+    ) -> Result<Self::Output>;
+    fn commit(
+        &self,
+        chunk: &StageChunk,
+        output: &mut Self::Output,
+    ) -> Result<()>;
+
+    fn held(&self, output: &Self::Output) -> usize;
+    fn join(
+        &self,
+        run: &StageRun,
+        sum: &mut Self::Sum,
+        chunk: &Chunk,
+        output: Option<Self::Output>,
+    ) -> Result<()>;
+    fn finish(&self, run: &StageRun, sum: &mut Self::Sum) -> Result<()>;
+    fn result(
+        &self,
+        run: &StageRun,
+        sum: Self::Sum,
+    ) -> Result<Option<StageResult>>;
 }
 ```
 
@@ -4001,7 +4096,12 @@ pub trait StreamingStage: Stage {
   (EN-24). The sink is told when a chunk has ended. One that failed in a run
   that keeps going (EN-44) is taken back out of the output (D212).
 - **EN-31.** A reducer receives one partial result per chunk and combines
-  them in chunk order in `finish`. Partial results that are merged across
+  them in chunk order, while the run goes on, so that it holds their sum and not
+  all of them. The results of chunks that ended wait for the first that has not.
+  Each counts with 2 KiB and with what the stage says that it holds beyond, and
+  together they have a sixteenth of the budget at most (EN-23). A chunk whose
+  result finds no room waits with it, but the first never does, as in EN-30.
+  Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
 
 ### 6.6 Products and connections
@@ -4157,33 +4257,35 @@ pub trait StreamingStage: Stage {
   cancels the run, and its message is the error of every remote read not yet
   given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
-  standard error and recorded in the run report (EN-49), as an object with its
-  `index`, `name` and `error`, in chunk order; the other chunks run, and the
-  exit status is 1. A panic in the work of a chunk is such a failure (D213);
-  one of an output ends the run. The result keeps the shape of EN-9: the
-  elements of the stages hold what the other chunks produced, a failed chunk
-  listing no file and giving the metric values of a chunk without core points
-  (ST-3, D25). No element is added for failed chunks, because the result is the
-  array of stage results that lasR's front ends read, and an element that is not
-  a stage's would break them. An error that says that the run has ended, by a
-  cancel or by a panic of the scheduler (IO-17, D130), is not that of a chunk:
-  the run stops with it, as EN-43 says, since every later remote read would fail
-  with it too. The same holds for every other error that IO-17 says ends the
-  run: one that leaves open whether the data is there, such as that of a server
-  that is overloaded after all retries or of a machine without a file descriptor
-  left (D145, D149, D162), or an answer that is no tile or page of an EPT
-  dataset (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while
-  a header is read (EN-43), a defect of lasr-rs that says nothing of the file;
-  that of an EPT dataset whose tiles do not hold the points of their nodes
-  (IO-40, D132), and that of a COPC file of which a node holds points outside
-  its cube, once a query left nodes out (IO-34, D161), since chunks done before
-  may be short; that of a `.lax` index that the points show to be wrong (IO-48,
-  D191), for the same reason; and that of an EPT dataset whose hierarchy is too
-  large (IO-39, D159), which cannot be read whole whatever comes next.
-  `Error::concerns_run` is true for all of them. A COPC file that is too large
-  (D87) is an error of that file: its hierarchy is read whole before any of its
-  points, so that no chunk was made from it, and each query finds the same. So
-  is one whose hierarchy is damaged (D84).
+  standard error as it fails and recorded in the run report (EN-49), as an
+  object with its `index`, `name` and `error`, and in `files` the names of the
+  files that it had committed before it failed (OQ-212), in chunk order; the
+  other chunks run, and the exit status is 1. A panic in the work of a chunk is
+  such a failure (D213); one of an output, or of a stage outside of its chunks
+  (6.5), ends the run. The result keeps the shape of EN-9: the elements of the
+  stages hold what the other chunks produced, a failed chunk listing no file and
+  giving the metric values of a chunk without core points (ST-3, D25). No
+  element is added for failed chunks, because the result is the array of stage
+  results that lasR's front ends read, and an element that is not a stage's
+  would break them. An error that says that the run has ended, by a cancel or by
+  a panic of the scheduler (IO-17, D130), is not that of a chunk: the run stops
+  with it, as EN-43 says, since every later remote read would fail with it too.
+  The same holds for every other error that IO-17 says ends the run: one that
+  leaves open whether the data is there, such as that of a server that is
+  overloaded after all retries or of a machine without a file descriptor left
+  (D145, D149, D162), or an answer that is no tile or page of an EPT dataset
+  (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while a header
+  is read (EN-43), a defect of lasr-rs that says nothing of the file; that of an
+  EPT dataset whose tiles do not hold the points of their nodes (IO-40, D132),
+  and that of a COPC file of which a node holds points outside its cube, once a
+  query left nodes out (IO-34, D161), since chunks done before may be short;
+  that of a `.lax` index that the points show to be wrong (IO-48, D191), for the
+  same reason; and that of an EPT dataset whose hierarchy is too large (IO-39,
+  D159), which cannot be read whole whatever comes next. `Error::concerns_run`
+  is true for all of them. A COPC file that is too large (D87) is an error of
+  that file: its hierarchy is read whole before any of its points, so that no
+  chunk was made from it, and each query finds the same. So is one whose
+  hierarchy is damaged (D84).
 - **EN-45.** A signal that asks the program to stop cancels the run at once, the
   chunks before a failed one included: no chunk is started, no piece of an
   output is written and no request is made any more, and running chunks stop at
@@ -4198,8 +4300,10 @@ pub trait StreamingStage: Stage {
   `nohup` or by a shell that starts it in the background, goes on ignoring that
   one. The error of the run is then the signal, the first that came, also when a
   chunk had failed before, and the exit status is 130 for `SIGINT` and on
-  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes
-  after the last chunk ended changes nothing in them.
+  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1). A signal that comes
+  after the last chunk, while the stages finish, ends the run too, as long as no
+  file of the run has its name: from the first on they all get theirs, and a
+  signal changes nothing.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -4229,24 +4333,30 @@ pub trait StreamingStage: Stage {
 
 - **EN-48.** Progress goes to standard error: chunks done, points read, bytes
   fetched. `progress_file` holds the percentage of the chunks done, a number
-  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the start.
-  A chunk that failed counts as done (`--keep-going`), and 100 comes when the run
-  has gone through its chunks and its files are committed, also when some failed
-  (D207), so that who waits for it does not wait for ever; a run that an error or
-  an interrupt ends never reaches it.
-  `log_file` holds the processing options and one line per chunk, and
-  `profile_file` per-stage timings; their text is not specified
-  (`processing_log_files` keeps lasR's for reference only). The three are written
-  under their own names from the start, and stay after a failure. One that
-  cannot be created fails the run before reading; one that can no longer be
+  from 0 to 100, rewritten as the run goes, as lasR does. It is 0 from the
+  start. A chunk that failed counts as done (`--keep-going`), and 100 comes when
+  the run has gone through its chunks and its files are committed, also when
+  some failed (D207), so that who waits for it does not wait for ever; a run
+  that an error or an interrupt ends never reaches it. The files of the result
+  and of the report are written before it, and it does not come when one of them
+  cannot be (OQ-211). `log_file` holds the processing options and one line per
+  chunk, and `profile_file` per-stage timings; their text is not specified
+  (`processing_log_files` keeps lasR's for reference only). The three are
+  written under their own names from the start, and stay after a failure. One
+  that cannot be created fails the run before reading; one that can no longer be
   written gives one warning, and the run goes on (V230).
-- **EN-49.** A run report in JSON is available on request. It holds, per
-  stage, time and points in and out; the I/O counters of IO-13; the peak
-  memory; the plan estimates beside the measured values; skipped units
-  (IO-17), failed chunks (EN-44), points outside declared bounds (DM-24), the
-  warnings and the partial outputs that were kept (EN-39). Each list names 1,000
-  entries at most, of skipped units 1,000 pages and 1,000 tiles, the first in the
-  order of the chunks or of the catalog, and counts the others.
+- **EN-49.** A run report in JSON is available on request. It holds, per stage,
+  time and points in and out; the I/O counters of IO-13; the peak memory; the
+  plan estimates beside the measured values; skipped units (IO-17), failed
+  chunks (EN-44), points outside declared bounds (DM-24), the warnings and the
+  partial outputs that were kept (EN-39). Each list names 1,000 entries at most,
+  of skipped units 1,000 pages and 1,000 tiles, the first in the order of the
+  chunks or of the catalog, and counts the others. Of warnings and of failed
+  chunks no more than these are printed either. The points of a stage are those
+  of the chunks that did not fail. A value that is not known is `null`: the
+  bytes read when a source is local (OQ-213), and what a chunk took in truth.
+  The report is the same for any number of threads, but for times, memory and
+  what depends on time by its nature, such as the counters of IO-13.
 
 ## 7. Filters and metrics
 
@@ -5049,7 +5159,8 @@ v0.23 did not change how lasR reads EPT tiles.
   of virtual point clouds `vpc_parse`, S3 access `s3_shared_file`,
   `s3_credentials` and `s3_refusal`, the WKT parser and the rule for GeoTIFF
   keys (DM-36) `crs`, the `.lax` index `lax`, filters and metrics `filter_parse`
-  and `metric_parse`, and pipeline JSON `pipeline_read`. The nightly job runs
+  and `metric_parse`, pipeline JSON `pipeline_read`, and the reader of rasters
+  `geotiff_read`. The nightly job runs
   them with libFuzzer; the body of a target is a function that uses only the
   public interface of its crate and that the tests of that crate also run on
   stable, over mutations of the fixtures. The targets check the memory of each
@@ -5128,6 +5239,12 @@ v0.23 did not change how lasR reads EPT tiles.
   whatever the input: a tree of all the values of the text, 48 times a list
   of one-digit numbers while it grows, is a finding.
 
+  Opening a GeoTIFF file may hold 128 KiB plus 8 `n`. Reading a window of it may
+  hold what the reader says of itself, and 64 KiB: the bytes of a strip or tile
+  packed and unpacked, a row, and the tables of the decoder. The target reads
+  windows of 48 by 48 cells, and only where a strip or tile unpacks within
+  16 MiB in all.
+
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
   for at once belongs to a file of more than 400 KB. A target of another parser
@@ -5158,9 +5275,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | `ureq` 3.6, pinned to that minor version (`~3.6`), with its `rustls` feature | HTTPS, feature `remote`. The crypto provider is the one that feature bundles. Pinned because IO-13 counts connections through its `unversioned` transport API, which its semver promise does not cover; moving to another minor version is a recorded decision | `lasr-io` |
 | `webpki-root-certs` | The public root certificates that IO-16 trusts, to which it adds those of `SSL_CERT_FILE` and `AWS_CA_BUNDLE` (D20); CDLA-Permissive-2.0 (D13); feature `remote` | `lasr-io` |
 | `crs-definitions`, pinned to `=0.6.0`, with its default features off and its feature `wkt` | The EPSG table of DM-40 (D19); CC0-1.0. The default feature `proj4` would add 0.88 MB to a binary for PROJ strings that nothing uses | `lasr-core` |
-| `miniz_oxide` | Deflate for GeoTIFF | `lasr-io` |
-| `tiff` | Reading GeoTIFF inputs (phase 3), without its `zstd` feature, which is its only native code | `lasr-io` |
-| `ruzstd` | Decoding ZSTD tiles of GeoTIFF inputs (phase 3) | `lasr-io` |
+| `miniz_oxide` | Deflate for GeoTIFF, written (IO-55) and read (IO-59) | `lasr-io` |
+| `ruzstd` | Decoding ZSTD strips and tiles of GeoTIFF inputs (IO-59, D295), without its default features but `std`; MIT | `lasr-io` |
+| `weezl` | Decoding LZW strips and tiles of GeoTIFF inputs (IO-59, D295); MIT or Apache-2.0 | `lasr-io` |
 | `robust` | Exact geometric predicates (phase 3), which check the project's own | `lasr-algo`, in tests |
 | `lexopt` | Command-line parsing | `lasr-cli` |
 | `libc` on Unix, `windows-sys` on Windows | Bindings for the `platform` module (AR-5); they add no native code | `lasr-engine` |
@@ -5424,6 +5541,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V304 | `filter_grid` deletes the points that its filter leaves out, though the manual says of every filter that such points are left alone: with ground as the filter and cells of 5 m, 2,578 of the 73,403 points of `Topography.las` remain, all of class 2 (run in the reference image) | The same; EN-29 names the exception | A pipeline that keeps the lowest ground point of each cell means that |
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
+| V337 | A strip or tile that is not in a raster file holds no-data when the file has a no-data value, and 0 when it has none (GDAL, through which `load_raster` reads: `sparse_without_no_data` of `tests/golden/geotiff_read`) | No-data in both (IO-59) | Nobody measured a 0 there: as heights, such cells would pull points to the ground at 0 |
+| V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; what is not read is refused by name (IO-59) | No native code; one file says all that is used |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5609,6 +5728,9 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-211 | The files of `--result` and `--report` and the 100 of the `progress_file` (EN-48, D207 speaks of the files of the run). Options: (a) both are written before 100, and 100 does not come when one cannot be written, so that who waits for it finds them, or waits for the end of the process as after any error; (b) 100 comes after the outputs of the stages, and the two follow. Recommendation: (a), as built. Answered on 2026-12-24 (D244): (a) | Answered; built |
+| OQ-212 | A chunk of a pipeline with two stages that write a file for each chunk, when the first has given its file its name and the second cannot. The chunk has failed (EN-44), the result lists none of its files, and the first file is there, whole. All stages of the chunk end before the first file gets its name, so that only the renaming itself can fail. Merged files at the end of a run are in the same place. Options: (a) so, as built; (b) the first file is removed again, but the file that it replaced is gone. Recommendation: (a). Answered on 2026-12-24 (D245): (a) | Answered; built |
+| OQ-213 | The bytes read from local files in the report (EN-49), beside those that the plan expected. Nobody counts them: `null` stands there unless every source is remote. Options: (a) `null`, as built; (b) `LocalFile` counts the bytes of its reads, a counter that all threads write to with every read. Recommendation: (a), and (b) if P2a-4h finds a use for the number. Answered on 2026-12-24 (D246): (a) | Answered; built |
 | OQ-244 | How the bands of a raster lie in its file. lasR has them side by side, in tiles of 256 × 256 cells (V291). Options: (a) each band in tiles of its own, as built: a program that shows or reads one band of many reads its tiles alone, a tile of no-data in one band is left out of it, and what a tile takes in memory does not grow with the bands; (b) side by side: a program that wants every band of a few cells reads fewer tiles. Recommendation: (a). Answered on 2026-12-24 (D275): (a) | Answered; built |
 | OQ-245 | What else lies beside a raster that is replaced. IO-56 removes `<name>.tif.aux.xml`. Overviews (`.ovr`) and masks (`.msk`) made for the old raster with another program are taken by GDAL for those of the new one, so that a map shows the old raster when zoomed out; GDAL deletes them when it creates a raster, and so does lasR (V293). Options: (a) the `.aux.xml` alone, since no requirement names the others; (b) the three, as lasR. Recommendation: (b). Answered on 2026-12-24 (D276): (b) | Answered; built |
 | OQ-246 | GeoTIFF keys of a LAS file that do harm in a raster. IO-56 said that they are copied as they are. Key 1025 with the value 2 (`PixelIsPoint`), which says nothing of points, moves the raster by half a cell in GDAL; keys that are damaged in one place make GDAL ignore them all (both run in the reference image). Options: (a) write 1 for key 1025, and for damaged keys the code, when they hold one, else nothing with a warning, as built; (b) copy them all the same. Recommendation: (a). Answered on 2026-12-24 (D277): (a) | Answered; built |
@@ -5624,6 +5746,9 @@ they stay cheap:
 | OQ-256 | `classify_with_csf` in chunks. The cloth starts at the lowest point of the chunk with its buffer, and its grid at the corner of their box, so that every chunk has another cloth: in chunks of 100 m, 3,269 of the 73,403 points of `Topography.las` get another class than in one. A user sees points along a chunk edge, and anywhere in the chunk where the cloth lies close to the threshold, that are ground on one side and not on the other. Options: (a) as lasR; (b) the grid on multiples of the resolution, and a start that the run fixes: neighbouring cloths then have the same particles, but no result is lasR's. Recommendation: (a) for version 1. Answered on 2026-12-24 (D256): (a) | Answered; to be built by P3c-3c |
 | OQ-257 | The random numbers of `classify_with_ptd`: the places of the virtual points around a chunk (`mt19937` with seed 42) and the planes tried for outliers (seeded with the number of the vertex), both through distributions of the C++ library. They are not seeded by time, so EN-41 need not apply. Options: (a) the generator and the two distributions of libstdc++ written anew, a page of code, so that classes can be compared point by point; (b) SplitMix64 as in EN-41, and a tolerance for the difference. In both, results depend on the chunk: in chunks of 100 m 1,221 of the 73,403 points of `Topography.las` differ from the whole. `spacing` is a length: lasR squares it before it compares it with squared lengths, so 0.25 means edges of 0.25 (triangles with an edge of 0.42 got ground, 3,583 points, at 0.25 and none at 0.5; run in the reference image). Recommendation: (a). Answered on 2026-12-24 (D257): (a) | Answered; to be built by P3c-3b |
 | OQ-258 | A raster file whose cells do not lie on multiples of its resolution (V298). Options: (a) it keeps its own grid: a point is looked up in the cell of the file that holds it, and a stage that makes a raster out of it, `focal` or `pit_fill`, is an error at plan time in version 1, since a run has one grid (DM-26 to DM-28); (b) it is resampled to the grid of the run, with values that the file does not have; (c) an error. Recommendation: (a). Answered on 2026-12-24 (D258): (a) | Answered; to be built by P3a-4 |
+| OQ-297 | NaN in a raster file whose no-data value is another number, or that has none (IO-59). lasR keeps the NaN, and a point there gets it as its value. Options: (a) it stays NaN, as in lasR, and as built; (b) it is no-data, so that a point there is treated as one outside the raster (D250). Recommendation: (a) for the reader, which gives what is in the file, and P3a-4 says what a stage does with a NaN | Open; for the owner |
+| OQ-298 | A valid cell of exactly −9999 in a file whose no-data value is another. In memory every raster marks no-data by −9999, so that the cell becomes no-data, silently, as in lasR. Options: (a) as built; (b) an error or a warning. Recommendation: (a): heights and other measures do not reach it | Open; for the owner |
+| OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a) | Open; for the owner |
 
 ## 15. References
 
@@ -7525,6 +7650,28 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 - EN-43 says what a chunk fails by when it decodes for others.
 - New: OQ-191 to OQ-193, answered by D240 to D242.
 
+P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
+
+- 6.5: the contract of a stage as built, one set of calls for both modes, in
+  place of `process` and the calls for streaming beside it. What a chunk without
+  points, a stopped one and a failed one give a stage is in a table.
+- EN-31: the parts of the chunks are added up as they come to their turn, and
+  what waits for its turn is bounded by its size.
+- EN-45: a signal while the stages finish leaves all files of the run or none.
+- EN-44: the entry of a failed chunk names the files that it had committed.
+- EN-10: the directory of each output is tried before anything is read.
+- EN-44: a failed chunk is told as it fails. A panic of a stage in the calls of
+  the run ends the run.
+- EN-48 and EN-49: the order of the result, the report and the 100 of the
+  progress, what the report does not know, and what does not depend on the
+  threads.
+- IO-5: a run warns of a bound of open files that the system lowered.
+- IO-17: the pages of a COPC hierarchy that were left out are in the report, and
+  told once for each file.
+- The cases of `stop_if` run, `stop_if_streaming` too, on which lasR crashes
+  (V18).
+- New: OQ-211 to OQ-213.
+
 P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
 
 - IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
@@ -7537,6 +7684,9 @@ P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
 - After the answers to its questions: what lies beside a raster that is replaced
   goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
 - New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
+- After the review: keys with a count or a text that GDAL refuses are not
+  copied, a WKT that cannot be parsed is not written (IO-56), and a VRT names no
+  vertical code that GDAL does not know (IO-58).
 
 P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
 
@@ -7550,3 +7700,12 @@ P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
   of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
   save; 5.9 no longer promises it.
 - `docs/benchmarks.md` has the figures, `spikes/` the programs.
+
+P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
+
+- IO-59 says which layouts, compressions and samples are read, what is refused,
+  and the limits that a file meets before anything is allocated.
+- QR-12: `tiff` is out and `weezl` is in (D295). `ruzstd` and `weezl` are
+  dependencies of `lasr-io` now, each without one of its own.
+- QR-8: the target `geotiff_read` and what its calls may hold.
+- New: D295, V337 and V338, OQ-297 to OQ-299.

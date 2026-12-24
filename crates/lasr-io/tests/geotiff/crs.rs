@@ -48,6 +48,13 @@ fn wkt(name: &str) -> Crs {
     Crs::from_wkt(fs::read(path).unwrap())
 }
 
+/// The WKT of a projected CRS that says it has this code of EPSG.
+fn coded_wkt(code: &str) -> Crs {
+    Crs::from_wkt(format!(
+        "PROJCS[\"code {code}\",UNIT[\"metre\",1],AUTHORITY[\"EPSG\",\"{code}\"]]"
+    ))
+}
+
 #[test]
 fn codes_become_keys() {
     let projected = |code| directory(0, &[[1024, 0, 1, 1], [1025, 0, 1, 1], [3072, 0, 1, code]]);
@@ -72,6 +79,8 @@ fn codes_become_keys() {
             Crs::from_codes(Some(26917), Some(5703)),
             compound(26917, 5703),
         ),
+        (coded_wkt("1"), projected(1)),
+        (coded_wkt("32766"), projected(32766)),
         (wkt("gdal_26917_wkt1"), projected(26917)),
         (wkt("gdal_4326_wkt2_2019"), geographic),
         (wkt("gdal_26917+5703_wkt1"), compound(26917, 5703)),
@@ -114,11 +123,14 @@ fn a_wkt_without_a_code_lies_beside_the_raster() {
         // Geocentric, for which there is no key: the WKT of the table.
         (Crs::from_codes(Some(4978), None), "GEOCCS[&quot;WGS 84"),
         (wkt("gdal_5703_wkt1"), "VERT_CS[&quot;NAVD88"),
-        // That cannot be parsed, and in Latin-1.
+        // In Latin-1, with ends of lines, and with codes that no key can hold.
         (
-            Crs::from_wkt(&b" no <WKT> \xE9 \0 else"[..]),
-            "no &lt;WKT&gt; é",
+            Crs::from_wkt(&b" PROJCS[\"<\xE9>\",\r\n\tUNIT[\"metre\",1]] \0 else"[..]),
+            "PROJCS[&quot;&lt;é&gt;&quot;,&#13;\n\tUNIT[",
         ),
+        (coded_wkt("0"), "PROJCS[&quot;code 0&quot;"),
+        (coded_wkt("32767"), "PROJCS[&quot;code 32767&quot;"),
+        (coded_wkt("102100"), "PROJCS[&quot;code 102100&quot;"),
     ] {
         let (tags, aux, warning) = written(&crs);
         assert_eq!(tags, none, "{crs:?}");
@@ -143,6 +155,15 @@ fn what_no_file_can_hold_is_told_once() {
         (
             Crs::from_wkt(format!("PROJCS[\"{}\"]", "a".repeat(100_000))),
             Some("WKT of 100010 bytes"),
+        ),
+        // No WKT, which GDAL would refuse, or take for the name of a CRS.
+        (
+            Crs::from_wkt("PROJCS[\"cut short\",GEOGCS["),
+            Some("its CRS is not written: "),
+        ),
+        (
+            Crs::from_wkt("/etc/passwd"),
+            Some("its CRS is not written: "),
         ),
         // They declare nothing.
         (Crs::from_wkt("  "), None),
@@ -230,10 +251,68 @@ fn damaged_keys_give_way_to_their_code() {
         [&[1, 1, 0, 3], entries, &[3080, 34736, 1, 2]].concat(),
         [&[1, 1, 0, 3], entries, &[1026, 34735, 9, 8]].concat(),
         [&[1, 1, 0, 3], entries, &[1026, 5, 1, 0]].concat(),
+        // One value in the directory, or none, is one value.
+        [&[1, 1, 0, 3], entries, &[3076, 0, 0, 9001]].concat(),
+        [&[1, 1, 0, 3], entries, &[3076, 0, 2, 9001]].concat(),
     ] {
         let (tags, aux, warning) = written(&Crs::from_geokeys(keys(&damaged)));
         assert_eq!(tags, [by_code.clone(), None, None], "{damaged:?}");
         assert_eq!((aux, warning), (None, None));
+    }
+    // Keys that GDAL reads otherwise than DM-36.
+    for (keys_of, copied) in [
+        // The model of the CRS: projected, or none that says so.
+        (vec![[1024, 0, 1, 1], [3072, 0, 1, 26917]], true),
+        (vec![[1024, 0, 1, 32767], [3072, 0, 1, 26917]], true),
+        (vec![[3072, 0, 1, 26917]], true),
+        (vec![[1024, 0, 1, 2], [3072, 0, 1, 26917]], false),
+        (vec![[1024, 0, 1, 0], [3072, 0, 1, 26917]], false),
+        (vec![[1024, 0, 1, 3], [3072, 0, 1, 26917]], false),
+        (vec![[1024, 0, 1, 2], [2048, 0, 1, 4326]], true),
+        (vec![[2048, 0, 1, 4326]], false),
+        (vec![[1024, 0, 1, 32767], [2048, 0, 1, 4326]], false),
+        // Without a code there is nothing to write in their place.
+        (vec![[1024, 0, 1, 7], [3072, 0, 1, 32767]], true),
+        // The same key twice.
+        (vec![[3072, 0, 1, 26917], [3072, 0, 1, 26917]], true),
+        (vec![[3072, 0, 1, 26917], [3072, 0, 1, 26918]], false),
+    ] {
+        let words = [&[1, 1, 0, keys_of.len() as u16], keys_of.as_flattened()].concat();
+        let (tags, aux, warning) = written(&Crs::from_geokeys(keys(&words)));
+        assert_eq!(tags[1].is_some(), copied, "{keys_of:?}");
+        assert!(tags[0].is_some() && aux.is_none() && warning.is_none());
+    }
+    // A compound CRS in the place of a vertical one, and a projected one whose
+    // code lies between those of GeoTIFF 1.0.
+    for code in [7415, 5107] {
+        let other = [&[1, 1, 0, 3], entries, &[4096, 0, 1, code]].concat();
+        for crs in [
+            Crs::from_geokeys(keys(&other)),
+            Crs::from_codes(Some(26917), Some(code.into())),
+        ] {
+            let (tags, _, warning) = written(&crs);
+            assert_eq!(tags, [by_code.clone(), None, None]);
+            let warning = warning.unwrap();
+            assert!(warning.contains(&format!("EPSG:{code} is no vertical CRS")));
+        }
+    }
+    // A text ends at its first NUL for GDAL, which reads no key beyond.
+    for (text, start, count, copied) in [
+        (&b"a\0b|"[..], 0, 1, true),
+        (b"a\0b|", 0, 4, true),
+        (b"a\0b|", 1, 0, true),
+        (b"a\0b|", 1, 1, true),
+        (b"a\0b|", 1, 2, false),
+        (b"a\0b|", 2, 0, false),
+        (b"a\0b|", 2, 2, false),
+        (b"\0\0\0", 0, 1, true),
+        (b"\0\0\0", 0, 3, false),
+        (b"ab|", 2, 1, true),
+    ] {
+        let mut records = keys(&[&[1, 1, 0, 3], entries, &[1026, 34737, count, start]].concat());
+        records[0].payload = Payload::Bytes(text.to_vec());
+        let (tags, ..) = written(&Crs::from_geokeys(records));
+        assert_eq!(tags[0] != by_code, copied, "{text:?} {start} {count}");
     }
     // A text that was left in the source, for keys that need it or not.
     let mut records = keys(&whole);
@@ -259,9 +338,8 @@ fn the_revision_of_copied_keys_says_that_they_have_a_vertical_code() {
         ([1, 0], vec![code(5703), [4099, 0, 1, 9001]], [1, 1]),
         ([0, 9], vec![code(5703)], [1, 1]),
         ([1, 0], vec![code(1)], [1, 1]),
-        ([1, 0], vec![code(32766)], [1, 1]),
+        ([1, 0], vec![code(11000)], [1, 1]),
         ([1, 0], vec![code(5100)], [1, 1]),
-        ([1, 0], vec![code(5113)], [1, 1]),
         // As late or later.
         ([1, 1], vec![code(5703)], [1, 1]),
         ([1, 2], vec![code(5703)], [1, 2]),
@@ -276,6 +354,10 @@ fn the_revision_of_copied_keys_says_that_they_have_a_vertical_code() {
         // The codes of GeoTIFF 1.0, which GDAL reads with revision 1.0 alone.
         ([1, 0], vec![code(5101)], [1, 0]),
         ([1, 0], vec![code(5103)], [1, 0]),
+        // EPSG has projected CRS of these.
+        ([1, 0], vec![code(5105)], [1, 0]),
+        ([1, 0], vec![code(5106)], [1, 0]),
+        ([1, 0], vec![code(5109)], [1, 0]),
         ([1, 0], vec![code(5112)], [1, 0]),
         ([1, 0], vec![code(5171)], [1, 0]),
     ] {

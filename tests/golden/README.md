@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 4.7 MB: 213 cases, of which 1.8 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
 
 ## Layout
 
@@ -45,6 +45,8 @@ tests/golden/
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
   geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
   geotiff/gdal.json        what GDAL reads from them (geotiff.py)
+  geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
+  geotiff_read/gdal.json   how, and what GDAL reads from it
 ```
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),

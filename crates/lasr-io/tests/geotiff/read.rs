@@ -554,3 +554,42 @@ fn sizes_are_checked_before_anything_is_unpacked() {
     tiff.read(1, 1..2, 0..4, &mut cells).unwrap();
     assert_eq!(cells, [4.0, 5.0, 6.0, 7.0]);
 }
+
+/// An uncompressed strip is read in pieces of 1 MiB: rows that are longer than
+/// one, rows of which a few cells are asked for, and many short ones.
+#[test]
+fn long_uncompressed_rows() {
+    let value = |i: usize| (i % 251) as u8;
+    for (ncols, nrows, bands) in [(700_001, 3, 2), (200_000, 7, 1), (100, 30_000, 1)] {
+        let size = ncols * nrows * bands;
+        let mut made = Made::new()
+            .with(256, 4, longs(&[ncols as u32]))
+            .with(257, 4, longs(&[nrows as u32]))
+            .with(277, 3, shorts(&[bands as u16]))
+            .with(258, 3, shorts(&vec![8; bands]))
+            .with(273, 4, longs(&[DATA]))
+            .with(278, 4, longs(&[nrows as u32]))
+            .with(279, 4, longs(&[size as u32]));
+        made.data = (0..size).map(value).collect();
+        let tiff = made.open().unwrap();
+        for band in 1..=bands {
+            let expected =
+                |row: usize, col: usize| f32::from(value((row * ncols + col) * bands + band - 1));
+            for (rows, cols) in [
+                (0..nrows, 0..ncols),
+                (1..nrows, 7..12.min(ncols)),
+                (nrows - 1..nrows, ncols - 9..ncols),
+                (0..nrows, 1..ncols - 1),
+            ] {
+                let mut cells = vec![-1.0; rows.len() * cols.len()];
+                let range = |r: &std::ops::Range<usize>| r.start as u32..r.end as u32;
+                tiff.read(band as u32, range(&rows), range(&cols), &mut cells)
+                    .unwrap();
+                let all = rows.clone().flat_map(|r| cols.clone().map(move |c| (r, c)));
+                for ((row, col), &cell) in all.zip(&cells) {
+                    assert!(cell == expected(row, col), "{row} {col} of {ncols}");
+                }
+            }
+        }
+    }
+}
