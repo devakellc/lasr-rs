@@ -233,6 +233,8 @@ fn assert_validated(all: &[Made], is_large: bool) {
         let (bytes, _) = write_cog(made, pool(), 4, u64::MAX);
         let digest = sha256::hex(&sha256::sha256(&bytes));
         assert_eq!(found["sha256"], digest, "{name}");
+        let images = layout::check(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(images.len(), 1 + plan_of(made).overviews(), "{name}");
         assert_eq!(found["messages"], serde_json::json!([]), "{name}");
         assert_eq!(found["layout"], "COG", "{name}");
         let grid = made.raster.grid();
@@ -315,6 +317,108 @@ fn a_cog_is_the_same_whatever_it_is_made_with() {
         };
         assert!(write_so(&wide, pool(), working).0 == bytes, "{strip}");
     }
+}
+
+/// What the checker of the layout is worth: it finds each kind of damage, in whatever band
+/// and image it is.
+#[test]
+fn the_checker_finds_every_kind_of_damage() {
+    let made = Made::of(
+        "a",
+        rough(1100, 300, &["a", "b"]),
+        None,
+        Resampling::Average,
+    );
+    let (good, _) = write_cog(&made, pool(), 4, u64::MAX);
+    let images = layout::check(&good).unwrap();
+    assert_eq!(images.len(), 3);
+    let find = |text: &str| {
+        let all = good.windows(text.len());
+        all.into_iter().position(|w| w == text.as_bytes()).unwrap()
+    };
+    let refused = |change: &dyn Fn(&mut Vec<u8>), why: &str| {
+        let mut bad = good.clone();
+        change(&mut bad);
+        assert!(bad != good, "{why}");
+        let found = layout::check(&bad)
+            .err()
+            .unwrap_or_else(|| panic!("nothing: {why}"));
+        assert!(found.contains(why), "{found}, not {why}");
+    };
+    refused(&|b| b[0] = b'M', "no TIFF");
+    refused(&|b| b[2] = 44, "no TIFF");
+    refused(&|b| b[8] = b'g', "no description");
+    refused(&|b| b[4] += 2, "first directory");
+    // Without the line, and the size as it is then.
+    let without = |b: &mut Vec<u8>| {
+        let (at, line) = (find("INTERLEAVE"), "INTERLEAVE=BAND\n".len());
+        b.drain(at..at + line);
+        b.splice(at + 10..at + 10, vec![b' '; line]);
+    };
+    refused(&without, "the description is");
+    let wrong = find("LAST_4_BYTES");
+    refused(&|b| b[wrong] = b'F', "the description is");
+    for (index, image) in images.iter().enumerate() {
+        let value = |tag: u16| image.values[&tag].0.start;
+        refused(&|b| b[value(259)] = 5, "tag 259");
+        refused(&|b| b[value(284)] = 1, "not separate");
+        // Two rows more or fewer, in as many tiles.
+        refused(&|b| b[value(257)] ^= 2, "no overview");
+        if index > 0 {
+            refused(&|b| b[value(254)] = 0, "no overview");
+        }
+        // The first and the last tile of each band.
+        let of_band = image.tiles.len() / 2;
+        for place in [0, of_band - 1, of_band, 2 * of_band - 1] {
+            let tile = &image.tiles[place];
+            let what = |why: &str| format!("tile {place} of image {index} {why}");
+            refused(&|b| b[tile.start - 4] ^= 1, &what("does not stand"));
+            refused(&|b| b[tile.end] ^= 1, &what("does not end"));
+            refused(&|b| b[tile.start + 9] ^= 0x55, &what("cannot be unpacked"));
+            refused(&|b| b[value(324) + 4 * place] ^= 1, &what("is at"));
+            refused(&|b| b[value(325) + 4 * place] ^= 1, &what(""));
+        }
+        if of_band > 1 {
+            // Two tiles in each other's place, as in another order.
+            refused(
+                &|b| {
+                    for tag in [324, 325] {
+                        let at = value(tag);
+                        let (one, two) = b[at..at + 8].split_at_mut(4);
+                        one.swap_with_slice(two);
+                    }
+                },
+                &format!("tile 0 of image {index} is at"),
+            );
+        }
+    }
+    // The directory of the last overview is there, and nothing names it.
+    let last = images[2].directory as u32;
+    let to_last = |w: &[u8]| w == last.to_le_bytes();
+    let at = good.windows(4).position(to_last).unwrap();
+    refused(&|b| b[at..at + 4].fill(0), "an overview is missing");
+    let first = images[0].directory as u32;
+    refused(
+        &|b| b[at..at + 4].copy_from_slice(&first.to_le_bytes()),
+        "not in its order",
+    );
+    refused(&|b| b.push(0), "are used");
+    refused(&|b| b.truncate(b.len() - 1), "beyond the file");
+}
+
+/// A file is a BigTIFF by the most that its tiles can take, with the bytes around each: a
+/// tile that does not compress is larger than its cells.
+#[test]
+fn a_cog_is_big_before_it_can_be_too_long() {
+    let of = |side: u32| {
+        let cells = side * TILE_SIZE;
+        let location = Location::Local("a.tif".into());
+        let grid = grid(0.0, 0.0, cells, cells, 1.0);
+        CogPlan::new(&location, &grid, ["a"], None, Resampling::Nearest).unwrap()
+    };
+    // 3,619 and 3,804 tiles: 4,096 of 1 MiB are 4 GiB, but 3,723 can be.
+    assert!(!of(52).is_big());
+    assert!(of(53).is_big());
 }
 
 /// Our own reader takes the first image, as every reader does.

@@ -53,36 +53,7 @@ pub const REFUSED: &[&str] = &[
 /// The cases of the terrain phase, by the stages that they wait for and the
 /// packages of `docs/plan.md` that bring them. Reading one says that a stage is
 /// planned for phase 3; a package that adds a stage takes its cases out.
-pub const WAITING: &[(&str, &[&str])] = &[
-    (
-        "`triangulate`, and `rasterize` with `connect` (P3b-4)",
-        &[
-            "chm_tin_first",
-            "dtm_attribute",
-            "dtm_chunks",
-            "dtm_collinear",
-            "dtm_lattice",
-            "dtm_max_edge",
-            "dtm_no_ground",
-            "dtm_topography",
-        ],
-    ),
-    (
-        "`transform_with` a raster or a triangulation (P3b-5)",
-        &[
-            "normalize_add",
-            "normalize_attribute",
-            "normalize_bcts_chunks",
-            "normalize_collinear",
-            "normalize_max_edge",
-            "normalize_no_ground",
-            "normalize_one_point",
-            "normalize_raster",
-            "normalize_topography",
-            "normalize_two_points",
-        ],
-    ),
-];
+pub const WAITING: &[(&str, &[&str])] = &[];
 
 /// Whether reading this case of the corpus gives an error.
 pub fn refused(case: &str) -> bool {
@@ -298,13 +269,15 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::LoadRaster { .. }
             | Operation::WriteCog { .. }
             | Operation::LoadMatrix { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
             | Operation::TransformWith { .. }
     );
     if matches!(
         stage.operation(),
-        Operation::TransformWith { .. }
+        Operation::RasterizeTriangulation { .. }
+            | Operation::TransformWith { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
             | Operation::WriteCog { .. }
@@ -420,6 +393,10 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
+        Operation::RasterizeTriangulation { res } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert!(stage.connect().is_some());
+        }
         Operation::Rasterize {
             res,
             window,
@@ -474,6 +451,13 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            assert_eq!(Some(*max_edge), element["max_edge"].as_f64());
+            assert_eq!(attribute, text("use_attribute"));
         }
         Operation::SamplingVoxel { res, shuffle_size } => {
             assert_eq!(*res, number("res", 0.0));

@@ -760,6 +760,9 @@ fn stages(
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
         }
+        if let Operation::Triangulate { attribute, .. } = stage.operation() {
+            unread.extend(Operand::canonical(attribute).unread(&schema));
+        }
         if let Some(value) = compared(stage.operation()) {
             unread.extend(value.unread(&schema));
         }

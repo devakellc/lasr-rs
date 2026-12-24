@@ -573,6 +573,8 @@ fn every_stage_with_a_raster_has_a_cog() {
     made(&text, &source, WAYS[0], &|| false).well();
     let first = json!({"algoname": "rasterize", "res": 2, "window": 6, "method": "z_mean",
         "uid": "first"});
+    let tin = json!({"algoname": "triangulate", "uid": "tin", "max_edge": 0,
+        "use_attribute": "Z"});
     let names = that_make_rasters();
     let mut found = 0;
     for name in &names {
@@ -582,12 +584,11 @@ fn every_stage_with_a_raster_has_a_cog() {
             "focal" => json!({"connect": "first", "size": 10, "fun": "mean"}),
             "pit_fill" => json!({"connect": "first"}),
             "load_raster" => json!({"file": loaded, "band": 2}),
-            // This version has no triangulation, as is checked below.
-            "rasterize with connect" => continue,
+            "rasterize with connect" => json!({"connect": "tin", "res": 2}),
             other => panic!("no case for `{other}`, whose raster a `write_cog` can take"),
         };
         found += 1;
-        maker["algoname"] = name[..].into();
+        maker["algoname"] = name.replace(" with connect", "").into();
         maker["uid"] = "r".into();
         let is_file = name == "load_raster";
         for catalog in [json!({}), json!({"chunk": 25})] {
@@ -597,7 +598,7 @@ fn every_stage_with_a_raster_has_a_cog() {
                 if !is_file && !output.is_empty() {
                     maker["output"] = dir.text(output).into();
                 }
-                let mut stages = vec![first.clone(), maker];
+                let mut stages = vec![first.clone(), tin.clone(), maker];
                 stages.extend(with.then(|| cog(&dir.text("cog.tif"))));
                 let text = document(&files, &catalog, &stages.into());
                 made(&text, &dir, way, &|| false).well()
@@ -627,13 +628,7 @@ fn every_stage_with_a_raster_has_a_cog() {
             }
         }
     }
-    let others = names
-        .iter()
-        .filter(|name| *name == "rasterize with connect");
-    assert_eq!(found, names.len() - others.count());
-    let stage = json!([{"algoname": "triangulate", "uid": "t"}]);
-    let read = lasr_engine::pipeline::read(&super::made::text(&files, &json!({}), &stage));
-    assert!(read.is_err(), "a `rasterize` with `connect` needs its case");
+    assert!(found >= 6, "{names:?}");
 }
 
 /// A raster file lies where the points are at the stage: behind a matrix that is where it

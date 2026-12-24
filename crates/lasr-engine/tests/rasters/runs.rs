@@ -115,7 +115,7 @@ impl Made {
     }
 }
 
-fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
+pub fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
     let names = dir.names().into_iter();
     let files = names.filter(|name| dir.0.join(name).is_file());
     files
@@ -156,7 +156,7 @@ pub fn in_two_ways(text: &dyn Fn(&Dir) -> String) -> Made {
 }
 
 /// The files that a document gives in each way, which are the same bytes.
-fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
+pub fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
     let mut first: Option<Made> = None;
     for &way in ways {
         let dir = Dir::new();
@@ -175,7 +175,7 @@ fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
 }
 
 /// The document of a case without the stages that this engine does not run yet.
-fn document(id: &str, dir: &Dir) -> String {
+pub fn document(id: &str, dir: &Dir) -> String {
     let text = corpus::text(id, dir.0.to_str().unwrap());
     let mut document: Value = serde_json::from_str(&text).unwrap();
     let stages = document["pipeline"].as_array_mut().unwrap();

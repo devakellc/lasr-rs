@@ -587,6 +587,26 @@ mod tests {
         assert!(made[0] < NODATA && made[0] > -9999.01, "{made:?}");
     }
 
+    /// As in GDAL, a result beyond the largest `f32` is that. What infinities make that is
+    /// no number is no data, where GDAL has NaN.
+    #[test]
+    fn a_result_stays_in_the_range_of_its_type() {
+        let (most, inf) = (f32::MAX, f32::INFINITY);
+        let step = [most, most, most, most, 0.0, 0.0, 0.0, 0.0];
+        let mut beyond = 0;
+        for method in [Resampling::Cubic, Resampling::Lanczos] {
+            for sign in [1.0, -1.0] {
+                let cells = step.map(|v| v * sign);
+                let made = whole(method, [1, 8], &cells);
+                assert!(made.iter().all(|v| v.is_finite()), "{method:?}: {made:?}");
+                beyond += made.iter().filter(|v| **v == most * sign).count();
+            }
+        }
+        assert!(beyond >= 4, "{beyond}");
+        let made = whole(Resampling::Average, [1, 4], &[inf, -inf, inf, 1.0]);
+        assert_eq!(made, [NODATA, inf]);
+    }
+
     #[test]
     fn a_method_has_a_name() {
         for method in Resampling::ALL {

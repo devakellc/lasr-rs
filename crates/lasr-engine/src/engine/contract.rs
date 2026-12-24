@@ -36,7 +36,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///
 /// The same calls serve a loaded run and a streaming one:
 ///
-/// | Call | Where | Loaded | Streaming |
+/// | Call | Where | Loaded, not leading | Streaming, or leading |
 /// |---|---|---|---|
 /// | [`begin`](Self::begin) | thread of the chunk | once | once |
 /// | [`points`](Self::points) | pool | once, with all points | for each batch, several at once |
@@ -54,11 +54,20 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// [product](#products) is there for every call of the later ones. In a streaming run
 /// all stages begin, then get the batches, then end one after the other.
 ///
+/// The stages of a loaded run up to the first that
+/// [cannot lead](Description::can_lead) get their calls as in a streaming run, with the
+/// batches as these are decoded, so that what they remove never comes into the chunk
+/// (EN-26). They have ended, and their products are there, before the first of the
+/// others begins with what they left. So a stage that streams has to give the same
+/// whether its points come at once or in batches, and says so in its description when
+/// it does not: that it needs their order, or what it makes. A
+/// [warning](StageChunk::warn) from `points` would come for each batch.
+///
 /// # What is not called
 ///
 /// - `points` is never given a cloud without points, those of the buffer counted.
-///   When a stage leaves none, those after it do not get the batch, and in a loaded
-///   chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
+///   When a stage leaves none, those after it do not get the batch, and those that get
+///   the whole chunk just begin and end (EN-46). So `end` without a `take` before it is a chunk
 ///   without points: `summarise` counts its area there, a raster writes its empty
 ///   file, and `write_las` nothing.
 /// - A chunk that `stop_if` stops does not exist for the stages from there on: none of
@@ -97,13 +106,15 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// 2. Collect what it is made of in the parts and the state, and give it with
 ///    [`StageChunk::give`], at the latest in [`end`](Self::end), for *every* chunk: one
 ///    without points gives a product that is empty. The engine refuses a stage that
-///    forgets it. What takes long to compute goes to the pool.
+///    forgets it. What takes long to compute goes to the pool. The product holds
+///    nothing of the points but copies: a stage between the two may change them.
 /// 3. Say in [`Description::memory`] what the product takes for each point
 ///    ([`product_per_point`](crate::describe::Memory::product_per_point)) or for each
 ///    unit of area ([`product_per_area`](crate::describe::Memory::product_per_area)).
 ///    It stays until the chunk ends, and what it holds beyond that is added to the need
 ///    of the chunk when it is given: later chunks wait for it, but the budget may be
-///    exceeded meanwhile.
+///    exceeded meanwhile. The plan counts all points of a chunk, also
+///    when the filter of the stage lets few pass.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
 ///    That of the stage it reads from is added by the plan. A need of whole cells says
@@ -121,7 +132,9 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// what they are called is known before the run, also to the checks of the plan:
 /// [`Pipeline::bands`](pipeline::Pipeline::bands) of the stage that the connection names,
 /// or of the stage itself for those of the raster that it makes. A triangulation has one
-/// type for all makers, as a matrix has, and [`StageChunk::connected`] gives it. The
+/// type for all makers, [`Triangulation`](super::Triangulation), as a matrix has, and
+/// [`StageChunk::connected`] gives it; [`Known`](crate::plan::Known) says what of the
+/// plane the chunk knows (ST-11). The
 /// product of the run is there in every call, also in a streaming run; that of a chunk
 /// makes the run load its chunks ([`Loads::Connection`](crate::describe::Loads)), and
 /// is there from [`begin`](Self::begin) on. Both live longer than every state.

@@ -21,6 +21,7 @@ use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
+use crate::engine::Triangulation;
 use crate::pipeline::{Metrics, Operation, Pipeline, PixelMethod, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
@@ -75,6 +76,8 @@ pub enum Product {
     Summary,
     /// A matrix, for later stages and for the result (ST-14).
     Matrix,
+    /// The triangles of the points of each chunk, for later stages (ST-11).
+    Triangulation,
     /// A raster: one file for the run, or one for each chunk.
     Raster(Files),
     /// A file of points: one for the run, or one for each chunk.
@@ -433,6 +436,12 @@ pub fn describe_with(
                 // Its cells of the chunk, beside the window of the file.
                 description.memory.per_area = CELL / (cell * cell);
             }
+            if let (true, Operation::RasterizeTriangulation { res }) =
+                (pipeline.is_taken(index), stage.operation())
+            {
+                description.memory.product_per_area = CELL / (res * res);
+                description.memory.per_area += SURE / (res * res);
+            }
             if let (true, Operation::Spikefree { res, .. }) =
                 (pipeline.is_taken(index), stage.operation())
             {
@@ -462,6 +471,10 @@ pub fn describe_with(
                         description.buffer = Some(buffer(*res, *window, Files::Merged));
                     }
                     gathers(&mut description.memory, *res, *window, method);
+                } else if let (Files::None, Operation::RasterizeTriangulation { res }) =
+                    (files, stage.operation())
+                {
+                    description.memory.per_area += (CELL + SURE) / (res * res);
                 } else if let (Files::PerChunk, Some(res)) =
                     (files, cell(pipeline, index, &cell_of))
                 {
@@ -556,7 +569,9 @@ pub(crate) fn cell(
     let operation = pipeline.stages()[stage].operation();
     let maker = pipeline.maker(stage);
     let cell = match pipeline.stages()[maker].operation() {
-        Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. } => Some(*res),
+        Operation::Rasterize { res, .. }
+        | Operation::RasterizeTriangulation { res }
+        | Operation::Spikefree { res, .. } => Some(*res),
         Operation::LoadRaster { .. } => cell_of(maker),
         // Of the raster that they take, whose stage is the one looked at.
         Operation::Focal { .. } | Operation::PitFill { .. } => None,
@@ -574,6 +589,7 @@ pub(crate) fn cell(
         | Operation::SetCrs { .. }
         | Operation::StopIf(_)
         | Operation::Nothing { .. }
+        | Operation::Triangulate { .. }
         | Operation::LoadMatrix { .. }
         | Operation::TransformWith { .. }
         | Operation::ClassifyWithPtd { .. }
@@ -642,6 +658,9 @@ const CLOTHED: f64 = 25.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
+
+/// Whether the value of a cell is sure.
+const SURE: f64 = 1.0;
 
 /// The row and the column of a cell of a `raster::Patch` that has not all cells of
 /// a block.
@@ -793,6 +812,31 @@ impl Description {
                     Files::None => {}
                     Files::Merged => gathers(&mut d.memory, *res, *window, method),
                 }
+            }
+            Operation::RasterizeTriangulation { res } => {
+                // On top of that of the triangulation: a cell can lie so far beyond the
+                // core region.
+                d.buffer = Some(buffer(*res, *res, files));
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("rasterize");
+                d.loads = Some(Loads::Connection);
+                d.memory.per_area = match files {
+                    Files::None => 0.0,
+                    Files::Merged => CELL + SURE,
+                    // The patch of the chunk and what it is merged into.
+                    Files::PerChunk => 2.0 * CELL + SURE,
+                } / (res * res);
+            }
+            Operation::Triangulate { attribute, .. } => {
+                let z = canonical::Z;
+                // Of points at one place and one height the values decide, not the order
+                // (D336).
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
+                d.product = Product::Triangulation;
+                d.loads = Some(Loads::Connection);
+                d.buffer = Some(BufferNeed::of_metres(20.0));
+                d.memory.product_per_point = Triangulation::PER_POINT;
+                d.memory.per_point += Triangulation::MAKING;
             }
             // Its window is counted by the plan, which has the file.
             Operation::LoadRaster { .. } => {
@@ -969,6 +1013,27 @@ impl Description {
     /// Whether it can stream (EN-16): a pipeline does when all its stages can.
     pub fn streams(&self) -> bool {
         self.loads.is_none()
+    }
+
+    /// Whether it can lead (EN-26): in a loaded run, take the batches of a chunk while
+    /// they are decoded, before the points come together. Those that stream can,
+    /// but for the ones that make something whose bytes go by the order or by the size
+    /// of what they are given, a file or a raster: these get the chunk. So does one that
+    /// keeps something for each point: a chunk may count with the points that come
+    /// together alone (EN-24). A `load_raster` can too, whose raster has nothing to do with
+    /// the points; what takes that raster gets the chunk.
+    ///
+    /// Which of them do lead is up to the plan
+    /// ([`ReadPlan::in_batches`](crate::reads::ReadPlan::in_batches)).
+    ///
+    /// For the author of a stage: `points` of one that leads is called for each batch, so
+    /// that a warning given there comes once for each. Give it at the end of the chunk.
+    pub fn can_lead(&self) -> bool {
+        let is_file = matches!(self.product, Product::Raster(_) | Product::Points(_));
+        let keeps_points = self.memory.product_per_point > 0.0;
+        // Its raster comes from a file alone, before the points.
+        let is_of_file = self.name == "load_raster";
+        is_of_file || self.streams() && !self.needs_order && !is_file && !keeps_points
     }
 }
 
