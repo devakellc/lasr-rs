@@ -1,0 +1,659 @@
+use std::collections::{HashMap, HashSet};
+
+use robust::{Coord, incircle};
+
+use super::*;
+use crate::plane::Place;
+
+/// SplitMix64.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: i32) -> i32 {
+        (self.next() % n as u64) as i32
+    }
+
+    fn sites(&mut self, n: usize, width: i32, height: i32) -> Vec<Site> {
+        (0..n)
+            .map(|_| [self.below(width), self.below(height)])
+            .collect()
+    }
+
+    fn shuffle<T>(&mut self, all: &mut [T]) {
+        for i in (1..all.len()).rev() {
+            all.swap(i, self.below(i as i32 + 1) as usize);
+        }
+    }
+}
+
+fn scales(x: f64, y: f64) -> [Scaling; 3] {
+    [x, y, 0.01].map(|s| Scaling::new(s, 0.0).unwrap())
+}
+
+fn of_scaled(sites: &[Site], scaling: [Scaling; 3]) -> Option<Delaunay> {
+    let x: Vec<i32> = sites.iter().map(|s| s[0]).collect();
+    let y: Vec<i32> = sites.iter().map(|s| s[1]).collect();
+    Delaunay::new([&x, &y, &vec![0; x.len()]], scaling, None).unwrap()
+}
+
+fn of(sites: &[Site]) -> Option<Delaunay> {
+    of_scaled(sites, scales(0.01, 0.01))
+}
+
+/// Sets that are hard in one way or another.
+fn nasty() -> Vec<(&'static str, Vec<Site>)> {
+    let mut r = Random(7);
+    let (lo, hi) = (i32::MIN, i32::MAX);
+    let grid = |n: i32, d: i32| (0..n * n).map(move |i| [i % n * d, i / n * d]);
+    // All the whole points on the circle of this radius, whose square has
+    // many ways to be a sum of two.
+    let circle = |square: i64, x0: i32, y0: i32| -> Vec<Site> {
+        let r = square.isqrt() as i32;
+        let on = |x: i32| {
+            let rest = square - i64::from(x) * i64::from(x);
+            let y = rest.isqrt();
+            (y * y == rest).then_some((x, y as i32))
+        };
+        let half = (-r..=r).filter_map(on);
+        half.flat_map(|(x, y)| [[x0 + x, y0 + y], [x0 + x, y0 - y]])
+            .collect()
+    };
+    let round = 5i64 * 5 * 13 * 13 * 17 * 17 * 29;
+    let with = |mut sites: Vec<Site>, more: &[Site]| {
+        sites.extend(more);
+        sites
+    };
+    let line = |n: i32| (0..n).map(|i| [3 * i, 2 * i]);
+    vec![
+        ("grid", grid(16, 1).collect()),
+        ("wide grid", grid(12, 100_000_000).collect()),
+        (
+            "grid, dense",
+            with(grid(15, 4).collect(), &r.sites(100, 60, 60)),
+        ),
+        ("circle", circle(round, 0, 0)),
+        ("circle and centre", with(circle(round, 9, -5), &[[9, -5]])),
+        (
+            "circle and points in it",
+            with(circle(round, 0, 0), &r.sites(50, 2000, 2000)),
+        ),
+        (
+            "two circles",
+            with(circle(round, 0, 0), &circle(5 * 13 * 17 * 29, 3, 4)),
+        ),
+        ("line and a point", with(line(100).collect(), &[[7, 90]])),
+        (
+            "line and one at its end",
+            with(line(100).collect(), &[[300, 201]]),
+        ),
+        (
+            "line and two beside it",
+            with(line(99).collect(), &[[0, 9], [9, 0]]),
+        ),
+        (
+            "line across and one far away",
+            with(
+                (-120..120).map(|y| [1_000_000, y]).collect(),
+                &[[-1_000_000, 0]],
+            ),
+        ),
+        (
+            "two rows",
+            (0..250).map(|_| [r.below(100_000), r.below(2)]).collect(),
+        ),
+        ("parabola", (-110..110).map(|x| [x, x * x]).collect()),
+        (
+            "corners of the numbers",
+            vec![[lo, lo], [lo, hi], [hi, lo], [hi, hi]],
+        ),
+        (
+            "the numbers whole",
+            with(
+                (0..300)
+                    .map(|_| [r.next() as i32, r.next() as i32])
+                    .collect(),
+                &[
+                    [lo, lo],
+                    [hi, hi],
+                    [lo, hi],
+                    [hi, lo],
+                    [0, 0],
+                    [-1, -1],
+                    [lo, 0],
+                ],
+            ),
+        ),
+        ("sliver", vec![[lo, lo], [hi, hi], [0, 1], [1, 0], [0, 0]]),
+        ("many at one site", r.sites(500, 5, 5)),
+        (
+            "cluster and one far away",
+            with(r.sites(300, 50, 50), &[[hi, 3]]),
+        ),
+        ("square and spread", r.sites(300, 1000, 1000)),
+        ("strip", r.sites(300, 100_000, 30)),
+    ]
+}
+
+/// Everything that a Delaunay triangulation of `sites` is, by tests that share
+/// nothing with the code but `orient`: the predicate of the circle is that of
+/// the crate `robust`.
+fn check(name: &str, sites: &[Site], d: &Delaunay) {
+    let different: HashSet<Site> = sites.iter().copied().collect();
+    assert_eq!(d.sites.len(), different.len(), "{name}");
+    assert_eq!(d.left_out.len(), sites.len() - different.len(), "{name}");
+    for &[out, kept] in d.left_out() {
+        assert_eq!(sites[out as usize], sites[kept as usize]);
+        assert!(kept < out, "{name}");
+    }
+    // Euler: this many triangles, and none is missing.
+    assert_eq!(d.len(), 2 * d.sites.len() - 2 - d.hull.len(), "{name}");
+
+    let mut area = 0;
+    let mut used = HashSet::new();
+    for t in 0..d.len() as u32 {
+        let corners = d.sites(t);
+        let twice = -orient(corners[0], corners[1], corners[2]);
+        assert!(twice > 0, "{name}: {corners:?} is not clockwise");
+        area += twice;
+        used.extend(corners);
+        for (k, point) in d.points(t).into_iter().enumerate() {
+            assert_eq!(sites[point as usize], corners[k], "{name}");
+        }
+        for side in 3 * t..3 * t + 3 {
+            let beyond = d.beyond(side);
+            if beyond != NONE {
+                assert_eq!(d.beyond(beyond), side, "{name}");
+                let [a, b] = d.ends(side);
+                assert_eq!(d.ends(beyond), [b, a], "{name}");
+            }
+        }
+    }
+    assert_eq!(used, different, "{name}: a point without triangle");
+
+    // The hull is convex, holds every point, starts at the first, and its
+    // sides are those without a triangle beyond. Its area is that of the
+    // triangles, which therefore do not overlap.
+    let hull: Vec<Site> = d.hull().map(|p| sites[p as usize]).collect();
+    assert_eq!(hull[0], *different.iter().min().unwrap(), "{name}");
+    let around = |k: usize| [hull[k], hull[(k + 1) % hull.len()]];
+    let mut whole = 0;
+    for k in 0..hull.len() {
+        let [a, b] = around(k);
+        assert!(different.iter().all(|&s| orient(a, b, s) <= 0), "{name}");
+        whole -= orient(hull[0], a, b);
+    }
+    assert_eq!(area, whole, "{name}");
+    let sides: HashSet<[Site; 2]> = (0..hull.len()).map(around).collect();
+    let open: Vec<[Site; 2]> = d
+        .border(|_| true)
+        .map(|side| side.map(|p| sites[p as usize]))
+        .collect();
+    assert_eq!(open.len(), sides.len(), "{name}");
+    assert_eq!(open.into_iter().collect::<HashSet<_>>(), sides, "{name}");
+
+    // Every circle is empty, and of the points on it the first is a corner of
+    // each triangle in it: together they are the fan from that point.
+    let weights = d.plane.weights();
+    let coord = |s: Site| Coord {
+        x: (i64::from(s[0]) * weights[0]) as f64,
+        y: (i64::from(s[1]) * weights[1]) as f64,
+    };
+    for t in 0..d.len() as u32 {
+        let corners = d.sites(t);
+        let [a, b, c] = corners.map(coord);
+        let first = corners.into_iter().min().unwrap();
+        for &s in &different {
+            // Below 0 inside, for corners that are clockwise.
+            let side = incircle(a, b, c, coord(s));
+            assert!(side >= 0.0, "{name}: {s:?} in the circle of {corners:?}");
+            assert!(side > 0.0 || s >= first, "{name}: {s:?} {corners:?}");
+        }
+    }
+}
+
+#[test]
+fn nasty_sets_are_triangulated() {
+    for (name, sites) in nasty() {
+        let d = of(&sites).unwrap();
+        check(name, &sites, &d);
+        for (x, y) in [(0.001, 0.01), (0.7, 0.3)] {
+            let d = of_scaled(&sites, scales(x, y)).unwrap();
+            check(name, &sites, &d);
+        }
+    }
+}
+
+#[test]
+fn small_sets_are_triangulated() {
+    // Nearly every set of a few points on a small grid has points on one
+    // circle, on one line and at one site.
+    let mut r = Random(1);
+    let mut none = 0;
+    for round in 0..6000 {
+        let n = 3 + r.below(12) as usize;
+        let (width, height) = (1 + r.below(6), 1 + r.below(6));
+        let sites = r.sites(n, width, height);
+        match of(&sites) {
+            Some(d) => check(&format!("{round}: {sites:?}"), &sites, &d),
+            None => {
+                none += 1;
+                let mut s = sites.clone();
+                s.sort_unstable();
+                s.dedup();
+                let flat = |t: &[Site]| orient(s[0], s[1], t[0]) == 0;
+                assert!(s.len() < 3 || s.chunks(1).all(flat), "{sites:?}");
+            }
+        }
+    }
+    assert!((100..3000).contains(&none), "{none}");
+}
+
+#[test]
+fn too_few_points_have_no_triangles() {
+    for sites in [
+        vec![],
+        vec![[5, 5]],
+        vec![[5, 5]; 9],
+        vec![[0, 0], [i32::MAX, i32::MIN]],
+        vec![[0, 0], [1, 1], [0, 0], [1, 1]],
+        (0..500).map(|i| [7 * i, -3 * i]).collect(),
+        vec![[i32::MIN; 2], [0, 0], [i32::MAX; 2], [-9, -9]],
+    ] {
+        assert!(of(&sites).is_none(), "{sites:?}");
+    }
+    // Nearly on one line is not on it.
+    let sites = [[i32::MIN; 2], [0, 1], [i32::MAX; 2]];
+    assert_eq!(of(&sites).unwrap().len(), 1);
+}
+
+/// The triangles by their sites, in the order in which they are, and the hull.
+fn drawn(d: &Delaunay) -> (Vec<[Site; 3]>, Vec<Site>) {
+    let hull = d.hull.iter().map(|&p| d.sites[p as usize]).collect();
+    ((0..d.len() as u32).map(|t| d.sites(t)).collect(), hull)
+}
+
+#[test]
+fn neither_order_nor_origin_nor_threads_change_the_result() {
+    let mut r = Random(3);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let mut all = nasty();
+    all.push(("large", r.sites(8000, 200, 200)));
+    for (name, mut sites) in all {
+        let want = drawn(&of(&sites).unwrap());
+        for _ in 0..2 {
+            r.shuffle(&mut sites);
+            assert!(drawn(&of(&sites).unwrap()) == want, "{name}");
+        }
+        assert!(
+            pool.install(|| drawn(&of(&sites).unwrap())) == want,
+            "{name}"
+        );
+        let within = |s: &Site| s.iter().all(|v| v.unsigned_abs() < 1 << 30);
+        if sites.iter().all(within) {
+            let moved: Vec<Site> = sites
+                .iter()
+                .map(|s| [s[0] + 77, s[1] - (1 << 30)])
+                .collect();
+            let (mut triangles, hull) = want;
+            let back = |s: Site| [s[0] - 77, s[1] + (1 << 30)];
+            // The centre is rounded another way, and with it the order.
+            let set = |t: Vec<[Site; 3]>| -> HashSet<[Site; 3]> {
+                t.into_iter()
+                    .map(|mut t| {
+                        t.sort_unstable();
+                        t
+                    })
+                    .collect()
+            };
+            let (other, other_hull) = drawn(&of(&moved).unwrap());
+            triangles.iter_mut().for_each(|t| t.sort_unstable());
+            assert_eq!(
+                set(other.into_iter().map(|t| t.map(back)).collect()),
+                set(triangles)
+            );
+            assert_eq!(other_hull.into_iter().map(back).collect::<Vec<_>>(), hull);
+        }
+    }
+}
+
+#[test]
+fn points_on_one_circle_are_cut_into_a_fan() {
+    let cut = |sites: &[Site]| {
+        let mut t = drawn(&of(sites).unwrap()).0;
+        t.iter_mut().for_each(|t| t.sort_unstable());
+        t.sort_unstable();
+        t
+    };
+    assert_eq!(
+        cut(&[[1, 1], [0, 1], [1, 0], [0, 0]]),
+        [[[0, 0], [0, 1], [1, 1]], [[0, 0], [1, 0], [1, 1]]]
+    );
+    let octagon = [
+        [1, 0],
+        [2, 0],
+        [3, 1],
+        [3, 2],
+        [2, 3],
+        [1, 3],
+        [0, 2],
+        [0, 1],
+    ];
+    let fan = cut(&octagon);
+    assert_eq!(fan.len(), 6);
+    assert!(fan.iter().all(|t| t[0] == [0, 1]), "{fan:?}");
+}
+
+#[test]
+fn of_points_at_one_site_the_highest_is_kept_then_the_first() {
+    let x = [0, 5, 0, 9, 5, 0, 5];
+    let y = [0, 0, 0, 9, 0, 0, 0];
+    let z = [-4, -1, -3, 0, -1, -3, -2];
+    let scaling = scales(0.01, 0.01);
+    let kept = |d: Delaunay| {
+        let mut out = d.left_out().to_vec();
+        out.sort_unstable();
+        let mut points = d.points(0);
+        points.sort_unstable();
+        (d.len(), points, out)
+    };
+    let d = Delaunay::new([&x, &y, &z], scaling, None).unwrap().unwrap();
+    assert_eq!(
+        kept(d),
+        (1, [1, 2, 3], vec![[0, 2], [4, 1], [5, 2], [6, 1]])
+    );
+    // Heights that fall as the stored numbers grow.
+    let down = Scaling::new(-0.01, 0.0).unwrap();
+    let d = Delaunay::new([&x, &y, &z], [scaling[0], scaling[1], down], None);
+    assert_eq!(
+        kept(d.unwrap().unwrap()),
+        (1, [0, 3, 6], vec![[1, 6], [2, 0], [4, 6], [5, 0]])
+    );
+    // What the mask leaves out is not there.
+    let mask = Mask::from_fn(7, |p| p != 2 && p != 1);
+    let d = Delaunay::new([&x, &y, &z], scaling, Some(&mask));
+    assert_eq!(
+        kept(d.unwrap().unwrap()),
+        (1, [3, 4, 5], vec![[0, 5], [6, 4]])
+    );
+    let mask = Mask::from_fn(7, |p| p != 3);
+    assert!(
+        Delaunay::new([&x, &y, &z], scaling, Some(&mask))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn scales_that_do_not_go_together_are_an_error() {
+    let none: [&[i32]; 3] = [&[], &[], &[]];
+    let error = Delaunay::new(none, scales(1.0, 1e-9), None).unwrap_err();
+    assert_eq!(error, Error::ScalesApart(ScalesApart { x: 1.0, y: 1e-9 }));
+    let error = Error::TooManyPoints { points: 1 << 30 };
+    assert_eq!(
+        error.to_string(),
+        "1073741824 points are too many for a triangulation, which takes 715827882"
+    );
+}
+
+#[test]
+fn axes_with_other_scales_are_those_of_the_coordinates() {
+    // The same points with X in steps of 0.01 and Y in steps of 0.001, and with
+    // an axis turned round.
+    let mut r = Random(5);
+    let sites = r.sites(800, 60, 60);
+    let set = |d: &Delaunay| -> HashSet<[[i64; 2]; 3]> {
+        (0..d.len() as u32)
+            .map(|t| {
+                let mut t = d.sites(t).map(|s| {
+                    let [x, y] = d.plane.coordinates(s);
+                    [(x * 1000.0).round() as i64, (y * 1000.0).round() as i64]
+                });
+                t.sort_unstable();
+                t
+            })
+            .collect()
+    };
+    let want = set(&of(&sites).unwrap());
+    let fine: Vec<Site> = sites.iter().map(|s| [s[0], 10 * s[1]]).collect();
+    assert_eq!(set(&of_scaled(&fine, scales(0.01, 0.001)).unwrap()), want);
+    let turned: Vec<Site> = sites.iter().map(|s| [-s[0], s[1]]).collect();
+    assert_eq!(set(&of_scaled(&turned, scales(-0.01, 0.01)).unwrap()), want);
+}
+
+#[test]
+fn sure_triangles_are_those_of_the_whole_set() {
+    let mut r = Random(11);
+    let (mut sure, mut lost, mut others) = (0, 0, 0);
+    let mut sets = vec![
+        r.sites(3000, 4000, 4000),
+        r.sites(3000, 60, 60),
+        r.sites(3000, 4000, 200),
+        (0..3600).map(|i| [i % 60 * 25, i / 60 * 25]).collect(),
+    ];
+    // With a hole, whose circles are large.
+    sets.push(
+        r.sites(3000, 4000, 4000)
+            .into_iter()
+            .filter(|s| (s[0] - 1900).pow(2) + (s[1] - 1900).pow(2) > 500 * 500)
+            .collect(),
+    );
+    for sites in sets {
+        for (x, y) in [(0.01, 0.01), (0.01, 0.03)] {
+            let scaling = [
+                Scaling::new(x, 500_000.0).unwrap(),
+                Scaling::new(y, 5_000_000.0).unwrap(),
+                Scaling::new(0.01, 0.0).unwrap(),
+            ];
+            let whole = of_scaled(&sites, scaling).unwrap();
+            let set: HashSet<[Site; 3]> = drawn(&whole).0.into_iter().collect();
+            let same = |t: [Site; 3]| {
+                let [a, b, c] = t;
+                [[a, b, c], [b, c, a], [c, a, b]]
+                    .iter()
+                    .any(|t| set.contains(t))
+            };
+            let widest = sites.iter().map(|s| s[0]).max().unwrap();
+            let (west, east) = (widest / 5, widest * 3 / 5);
+            let part: Vec<Site> = sites
+                .iter()
+                .copied()
+                .filter(|s| (west..=east).contains(&s[0]))
+                .collect();
+            let part = of_scaled(&part, scaling).unwrap();
+            let edge = |v: i32| scaling[0].coordinate(v);
+            let region = BoundingBox::new(edge(west), 4e6, edge(east), 6e6).unwrap();
+            for t in 0..part.len() as u32 {
+                match (part.is_sure(t, &region), same(part.sites(t))) {
+                    (true, same) => {
+                        assert!(same, "{:?}", part.sites(t));
+                        sure += 1;
+                    }
+                    (false, true) => lost += 1,
+                    (false, false) => others += 1,
+                }
+            }
+        }
+    }
+    // Few are unsure that are the same all the same.
+    assert!(sure > 8 * lost && others > 100, "{sure} {lost} {others}");
+}
+
+#[test]
+fn circles_hold_their_corners_and_little_more() {
+    let mut r = Random(13);
+    let scaling = [
+        Scaling::new(0.01, 500_000.0).unwrap(),
+        Scaling::new(0.01, 5_000_000.0).unwrap(),
+        Scaling::new(0.01, 0.0).unwrap(),
+    ];
+    // A right angle: the centre is in the middle of the long side.
+    let d = of_scaled(&[[0, 0], [600, 0], [0, 800]], scaling).unwrap();
+    let c = d.circle(0);
+    assert!((c.x - 500_003.0).abs() < 1e-8 && (c.y - 5_000_004.0).abs() < 1e-8);
+    assert!((5.01..5.0101).contains(&c.radius), "{c:?}");
+    for bits in [3, 8, 16, 31] {
+        for _ in 0..3000 {
+            let sites = [0; 3].map(|_| [0; 2].map(|_| (r.next() as i32) >> (32 - bits)));
+            let Some(d) = of_scaled(&sites, scaling) else {
+                continue;
+            };
+            let c = d.circle(0);
+            for s in sites {
+                let [x, y] = d.plane.coordinates(s);
+                let far = (x - c.x).hypot(y - c.y);
+                assert!(far <= c.radius, "{sites:?} {c:?} {far}");
+            }
+        }
+    }
+    // Three points on nearly one line, over all the numbers.
+    let d = of(&[[i32::MIN; 2], [0, 1], [i32::MAX; 2]]).unwrap();
+    assert!(d.circle(0).radius > 1e15);
+    let region = BoundingBox::new(-1e15, -1e15, 1e15, 1e15).unwrap();
+    assert!(!d.is_sure(0, &region));
+}
+
+/// The triangles that hold a place, by all of them.
+fn holding(d: &Delaunay, place: Place) -> Vec<u32> {
+    let inside = |&t: &u32| {
+        let [a, b, c] = d.sites(t);
+        [(a, b), (b, c), (c, a)]
+            .iter()
+            .all(|&(p, q)| crate::plane::orient_place(p, q, place) <= 0)
+    };
+    (0..d.len() as u32).filter(inside).collect()
+}
+
+#[test]
+fn places_are_found_in_every_triangle_that_holds_them() {
+    let mut r = Random(17);
+    let mut counts = HashMap::new();
+    for (name, sites) in nasty() {
+        let d = of(&sites).unwrap();
+        let locator = Locator::new(&d);
+        let mut near = locator.cursor();
+        let mut places: Vec<Place> = (0..40)
+            .map(|_| sites[r.below(sites.len() as i32) as usize].into())
+            .collect();
+        for _ in 0..80 {
+            // On a side, half way, and somewhere in a triangle.
+            let t = r.below(d.len() as i32) as u32;
+            let [a, b, c] = d.sites(t).map(|s| d.plane.coordinates(s));
+            let mix = |p: f64, q: f64, s: f64| [0, 1].map(|k| p * a[k] + q * b[k] + s * c[k]);
+            let v = r.below(1000) as f64 / 1000.0;
+            for [x, y] in [mix(0.5, 0.5, 0.0), mix(0.3, 0.7 * v, 0.7 * (1.0 - v))] {
+                places.push(d.plane.place(x, y).unwrap());
+            }
+        }
+        for (x, y) in [(-1e9, 0.0), (1e300, 1e300), (0.0, -1e9), (-0.0001, -0.0001)] {
+            places.push(d.plane.place(x, y).unwrap());
+        }
+        for place in places {
+            let want = holding(&d, place);
+            *counts.entry(want.len().min(3)).or_insert(0) += 1;
+            for position in [near.find(place), locator.cursor().find(place)] {
+                let mut got = HashSet::new();
+                let first = d.holds(position, |t| {
+                    got.insert(t);
+                    false
+                });
+                assert_eq!(first, None);
+                assert_eq!(got.len(), want.len(), "{name} {place:?}");
+                assert!(want.iter().all(|t| got.contains(t)), "{name} {place:?}");
+                for &t in &want {
+                    assert_eq!(d.holds(position, |u| u == t), Some(t));
+                }
+            }
+        }
+    }
+    assert!((0..4).all(|k| counts[&k] > 50), "{counts:?}");
+}
+
+#[test]
+fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
+    let mut r = Random(19);
+    let sites = r.sites(600, 280, 280);
+    let d = of(&sites).unwrap();
+    let height = |p: u32| {
+        let [x, y] = sites[p as usize];
+        f64::from(3 * x - 2 * y) * 0.01
+    };
+    let locator = Locator::new(&d);
+    let mut cursor = locator.cursor();
+    let mut seen = [0; 2];
+    for _ in 0..1000 {
+        let [x, y] = [0; 2].map(|_| f64::from(r.below(2800)) * 0.001);
+        let place = d.plane().place(x, y).unwrap();
+        let position = cursor.find(place);
+        let all = d.interpolate(position, place, |_| true, height);
+        assert_eq!(all.is_some(), !holding(&d, place).is_empty());
+        if let Some(z) = all {
+            assert!((z - (3.0 * x - 2.0 * y)).abs() < 1e-6, "{x} {y} {z}");
+        }
+        let short = d.interpolate(position, place, |t| d.keeps(t, 0.15), height);
+        assert_eq!(
+            short.is_some(),
+            holding(&d, place).iter().any(|&t| d.keeps(t, 0.15))
+        );
+        assert!(short.is_none() || short == all);
+        seen[usize::from(short.is_some())] += 1;
+    }
+    assert!(seen[0] > 100 && seen[1] > 100, "{seen:?}");
+}
+
+#[test]
+fn max_edge_and_the_border_of_what_it_keeps() {
+    // Two squares of 1, 3 apart: between them long sides.
+    let sites = [
+        [0, 0],
+        [100, 0],
+        [0, 100],
+        [100, 100],
+        [400, 0],
+        [500, 0],
+        [400, 100],
+        [500, 100],
+    ];
+    let d = of(&sites).unwrap();
+    assert_eq!(d.len(), 6);
+    let count = |max: f64| (0..6).filter(|&t| d.keeps(t, max)).count();
+    assert_eq!(
+        [count(0.0), count(2.0), count(-2.0), count(1.4), count(9.0)],
+        [6, 4, 2, 0, 6]
+    );
+    // Longer or shorter, never as long.
+    let d = of(&[[0, 0], [300, 0], [0, 400]]).unwrap();
+    assert!(!d.keeps(0, 5.0) && !d.keeps(0, -5.0) && d.keeps(0, 5.01) && d.keeps(0, -4.99));
+
+    let d = of(&sites).unwrap();
+    let mut border: Vec<[u32; 2]> = d.border(|t| d.keeps(t, 2.0)).collect();
+    border.sort_unstable();
+    assert_eq!(
+        border,
+        [
+            [0, 2],
+            [1, 0],
+            [2, 3],
+            [3, 1],
+            [4, 6],
+            [5, 4],
+            [6, 7],
+            [7, 5]
+        ]
+    );
+    for t in 0..6 {
+        for n in d.neighbours(t).into_iter().flatten() {
+            assert!(d.neighbours(n).contains(&Some(t)));
+        }
+    }
+}

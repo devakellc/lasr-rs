@@ -4505,6 +4505,45 @@ is an execution detail and does not change results.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
   chunk without core points (V35).
 
+### 8.3 Triangulation
+
+`lasr_algo::delaunay` triangulates the points of a cloud for `triangulate` and
+for the stages that use its result, on the exact tests of `lasr_algo::plane`.
+The stages are parts of phase 3.
+
+- **AL-1.** The triangulation is the Delaunay triangulation of the X and Y of
+  the points as they are stored, and depends on the set of these places alone:
+  not on the order of the points, the threads or the chunk (EN-40). Every test
+  is exact, on whole numbers, for every `i32`. Of points on one circle, whose
+  triangulation is not unique, the first by X and then Y counts as lying a
+  little inside, so that such points are cut into a fan from the first
+  (OQ-274). lasR moves every point at random instead (V317). Where the scales of
+  X and Y differ the circles are those of the coordinates, their ratio rounded
+  to 22 binary digits; scales of which one is 2²² times the other or more are an
+  error (OQ-275).
+- **AL-2.** Of several points at one place one is a corner of triangles: the
+  highest, and of these the first of the cloud (OQ-249). The others can be asked
+  for. No triangle is flat, and points along a straight border are on the hull.
+  Fewer than three places, and places on one line, give no triangulation, which
+  is not an error. More than 715,827,882 points are one.
+- **AL-3.** A triangle of the points of a region is one of all points when its
+  circle lies within the region: a function says so, and says no when less than
+  a step of the scale is missing. The need of EN-15 does not ensure it: beside
+  gaps wider than the buffer, and along the edge of what was read, triangles can
+  differ from chunk to chunk (OQ-276).
+- **AL-4.** The value at a place is that of the plane through the corners of the
+  triangle that holds it. A place is rounded to 1/65536 of a step, which puts a
+  place that is meant to be on a point or on a side there in spite of the
+  rounding of its coordinates. On a side the value depends on the two ends alone
+  and at a corner it is the value there, so that it is the same to the last bit
+  in both triangles and in every chunk that has the triangle. Where some
+  triangles do not count (`max_edge`), a place has a value when one of those
+  that hold it, borders included, does. With a `max_edge` above 0 the triangles
+  count whose longest side is shorter, with one below 0 those whose longest side
+  is longer than its amount, and with 0 all, as in lasR.
+- **AL-5.** The memory is known beforehand (EN-13): 72 bytes for each point while
+  the triangles are made, 60 of which stay, and at most 2 more to find places.
+
 ## 9. Command line
 
 ```text
@@ -4899,7 +4938,6 @@ v0.23 did not change how lasR reads EPT tiles.
 | `miniz_oxide` | Deflate for GeoTIFF | `lasr-io` |
 | `tiff` | Reading GeoTIFF inputs (phase 3), without its `zstd` feature, which is its only native code | `lasr-io` |
 | `ruzstd` | Decoding ZSTD tiles of GeoTIFF inputs (phase 3) | `lasr-io` |
-| `robust` | Exact geometric predicates (phase 3) | `lasr-algo` |
 | `spade` | Incremental triangulation (phase 3, after evaluation, OQ-8) | `lasr-algo` |
 | `lexopt` | Command-line parsing | `lasr-cli` |
 | `libc` on Unix, `windows-sys` on Windows | Bindings for the `platform` module (AR-5); they add no native code | `lasr-engine` |
@@ -4908,7 +4946,9 @@ v0.23 did not change how lasR reads EPT tiles.
   is a plain floating-point determinant, the defect lasR fixed in its own
   copy (lasR pull request 316) because near-cocircular ground points made the
   triangulation loop for ever. The triangulation is a port of lasR's patched
-  code on the `robust` predicates, or `spade` (OQ-8).
+  code (AL-1). Its tests are exact, on the stored whole numbers and without a
+  dependency; `robust`, a port of the predicates that lasR uses, checks them in
+  the tests. The head of `lasr_algo::plane` proves that it ends.
 - **QR-14.** A check in continuous integration (`cargo deny`) verifies every
   dependency, direct or not, against a list of licenses that this project
   maintains and that holds only licenses compatible with GPL-3, reports open
@@ -5133,6 +5173,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V317 | `triangulate` moves every X and Y by a random amount of about 1e-10, with another seed in each run (`LASRtriangulate::process`), so that the sides between points on one circle, which grids have everywhere, differ from run to run | No point is moved, and points on one circle have one triangulation (AL-1) | EN-40 |
+| V318 | The random amounts bend straight borders, and slivers fill the bends: a square grid of 1,000,000 points gave 1,999,697 triangles with them and 1,996,002 without (lasR's delaunator, run alone with noise of the same size) | No such triangles (AL-2) | They hold no place, and have sides as long as the border |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5312,6 +5354,9 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-274 | Which triangles points on one circle get (AL-1). On a square of a grid it is the choice between the two diagonals, and with other heights it gives another surface. Options: (a) by the coordinates, the first point by X and then Y being joined to the others, as built: all squares of a grid are cut the same way, and a chunk agrees with its neighbour; (b) by the heights, for example the diagonal between the two whose heights differ least: a ridge along the other direction is kept, but the rule must be shown to fit together on circles of five points and more, and the triangulation is no longer that of the places alone; (c) at random, as lasR. Recommendation: (a) | Built, to be decided |
+| OQ-275 | Points whose scales of X and Y differ (AL-1). Options: (a) the test of the circle takes the ratio of the scales rounded to 22 binary digits, which is exact for all decimal scales in use, and refuses a ratio of 2²² or more, as built; (b) an error for every pair of scales that differ; (c) the circles of the stored numbers, which are ellipses on the ground. Recommendation: (a) | Built, to be decided |
+| OQ-276 | What a stage does with a triangle over its own cells or points that is not sure (AL-3): beside a lake or a gap wider than the buffer, 20 m in lasR, the chunk beside it can draw other triangles, and a raster has a step there. lasR says nothing. Options: (a) the triangle is used, and one warning for the run counts the chunks and names the option `buffer`; (b) no value, which leaves holes where lasR has none; (c) the chunk reads more until all are sure, whose cost has no bound. Recommendation: (a) | Open; the function is built |
 
 ## 15. References
 
@@ -7161,3 +7206,10 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
 - EN-10 says that no check tells whether an output can be written, and EN-14 how
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
+
+P3b-1, the triangulation of a cloud (2026-12-24), in `lasr_algo::delaunay` and
+`lasr_algo::plane`:
+
+- New: 8.3 with AL-1 to AL-5; V317 and V318; OQ-274 to OQ-276.
+- QR-13 says what the triangulation is a port of and what its tests compute on;
+  `robust` is no longer a dependency of the product (QR-12).

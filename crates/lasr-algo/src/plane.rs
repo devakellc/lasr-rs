@@ -171,6 +171,17 @@ impl Plane {
             .then(|| Place([along(x, self.axes[0]), along(y, self.axes[1])]))
     }
 
+    /// The length of a step along each axis.
+    pub(crate) fn steps(&self) -> [f64; 2] {
+        self.axes.map(|axis| axis.scale().abs())
+    }
+
+    /// The lengths of the steps as whole numbers, as the test of the circle
+    /// takes them.
+    pub(crate) fn weights(&self) -> [i64; 2] {
+        self.weights
+    }
+
     /// The square of the distance between two sites, in the unit of the
     /// coordinates.
     #[inline]
