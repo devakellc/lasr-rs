@@ -166,6 +166,18 @@ impl<'p, 'c> Listing<'p, 'c> {
         ))
     }
 
+    /// Whether a stage writes the outline of triangles, whose size only the run knows
+    /// (EN-22).
+    fn has_outlines(&self) -> bool {
+        let pipeline = &self.planned.prepared.pipeline;
+        let mut stages = pipeline.stages().iter().enumerate();
+        stages.any(|(index, stage)| {
+            matches!(stage.operation(), Operation::Hulls)
+                && stage.output().is_some()
+                && !pipeline.connections(index).is_empty()
+        })
+    }
+
     fn has_queries(&self) -> bool {
         let stages = self.planned.prepared.pipeline.stages();
         let mut operations = stages.iter().map(|stage| stage.operation());
@@ -353,7 +365,15 @@ impl<'p, 'c> Listing<'p, 'c> {
             let name = chunks.get(place).map(|c| c.name().to_owned());
             let name = name.unwrap_or_default();
             let (bytes, name) = (size(bytes), printable(&name));
-            writeln!(out, "  memory     {bytes} at most for a chunk, {name}")?;
+            if self.has_outlines() {
+                writeln!(
+                    out,
+                    "  memory     {bytes} for a chunk, {name}, and the outline of `hulls` on top, \
+                     which goes by the points on it and is not known before the run"
+                )?;
+            } else {
+                writeln!(out, "  memory     {bytes} at most for a chunk, {name}")?;
+            }
         }
         for chunk in chunks.iter().take(MAX_SHOWN) {
             self.write_chunk(out, &chunk)?;

@@ -4197,7 +4197,8 @@ Before reading any point the planner decides what to read and how.
   off. When the sides take a chunk beyond the memory for chunks, the run says so
   at its end, once for each stage, and names `max_edge` as what makes them many;
   of a chunk that its estimate already told (EN-25), only when the sides alone
-  need more than that memory.
+  need more than that memory. `lasr plan` then says that the outline comes on
+  top of what it names for a chunk, and not "at most".
   With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
   MiB; in those where it was counted, what was allocated at once was within the
   budget (D326).

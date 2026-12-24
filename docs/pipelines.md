@@ -635,6 +635,12 @@ convex hull of the points.
 }
 ```
 
+The outline takes some 120 to 150 bytes of memory for each of its sides, beside
+what `lasr plan` names for a chunk: how many sides there are goes by the points
+on it, and is not known before the run. With a `max_edge` that is just above the
+distance between the points there is almost one side for each point. The run says
+so when that takes a chunk beyond the memory that it was given.
+
 GDAL opens the file, and with it QGIS, R and Python. An outline takes some 25
 bytes for each point on it. Of a run in several chunks it is in pieces, one
 feature for each chunk with triangles: for one outline join them in the program
