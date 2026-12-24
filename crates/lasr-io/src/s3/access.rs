@@ -24,6 +24,13 @@ pub(super) const GIVE_KEYS: &str = "give keys in AWS_ACCESS_KEY_ID, AWS_SECRET_A
      prints for a profile that the AWS command line can use, or set AWS_NO_SIGN_REQUEST=YES to \
      read a public bucket";
 
+/// The same for a role that variables name. There may be no profile: the AWS command line
+/// takes the role from the same variables.
+pub(super) const GIVE_KEYS_OF_ROLE: &str = "give keys in AWS_ACCESS_KEY_ID, \
+     AWS_SECRET_ACCESS_KEY and AWS_SESSION_TOKEN, which `aws configure export-credentials \
+     --format env` prints where the AWS command line can take the role, or set \
+     AWS_NO_SIGN_REQUEST=YES to read a public bucket";
+
 /// How shared files that cannot be used are left unread, for a run whose
 /// credentials do not come from them.
 /// The endpoint comes first: files that name another store and are not read

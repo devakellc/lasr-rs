@@ -262,6 +262,7 @@ fn a_refused_tunnel_for_http_says_what_helps() {
     }
     for (url, target, status) in [
         ("https://tls.invalid/a.laz?sig=QZXJ", "tls.invalid:443", 403),
+        ("https://tls.invalid:8443/a.laz", "tls.invalid:8443", 403),
         ("http://plain.invalid:443/a.laz", "plain.invalid:443", 403),
         ("http://plain.invalid/a.laz", "plain.invalid:80", 407),
         ("http://plain.invalid/a.laz", "plain.invalid:80", 502),
