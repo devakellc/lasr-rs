@@ -16,6 +16,7 @@ without any tool (spec VF-1, VF-2).
 | [deviation_cells.py](deviation_cells.py) | Lists the raster cells in which lasr-rs is expected to differ from lasR, into `tests/corpus/cells` |
 | [golden.py](golden.py) | Converts the outputs of a run into `tests/golden`, with the deviations of each case |
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
+| [raster_filter_cases.cpp](raster_filter_cases.cpp), [raster_filter_cases.py](raster_filter_cases.py) | Filter rasters with lasR's own `focal` and `pit_fill`, into `tests/golden/raster_filters` |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
 | [inputs.py](inputs.py) | Records what PDAL reads from every LAS fixture, into `tests/golden/inputs` |
@@ -119,6 +120,8 @@ tools/reference/run.sh grid              # tests/golden/grid from lasR's Grid
 tools/reference/run.sh grid --check      # fail if it would change
 tools/reference/run.sh delaunay          # tests/golden/delaunay, delaunator
 tools/reference/run.sh delaunay --check  # fail if it would change
+tools/reference/run.sh filters           # tests/golden/raster_filters from lasR
+tools/reference/run.sh filters --check   # fail if it would change
 tools/reference/run.sh inputs            # tests/golden/inputs from PDAL
 tools/reference/run.sh inputs --check    # fail if it would change
 tools/reference/run.sh lax               # tests/golden/lax from LASlib
@@ -144,8 +147,9 @@ registry. Each step runs in a container that is removed when it exits, as
 the calling user, with the repository read-only at `/work` except the
 directory the step writes (`tests/corpus` for `corpus`, `tests/corpus/cells`
 for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
-`tests/golden/delaunay` for `delaunay`, `tests/golden/inputs` for `inputs`,
-`tests/golden/lax` for `lax`,
+`tests/golden/delaunay` for `delaunay`,
+`tests/golden/raster_filters` for `filters`,
+`tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
 `tests/data` for `fixtures`),
@@ -173,6 +177,12 @@ directory alone. It needs no run of the corpus and takes a few seconds.
 the same way, and writes the triangles that it makes of ground points of
 `Topography.las` and of generated points, 1,480 in six sets (spec AL-1). It
 needs no run of the corpus either.
+
+`filters` compiles `raster_filter_cases.cpp` with the same compiler and flags,
+links it with the `lasR.so` of the R package of the image, and calls
+`Raster::focal`, the functions of `LASRfocal` and `geophoton::chm_prep` on two
+rasters of `tests/golden` and three that the script makes (spec ST-21, ST-22).
+It needs no run of the corpus and takes some 20 seconds.
 
 `inputs` has PDAL read every uncompressed LAS fixture of `tests/data`,
 synthetic and lasR's, and writes for each its point count, its bounds and

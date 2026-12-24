@@ -63,7 +63,7 @@ GOLDEN = REPO / "tests" / "golden"
 # lasr-cli; written: written.py).
 # This script neither compares nor removes them.
 OTHER_STEPS = ("copc", "delaunay", "grid", "info", "inputs", "lax", "laz", "plan",
-               "written")
+               "raster_filters", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).

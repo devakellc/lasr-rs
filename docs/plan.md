@@ -898,11 +898,8 @@ What P2a-6a leaves to the parts that build on it:
   each batch before it is assembled needs that for the batches in flight alone.
 
 P2a-7b runs the cases of P2a-5b `write_las_per_chunk_empty` and
-`write_las_buffer_only_chunk`. P2a-8b waits for P2a-6b and P2a-7b. The X and Y of
-the source that a raster needs after a conversion (DM-29) are for P2b-1b.
-
 `write_las_buffer_only_chunk`. The X and Y of
-the source that a raster needs after a conversion (DM-29) are for P2b-1.
+the source that a raster needs after a conversion (DM-29) are for P2b-1b.
 
 What P2a-6b leaves to the parts that build on it:
 
@@ -1090,13 +1087,7 @@ text of `Execute` is for the author of a stage):
   (`OutputFile::discard`), and does not just drop. A chunk whose later stage
   fails to commit keeps the files that earlier ones committed (OQ-212): the
   result does not list them.
-- P2a-8b. The command prints what `Settings::tell` gets, and the warnings from
-  before the run; the engine tells the later ones, and each failed chunk as it
-  fails. It writes the result and the report to their files.
 - P2b-1b and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
-
-- P2b-1 and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
-
   and `product`, EN-32). In a streaming run it is there in `end` alone. A merged
   raster is filled from `take` or `end`, in any order (`Store::merge`), so that
   no chunk waits for another. An output of more than 1 KiB says what it holds (`Execute::held`).
