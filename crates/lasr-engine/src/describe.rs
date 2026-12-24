@@ -194,7 +194,10 @@ pub struct BufferNeed {
     /// For chunks made by file, by grid or by a split of a file: the larger
     /// one when the raster is merged and a window reaches beyond a cell (D142).
     pub by_area: f64,
-    /// The size of the cells, of which the tolerance of EN-15 is a part.
+    /// The size of the cells, of which the tolerance of EN-15 is a part. More than 0 says
+    /// that the need is one of cells, or of voxels: it is to hold the whole cells of a
+    /// point, squares along x and y, and grows by √2 where a matrix has turned the
+    /// points (D323). One of a distance around a point, with 0 here, does not.
     pub cell: f64,
     /// A length in metres, whatever the unit of the coordinates, which is added
     /// (D253).

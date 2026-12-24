@@ -31,9 +31,8 @@ use std::cmp::Ordering;
 use std::fmt;
 
 use lasr_core::{BoundingBox, Scaling};
-use rayon::prelude::*;
 
-pub use locate::{Cursor, Locator, Position};
+pub use locate::{Cursor, HullSides, Locator, Position};
 
 use crate::mask::Mask;
 use crate::plane::{Plane, ScalesApart, Site, orient};
@@ -78,6 +77,8 @@ pub enum Error {
         /// How many.
         points: u64,
     },
+    /// The caller asked to stop.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -88,6 +89,7 @@ impl fmt::Display for Error {
                 f,
                 "{points} points are too many for a triangulation, which takes {MAX_POINTS}"
             ),
+            Self::Stopped => f.write_str("the triangulation was stopped"),
         }
     }
 }
@@ -125,10 +127,15 @@ impl Delaunay {
     /// cloud with the scales `scaling`, or of those that `mask` has. `None` for
     /// fewer than three sites, and when all lie on one line.
     ///
+    /// Many points take minutes, so `stop` is asked, by any of the threads and by
+    /// several at a time, whether to give up (EN-45): about every ten milliseconds,
+    /// but only every half a second or so for each 50 million points while they are
+    /// brought in order.
+    ///
     /// # Errors
     ///
-    /// When there are more points than [`MAX_POINTS`], or X and Y have scales
-    /// that [`Plane::new`] refuses.
+    /// [`Error::Stopped`] when `stop` said so; when there are more points than
+    /// [`MAX_POINTS`], or X and Y have scales that [`Plane::new`] refuses.
     ///
     /// # Panics
     ///
@@ -137,6 +144,7 @@ impl Delaunay {
         columns: [&[i32]; 3],
         scaling: [Scaling; 3],
         mask: Option<&Mask>,
+        stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Self>, Error> {
         let [x, y, z] = columns;
         let same = x.len() == y.len() && x.len() == z.len();
@@ -173,11 +181,12 @@ impl Delaunay {
             let z = z[p as usize];
             if scaling[2].scale() < 0.0 { !z } else { z }
         };
-        order.par_sort_unstable_by(|&(d, p), &(e, q)| {
+        let compare = |&(d, p): &(u64, u32), &(e, q): &(u64, u32)| {
             d.cmp(&e)
                 .then_with(|| site(p).cmp(&site(q)))
                 .then_with(|| at_one_site((height(p), p), (height(q), q)))
-        });
+        };
+        sort(&mut order, &compare, stop)?;
 
         let differ = |w: &[(u64, u32)]| site(w[0].1) != site(w[1].1);
         let kept = 1 + order.windows(2).filter(|w| differ(w)).count();
@@ -193,7 +202,7 @@ impl Delaunay {
                 }
             }
         }
-        let Some((triangles, hull)) = sweep::triangles(&plane, &sites, centre) else {
+        let Some((triangles, hull)) = sweep::triangles(&plane, &sites, centre, stop)? else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -265,6 +274,31 @@ impl Delaunay {
     /// there.
     pub fn left_out(&self) -> &[[u32; 2]] {
         &self.left_out
+    }
+
+    /// Names the points by their places among those that were kept, from 0, for a
+    /// triangulation that outlives its cloud, and gives the places that they had, in
+    /// that order. Those that were left out are forgotten.
+    pub fn renumber(&mut self) -> Vec<u32> {
+        self.left_out = Vec::new();
+        let own = (0..self.points.len() as u32).collect();
+        std::mem::replace(&mut self.points, own)
+    }
+
+    /// The bytes that it holds.
+    pub fn held(&self) -> usize {
+        let Self {
+            plane: _,
+            triangles,
+            sites,
+            points,
+            hull,
+            left_out,
+        } = self;
+        triangles.capacity() * size_of::<Triangle>()
+            + sites.capacity() * size_of::<Site>()
+            + (points.capacity() + hull.capacity()) * size_of::<u32>()
+            + left_out.capacity() * size_of::<[u32; 2]>()
     }
 
     /// Whether a triangle counts under the `max_edge` of `triangulate`: with 0
@@ -367,6 +401,29 @@ impl Delaunay {
         let k = (side % 3) as usize;
         [corners[k], corners[(k + 1) % 3]].map(|p| self.sites[p as usize])
     }
+}
+
+/// Sorts, in parallel, the parts one after the other so that `stop` can be asked
+/// between them. The order is that of `compare` alone, in which no two are equal.
+fn sort<T: Send>(
+    all: &mut [T],
+    compare: &(impl Fn(&T, &T) -> Ordering + Sync),
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<(), Error> {
+    /// So many take some ten milliseconds.
+    const AT_ONCE: usize = 1 << 17;
+    if stop() {
+        return Err(Error::Stopped);
+    }
+    if all.len() <= AT_ONCE {
+        all.sort_unstable_by(compare);
+        return Ok(());
+    }
+    let half = all.len() / 2;
+    all.select_nth_unstable_by(half, compare);
+    let (low, high) = all.split_at_mut(half);
+    let both = rayon::join(|| sort(low, compare, stop), || sort(high, compare, stop));
+    both.0.and(both.1)
 }
 
 /// Which of two points at one site is kept, the lesser: the higher one, and of

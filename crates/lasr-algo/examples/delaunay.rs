@@ -108,7 +108,7 @@ fn main() {
     let z = vec![0; x.len()];
     let scaling = [Scaling::new(0.01, 0.0).unwrap(); 3];
     let (before, start) = (peak(), Instant::now());
-    let d = Delaunay::new([&x, &y, &z], scaling, None).unwrap();
+    let d = Delaunay::new([&x, &y, &z], scaling, None, &|| false).unwrap();
     let seconds = start.elapsed().as_secs_f64();
     println!(
         "{} points: {} triangles in {seconds:.3} s, {:.0} MB of {:.0}",

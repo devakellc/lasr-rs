@@ -31,6 +31,7 @@ mod units;
 mod window;
 
 use std::collections::HashMap;
+use std::f64::consts::SQRT_2;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -43,7 +44,7 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 
 use crate::describe::{Description, Files, KeepsChunks, Product, describe};
 use crate::output::Claims;
-use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
+use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use share::{Density, edges};
 
@@ -227,22 +228,35 @@ fn needs(
     // Of the CRS of the first source (DM-39), or of a `set_crs`.
     let mut crs = crs.cloned();
     let mut own = Vec::with_capacity(descriptions.len());
-    for (stage, description) in pipeline.stages().iter().zip(descriptions) {
+    for (index, (stage, description)) in pipeline.stages().iter().zip(descriptions).enumerate() {
         if let Operation::SetCrs { epsg, wkt } = stage.operation() {
             // One that cannot be read was refused.
             let given = Crs::given(*epsg, wkt.as_deref());
             crs = given.ok().flatten().map(|given| given.crs);
         }
         let factor = metres_of_unit(crs.as_ref(), latitude);
-        own.push(description.buffer.map(|need| Need {
-            distance: match by_area {
+        own.push(description.buffer.map(|need| {
+            let distance = match by_area {
                 true => need.by_area,
                 false => need.by_query,
-            } + need.metres / factor,
-            cell: need.cell,
+            };
+            // The buffer lies along the axes of what is read. A cell of the points that
+            // a matrix turned lies across them, and its corners are farther away
+            // (D323).
+            let is_turned = need.cell > 0.0 && pipeline.moved_before(index).is_some_and(is_turned);
+            let grown = if is_turned { SQRT_2 } else { 1.0 };
+            Need {
+                distance: grown * distance + need.metres / factor,
+                cell: grown * need.cell,
+            }
         }));
     }
     add_up(&own, |stage| pipeline.connection(stage))
+}
+
+/// Whether squares along x and y come from what are none where the points are read.
+fn is_turned(matrix: Matrix) -> bool {
+    !matrix.keeps_squares()
 }
 
 /// The metres in one unit of the coordinates: of a geographic CRS those of a degree of
@@ -945,6 +959,30 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The area of the cells that the stage at a place has for a chunk: that of the core
+    /// region, or, where a matrix has moved the points, of the box that holds it then.
+    pub(crate) fn area_at(&self, stage: usize, chunk: &Chunk) -> f64 {
+        let moved = self.pipeline.moved_before(stage);
+        let (Some(matrix), Some(core)) = (moved, chunk.core().bounds()) else {
+            return chunk.core().area();
+        };
+        // Heights that no header has told count as 0: they matter to a tilt alone.
+        let mut heights = [f64::INFINITY, f64::NEG_INFINITY];
+        for source in chunk.sources() {
+            if let Some([low, high]) = self.catalog.sources()[source.index].z() {
+                heights = [heights[0].min(low), heights[1].max(high)];
+            }
+        }
+        if heights[0] > heights[1] {
+            heights = [0.0; 2];
+        }
+        let [low, high] = matrix.bounds(
+            [core.xmin(), core.ymin(), heights[0]],
+            [core.xmax(), core.ymax(), heights[1]],
+        );
+        (high[0] - low[0]) * (high[1] - low[1])
+    }
+
     /// The memory of a chunk that reads this.
     fn estimate(&self, chunk: &Chunk, reads: Estimate) -> Result<ChunkEstimate, ReadError> {
         let schema = self.chunk_schema(chunk)?.schema;
@@ -954,11 +992,15 @@ impl<'c> ReadPlan<'c> {
         // is converted.
         let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
         let schemas = checks::schemas(self.pipeline, schema.schema());
-        let (mut per_area, mut products) = (0.0, 0.0);
+        let (mut cells, mut products) = (0.0, 0.0);
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
-        for (schema, d) in schemas.iter().zip(&self.descriptions).take(stopped) {
+        let all = schemas.iter().zip(&self.descriptions).enumerate();
+        for (index, (schema, d)) in all.take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
-            per_area += d.memory.per_area;
+            // The area of a region without end is none too.
+            if d.memory.per_area > 0.0 {
+                cells += d.memory.per_area * self.area_at(index, chunk);
+            }
             products += d.memory.product_per_point;
         }
         // They stay, whichever stage needs most.
@@ -967,12 +1009,6 @@ impl<'c> ReadPlan<'c> {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,
             Mode::Loaded => reads.kept,
-        };
-        // The area of a region without end is none too.
-        let cells = if per_area > 0.0 {
-            per_area * chunk.core().area()
-        } else {
-            0.0
         };
         let batch = points * per_point + decoding;
         let memory = batch + cells;
@@ -988,9 +1024,11 @@ impl<'c> ReadPlan<'c> {
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::SQRT_2;
+
     use super::{ReadPlan, ReadSettings, needs, whole_number};
-    use crate::describe::{BufferNeed, describe};
-    use crate::pipeline;
+    use crate::describe::{BufferNeed, Description, describe};
+    use crate::pipeline::{self, Pipeline};
     use crate::runner::tests::Directory;
     use lasr_core::Crs;
     use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
@@ -1061,6 +1099,141 @@ mod tests {
             assert_eq!(needs[3].distance, 21.0);
             assert_eq!(needs[2].distance, 0.0);
         }
+    }
+
+    /// The pipeline with a `filter` behind these matrices, each a turn about z by degrees
+    /// or a scale of x, over these files, and its descriptions with a need of the filter.
+    fn behind(
+        files: &[String],
+        matrices: &[(f64, f64)],
+        need: BufferNeed,
+    ) -> (Pipeline, Vec<Description>) {
+        let mut all = vec![
+            serde_json::json!({"algoname": "build_catalog", "files": files}),
+            serde_json::json!({"algoname": "reader"}),
+        ];
+        for (index, (degrees, scale)) in matrices.iter().enumerate() {
+            let (s, c) = degrees.to_radians().sin_cos();
+            let matrix = [
+                c * scale,
+                -s,
+                0.,
+                5.,
+                s * scale,
+                c,
+                0.,
+                9.,
+                0.,
+                0.,
+                1.,
+                0.,
+                0.,
+                0.,
+                0.,
+                1.,
+            ];
+            all.push(
+                serde_json::json!({"algoname": "load_matrix", "matrix": matrix,
+                "check": false, "uid": index.to_string()}),
+            );
+            let connect = index.to_string();
+            all.push(serde_json::json!({"algoname": "transform_with", "connect": connect}));
+        }
+        all.push(serde_json::json!({"algoname": "filter"}));
+        let text = serde_json::json!({ "pipeline": all }).to_string();
+        let pipeline = pipeline::read(text.as_bytes()).unwrap().pipeline;
+        let mut descriptions = describe(&pipeline);
+        descriptions.last_mut().unwrap().buffer = Some(need);
+        (pipeline, descriptions)
+    }
+
+    /// D323: a need of cells grows where the cells lie across the axes of what is read,
+    /// and then holds every point that shares a cell with one of the core region.
+    #[test]
+    fn a_need_of_cells_grows_behind_a_turn() {
+        let cells = BufferNeed {
+            cell: 5.0,
+            ..BufferNeed::of(5.0)
+        };
+        let far = BufferNeed {
+            metres: 2.0,
+            ..BufferNeed::of(5.0)
+        };
+        let of = |matrices: &[(f64, f64)], need| {
+            let (pipeline, descriptions) = behind(&["a.las".into()], matrices, need);
+            *needs(&pipeline, None, 0.0, &descriptions).last().unwrap()
+        };
+        let both = BufferNeed {
+            metres: 2.0,
+            ..cells
+        };
+        assert_eq!(of(&[(30.0, 1.0)], both).distance, 5.0 * SQRT_2 + 2.0);
+        assert_eq!(of(&[(30.0, 1.0)], cells).cell, 5.0 * SQRT_2);
+        for matrices in [
+            &[][..],
+            &[(0.0, 1.0)],
+            &[(90.0, 1.0)],
+            &[(180.0, 1.0)],
+            &[(-90.0, 1.0)],
+            &[(30.0, 1.0), (60.0, 1.0)],
+            &[(30.0, 1.0), (-30.0, 1.0)],
+        ] {
+            assert_eq!(of(matrices, cells).distance, 5.0, "{matrices:?}");
+        }
+        // A distance is one in every direction.
+        assert_eq!(of(&[(30.0, 1.0)], far).distance, 7.0);
+
+        // The corners of the cell of each point on the edge of a core region of 100 m.
+        for degrees in [10.0, 45.0, 100.0, 200.0] {
+            let (pipeline, _) = behind(&["a.las".into()], &[(degrees, 1.0)], cells);
+            let there = pipeline.moved_before(4).unwrap();
+            let back = there.inverse().unwrap();
+            let mut farthest = 0.0_f64;
+            for step in 0..4000 {
+                let at = f64::from(step % 1000) / 10.0;
+                let [x, y] = [[at, 0.0], [at, 100.0], [0.0, at], [100.0, at]][step as usize / 1000];
+                let [x, y, _] = there.point([x, y, 0.0]);
+                for corner in 0..4 {
+                    let line = |v: f64, up: i32| 5.0 * ((v / 5.0).floor() + f64::from(up));
+                    let [x, y, _] = back.point([line(x, corner & 1), line(y, corner >> 1), 0.0]);
+                    let beyond = (-x).max(-y).max(x - 100.0).max(y - 100.0);
+                    farthest = farthest.max(beyond);
+                }
+            }
+            assert!(
+                farthest > 5.0 && farthest <= 5.0 * SQRT_2 + 1e-9,
+                "{degrees}: {farthest}"
+            );
+        }
+    }
+
+    /// D251: a stage with a buffer runs over one chunk alone behind a matrix that does not
+    /// keep distances, and over many behind one that does; one without a buffer always.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads files")]
+    fn a_buffer_behind_a_matrix_that_scales() {
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let tiles = ["west", "east"].map(|tile| format!("{data}/edges/tiles/{tile}.las"));
+        let planned = |files: &[String], scale: f64, need: Option<BufferNeed>| {
+            let (pipeline, mut descriptions) =
+                behind(files, &[(30.0, 1.0), (0.0, scale)], BufferNeed::default());
+            descriptions.last_mut().unwrap().buffer = need;
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+            let settings = ReadSettings::default();
+            let plan = ReadPlan::of(&pipeline, &catalog, &sources, settings, &[], descriptions);
+            plan.map(drop).map_err(|error| error.to_string())
+        };
+        let need = Some(BufferNeed::of(5.0));
+        assert_eq!(planned(&tiles, 1.0, need), Ok(()));
+        assert_eq!(planned(&tiles, 2.0, None), Ok(()));
+        assert_eq!(planned(&tiles[..1], 2.0, need), Ok(()));
+        let error = planned(&tiles, 2.0, need).unwrap_err();
+        assert!(
+            error.starts_with("stage 7, 'filter': stage 6, 'transform_with' "),
+            "{error}"
+        );
+        assert!(error.ends_with("and this run has 2"), "{error}");
     }
 
     /// A VPC that declares no CRS has its first file opened for the unit of a need in
