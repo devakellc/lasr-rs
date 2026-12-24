@@ -1024,3 +1024,45 @@ fn a_clash_beside_a_raster_is_told_once() {
         assert!(refused.contains(".aux.xml"), "{refused}");
     }
 }
+
+/// EN-23: the end of a run works in the memory that the chunks leave. Without any it holds
+/// one tile at a time, and each is in the file before the next is read; a run is asked
+/// whether it goes on before each.
+#[test]
+fn a_raster_is_written_in_the_memory_that_is_left() {
+    let way = Way {
+        threads: 4,
+        budget: 1,
+        keep_going: false,
+    };
+    // Of 4 by 2 tiles, as many as four threads take at once, all with values.
+    const TILES: usize = 8;
+    let raster = |output: &str| {
+        json!({"algoname": "rasterize", "res": 0.1, "window": 5, "method": "max",
+            "uid": "r", "output": output})
+    };
+    for is_cog in [false, true] {
+        let dir = Dir::new();
+        let output = dir.text("a.tif");
+        let stages = match is_cog {
+            true => json!([raster(""),
+                {"algoname": "write_cog", "connect": "r", "output": output}]),
+            false => json!([raster(&output)]),
+        };
+        let text = super::made::text(&super::made::tiles(), &json!({}), &stages);
+        let lengths = Mutex::new(std::collections::BTreeSet::new());
+        let look = || {
+            let entries = std::fs::read_dir(&dir.0).unwrap().map(Result::unwrap);
+            let sizes = entries.filter_map(|entry| Some(entry.metadata().ok()?.len()));
+            lengths.lock().unwrap().extend(sizes.max());
+            false
+        };
+        let made = made(std::str::from_utf8(&text).unwrap(), &dir, way, &look).well();
+        if !is_cog {
+            let tiles = made.image("a.tif").size.map(|n| n.div_ceil(512));
+            assert_eq!(tiles, [4, 2]);
+        }
+        let lengths = lengths.into_inner().unwrap();
+        assert!(lengths.len() >= TILES, "cog {is_cog}: {lengths:?}");
+    }
+}

@@ -424,4 +424,24 @@ mod tests {
             });
         }
     }
+
+    /// EN-23: the scratch files of all stages count, for the store of the raster and for the
+    /// overviews of each COG.
+    #[test]
+    #[cfg_attr(miri, ignore = "it needs the file system")]
+    fn the_scratch_files_of_all_stages_are_told() {
+        let of = |cogs: usize| {
+            let names = ["c.tif", "d.tif"];
+            let mut stages = vec![raster("r", "a.tif")];
+            stages.extend(names[..cogs].iter().map(|name| cog("r", name)));
+            let mut scratch = 0;
+            planned(&json!(stages), |plan| {
+                scratch = Outlook::new(plan, 16 * MIB, 16).unwrap().ending.scratch;
+            });
+            scratch
+        };
+        let [store, one, two] = [0, 1, 2].map(of);
+        assert!(store > 0 && one > store, "{store} {one}");
+        assert_eq!(two - one, one - store);
+    }
 }

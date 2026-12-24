@@ -1292,3 +1292,67 @@ fn each_cell_counts_once() {
     let made = made(&document.to_string(), &dir, WAYS[0], &|| false).well();
     assert!((230..300).contains(&counted(&made)), "{:?}", made.warnings);
 }
+
+/// ST-11: the warning counts the cells of the raster of the run, which a `write_cog` writes,
+/// also when the chunks write files of their own, whose borders have some cells twice.
+#[test]
+fn the_cells_that_are_not_sure_count_once_beside_files_of_the_chunks() {
+    let tiles = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let of = |output: &str, with_cog: bool| {
+        let made = in_ways(&FAR, &|dir| {
+            let mut stages = vec![
+                json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+                    "uid": "t"}),
+                json!({"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                    "output": dir.text(output)}),
+            ];
+            if with_cog {
+                stages.push(json!({"algoname": "write_cog", "connect": "r",
+                    "output": dir.text("cog.tif")}));
+            }
+            // Cells of 1 m lie across the borders of chunks of 20.5 m.
+            let catalog = json!({"chunk": 20.5, "buffer": 2});
+            String::from_utf8(text_of(&tiles, &catalog, &json!(stages))).unwrap()
+        });
+        counted(&made)
+    };
+    let of_run = of("a.tif", false);
+    assert!(of_run > 0);
+    assert_eq!(of("*_a.tif", true), of_run);
+    // Else the case shows nothing.
+    assert_ne!(of("*_a.tif", false), of_run);
+}
+
+/// With `independent_files` a filter of a triangulation leaves its cells to the ranks: where
+/// the first of two files over one area has no value, the other one gives it.
+#[test]
+fn a_filter_of_independent_files_fills_the_holes_of_one_from_the_other() {
+    let from = Dir::new();
+    let corners = [[0, 0, 0], [10_000, 0, 0], [0, 6000, 0], [10_000, 6000, 0]];
+    let files = [("a.las", 60), ("b.las", 600)].map(|(name, count)| {
+        let points = [&corners[..], &scattered(count)].concat();
+        std::fs::write(from.0.join(name), las(&points)).unwrap();
+        from.text(name)
+    });
+    let of = |files: &[String]| {
+        let made = in_ways(&FAR, &|dir| {
+            let stages = json!([
+                {"algoname": "triangulate", "max_edge": 12, "use_attribute": "Z", "uid": "t"},
+                {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r", "output": ""},
+                {"algoname": "focal", "connect": "r", "size": 3, "fun": "mean",
+                    "output": dir.text("f.tif")},
+            ]);
+            let catalog = json!({"independent_files": true});
+            String::from_utf8(text_of(files, &catalog, &stages)).unwrap()
+        });
+        made.image("f.tif").bands.remove(0).1
+    };
+    let [first, other, both] = [&files[..1], &files[1..], &files[..]].map(of);
+    let mut filled = 0;
+    for ((first, other), both) in first.iter().zip(&other).zip(&both) {
+        let expected = if *first == NODATA { other } else { first };
+        filled += u32::from(expected != first);
+        assert_eq!(both, expected);
+    }
+    assert!(filled > 100, "{filled}");
+}
