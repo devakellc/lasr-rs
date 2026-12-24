@@ -13,8 +13,9 @@ standard error and does not hide the others; the exit status is then 1.
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
 `remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
-find the ground (`classify_with_csf`), and `summarise`, `info` and `nothing`. A
-pipeline with another stage is refused before anything is read.
+move them by a matrix (`load_matrix` and `transform_with` it), that find the ground
+(`classify_with_csf`), and `summarise`, `info`, `nothing` and `write_las`. A pipeline
+with another stage is refused before anything is read.
 
 ```sh
 lasr info tiles/ --json
@@ -33,10 +34,29 @@ A pipeline is a JSON file, as lasR writes it:
   {"algoname": "summarise", "filter": ["Classification == 2"]}]}
 ```
 
+`write_las` writes LAS or LAZ, by the extension: one file for each chunk when
+the name has a `*`, which the name of the chunk replaces, and otherwise one for
+the run. This cuts two files of the repository into chunks of 50 m, and writes a
+LAZ file of each chunk that has points beside noise. `clipped/` is made:
+
+```sh
+cat > clip.json <<'END'
+{"pipeline": [
+  {"algoname": "build_catalog", "files": ["tests/data/synthetic/edges/tiles/"],
+   "chunk": 50},
+  {"algoname": "reader"},
+  {"algoname": "write_las", "filter": ["Classification != 7"],
+   "output": "clipped/*.laz"}]}
+END
+lasr run clip.json
+```
+
 The result goes to standard output, or to the file of `--result`; progress,
 warnings and errors go to standard error. The exit status is 0 when all went
 well, 1 when the run or a chunk failed, 2 when the pipeline is refused, and 130,
-143 or 129 after a signal. `lasr help` lists the options.
+143 or 129 after a signal. `lasr help` lists the options. `--memory` is what a
+run plans with, not a limit that holds: the process can take more, up to a third
+more of 1 GiB in what was measured.
 
 ## Documents
 

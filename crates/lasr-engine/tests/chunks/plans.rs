@@ -109,6 +109,7 @@ fn every_case_of_the_small_fixtures_is_planned() {
         "defect_truncated_last_record",
         "edit_attribute_missing",
         "filter_text_after_number",
+        "load_matrix_check",
         "summarise_las15",
         "summarise_metrics_name_tail",
         "write_las_gps_adjusted_first",
@@ -204,6 +205,21 @@ fn a_chunk_that_stays_whole_says_why() {
         Some(Whole::Stage(stage, KeepsChunks::ValuePerChunk)) => {
             assert_eq!(stage.algoname, "summarise");
         }
+        other => panic!("{other:?}"),
+    }
+    // After a matrix a raster runs over the one chunk, which stays one.
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    let moved = json!([
+        {"algoname": "load_matrix", "uid": "m", "matrix": identity},
+        {"algoname": "transform_with", "connect": "m"},
+        {"algoname": "rasterize", "res": 1, "window": 1, "method": ["z_p50"],
+         "output": "/nowhere/out.tif"},
+    ]);
+    let run = run(&copc, none(), none(), moved).split_at(1);
+    let plan = run.plan();
+    assert_eq!(plan.chunks().len(), 1);
+    match plan.whole(&plan.chunks().get(0).unwrap()) {
+        Some(Whole::Stage(stage, KeepsChunks::Moved)) => assert_eq!(stage.algoname, "rasterize"),
         other => panic!("{other:?}"),
     }
 }

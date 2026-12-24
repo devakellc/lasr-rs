@@ -34,6 +34,10 @@ fn count(value: &Value) -> u64 {
 /// The result of a stage with the values of the golden file. The densities
 /// are left out: the writer computes them.
 fn typed(element: &Value) -> StageResult {
+    if let Some(rows) = element.as_array() {
+        let row = |row: usize| std::array::from_fn(|at| rows[row][at].as_f64().unwrap());
+        return StageResult::Matrix(std::array::from_fn(row));
+    }
     let element = element.as_object().unwrap();
     assert_eq!(element.len(), 1);
     let (key, value) = element.iter().next().unwrap();
@@ -88,7 +92,7 @@ fn typed(element: &Value) -> StageResult {
 /// wrote, byte for byte, the densities computed again.
 #[test]
 fn the_text_is_that_of_the_golden_files() {
-    let mut seen = [0; 3];
+    let (mut seen, mut matrices) = ([0; 3], 0);
     for (name, text) in golden() {
         if super::fuzz_pipeline::waits(&name) {
             continue;
@@ -96,6 +100,10 @@ fn the_text_is_that_of_the_golden_files() {
         let json: Value = serde_json::from_str(&text).unwrap();
         let results: Vec<StageResult> = json.as_array().unwrap().iter().map(typed).collect();
         for result in &results {
+            if matches!(result, StageResult::Matrix(_)) {
+                matrices += 1;
+                continue;
+            }
             seen[match result {
                 StageResult::Summary(_) => 0,
                 StageResult::WriteLas(_) => 1,
@@ -109,6 +117,7 @@ fn the_text_is_that_of_the_golden_files() {
         assert_eq!(made, text, "{name}");
     }
     assert!(seen.iter().all(|&n| n >= 40), "{seen:?}");
+    assert_eq!(matrices, 3);
 }
 
 /// The elements of a golden result are those of the stages of its pipeline
@@ -124,7 +133,10 @@ fn stages_return_the_elements_of_the_golden_files() {
             .as_array()
             .unwrap()
             .iter()
-            .flat_map(|e| e.as_object().unwrap().keys().cloned())
+            .flat_map(|e| match e.as_object() {
+                Some(element) => element.keys().cloned().collect(),
+                None => vec!["a matrix".to_owned()],
+            })
             .collect();
         let pipeline = read(&load(&file)).unwrap().pipeline;
         let expected: Vec<&str> = pipeline
@@ -133,6 +145,7 @@ fn stages_return_the_elements_of_the_golden_files() {
             .filter_map(|stage| match stage.operation() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
+                Operation::LoadMatrix { .. } => Some("a matrix"),
                 Operation::Rasterize { .. } if stage.output().is_some() => Some("rasterize"),
                 _ => None,
             })

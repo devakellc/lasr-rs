@@ -315,12 +315,13 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
     let path = golden::path(FILE);
     let path = path.to_str().unwrap();
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
-    let memory = |resolutions: &[f64]| {
+    let memory = |before: &[Value], resolutions: &[f64]| {
         let mut all = vec![
             json!({"algoname": "build_catalog", "files": [path], "buffer": 5}),
             json!({"algoname": "reader"}),
             json!({"algoname": "nothing", "loop": true}),
         ];
+        all.extend(before.iter().cloned());
         let cloths = resolutions.iter();
         all.extend(cloths.map(|&side| cloth(json!({"cloth_resolution": side}))));
         let text = json!({ "pipeline": all }).to_string();
@@ -333,7 +334,7 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
         let window = plan.window(0, Default::default()).unwrap();
         (bounds, window.chunks[0].as_ref().unwrap().1.memory)
     };
-    let (bounds, without) = memory(&[]);
+    let (bounds, without) = memory(&[], &[]);
     let grown = lasr_core::BoundingBox::new(
         bounds.xmin() - 5.0,
         bounds.ymin() - 5.0,
@@ -349,12 +350,27 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
     assert!(expected > 5_000_000, "{expected}");
     for resolutions in [&[0.1][..], &[0.1, 1.0], &[1.0, 0.1]] {
         // And the columns and masks of 3002 points.
-        let more = memory(resolutions).1 - without;
+        let more = memory(&[], resolutions).1 - without;
         assert!(
             (expected..expected + 200_000).contains(&more),
             "{more} for {expected}"
         );
     }
+    // Where a matrix has moved the points: here to twice the width.
+    let matrix = json!([2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    let moved = [
+        json!({"algoname": "load_matrix", "uid": "m", "matrix": matrix, "check": false}),
+        json!({"algoname": "transform_with", "connect": "m"}),
+    ];
+    let grown = BoundingBox::new(
+        2.0 * bounds.xmin() - 5.0,
+        bounds.ymin() - 5.0,
+        2.0 * bounds.xmax() + 5.0,
+        bounds.ymax() + 5.0,
+    );
+    let wide = csf::memory(&grown.unwrap(), &fine);
+    let more = memory(&moved, &[0.1]).1 - memory(&moved, &[]).1;
+    assert!((wide..wide + 200_000).contains(&more), "{more} for {wide}");
 }
 
 /// EN-24: a cloth over points beyond the box of the chunk counts with what it takes, the
