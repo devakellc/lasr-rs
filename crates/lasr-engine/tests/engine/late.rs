@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use lasr_engine::engine::{Ended, Engine, Message};
 use serde_json::{Value, json};
 
-use super::made::{Dir, Input, data, no_files, pool, run, text};
+use super::made::{Dir, Input, data, no_files, pool, run, text, tiles};
 
 /// Runs, and gives how it ended, its report and what it warned of.
 fn told(input: &Input, threads: usize, keep_going: bool) -> (Ended, Value, Vec<String>) {
@@ -83,6 +83,38 @@ fn points_beside_a_box_are_reported_once() {
             (&outside["points"], &outside["without_owner"]),
             (&json!(4), &json!(2))
         );
+    }
+}
+
+/// DM-6: an attribute that no source has is in the report once, whatever the number
+/// of stages that read it, of chunks and of threads. The plan finds it, and the
+/// engine does not tell it again.
+#[test]
+fn an_attribute_that_is_not_there_is_reported_once() {
+    let metrics = json!({"algoname": "summarise", "metrics": ["nowhere_max"]});
+    let stages = json!([metrics.clone(), metrics]);
+    let input = Input::new(&tiles(), &json!({"chunk": 10}), &stages);
+    let plan = input.plan();
+    assert!(plan.chunks().len() > 1);
+    let of_plan: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
+    for threads in [1, 8] {
+        let told = Mutex::new(0);
+        let tell = |message: Message<'_>| {
+            if let Message::Warning(_) = message {
+                *told.lock().unwrap() += 1;
+            }
+        };
+        let (pool, files) = (pool(threads), no_files());
+        let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
+            settings.tell = &tell;
+            settings.warnings.clone_from(&of_plan);
+        });
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        let report: Value = serde_json::from_str(&ended.report.to_json()).unwrap();
+        let listed = report["warnings"]["listed"].as_array().unwrap();
+        let of_it = listed.iter().filter(|w| w.to_string().contains("nowhere"));
+        assert_eq!(of_it.count(), 1, "{listed:?}");
+        assert_eq!(*told.lock().unwrap(), 0);
     }
 }
 

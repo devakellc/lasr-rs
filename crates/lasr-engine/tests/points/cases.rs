@@ -405,7 +405,7 @@ fn large_fixtures_the_summaries_are_those_of_lasr() {
 /// loaded mode.
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
-fn stop_if_in_a_streaming_run() {
+fn large_fixtures_stop_if_in_a_streaming_run() {
     let of = |id| engine::try_run(id, 2).unwrap().results;
     let mut loaded = of("stop_if_outside");
     // One chunk of the four is left.
