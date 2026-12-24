@@ -160,9 +160,11 @@ impl<'t, 'c> Telling<'t, 'c> {
     }
 
     fn update(&self, state: &mut State) {
+        let Some(progress) = &mut state.progress else {
+            return;
+        };
         state.done.bytes = fetched(self.plan);
-        let (done, at) = (state.done, self.start.elapsed());
-        let updated = state.progress.as_mut().map(|p| p.update(&done, at));
+        let updated = Some(progress.update(&state.done, self.start.elapsed()));
         // It writes to its file no more, by itself.
         self.wrote(state, updated, |_| {});
     }
