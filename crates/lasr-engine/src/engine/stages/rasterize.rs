@@ -29,14 +29,35 @@ const AUX: &str = ".aux.xml";
 /// The stage.
 pub(super) struct Rasterize<'p, 'c> {
     plan: &'p ReadPlan<'c>,
-    filter: Option<&'c StageFilter>,
-    metrics: Metrics,
+    makes: Makes<'c>,
     crs: Option<Crs>,
     keep_going: bool,
     /// The memory of the store of the run.
     limit: u64,
     threads: usize,
     to: To,
+}
+
+/// What makes the cells of the points: one variant for each kind of stage that writes
+/// its raster as `rasterize` does.
+enum Makes<'c> {
+    /// `rasterize`: metrics, of the points that the filter has.
+    Metrics(Metrics, Option<&'c StageFilter>),
+}
+
+impl Makes<'_> {
+    /// The names of the bands.
+    fn names(&self) -> &[String] {
+        match self {
+            Self::Metrics(metrics, _) => metrics.names(),
+        }
+    }
+
+    fn layout(&self, grid: Grid) -> Result<Layout, lasr_core::Error> {
+        match self {
+            Self::Metrics(metrics, _) => metrics.layout(grid),
+        }
+    }
 }
 
 /// Where the cells go.
@@ -110,11 +131,12 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             streams,
             *default_value,
         );
+        let makes = Makes::Metrics(metrics, stage.filter().of_stage());
         let crs = setup.crs()?;
         let owner = setup.name().to_string();
         let chunks = plan.chunks();
         let mut planned = |path: &OutputPath, grid: &Grid| -> Result<_, Refusal> {
-            let file = file_of(path, grid, &metrics, crs.as_ref())?;
+            let file = file_of(path, grid, &makes, crs.as_ref())?;
             for warning in file.warnings() {
                 let warning = warning.to_string();
                 if !warnings.contains(&warning) {
@@ -126,7 +148,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let to = if let Some(path) = plan.outputs().of_run(index) {
             let independent = plan.pipeline().catalog().independent_files;
             let cells = MergedCells::new(chunks, *res, *window, independent)?;
-            let layout = metrics.layout(*cells.grid())?;
+            let layout = makes.layout(*cells.grid())?;
             let file = planned(path, cells.grid())?;
             let aux = file.aux_xml().map(|_| {
                 let mut claims = plan.claims();
@@ -171,7 +193,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             }
             // The files have one CRS, and one warning is enough.
             if let Some((_, path, grid)) = &widest {
-                file_of(path, grid, &metrics, crs.as_ref())?;
+                file_of(path, grid, &makes, crs.as_ref())?;
             }
             let largest = largest.map(|(_, path, grid)| planned(&path, &grid));
             let largest = largest.transpose()?;
@@ -191,7 +213,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 if listed.is_empty() {
                     return Ok(vrt);
                 }
-                let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &metrics, crs.as_ref())?;
+                let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &makes, crs.as_ref())?;
                 // GDAL would read the VRT itself so as well.
                 shown.check_name(path.name())?;
                 for (_, file) in &listed {
@@ -209,8 +231,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         };
         Ok(Some(Self {
             plan,
-            filter: stage.filter().of_stage(),
-            metrics,
+            makes,
             crs,
             keep_going: false,
             limit: 0,
@@ -229,7 +250,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
     }
 
     fn layout(&self, cells: &ChunkCells) -> Result<Layout, Error> {
-        let layout = self.metrics.layout(*cells.grid());
+        let layout = self.makes.layout(*cells.grid());
         layout.map_err(|error| Error::Stage(Box::new(error)))
     }
 
@@ -324,7 +345,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             grids.push(grid.ok_or(Error::Misused("a raster of a chunk without cells"))?);
             names.push(vrt.name_of(files.raster.output())?);
         }
-        let written = vrt_of(&vrt.path, &grids, &self.metrics, self.crs.as_ref());
+        let written = vrt_of(&vrt.path, &grids, &self.makes, self.crs.as_ref());
         let written = written.map_err(|error| Error::Run(Box::new(error)))?;
         let raster = run.files().create(&vrt.path).map_err(of_output)?;
         let mut raster = BufWriter::with_capacity(1 << 16, raster);
@@ -377,21 +398,21 @@ impl<'p, 'c> Rasterize<'p, 'c> {
 fn file_of(
     path: &OutputPath,
     grid: &Grid,
-    metrics: &Metrics,
+    makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<GeoTiffPlan, lasr_io::Error> {
     let location = Location::Local(PathBuf::from(path.name()));
-    GeoTiffPlan::new(&location, grid, metrics.names().iter().cloned(), crs)
+    GeoTiffPlan::new(&location, grid, makes.names().iter().cloned(), crs)
 }
 
 fn vrt_of<'a>(
     path: &OutputPath,
     grids: impl IntoIterator<Item = &'a Grid, IntoIter: Clone>,
-    metrics: &Metrics,
+    makes: &Makes<'_>,
     crs: Option<&Crs>,
 ) -> Result<VrtPlan, lasr_io::Error> {
     let location = Location::Local(PathBuf::from(path.name()));
-    VrtPlan::new(&location, grids, metrics.names().iter().cloned(), crs)
+    VrtPlan::new(&location, grids, makes.names().iter().cloned(), crs)
 }
 
 impl Mosaic {
@@ -645,14 +666,15 @@ impl Execute for Rasterize<'_, '_> {
         let Some(cells) = self.cells(chunk.plan())? else {
             return Ok(Vec::new());
         };
+        let Makes::Metrics(metrics, filter) = &self.makes;
         let cloud = Cloud {
             points,
-            filter: self.filter,
-            metrics: &self.metrics,
+            filter: *filter,
+            metrics,
             layout: &self.layout(&cells)?,
             cells: &cells,
         };
-        if self.metrics.streams() {
+        if metrics.streams() {
             return Ok(cloud.streamed(matches!(self.to, To::Run(_))));
         }
         let runner = chunk.runner();
@@ -700,7 +722,7 @@ impl Execute for Rasterize<'_, '_> {
             return Ok(Made::default());
         };
         let grid = store.layout().grid();
-        let file = file_of(path, grid, &self.metrics, self.crs.as_ref())?;
+        let file = file_of(path, grid, &self.makes, self.crs.as_ref())?;
         let aux = aux.get(chunk.plan().place()).and_then(Option::as_ref);
         let runner = chunk.runner();
         let to = (chunk.files(), runner.pool());
