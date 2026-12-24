@@ -13,6 +13,10 @@ use crate::plan::{Buffer, Chunk, Chunks, Core};
 /// what `snap` allows at every other line (DM-29, V287).
 const ON_THE_EDGE: f64 = 1e-6;
 
+/// How many cells the window of one point can meet along a row more than that of
+/// another: one by where it lies in its cell, and one by the rounding at each end.
+pub(super) const SPREAD: u32 = 3;
+
 /// A rectangle of cells of a grid.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Block {
@@ -375,6 +379,34 @@ impl ChunkCells {
         let [rows, cols] = square_of(&self.frame, self.half, &point);
         let without = |ends: [i64; 2]| ends.map(|v| v.saturating_sub(i64::from(self.margin)));
         Block::clipped(&self.grid, without(rows), without(cols)).shared(&self.hull)
+    }
+
+    /// The first and the last row and column of the cells that a point counts in, all
+    /// included: its own ([`cell`](Self::cell)), or those of its
+    /// [`window`](Self::window), of which some can lie beyond [`block`](Self::block).
+    /// `None` when all do.
+    #[inline]
+    pub(super) fn met(&self, x: f64, y: f64) -> Option<[[i64; 2]; 2]> {
+        if !self.has_window() {
+            let cell = self.cell(x, y).filter(|&cell| self.hull.contains(cell))?;
+            return Some([cell.row, cell.col].map(|at| [i64::from(at); 2]));
+        }
+        let point = BoundingBox::new(x, y, x, y).ok()?;
+        let margin = i64::from(self.margin);
+        let ends = square_of(&self.frame, self.half, &point);
+        let ends = ends.map(|ends| ends.map(|at| at.saturating_sub(margin)));
+        let meets = |[first, last]: [i64; 2], of: &Range<u32>| {
+            first < i64::from(of.end) && last >= i64::from(of.start)
+        };
+        let is_met = meets(ends[0], &self.hull.rows) && meets(ends[1], &self.hull.cols);
+        is_met.then_some(ends)
+    }
+
+    /// Every point counts in at least as many cells along a row, and along a column, and
+    /// in no more than [`SPREAD`] others.
+    pub(super) fn least_met(&self) -> u32 {
+        // Saturates.
+        ((2.0 * self.half / self.frame.resolution()).floor() as u32).max(1)
     }
 
     /// Whether points count in the cells of a window and not in one.
