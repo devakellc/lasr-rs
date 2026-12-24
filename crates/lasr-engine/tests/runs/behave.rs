@@ -419,82 +419,92 @@ impl Reached {
     }
 }
 
-/// A file with an index is damaged behind all that the first chunk needs. Whether
-/// that chunk decodes for the others, or reads by itself beside one that does, it is
-/// sound, and the others fail: what fails is what a chunk needs, whoever decodes it.
+/// Which chunks of a run fail, when the first is done before the second begins, or
+/// begins once the second decodes for all and is over before that goes on.
+fn failed(input: &Input, is_late: bool, threads: usize) -> (Vec<usize>, Option<u64>) {
+    let reached = Reached::default();
+    let act = |step: &str, chunk: usize, _: u64| {
+        match (step, chunk) {
+            ("begin", 0) if is_late => reached.wait(1, "take"),
+            ("take", 1) if is_late => {
+                reached.tell(1, "take");
+                // Two run at once: the third begins when the first is over.
+                reached.wait(2, "begin");
+            }
+            ("begin", 2) => reached.tell(2, "begin"),
+            _ => {}
+        }
+        Ok(())
+    };
+    let settings = RunSettings {
+        cursor_points: 100,
+        ..RunSettings::default()
+    };
+    let pool = pool(threads);
+    let mut runner = Runner::new(&pool, 1 << 30);
+    runner.keep_going = true;
+    runner.most = std::num::NonZeroUsize::new(1 + usize::from(is_late)).unwrap();
+    let run = run(&input.plan(), &runner, settings, &[], &Do { act });
+    assert!(run.outcome.error.is_none(), "{:?}", run.outcome.error);
+    let failed = run.outcome.failed.iter().map(|(chunk, _)| *chunk);
+    (failed.collect(), run.outcome.results[0])
+}
+
+/// A file with an index is damaged somewhere behind the first points. Whether the
+/// first chunk decodes for the others, or reads by itself beside one that does, it
+/// fails only when it needs a batch that cannot be read (EN-43).
 #[test]
 fn what_fails_does_not_depend_on_who_decodes() {
     let directory = directory();
     let data = strips_file(6000);
     let index = index(&las(data.clone()), ([1000.0, 2000.0, 0.0], 32.0));
-    // Points up to X = 993, on both sides of the damage, which begins at X = 1008,
-    // and behind it.
-    let queries = json!({"xmin": [990.0, 1000.0, 1015.0], "ymin": vec![1990.0; 3],
+    // The first 600 points; some on both sides of X = 1000; some at the end.
+    let queries = json!({"xmin": [990.0, 991.0, 1015.0], "ymin": vec![1990.0; 3],
         "xmax": [993.0, 1018.0, 1019.0], "ymax": vec![2020.0; 3]});
-    for has_table in [false, true] {
-        let mut laz = laz_in_chunks(&data, 10_000);
-        let start = u32::from_le_bytes(laz[96..100].try_into().unwrap()) as usize;
-        let table = i64::from_le_bytes(laz[start..start + 8].try_into().unwrap()) as usize;
-        let at = start + (table - start) * 6 / 10;
-        if has_table {
-            laz[at..table].fill(0xFF);
-        } else {
-            // It ends there: other bytes could give points before they give an error,
-            // and those would speak against the index.
-            laz = without_table(laz);
-            laz.truncate(at);
-        }
-        let path = directory.0.join(format!("{has_table}.laz"));
-        std::fs::write(&path, laz).unwrap();
+    let laz = laz_in_chunks(&data, 10_000);
+    let start = u32::from_le_bytes(laz[96..100].try_into().unwrap()) as usize;
+    let table = i64::from_le_bytes(laz[start..start + 8].try_into().unwrap()) as usize;
+    let at = |percent: usize| start + (table - start) * percent / 100;
+    let write = |name: String, bytes: &[u8]| {
+        let path = directory.0.join(name);
+        std::fs::write(&path, bytes).unwrap();
         std::fs::write(path.with_extension("lax"), &index).unwrap();
         let files = [path.to_str().unwrap().to_owned()];
-        for streams in [true, false] {
-            let of = pipeline(&files, &json!({}), &queries, &stages(streams, false));
-            let input = Input::of(of);
-            // The first chunk is done before another begins, or begins only once the
-            // second decodes for all, and is done before that goes on. A piece in one
-            // job has nothing to wait in.
-            let orders: &[bool] = if has_table || !streams {
-                &[false]
-            } else {
-                &[false, true]
-            };
-            for (&is_late, threads) in orders.iter().flat_map(|o| [(o, 1), (o, 4)]) {
-                let reached = Reached::default();
-                let act = |step: &str, chunk: usize, _: u64| {
-                    match (step, chunk) {
-                        ("begin", 0) if is_late => reached.wait(1, "take"),
-                        ("begin", 1 | 2) if !is_late => reached.wait(0, "end"),
-                        ("begin", 2) => reached.wait(1, "take"),
-                        ("take", 1) if is_late => {
-                            reached.tell(1, "take");
-                            reached.wait(0, "end");
-                        }
-                        ("end", 0) => reached.tell(0, "end"),
-                        _ => {}
-                    }
-                    Ok(())
-                };
-                let settings = RunSettings {
-                    cursor_points: 100,
-                    ..RunSettings::default()
-                };
-                let pool = pool(threads);
-                let mut runner = Runner::new(&pool, 1 << 30);
-                runner.keep_going = true;
-                runner.most = std::num::NonZeroUsize::new(3).unwrap();
-                let run = run(&input.plan(), &runner, settings, &[], &Do { act });
-                let what = format!("table {has_table}, streams {streams}, late {is_late}");
-                assert!(
-                    run.outcome.error.is_none(),
-                    "{what}: {:?}",
-                    run.outcome.error
-                );
-                let failed: Vec<usize> = run.outcome.failed.iter().map(|(c, _)| *c).collect();
-                assert_eq!(failed, [1, 2], "{what} {:?}", run.outcome.failed);
-                assert_eq!(run.outcome.results[0], Some(600), "{what}");
+        let stages = stages(true, false);
+        Input::of(pipeline(&files, &json!({}), &queries, &stages))
+    };
+    // Read in one pass, and at an end somewhere: other bytes could give points
+    // before they give an error, and those would speak against the index.
+    let mut sound = BTreeSet::new();
+    for percent in [6, 9, 11, 12, 13, 60] {
+        let cut = &without_table(laz.clone())[..at(percent)];
+        let input = write(format!("{percent}.laz"), cut);
+        let first = failed(&input, false, 1);
+        let is_sound = !first.0.contains(&0);
+        assert_eq!(first.1, is_sound.then_some(600), "{percent}");
+        assert_eq!(first.0[usize::from(!is_sound)..], [1, 2], "{percent}");
+        for (is_late, threads) in [(false, 4), (true, 1), (true, 4)] {
+            if is_late && !is_sound && percent < 10 {
+                // The second has no point to stop at.
+                continue;
             }
+            let other = failed(&input, is_late, threads);
+            assert_eq!(first, other, "{percent} {is_late} {threads}");
         }
+        sound.insert(is_sound);
+    }
+    assert_eq!(
+        sound.len(),
+        2,
+        "the damage was on one side of the edge alone"
+    );
+    // In one job: the whole piece cannot be decoded, and what the index names for
+    // the first chunk can.
+    let mut damaged = laz.clone();
+    damaged[at(60)..table].fill(0xFF);
+    let input = write("table.laz".into(), &damaged);
+    for threads in [1, 4] {
+        assert_eq!(failed(&input, false, threads), (vec![1, 2], Some(600)));
     }
 }
 
