@@ -221,7 +221,7 @@ fn a_full_disk_ends_the_run_and_leaves_no_file() {
             let what = if memory == LITTLE {
                 "a scratch file"
             } else {
-                name
+                "_count.tif"
             };
             assert!(error.contains(what), "{id} {memory}: {error}");
             let left = BTreeMap::from([(name.to_owned(), b"before".to_vec())]);

@@ -1257,6 +1257,10 @@ What P2b-1b leaves to the parts that build on it:
   made in `finish` and committed in `result`. `Rasterize::commit_files` gives a
   raster its name, with what lies beside it. The cases of P2b-3 that need no VRT
   pass already (`tests/rasters/runs.rs`).
+- Phase 3. A `rasterize` gives later stages nothing yet: one without an output
+  does no work. The raster window of a chunk for them (EN-32) is the patch that
+  `points` makes, with `ChunkCells::block` around it; its type is to be written
+  with the first stage that is connected to one.
 - Every stage that makes other points of those it gets, and does not only take
   some out or change attributes, gives them their places again
   (`PointCloud::set_source_places`), or says that a `rasterize` after it uses its
