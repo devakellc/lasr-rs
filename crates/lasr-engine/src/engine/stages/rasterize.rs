@@ -87,7 +87,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let extension = Path::new(output).extension();
         let ends = |with: &str| extension.is_some_and(|end| end.eq_ignore_ascii_case(with));
         if ends("vrt") {
-            return Err("this version of lasr-rs does not write a VRT yet".into());
+            let reason = "this version of lasr-rs does not run this stage yet for a .vrt output";
+            return Err(reason.into());
         }
         if !ends("tif") && !ends("tiff") {
             // GDAL takes the format from it for lasR (OQ-316).

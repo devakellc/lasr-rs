@@ -198,7 +198,9 @@ version = "0.0.0"
 dependencies = [
  "lasr-engine",
  "lexopt",
+ "miniz_oxide",
  "rustls",
+ "serde_json",
 ]
 
 [[package]]

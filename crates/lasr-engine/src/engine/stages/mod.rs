@@ -1,7 +1,9 @@
 //! The stages of lasr-rs, each an [`Execute`]. To build one: a module
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
+mod attributes;
 mod delete;
+mod info;
 mod rasterize;
 mod summarise;
 
@@ -70,8 +72,13 @@ pub(super) fn made<'p, 'c: 'p>(
 ) -> Result<Slot<'p>, Refused> {
     let operation = setup.stage().operation();
     Ok(match operation {
-        // Done by the reading, by the plan and by `StageRun::crs`.
-        Operation::Reader(_) | Operation::StopIf(_) | Operation::SetCrs { .. } => None,
+        // Done by the reading, by the plan and by `StageRun::crs`. A `nothing` has the
+        // points read by its description, and costs nothing here (QR-1).
+        Operation::Reader(_)
+        | Operation::StopIf(_)
+        | Operation::SetCrs { .. }
+        | Operation::Nothing { .. } => None,
+        Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
         Operation::Rasterize { .. } => {
@@ -82,7 +89,15 @@ pub(super) fn made<'p, 'c: 'p>(
             })?;
             stage.and_then(some)
         }
-        _ => {
+        Operation::EditAttribute { attribute, value } => {
+            some(attributes::edit(setup, attribute, *value))
+        }
+        Operation::AddAttribute(_)
+        | Operation::AddRgb
+        | Operation::RemoveAttributes(_)
+        | Operation::RemoveRgb
+        | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::WriteLas { .. } => {
             return Err(Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

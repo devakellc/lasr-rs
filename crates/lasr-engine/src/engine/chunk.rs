@@ -382,11 +382,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let place = chunk.plan().place();
         let outputs = self.plan.outputs();
         let stages = 0..states.len();
-        let files = || {
-            stages
-                .clone()
-                .filter_map(|stage| outputs.of_chunk(stage, place))
-        };
+        let files = || (stages.clone()).filter_map(|stage| outputs.of_chunk(stage, place));
         if files().any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
@@ -398,7 +394,6 @@ impl<'e> Stages for Work<'e, '_, '_> {
             let of = self.of(chunk, stage, Some(&products), &warnings);
             self.timed(stage, &mut counted[stage], || state.merge(&of))?;
         }
-        files().for_each(|file| self.files.settle(file));
         self.telling.stages(place, &counted);
         let warnings = std::mem::take(&mut *lock(&warnings));
         // Asked here, once: at the output it is asked for under a lock.
@@ -417,6 +412,9 @@ impl<'e> Stages for Work<'e, '_, '_> {
             warnings,
             held,
         };
-        chunk.runner().push(self.joined, made)
+        chunk.runner().push(self.joined, made)?;
+        // Last: the entry of a chunk that fails names the files that it committed.
+        files().for_each(|file| self.files.settle(file));
+        Ok(())
     }
 }

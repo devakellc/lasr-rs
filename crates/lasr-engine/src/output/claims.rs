@@ -35,7 +35,7 @@ impl OutputPath {
 
     /// Whether it is no regular file but a terminal, a pipe or a device, which
     /// is written to and never replaced. Only a text can be one.
-    pub(super) fn in_place(&self) -> bool {
+    pub fn in_place(&self) -> bool {
         self.in_place
     }
 

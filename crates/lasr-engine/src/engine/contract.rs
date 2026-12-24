@@ -74,7 +74,9 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// [`join`](Self::join) gets the output of each chunk in the order of the chunks,
 /// while the run goes on. When the last has ended and no error ended the run,
 /// [`finish`](Self::finish) is called for each stage, then [`result`](Self::result)
-/// for each, on the thread that started the run.
+/// for each, on the thread that started the run. An error of [`prepare`](Self::prepare),
+/// `join`, `finish` or `result`, or a panic in one, ends the run, also with
+/// `--keep-going`.
 ///
 /// A stage that changes the points of a chunk and does nothing else is a [`Points`].
 pub trait Execute: Sync {

@@ -290,17 +290,28 @@ fn the_places_of_the_sources_stay_with_the_points() {
             });
             made.image("a.tif")
         };
-        let of = |files| {
+        let of = |files, before: &[Value]| {
             in_two_ways(&|dir| {
                 let stage = json!({"algoname": "rasterize", "res": 2, "window": 2,
                     "method": method, "output": dir.text("a.tif")});
-                over(files, json!({"chunk": 10}), json!([stage]))
+                over(
+                    files,
+                    json!({"chunk": 10}),
+                    json!([before, &[stage]].concat()),
+                )
             })
         };
-        let all = of(["coarse.las", "fine.las"]);
-        // The same points, read by nodes.
-        let nodes = of(["coarse.las", "fine.copc.laz"]);
+        let all = of(["coarse.las", "fine.las"], &[]);
+        // The same points, read by nodes, and with other attributes.
+        let nodes = of(["coarse.las", "fine.copc.laz"], &[]);
         assert!(all.files == nodes.files, "{method}");
+        let changes = [
+            json!({"algoname": "add_rgb"}),
+            json!({"algoname": "remove_attribute", "name": "Intensity"}),
+            json!({"algoname": "edit_attribute", "attribute": "UserData", "value": 1}),
+        ];
+        let changed = of(["coarse.las", "fine.las"], &changes);
+        assert!(all.files == changed.files, "{method}");
         let chunks = filtered(10.0, false);
         assert!(chunks == filtered(0.0, false), "{method}");
         assert!(chunks == filtered(10.0, true), "{method}");
@@ -543,7 +554,7 @@ fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
     for (name, res, why) in [
         ("a.tif", 1e-7, "cells"),
         ("*_a.tif", 1e-7, "cells"),
-        ("a.vrt", 5.0, "VRT"),
+        ("a.vrt", 5.0, ".vrt"),
         ("a.asc", 5.0, ".tif"),
         ("a", 5.0, ".tif"),
     ] {

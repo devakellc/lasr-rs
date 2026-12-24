@@ -286,6 +286,39 @@ pub fn fsync(file: &std::fs::File) -> std::io::Result<()> {
     }
 }
 
+/// Raises the number of files that the process may have open, connections
+/// included, to the most that the system lets it ask for (IO-5, D230). For a
+/// program, when it starts and before it opens a file; a library leaves the
+/// limits to the process that calls it. Windows has no such limit. When the
+/// system refuses, the limit stays as it was, which is enough for a run.
+pub fn raise_open_files() {
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: the pointer is valid for the structure that the call writes.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &raw mut limit) } != 0 {
+            return;
+        }
+        // macOS gives more than it takes, no limit at all: 10,240 it takes.
+        for most in [limit.rlim_max, limit.rlim_max.min(10_240)] {
+            if limit.rlim_cur >= most {
+                return;
+            }
+            let raised = libc::rlimit {
+                rlim_cur: most,
+                rlim_max: limit.rlim_max,
+            };
+            // SAFETY: the pointer is valid for the structure that the call reads.
+            if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const raised) } == 0 {
+                return;
+            }
+        }
+    }
+}
+
 /// The handler of the signals of Unix.
 #[cfg(unix)]
 mod signal {

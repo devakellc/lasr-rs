@@ -22,6 +22,7 @@
 mod attributes;
 mod boxes;
 mod checks;
+mod depths;
 mod error;
 mod pieces;
 mod share;
@@ -41,13 +42,15 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 
 use crate::describe::{Description, Files, KeepsChunks, Product, describe};
 use crate::output::Claims;
-use crate::pipeline::{Operation, Pipeline, Query, StageName, StopCondition};
+use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
 pub use boxes::{PieceBoxes, StoredBox};
 pub use checks::Outputs;
+pub(crate) use checks::change;
+pub(crate) use depths::Depths;
 pub use error::{GpsSources, ReadError, ReadWarning};
 pub use pieces::{FilePiece, MAX_PIECES};
 pub use units::{
@@ -344,8 +347,9 @@ impl<'c> ReadPlan<'c> {
         Ok(plan)
     }
 
-    /// Reads the headers of the sources that chunks read, and refuses a depth
-    /// limit where one has no octree.
+    /// Reads the headers of the sources that chunks read, and that of the first of
+    /// the catalog when its CRS is not known and a stage needs it (DM-39). Refuses a
+    /// depth limit where a source that is read has no octree.
     fn fill(&self) -> Result<(), ReadError> {
         let mut read = vec![false; self.slots.len()];
         for chunk in self.chunks.iter().filter(|chunk| self.reads(chunk)) {
@@ -353,7 +357,10 @@ impl<'c> ReadPlan<'c> {
                 read[source.index] = true;
             }
         }
-        self.catalog.fill_those(self.sources, |index| read[index])?;
+        let first = self.catalog.sources().first();
+        let first = first.is_some_and(|source| !source.is_crs_known()) && self.uses_crs();
+        let wanted = |index| read[index] || (first && index == 0);
+        self.catalog.fill_those(self.sources, wanted)?;
         // The hierarchy of a local dataset is read whole before its first chunk
         // (D133): now, so that a damaged page shows before a file is written.
         for index in (0..read.len()).filter(|&index| read[index]) {
@@ -390,6 +397,30 @@ impl<'c> ReadPlan<'c> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a stage puts the CRS of the catalog in what it gives: one before every
+    /// `set_crs`, which replaces it.
+    fn uses_crs(&self) -> bool {
+        let operations = self.pipeline.stages().iter().map(Stage::operation);
+        let mut before = operations.take_while(|o| !matches!(o, Operation::SetCrs { .. }));
+        before.any(|operation| match operation {
+            Operation::Info
+            | Operation::Summarise { .. }
+            | Operation::WriteLas { .. }
+            | Operation::Rasterize { .. } => true,
+            Operation::Reader(_)
+            | Operation::Nothing { .. }
+            | Operation::StopIf(_)
+            | Operation::SetCrs { .. }
+            | Operation::DeletePoints
+            | Operation::EditAttribute { .. }
+            | Operation::AddAttribute(_)
+            | Operation::RemoveAttributes(_)
+            | Operation::KeepAttributes(_)
+            | Operation::AddRgb
+            | Operation::RemoveRgb => false,
+        })
     }
 
     /// Counts the chunks that read each source.
@@ -543,6 +574,17 @@ impl<'c> ReadPlan<'c> {
     /// What opens the sources.
     pub fn sources(&self) -> &'c ByteSources {
         self.sources
+    }
+
+    /// The memory that the I/O layer takes of the budget (EN-23): none when every
+    /// source is a local file, which is read without it.
+    pub(crate) fn io_memory(&self) -> u64 {
+        let mut sources = self.catalog.sources().iter();
+        if sources.any(|source| source.location().is_remote()) {
+            self.sources.settings().scheduler.reserved_bytes()
+        } else {
+            0
+        }
     }
 
     /// The mode of the run.
@@ -773,7 +815,7 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// The source that decides the schema of a chunk by itself (DM-9).
-    fn first_of(chunk: &Chunk) -> usize {
+    pub(crate) fn first_of(chunk: &Chunk) -> usize {
         let sources = chunk.sources();
         let first = sources.iter().find(|s| s.core).or(sources.first());
         // A chunk reads a source at least: that of its file, square or query.

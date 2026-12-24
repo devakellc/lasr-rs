@@ -8,8 +8,6 @@
 
 use std::collections::BTreeMap;
 
-use lasr_core::crs::GeoKeyDirectory;
-
 pub const SIDE: usize = 512;
 
 /// The values of a tag, as numbers or as text.
@@ -231,14 +229,10 @@ impl<'a> Tiff<'a> {
         [tie[3], tie[4], scale[0]]
     }
 
-    /// The key directory.
-    pub fn keys(&self) -> Option<GeoKeyDirectory> {
+    /// The bytes of the key directory.
+    pub fn keys(&self) -> Option<Vec<u8>> {
         self.tags.get(&34735)?;
-        let bytes: Vec<u8> = self
-            .integers(34735)
-            .iter()
-            .flat_map(|&v| (v as u16).to_le_bytes())
-            .collect();
-        Some(GeoKeyDirectory::parse(&bytes).unwrap())
+        let words = self.integers(34735).iter();
+        Some(words.flat_map(|&v| (v as u16).to_le_bytes()).collect())
     }
 }

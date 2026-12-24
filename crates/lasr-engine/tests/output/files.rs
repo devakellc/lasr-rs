@@ -517,4 +517,27 @@ mod unix {
         assert!(files.end().not_removed.is_empty());
         assert_eq!(dir.list(), ["d/"]);
     }
+
+    /// A discarded file that could not be removed is tried again at the end, and is
+    /// not one of those that the user asked to keep.
+    #[test]
+    fn a_discarded_file_that_stays_is_not_kept() {
+        let dir = Dir::new();
+        let files = OutputFiles::new(true, None).unwrap();
+        let file = files.create(&dir.output("new/a.las")).unwrap();
+        let mode = |mode| {
+            std::fs::set_permissions(dir.path("new"), Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o555);
+        if std::fs::write(dir.path("new/probe"), "").is_ok() {
+            return;
+        }
+        file.discard();
+        let left = files.end();
+        assert_eq!((left.kept.len(), left.not_removed.len()), (0, 1));
+        mode(0o755);
+        let left = files.end();
+        assert_eq!((left.kept.len(), left.not_removed.len()), (0, 0));
+        assert!(dir.list().is_empty());
+    }
 }
