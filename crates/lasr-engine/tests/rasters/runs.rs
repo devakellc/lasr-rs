@@ -1,7 +1,7 @@
 //! `rasterize` on the engine: the files that it writes.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use lasr_core::{BoundingBox, Grid, PointCloud};
@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::corpus::{self, CASES, Image, LARGE_CASES, is_as_lasr};
 use super::golden::{self, Manifest};
-use super::made::{Dir, Input, data, pool, run};
+use super::made::{Dir, Input, data, hooked, pool, run};
 use super::tiff::Tiff;
 
 /// How a run goes.
@@ -125,10 +125,61 @@ pub fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// `interrupted` says whether the run got a signal. How often it is asked goes by the time:
+/// [`stopped_at`] stops a run at a step.
 pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
     let input = Input::of(text.as_bytes());
     let plan = input.plan();
     let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
+    ran(engine, dir, way, interrupted)
+}
+
+/// A stage for the pipelines of [`stopped_at`], right after the reader.
+pub fn steps() -> Value {
+    json!({"algoname": "filter", "filter": ["Z < 0"]})
+}
+
+/// A run that gets a signal once so many steps are behind it, and how many there were. They
+/// are what has happened, and as many in every run of a document, however long it takes:
+/// for each chunk the calls of [`steps`] that come once, and after the last chunk, when
+/// nothing waits any more, each time that the engine and its stages ask for a signal. The
+/// last of these is before the first file gets its name, so that a run ends at any step.
+pub fn stopped_at(at: u32, text: &str, dir: &Dir, way: Way) -> (Made, u32) {
+    let input = Input::of(text.as_bytes());
+    let plan = input.plan();
+    let (steps, are_joined) = (AtomicU32::new(0), AtomicBool::new(false));
+    let call = |call: &'static str, _: Option<&StageChunk<'_>>| {
+        if ["begin", "end", "commit", "merge", "join", "finish"].contains(&call) {
+            steps.fetch_add(1, Ordering::SeqCst);
+        }
+        if call == "finish" {
+            are_joined.store(true, Ordering::SeqCst);
+        }
+        Ok(())
+    };
+    let interrupted = || {
+        let step = match are_joined.load(Ordering::SeqCst) {
+            true => steps.fetch_add(1, Ordering::SeqCst),
+            // The runner asks every few milliseconds while it waits.
+            false => steps.load(Ordering::SeqCst),
+        };
+        step >= at
+    };
+    let made = ran(
+        hooked(&plan, Needs::default(), &call),
+        dir,
+        way,
+        &interrupted,
+    );
+    (made, steps.load(Ordering::SeqCst))
+}
+
+fn ran(
+    engine: Engine<'_, '_>,
+    dir: &Dir,
+    way: Way,
+    interrupted: &(dyn Fn() -> bool + Sync),
+) -> Made {
     let warnings = Mutex::new(engine.warnings().to_vec());
     let tell = |message: Message<'_>| {
         if let Message::Warning(text) = message {
@@ -668,31 +719,25 @@ fn a_chunk_that_fails_leaves_nothing_in_the_raster() {
 /// the file stays.
 #[test]
 fn an_interrupted_run_leaves_no_raster() {
-    let calls = AtomicU32::new(0);
-    let of = |most: u32| {
+    let of = |at: u32| {
         let dir = Dir::new();
         let output = dir.text("a.tif");
         std::fs::write(&output, "before").unwrap();
         let stage = json!({"algoname": "rasterize", "res": 0.02, "window": 0.02,
             "method": ["max"], "output": output});
-        let text = over_scales(json!({}), json!([stage]));
-        calls.store(0, Ordering::Relaxed);
-        let stop = || calls.fetch_add(1, Ordering::Relaxed) >= most;
-        let made = made(&text, &dir, WAYS[0], &stop);
+        let text = over_scales(json!({}), json!([steps(), stage]));
+        let (made, steps) = stopped_at(at, &text, &dir, WAYS[0]);
         assert_eq!(made.files.len(), 1);
-        (made, calls.load(Ordering::Relaxed))
+        (made, steps)
     };
-    let (all, asked) = of(u32::MAX);
+    let (all, steps) = of(u32::MAX);
     assert_ne!(all.well().files["a.tif"], b"before");
-    // The last of the calls are those of the writer, one for each tile. How many come
-    // before goes by the time too, so that a late one may not come at all.
-    for most in [0, asked / 2, asked.saturating_sub(3)] {
-        let (made, _) = of(most);
-        if made.ended.message.is_none() && most > asked / 2 {
-            assert_ne!(made.files["a.tif"], b"before");
-            continue;
-        }
-        assert!(made.ended.message.is_some(), "{most} of {asked}");
+    // Eleven for the two chunks and the end of the first stage; the others are questions,
+    // also of the writer, one for each tile.
+    assert!(steps > 14, "{steps}");
+    for at in [0, 3, 8, steps / 2, steps - 3, steps - 1] {
+        let (made, _) = of(at);
+        assert!(made.ended.message.is_some(), "{at} of {steps}");
         assert_eq!(made.files["a.tif"], b"before");
     }
 }
