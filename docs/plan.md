@@ -655,7 +655,7 @@ What P1-7 leaves to the packages that build on it:
   first call of `nodes`, before any point is read: for a local file, warn with
   its text and plan the file as a LAZ file, by the units of `CopcFile::las`,
   every point tested, a depth limit refused; for a remote file, fail with it.
-- P2a-6b, a misplaced node (D161). `Error::CopcPlaces`, for which
+- Every stage, a misplaced node (D161). `Error::CopcPlaces`, for which
   `Error::concerns_run` is true, comes from `decode`, when a node holds points
   outside its cube (D86) and any query of the file left nodes out, and from
   `nodes`, for a query that leaves some out once such a node is known; from then
@@ -1215,8 +1215,6 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 What P2a-5b leaves to the parts that build on it (`lasr_engine::engine`; the
 text of `Execute` is for the author of a stage):
 
-- P2a-6b. A stage has its line in `engine/stages/mod.rs`; one that only changes
-  points is a `Points`. `info` makes its text in `end` and prints it in `join`.
 - P2a-7b. A stage shares its merged file with its `OrderedSink::owning`, makes
   both in `prepare`, and commits the file in `result`; the file of a chunk it
   commits in `commit`. A chunk whose later stage fails to commit keeps the files
