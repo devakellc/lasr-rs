@@ -224,8 +224,13 @@ struct Shared {
     stopping: AtomicBool,
 }
 
+/// What a server has at a path, by the first byte that a request asks for: the
+/// whole object and the headers of the answer ([`TestServer::put_by`]).
+type Rule = dyn Fn(u64) -> (Arc<Vec<u8>>, Vec<(String, String)>) + Send + Sync;
+
 #[derive(Default)]
 struct State {
+    rules: HashMap<String, Arc<Rule>>,
     objects: HashMap<String, Arc<Vec<u8>>>,
     dir: Option<PathBuf>,
     /// The headers that every answer with the object at a path has.
@@ -359,6 +364,20 @@ impl TestServer {
             .lock()
             .headers
             .insert(path.to_string(), headers.collect());
+    }
+
+    /// From now on, `rule` says for each request for `path`, given the first
+    /// byte that it asks for, which object the server has there and what headers
+    /// the answer gets: several servers behind one name. It may wait.
+    pub fn put_by(
+        &self,
+        path: &str,
+        rule: impl Fn(u64) -> (Arc<Vec<u8>>, Vec<(String, String)>) + Send + Sync + 'static,
+    ) {
+        self.shared
+            .lock()
+            .rules
+            .insert(path.to_string(), Arc::new(rule));
     }
 
     /// Serves the files of `dir`: the path `/a/b.laz` is the file `a/b.laz`
@@ -1057,12 +1076,20 @@ fn answer(
         }
         _ => {}
     }
-    let Some(object) = shared.object(path) else {
-        return write_head(stream, 404, &extra, Some(0)).is_ok();
-    };
-    extra.extend(shared.lock().headers.get(path).cloned().unwrap_or_default());
-    let length = object.len() as u64;
     let range = header(request, "range").and_then(parse_range);
+    let rule = shared.lock().rules.get(path).cloned();
+    let object = if let Some(rule) = rule {
+        let (object, headers) = rule(range.map_or(0, |(first, _)| first));
+        extra.extend(headers);
+        object
+    } else {
+        let Some(object) = shared.object(path) else {
+            return write_head(stream, 404, &extra, Some(0)).is_ok();
+        };
+        extra.extend(shared.lock().headers.get(path).cloned().unwrap_or_default());
+        object
+    };
+    let length = object.len() as u64;
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
             let last = last.map_or(length.saturating_sub(1), |last| {

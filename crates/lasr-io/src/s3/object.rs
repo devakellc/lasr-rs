@@ -107,6 +107,15 @@ pub(crate) struct S3Object {
     url: Url,
 }
 
+impl S3Object {
+    pub(crate) fn location(&self) -> Location {
+        Location::S3 {
+            bucket: self.bucket.clone(),
+            key: self.key.clone(),
+        }
+    }
+}
+
 /// What follows a refusal.
 enum Next {
     /// The same request, signed anew.

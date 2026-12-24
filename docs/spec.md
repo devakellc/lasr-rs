@@ -1048,30 +1048,51 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   fixes both, and with them the first 64 KiB of the object, or all of a shorter
   one. The catalog keeps them, as hashes, for the reader of the points, also of
   a header that it does not keep (IO-33). An answer differs when it has one of
-  the two that the first had too, and it is another. Then the first bytes are
-  read again, with one request, counted as metadata (IO-13). When they are the
-  same, the read goes on without a word: servers behind a balancer give
-  different tags for one file. When they are others, it is the final error that
-  the object changed, which ends the run (IO-17). An answer that does not differ
-  costs nothing, nor does one that brings the first bytes itself. What follows
-  from this rule:
+  the two that the first had too, and it is another, unless both have the same
+  strong tag, which promises the same bytes whatever the date is. Then the first
+  bytes are read again, with requests that count as metadata (IO-13). When they
+  are others, it is the final error that the object changed, which ends the run
+  (IO-17). When they are the same, and came with the tag and the date of the
+  answer, the read goes on: servers behind a balancer give different tags for
+  one file. An answer that does not differ costs nothing, nor does one that
+  brings the first bytes itself. What follows from this rule:
   - Every answer for the object is looked at, not only the first for its
     points, so that a file that is replaced between two of them is found at the
-    next one. The points decoded before are not given back: the run ends.
+    next one that says so. The points decoded before are not given back: the run
+    ends.
+  - First bytes that come with another tag than the answer has say nothing of
+    it: another server behind the balancer sent them, which may have an older
+    file. They are read again until they come with the tag of the answer or are
+    others. After 100 readings for one answer that brought only what was known,
+    it is a final error too, that the servers give different versions of the
+    object. Eight servers with the same file and a tag each, that answer by
+    chance, come to that for one of 600,000 files.
+  - First bytes that come without a tag and a date to compare are taken for
+    those of the answer, since the server names none. What came so is not
+    remembered, and the next tag is looked at like the first.
   - A tag that came with the same bytes is not asked about again, and answers
-    that come together have the bytes read once. After eight readings for one
-    open file that found the same, tags and dates are taken to mean nothing, or
-    a server that names each answer otherwise would cost two requests for one
-    (OQ-183).
-  - A weak tag (`W/"a"`) counts as the strong one of the same text, as HTTP
-    compares them for a GET. It promises the same content and not the same
-    bytes, so that a server that keeps one over a change of the bytes hides it,
-    unless `Last-Modified` tells.
+    that come together have the bytes read once. After eight tags for one open
+    file that came with the same first bytes when they were read again, its tags
+    are taken to mean nothing, and so with eight dates, each apart: a server
+    that names each answer otherwise would cost two requests for one (OQ-183).
+    Of a date that follows the clock beside a tag that stays only the date is
+    let go. Where both are, a file that is replaced is found by its length alone.
+  - When both the tag and the date have changed, and the first bytes and the
+    length have not, the file may have been written again, and points of both
+    versions may be in the result: one warning says so for the file, however
+    often it is opened. It comes also for servers behind a balancer that have
+    copies of one file with dates of their own. A tag that changes alone, or a
+    date alone, gives none.
+  - A weak tag (`W/"a"`) has the text of the strong one, as HTTP compares them
+    for a GET, but promises the same content and not the same bytes: a server
+    that keeps one over a change of the bytes hides it, unless `Last-Modified`
+    tells.
   - Of a server that sends neither, only the length is known, as before. A date
     counts whole seconds: without a tag, a file that is replaced within the
     second of its last change is not found.
   - What is compared is the first 64 KiB: a file with the same first bytes and
-    other points behind them goes on (OQ-184).
+    other points behind them goes on, with the warning when both have changed
+    (OQ-184).
   - The bytes are read again within the attempt that met the other tag, in its
     place under the limit of IO-6, so that nothing waits for a place that it
     holds itself. A failure that may pass has the attempt made again (IO-9). Any
@@ -1284,8 +1305,13 @@ of tiles, 487 of the 1,592 tiles having more than one request
   started and take none of its time. That is 3 h 13 min for 8 MiB.
   Each redirect followed (IO-15) adds at most 80 s and 22 min for its page,
   and each retry (IO-9) as much as the attempt. An attempt whose answer may be of
-  another object reads the first 64 KiB of the object again (IO-1), or waits for
-  another that does, which adds as much as an attempt for them.
+  another object reads the first 64 KiB of the object again (IO-1). Each reading
+  adds as much as an attempt for them. For one open file they are made one after
+  the other, and an attempt waits for those of the answers before it: at most 16
+  that brought a new tag or date, after which nothing more is asked, and for each
+  answer up to 100 that brought nothing new. So 64 reads of a file whose server
+  names every answer otherwise, and takes 0.2 s for the first bytes, waited
+  1.6 s.
 - **IO-9.** A failed request is retried up to 5 times with exponential back-off
   and jitter when the failure is transient: connection errors, timeouts, HTTP
   408, 429, 500, 502, 503, 504, and from S3 the codes `RequestTimeout`, which
@@ -6919,6 +6945,9 @@ query (2026-12-24):
   the rule does not see. IO-33 says what the catalog keeps for it, IO-11 what the
   ranges kept of an older file serve, IO-17 that the run ends, and IO-40 what
   holds for a dataset of EPT. OQ-183 and OQ-184 ask how often and how much is
-  read again.
+  read again. After the review: first bytes that another server sent decide
+  nothing, equal strong tags decide alone, the tag and the date are let go of
+  apart, and a file that may have been written again gives a warning. IO-8 says
+  how long all this can take.
 - QR-4 has the figures measured on the reads alone, and those without a shared
   cache for chunks with buffers beside those without.

@@ -108,8 +108,9 @@ mod tests;
 mod units;
 
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -138,6 +139,7 @@ use crate::location::{Location, Url};
 use crate::s3::S3Object;
 use crate::settings::{HttpSettings, SchedulerSettings};
 use crate::source::{ByteSource, LastRequest, Reached};
+use crate::warning::{Gathered, Warning, WarningKind};
 
 /// A remote object: its URL, the host its requests are counted for, and its
 /// length once an answer gave it (IO-1). Shared by the reads of a source.
@@ -197,13 +199,37 @@ impl Object {
 
     /// The error of an object that another took the place of (IO-1).
     fn replaced(&self, range: Option<Range<u64>>) -> Error {
+        self.other_version(
+            range,
+            "the object changed while it was read: its ETag or Last-Modified is not that which \
+             came with its first bytes, and these are others now",
+        )
+    }
+
+    /// The error of an answer of a version of the object whose first bytes did
+    /// not come, though they were read again and again (IO-1).
+    fn mixed(&self, range: Option<Range<u64>>) -> Error {
+        self.other_version(
+            range,
+            "its servers give different versions of the object, by their ETag or Last-Modified, \
+             and the first bytes of the one that this answer is of could not be read: some of the \
+             servers may have an older file",
+        )
+    }
+
+    fn other_version(&self, range: Option<Range<u64>>, cause: &str) -> Error {
         Error::Request {
             url: Box::new(self.url.clone()),
             range,
             failure: Failure::Final,
-            cause: "the object changed while it was read: its ETag or Last-Modified is not that \
-                    which came with its first bytes, and these are others now"
-                .to_owned(),
+            cause: cause.to_owned(),
+        }
+    }
+
+    fn location(&self) -> Location {
+        match &self.s3 {
+            Some(s3) => s3.location(),
+            None => Location::Http(self.url.clone()),
         }
     }
 
@@ -514,6 +540,7 @@ struct Shared {
     wake: Condvar,
     /// The point data held and in flight (IO-14).
     arrivals: Arrivals,
+    rewritten: Mutex<Rewritten>,
     /// Makes the attempts of a URL whose path ends so panic: a fault for
     /// the tests of what a panic does (EN-43).
     #[cfg(test)]
@@ -533,6 +560,28 @@ struct Shared {
     /// panic does (EN-43).
     #[cfg(test)]
     shutdown_panics: AtomicBool,
+}
+
+/// The warnings of the objects that may have been written again while they were
+/// read (IO-1), one for each, whatever the number of times that it is opened.
+#[derive(Default)]
+struct Rewritten {
+    /// The hashes of the names of those that have one.
+    known: HashSet<u64>,
+    warnings: Gathered,
+}
+
+impl Rewritten {
+    fn add(&mut self, object: &Object) {
+        let mut hasher = DefaultHasher::new();
+        object.name.hash(&mut hasher);
+        if self.known.insert(hasher.finish()) {
+            self.warnings.push(Warning {
+                location: object.location(),
+                kind: WarningKind::MayBeRewritten,
+            });
+        }
+    }
 }
 
 struct State {
@@ -630,6 +679,7 @@ impl Scheduler {
             }),
             wake: Condvar::new(),
             arrivals: Arrivals::new(settings.max_held_bytes),
+            rewritten: Mutex::default(),
             #[cfg(test)]
             panic_on: Mutex::new(None),
             #[cfg(test)]
@@ -784,6 +834,16 @@ impl Scheduler {
         if self.shared.locked(|state| self.shared.stop(state, None)) == Some(true) {
             self.shared.halt();
         }
+    }
+
+    /// The warnings of the objects read so far that may have been written again
+    /// meanwhile (IO-1): the first few, then a count of the others.
+    pub(crate) fn warnings(&self) -> Vec<Warning> {
+        let rewritten = (self.shared.rewritten.lock()).unwrap_or_else(PoisonError::into_inner);
+        let warnings = &rewritten.warnings;
+        (warnings.kept().iter().cloned())
+            .chain(warnings.omitted())
+            .collect()
     }
 
     /// The counters of IO-13, with the connections the client opened.
@@ -1481,18 +1541,26 @@ impl Shared {
     fn check_version(&self, job: &Queued<Job>, answer: &Answer) -> Result<(), Error> {
         let (object, asked) = (&job.data.object, &job.data.asked);
         let seen = (object.versions).look(answer.stamp, from_start(&answer.bytes, asked));
-        let is_same = match seen {
-            Seen::Same => true,
-            Seen::Other => false,
+        let seen = match seen {
             Seen::Unknown(_, failures) => {
                 let read = |range| self.read_start(job, range);
                 object.versions.check(answer.stamp, failures, read)?
             }
+            seen => seen,
         };
-        if is_same {
-            return Ok(());
+        match seen {
+            Seen::Same => {}
+            Seen::Other => return Err(object.replaced(asked.range())),
+            Seen::Mixed | Seen::Unknown(..) => return Err(object.mixed(asked.range())),
         }
-        Err(object.replaced(asked.range()))
+        if object.versions.take_rewritten() {
+            let mut rewritten = self
+                .rewritten
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            rewritten.add(object);
+        }
+        Ok(())
     }
 
     /// Reads the start of the object of `job` again: a request of metadata

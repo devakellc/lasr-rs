@@ -1244,6 +1244,13 @@ What P2a-4e leaves to the parts that build on it:
   come with any answer for a file, after chunks were written. Only sources that
   come from the catalog, or that read the header themselves, know what the file
   was: a file is not opened by its location alone for its points.
+- P2a-4f and P2a-5b, a file that may have been written again (IO-1). The warning,
+  `WarningKind::MayBeRewritten`, comes while points are read, after the catalog
+  gave its own. It is in `ByteSources::warnings`, with those of S3, whichever
+  reader met it, once for each file, of which four are named and the others
+  counted. The engine asks for that list once, after the last read of the run,
+  and hands it to the report; it is not in `Catalog::warnings` nor in
+  `LasFile::warnings`. P2a-4f does so with the reads and P2a-5b in the report.
 
 What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
 closure for each chunk; its module text says what the closure may do.

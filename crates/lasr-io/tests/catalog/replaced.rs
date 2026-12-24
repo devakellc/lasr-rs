@@ -95,12 +95,12 @@ fn read(file: &LasFile) -> Result<usize, Error> {
 }
 
 /// Other first bytes, the same length: the day of the year in the header.
-fn other(mut file: Vec<u8>) -> Vec<u8> {
+pub(super) fn other(mut file: Vec<u8>) -> Vec<u8> {
     file[90] ^= 1;
     file
 }
 
-fn is_changed(error: &Error) {
+pub(super) fn is_changed(error: &Error) {
     assert!(error.concerns_run(), "{error}");
     let text = error.to_string();
     assert!(
@@ -148,7 +148,11 @@ fn another_file_is_an_error() {
             (&OLD[1..], &NEW[1..]),
             (OLD, &NEW[1..]),
             (&[OLD[0], NEW[1]], NEW),
-            (&[NEW[0], OLD[1]], NEW),
+            // A weak tag that stays, and a date that does not.
+            (
+                &[("ETag", "W/\"a\""), OLD[1]],
+                &[("ETag", "W/\"a\""), NEW[1]],
+            ),
             // A weak tag of another text.
             (&[("ETag", "W/\"old\"")], &[("ETag", "W/\"new\"")]),
         ] {
@@ -195,6 +199,8 @@ fn a_server_that_says_nothing_is_not_doubted() {
         (&[], NEW),
         (OLD, &[]),
         (OLD, OLD),
+        // A strong tag promises the bytes, whatever the date.
+        (&[NEW[0], OLD[1]], NEW),
         (&OLD[..1], &NEW[1..]),
         (&[("ETag", "W/\"a\"")], &[("ETag", "\"a\"")]),
         (&[("ETag", "")], &[("ETag", "\"a\"")]),

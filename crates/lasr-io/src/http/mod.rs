@@ -101,13 +101,15 @@ pub struct Answer {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) struct Stamp {
     tag: Option<u64>,
+    /// Whether the tag promises the same bytes, and not only the same content.
+    strong: bool,
     modified: Option<u64>,
 }
 
 impl Stamp {
-    /// The stamp of these headers. A weak tag, `W/"..."`, counts as the strong
-    /// one of the same text, as HTTP compares the tags of a GET (RFC 9110,
-    /// section 8.8.3.2): the same server may send either for one file.
+    /// The stamp of these headers. A weak tag, `W/"..."`, has the text of the
+    /// strong one, as HTTP compares the tags of a GET (RFC 9110, section
+    /// 8.8.3.2): the same server may send either for one file.
     pub(crate) fn of(tag: Option<&str>, modified: Option<&str>) -> Self {
         let hash = |text: &str| {
             let mut hasher = DefaultHasher::new();
@@ -119,17 +121,64 @@ impl Stamp {
                 .filter(|text| !text.is_empty())
                 .map(hash)
         };
+        let text = tag.map(|tag| tag.trim().trim_start_matches("W/"));
+        let tag_of = given(text);
         Self {
-            tag: given(tag.map(|tag| tag.trim().trim_start_matches("W/"))),
+            tag: tag_of,
+            strong: tag_of.is_some() && tag.map(|tag| tag.trim().starts_with("W/")) == Some(false),
             modified: given(modified),
         }
     }
 
     /// Whether the two are of two versions: both have a tag, or a date, and it
-    /// is not the same. What only one of them has says nothing.
+    /// is not the same. What only one of them has says nothing; and two strong
+    /// tags that are the same promise the same bytes, whatever the dates are.
     pub(crate) fn differs(self, other: Self) -> bool {
+        let (tag, modified) = self.changed(other);
+        !self.is_strongly(other) && (tag || modified)
+    }
+
+    /// Whether both have a tag, and a date, that is not the same.
+    pub(crate) fn changed(self, other: Self) -> (bool, bool) {
         let differ = |a: Option<u64>, b: Option<u64>| a.zip(b).is_some_and(|(a, b)| a != b);
-        differ(self.tag, other.tag) || differ(self.modified, other.modified)
+        (
+            differ(self.tag, other.tag),
+            differ(self.modified, other.modified),
+        )
+    }
+
+    fn is_strongly(self, other: Self) -> bool {
+        self.strong && other.strong && self.tag == other.tag
+    }
+
+    /// Whether the version named so is certainly also the one that `other`
+    /// names: all that `other` has is here, and the same, or their strong tags
+    /// are.
+    pub(crate) fn names(self, other: Self) -> bool {
+        let holds = |a: Option<u64>, b: Option<u64>| b.is_none() || a == b;
+        self.is_strongly(other)
+            || holds(self.tag, other.tag) && holds(self.modified, other.modified)
+    }
+
+    /// Whether both have the same tag, and the same date.
+    pub(crate) fn shares(self, other: Self) -> (bool, bool) {
+        let same = |a: Option<u64>, b: Option<u64>| a.is_some() && a == b;
+        (
+            same(self.tag, other.tag),
+            same(self.modified, other.modified),
+        )
+    }
+
+    /// The part of it that `other` has too, the tag and the date each only when
+    /// it `counts`.
+    pub(crate) fn within(self, other: Self, counts: (bool, bool)) -> Self {
+        let (has_tag, has_date) = (other.tag.is_some(), other.modified.is_some());
+        let tag = self.tag.filter(|_| has_tag && counts.0);
+        Self {
+            tag,
+            strong: self.strong && tag.is_some(),
+            modified: self.modified.filter(|_| has_date && counts.1),
+        }
     }
 }
 

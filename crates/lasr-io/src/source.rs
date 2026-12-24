@@ -406,18 +406,22 @@ impl ByteSources {
     /// What was tolerated for the run as a whole and not for one source: the
     /// settings of an AWS profile that S3 access passed over (D51), and each
     /// bucket that is not in the region that is set (D98), known once S3
-    /// objects were read. Each warning is there once, whatever the number of
-    /// objects and of calls: the caller reports the list once, at the end.
+    /// objects were read. Then the remote objects that may have been written
+    /// again while they were read (IO-1), whichever reader met it. Each warning
+    /// is there once, whatever the number of objects and of calls: the caller
+    /// reports the list once, at the end.
     pub fn warnings(&self) -> Vec<crate::warning::Warning> {
         #[cfg(feature = "remote")]
-        if let Some(s3) = self
-            .s3
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
         {
-            return s3.warnings();
+            use std::sync::PoisonError;
+            let s3 = self.s3.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut warnings = s3.as_ref().map(|s3| s3.warnings()).unwrap_or_default();
+            drop(s3);
+            let scheduler = (self.scheduler.lock()).unwrap_or_else(PoisonError::into_inner);
+            warnings.extend(scheduler.iter().flat_map(|scheduler| scheduler.warnings()));
+            warnings
         }
+        #[cfg(not(feature = "remote"))]
         Vec::new()
     }
 

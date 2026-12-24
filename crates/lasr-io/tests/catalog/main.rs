@@ -13,6 +13,8 @@
 //!   same whatever the order of the answers;
 //! - `replaced`: a remote file that another took the place of since the catalog
 //!   read its header (D219);
+//! - `versions`: a remote file whose servers have different versions of it, or
+//!   name one version in several ways;
 //! - `vpc`: what a VPC supplies, and what is filled from its files;
 //! - `hostile`: VPC files that lie, are cut, mutated or made to cost memory.
 
@@ -48,6 +50,8 @@ mod readable;
 mod remote;
 #[cfg(feature = "remote")]
 mod replaced;
+#[cfg(feature = "remote")]
+mod versions;
 mod vpc;
 
 use std::path::{Path, PathBuf};
