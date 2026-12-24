@@ -15,11 +15,11 @@ fn source(bytes: Vec<u8>) -> Arc<dyn ByteSource> {
     Arc::new(MemorySource::new(Location::Local("a.tif".into()), bytes))
 }
 
-fn open(bytes: Vec<u8>) -> Result<GeoTiff, Error> {
+pub(super) fn open(bytes: Vec<u8>) -> Result<GeoTiff, Error> {
     GeoTiff::open(source(bytes))
 }
 
-fn whole(tiff: &GeoTiff, band: u32) -> Vec<f32> {
+pub(super) fn whole(tiff: &GeoTiff, band: u32) -> Vec<f32> {
     let mut cells = vec![7.0; tiff.ncols() as usize * tiff.nrows() as usize];
     tiff.read(band, 0..tiff.nrows(), 0..tiff.ncols(), &mut cells)
         .unwrap();
@@ -34,12 +34,12 @@ fn digest(cells: &[f32]) -> String {
     ))
 }
 
-fn file(name: &str) -> Vec<u8> {
+pub(super) fn file(name: &str) -> Vec<u8> {
     std::fs::read(golden::path(&format!("tests/golden/geotiff_read/{name}"))).unwrap()
 }
 
 /// The files of GDAL and what it says of them.
-fn gdal() -> Vec<(String, Value)> {
+pub(super) fn gdal() -> Vec<(String, Value)> {
     let path = golden::path("tests/golden/geotiff_read/gdal.json");
     let mut all = golden::json(&path);
     let Value::Object(files) = all["files"].take() else {
@@ -183,16 +183,16 @@ fn a_band_that_is_not_there_is_refused() {
 
 /// A file made here, tag by tag: little-endian, classic.
 #[derive(Clone)]
-struct Made {
+pub(super) struct Made {
     /// Number, type, values as bytes.
     tags: Vec<(u16, u16, Vec<u8>)>,
-    data: Vec<u8>,
+    pub(super) data: Vec<u8>,
 }
 
-fn shorts(v: &[u16]) -> Vec<u8> {
+pub(super) fn shorts(v: &[u16]) -> Vec<u8> {
     v.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
-fn longs(v: &[u32]) -> Vec<u8> {
+pub(super) fn longs(v: &[u32]) -> Vec<u8> {
     v.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 fn doubles(v: &[f64]) -> Vec<u8> {
@@ -200,11 +200,11 @@ fn doubles(v: &[f64]) -> Vec<u8> {
 }
 
 /// Where the data of a [`Made`] starts.
-const DATA: u32 = 4096;
+pub(super) const DATA: u32 = 4096;
 
 impl Made {
     /// 4 by 3 cells of a byte, in two strips.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             tags: vec![
                 (256, 3, shorts(&[4])),
@@ -221,7 +221,7 @@ impl Made {
         }
     }
 
-    fn with(mut self, id: u16, kind: u16, value: Vec<u8>) -> Self {
+    pub(super) fn with(mut self, id: u16, kind: u16, value: Vec<u8>) -> Self {
         self.tags.retain(|t| t.0 != id);
         self.tags.push((id, kind, value));
         self
@@ -243,7 +243,7 @@ impl Made {
         made
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         let size = |kind| match kind {
             1 | 2 | 7 => 1,
             3 => 2,
@@ -361,7 +361,11 @@ fn no_data_values() {
     for none in ["nan", "-inf", "3.5", "-3", "259", "1e300", "NaN"] {
         assert_eq!(text(none).unwrap(), counted(), "{none}");
     }
-    for bad in ["", "three", "3 4", "3,5"] {
+    // What is empty is none, as in GDAL.
+    for none in ["", " ", "\0 3"] {
+        assert_eq!(text(none).unwrap(), counted(), "{none:?}");
+    }
+    for bad in ["three", "3 4", "3,5", "-9999,0", "1.#IND", "1.#J"] {
         let message = text(bad).unwrap_err();
         assert!(message.contains("which is no number"), "{message}");
     }
@@ -465,6 +469,100 @@ fn files_that_lie_are_refused() {
     ] {
         let message = open(bytes).unwrap_err().to_string();
         assert!(message.contains(what), "{message}");
+    }
+}
+
+/// What GDAL 3.8 marks as no data in the mask of a band, for texts that programs
+/// write of numbers at the ends of `f32` and of what is no number.
+#[test]
+fn no_data_of_floating_point_numbers() {
+    let below = f32::from_bits(f32::MIN.to_bits() - 1);
+    let values = [
+        f32::MIN,
+        below,
+        -3.402823e38,
+        -3.4028e38,
+        -3.4e38,
+        f32::MAX,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+        0.0,
+        -9999.5,
+        -9999.501,
+    ];
+    // Which are no data in a file of f32, and in one of f64.
+    for (text, single, double) in [
+        ("-3.402823e+38", "NNNNN.......", "NNN........."),
+        ("-3.4028235e+38", "NNNNN.......", "NNN........."),
+        ("-3.4028234663852886e+38", "NNNNN.......", "NNN........."),
+        ("-3.4e38", "NNNNN.......", "....N......."),
+        ("3.402823e+38", ".....N......", ".....N......"),
+        ("1.#QNAN", "........N...", "........N..."),
+        ("-1.#QNAN", "........N...", "........N..."),
+        ("1.#SNAN", "........N...", "........N..."),
+        ("-1.#IND", "........N...", "........N..."),
+        ("nan", "........N...", "........N..."),
+        ("1.#INF", ".......N....", ".......N...."),
+        ("-1.#INF", "......N.....", "......N....."),
+        // Others are compared as they are, which GDAL does not: -9999.501 is
+        // no data there too.
+        ("-9999.5", "..........N.", "..........N."),
+    ] {
+        for (bits, expected) in [(32, single), (64, double)] {
+            let made = Made::new()
+                .with(258, 3, shorts(&[bits]))
+                .with(339, 3, shorts(&[3]))
+                .with(42113, 2, format!("{text}\0").into_bytes());
+            let mut made = made
+                .with(273, 4, longs(&[DATA]))
+                .with(278, 3, shorts(&[3]))
+                .with(279, 4, longs(&[u32::from(bits) / 8 * 12]));
+            made.data = match bits {
+                32 => values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                _ => doubles(&values.map(f64::from)),
+            };
+            let cells = made.cells().unwrap();
+            let marked: String = cells
+                .iter()
+                .map(|&v| if v == NODATA { 'N' } else { '.' })
+                .collect();
+            assert_eq!(marked, expected, "{text} in f{bits}");
+        }
+    }
+}
+
+/// A predictor is that of a compression, and none without one.
+#[test]
+fn a_predictor_of_nothing() {
+    for predictor in [2, 3, 9] {
+        let made = Made::new().with(317, 3, shorts(&[predictor]));
+        assert_eq!(made.cells().unwrap(), counted());
+    }
+}
+
+/// Blocks that are not compressed of 2^63 bytes, 2^64 and one more row.
+#[test]
+fn a_tile_that_no_file_holds() {
+    for (bands, high) in [
+        (8, 1 << 30),
+        (16, 1 << 30),
+        (16, (1 << 30) + 1),
+        (65535, 1 << 30),
+    ] {
+        let made = Made::new()
+            .with(256, 4, longs(&[1 << 30]))
+            .with(257, 4, longs(&[1 << 30]))
+            .with(277, 3, shorts(&[bands]))
+            .with(322, 4, longs(&[1 << 30]))
+            .with(323, 4, longs(&[high]))
+            .with(324, 4, longs(&[8]))
+            .with(325, 4, longs(&[100]));
+        let message = made.open().unwrap_err().to_string();
+        assert!(
+            message.contains("tiles would be longer than 2^63"),
+            "{message}"
+        );
     }
 }
 

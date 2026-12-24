@@ -63,7 +63,7 @@ impl Drop for Shown<'_> {
 fn the_seeds_stay_within_the_budgets() {
     let _alone = alone();
     let made = files("fuzz/seeds");
-    assert!(made.len() >= 187, "{made:?}");
+    assert!(made.len() >= 188, "{made:?}");
     let (mut points, mut indexes) = (0, 0);
     let (mut seen, mut seen_copc, mut seen_s3) = (0, 0, 0);
     let (mut seen_crs, mut seen_text) = (0, 0);
@@ -121,7 +121,7 @@ fn the_seeds_stay_within_the_budgets() {
         }
         if any || has(&["tif"]) {
             let read = geotiff::read(&data, meter::peak);
-            assert!(any || read, "{name}");
+            assert!(any || read != name.contains("refused"), "{name}");
             rasters += 1;
         }
         if any || has(&["lax"]) {

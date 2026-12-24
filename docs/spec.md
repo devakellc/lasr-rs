@@ -3564,8 +3564,13 @@ decoded once per run even with buffers, saves little (OQ-9).
     one type for all bands. A cell becomes the nearest `f32`.
 
   A tile or strip of zero bytes, or one that is not in the file, reads as
-  no-data (V337). The no-data tag may hold a number or `nan`. Cells of that
-  value become no-data; NaN in a file with another no-data value stays NaN
+  no-data (V337). The no-data tag may hold a number or `nan`, also as old C
+  libraries of Windows write it (`1.#QNAN`, `-1.#IND`, `-1.#INF`); an empty one
+  says nothing. Cells of that value become no-data; when it is close to the
+  largest or lowest `f32`, as programs write that with fewer digits than it has
+  (`-3.402823e+38`), so do the cells that GDAL's mask of no data takes for it:
+  in `f32` all from some 1e32 on with its sign, in `f64` those within some 5e-7
+  of it, relatively. NaN in a file with another no-data value stays NaN
   (OQ-297). The cells lie where the pixel scale and the tie point say, or the
   matrix (tag 34264), as GDAL takes them; the pixel-is-point convention (key
   1025) is honoured. The cells need not be square (D258). The CRS is that of the
@@ -3594,15 +3599,24 @@ decoded once per run even with buffers, saves little (OQ-9).
   No length that a file gives is believed. A directory has at most 65,535 tags,
   the GeoTIFF keys at most 65,535 values of each kind, the text of the no-data
   value at most 256 bytes. The tables of the strips and tiles stay in the file,
-  and 4,096 entries are held at a time. A compressed strip or tile is read when
-  its cells fit in the largest unit that the memory budget allows (EN-42), when
-  the bytes in the file can unpack to as many at all, and when they are no more
-  than twice as many and 64 KiB; it unpacks to the bytes of its cells and never
-  more. A ZSTD frame that says that its copies reach farther back than its strip
-  or tile is long (GDAL writes 128 MiB at the highest level) gets no more memory
-  for that. A strip or tile that is not compressed is read in pieces of 1 MiB,
-  however long it is. Damage is an error that names the file and the strip or
-  tile.
+  and 4,096 entries are held at a time. A strip or tile that is not compressed
+  and would be longer than 2^63 bytes is refused. A compressed strip or tile is
+  read when its cells fit in the largest unit that the memory budget allows
+  (EN-42), when the bytes in the file can unpack to as many at all, and when
+  they are no more than twice as many and 64 KiB; it unpacks to the bytes of its
+  cells and never more. A ZSTD frame that says that its copies reach farther
+  back than its strip or tile is long (GDAL writes 128 MiB at the highest level)
+  gets no more memory for that. A strip or tile that is not compressed is read
+  in pieces of 1 MiB, however long it is. Of a remote file, the strips, tiles
+  and pieces that a window needs are asked for together, up to 16 MiB at a time,
+  so that IO-10 merges them and asks for the others side by side. Strips and
+  tiles that were unpacked can be kept for the reads that follow, by all threads
+  together, up to a number of bytes that the caller gives and counts in the
+  memory of the run; none are without it. One that several threads want at once
+  is unpacked once, and the ones not used for longest go first. Chunks lie side
+  by side, and a strip runs through all of them: kept with the strips that a row
+  of chunks meets, each is unpacked once, and else once for every chunk. Damage
+  is an error that names the file and the strip or tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 
@@ -4012,6 +4026,11 @@ Before reading any point the planner decides what to read and how.
   only while its last chunks run, are not taken off. Both at their most at once
   are a quarter of the budget more; no run measured came near it, and to reserve
   them would take that quarter from the chunks of every run.
+  The strips and tiles of a compressed raster of `load_raster` that are kept
+  unpacked for the next chunks (IO-59) are reserved as well: those that two rows
+  of chunks meet, and for all files of a run 256 MiB at most, or an eighth of
+  the budget. A run with a remote raster takes the settings of the I/O layer off
+  like one with a remote point cloud.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -5668,10 +5687,10 @@ v0.23 did not change how lasR reads EPT tiles.
 
   Opening a GeoTIFF file may hold 128 KiB plus 8 `n`, and taking the CRS from
   the text of the file beside it what a WKT may, and `n` more. Reading a window
-  of it may hold what the reader says of itself, and 64 KiB: the bytes of a
-  strip or tile packed and unpacked, a row, and the tables of the decoder. The
-  target reads windows of 48 by 48 cells, and only where a strip or tile unpacks
-  within 16 MiB in all.
+  of it may hold what the reader says of itself and of its store, and 64 KiB:
+  the bytes of a strip or tile packed and unpacked, a row, and the tables of the
+  decoder. The target reads windows of 48 by 48 cells, and only where a strip or
+  tile unpacks within 16 MiB in all.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -5995,6 +6014,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V337 | A strip or tile that is not in a raster file holds no-data when the file has a no-data value, and 0 when it has none (GDAL, through which `load_raster` reads: `sparse_without_no_data` of `tests/golden/geotiff_read`) | No-data in both (IO-59) | Nobody measured a 0 there: as heights, such cells would pull points to the ground at 0 |
 | V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; only the CRS of a local file without GeoTIFF keys comes from its `.aux.xml` (D316). What is not read is refused by name (IO-59) | No native code; what decides the cells and their place is in one file |
+| V342 | The no-data value of a raster file marks the cells that equal it as `f32` (`Raster.cpp`). A file whose text for the lowest `f32` is rounded, `-3.402823e+38`, as programs write it, gives heights of −3.4e38 | Where the value is close to the largest or lowest `f32`, the cells that GDAL's mask of no data marks (IO-59); else those that equal it | No cell of a terrain has such a height |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
 | V358 | `transform_with` a matrix that `check` false lets pass can move a coordinate beyond the 32 bits in which it is stored: with every coordinate of `Example.las` doubled, all 30 points get the same Y, 10,852,516.352, for about 10,496,001, and nothing is said (`transform_matrix_unchecked`; run in the reference image) | An error of the run that names the coordinate, the scale and the offset (ST-14) | Silent loss of data |
 | V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
@@ -8128,6 +8148,65 @@ P3b-2, the triangulation to which points are added one by one (2026-12-24), in
 - New: AL-6 to AL-8; V321 to V324; OQ-279 to OQ-281.
 - QR-13 names it.
 
+P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
+
+- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
+  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
+  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
+- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
+  several.
+- QR-13 says which rule decides four points on one circle and why the
+  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
+  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
+  save; 5.9 no longer promises it.
+- `docs/benchmarks.md` has the figures, `spikes/` the programs.
+
+P2a-7a, what `write_las` writes, before it is a stage of the engine
+(2026-12-24), in `lasr_engine::write_las`:
+
+- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
+  what the encoding of times is that a stage sets.
+- IO-23: the minimum, the maximum and the no-data value of an attribute whose
+  values a stage wrote are cleared in copied descriptors too. The warnings of an
+  attribute that comes back and of names that PDAL takes for its own (D141) are
+  given, once for a run.
+- IO-25: a file that may receive more points than an old version counts is LAS
+  1.4 by the counts of the catalog (D61).
+- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
+  kept the first alone when one was in an extended record.
+- ST-9 says which files are written without a point, and V253 and V254 what lasR
+  does. After the review: a merged file without a point is not written when
+  chunks failed.
+- After the review: DM-14 says when a source too far for the scale of the first
+  is refused before a point is read. The plan of the run lets sources of both
+  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
+- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
+  the last byte, that of the chunks that did not fail.
+- New: OQ-199 to OQ-201, answered by D237 to D239.
+
+P3-1, the corpus of phase 3 (2026-12-24):
+
+- New: V329, cells whose centre lies just beside a triangle; V330, heights above
+  a raster at the edge of a chunk; OQ-289, what `load_matrix` adds to the
+  result.
+- EN-9 has the results of the stages of phase 3, and appendix B the shapes of
+  their keys, as lasR's builders write them.
+
+P3a-2, products and connections, and points moved by a matrix (2026-12-24):
+
+- EN-1 and EN-32 say what is checked of a connection and what a product counts
+  in. The table of 8.3 is that of the code: a test compares them. 8.3 says that
+  `transform_with` a matrix can stream, and that a connected `rasterize` cannot.
+- EN-12 and ST-14: no chunk is split in a run where a stage after a matrix asks
+  for one chunk.
+- ST-10 converts needs in metres to degrees, and DM-39 has the CRS that a VPC
+  does not declare read for them (D309).
+- New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
+  product of the old coordinates.
+- After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
+  how a place is sure behind a matrix, and the area of `summarise` follows the
+  points (ST-14, D324). New: V359 and V360.
+
 P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 
 - EN-24 says when an estimate is made again, and what a chunk counts that keeps
@@ -8265,9 +8344,12 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
 - QR-12: `tiff` is out and `weezl` is in (D295). `ruzstd` and `weezl` are
   dependencies of `lasr-io` now, each without one of its own.
 - QR-8: the target `geotiff_read` and what its calls may hold.
+- After the review: the no-data values that GDAL takes (V342), a remote window
+  whose strips and tiles are asked for together, and a store of the unpacked
+  ones, which a caller gives a size.
 - After the answers to its questions: a raster without GeoTIFF keys has the CRS
   of the `.aux.xml` beside it (IO-59, D316).
-- New: D295, V337 and V338, OQ-297 to OQ-299.
+- New: D295, V337, V338 and V342, OQ-297 to OQ-299.
 
 P3a-4, raster files read by window (2026-12-24):
 
@@ -8277,62 +8359,3 @@ P3a-4, raster files read by window (2026-12-24):
   take a raster need not know where it comes from.
 - New: OQ-322, a NaN in a raster file, answered by D321; V358, coordinates that
   a matrix moves beyond what can be stored, which a case of the corpus showed.
-
-P3-0, the packages of phase 3 and what was measured for them (2026-12-24):
-
-- New: 8.3 with ST-10 to ST-20, what the stages of phase 3 need of a run beyond
-  their kernels; V295 to V304, V335 and V336; OQ-249 to OQ-258, answered by D249
-  to D258. OQ-8 and OQ-9 are answered by D259 and D260.
-- EN-29 names `filter_grid` as a third exception, and IO-59 reads one band of
-  several.
-- QR-13 says which rule decides four points on one circle and why the
-  triangulation ends. OQ-8 has the comparison with `spade`, which left the table
-  of QR-12, and a recommendation. OQ-9 has what a cache of edge strips would
-  save; 5.9 no longer promises it.
-- `docs/benchmarks.md` has the figures, `spikes/` the programs.
-
-P2a-7a, what `write_las` writes, before it is a stage of the engine
-(2026-12-24), in `lasr_engine::write_las`:
-
-- IO-27 names the key `gps_time_type` of D140, which appendix B has, and says
-  what the encoding of times is that a stage sets.
-- IO-23: the minimum, the maximum and the no-data value of an attribute whose
-  values a stage wrote are cleared in copied descriptors too. The warnings of an
-  attribute that comes back and of names that PDAL takes for its own (D141) are
-  given, once for a run.
-- IO-25: a file that may receive more points than an old version counts is LAS
-  1.4 by the counts of the catalog (D61).
-- IO-26 says what becomes of several GeoTIFF key directories, of which a copy
-  kept the first alone when one was in an extended record.
-- ST-9 says which files are written without a point, and V253 and V254 what lasR
-  does. After the review: a merged file without a point is not written when
-  chunks failed.
-- After the review: DM-14 says when a source too far for the scale of the first
-  is refused before a point is read. The plan of the run lets sources of both
-  encodings into the file of a stage with `gps_time_type`, as IO-27 says.
-- D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
-  the last byte, that of the chunks that did not fail.
-- New: OQ-199 to OQ-201, answered by D237 to D239.
-
-P3-1, the corpus of phase 3 (2026-12-24):
-
-- New: V329, cells whose centre lies just beside a triangle; V330, heights above
-  a raster at the edge of a chunk; OQ-289, what `load_matrix` adds to the
-  result.
-- EN-9 has the results of the stages of phase 3, and appendix B the shapes of
-  their keys, as lasR's builders write them.
-
-P3a-2, products and connections, and points moved by a matrix (2026-12-24):
-
-- EN-1 and EN-32 say what is checked of a connection and what a product counts
-  in. The table of 8.3 is that of the code: a test compares them. 8.3 says that
-  `transform_with` a matrix can stream, and that a connected `rasterize` cannot.
-- EN-12 and ST-14: no chunk is split in a run where a stage after a matrix asks
-  for one chunk.
-- ST-10 converts needs in metres to degrees, and DM-39 has the CRS that a VPC
-  does not declare read for them (D309).
-- New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
-  product of the old coordinates.
-- After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
-  how a place is sure behind a matrix, and the area of `summarise` follows the
-  points (ST-14, D324). New: V359 and V360.

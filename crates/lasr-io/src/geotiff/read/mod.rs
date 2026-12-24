@@ -20,6 +20,7 @@
 mod beside;
 mod block;
 mod directory;
+mod store;
 
 use std::fmt;
 use std::ops::Range;
@@ -35,6 +36,7 @@ pub use self::beside::aux_xml_crs;
 
 use self::block::{Block, Codec, NoData, Sample};
 use self::directory::{Entry, File};
+use self::store::{Claim, ENTRY, Store, Task};
 use crate::error::Error;
 use crate::location::Location;
 use crate::source::{ByteSource, ByteSources};
@@ -52,6 +54,9 @@ const PAGE: u64 = 4096;
 const PIECE: u64 = 1 << 20;
 /// and with what lies between them in the file, when it is not longer.
 const GAP: u64 = 64 << 10;
+/// Of a remote file, strips and tiles are asked for together up to so many bytes,
+/// or one that is longer.
+const TOGETHER: u64 = 16 << 20;
 
 const RASTER_TYPE: u16 = 1025;
 const PIXEL_IS_POINT: u16 = 2;
@@ -85,6 +90,7 @@ pub struct GeoTiff {
     crs: Option<Crs>,
     warnings: Vec<Warning>,
     blocks: Blocks,
+    store: Store,
 }
 
 /// The strips or tiles of an image.
@@ -152,6 +158,12 @@ impl GeoTiff {
     /// Reads what a file says of its raster, and none of its cells. Nothing
     /// beside it is looked at.
     ///
+    /// A strip or tile is refused only above [`ByteSource::max_unit_bytes`], 4 GiB
+    /// by default, and a [`read`](Self::read) may hold much more than one: some 9
+    /// times as much with ZSTD. Who plans a run asks [`memory`](Self::memory),
+    /// and [`band_count`](Self::band_count) for the band that it wants, before
+    /// any cell is read.
+    ///
     /// # Errors
     ///
     /// Those of the source; a file that contradicts itself
@@ -210,6 +222,7 @@ impl GeoTiff {
             no_data: no_data(&file)?,
             crs: (!keys.is_empty()).then(|| Crs::from_geokeys(keys)),
             warnings: Vec::new(),
+            store: Store::default(),
             file,
             ncols,
             nrows,
@@ -255,6 +268,53 @@ impl GeoTiff {
         &self.warnings
     }
 
+    /// Keeps strips and tiles that were unpacked, for the reads that follow and
+    /// for those of other threads, up to so many bytes: 0, as after opening, keeps
+    /// none. One that several want at once is unpacked once. The ones that were
+    /// not used for longest go first, so that a store which is too small for what
+    /// is read again and again may be of no use: see
+    /// [`store_for`](Self::store_for).
+    #[must_use]
+    pub fn with_store(mut self, bytes: u64) -> Self {
+        let b = &self.blocks;
+        let block = self.block_bytes(b.height).saturating_add(ENTRY);
+        let planes = u64::from(self.bands / b.samples);
+        let all = block.saturating_mul(b.of_plane.saturating_mul(planes));
+        // Nothing is unpacked in a file that is not compressed.
+        let none = self.codec == Codec::None || bytes < block;
+        self.store = Store::new(if none { 0 } else { bytes.min(all) });
+        self
+    }
+
+    /// The most bytes that the store of [`with_store`](Self::with_store) holds,
+    /// once for all threads and beside what each [`read`](Self::read) holds
+    /// ([`memory`](Self::memory)): what it was given or less, and 0 for a file
+    /// that is not compressed or when not one strip or tile has room.
+    pub const fn store_memory(&self) -> u64 {
+        self.store.most()
+    }
+
+    /// The bytes with which a store holds every strip or tile that a window of
+    /// so many rows and columns meets, wherever it lies; 0 for a file that is not
+    /// compressed.
+    ///
+    /// For chunks side by side that are read one after the other, each strip or
+    /// tile is unpacked once with the rows of a chunk, its buffer included, and the
+    /// columns of the whole row of chunks. When several are read at once, some may
+    /// be of the next row of chunks already: twice as much is enough then.
+    pub fn store_for(&self, rows: u32, cols: u32) -> u64 {
+        if self.codec == Codec::None || rows == 0 || cols == 0 {
+            return 0;
+        }
+        let b = &self.blocks;
+        // The first cell may be the last one of its block.
+        let met = |cells: u32, size: u32| u64::from((cells - 1).div_ceil(size)) + 1;
+        let down = met(rows, b.height).min(b.of_plane / b.across);
+        let across = met(cols, b.width).min(b.across);
+        let block = self.block_bytes(b.height).saturating_add(ENTRY);
+        block.saturating_mul(down.saturating_mul(across))
+    }
+
     /// The rows and columns of a strip or tile, from the north-west corner of
     /// the raster on; the last ones may reach beyond it. Those of a file that is
     /// not compressed can be cut between any rows at no cost: of one longer than
@@ -269,9 +329,14 @@ impl GeoTiff {
     }
 
     /// The most bytes that a [`read`](Self::read) holds beside the cells that
-    /// it is given.
+    /// it is given, and beside the store ([`store_memory`](Self::store_memory)):
+    /// more for a remote file, of which up to 16 MiB are asked for together.
     pub fn memory(&self) -> u64 {
-        let fixed = 2 * PIECE + 2 * 8 * PAGE;
+        let mut fixed = 2 * PIECE + 2 * 8 * PAGE;
+        if self.is_remote() {
+            // With what is noted for each read.
+            fixed += TOGETHER + 512 * PAGE;
+        }
         if self.codec == Codec::None {
             return fixed;
         }
@@ -281,19 +346,33 @@ impl GeoTiff {
         fixed + Codec::most_stored(block) + block + row + self.codec.memory(block)
     }
 
-    /// The bytes of `rows` rows of a block that is not compressed. Below 2^67
-    /// for no file that was opened: `check_block`.
+    /// The bytes of `rows` rows of a block that is not compressed: below 2^63 for
+    /// a file that was opened (`check_block`), and else no less.
     fn block_bytes(&self, rows: u32) -> u64 {
         u64::from(self.blocks.width)
             .saturating_mul(u64::from(self.blocks.samples) * u64::from(self.sample.bytes()))
             .saturating_mul(u64::from(rows))
     }
 
-    /// Whether a block may be unpacked. An uncompressed one is read in pieces.
+    fn is_remote(&self) -> bool {
+        !matches!(self.file.location(), Location::Local(_))
+    }
+
+    /// Whether a block may be unpacked. An uncompressed one is read in pieces, and
+    /// has a size at least that a file can have: every place in it is a number.
     fn check_block(&self) -> Result<(), Error> {
-        let most = self.file.max_unit_bytes().min(isize::MAX as u64);
         let bytes = self.block_bytes(self.blocks.height);
-        if self.codec == Codec::None || bytes <= most {
+        if self.codec == Codec::None {
+            if bytes <= i64::MAX as u64 {
+                return Ok(());
+            }
+            return Err(self.file.invalid(format!(
+                "each of its {} would be longer than 2^63 bytes",
+                self.blocks.name(true)
+            )));
+        }
+        let most = self.file.max_unit_bytes().min(isize::MAX as u64);
+        if bytes <= most {
             return Ok(());
         }
         Err(self.file.unsupported(format!(
@@ -308,7 +387,8 @@ impl GeoTiff {
     /// each from the west. Only the strips or tiles that these cells are in are
     /// read. It may wait for a disk or the network (EN-19).
     ///
-    /// Nothing is kept from one call to the next. A window that is read in parts,
+    /// Nothing is kept from one call to the next without a store
+    /// ([`with_store`](Self::with_store)). A window that is read in parts,
     /// to look between them whether the run was cancelled (EN-45), is cut at
     /// multiples of [`block_shape`](Self::block_shape), counted from row 0 and
     /// column 0 of the raster and not of the window: no strip or tile is
@@ -368,140 +448,314 @@ impl GeoTiff {
         let down = rows.start / b.height..(rows.end - 1) / b.height + 1;
         let index = |row: u32, col: u32| first + u64::from(row) * b.across + u64::from(col);
         let mut places = Places::new(index(down.end - 1, across.end - 1) + 1);
+        let mut to = Window {
+            left: cols.start,
+            width,
+            cells,
+        };
+        let mut wanted = Wanted::default();
         let mut room = Block::new(self.codec);
         for down in down {
             let top = down * b.height;
             // The rows of the block that are in the raster, and those asked for.
             let held = b.height.min(self.nrows - top);
-            let from = rows.start.saturating_sub(top);
-            let of_block = from..(rows.end - top).min(held);
+            let of_block = rows.start.saturating_sub(top)..(rows.end - top).min(held);
             for across in across.clone() {
                 let left = across * b.width;
-                let first_col = cols.start.saturating_sub(left);
-                let end_col = (cols.end - left).min(b.width);
-                let to_row = (top + from - rows.start) as usize;
-                let to_col = (left + first_col - cols.start) as usize;
+                let index = index(down, across);
+                let (offset, length) = places.get(self, index)?;
                 let part = Part {
-                    index: index(down, across),
+                    index,
+                    offset,
+                    length,
                     held: if b.tiled { b.height } else { held },
                     rows: of_block.clone(),
-                    cols: first_col..end_col,
+                    cols: cols.start.saturating_sub(left)..(cols.end - left).min(b.width),
                     sample,
+                    first: (top + of_block.start - rows.start) as usize,
+                    left,
                 };
-                let to = &mut cells[to_row * width..];
-                let to = to
-                    .chunks_mut(width)
-                    .map(|row| &mut row[to_col..][..(end_col - first_col) as usize]);
-                let place = places.get(self, part.index)?;
-                self.read_part(&part, place, &mut room, to)?;
+                // No byte of it is in the file.
+                if length == 0 {
+                    for row in 0..part.rows.len() {
+                        to.row(&part, row).fill(NODATA);
+                    }
+                    continue;
+                }
+                self.want(part, false, &mut wanted, &mut room, &mut to)?;
+            }
+        }
+        self.read_wanted(&mut wanted, &mut room, &mut to)?;
+        // Those that other threads were unpacking: the first is waited for, when
+        // this one has no task of its own.
+        while !wanted.busy.is_empty() {
+            for (i, part) in std::mem::take(&mut wanted.busy).into_iter().enumerate() {
+                self.want(part, i == 0, &mut wanted, &mut room, &mut to)?;
+            }
+            self.read_wanted(&mut wanted, &mut room, &mut to)?;
+        }
+        Ok(())
+    }
+
+    /// Takes a part of a block from the store, or notes what is to be read for it,
+    /// and reads what was noted when it is enough.
+    fn want<'s>(
+        &'s self,
+        part: Part,
+        wait: bool,
+        wanted: &mut Wanted<'s>,
+        room: &mut Block,
+        to: &mut Window<'_>,
+    ) -> Result<(), Error> {
+        let mut task = None;
+        if self.store.most() > 0 {
+            match self.store.claim(part.index, wait) {
+                Claim::Held(bytes) => {
+                    self.take_unpacked(&part, &bytes, to);
+                    return Ok(());
+                }
+                Claim::Busy => {
+                    wanted.busy.push(part);
+                    return Ok(());
+                }
+                Claim::Mine(mine) => task = Some(mine),
+            }
+        }
+        self.pieces(&part, &mut |piece| {
+            if wanted.is_full(self, &piece) {
+                self.read_wanted(wanted, room, to)?;
+            }
+            // Of a compressed block there is one piece.
+            wanted.add(piece, task.take());
+            Ok(())
+        })
+    }
+
+    /// The bytes of a cell in a block, and of a row of it.
+    fn cell_and_line(&self) -> (u64, u64) {
+        let cell = u64::from(self.blocks.samples) * u64::from(self.sample.bytes());
+        (cell, u64::from(self.blocks.width) * cell)
+    }
+
+    /// The error of a damaged block.
+    fn damaged(&self, part: &Part, reason: &str) -> Error {
+        let (name, index, offset) = (self.blocks.name(false), part.index, part.offset);
+        self.file
+            .invalid(format!("its {name} {index}, at byte {offset}: {reason}"))
+    }
+
+    /// Gives `each` what is to be read for a part of a block: the block when it is
+    /// compressed, else its rows, or the cells of a long one, in pieces.
+    fn pieces(
+        &self,
+        part: &Part,
+        each: &mut dyn FnMut(Piece) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let (cell, line) = self.cell_and_line();
+        let whole = line * u64::from(part.held);
+        let length = part.length;
+        if part.offset.checked_add(length).is_none() {
+            return Err(self.damaged(part, &format!("it is {length} bytes long")));
+        }
+        if self.codec != Codec::None {
+            let most = Codec::most_stored(line * u64::from(self.blocks.height));
+            if length > most {
+                let reason = format!(
+                    "it is {length} bytes long, and {whole} bytes that are compressed take {most} \
+                     at most"
+                );
+                return Err(self.damaged(part, &reason));
+            }
+            return each(Piece {
+                at: part.offset,
+                len: length,
+                part: part.clone(),
+            });
+        }
+        if length < whole {
+            let reason = format!("it is {length} bytes long, and its cells take {whole}");
+            return Err(self.damaged(part, &reason));
+        }
+        // From the first byte of the sample in the first cell of a row to the
+        // last of the last one.
+        let size = u64::from(self.sample.bytes());
+        let taken = |cols: &Range<u32>| (cols.len() as u64 - 1) * cell + size;
+        let mut give = |rows: Range<u32>, cols: Range<u32>| {
+            each(Piece {
+                at: part.offset
+                    + u64::from(rows.start) * line
+                    + u64::from(cols.start) * cell
+                    + u64::from(part.sample) * size,
+                len: (rows.len() as u64 - 1) * line + taken(&cols),
+                part: Part {
+                    first: part.first + (rows.start - part.rows.start) as usize,
+                    rows,
+                    cols,
+                    ..part.clone()
+                },
+            })
+        };
+        // Below 2^31 rows and columns each.
+        let (rows, cols) = (part.rows.clone(), part.cols.clone());
+        let taken = taken(&cols);
+        let apart = line - taken > GAP;
+        let at_once = if apart { 1 } else { (PIECE / line).max(1) };
+        // A row of many bands may be long, and one piece holds a few of its cells
+        // then.
+        let in_piece = if taken > PIECE {
+            (PIECE / cell).max(1)
+        } else {
+            u64::from(u32::MAX)
+        };
+        for row in rows.clone().step_by(at_once as usize) {
+            let rows = row..rows.end.min(row.saturating_add(at_once as u32));
+            for col in cols.clone().step_by(in_piece as usize) {
+                let end = cols.end.min(col.saturating_add(in_piece as u32));
+                give(rows.clone(), col..end)?;
             }
         }
         Ok(())
     }
 
-    /// Reads a part of a block into the rows `to`, of which there may be more.
-    fn read_part<'c>(
+    /// Reads what is wanted, all at once, and leaves nothing wanted.
+    fn read_wanted(
+        &self,
+        wanted: &mut Wanted<'_>,
+        room: &mut Block,
+        to: &mut Window<'_>,
+    ) -> Result<(), Error> {
+        wanted.bytes = 0;
+        let mut pieces = std::mem::take(&mut wanted.pieces);
+        let ranges: Vec<_> = pieces.iter().map(|(p, _)| (p.at, p.len)).collect();
+        self.file.read_blocks(&ranges, |i, bytes| {
+            let (piece, task) = &mut pieces[i];
+            self.take(&piece.part, task.take(), &bytes, room, to)
+        })
+    }
+
+    /// Takes the cells of a part from its bytes in the file.
+    fn take(
         &self,
         part: &Part,
-        (offset, length): (u64, u64),
+        task: Option<Task<'_>>,
+        bytes: &[u8],
         room: &mut Block,
-        mut to: impl Iterator<Item = &'c mut [f32]>,
+        to: &mut Window<'_>,
     ) -> Result<(), Error> {
-        // No byte of it is in the file.
-        if length == 0 {
-            to.take(part.rows.len()).for_each(|row| row.fill(NODATA));
-            return Ok(());
-        }
-        let b = &self.blocks;
-        let what = |reason: String| {
-            let (name, index) = (b.name(false), part.index);
-            self.file
-                .invalid(format!("its {name} {index}, at byte {offset}: {reason}"))
-        };
-        let cell = u64::from(b.samples) * u64::from(self.sample.bytes());
-        let line = u64::from(b.width) * cell;
-        let whole = line * u64::from(part.held);
-        if offset.checked_add(length).is_none() {
-            return Err(what(format!("it is {length} bytes long")));
-        }
-        // From the first byte of the sample in the first cell of a row to the
-        // last of the last one.
-        let from = u64::from(part.cols.start) * cell
-            + u64::from(part.sample) * u64::from(self.sample.bytes());
-        let taken =
-            u64::from(part.cols.end - part.cols.start - 1) * cell + u64::from(self.sample.bytes());
-        let convert = |bytes: &[u8], big: bool, to: &mut [f32]| {
-            self.sample
-                .convert(bytes, cell as usize, big, self.no_data, to);
-        };
+        let (_, line) = self.cell_and_line();
         if self.codec == Codec::None {
-            if length < whole {
-                return Err(what(format!(
-                    "it is {length} bytes long, and its cells take {whole}"
-                )));
-            }
-            let apart = line - taken > GAP;
-            let at_once = if apart { 1 } else { (PIECE / line).max(1) };
-            let mut row = u64::from(part.rows.start);
-            let end = u64::from(part.rows.end);
-            while row < end {
-                let n = at_once.min(end - row);
-                let at = offset + row * line + from;
-                let bytes = (n - 1) * line + taken;
-                // A row of many bands may be long, and one piece holds a few of
-                // its cells then.
-                if bytes > PIECE {
-                    let to = to.next().expect("a row for each");
-                    let in_piece = (PIECE / cell).max(1);
-                    for (i, to) in to.chunks_mut(in_piece as usize).enumerate() {
-                        let at = at + i as u64 * in_piece * cell;
-                        let bytes = (to.len() as u64 - 1) * cell + u64::from(self.sample.bytes());
-                        let read = self.file.read_block(at, bytes)?;
-                        convert(&read, self.file.big_endian(), to);
-                    }
-                    row += 1;
-                    continue;
-                }
-                let read = self.file.read_block(at, bytes)?;
-                for (i, to) in (0..n).zip(&mut to) {
-                    let bytes = &read[(i * line) as usize..][..taken as usize];
-                    convert(bytes, self.file.big_endian(), to);
-                }
-                row += n;
-            }
+            // From the first cell on.
+            self.take_rows(part, bytes, to);
             return Ok(());
         }
-        let most = Codec::most_stored(line * u64::from(b.height));
-        if length > most {
-            return Err(what(format!(
-                "it is {length} bytes long, and {whole} bytes that are compressed take {most} at \
-                 most"
-            )));
-        }
-        let read = self.file.read_block(offset, length)?;
-        // Both within what `check_block` allows.
-        let full = (line * u64::from(b.height)) as usize;
-        room.unpack(read, whole as usize, full).map_err(what)?;
-        let stride = b.samples as usize;
-        for (row, to) in part.rows.clone().zip(to) {
+        // All within what `check_block` allows.
+        let whole = (line * u64::from(part.held)) as usize;
+        let full = (line * u64::from(self.blocks.height)) as usize;
+        room.unpack(bytes, whole, full)
+            .map_err(|reason| self.damaged(part, &reason))?;
+        // What is held is ready for the cells of any window.
+        let rows = task.as_ref().map_or(part.rows.clone(), |_| 0..part.held);
+        for row in rows {
             let row = row as usize * line as usize..(row as usize + 1) * line as usize;
-            let big = self.file.big_endian();
-            let big = room.unpredict(row.clone(), self.predictor, self.sample, stride, big);
-            let bytes = &room.line(row)[from as usize..][..taken as usize];
-            convert(bytes, big, to);
+            let (stride, big) = (self.blocks.samples as usize, self.file.big_endian());
+            room.unpredict(row, self.predictor, self.sample, stride, big);
+        }
+        match task {
+            Some(task) => self.take_unpacked(part, &task.done(room.take()), to),
+            None => self.take_unpacked(part, room.bytes(), to),
         }
         Ok(())
+    }
+
+    /// Takes the cells of a part from a block that is unpacked.
+    fn take_unpacked(&self, part: &Part, block: &[u8], to: &mut Window<'_>) {
+        let (cell, line) = self.cell_and_line();
+        let from = u64::from(part.rows.start) * line
+            + u64::from(part.cols.start) * cell
+            + u64::from(part.sample) * u64::from(self.sample.bytes());
+        self.take_rows(part, &block[from as usize..], to);
+    }
+
+    /// Takes the cells of a part from the bytes that start with its first sample.
+    fn take_rows(&self, part: &Part, bytes: &[u8], to: &mut Window<'_>) {
+        let (cell, line) = self.cell_and_line();
+        let taken = (part.cols.len() - 1) * cell as usize + self.sample.bytes() as usize;
+        // The predictor 3 puts the highest byte of a sample first.
+        let big = self.predictor == 3 || self.file.big_endian();
+        for row in 0..part.rows.len() {
+            let bytes = &bytes[row * line as usize..][..taken];
+            let to = to.row(part, row);
+            self.sample
+                .convert(bytes, cell as usize, big, self.no_data, to);
+        }
+    }
+}
+
+/// The cells that a read is given.
+struct Window<'a> {
+    /// The first column, in the raster.
+    left: u32,
+    width: usize,
+    cells: &'a mut [f32],
+}
+
+impl Window<'_> {
+    /// Those of a row of a part, counted from the first of it.
+    fn row(&mut self, part: &Part, row: usize) -> &mut [f32] {
+        let start = (part.first + row) * self.width;
+        let col = (part.left + part.cols.start - self.left) as usize;
+        &mut self.cells[start + col..][..part.cols.len()]
     }
 }
 
 /// The part of a block that is asked for.
+#[derive(Clone)]
 struct Part {
     index: u64,
+    offset: u64,
+    length: u64,
     /// The rows that the block has in the file.
     held: u32,
+    /// Rows and columns, in the block.
     rows: Range<u32>,
     cols: Range<u32>,
     sample: u32,
+    /// The row of the window where the first one goes.
+    first: usize,
+    /// The first column of the block, in the raster.
+    left: u32,
+}
+
+/// What is read of the file in one go.
+struct Piece {
+    part: Part,
+    at: u64,
+    len: u64,
+}
+
+/// What is read together: of a remote file, whose ranges the scheduler merges and
+/// asks for side by side (IO-10); of another, one piece.
+#[derive(Default)]
+struct Wanted<'s> {
+    /// With the task to hold the block, when there is a store.
+    pieces: Vec<(Piece, Option<Task<'s>>)>,
+    bytes: u64,
+    /// Parts of blocks that other threads unpack.
+    busy: Vec<Part>,
+}
+
+impl<'s> Wanted<'s> {
+    /// Whether these are read before another piece is added.
+    fn is_full(&self, tiff: &GeoTiff, piece: &Piece) -> bool {
+        let most = if tiff.is_remote() { TOGETHER } else { 0 };
+        !self.pieces.is_empty()
+            && (self.bytes + piece.len > most || self.pieces.len() as u64 == PAGE)
+    }
+
+    fn add(&mut self, piece: Piece, task: Option<Task<'s>>) {
+        self.bytes += piece.len;
+        self.pieces.push((piece, task));
+    }
 }
 
 /// The places of blocks, a page of them held at a time.
@@ -638,6 +892,10 @@ fn no_data(file: &File) -> Result<Option<NoData>, Error> {
     let text = file.text(&entry, MAX_NODATA_TEXT)?;
     let text = String::from_utf8_lossy(&text);
     let text = text.trim();
+    // As GDAL takes it.
+    if text.is_empty() {
+        return Ok(None);
+    }
     NoData::parse(text).map(Some).ok_or_else(|| {
         file.invalid(format!(
             "its no-data value is '{}', which is no number",

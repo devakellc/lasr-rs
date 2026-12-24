@@ -445,11 +445,47 @@ impl<'c> ReadPlan<'c> {
             plan.close();
         }
         checks::rasters(&plan, &mut warnings)?;
+        plan.store_blocks();
         let (outputs, claims) = checks::outputs(&plan, inputs)?;
         plan.outputs = outputs;
         plan.claims = Mutex::new(claims);
         plan.warnings = warnings;
         Ok(plan)
+    }
+
+    /// Lets the raster files that several chunks read keep the strips and tiles that they
+    /// unpack: a strip runs through all chunks side by side. All of them take an eighth
+    /// of the budget at most, and 256 MiB (EN-23): a quarter of what the I/O layer takes.
+    fn store_blocks(&mut self) {
+        let is_taken =
+            |stage: &usize| self.rasters[*stage].is_some() && self.pipeline.is_taken(*stage);
+        let taken: Vec<usize> = (0..self.rasters.len()).filter(is_taken).collect();
+        let most = self.sources.settings().scheduler.reserved_bytes() / 4;
+        for &stage in &taken {
+            let Some(file) = self.rasters[stage].take() else {
+                continue;
+            };
+            let chunks = self.chunks.iter().filter(|chunk| self.reads(chunk));
+            let areas = chunks.filter_map(|chunk| self.raster_area(stage, &chunk));
+            let windows = areas.map(|area| file.grid().window(area));
+            let (mut count, mut rows, mut cols) = (0, 0, u32::MAX..0);
+            for [down, across] in windows.filter(|window| !window[0].is_empty()) {
+                count += 1;
+                rows = rows.max(down.end - down.start);
+                cols = cols.start.min(across.start)..cols.end.max(across.end);
+            }
+            // One chunk reads each strip and tile once.
+            self.rasters[stage] = Some(match count {
+                0 | 1 => file,
+                _ => file.with_store([rows, cols.end - cols.start], most / taken.len() as u64),
+            });
+        }
+    }
+
+    /// The bytes of the strips and tiles that the raster files of the run keep (EN-23).
+    pub(crate) fn raster_stores(&self) -> u64 {
+        let files = self.rasters.iter().flatten();
+        files.map(RasterFile::store_memory).sum()
     }
 
     /// Reads the headers of the sources that chunks read, and that of the first of
@@ -770,8 +806,13 @@ impl<'c> ReadPlan<'c> {
     /// The memory that the I/O layer takes of the budget (EN-23): none when every
     /// source is a local file, which is read without it.
     pub(crate) fn io_memory(&self) -> u64 {
-        let mut sources = self.catalog.sources().iter();
-        if sources.any(|source| source.location().is_remote()) {
+        let sources = self
+            .catalog
+            .sources()
+            .iter()
+            .map(|source| source.location());
+        let rasters = self.rasters.iter().flatten().map(RasterFile::location);
+        if sources.chain(rasters).any(Location::is_remote) {
             self.sources.settings().scheduler.reserved_bytes()
         } else {
             0

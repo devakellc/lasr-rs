@@ -1369,9 +1369,6 @@ What P3a-4 leaves to P3b-5, P3b-6 and P3a-3:
 - P3b-5. The tests of `lasr-engine` have a stand-in for `transform_with` a raster,
   without `bilinear`, which gives lasR's values in `load_raster_dtm`: the stage
   replaces it.
-- P3a-3. `GeoTiff::read` keeps no strip or tile from one call to the next: chunks
-  side by side over a file in strips unpack each strip once each. A store of
-  unpacked blocks counts in the memory of the run (EN-23).
 
 The corpus cases named above were made by P3-1. The tests of the engine list the
 cases that they expect, and name for each of these the package that it waits for.

@@ -216,6 +216,7 @@ def rasters() -> dict:
     keys = 65532
     strip = b"\x28\xb5\x2f\xfd\x00" + bytes([17 << 3])
     strip += (128 << 13 | 1 << 1 | 1).to_bytes(3, "little") + b"\x07"
+    side = 2**30
     return {
         "budget_tags.tif": tiff(cell + [(1000 + i, 3, 1, 0) for i in range(16500)], one),
         "budget_keys.tif": tiff(
@@ -228,6 +229,12 @@ def rasters() -> dict:
              (273, 4, 1, None), (279, 4, 1, len(strip)), (33550, 12, 2, 8 + 2 + 12 * 8 + 4 + 16),
              (33922, 12, 6, 8 + 2 + 12 * 8 + 4 + 16)],
             strip.ljust(16, b"\0") + one),
+        # A tile that is not compressed, of 16 bands and 2^64 bytes: 0 in 64 bits.
+        "refused_tile.tif": tiff(
+            [(256, 4, 1, side), (257, 4, 1, side), (258, 3, 1, 8), (277, 3, 1, 16),
+             (322, 4, 1, side), (323, 4, 1, side), (324, 4, 1, 8), (325, 4, 1, 100),
+             *place],
+            one),
     }
 
 

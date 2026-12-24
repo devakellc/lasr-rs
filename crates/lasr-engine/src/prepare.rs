@@ -157,7 +157,7 @@ impl Settings {
     }
 
     /// The memory for the chunks of a run: the budget less what the I/O layer
-    /// takes and what waits: at each merged file of points, for the results of the
+    /// takes, what raster files keep unpacked and what waits: at each merged file of points, for the results of the
     /// stages, and of the points that chunks share (EN-23, EN-31).
     pub fn chunk_memory(&self, plan: &ReadPlan<'_>) -> u64 {
         let merged = |p: &&Product| matches!(p, Product::Points(Files::Merged));
@@ -165,6 +165,7 @@ impl Settings {
         let sinks = products.filter(merged).count() as u64;
         let reserved = [
             plan.io_memory(),
+            plan.raster_stores(),
             sinks.saturating_mul(WAITING_MEMORY),
             crate::engine::join::memory(self.memory),
             RunSettings::default()

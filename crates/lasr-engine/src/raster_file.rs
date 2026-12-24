@@ -236,6 +236,24 @@ impl RasterFile {
         rows.len() as u64 * cols.len() as u64 * size_of::<f32>() as u64
     }
 
+    /// The same file, that keeps the strips and tiles it unpacks up to `most` bytes, and
+    /// no more than the windows of all chunks need: of `rows` rows at most and, all
+    /// together, of `cols` columns. Chunks that run at once are of two rows of chunks at
+    /// most as a rule. With less room than that, neighbours still share some.
+    #[must_use]
+    pub(crate) fn with_store(self, [rows, cols]: [u32; 2], most: u64) -> Self {
+        let needed = self.file.store_for(rows, cols).saturating_mul(2);
+        Self {
+            file: self.file.with_store(needed.min(most)),
+            ..self
+        }
+    }
+
+    /// The most bytes of strips and tiles that are kept, once for the run.
+    pub fn store_memory(&self) -> u64 {
+        self.file.store_memory()
+    }
+
     /// The most bytes that reading a window holds beside its cells.
     pub(crate) fn reading_bytes(&self) -> u64 {
         self.file.memory()

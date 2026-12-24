@@ -101,10 +101,40 @@ fn each_point_has_its_cell_in_every_chunk() {
 
 /// A TIFF of tiles of 256 by 256 cells of `f32` that are all one tile of the file, in
 /// which the value of a cell is its number, but for the first, a NaN.
-fn tiled(tiles: u32, size: f64, [west, north]: [f64; 2]) -> Vec<u8> {
+fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+    let value = |at: u32| if at == 0 { f32::NAN } else { at as f32 };
+    let cells: Vec<u8> = (0..256 * 256)
+        .flat_map(|at| value(at).to_le_bytes())
+        .collect();
+    tiff(tiles, size, corner, 1, &cells)
+}
+
+/// The same, in the format of Deflate, though not smaller.
+fn deflated(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+    let plain = tiled(tiles, size, corner);
+    let cells = &plain[plain.len() - 256 * 256 * 4..];
+    let mut packed = vec![0x78, 0x01];
+    let pieces = cells.chunks(0xffff).collect::<Vec<_>>();
+    for (at, piece) in pieces.iter().enumerate() {
+        let length = piece.len() as u16;
+        packed.push(u8::from(at + 1 == pieces.len()));
+        packed.extend([length, !length].map(u16::to_le_bytes).as_flattened());
+        packed.extend(*piece);
+    }
+    let (mut a, mut b) = (1_u32, 0_u32);
+    for byte in cells {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    packed.extend((b << 16 | a).to_be_bytes());
+    tiff(tiles, size, corner, 8, &packed)
+}
+
+/// A TIFF whose tiles all have the same bytes, packed like this.
+fn tiff(tiles: u32, size: f64, [west, north]: [f64; 2], codec: u32, tile: &[u8]) -> Vec<u8> {
     const TILE: u32 = 256;
     let count = tiles * tiles;
-    let bytes = TILE * TILE * 4;
+    let bytes = tile.len() as u32;
     let values_at = 8 + 2 + 12 * 13 + 4;
     let doubles: Vec<f64> = vec![size, size, 0.0, 0.0, 0.0, 0.0, west, north, 0.0];
     let offsets_at = values_at + 8 * doubles.len() as u32;
@@ -115,7 +145,7 @@ fn tiled(tiles: u32, size: f64, [west, north]: [f64; 2]) -> Vec<u8> {
         (256_u16, long, 1, tiles * TILE),
         (257, long, 1, tiles * TILE),
         (258, short, 1, 32),
-        (259, short, 1, 1),
+        (259, short, 1, codec),
         (262, short, 1, 1),
         (277, short, 1, 1),
         (322, long, 1, TILE),
@@ -138,8 +168,7 @@ fn tiled(tiles: u32, size: f64, [west, north]: [f64; 2]) -> Vec<u8> {
     for value in [tile_at, bytes] {
         (0..count).for_each(|_| file.extend(value.to_le_bytes()));
     }
-    let value = |at: u32| if at == 0 { f32::NAN } else { at as f32 };
-    (0..TILE * TILE).for_each(|at| file.extend(value(at).to_le_bytes()));
+    file.extend(tile);
     file
 }
 
@@ -202,6 +231,50 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
         // A NaN is no value.
         assert_eq!(value, (number != 0).then_some(number as f32), "{x} {y}");
     }
+}
+
+/// EN-23: chunks side by side share the tiles that are unpacked, whose bytes are taken
+/// off the budget; one chunk reads each once, and nothing is unpacked in a plain file.
+#[test]
+fn the_tiles_of_a_packed_raster_are_kept_for_the_next_chunk() {
+    let folder = Dir::new();
+    let corner = [600.0, 2500.0];
+    let paths = ["plain.tif", "packed.tif"].map(|name| folder.text(name));
+    std::fs::write(&paths[0], tiled(80, 0.05, corner)).unwrap();
+    std::fs::write(&paths[1], deflated(80, 0.05, corner)).unwrap();
+    let input = |path: &str, chunk: u32| {
+        let taken = json!({"algoname": "transform_with", "connect": "r"});
+        let stages = json!([load(path, 1), taken]);
+        Input::new(&tiles(), &json!({"chunk": chunk}), &stages)
+    };
+    let store = |input: &Input| input.plan().raster(1).unwrap().store_memory();
+    let [plain, packed] = [&paths[0], &paths[1]].map(|path| input(path, 25));
+    assert_eq!(store(&plain), 0);
+    // Two rows of chunks: 3 or 4 tiles down each, and some 17 across.
+    let tile = 256 * 256 * 4;
+    let bytes = store(&packed);
+    assert!(
+        bytes > 2 * 3 * 16 * tile && bytes < 2 * 4 * 19 * tile,
+        "{bytes}"
+    );
+    let one = Input::new(
+        &tiles()[..1],
+        &json!({}),
+        &json!([load(&paths[1], 1), {"algoname": "transform_with", "connect": "r"}]),
+    );
+    assert_eq!(store(&one), 0);
+
+    let budget = bytes + (8 << 20);
+    let sorted = |input: &Input| {
+        let (mut found, _, ended) = looked_up(input, 4, budget);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        found.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        (found, ended.report.to_json().contains("each ran alone"))
+    };
+    let (of_plain, of_packed) = (sorted(&plain), sorted(&packed));
+    assert!(of_plain.0.len() > 100 && of_plain.0 == of_packed.0);
+    // With what waits taken off too, no chunk has room beside the tiles.
+    assert_eq!((of_plain.1, of_packed.1), (false, true));
 }
 
 /// The plan of these stages over the tiles, or why there is none, and its warnings.

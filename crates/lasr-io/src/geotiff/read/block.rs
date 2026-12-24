@@ -108,7 +108,7 @@ impl Block {
     /// to `full` bytes.
     pub(super) fn unpack(
         &mut self,
-        stored: Vec<u8>,
+        stored: &[u8],
         whole: usize,
         full: usize,
     ) -> Result<(), String> {
@@ -124,8 +124,8 @@ impl Block {
         self.bytes.resize(whole, 0);
         let filled = match self.codec {
             Codec::None => unreachable!("read as it is"),
-            Codec::Deflate => self.inflate(&stored)?,
-            Codec::Lzw => lzw(&stored, &mut self.bytes)?,
+            Codec::Deflate => self.inflate(stored)?,
+            Codec::Lzw => lzw(stored, &mut self.bytes)?,
             Codec::Zstd => self.zstd(stored, full)?,
         };
         if filled < whole {
@@ -159,7 +159,7 @@ impl Block {
         }
     }
 
-    fn zstd(&mut self, mut stored: Vec<u8>, full: usize) -> Result<usize, String> {
+    fn zstd(&mut self, stored: &[u8], full: usize) -> Result<usize, String> {
         let fault = |e: &dyn fmt::Display| format!("its ZSTD data is damaged: {e}");
         // A frame says how far back its copies reach, 128 MiB at the highest
         // level, and the decoder takes that much at once. No copy reaches
@@ -167,14 +167,16 @@ impl Block {
         let window = (full.max(1 << 10) as u64).next_power_of_two();
         // Behind the 4 bytes of the magic number, a byte whose bit 5 says that
         // the next one is not there; it holds the exponent in its highest 5 bits.
-        if let [.., flags, size] = stored.get_mut(..6).unwrap_or_default()
+        let (start, rest) = stored.split_at(stored.len().min(6));
+        let mut start = start.to_vec();
+        if let [_, _, _, _, flags, size] = &mut start[..]
             && *flags & 1 << 5 == 0
         {
             let least = ((window.trailing_zeros() - 10) << 3) as u8;
             *size = (*size).min(least);
         }
         self.zstd.set_max_window_size(window);
-        let mut from = stored.as_slice();
+        let mut from = std::io::Read::chain(&start[..], rest);
         self.zstd.reset(&mut from).map_err(|e| fault(&e))?;
         let mut filled = 0;
         loop {
@@ -190,8 +192,8 @@ impl Block {
         }
     }
 
-    /// Undoes the predictor of a row. Returns whether its samples have their
-    /// highest byte first then.
+    /// Undoes the predictor of a row. The samples of predictor 3 have their
+    /// highest byte first then, the others as in the file.
     pub(super) fn unpredict(
         &mut self,
         row: Range<usize>,
@@ -199,18 +201,15 @@ impl Block {
         sample: Sample,
         stride: usize,
         big: bool,
-    ) -> bool {
+    ) {
         let row = &mut self.bytes[row];
         match predictor {
-            2 => {
-                match sample.bytes() {
-                    1 => add::<1>(row, stride, big),
-                    2 => add::<2>(row, stride, big),
-                    4 => add::<4>(row, stride, big),
-                    _ => add::<8>(row, stride, big),
-                }
-                big
-            }
+            2 => match sample.bytes() {
+                1 => add::<1>(row, stride, big),
+                2 => add::<2>(row, stride, big),
+                4 => add::<4>(row, stride, big),
+                _ => add::<8>(row, stride, big),
+            },
             3 => {
                 // The differences of bytes, `stride` apart.
                 for i in stride..row.len() {
@@ -226,14 +225,18 @@ impl Block {
                         *to = from;
                     }
                 }
-                true
             }
-            _ => big,
+            _ => {}
         }
     }
 
-    pub(super) fn line(&self, row: Range<usize>) -> &[u8] {
-        &self.bytes[row]
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The bytes, which it no longer holds.
+    pub(super) fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
     }
 }
 
@@ -283,6 +286,18 @@ fn lzw(stored: &[u8], bytes: &mut [u8]) -> Result<usize, String> {
         }
     }
     Ok(filled)
+}
+
+/// Whether a value is the no-data value `$b`: the same, or close to it when that
+/// is close to the largest or the lowest `f32`, which programs write with fewer
+/// digits than it has (`-3.402823e+38`). The rule is that of GDAL's mask of no
+/// data (`ARE_REAL_EQUAL`), which it uses for every no-data value. In `f32` the
+/// sum overflows, there as here: all from some 1e32 on is close then.
+macro_rules! is_no_data {
+    ($a:expr, $b:expr, $t:ident) => {{
+        let (a, b): ($t, $t) = ($a, $b);
+        a == b || b.abs() > 3e38 && (a - b).abs() < $t::from(f32::EPSILON) * (a + b).abs() * 2.0
+    }};
 }
 
 /// The type of a sample.
@@ -360,14 +375,23 @@ impl Sample {
         macro_rules! convert {
             ($t:ty, $none:expr) => {{
                 let none = $none;
-                for (bytes, to) in bytes.chunks(stride).zip(to) {
-                    let (value, _) = bytes.split_first_chunk().expect("a sample for each");
+                let cell = |bytes: &[u8; size_of::<$t>()]| {
                     let value = if big {
-                        <$t>::from_be_bytes(*value)
+                        <$t>::from_be_bytes(*bytes)
                     } else {
-                        <$t>::from_le_bytes(*value)
+                        <$t>::from_le_bytes(*bytes)
                     };
-                    *to = if none(value) { NODATA } else { value as f32 };
+                    if none(value) { NODATA } else { value as f32 }
+                };
+                if stride == size_of::<$t>() {
+                    // The same, in a form that the compiler makes fast.
+                    for (bytes, to) in bytes.as_chunks().0.iter().zip(to) {
+                        *to = cell(bytes);
+                    }
+                    return;
+                }
+                for (bytes, to) in bytes.chunks(stride).zip(to) {
+                    *to = cell(bytes.first_chunk().expect("a sample for each"));
                 }
             }};
         }
@@ -395,9 +419,12 @@ impl Sample {
                 let none = number
                     .filter(|n| n.is_infinite() || (*n as f32).is_finite())
                     .map(|n| n as f32);
-                convert!(f32, |v: f32| Some(v) == none || nan && v.is_nan());
+                convert!(f32, |v: f32| none.is_some_and(|n| is_no_data!(v, n, f32))
+                    || nan && v.is_nan());
             }
-            Self::F64 => convert!(f64, |v: f64| Some(v) == number || nan && v.is_nan()),
+            Self::F64 => convert!(f64, |v: f64| {
+                number.is_some_and(|n| is_no_data!(v, n, f64)) || nan && v.is_nan()
+            }),
         }
     }
 }
@@ -413,7 +440,17 @@ pub(super) struct NoData {
 
 impl NoData {
     pub(super) fn parse(text: &str) -> Option<Self> {
-        let number: f64 = text.parse().ok()?;
+        let starts = |with: &[&str]| with.iter().any(|w| text.starts_with(w));
+        // As old C libraries of Windows write what is no number, and GDAL reads it.
+        let number: f64 = if starts(&["1.#QNAN", "-1.#QNAN", "1.#SNAN", "-1.#IND"]) {
+            f64::NAN
+        } else if starts(&["1.#INF"]) {
+            f64::INFINITY
+        } else if starts(&["-1.#INF"]) {
+            f64::NEG_INFINITY
+        } else {
+            text.parse().ok()?
+        };
         // Below 2^64 in size when a cell can hold it.
         let whole = text
             .parse()

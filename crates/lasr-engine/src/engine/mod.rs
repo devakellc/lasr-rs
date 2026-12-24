@@ -234,6 +234,7 @@ impl<'p, 'c> Engine<'p, 'c> {
             needs.run,
             reading.reserved_bytes(plan),
             plan.io_memory(),
+            plan.raster_stores(),
             waiting,
         ];
         let mut runner = Runner::new(settings.pool, chunk_memory(settings.budget, &reserved));
