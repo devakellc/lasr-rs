@@ -580,6 +580,7 @@ fn a_run_asks_again_for_a_thread() {
             stop: Stop::new(),
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
+            untold: Mutex::new(BTreeMap::new()),
         };
         let none = || Err(std::io::Error::other("no thread left"));
         let started = Mutex::new(Vec::new());
@@ -590,7 +591,7 @@ fn a_run_asks_again_for_a_thread() {
         // Refused once, for chunk 2: chunks 2 to 5 run at once all the same.
         let refused = AtomicBool::new(false);
         let (both, four) = (Barrier::new(2), Barrier::new(4));
-        let warning = thread::scope(|scope| {
+        thread::scope(|scope| {
             runner.start(
                 &shared,
                 start(9, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
@@ -614,16 +615,21 @@ fn a_run_asks_again_for_a_thread() {
             )
         });
         assert!(!shared.stop.is_set());
-        let Some(Warning::ThreadsRefused { running }) = &warning else {
-            panic!("{warning:?}");
+        // For chunk 2 to tell.
+        let told = std::mem::take(&mut *lock(&shared.untold));
+        let told: Vec<_> = told.into_iter().collect();
+        let [(2, warnings)] = &told[..] else {
+            panic!("{told:?}");
         };
-        assert!((1..=2).contains(running));
+        let [Warning::ThreadsRefused { running: 1..=2 }] = warnings[..] else {
+            panic!("{warnings:?}");
+        };
         assert_eq!(started.into_inner().unwrap(), (0..9).collect::<Vec<_>>());
 
         // The thread of a chunk that ended is still there for a moment.
         let runner = Runner::new(&pool, 1);
         let (asked, given) = (AtomicUsize::new(0), AtomicUsize::new(0));
-        let warning = thread::scope(|scope| {
+        thread::scope(|scope| {
             runner.start(
                 &shared,
                 start(41, &mut |_| Some(1), &mut Vec::new(), &mut Peak::start()),
@@ -638,7 +644,7 @@ fn a_run_asks_again_for_a_thread() {
                 },
             )
         });
-        assert!(!shared.stop.is_set() && warning.is_none());
+        assert!(!shared.stop.is_set() && lock(&shared.untold).is_empty());
         assert_eq!(given.into_inner(), 41);
 
         // Never again after chunk 0; then not even once.
@@ -651,6 +657,7 @@ fn a_run_asks_again_for_a_thread() {
             stop: Stop::new(),
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
+            untold: Mutex::new(BTreeMap::new()),
         };
         thread::scope(|scope| {
             runner.start(
@@ -1331,35 +1338,94 @@ fn a_run_that_ends_frees_the_question_for_an_estimate() {
     });
 }
 
+/// The first before its work, which waits for it, the others at the end. While
+/// it is told, the estimate of the next is asked for and known.
 #[test]
-fn chunks_that_are_too_large_are_told_once() {
+fn chunks_that_are_too_large_are_told() {
     ends(|| {
         let pool = pool(2);
-        let runner = Runner {
-            cut: true,
-            ..Runner::new(&pool, 10)
-        };
         let estimates = [5, 11, 10, 30, 20, 1];
-        for (fails, count, largest) in [(9, 3, 30), (2, 1, 11), (3, 2, 30)] {
-            let work = |chunk: &Chunk<'_>| match chunk.place() {
-                place if place == fails => Err(stage("fails")),
-                _ => Ok(()),
-            };
-            let expected = Warning::ChunksTooLarge {
-                count,
-                first: 1,
-                largest,
-                memory: 10,
-                cut: true,
-            };
-            let known = runner.run(&estimates, &[], work);
-            let asked = runner.run_asking(6, |of| Ok(estimates[of.place()]), &[], work);
-            for outcome in [known, asked] {
-                assert_eq!(outcome.warnings, std::slice::from_ref(&expected));
-                assert_eq!(outcome.error.is_some(), fails < 6);
+        for (fails, total) in [(9, Some((3, 30))), (2, None), (3, Some((2, 30)))] {
+            for asks in [false, true] {
+                let told = Mutex::new(Vec::new());
+                let (asked, was_asked) = signal();
+                let warn = |warning| {
+                    if asks {
+                        wait(&was_asked);
+                    }
+                    told.lock().unwrap().push(warning);
+                };
+                let runner = Runner {
+                    cut: true,
+                    warn: &warn,
+                    ..Runner::new(&pool, 10)
+                };
+                let first = [Warning::ChunkTooLarge {
+                    chunk: 1,
+                    estimate: 11,
+                    memory: 10,
+                    cut: true,
+                }];
+                let work = |chunk: &Chunk<'_>| {
+                    let place = chunk.place();
+                    if place > 0 {
+                        assert_eq!(*told.lock().unwrap(), first);
+                    }
+                    if place == fails {
+                        return Err(stage("fails"));
+                    }
+                    Ok(())
+                };
+                let outcome = if asks {
+                    let estimate = |of: &Asked<'_>| {
+                        if of.place() == 2 {
+                            asked.send(()).unwrap();
+                        }
+                        Ok(estimates[of.place()])
+                    };
+                    runner.run_asking(6, estimate, &[], work)
+                } else {
+                    runner.run(&estimates, &[], work)
+                };
+                let total = total.map(|(count, largest)| Warning::ChunksTooLarge {
+                    count,
+                    first: 1,
+                    largest,
+                    memory: 10,
+                });
+                assert_eq!(outcome.warnings, Vec::from_iter(total));
+                assert_eq!(
+                    error(&outcome).map(|e| e.0),
+                    (fails < 6).then_some(Some(fails))
+                );
+                assert_eq!(*told.lock().unwrap(), first);
             }
         }
-        assert_eq!(runner.run(&[10, 0], &[], |_| Ok(())).warnings, []);
+        let runner = Runner {
+            warn: &|warning| panic!("{warning}"),
+            ..Runner::new(&pool, 10)
+        };
+        let outcome = runner.run(&[10, 0], &[], |_| Ok(()));
+        assert!(outcome.error.is_none() && outcome.warnings.is_empty());
+    });
+}
+
+/// With hours between two looks of the thread that starts chunks, which waits
+/// for each estimate.
+#[test]
+fn a_chunk_starts_when_its_estimate_is_known() {
+    ends(|| {
+        let pool = pool(1);
+        let runner = Runner {
+            look: Duration::from_secs(36_000),
+            ..Runner::new(&pool, 1)
+        };
+        let estimate = |_: &Asked<'_>| {
+            thread::sleep(Duration::from_millis(2));
+            Ok(1)
+        };
+        let outcome = runner.run_asking(20, estimate, &[], |_| Ok(()));
+        assert_eq!(outcome.results, [Some(()); 20]);
     });
 }
 

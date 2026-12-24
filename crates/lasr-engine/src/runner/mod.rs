@@ -84,10 +84,6 @@ use self::memory::Peak;
 use self::pool::{caught, on_pool};
 use self::stop::{Place, Stop};
 
-/// How often the thread that started a run looks for a signal, and at the
-/// memory, when nothing else happens.
-const LOOK: Duration = Duration::from_millis(50);
-
 /// How often a thread is asked for again when the system refuses one and no
 /// chunk runs, though one ran before, and the pause before each: the thread of
 /// a chunk leaves the system a moment after the chunk ended.
@@ -114,8 +110,8 @@ pub struct Runner<'a> {
     pub keep_going: bool,
     /// The seed of the run (EN-41).
     pub seed: u64,
-    /// Whether the option `chunk` would make smaller chunks, which the warning of
-    /// EN-25 then suggests.
+    /// Whether the option `chunk` would make smaller chunks, which
+    /// [`Warning::ChunkTooLarge`] then suggests.
     pub cut: bool,
     /// The signal that asks the run to stop, once there is one (EN-45), asked
     /// again and again: [`Interrupt::signal`](crate::platform::Interrupt::signal)
@@ -126,6 +122,15 @@ pub struct Runner<'a> {
     /// an estimate that does ([`run_asking`](Self::run_asking)), for which it calls
     /// [`ByteSources::cancel`](lasr_io::ByteSources::cancel) (EN-43).
     pub release: &'a (dyn Fn() + Sync),
+    /// Told of what the user should know while the run goes on, each once: the
+    /// first chunk that is too large (EN-25), and that the system refused a
+    /// thread (EN-24). It is called on the thread of the chunk concerned, before
+    /// its work, and may take its time: other chunks go on. What it is told is
+    /// not in [`Outcome::warnings`].
+    pub warn: &'a (dyn Fn(Warning) + Sync),
+    /// How often the thread that started a run looks for a signal, and at the
+    /// memory, when nothing else happens.
+    look: Duration,
 }
 
 impl<'a> Runner<'a> {
@@ -143,6 +148,8 @@ impl<'a> Runner<'a> {
             cut: false,
             interrupted: &|| None,
             release: &|| {},
+            warn: &|_| {},
+            look: Duration::from_millis(50),
         }
     }
 
@@ -208,6 +215,7 @@ impl<'a> Runner<'a> {
             stop: Stop::new(),
             running: Mutex::new(BTreeMap::new()),
             changed: Condvar::new(),
+            untold: Mutex::new(BTreeMap::new()),
         };
         let results = Mutex::new((0..count).map(|_| None).collect::<Vec<Option<T>>>());
         let failed = Mutex::new(Vec::new());
@@ -217,7 +225,6 @@ impl<'a> Runner<'a> {
 
         // Every one is marked, so that one given twice is noticed.
         let fresh = sinks.iter().filter(|s| s.use_once(shared.id)).count() == sinks.len();
-        let mut warnings = Vec::new();
         if on_pool() {
             shared.misused("a run was started on a thread of the pool");
         } else if !fresh {
@@ -237,7 +244,7 @@ impl<'a> Runner<'a> {
                                 for index in asked {
                                     let bytes = shared.estimate(index, estimate, unknown);
                                     *lock(answer) = Some((index, bytes));
-                                    shared.tell();
+                                    shared.notify();
                                 }
                             });
                         if let Err(error) = started {
@@ -264,7 +271,7 @@ impl<'a> Runner<'a> {
                     large: &mut large,
                     peak: &mut peak,
                 };
-                let warning = self.start(&shared, start, |index| {
+                self.start(&shared, start, |index| {
                     let (shared, results, failed, work) = (&shared, &results, &failed, &work);
                     let unknown = &unknown;
                     thread::Builder::new()
@@ -272,9 +279,13 @@ impl<'a> Runner<'a> {
                         .spawn_scoped(scope, move || {
                             let _ended = Ended { shared, index };
                             let error = lock(unknown).remove(&index);
-                            let work = |chunk: &Chunk<'_>| match error {
-                                Some(error) => Err(error),
-                                None => work(chunk),
+                            let work = |chunk: &Chunk<'_>| {
+                                let told = lock(&shared.untold).remove(&index);
+                                told.into_iter().flatten().for_each(self.warn);
+                                match error {
+                                    Some(error) => Err(error),
+                                    None => work(chunk),
+                                }
                             };
                             match shared.coordinate(index, work) {
                                 Some(Ok(result)) => lock(results)[index] = Some(result),
@@ -284,7 +295,6 @@ impl<'a> Runner<'a> {
                         })
                         .map(drop)
                 });
-                warnings.extend(warning);
             });
         }
 
@@ -311,7 +321,12 @@ impl<'a> Runner<'a> {
             large.retain(|&(index, _)| index <= chunk);
         }
         failed.sort_by_key(|&(index, _)| index);
-        warnings.extend(memory::too_large(&large, self.memory, self.cut));
+        // Of a chunk that was never started, only that its thread was refused is
+        // worth telling.
+        let untold = (shared.untold.into_inner()).unwrap_or_else(PoisonError::into_inner);
+        let mut warnings: Vec<Warning> = untold.into_values().flatten().collect();
+        warnings.retain(|warning| matches!(warning, Warning::ThreadsRefused { .. }));
+        warnings.extend(memory::too_large(&large, self.memory));
         Outcome {
             results: results.into_inner().unwrap_or_else(PoisonError::into_inner),
             failed,
@@ -322,13 +337,13 @@ impl<'a> Runner<'a> {
     }
 
     /// Starts the chunks in their order, each when it fits (EN-24), until all
-    /// ended or the run stops. Gives a warning when the system refused a thread.
+    /// ended or the run stops.
     fn start(
         &self,
         shared: &Shared<'_>,
         start: Start<'_>,
         spawn: impl Fn(usize) -> std::io::Result<()>,
-    ) -> Option<Warning> {
+    ) {
         let Start {
             count,
             estimate,
@@ -343,7 +358,7 @@ impl<'a> Runner<'a> {
         let mut refused = None;
         // How often it was refused with nothing running since it last gave one.
         let mut tries = 0;
-        let mut warning = None;
+        let mut warned = false;
         let mut released = false;
         let mut release = || {
             if !std::mem::replace(&mut released, true) {
@@ -378,7 +393,18 @@ impl<'a> Runner<'a> {
             while next < count && !shared.stop.is_set() {
                 if known.is_none() {
                     known = estimate(next);
-                    large.extend(known.filter(|&b| b > self.memory).map(|b| (next, b)));
+                    if let Some(estimate) = known.filter(|&bytes| bytes > self.memory) {
+                        if large.is_empty() {
+                            let warning = Warning::ChunkTooLarge {
+                                chunk: next,
+                                estimate,
+                                memory: self.memory,
+                                cut: self.cut,
+                            };
+                            shared.tell_with(next, warning);
+                        }
+                        large.push((next, estimate));
+                    }
                 }
                 // The chunks that run go on while it is not known.
                 let Some(bytes) = known else { break };
@@ -410,7 +436,9 @@ impl<'a> Runner<'a> {
                         } else {
                             let running = running.len();
                             refused = Some(running);
-                            warning.get_or_insert(Warning::ThreadsRefused { running });
+                            if !std::mem::replace(&mut warned, true) {
+                                shared.tell_with(next, Warning::ThreadsRefused { running });
+                            }
                             break;
                         }
                     }
@@ -418,7 +446,7 @@ impl<'a> Runner<'a> {
             }
             let asks = next < count && known.is_none() && !shared.stop.is_set();
             if !running.is_empty() || asks {
-                drop(shared.changed.wait_timeout(running, LOOK));
+                drop(shared.changed.wait_timeout(running, self.look));
             } else if tries > 0 {
                 drop(running);
                 thread::sleep(PAUSE);
@@ -427,7 +455,6 @@ impl<'a> Runner<'a> {
         if shared.stop.is_set() {
             release();
         }
-        warning
     }
 }
 
@@ -514,9 +541,11 @@ pub struct Outcome<T> {
     pub failed: Vec<(usize, Error)>,
     /// What ended the run before all chunks had run.
     pub error: Option<Failure>,
-    /// What the user is to be told of the run, beside what was known before it.
-    /// The chunks that are too large (EN-25) are those of the whole run or, when
-    /// one failed and ended it, those up to that one.
+    /// What the user is to be told of the run, beside what was known before it
+    /// and what [`Runner::warn`] was told. When more than one chunk was too large
+    /// (EN-25), their number and the largest: those of the whole run, when one
+    /// failed and ended it, those up to that one, and when a signal did, those
+    /// that it had come to.
     pub warnings: Vec<Warning>,
     /// The highest resident memory of the process during the run (EN-28),
     /// `None` when the system does not tell.
@@ -542,8 +571,10 @@ struct Shared<'r> {
     stop: Stop,
     /// The chunks that run, with their estimates.
     running: Mutex<BTreeMap<usize, u64>>,
-    /// A chunk ended, or the run stops.
+    /// A chunk ended, an estimate is known, or the run stops.
     changed: Condvar,
+    /// What each of these chunks is to tell the user when it starts.
+    untold: Mutex<BTreeMap<usize, Vec<Warning>>>,
 }
 
 impl Shared<'_> {
@@ -617,11 +648,15 @@ impl Shared<'_> {
         for sink in self.sinks {
             sink.wake();
         }
-        self.tell();
+        self.notify();
+    }
+
+    fn tell_with(&self, index: usize, warning: Warning) {
+        lock(&self.untold).entry(index).or_default().push(warning);
     }
 
     /// Has the thread that starts chunks look again at what there is to do.
-    fn tell(&self) {
+    fn notify(&self) {
         // The lock, so that it is not between its look and its wait.
         drop(lock(&self.running));
         self.changed.notify_all();
