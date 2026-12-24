@@ -162,8 +162,8 @@ pub(super) fn runs<'c>(
     runs
 }
 
-/// Copies the points of a run, all of one schema, into a cloud of their own,
-/// with the header and the CRS of the first.
+/// Copies the points of a run, all of one schema, into a cloud of their own. It
+/// has no header fields and no CRS: the file has its own.
 pub(super) fn cloud(run: &Parts<'_>) -> Result<PointCloud, lasr_core::Error> {
     let first = run.first.cloud;
     let count = run.points();
@@ -176,10 +176,7 @@ pub(super) fn cloud(run: &Parts<'_>) -> Result<PointCloud, lasr_core::Error> {
     for part in &picked {
         part.copy(part.cloud.flags(), 1, &mut flags);
     }
-    let mut cloud = PointCloud::from_columns(first.schema().clone(), columns, flags)?;
-    cloud.set_crs(first.crs().cloned());
-    *cloud.header_mut() = first.header().clone();
-    Ok(cloud)
+    PointCloud::from_columns(first.schema().clone(), columns, flags)
 }
 
 /// The points of a part, listed unless they are all of its range.

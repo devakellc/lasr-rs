@@ -77,9 +77,9 @@ impl LasFile<'_> {
         &self.path
     }
 
-    /// The encoding of the GPS times of points whose cloud has this header.
-    pub(super) fn times(&self, header: &Header) -> Option<GpsTimeType> {
-        self.times.of(header.gps_encoding())
+    /// The encoding of the GPS times of points of a source with this one.
+    pub(super) fn times(&self, source: Option<GpsTimeType>) -> Option<GpsTimeType> {
+        self.times.of(source)
     }
 }
 
@@ -97,6 +97,34 @@ struct Kind {
     encoding: Option<GpsTimeType>,
     /// Whether it may receive more points than a version below 1.4 counts.
     many: bool,
+}
+
+/// The memory of a stage beside the points of the chunks, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LasMemory {
+    /// For the whole run, to take off the budget before the chunks (EN-23): the
+    /// pieces of a merged file that wait ([`WAITING_MEMORY`], which its
+    /// [`OrderedSink`](crate::runner::OrderedSink) is given); and, with the first
+    /// stage that writes, what the threads of the pool take to encode a run each,
+    /// for any stage.
+    pub run: u64,
+    /// For each chunk that runs, whatever its size (EN-24): the points that are
+    /// gathered, and the records that wait for the one before them, of as many
+    /// runs as a chunk encodes at once
+    /// ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than those of
+    /// all points of the sources of the chunk that has the most.
+    pub chunk: u64,
+}
+
+/// What waits of the points of a chunk for one stage.
+#[derive(Clone, Copy, Debug, Default)]
+struct Waiting {
+    /// The bytes of a point and of its record.
+    bytes: u64,
+    /// The points of a run.
+    run: u64,
+    /// The most points that a chunk can give.
+    most: u64,
 }
 
 /// What the files of one kind are written from.
@@ -137,15 +165,14 @@ pub struct LasOutputs<'c> {
     sources: &'c ByteSources,
     writers: Vec<Writer<'c>>,
     /// The file of the run of each stage that writes one.
-    merged: HashMap<usize, LasFile<'c>>,
+    merged: HashMap<usize, Arc<LasFile<'c>>>,
     kept: Mutex<VecDeque<(Kind, Arc<Content>)>>,
     warnings: Vec<WriteWarning>,
     /// The most memory that a thread takes to encode a run, with the copy of its
     /// points.
     encoding: u64,
-    /// For each stage the bytes of a point that waits to be encoded and of its
-    /// record, and the points of a run.
-    waiting: Vec<(u64, u64)>,
+    /// What waits of the points of a chunk, for each stage.
+    waiting: Vec<Waiting>,
 }
 
 impl<'c> LasOutputs<'c> {
@@ -314,6 +341,7 @@ impl<'c> LasOutputs<'c> {
         let mut seen = HashSet::new();
         let mut of_run: Option<(Chunk, OutputPath)> = None;
         let mut from = HashSet::new();
+        let mut most_points = 0;
         let mut fit = Fit::new(self.pipeline, self.catalog);
         let has_merged = self.writers.iter().any(|writer| writer.is_merged);
         for chunk in reads.chunks().iter() {
@@ -324,6 +352,7 @@ impl<'c> LasOutputs<'c> {
             let Some(path) = reads.outputs().of(writer.stage, chunk.place()) else {
                 continue;
             };
+            most_points = most_points.max(self.points_of(&chunk));
             if has_merged && fit.first.is_none() {
                 // The source that decides the schema of the run (D195), of its
                 // files by chunk too.
@@ -396,16 +425,20 @@ impl<'c> LasOutputs<'c> {
         done.sort_by_key(|(at, _)| *at);
         let name = writer.name.clone();
         let (stage, stated) = (writer.stage, writer.stated);
-        let mut held = (0, 0);
+        let mut held = Waiting {
+            most: most_points,
+            ..Waiting::default()
+        };
         let mut timed = false;
         for (_, result) in done {
             let ((warnings, has_times), (encoding, waiting, run), file) = result?;
             timed |= has_times;
             told.add(&name, warnings);
             self.encoding = self.encoding.max(encoding);
-            held = (held.0.max(waiting), held.1.max(run));
+            held.bytes = held.bytes.max(waiting);
+            held.run = held.run.max(run);
             if let Some(file) = file {
-                self.merged.insert(stage, file);
+                self.merged.insert(stage, Arc::new(file));
             }
         }
         if stated.is_some() && !kinds.is_empty() && !timed {
@@ -413,6 +446,16 @@ impl<'c> LasOutputs<'c> {
         }
         self.waiting.push(held);
         Ok(())
+    }
+
+    /// The most points that a chunk can have: all of its sources, as far as the
+    /// catalog counts them.
+    fn points_of(&self, chunk: &Chunk) -> u64 {
+        let counts = chunk.sources().iter().map(|source| {
+            let source = &self.catalog.sources()[source.index];
+            source.point_count().unwrap_or(u64::MAX)
+        });
+        counts.fold(0, u64::saturating_add)
     }
 
     fn kind_of_chunk(&self, writer: &Writer<'_>, chunk: &Chunk) -> Kind {
@@ -545,7 +588,7 @@ impl<'c> LasOutputs<'c> {
 
     /// The one file that the stage at a place writes for the run; `None` for one
     /// that writes a file for each chunk, and when no chunk comes to it.
-    pub fn merged(&self, stage: usize) -> Option<&LasFile<'c>> {
+    pub fn merged(&self, stage: usize) -> Option<&Arc<LasFile<'c>>> {
         self.merged.get(&stage)
     }
 
@@ -564,7 +607,7 @@ impl<'c> LasOutputs<'c> {
         reads: &ReadPlan<'_>,
         stage: usize,
         chunk: &Chunk,
-    ) -> Result<Option<LasFile<'c>>, WriteError> {
+    ) -> Result<Option<Arc<LasFile<'c>>>, WriteError> {
         let writer = self.writers.iter().find(|writer| writer.stage == stage);
         let Some(writer) =
             writer.filter(|w| !w.is_merged && Self::reaches(reads, w, chunk) && Self::fills(chunk))
@@ -576,7 +619,7 @@ impl<'c> LasOutputs<'c> {
         };
         let kind = self.kind_of_chunk(writer, chunk);
         let (file, _) = self.file(reads, writer, kind, chunk, path)?;
-        Ok(Some(file))
+        Ok(Some(Arc::new(file)))
     }
 
     /// What the files do not hold, each once for the run.
@@ -584,28 +627,25 @@ impl<'c> LasOutputs<'c> {
         &self.warnings
     }
 
-    /// What to reserve of the memory budget for the run (EN-23), for
-    /// [`chunk_memory`](crate::runner::chunk_memory): what the threads of the
-    /// pool take to encode a run each, and for each merged file its pieces that
-    /// wait ([`WAITING_MEMORY`], which its
-    /// [`OrderedSink`](crate::runner::OrderedSink) is given).
-    pub fn reserved(&self, threads: usize) -> Vec<u64> {
-        let encoding = self.encoding.saturating_mul(threads as u64);
-        let mut all = vec![encoding];
-        all.extend(self.merged.iter().map(|_| WAITING_MEMORY));
-        all
-    }
-
-    /// The most memory that a chunk of so many points holds for its files beside
-    /// its cloud, to add to its estimate (EN-24): the points that are gathered
-    /// and the records that wait for the one before them, of at most `batches`
-    /// runs ([`Chunk::batches`](crate::runner::Chunk::batches)).
-    pub fn memory_of_chunk(&self, points: u64, batches: usize) -> u64 {
-        let of_stage = |&(bytes, run): &(u64, u64)| {
-            let most = run.saturating_mul(batches as u64);
-            points.min(most).saturating_mul(bytes)
+    /// What the stage at a place takes in a run with so many threads.
+    pub fn memory(&self, stage: usize, threads: usize) -> LasMemory {
+        let threads = threads as u64;
+        let at = self.writers.iter().position(|writer| writer.stage == stage);
+        let Some((at, waiting)) = at.and_then(|at| Some((at, self.waiting.get(at)?))) else {
+            return LasMemory::default();
         };
-        self.waiting.iter().map(of_stage).sum()
+        let mut run = 0;
+        if at == 0 {
+            run = self.encoding.saturating_mul(threads);
+        }
+        if self.merged.contains_key(&stage) {
+            run = run.saturating_add(WAITING_MEMORY);
+        }
+        let runs = waiting.run.saturating_mul(threads.saturating_add(1));
+        LasMemory {
+            run,
+            chunk: runs.min(waiting.most).saturating_mul(waiting.bytes),
+        }
     }
 }
 

@@ -3,6 +3,7 @@
 
 use std::num::NonZeroUsize;
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::sync::Arc;
 
 use lasr_algo::attributes;
 use lasr_algo::removal::{compact, delete_points, mark_removed};
@@ -15,7 +16,9 @@ use lasr_engine::plan::{Chunk, Place};
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::{ReadPlan, ReadSettings, Reader};
 use lasr_engine::runner::{self, Error, Ordered, OrderedSink, Pool, Runner, Spill, WAITING_MEMORY};
-use lasr_engine::write_las::{ChunkWriter, LasFile, LasOutputs, LasPiece, MergedEnd, MergedLas};
+use lasr_engine::write_las::{
+    ChunkWriter, LasFile, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas,
+};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::Value;
 
@@ -133,7 +136,7 @@ pub fn data() -> Option<PathBuf> {
 /// The place, the file and the kind of a stage that writes.
 type Writing<'a, 'c, 's> = (
     usize,
-    Option<(&'a LasFile<'c>, &'a OrderedSink<'s, LasPiece>)>,
+    Option<(&'a Arc<LasFile<'c>>, &'a OrderedSink<'s, LasPiece>)>,
 );
 
 /// Plans a pipeline and the files that it writes, and gives them to `then`.
@@ -181,10 +184,11 @@ fn run_planned(
     let files = OutputFiles::new(false, None).unwrap();
     // The files of the run, and the ordered output of each.
     let stages: Vec<usize> = outputs.stages().collect();
-    let planned: Vec<Option<&LasFile<'_>>> = stages.iter().map(|&s| outputs.merged(s)).collect();
+    let planned: Vec<Option<&Arc<LasFile<'_>>>> =
+        stages.iter().map(|&s| outputs.merged(s)).collect();
     let mut merged = Vec::new();
     for file in &planned {
-        let new = |file: &&LasFile<'_>| MergedLas::create(file, &files);
+        let new = |file: &&Arc<LasFile<'_>>| MergedLas::create(file, &files);
         merged.push(
             file.as_ref()
                 .map(new)
@@ -192,8 +196,10 @@ fn run_planned(
                 .map_err(|e| e.to_string())?,
         );
     }
+    // The outputs write to the files, and the run ends them.
+    let mut shared = merged.clone();
     let mut sinks = Vec::new();
-    for (writer, file) in merged.iter_mut().zip(&planned) {
+    for (writer, file) in shared.iter_mut().zip(&planned) {
         sinks.push(writer.as_mut().zip(*file).map(|(writer, file)| {
             let spill = Spill::new(files.scratch(file.path()).unwrap(), 1 << 30);
             OrderedSink::new(writer, how.waiting, Some(spill))
@@ -265,10 +271,12 @@ fn of_chunk(
         });
     }
     let mut writers = Vec::new();
-    for ((index, to), own) in writing.iter().zip(&own) {
+    for ((index, to), own) in writing.iter().zip(own) {
         let writer = match (to, own) {
-            (Some((file, sink)), _) => Some(ChunkWriter::to_run(file, chunk, sink)?),
-            (None, Some(file)) => Some(ChunkWriter::to_own(file, chunk, files)?),
+            (Some((file, sink)), _) => {
+                Some((ChunkWriter::new(Arc::clone(file)), LasOutput::Run(sink)))
+            }
+            (None, Some(file)) => Some((ChunkWriter::new(file), LasOutput::Chunk(files))),
             // A chunk that does not come to the stage.
             (None, None) => None,
         };
@@ -281,10 +289,11 @@ fn of_chunk(
             (how.before)(chunk.place(), number)?;
             number += 1;
             cloud = (how.change)(cloud);
+            let times = cloud.header().gps_encoding();
             for (index, stage) in pipeline.stages().iter().enumerate().take(stopped) {
                 let writer = writers.iter_mut().find(|(at, _)| *at == index);
                 match writer {
-                    Some((_, Some(writer))) => writer.add(&cloud)?,
+                    Some((_, Some((writer, to)))) => writer.add(chunk, *to, &cloud, times)?,
                     Some((_, None)) => {}
                     None => chunk.compute(|| apply(stage, &mut cloud))?,
                 }
@@ -295,7 +304,8 @@ fn of_chunk(
     let mut points = Vec::new();
     let mut ready = Vec::new();
     for (_, writer) in writers {
-        let end = writer.map(ChunkWriter::end).transpose()?;
+        let end = writer.map(|(writer, to)| writer.end(chunk, to));
+        let end = end.transpose()?;
         points.push(end.as_ref().map_or(0, |end| end.points));
         ready.extend(end.and_then(|end| end.file));
     }
@@ -345,6 +355,16 @@ fn batches(
                 if *place != Place::Core {
                     *flags |= BUFFERED;
                 }
+            }
+            if filter.is_none_or(|filter| filter.is_empty()) {
+                // Points that the chunk does not keep are not converted. A filter
+                // counts them.
+                mark_removed(
+                    &mut cloud,
+                    &Mask::from_fn(places.len(), |i| places[i] == Place::Dropped),
+                );
+                compact(&mut cloud).unwrap();
+                places.retain(|place| *place != Place::Dropped);
             }
             let mut cloud = conversion.convert(cloud)?;
             let kept = filter.map(|filter| filter.evaluate(&cloud, start));

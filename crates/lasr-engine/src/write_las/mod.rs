@@ -32,8 +32,8 @@ use lasr_io::{Error, Warning};
 use crate::pipeline::StageName;
 use crate::reads::ReadError;
 
-pub use plan::{LasFile, LasOutputs};
-pub use write::{ChunkEnd, ChunkWriter, LasPiece, MergedEnd, MergedLas, ReadyFile};
+pub use plan::{LasFile, LasMemory, LasOutputs};
+pub use write::{ChunkEnd, ChunkWriter, LasOutput, LasPiece, MergedEnd, MergedLas, ReadyFile};
 
 /// Why the files of a `write_las` cannot be written, found before a point is
 /// read (EN-10).

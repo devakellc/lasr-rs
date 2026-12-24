@@ -7129,8 +7129,8 @@ P2a-7a, what `write_las` writes, before it is a stage of the engine
 - ST-9 says which files are written without a point, and V253 and V254 what lasR
   does. After the review: a merged file without a point is not written when
   chunks failed.
-- After the review: DM-14 says when a source too far for the scale of the first is
-  refused before a point is read. The plan of the run lets sources of both
+- After the review: DM-14 says when a source too far for the scale of the first
+  is refused before a point is read. The plan of the run lets sources of both
   encodings into the file of a stage with `gps_time_type`, as IO-27 says.
 - D212 is built for LAS and LAZ: the merged file of a run that keeps going is, to
   the last byte, that of the chunks that did not fail.

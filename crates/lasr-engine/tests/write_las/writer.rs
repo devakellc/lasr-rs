@@ -1,16 +1,17 @@
 //! What a chunk gives its files, cloud by cloud.
 
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use lasr_core::attribute::{Attribute, Scaling, StorageType};
-use lasr_core::flags::REMOVED;
+use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_core::{PointCloud, ValuesMut};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::platform::Signal;
-use lasr_engine::runner::{Chunk, Error, OrderedSink, Pool, Runner, WAITING_MEMORY};
-use lasr_engine::write_las::{ChunkWriter, LasFile, MergedLas};
+use lasr_engine::runner::{Chunk, Error, Ordered, OrderedSink, Pool, Runner, WAITING_MEMORY};
+use lasr_engine::write_las::{ChunkWriter, LasFile, LasOutput, MergedLas};
 use lasr_io::las::Selection;
 use serde_json::{Value, json};
 
@@ -36,18 +37,12 @@ fn cloud(data: &[u8]) -> PointCloud {
     cloud
 }
 
-/// Gives the one chunk of a pipeline to `work`, on one thread, with its file and,
-/// when that is of the run, its output. What `work` returned, or the error of the
-/// run.
+/// Gives the one chunk of a pipeline to `work`, on one thread, with its file and
+/// where that goes. The error of the run.
 fn in_chunk(
     document: &Value,
     interrupted: &(dyn Fn() -> Option<Signal> + Sync),
-    work: impl Fn(
-        &Chunk<'_>,
-        &LasFile<'_>,
-        Option<&OrderedSink<'_, lasr_engine::write_las::LasPiece>>,
-        &OutputFiles,
-    ) -> Result<(), Error>
+    work: impl Fn(&Chunk<'_>, &Arc<LasFile<'_>>, LasOutput<'_, '_>, &OutputFiles) -> Result<(), Error>
     + Sync,
 ) -> Result<(), String> {
     planned(document, |_, reads, outputs| {
@@ -62,13 +57,14 @@ fn in_chunk(
         let sink = merged
             .as_mut()
             .map(|merged| OrderedSink::new(merged, WAITING_MEMORY, None));
+        let to = sink
+            .as_ref()
+            .map_or(LasOutput::Chunk(&files), LasOutput::Run);
         let pool = Pool::separate(NonZeroUsize::MIN).unwrap();
         let mut runner = Runner::new(&pool, 1 << 30);
         runner.interrupted = interrupted;
-        let ordered: Vec<&dyn lasr_engine::runner::Ordered> = sink.iter().map(|s| s as _).collect();
-        let outcome = runner.run(&[1 << 20], &ordered, |chunk| {
-            work(chunk, file, sink.as_ref(), &files)
-        });
+        let ordered: Vec<&dyn Ordered> = sink.iter().map(|s| s as _).collect();
+        let outcome = runner.run(&[1 << 20], &ordered, |chunk| work(chunk, file, to, &files));
         match outcome.error {
             Some(failure) => Err(failure.error.to_string()),
             None => Ok(()),
@@ -157,6 +153,33 @@ fn removed_points_are_not_written() {
     }
 }
 
+/// A core point that was removed is none: the buffer points that are left make no
+/// file (V35).
+#[test]
+fn a_chunk_whose_core_points_were_removed() {
+    let dir = Dir::new();
+    for i in 0..2 {
+        let data = made(100, i, [f64::from(i) * 100.0, 0.0]);
+        std::fs::write(dir.0.join(format!("{i}.las")), data).unwrap();
+    }
+    let stage = json!([{"algoname": "write_las", "output": "*_out.las", "keep_buffer": true}]);
+    let mut document = document(&["0.las", "1.las"].map(|n| dir.text(n)), &stage, &dir);
+    document["pipeline"][0]["buffer"] = json!(50);
+    let how = How {
+        change: &|mut cloud| {
+            let flags = cloud.flags_mut().iter_mut();
+            flags
+                .filter(|flags| **flags & BUFFERED == 0)
+                .for_each(|flags| *flags |= REMOVED);
+            cloud
+        },
+        ..How::default()
+    };
+    let done = run(&document, how).unwrap();
+    assert_eq!((done.error, done.points), (None, vec![Some(vec![0]); 2]));
+    assert_eq!(dir.names(), ["0.las", "1.las"]);
+}
+
 /// With `keep_buffer` a chunk whose points are all of its buffer makes no file
 /// (V35), though its source was to give it some.
 #[test]
@@ -166,7 +189,7 @@ fn buffer_points_alone_make_no_file() {
     let mut names = Vec::new();
     for keep_buffer in [false, true] {
         let out = Dir::new();
-        let stage = json!([{"algoname": "write_las", "output": "a_{ID}.las",
+        let stage = json!([{"algoname": "write_las", "output": "*.las",
             "keep_buffer": keep_buffer}]);
         let mut document = document(&[dir.text("in.las")], &stage, &out);
         document["pipeline"][0]["chunk"] = json!(20);
@@ -182,6 +205,7 @@ fn buffer_points_alone_make_no_file() {
         );
         names.push((out.names(), of_files));
     }
+    assert!(names[0].0.len() > 2, "{names:?}");
     assert_eq!(names[0].0, names[1].0);
     assert!(names[0].1 == 12 && names[1].1 > 12, "{names:?}");
 }
@@ -215,14 +239,14 @@ fn runs_of_a_file_without_gps_times() {
 fn points_of_two_schemas() {
     let dir = Dir::new();
     let document = one(&dir, 100, "a.las");
-    let error = in_chunk(&document, &|| None, |chunk, file, sink, _| {
+    let error = in_chunk(&document, &|| None, |chunk, file, to, _| {
         let mut cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
-        let mut writer = ChunkWriter::to_run(file, chunk, sink.unwrap())?;
-        writer.add(&cloud)?;
+        let mut writer = ChunkWriter::new(Arc::clone(file));
+        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())?;
         let more = Attribute::new("more", StorageType::I32, Scaling::IDENTITY, "");
         cloud.add_attribute(more).unwrap();
-        writer.add(&cloud)?;
-        writer.end().map(drop)
+        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())?;
+        writer.end(chunk, to).map(drop)
     });
     assert!(error.unwrap_err().contains("points of two schemas"));
 }
@@ -234,9 +258,13 @@ fn a_file_of_the_run_and_one_of_a_chunk() {
     let dir = Dir::new();
     let mut document = one(&dir, 10, "a.las");
     let error = in_chunk(&document, &|| None, |chunk, file, _, files| {
-        ChunkWriter::to_own(file, chunk, files)?.end().map(drop)
+        let mut writer = ChunkWriter::new(Arc::clone(file));
+        let cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
+        let to = LasOutput::Chunk(files);
+        assert!(writer.add(chunk, to, &cloud, None).is_err());
+        writer.end(chunk, to).map(drop)
     });
-    assert!(error.unwrap_err().contains("the file of the run alone"));
+    assert!(error.unwrap_err().contains("taken for each other"));
     document["pipeline"][2]["output"] = json!(dir.text("*_out.las"));
     let error = in_chunk(&document, &|| None, |_, file, _, files| {
         MergedLas::create(file, files).map(drop)
@@ -253,10 +281,10 @@ fn a_chunk_that_goes_on_after_an_error() {
     let mut document = one(&dir, 100, "a.las");
     document["pipeline"][2]["pdrf"] = json!(1);
     for again in [false, true] {
-        let error = in_chunk(&document, &|| None, |chunk, file, sink, _| {
+        let error = in_chunk(&document, &|| None, |chunk, file, to, _| {
             let mut good = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
-            let mut writer = ChunkWriter::to_run(file, chunk, sink.unwrap())?;
-            writer.add(&good)?;
+            let mut writer = ChunkWriter::new(Arc::clone(file));
+            writer.add(chunk, to, &good, good.header().gps_encoding())?;
             // Class 100 has no place in format 1; another encoding of the times
             // makes the points that wait be written.
             let all = good.schema().attributes();
@@ -264,22 +292,30 @@ fn a_chunk_that_goes_on_after_an_error() {
             if let ValuesMut::U8(v) = good.values_mut(at.unwrap()) {
                 v.fill(100);
             }
-            writer.add(&good)?;
+            writer.add(chunk, to, &good, good.header().gps_encoding())?;
             let other = lasr_core::cloud::GpsTimeType::AdjustedStandard;
             good.header_mut().gps_time_type = other;
-            assert!(writer.add(&good).is_err());
+            assert!(
+                writer
+                    .add(chunk, to, &good, good.header().gps_encoding())
+                    .is_err()
+            );
             if again {
-                assert!(writer.add(&good).is_err());
+                assert!(
+                    writer
+                        .add(chunk, to, &good, good.header().gps_encoding())
+                        .is_err()
+                );
             }
-            writer.end().map(drop)
+            writer.end(chunk, to).map(drop)
         });
         let error = error.unwrap_err();
         assert!(error.contains("lost points to an error"), "{error}");
     }
-    let error = in_chunk(&document, &|| None, |chunk, file, sink, _| {
+    let error = in_chunk(&document, &|| None, |chunk, file, to, _| {
         let cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
-        let mut writer = ChunkWriter::to_run(file, chunk, sink.unwrap())?;
-        writer.add(&cloud)
+        let mut writer = ChunkWriter::new(Arc::clone(file));
+        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())
     });
     assert!(error.unwrap_err().contains("did not end its part"));
 }
@@ -292,16 +328,16 @@ fn a_chunk_that_is_stopped_at_its_end() {
     let asked = AtomicBool::new(false);
     let interrupted = || asked.load(Ordering::SeqCst).then_some(Signal::Interrupt);
     let ended = AtomicBool::new(false);
-    let error = in_chunk(&document, &interrupted, |chunk, file, _, files| {
+    let error = in_chunk(&document, &interrupted, |chunk, file, to, _| {
         let cloud = cloud(&std::fs::read(dir.0.join("in.las")).unwrap());
-        let mut writer = ChunkWriter::to_own(file, chunk, files)?;
-        writer.add(&cloud)?;
+        let mut writer = ChunkWriter::new(Arc::clone(file));
+        writer.add(chunk, to, &cloud, cloud.header().gps_encoding())?;
         asked.store(true, Ordering::SeqCst);
         // The runner looks now and then.
         while chunk.check().is_ok() {
             std::thread::sleep(Duration::from_millis(5));
         }
-        let end = writer.end();
+        let end = writer.end(chunk, to);
         ended.store(end.is_ok(), Ordering::SeqCst);
         end.map(drop)
     });

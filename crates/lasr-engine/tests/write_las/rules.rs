@@ -2,7 +2,8 @@
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::runner::WAITING_MEMORY;
-use lasr_io::las::Selection;
+use lasr_engine::write_las::LasMemory;
+use lasr_io::las::{MAX_DESCRIPTORS, Selection};
 use serde_json::{Value, json};
 
 use super::golden;
@@ -250,46 +251,124 @@ fn a_warning_comes_once() {
     assert!(done.warnings[0].contains("not written"));
 }
 
-/// The minimum and the maximum of an attribute in its descriptor hold until a
-/// stage writes its values (IO-23).
+/// Ten points with more extra-bytes descriptors than are read (D166), of a byte
+/// each, all with a minimum and a maximum.
+fn with_many_descriptors() -> Vec<u8> {
+    const OF_A_RECORD: usize = 341;
+    let count = MAX_DESCRIPTORS + 1;
+    let source = std::fs::read(data("synthetic/formats/las1.2_pdrf0.las")).unwrap();
+    let short = |at: usize| usize::from(u16::from_le_bytes([source[at], source[at + 1]]));
+    let (start, length) = (short(96), short(105));
+    let mut records = Vec::new();
+    let all: Vec<usize> = (0..count).collect();
+    for some in all.chunks(OF_A_RECORD) {
+        let mut header = [0; 54];
+        header[2..11].copy_from_slice(b"LASF_Spec");
+        header[18] = 4;
+        header[20..22].copy_from_slice(&(192 * some.len() as u16).to_le_bytes());
+        records.extend(header);
+        for i in some {
+            let mut descriptor = [0; 192];
+            (descriptor[2], descriptor[3]) = (1, 0b110);
+            let name = format!("a{i:05}");
+            descriptor[4..10].copy_from_slice(name.as_bytes());
+            descriptor[88] = 200;
+            records.extend(descriptor);
+        }
+    }
+    let mut out = source[..start].to_vec();
+    out[96..100].copy_from_slice(&((start + records.len()) as u32).to_le_bytes());
+    let number = short(100) + count.div_ceil(OF_A_RECORD);
+    out[100..104].copy_from_slice(&(number as u32).to_le_bytes());
+    out[105..107].copy_from_slice(&((length + count) as u16).to_le_bytes());
+    out[107..111].copy_from_slice(&10u32.to_le_bytes());
+    out.extend(records);
+    for point in source[start..].chunks(length).take(10) {
+        out.extend(point);
+        out.extend(vec![9; count]);
+    }
+    out
+}
+
+/// The descriptors of a source are copied when not all were read: the minimum and
+/// the maximum hold until a stage writes the values (IO-23).
 #[test]
 fn a_changed_attribute_loses_its_range() {
-    let source = data("lasr/extra_byte.las");
-    // The bits of the no-data value, the minimum and the maximum.
-    let ranges = |data: &[u8]| {
-        let file = open(data);
-        let all = file.schema().attributes().iter();
-        all.filter_map(|a| Some((a.name().to_owned(), a.descriptor()?[3] & 0b111)))
-            .collect::<Vec<_>>()
-    };
-    let mut bytes = std::fs::read(&source).unwrap();
-    // The descriptors of the source say no range: the first gets one.
-    let at = bytes
-        .windows(9)
-        .position(|w| w == b"Amplitude")
-        .expect("a descriptor");
-    bytes[at - 1] |= 0b110;
     let dir = Dir::new();
-    std::fs::write(dir.0.join("in.las"), &bytes).unwrap();
-    let edit = json!({"algoname": "edit_attribute", "attribute": "Amplitude", "value": 7});
+    std::fs::write(dir.0.join("in.las"), with_many_descriptors()).unwrap();
+    let edit = json!({"algoname": "edit_attribute", "attribute": "a00001", "value": 7});
     let (out, _) = write(
         &[dir.text("in.las")],
         &json!([{"algoname": "write_las", "output": "a.las"}, edit,
             {"algoname": "write_las", "output": "b.las"}]),
     );
-    let (source, kept, changed) = (
-        ranges(&bytes),
-        ranges(&out.read("a.las")),
-        ranges(&out.read("b.las")),
-    );
-    assert_eq!(kept, source);
-    for ((name, before), (_, after)) in source.iter().zip(&changed) {
-        assert_eq!(
-            *after,
-            if name == "Amplitude" { 0 } else { *before },
-            "{name}"
-        );
+    for (file, expected) in [("a.las", [0b110; 3]), ("b.las", [0b110, 0, 0b110])] {
+        let written = out.read(file);
+        let last = format!("a{MAX_DESCRIPTORS:05}");
+        let found = ["a00000", "a00001", &last].map(|name| {
+            let mut all = written.windows(6);
+            let at = all.position(|w| w == name.as_bytes()).unwrap();
+            // The options lie before the name.
+            written[at - 1] & 0b111
+        });
+        assert_eq!(found, expected, "{file}");
     }
+}
+
+/// The CRS is that of the first source (DM-39), also when a VPC does not say it
+/// and no chunk reads that source.
+#[test]
+fn the_crs_of_a_source_that_is_not_read() {
+    let dir = Dir::new();
+    let source = std::fs::read(data("lasr/Example.las")).unwrap();
+    let bounds = open(&source).header().bounds();
+    std::fs::write(dir.0.join("0.las"), &source).unwrap();
+    std::fs::write(dir.0.join("1.las"), made(100, 1, [0.0, 0.0])).unwrap();
+    let boxes = [
+        json!([bounds[0], bounds[1], bounds[3], bounds[4]]),
+        json!([0, 0, 100, 100]),
+    ];
+    let items: Vec<Value> = (boxes.iter().enumerate())
+        .map(|(i, bbox)| {
+            json!({"type": "Feature", "stac_version": "1.0.0", "id": i.to_string(),
+                "assets": {"data": {"href": format!("./{i}.las")}},
+                "properties": {"pc:count": 30, "proj:bbox": bbox}})
+        })
+        .collect();
+    let vpc = json!({"type": "FeatureCollection", "features": items});
+    std::fs::write(dir.0.join("a.vpc"), vpc.to_string()).unwrap();
+    let stages = json!([{"algoname": "write_las", "output": "a.las"}]);
+    let mut document = document(&[dir.text("a.vpc")], &stages, &dir);
+    for (key, value) in [("xcenter", 50), ("ycenter", 50), ("radius", 40)] {
+        document["pipeline"][1][key] = json!([value]);
+    }
+    let done = run(&document, How::default()).unwrap();
+    assert_eq!(done.error, None);
+    let file = open(&dir.read("a.las"));
+    assert!(file.point_count() > 0);
+    let code = |file: &lasr_io::las::LasFile| file.crs().unwrap().unwrap().info().code;
+    assert_eq!(code(&file), code(&open(&source)));
+}
+
+/// A neighbour whose points only fill the buffer changes nothing in the file of a
+/// source.
+#[test]
+fn a_neighbour_in_the_buffer() {
+    let files =
+        ["las1.2_pdrf1", "las1.4_pdrf6"].map(|n| data(&format!("synthetic/formats/{n}.las")));
+    let stages = json!([{"algoname": "write_las", "output": "*_out.las"}]);
+    let [alone, beside] = [0, 1_000].map(|buffer| {
+        let out = Dir::new();
+        let mut document = document(&files, &stages, &out);
+        document["pipeline"][0]["buffer"] = json!(buffer);
+        assert_eq!(run(&document, How::default()).unwrap().error, None);
+        out.names()
+            .iter()
+            .map(|name| out.read(name))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(alone.len(), 2);
+    assert!(alone == beside);
 }
 
 /// A merged file that may receive more points than an old version counts is LAS
@@ -325,27 +404,57 @@ fn more_points_than_an_old_version_counts() {
     }
 }
 
-/// The memory of the files (EN-23, EN-24): that of encoding for each thread, that
-/// of the pieces that wait for each merged file, and that of the points of a
-/// chunk that wait, up to some runs.
+/// The memory of the files (EN-23, EN-24): that of encoding for each thread, once
+/// for all stages, that of the pieces that wait for each merged file, and that of
+/// the points of a chunk that wait: of a run for each thread and one more, or of
+/// all that a chunk can have.
 #[test]
 fn memory() {
-    let out = Dir::new();
+    let dir = Dir::new();
     let stages = json!([{"algoname": "write_las", "output": "a.las"},
         {"algoname": "write_las", "output": "b.laz"},
         {"algoname": "write_las", "output": "*_c.las"}]);
-    let document = document(&[data("lasr/Example.las")], &stages, &out);
+    std::fs::write(dir.0.join("in.las"), made(1_000, 1, [0.0, 0.0])).unwrap();
+    let document = document(&[dir.text("in.las")], &stages, &dir);
+    // Of a stage for one thread, and for eight.
+    let of = |place: usize| {
+        let found = planned(&document, |_, _, outputs| {
+            let stage = outputs.stages().nth(place).unwrap();
+            Ok([1, 8].map(|threads| outputs.memory(stage, threads)))
+        });
+        found.unwrap()
+    };
+    let [first, second, own] = [0, 1, 2].map(of);
+    let encoding = first[0].run - WAITING_MEMORY;
+    // A run of points, of 20 bytes at least, and their records.
+    assert!(
+        encoding > 2 * 20 * 50_000 && encoding < 50 << 20,
+        "{encoding}"
+    );
+    assert_eq!(first[1].run, 8 * encoding + WAITING_MEMORY);
+    assert_eq!([second[0].run, second[1].run], [WAITING_MEMORY; 2]);
+    assert_eq!([own[0].run, own[1].run], [0; 2]);
+    // As columns and as a record: 1,000 points are all that there are.
+    let point = first[0].chunk / 1_000;
+    assert!((2 * 20..2 * 60).contains(&point), "{point}");
+    assert_eq!(first[1].chunk, first[0].chunk);
+
+    // One of which the catalog says that it has many.
+    let many = 10_000_000;
+    let vpc = json!({"type": "FeatureCollection", "features": [{"type": "Feature",
+        "stac_version": "1.0.0", "id": "a", "assets": {"data": {"href": "./in.las"}},
+        "properties": {"pc:count": many, "proj:bbox": [0, 0, 100, 100],
+            "proj:epsg": 26917}}]});
+    std::fs::write(dir.0.join("a.vpc"), vpc.to_string()).unwrap();
+    let document = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [dir.text("a.vpc")]},
+        {"algoname": "reader"},
+        {"algoname": "write_las", "output": dir.text("a.las")}]});
     planned(&document, |_, _, outputs| {
-        let [one, eight] = [1, 8].map(|threads| outputs.reserved(threads));
-        assert_eq!(one[1..], [WAITING_MEMORY; 2]);
-        assert_eq!(eight, [8 * one[0], WAITING_MEMORY, WAITING_MEMORY]);
-        // A run of points, of 20 bytes at least, and their records.
-        assert!(one[0] > 2 * 20 * 50_000 && one[0] < 50 << 20, "{one:?}");
-        let point = outputs.memory_of_chunk(1, 3);
-        // In three files as columns and as a record.
-        assert!((3 * 2 * 20..3 * 2 * 60).contains(&point), "{point}");
-        assert_eq!(outputs.memory_of_chunk(1_000, 3), 1_000 * point);
-        assert_eq!(outputs.memory_of_chunk(1 << 40, 3), 150_000 * point);
+        let stage = outputs.stages().next().unwrap();
+        let [one, eight] = [1, 8].map(|threads| outputs.memory(stage, threads).chunk);
+        assert_eq!((one, eight), (100_000 * point, 450_000 * point));
+        assert_eq!(outputs.memory(stage + 1, 8), LasMemory::default());
         Ok(())
     })
     .unwrap();
@@ -410,16 +519,35 @@ fn a_source_too_far_for_the_first_scale() {
         write(&[fine, far], &write_las("*_out.las"));
     }
 
+    // In a file by chunk that reads both, and in one of a source alone when the
+    // run also writes a merged file, in whose schema all is read.
+    std::fs::write(dir.0.join("far.las"), far(0)).unwrap();
+    let files = ["fine.las", "far.las"].map(|n| dir.text(n));
+    let own = json!({"algoname": "write_las", "output": "*_out.las"});
+    let out = Dir::new();
+    let mut squares = document(&files, &json!([own]), &out);
+    squares["pipeline"][0]["chunk"] = json!(10_000);
+    let merged = json!({"algoname": "write_las", "output": "a.las"});
+    for document in [squares, document(&files, &json!([own, merged]), &out)] {
+        let error = run(&document, How::default()).unwrap_err();
+        assert!(
+            error.starts_with("stage 3, ") && error.contains("coarser scale first"),
+            "{error}"
+        );
+    }
+
     // One that a query leaves out, or takes a part of, is not refused for it.
     std::fs::write(dir.0.join("far.las"), far(0)).unwrap();
     let files = ["fine.las", "far.las"].map(|n| dir.text(n));
     let out = Dir::new();
     let mut document = document(&files, &write_las("a.las"), &out);
-    document["pipeline"][1]["xcenter"] = json!([0]);
-    document["pipeline"][1]["ycenter"] = json!([0]);
-    document["pipeline"][1]["radius"] = json!([50]);
+    // The second disc lies in the corner of the box, and has no point.
+    let corner = open(&far(0)).header().bounds();
+    document["pipeline"][1]["xcenter"] = json!([0, corner[0] + 0.05]);
+    document["pipeline"][1]["ycenter"] = json!([0, corner[1] + 0.05]);
+    document["pipeline"][1]["radius"] = json!([50, 0.05]);
     let done = run(&document, How::default()).unwrap();
-    assert_eq!(done.error, None);
+    assert_eq!((done.error, done.points.len()), (None, 2));
 
     // A header that is wrong is found while the points are read, by the same
     // numbers.
@@ -431,6 +559,28 @@ fn a_source_too_far_for_the_first_scale() {
         error.contains("far.las") && error.contains("X coordinate"),
         "{error}"
     );
+}
+
+/// As above for a run of many chunks, of which none reads the whole source, but
+/// all do together; not when some are stopped before the stage.
+#[test]
+fn a_source_too_far_that_is_cut() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("north.las"), placed(1e-7, [0.0, 100.0, 0.0])).unwrap();
+    std::fs::write(dir.0.join("far.las"), placed(0.01, [500.0, 0.0, 0.0])).unwrap();
+    let files = ["north.las", "far.las"].map(|n| dir.text(n));
+    let out = Dir::new();
+    let stages = json!([{"algoname": "write_las", "output": "a.las"}]);
+    let mut document = document(&files, &stages, &out);
+    document["pipeline"][0]["chunk"] = json!(30);
+    let error = run(&document, How::default()).unwrap_err();
+    assert!(error.contains("coarser scale first"), "{error}");
+    let stop = json!({"algoname": "stop_if", "condition": "outside_bbox",
+        "xmin": 0, "ymin": 0, "xmax": 200, "ymax": 200});
+    let stages = document["pipeline"].as_array_mut().unwrap();
+    stages.insert(1, stop);
+    let done = run(&document, How::default()).unwrap();
+    assert_eq!(done.error, None);
 }
 
 /// The error of a run that is not refused.

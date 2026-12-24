@@ -1017,18 +1017,25 @@ What P2a-7a leaves to the parts that build on it. Its code is
 
 - P2a-7b, before the run. `LasOutputs::new` takes the pipeline, the catalog and
   the `ReadPlan`, reads the headers it needs, not on the pool (EN-19), and gives
-  every refusal and `warnings`, each once for the run. Then, for each stage that
-  `merged` has a file for, a `MergedLas`, whose ordered sink gets
-  `WAITING_MEMORY` and a spill file. `reserved` goes into `chunk_memory`, and
-  `memory_of_chunk` is added to the estimate of a chunk (EN-23, EN-24).
-- P2a-7b, in a chunk. A `ChunkWriter` for each stage gets every cloud, whole or
-  batch by batch, when the stages before have done theirs and removed points are
-  gone, with the buffer points and with the header of its source unchanged:
-  what D137 and D140 make of its times is done inside. `of_chunk` gives no file
-  for a chunk that cannot make one. Every writer is ended, also that of a chunk
-  that has no point left: dropped, it loses what waits, which the merged file
-  finds and a file of the chunk does not. `end` gives the points and the file, which is committed when every
-  stage of the chunk has ended, after `Chunk::check` (EN-37).
+  every refusal and `warnings`, each once for the run. For each stage that
+  `merged` has a file for there is a `MergedLas`; a clone of it is the same file,
+  and goes to the ordered sink, which gets `WAITING_MEMORY` and a spill file.
+  `memory` says what a stage takes for the run and for each chunk that runs
+  (EN-23, EN-24). It does not know the points of a chunk, only the most that one
+  of the run can have: up to one run of 50,000 for each thread, and one more, so
+  many threads and chunks at once set much aside.
+- P2a-7b, in a chunk. A `ChunkWriter` for each stage owns what it keeps of the
+  chunk, and gets with each call the chunk and where the points go
+  (`LasOutput`): the sink of the run, or `OutputFiles` for a file of the chunk,
+  for which `of_chunk` decides the `LasFile`, `None` for a chunk that cannot make
+  one. `add` gets every cloud, whole or batch by batch, on the thread of the
+  chunk, when the stages before have done theirs, with the buffer points, and
+  the encoding of the GPS times of its source: what D137 and D140 make of the
+  times is done inside. Every writer is ended, also that of a chunk that has no
+  point left: dropped, it loses what waits, which the merged file finds and a
+  file of the chunk does not. `end` gives the points and the file, which is
+  committed when every stage of the chunk has ended, after `Chunk::check`
+  (EN-37).
 - P2a-7b, after the run. When no error ended it, `MergedLas::finish` takes the
   sum of the points of the chunks that did not fail, and `commit` gives the file
   its name and a warning of a `.lax` index beside it (D206); by chunk there can
@@ -1037,9 +1044,9 @@ What P2a-7a leaves to the parts that build on it. Its code is
   file without a point too, but not when chunks failed (`--keep-going`), which
   the ordered sink tells it: then it gives a warning for the report and commits
   nothing, so that the result lists no file (OQ-199).
-- P2a-7b, EPT. Tiles must reach `ChunkWriter::add` with the header of the tile,
-  or with its GPS time type at least: the writer then refuses one of another type
-  than the probe tile, in the middle of the run.
+- P2a-7b, EPT. `ChunkWriter::add` must get the GPS time type of the tile of the
+  points, `None` for a tile without times: the writer then refuses a tile of
+  another type than the probe tile, in the middle of the run.
 - P2a-7b, sources too far for a scale (DM-14). `LasOutputs::new` refuses them for
   the files it plans. A run without `write_las` whose chunks read several sources
   finds them only while reading; `Fit` in `write_las/plan.rs` can move to

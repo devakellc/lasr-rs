@@ -1,6 +1,7 @@
 //! The points of chunks, encoded on the pool and written in their order.
 
 use std::io::BufWriter;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::Mask;
 use lasr_core::PointCloud;
@@ -126,14 +127,6 @@ impl ReadyFile {
     }
 }
 
-/// That a file is the one of the run.
-fn of_the_run(file: &LasFile<'_>) -> Result<(), Error> {
-    if file.is_merged {
-        return Ok(());
-    }
-    Err(Error::Misused("the file of a chunk is written by the run"))
-}
-
 /// How the file of a run ended.
 #[derive(Debug)]
 #[must_use = "a file that is ready is to be committed, and a warning told"]
@@ -153,8 +146,15 @@ pub enum MergedEnd {
 /// chunks that failed by its [`OrderedSink`], which ends every chunk of the run
 /// with [`Commit::end_chunk`]; the engine says nothing more. A chunk that failed
 /// counts also when `stop_if` would have kept it from the stage.
+///
+/// A clone is the same file: one goes to the [`OrderedSink`], and the stage keeps
+/// one to [finish](Self::finish) it.
+#[derive(Clone, Debug)]
+pub struct MergedLas(Arc<Mutex<Option<Merged>>>);
+
+/// The file of a run while it is written.
 #[derive(Debug)]
-pub struct MergedLas {
+struct Merged {
     writer: Writer,
     /// The chunks that failed.
     failed: u64,
@@ -172,13 +172,20 @@ impl MergedLas {
     /// Those of [`OutputFiles::create`], and of the disk; a file that is of a
     /// chunk: [`Error::Misused`].
     pub fn create(file: &LasFile<'_>, files: &OutputFiles) -> Result<Self, Error> {
-        of_the_run(file)?;
-        Ok(Self {
+        if !file.is_merged {
+            return Err(Error::Misused("the file of a chunk is written by the run"));
+        }
+        Ok(Self(Arc::new(Mutex::new(Some(Merged {
             failed: 0,
             is_open: false,
             writer: create(file, files)?,
             mark: None,
-        })
+        })))))
+    }
+
+    fn file(&self) -> MutexGuard<'_, Option<Merged>> {
+        // After a panic while a piece was written the run ends without `finish`.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Ends the file after the run. `points` is the sum of
@@ -187,55 +194,66 @@ impl MergedLas {
     ///
     /// # Errors
     ///
-    /// Those of [`LasWriter::finish`].
-    pub fn finish(self, points: u64) -> Result<MergedEnd, Error> {
-        let (file, written) = finish(self.writer, points)?;
-        if points == 0 && self.failed > 0 {
+    /// Those of [`LasWriter::finish`]; a file that was finished:
+    /// [`Error::Misused`].
+    pub fn finish(&self, points: u64) -> Result<MergedEnd, Error> {
+        let merged = self.file().take().ok_or(FINISHED)?;
+        let (file, written) = finish(merged.writer, points)?;
+        if points == 0 && merged.failed > 0 {
             return Ok(MergedEnd::NotWritten(WriteWarning::NotWritten {
                 file: printable(file.output().name()).into_owned(),
-                failed: self.failed,
+                failed: merged.failed,
             }));
         }
         Ok(MergedEnd::Ready(ReadyFile { file, written }))
     }
 }
 
+const FINISHED: Error = Error::Misused("the file of the run was finished");
+
 impl Commit<LasPiece> for MergedLas {
     fn piece(&mut self, _chunk: usize, piece: LasPiece) -> Result<(), Error> {
+        let mut file = self.file();
+        let file = file.as_mut().ok_or(FINISHED)?;
         let run = match piece.0 {
             Part::Begins => {
-                self.is_open = true;
+                file.is_open = true;
                 return Ok(());
             }
             Part::Ends => {
-                self.is_open = false;
+                file.is_open = false;
                 return Ok(());
             }
             Part::Points(run) => run,
         };
-        if self.mark.is_none() {
-            self.mark = Some(self.writer.mark());
+        if file.mark.is_none() {
+            file.mark = Some(file.writer.mark());
         }
-        Ok(self.writer.write(&run)?)
+        Ok(file.writer.write(&run)?)
     }
 
     fn end_chunk(&mut self, _chunk: usize, complete: bool) -> Result<(), Error> {
-        self.failed += u64::from(!complete);
-        if std::mem::take(&mut self.is_open) && complete {
+        let mut file = self.file();
+        let file = file.as_mut().ok_or(FINISHED)?;
+        file.failed += u64::from(!complete);
+        if std::mem::take(&mut file.is_open) && complete {
             return Err(Error::Misused("a chunk did not end its part of a file"));
         }
-        match self.mark.take() {
-            Some(mark) if !complete => Ok(self.writer.take_back(&mark)?),
+        match file.mark.take() {
+            Some(mark) if !complete => Ok(file.writer.take_back(&mark)?),
             _ => Ok(()),
         }
     }
 }
 
-/// Where the runs of a chunk go.
-enum To<'a, 's> {
+/// Where the points of a chunk go, as its [`LasFile`] is one of the run or of the
+/// chunk: the same for every call for one chunk.
+#[derive(Clone, Copy, Debug)]
+pub enum LasOutput<'a, 's> {
+    /// The ordered output of the [`MergedLas`] of the run.
     Run(&'a OrderedSink<'s, LasPiece>),
-    /// A file of its own, made with the first of them.
-    Own(&'a OutputFiles, Option<Box<Writer>>),
+    /// A file of the chunk, which is made here with its first point.
+    Chunk(&'a OutputFiles),
 }
 
 /// What a chunk gave to a file.
@@ -251,18 +269,20 @@ pub struct ChunkEnd {
     pub file: Option<ReadyFile>,
 }
 
-/// Writes the points of one chunk to a [`LasFile`], in the order in which
-/// they come. It runs on the thread of the chunk, and does the work on the
-/// pool.
+/// Writes the points of one chunk to a [`LasFile`], in the order in which they
+/// come: what a stage keeps of the chunk. It borrows nothing of the chunk, which
+/// every call gets, with where the points go. The calls are for the thread of the
+/// chunk; the work is done on the pool.
 ///
 /// Whoever makes one ends it with [`end`](Self::end), or fails the chunk:
 /// dropped, it loses the points that still wait. The file of a run finds that,
 /// and ends the run with an error; a file of the chunk is then not there.
+#[derive(Debug)]
 #[must_use = "dropped without `end`, it loses the points that wait"]
-pub struct ChunkWriter<'a, 's> {
-    file: &'a LasFile<'a>,
-    chunk: &'a Chunk<'a>,
-    to: To<'a, 's>,
+pub struct ChunkWriter<'c> {
+    file: Arc<LasFile<'c>>,
+    /// The file of the chunk, made with its first run.
+    own: Option<Box<Writer>>,
     /// The points that wait to be encoded, and the encoding of their GPS times.
     held: Held,
     times: Option<GpsTimeType>,
@@ -273,16 +293,17 @@ pub struct ChunkWriter<'a, 's> {
     written: u64,
     /// Whether a core point came.
     has_core: bool,
-    /// Whether points were lost to an error: the chunk cannot end well.
+    /// Whether a call failed, with which points can be lost: the chunk cannot end
+    /// well.
     failed: bool,
 }
 
-impl<'a, 's> ChunkWriter<'a, 's> {
-    fn new(file: &'a LasFile<'a>, chunk: &'a Chunk<'a>, to: To<'a, 's>) -> Self {
+impl<'c> ChunkWriter<'c> {
+    /// Begins with a chunk. Nothing is created yet.
+    pub fn new(file: Arc<LasFile<'c>>) -> Self {
         Self {
             file,
-            chunk,
-            to,
+            own: None,
             held: Held::default(),
             times: None,
             given: 0,
@@ -293,50 +314,47 @@ impl<'a, 's> ChunkWriter<'a, 's> {
         }
     }
 
-    /// Writes to the file of the run, whose ordered output is `sink`.
-    ///
-    /// # Errors
-    ///
-    /// A file that is of a chunk: [`Error::Misused`].
-    pub fn to_run(
-        file: &'a LasFile<'a>,
-        chunk: &'a Chunk<'a>,
-        sink: &'a OrderedSink<'s, LasPiece>,
-    ) -> Result<Self, Error> {
-        of_the_run(file)?;
-        Ok(Self::new(file, chunk, To::Run(sink)))
-    }
-
-    /// Writes to a file of the chunk, which is made with its first point.
-    ///
-    /// # Errors
-    ///
-    /// The file of the run, which each chunk would put its own in the place of:
-    /// [`Error::Misused`].
-    pub fn to_own(
-        file: &'a LasFile<'a>,
-        chunk: &'a Chunk<'a>,
-        files: &'a OutputFiles,
-    ) -> Result<Self, Error> {
-        if file.is_merged {
-            return Err(Error::Misused("a chunk writes the file of the run alone"));
-        }
-        Ok(Self::new(file, chunk, To::Own(files, None)))
-    }
-
     /// Writes the points of a cloud, the whole chunk or its next batch: those
     /// that meet the condition of the stage and are no buffer points, unless it
     /// keeps them (IO-53). They are encoded once enough of them wait to give
     /// work to every thread.
     ///
+    /// `times` is the encoding of the GPS times of the source of the points, as
+    /// [`Header::gps_encoding`] gives it: `None` for one without, and for points
+    /// of several sources of one encoding (D137). What the header of the cloud
+    /// says is not looked at.
+    ///
+    /// [`Header::gps_encoding`]: lasr_core::cloud::Header::gps_encoding
+    ///
     /// # Errors
     ///
     /// A value that a field of the file cannot hold (IO-25); a cloud that the
-    /// file was not planned for; those of [`Chunk::push`] and of the disk.
-    pub fn add(&mut self, cloud: &PointCloud) -> Result<(), Error> {
-        self.usable()?;
-        let file = self.file;
-        let (mask, count, has_core) = self.chunk.compute(|| {
+    /// file was not planned for; an output of the other kind, by which each chunk
+    /// would put its own file in the place of that of the run
+    /// ([`Error::Misused`]); those of [`Chunk::push`] and of the disk.
+    pub fn add(
+        &mut self,
+        chunk: &Chunk<'_>,
+        to: LasOutput<'_, '_>,
+        cloud: &PointCloud,
+        times: Option<GpsTimeType>,
+    ) -> Result<(), Error> {
+        self.usable(to)?;
+        self.failed = true;
+        self.add_points(chunk, to, cloud, times)?;
+        self.failed = false;
+        Ok(())
+    }
+
+    fn add_points(
+        &mut self,
+        chunk: &Chunk<'_>,
+        to: LasOutput<'_, '_>,
+        cloud: &PointCloud,
+        times: Option<GpsTimeType>,
+    ) -> Result<(), Error> {
+        let file = Arc::clone(&self.file);
+        let (mask, count, has_core) = chunk.compute(|| {
             let flags = cloud.flags();
             let is_core = |flags: &u8| flags & (BUFFERED | REMOVED) == 0;
             let has_core = flags.iter().any(is_core);
@@ -356,62 +374,66 @@ impl<'a, 's> ChunkWriter<'a, 's> {
         if count == 0 {
             return Ok(());
         }
-        let times = file.times(cloud.header());
+        let times = file.times(times);
         let first = self.held.clouds().first();
         if first.is_some_and(|held| held.schema() != cloud.schema()) {
             return Err(Error::Misused("a file is given points of two schemas"));
         }
         // A run has times of one encoding, if it has any.
         if file.plan.keeps_gps_times() && self.held.points() > 0 && self.times != times {
-            self.encode(None, true)?;
+            self.encode(chunk, to, None, true)?;
         }
         self.times = times;
         if self.given == 0 {
-            self.tell(Part::Begins)?;
+            tell(chunk, to, Part::Begins)?;
         }
         self.given += count as u64;
         let most = file.plan.run_points();
-        if (self.held.points() + count) / most < self.chunk.batches() {
+        if (self.held.points() + count) / most < chunk.batches() {
             let held = &mut self.held;
-            let held = self.chunk.compute(|| held.push(cloud, &mask, most))?;
+            let held = chunk.compute(|| held.push(cloud, &mask, most))?;
             return held.map_err(damaged);
         }
-        self.encode(Some((cloud, &mask)), false)
+        self.encode(chunk, to, Some((cloud, &mask)), false)
     }
 
     /// Encodes the points that wait, then those of a cloud, in whole runs; `all`
     /// gives the rest too, which waits otherwise.
-    fn encode(&mut self, cloud: Option<(&PointCloud, &Mask)>, all: bool) -> Result<(), Error> {
-        self.failed = true;
+    fn encode(
+        &mut self,
+        chunk: &Chunk<'_>,
+        to: LasOutput<'_, '_>,
+        cloud: Option<(&PointCloud, &Mask)>,
+        all: bool,
+    ) -> Result<(), Error> {
         let held = std::mem::take(&mut self.held);
-        let (plan, times) = (&self.file.plan, self.times);
+        let file = &*self.file;
+        let (plan, times) = (&file.plan, self.times);
         let most = plan.run_points();
-        let mut runs = self
-            .chunk
-            .compute(|| gather::runs(held.clouds(), cloud, most))?;
+        let mut runs = chunk.compute(|| gather::runs(held.clouds(), cloud, most))?;
         let rest = if all {
             None
         } else {
             runs.pop_if(|run| run.points() < most)
         };
-        let (chunk, first) = (self.chunk.place() as u64, self.runs);
+        let (place, first) = (chunk.place() as u64, self.runs);
         self.runs += runs.len() as u64;
         let mut runs = runs.into_iter();
-        self.chunk.in_order(
+        chunk.in_order(
             || Ok(runs.next()),
             |number, run| {
                 let points = gather::cloud(&run).map_err(damaged)?;
-                let piece = Piece::new(chunk, first + number as u64);
+                let piece = Piece::new(place, first + number as u64);
                 Ok(plan.encode_timed(piece, &points, 0..points.len(), times)?)
             },
             |_, run| {
                 self.written += run.points();
-                match &mut self.to {
-                    To::Run(sink) => self.chunk.push(sink, LasPiece(Part::Points(Box::new(run)))),
-                    To::Own(files, writer) => {
-                        let writer = match writer {
+                match to {
+                    LasOutput::Run(sink) => chunk.push(sink, LasPiece(Part::Points(Box::new(run)))),
+                    LasOutput::Chunk(files) => {
+                        let writer = match &mut self.own {
                             Some(writer) => writer,
-                            None => writer.insert(Box::new(create(self.file, files)?)),
+                            own => own.insert(Box::new(create(file, files)?)),
                         };
                         Ok(writer.write(&run)?)
                     }
@@ -419,25 +441,21 @@ impl<'a, 's> ChunkWriter<'a, 's> {
             },
         )?;
         if let Some(rest) = rest {
-            let rest = self.chunk.compute(|| gather::cloud(&rest))?;
+            let rest = chunk.compute(|| gather::cloud(&rest))?;
             self.held = Held::of(rest.map_err(damaged)?);
         }
-        self.failed = false;
         Ok(())
     }
 
-    /// Tells the file of the run where the chunk is.
-    fn tell(&self, part: Part) -> Result<(), Error> {
-        match &self.to {
-            To::Run(sink) => self.chunk.push(sink, LasPiece(part)),
-            To::Own(..) => Ok(()),
-        }
-    }
-
-    fn usable(&self) -> Result<(), Error> {
+    fn usable(&self, to: LasOutput<'_, '_>) -> Result<(), Error> {
         if self.failed {
             return Err(Error::Misused(
                 "a file that lost points to an error goes on",
+            ));
+        }
+        if self.file.is_merged != matches!(to, LasOutput::Run(_)) {
+            return Err(Error::Misused(
+                "the file of the run and one of a chunk are taken for each other",
             ));
         }
         Ok(())
@@ -449,33 +467,43 @@ impl<'a, 's> ChunkWriter<'a, 's> {
     ///
     /// Those of [`add`](Self::add); points that came and were not written, a
     /// defect of lasr-rs (IO-31).
-    pub fn end(mut self) -> Result<ChunkEnd, Error> {
-        self.usable()?;
+    pub fn end(mut self, chunk: &Chunk<'_>, to: LasOutput<'_, '_>) -> Result<ChunkEnd, Error> {
+        self.usable(to)?;
         if self.held.points() > 0 {
-            self.encode(None, true)?;
+            self.encode(chunk, to, None, true)?;
         }
         if self.written != self.given {
             return Err(Error::Misused("points given to a file were not written"));
         }
-        self.chunk.check()?;
+        chunk.check()?;
         if self.given > 0 {
-            self.tell(Part::Ends)?;
+            tell(chunk, to, Part::Ends)?;
         }
-        let file = match self.to {
-            To::Own(_, Some(writer)) if self.has_core => {
-                let (file, written) = finish(*writer, self.given)?;
-                Some(ReadyFile { file, written })
-            }
-            To::Own(..) => {
-                self.given = 0;
-                None
-            }
-            To::Run(_) => None,
+        if self.file.is_merged {
+            return Ok(ChunkEnd {
+                points: self.given,
+                file: None,
+            });
+        }
+        let Some(writer) = self.own.filter(|_| self.has_core) else {
+            return Ok(ChunkEnd {
+                points: 0,
+                file: None,
+            });
         };
+        let (file, written) = finish(*writer, self.given)?;
         Ok(ChunkEnd {
             points: self.given,
-            file,
+            file: Some(ReadyFile { file, written }),
         })
+    }
+}
+
+/// Tells the file of the run where a chunk is.
+fn tell(chunk: &Chunk<'_>, to: LasOutput<'_, '_>, part: Part) -> Result<(), Error> {
+    match to {
+        LasOutput::Run(sink) => chunk.push(sink, LasPiece(part)),
+        LasOutput::Chunk(_) => Ok(()),
     }
 }
 
