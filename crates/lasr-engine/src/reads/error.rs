@@ -8,6 +8,7 @@ use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Warning};
 
+use crate::describe::OnePerChunk;
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
@@ -209,6 +210,13 @@ pub enum ReadWarning {
         /// How they differ.
         disagreement: CodeDisagreement,
     },
+    /// Chunks were cut (EN-12) on whose extent the results of stages depend (D333).
+    ChunksCut {
+        /// The points above which a chunk is cut.
+        target: u64,
+        /// The stages, in order, and what each has one of for each piece.
+        stages: Vec<(StageName, OnePerChunk)>,
+    },
     /// A stage that reads GPS times of two encodings (D137).
     GpsTimes {
         /// The stage.
@@ -232,6 +240,21 @@ impl fmt::Display for ReadWarning {
                 stage,
                 disagreement,
             } => write!(f, "{stage}: {disagreement}"),
+            Self::ChunksCut { target, stages } => {
+                write!(
+                    f,
+                    "chunks of more than {target} points are cut into pieces, on which results \
+                     depend:"
+                )?;
+                for (place, (stage, one)) in stages.iter().enumerate() {
+                    let comma = if place > 0 { "," } else { "" };
+                    write!(f, "{comma} {stage} has {one} of its own for each piece")?;
+                }
+                f.write_str(
+                    "; with the option `chunk` the chunks have the size that you give, and none \
+                     is cut",
+                )
+            }
             Self::GpsTimes { stage, sources } => write!(
                 f,
                 "{stage} reads the attribute gpstime of points whose times are of two encodings \

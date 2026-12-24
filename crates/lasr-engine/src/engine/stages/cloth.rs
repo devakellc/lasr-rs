@@ -2,7 +2,10 @@
 //! the points turned upside down.
 //!
 //! Every chunk has a cloth of its own, over its core and its buffer, so that the
-//! classes near an edge can differ from those of the chunk beyond (D256).
+//! classes near an edge can differ from those of the chunk beyond (D256, D332).
+
+use std::fmt;
+use std::sync::Arc;
 
 use lasr_algo::attributes::edit_attribute;
 use lasr_algo::{Coordinates, Mask, csf};
@@ -10,8 +13,10 @@ use lasr_core::attribute::canonical;
 use lasr_core::{BoundingBox, PointCloud};
 use rayon::prelude::*;
 
-use crate::engine::{Execute, Points, Setup, StageChunk};
-use crate::pipeline::Stage;
+use crate::engine::{Execute, Setup, StageChunk, StageRun};
+use crate::pipeline::{Stage, StageName};
+use crate::plan;
+use crate::result::StageResult;
 use crate::runner::Error;
 
 fn failed(error: impl std::error::Error + Send + Sync + 'static) -> Error {
@@ -28,18 +33,93 @@ pub(super) fn ground<'p>(
     parameters: csf::Parameters,
     class: u8,
 ) -> impl Execute + use<'p> {
-    let stage: &'p Stage = setup.stage();
-    Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
+    Cloths {
+        stage: setup.stage(),
+        parameters,
+        class,
+    }
+}
+
+struct Cloths<'p> {
+    stage: &'p Stage,
+    parameters: csf::Parameters,
+    class: u8,
+}
+
+/// The cloths that still fell at the end (`csf::Ground::falling`).
+#[derive(Default)]
+pub(super) struct Falling {
+    count: usize,
+    /// The farthest that one went in its last step.
+    farthest: f64,
+}
+
+impl Falling {
+    fn add(&mut self, falling: Option<f64>) {
+        if let Some(movement) = falling {
+            self.count += 1;
+            self.farthest = self.farthest.max(movement);
+        }
+    }
+}
+
+/// What the user is told of them.
+struct Warning<'a> {
+    stage: &'a StageName,
+    falling: &'a Falling,
+}
+
+impl fmt::Display for Warning<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Falling { count, farthest } = self.falling;
+        write!(
+            f,
+            "{}: in {count} {} the cloth still fell when its steps ended, by up to {farthest:.3} \
+             in the last one, so ground is missing where it did not arrive; more `iterations` or \
+             a larger `time_step` let it fall farther, and smaller chunks and no noise points \
+             below the ground shorten its way",
+            self.stage,
+            if *count == 1 { "chunk" } else { "chunks" },
+        )
+    }
+}
+
+impl Execute for Cloths<'_> {
+    /// What the cloth went in its last step, if it still fell.
+    type State = Option<f64>;
+    type Part = Option<f64>;
+    type Output = Option<f64>;
+    type Sum = Falling;
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<Option<f64>, Error> {
+        Ok(None)
+    }
+
+    fn points(
+        &self,
+        chunk: &StageChunk<'_>,
+        points: &mut Arc<PointCloud>,
+    ) -> Result<Option<f64>, Error> {
+        let Self {
+            stage,
+            parameters,
+            class,
+        } = self;
+        let cloud = Arc::make_mut(points);
         // Once: lasR asks the filter again when it has changed classes (V328).
         let filter = stage.filter().of_stage().filter(|f| !f.is_empty());
         let matched = filter.map(|filter| filter.evaluate(cloud));
         let columns = columns(cloud, matched.as_ref());
-        make_room(chunk, cloud, &columns, &parameters);
+        make_room(chunk, cloud, &columns, parameters);
         let [x, y, z] = &columns;
         let runner = chunk.runner();
         let threads = runner.threads();
-        let ground = csf::classify(x, y, z, &parameters, threads, &|| runner.is_stopped());
-        let ground = ground.map_err(|error| match error {
+        let ground = csf::classify(x, y, z, parameters, threads, &|| runner.is_stopped());
+        let csf::Ground {
+            points: ground,
+            falling,
+            ..
+        } = ground.map_err(|error| match error {
             csf::Error::Stopped => Error::Stopped,
             csf::Error::NotFinite { point } => {
                 // Its place in the chunk, not among those that match.
@@ -60,8 +140,48 @@ pub(super) fn ground<'p>(
                 })
             }
         };
-        classify(cloud, matched.as_ref(), &ground, class)
-    })
+        classify(cloud, matched.as_ref(), &ground, *class)?;
+        Ok(falling)
+    }
+
+    fn take(
+        &self,
+        _: &StageChunk<'_>,
+        state: &mut Option<f64>,
+        part: Option<f64>,
+    ) -> Result<(), Error> {
+        *state = part;
+        Ok(())
+    }
+
+    fn end(&self, _: &StageChunk<'_>, state: Option<f64>) -> Result<Option<f64>, Error> {
+        Ok(state)
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        sum: &mut Falling,
+        _: &plan::Chunk,
+        output: Option<Option<f64>>,
+    ) -> Result<(), Error> {
+        sum.add(output.flatten());
+        Ok(())
+    }
+
+    fn finish(&self, run: &StageRun<'_>, sum: &mut Falling) -> Result<(), Error> {
+        if sum.count > 0 {
+            run.warn(Warning {
+                stage: &run.name(),
+                falling: sum,
+            });
+        }
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, _: Falling) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
 }
 
 /// X, Y and Z of the points that match, in their order.

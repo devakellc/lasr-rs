@@ -62,6 +62,10 @@ impl Cloud {
     }
 
     fn classify(&self, parameters: &Parameters) -> Result<Vec<bool>, Error> {
+        self.ground(parameters).map(|ground| ground.points)
+    }
+
+    fn ground(&self, parameters: &Parameters) -> Result<Ground, Error> {
         classify(
             &self.x,
             &self.y,
@@ -77,7 +81,7 @@ impl Cloud {
         let threads = NonZeroUsize::new(threads).unwrap();
         let job = Job::new(parameters, threads, &|| false);
         let cloth = Cloth::of(self.points(), &job).unwrap();
-        bits(&drape(self.points(), &cloth, &job).unwrap())
+        bits(&drape(self.points(), &cloth, &job).unwrap().0)
     }
 
     fn drape(&self, parameters: &Parameters) -> Vec<u64> {
@@ -728,6 +732,51 @@ fn a_cloth_that_lies_ends_the_steps() {
     assert_eq!(cloud.classify(&parameters), Ok(vec![true]));
 }
 
+/// A cloth that did not reach all points says so, and one that only sags does not.
+#[test]
+fn a_cloth_that_still_falls_says_so() {
+    let points = |height: &dyn Fn(f64) -> f64| {
+        let places = (0..60).flat_map(|x| (0..20).map(move |y| [x, y].map(f64::from)));
+        let points: Vec<_> = places.map(|[x, y]| [x, y, height(x)]).collect();
+        Cloud::new(&points)
+    };
+    let with = |iterations, time_step| Parameters {
+        iterations,
+        time_step,
+        ..Parameters::default()
+    };
+    let ground = |cloud: &Cloud, parameters: &Parameters, high: bool| {
+        let ground = cloud.ground(parameters).unwrap();
+        let points = ground.points.iter().zip(&cloud.x);
+        let count = points.filter(|&(&is, &x)| is && (x >= 50.0) == high);
+        (ground.falling, count.count())
+    };
+    let steep = points(&|x| 0.3 * x);
+    let (falling, high) = ground(&steep, &with(500, 0.65), true);
+    assert_eq!((falling, high), (None, 200));
+    let (falling, high) = ground(&steep, &with(20, 0.65), true);
+    // The speed of a free fall.
+    let time = f64::from(0.65f32);
+    let free = (0..20).fold(0.0, |v, _| v * 0.99 + 0.2 * (time * time) * (time * time));
+    assert!(
+        (falling.unwrap() / free - 1.0).abs() < 1e-4,
+        "{falling:?} {free}"
+    );
+    assert_eq!(high, 0);
+    // The first step already counts as standing still.
+    let (falling, high) = ground(&steep, &with(500, 0.3), true);
+    assert!(falling.is_some_and(|v| v < 0.005), "{falling:?}");
+    assert_eq!(high, 0);
+    // A roof, to which the cloth sags after it met the ground.
+    let roof = points(&|x| if (20.0..30.0).contains(&x) { 8.0 } else { 0.0 });
+    for iterations in [12, 15, 500] {
+        let (falling, _) = ground(&roof, &with(iterations, 0.65), false);
+        assert_eq!(falling, None, "{iterations}");
+    }
+    // Nobody asked it to fall.
+    assert_eq!(ground(&steep, &with(0, 0.65), true), (None, 0));
+}
+
 #[test]
 fn what_cannot_be_laid_on_is_refused() {
     let square = [[0.0, 0.0, 1.0], [10.0, 10.0, 2.0]];
@@ -958,7 +1007,7 @@ fn digest(words: impl Iterator<Item = u64>) -> u64 {
 fn result(cloud: &Cloud, parameters: &Parameters) -> String {
     let points = cloud.points();
     let cloth = Cloth::of(points, &job(parameters)).unwrap();
-    let heights = drape(points, &cloth, &job(parameters)).unwrap();
+    let (heights, _) = drape(points, &cloth, &job(parameters)).unwrap();
     let classes = cloth.near(points, &heights, &job(parameters));
     format!(
         "{} {:016x} {} {:016x}",

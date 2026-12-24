@@ -68,7 +68,9 @@ fn measure(points: usize, slope_smooth: bool) {
     let bounds = BoundingBox::new(0.0, 0.0, side, side).unwrap();
     let said = memory(&bounds, &parameters) + x.len() as u64;
     let before = peak();
-    let ground = classify(x, y, z, &parameters, NonZeroUsize::MAX, &|| false).unwrap();
+    let ground = classify(x, y, z, &parameters, NonZeroUsize::MAX, &|| false)
+        .unwrap()
+        .points;
     let grown = peak() - before;
     assert_eq!(ground.len(), x.len());
     println!(

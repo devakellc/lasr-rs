@@ -11,6 +11,7 @@
 //! (GPL-3.0, THIRD_PARTY.md), but where the specification says otherwise.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
@@ -50,6 +51,10 @@ pub struct Description {
     /// Why a chunk must not be cut by the automatic split; `None` when it may
     /// be (EN-12).
     pub keeps_chunks: Option<KeepsChunks>,
+    /// What it has one of for each chunk, when its result depends on the extent of the
+    /// chunk, whatever the buffer; `None` when a buffer that is wide enough makes up
+    /// for it. The run warns when the automatic split cuts a chunk then (D333).
+    pub one_per_chunk: Option<OnePerChunk>,
     /// The memory it needs beside the cloud (EN-24).
     pub memory: Memory,
 }
@@ -213,6 +218,21 @@ pub enum KeepsChunks {
     Head,
 }
 
+/// What a stage has one of for each chunk, on which its result depends (D333).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnePerChunk {
+    /// A cloth, which starts at the lowest point of the chunk (ST-18).
+    Cloth,
+}
+
+impl fmt::Display for OnePerChunk {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Cloth => "a cloth",
+        })
+    }
+}
+
 /// An estimate of the memory that a stage needs for a chunk beside its cloud
 /// (EN-24), in bytes. The constants are those of the first build: OQ-7 is
 /// about them.
@@ -289,6 +309,7 @@ impl Description {
             buffer: None,
             needs_order: false,
             keeps_chunks: None,
+            one_per_chunk: None,
             memory: Memory::default(),
         };
         let d = &mut description;
@@ -402,6 +423,7 @@ impl Description {
                 let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
                 d.attributes.reads = filtered(&[x, y, z, class.name()]);
                 d.loads = Some(Loads::Cloth);
+                d.one_per_chunk = Some(OnePerChunk::Cloth);
                 // As in lasR (`LASRcsf::need_buffer`), and no more: with other points
                 // the cloth is another one.
                 let width = 5.0 * f64::from(parameters.cloth_resolution);

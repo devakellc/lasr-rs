@@ -208,6 +208,35 @@ fn a_chunk_that_stays_whole_says_why() {
     }
 }
 
+/// D333: one warning when chunks are cut on which stages depend, with all of these.
+#[test]
+fn stages_that_depend_on_the_chunk_are_told_of_a_split() {
+    let made = directory();
+    let data = bytes("tests/data/synthetic/edges/scales/fine.las");
+    let copc = [write(&made, "fine", &data, Kind::Copc, CUBE)];
+    let cloth = json!({"algoname": "classify_with_csf"});
+    let load = json!({"algoname": "nothing", "loop": true});
+    let warnings = |catalog: Value, stages: Value, target: u64| {
+        let run = run(&copc, catalog, json!({}), stages).split_at(target);
+        let plan = run.plan();
+        let is_cut = plan.chunks().iter().any(|chunk| chunk.piece().is_some());
+        let warnings: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
+        (is_cut, warnings)
+    };
+    let two = json!([cloth, load, cloth]);
+    let (is_cut, found) = warnings(json!({}), two.clone(), 1);
+    assert!(is_cut);
+    let expected = "chunks of more than 1 points are cut into pieces, on which results depend: \
+                    stage 3, 'classify_with_csf' has a cloth of its own for each piece, stage 5, \
+                    'classify_with_csf' has a cloth of its own for each piece; with the option \
+                    `chunk` the chunks have the size that you give, and none is cut";
+    assert_eq!(found, [expected]);
+    // Another stage, chunks that are small enough, and those of a grid.
+    assert_eq!(warnings(json!({}), json!([load]), 1), (true, vec![]));
+    assert_eq!(warnings(json!({}), two.clone(), 1 << 40), (false, vec![]));
+    assert_eq!(warnings(json!({"chunk": 1e4}), two, 1), (false, vec![]));
+}
+
 /// A chunk that a `stop_if` stops before any stage needs points reads none, and
 /// writes no file (EN-47); its attributes are not checked against what follows.
 #[test]

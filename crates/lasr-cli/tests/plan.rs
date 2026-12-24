@@ -319,6 +319,19 @@ fn plans_of_other_pipelines() {
             expected.insert(format!("{name}.{end}"));
         }
     }
+    // D333: a split that changes what a stage finds.
+    let stages = r#", {"algoname": "classify_with_csf"}, {"algoname": "summarise"}"#;
+    for (files, count) in [(r#""large/ept.json""#, 1), (r#""small/ept.json""#, 0)] {
+        let file = scratch.write("pipeline.json", pipeline(files, stages));
+        let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..]].concat());
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(lines.len(), count, "{error}");
+        let start = "warning: chunks of more than 8000000 points are cut into pieces";
+        let names = |line: &&str| line.starts_with(start) && line.contains("'classify_with_csf'");
+        assert!(lines.iter().all(names), "{error}");
+    }
     let there = fs::read_dir(&golden)
         .unwrap()
         .map(|e| e.unwrap().file_name());

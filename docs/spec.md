@@ -3772,6 +3772,12 @@ Before reading any point the planner decides what to read and how.
     than once;
   - for circle queries and for plain LAS or LAZ files, where EN-25 applies.
 
+  It is cut also when the result of a stage depends on the extent of the
+  chunk, whatever the buffer, as that of a cloth does (ST-18). Its description
+  says so, and one warning when the run is planned names each such stage and
+  what it has one of for each piece (D333). With the option `chunk` nothing is
+  cut.
+
   An `info` does not prevent it: its text describes the source and needs no
   point, and is printed once for the pieces of a chunk (ST-2).
 
@@ -5176,10 +5182,30 @@ classes. Its buffer need is in the table of 8.3.
     before. Two particles have a neighbour in common only within 4 rows and 4
     columns, so that the order of any two such particles is that of one thread.
     A cloth takes as many threads as the stage allows it (D322).
-  - Every chunk has a cloth of its own, over its core and its buffer (D256).
-    Classes near the edges of chunks can differ from those of one chunk, and
-    where the cloth is about as far from the points as the threshold says also
-    anywhere else (OQ-287).
+  - A cloth that has not arrived at all points when its steps end leaves ground
+    unfound there. One warning for the run names the stage, the number of chunks
+    and the farthest that a particle went in its last step. A cloth counts as
+    still falling when a particle that does not lie went more than half as far in
+    the last step as one that nothing holds. So a user who ends a cloth early on
+    purpose, once it lies, is not warned, though it still sags beside what holds
+    it; with 0 `iterations` nothing falls, and nothing is said. It happens when
+    `iterations` are used up, after some 1,430 units of height with the defaults,
+    and with a `time_step` below about 0.4, with which the first step is shorter
+    than 0.005 and ends the simulation, as in lasR.
+  - Every chunk has a cloth of its own, over its core and its buffer (D256, D332).
+    It starts at the lowest point of the chunk, so that classes differ from those
+    of one chunk near the edges and anywhere else: in chunks of 100 m 1.6 % of
+    1,957,907 points of a benchmark tile, and 4.5 % of the 73,403 of
+    `Topography.las`. They are no farther from the classes of the files than those
+    of one chunk. A larger `buffer` helps little: with 40 m, for 2.9 times the
+    points, 0.9 % and 3.6 % (`docs/benchmarks.md`). The run warns when the
+    automatic split cuts a chunk (EN-12, D333).
+  - A noise point far below the ground holds the cloth up around it, and makes it
+    start lower for the whole chunk: one 1,000 m below the square of that tile
+    changes 4.3 % of the points in place of 1.6 %. Such points are to be removed
+    or filtered before.
+  - A `class` above 31 is taken, as in lasR. A file of a format below 6 cannot
+    hold it: `write_las` ends with an error (V39).
   - It asks every few milliseconds whether the run is to stop (EN-45), on every
     thread, and none stays waiting for another then.
   - The memory is known before any is taken: 29 bytes for a particle, 30 with
@@ -5192,8 +5218,9 @@ classes. Its buffer need is in the table of 8.3.
     from 0 to 255: anything else is an error before anything is read. So is a cloud
     without `Classification`, as for `edit_attribute`.
   - The estimate of a chunk (EN-24) counts the cloth over its core and its
-    buffer; a chunk whose points lie beyond the box that its source declares counts
-    with the larger cloth from then on.
+    buffer, at most the largest that can be made; a chunk whose points lie
+    beyond the box that its source declares counts with the larger cloth from
+    then on.
 
 ## 9. Command line
 
@@ -5737,7 +5764,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V36 | Until v0.23, the `summarise` metrics of a chunk that reads only buffer points were −9999, `count` included, and a chunk emptied before `summarise` gave no value (`summarise_metrics_buffer_only`, `summarise_metrics_empty_chunks`); a `summarise` followed by a stage that empties a chunk had its rows misplaced (`summarise_metrics_emptied_chunk` at `d106d8a4`: counts of 1,477 and 0 for 539 and 1,477). Since v0.23 (lasR issue 249) every chunk whose area counts gives one row: 0 for `count`, `null` for the other metrics | No longer a deviation: as lasR v0.23 (ST-3, D25). Draft 4 gave no value for a chunk without core points | Kept for its number; lasR no longer gives −9999 |
 | V37 | `set_crs` on a source with GeoTIFF keys writes the new WKT and keeps the source's keys: the file holds two CRS (`set_crs_geokeys_source`) | Only the new CRS (IO-26) | One CRS per file |
 | V38 | `add_rgb` creates `R`, `G`, `B` as 16-bit signed integers with a scale of 0: values set later are written 0 (`add_rgb_edit`) | `u16` with a scale of 1 (DM-2, ST-7) | Values are kept |
-| V39 | A class of 32 or more written into formats 0 to 5 is replaced by the class of the point before it (LASlib) (`remove_attribute_flag`) | Format 6 or more when a source has it (IO-25, V47); otherwise, as for every value that does not fit its field, an error that names the attribute and the value when the point is written | No silent change |
+| V39 | A class of 32 or more written into formats 0 to 5 is replaced by the class of the point before it (LASlib) (`remove_attribute_flag`; `classify_with_csf` with `class` 40 on `MixedConifer.las`, of format 1: `summarise` counts 8,833 points of class 40, and the file that `write_las` makes behind it has none, run in the reference image) | Format 6 or more when a source has it (IO-25, V47); otherwise, as for every value that does not fit its field, an error that names the attribute and the value when the point is written | No silent change |
 | V40 | Partial floating-point results of chunks, such as the `area` of `summarise`, are merged in the order threads finish: their last bits depend on the threads (`processing_concurrent_files`) | Merged in chunk order (EN-21, EN-31) | Same result for any thread count |
 | V41 | A CRS made of user-defined GeoTIFF keys is reported with the code 32767 and an empty WKT (`crs_geotiff_user_defined`, `write_las_extra_bytes`), also when key 2048 holds the EPSG code of its geographic base (`crs_geotiff_custom_projection`: keys 3072 = 32767 and 2048 = 4269) | No code (DM-36) | 32767 is not an EPSG code |
 | V42 | `-keep_every_nth` counts along the stream LASlib reads: in a chunk that reads several files, the points kept depend on the order of the files (`reader_keep_every_nth_query`: 1,730 points for 1,745) | By record number in each source (FX-8) | Independent of the order of reading |
@@ -8160,3 +8187,6 @@ P3c-3c, first half, the stage `classify_with_csf` (2026-12-24):
 - After the review of the kernel: 29 bytes for a particle in place of 25, for the
   search for heights was not counted in full, and D322.
 - New: V328, OQ-287 and OQ-288.
+- After D332 and D333: EN-12 and ST-18 have the warning of a chunk that is cut,
+  and ST-18 that of a cloth that did not arrive, what chunks, a larger buffer and
+  noise do to the classes, and what becomes of a class above 31 (V39).

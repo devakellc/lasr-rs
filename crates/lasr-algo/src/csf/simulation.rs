@@ -59,13 +59,23 @@ const ONE: [f64; 15] = [
     0.98616, 0.99031, 0.99322,
 ];
 
-/// The heights of the cloth when it is still or its steps are used up, and which
-/// particles still move.
-pub(super) fn run(
-    ground: &[f64],
-    cloth: &Cloth,
-    job: &Job<'_>,
-) -> Result<(Vec<f64>, Vec<bool>), Error> {
+/// The share of the speed of a free fall above which a particle still falls. Beside
+/// particles that lie it slows down within a few steps, and then sags.
+const FALLS: f64 = 0.5;
+
+/// The cloth when it is still or its steps are used up.
+pub(super) struct Fallen {
+    /// Its heights.
+    pub(super) positions: Vec<f64>,
+    /// Which particles do not lie on the ground.
+    pub(super) movable: Vec<bool>,
+    /// The farthest that one of those went in the last step, when that is still a
+    /// fall.
+    pub(super) falling: Option<f64>,
+}
+
+/// Lets the cloth fall.
+pub(super) fn run(ground: &[f64], cloth: &Cloth, job: &Job<'_>) -> Result<Fallen, Error> {
     let parameters = job.parameters;
     let time = f64::from(parameters.time_step);
     let time = time * time;
@@ -83,11 +93,15 @@ pub(super) fn run(
     let mut last = filled(cloth, job, || cloth.start)?;
 
     let mut still = 0;
+    // What a particle that nothing holds goes in a step, and the farthest of all.
+    let (mut free, mut farthest) = (0.0, 0.0);
     for _ in 0..parameters.iterations {
         fabric.fall(&mut last, fall, job);
         fabric.draw(job);
         let (movement, landed) = fabric.land(&last, ground, job);
         job.check()?;
+        free = free * KEPT - fall;
+        farthest = movement;
         if movement != 0.0 && movement < STILL {
             break;
         }
@@ -102,10 +116,19 @@ pub(super) fn run(
             break;
         }
     }
+    let falls = |movement: f64| movement > free * FALLS;
+    // Those that met the ground in the last step count above, and not here.
+    let falling = Some(farthest).filter(|&farthest| falls(farthest));
+    let falling = falling.map(|_| fabric.movement(&last, job));
+    let falling = falling.filter(|&movement| falls(movement));
     drop(last);
     let positions = fabric.positions.into_iter();
     let positions = positions.map(|p| f64::from_bits(p.into_inner())).collect();
-    Ok((positions, fabric.movable))
+    Ok(Fallen {
+        positions,
+        movable: fabric.movable,
+        falling,
+    })
 }
 
 struct Fabric {
@@ -182,6 +205,25 @@ impl Fabric {
                 || (0.0, false),
                 |a, b| (if b.0 > a.0 { b.0 } else { a.0 }, a.1 || b.1),
             )
+    }
+
+    /// The farthest that one of the particles that do not lie went in the last step.
+    fn movement(&mut self, last: &[f64], job: &Job<'_>) -> f64 {
+        let least = job.blocks(last.len());
+        self.positions
+            .par_chunks_mut(WORK)
+            .with_min_len(least)
+            .zip(self.movable.par_chunks(WORK))
+            .zip(last.par_chunks(WORK))
+            .map(|((positions, movable), last)| {
+                let of = positions.iter_mut().zip(movable).zip(last);
+                of.filter(|((_, movable), _)| **movable)
+                    .map(|((position, _), &last)| {
+                        (last - f64::from_bits(*position.get_mut())).abs()
+                    })
+                    .fold(0.0, f64::max)
+            })
+            .reduce(|| 0.0, f64::max)
     }
 
     /// Draws every particle and its neighbours together, with the result of one

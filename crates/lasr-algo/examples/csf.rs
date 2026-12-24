@@ -47,7 +47,9 @@ fn read(path: &str) -> std::io::Result<[Vec<f64>; 3]> {
 fn chunks([x, y, z]: &[Vec<f64>; 3], parameters: &Parameters, size: f64, buffers: &[f64]) {
     let ground = |points: &[usize]| {
         let [x, y, z] = [x, y, z].map(|of| points.iter().map(|&p| of[p]).collect::<Vec<_>>());
-        classify(&x, &y, &z, parameters, NonZeroUsize::MAX, &|| false).expect("the ground")
+        classify(&x, &y, &z, parameters, NonZeroUsize::MAX, &|| false)
+            .expect("the ground")
+            .points
     };
     let all: Vec<usize> = (0..x.len()).collect();
     let whole = ground(&all);
@@ -134,9 +136,12 @@ fn main() -> std::io::Result<()> {
         println!(
             "{threads} threads: {:.3} s, {} of {} points are ground",
             start.elapsed().as_secs_f64(),
-            ground.iter().filter(|&&g| g).count(),
-            ground.len(),
+            ground.points.iter().filter(|&&g| g).count(),
+            ground.points.len(),
         );
+        if let Some(movement) = ground.falling {
+            println!("the cloth still fell, by {movement} in the last step");
+        }
     }
     Ok(())
 }

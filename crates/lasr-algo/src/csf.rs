@@ -200,6 +200,11 @@ pub fn memory(bounds: &BoundingBox, parameters: &Parameters) -> u64 {
     bytes((columns * rows) as u64, parameters)
 }
 
+/// The bytes that [`classify`] needs for the largest cloth that it makes.
+pub fn most_memory(parameters: &Parameters) -> u64 {
+    bytes(MOST as u64, parameters)
+}
+
 fn bytes(particles: u64, parameters: &Parameters) -> u64 {
     // Two heights (8 and 8), and one of these: for the search for the ground a mark
     // (1), a distance (4), an end (4) and a list (4); in the fall the last height (8)
@@ -213,8 +218,23 @@ fn particles(min: f64, max: f64, resolution: f64) -> f64 {
     ((max - min) / resolution).floor() + 2.0 * BORDER
 }
 
-/// Whether each point is ground, in the order of the points. Without points
-/// there is none.
+/// What [`classify`] finds.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct Ground {
+    /// Whether each point is ground, in the order of the points.
+    pub points: Vec<bool>,
+    /// How far a part of the cloth went in the last step, along the vertical, when it
+    /// was still falling at the end: it did not reach the points there, of which few are
+    /// ground then. `None` for a cloth that only sags where nothing holds it, however
+    /// few its steps.
+    ///
+    /// Either `iterations` were used up, or `time_step` is so small, below about 0.4,
+    /// that the first step already counts as standing still.
+    pub falling: Option<f64>,
+}
+
+/// Which points are ground. Without points there is none.
 ///
 /// Of points equally close to a particle, the first is the ground under it: the
 /// result depends on the order of the points there, as in lasR, and on nothing
@@ -241,22 +261,22 @@ pub fn classify(
     parameters: &Parameters,
     threads: NonZeroUsize,
     stop: &(dyn Fn() -> bool + Sync),
-) -> Result<Vec<bool>, Error> {
+) -> Result<Ground, Error> {
     assert!(
         x.len() == y.len() && y.len() == z.len(),
         "columns of different lengths"
     );
     parameters.check()?;
     if x.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Ground::default());
     }
     let points = Points { x, y, z };
     let job = Job::new(parameters, threads, stop);
     let cloth = Cloth::of(points, &job)?;
-    let heights = drape(points, &cloth, &job)?;
-    let ground = cloth.near(points, &heights, &job);
+    let (heights, falling) = drape(points, &cloth, &job)?;
+    let points = cloth.near(points, &heights, &job);
     job.check()?;
-    Ok(ground)
+    Ok(Ground { points, falling })
 }
 
 /// What is asked for, and whether it still is.
@@ -450,15 +470,23 @@ fn range(values: &[f64], job: &Job<'_>) -> (f64, f64) {
         .reduce(|| none, widen)
 }
 
-/// The heights of the cloth once it has fallen, upside down.
-fn drape(points: Points<'_>, cloth: &Cloth, job: &Job<'_>) -> Result<Vec<f64>, Error> {
+/// The heights of the cloth once it has fallen, upside down, and [`Ground::falling`].
+fn drape(
+    points: Points<'_>,
+    cloth: &Cloth,
+    job: &Job<'_>,
+) -> Result<(Vec<f64>, Option<f64>), Error> {
     let heights::Ground { heights, stuck } = heights::ground(points, cloth, job)?;
     let stuck = job.parameters.slope_smooth.then_some(stuck);
-    let (mut positions, mut movable) = simulation::run(&heights, cloth, job)?;
+    let simulation::Fallen {
+        mut positions,
+        mut movable,
+        falling,
+    } = simulation::run(&heights, cloth, job)?;
     if let Some(stuck) = stuck {
         smoothing::run(&mut positions, &mut movable, &heights, stuck, cloth, job)?;
     }
-    Ok(positions)
+    Ok((positions, falling))
 }
 
 /// Room for a value of each particle and some more, or an error when the system has no

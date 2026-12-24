@@ -748,6 +748,13 @@ impl Chunk<'_> {
         }
     }
 
+    /// The bytes that it counts with now: its estimate, or what it said that it
+    /// [needs](Self::needs) when that is more.
+    pub fn counted(&self) -> u64 {
+        let running = lock(&self.shared.running);
+        running.get(&self.place).copied().unwrap_or_default()
+    }
+
     /// The threads of the pool for each chunk that runs just now, one at least: for a
     /// job whose threads wait for each other, which is slower when several such jobs
     /// share all of them (D322). What the job gives must not depend on it.

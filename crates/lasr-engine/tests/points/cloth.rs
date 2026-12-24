@@ -9,13 +9,13 @@ use std::time::{Duration, Instant};
 
 use lasr_algo::{Coordinates, csf};
 use lasr_core::flags::BUFFERED;
-use lasr_core::{PointCloud, Values};
-use lasr_engine::engine::{Ended, Engine, Own, Settings, Setup};
+use lasr_core::{BoundingBox, PointCloud, Scaling, Schema, Values, ValuesMut};
+use lasr_engine::engine::{Ended, Engine, Message, Own, Points, Settings, Setup, StageChunk};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Cloth, Operation};
 use lasr_engine::platform::Signal;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
-use lasr_engine::runner::Pool;
+use lasr_engine::runner::{Error, Pool};
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
 use serde_json::{Value, json};
 
@@ -28,6 +28,9 @@ use super::{engine, pruning::Rng};
 /// 3002 points of ten classes on 32 m.
 const FILE: &str = "tests/data/synthetic/pdrf6/dataset.las";
 
+/// What a stage `nothing` does here instead, by its place in the pipeline.
+type Hook<'h> = &'h (dyn Fn(usize, &StageChunk<'_>, &mut PointCloud) -> Result<(), Error> + Sync);
+
 /// Runs these stages on that file, by a grid of this size, and gives the points that
 /// come to a `write_las` behind them, by chunk.
 fn run_with(
@@ -36,6 +39,18 @@ fn run_with(
     threads: usize,
     interrupted: &(dyn Fn() -> Option<Signal> + Sync),
 ) -> Result<(Ended, Vec<PointCloud>), String> {
+    let (ended, points, _) = run_hooked(size, stages, threads, interrupted, &|_, _, _| Ok(()))?;
+    Ok((ended, points))
+}
+
+/// The same with a hook, and the warnings.
+fn run_hooked(
+    size: f64,
+    stages: &[Value],
+    threads: usize,
+    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
+    hook: Hook<'_>,
+) -> Result<(Ended, Vec<PointCloud>, Vec<String>), String> {
     let path = golden::path(FILE);
     let path = path.to_str().unwrap();
     let path = path.strip_prefix(r"\\?\").unwrap_or(path);
@@ -55,14 +70,30 @@ fn run_with(
     let plan = plan.map_err(|error| error.to_string())?;
     assert_eq!(plan.mode(), Mode::Loaded);
     let kept = Mutex::default();
-    let own = |setup: &Setup<'_, '_>| writes(setup.stage()).then(|| Own::new(Keep(&kept)));
+    let own = |setup: &Setup<'_, '_>| {
+        if matches!(setup.stage().operation(), Operation::Nothing { .. }) {
+            let index = setup.index();
+            return Some(Own::new(Points(
+                move |chunk: &StageChunk<'_>, points: &mut PointCloud| hook(index, chunk, points),
+            )));
+        }
+        writes(setup.stage()).then(|| Own::new(Keep(&kept)))
+    };
+    let warnings = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Warning(text) = message {
+            warnings.lock().unwrap().push(text.to_owned());
+        }
+    };
     let engine = Engine::with(&plan, own).map_err(|error| error.to_string())?;
     let pool = Pool::separate(NonZeroUsize::new(threads).unwrap()).unwrap();
     let files = OutputFiles::new(false, None).unwrap();
     let mut settings = Settings::new(&pool, 1 << 32, &files);
     settings.interrupted = interrupted;
+    settings.tell = &tell;
     let ended = engine.run(settings);
-    Ok((ended, kept.into_inner().unwrap()))
+    let warnings = warnings.lock().unwrap().clone();
+    Ok((ended, kept.into_inner().unwrap(), warnings))
 }
 
 fn run(size: f64, stages: &[Value], threads: usize) -> Vec<PointCloud> {
@@ -113,6 +144,7 @@ fn model(cloud: &PointCloud, stage: &Value) -> Vec<u8> {
     }
     let mut ground = csf::classify(&x, &y, &z, &parameters, NonZeroUsize::MIN, &|| false)
         .unwrap()
+        .points
         .into_iter();
     let mut found = classes(cloud);
     for (of, _) in found
@@ -237,11 +269,21 @@ fn chunks_side_by_side_give_the_same_classes() {
     }
 }
 
-/// EN-45: a cloth of millions of particles that has just begun.
+/// EN-45: a cloth that falls towards points 1.5 km away, for much longer than the test allows.
 #[test]
 fn a_run_is_stopped_in_the_middle_of_a_cloth() {
-    let stage = cloth(json!({"cloth_resolution": 0.02, "iterations": 100_000,
-                             "time_step": 0.01}));
+    let stages = [
+        json!({"algoname": "nothing", "loop": true}),
+        cloth(json!({"cloth_resolution": 0.04, "iterations": 100_000})),
+    ];
+    let lower = |_: usize, _: &StageChunk<'_>, points: &mut PointCloud| {
+        let scale = points.schema().coordinates()[2].scale();
+        let ValuesMut::I32(z) = points.values_mut(2) else {
+            panic!("Z is stored in 32 bits")
+        };
+        z[0] -= (1500.0 / scale) as i32;
+        Ok(())
+    };
     for threads in [1, 8] {
         let start = Instant::now();
         let is_told = AtomicBool::new(false);
@@ -255,8 +297,7 @@ fn a_run_is_stopped_in_the_middle_of_a_cloth() {
                 Signal::Interrupt
             })
         };
-        let (ended, points) =
-            run_with(ONE, std::slice::from_ref(&stage), threads, &interrupted).unwrap();
+        let (ended, points, _) = run_hooked(ONE, &stages, threads, &interrupted, &lower).unwrap();
         let ended_after = told.lock().unwrap().expect("it ended before").elapsed();
         assert!(points.is_empty());
         assert!(ended.message.is_some(), "it was not stopped");
@@ -315,6 +356,122 @@ fn the_estimate_of_a_chunk_has_its_cloth() {
     }
 }
 
+/// EN-24: a cloth over points beyond the box of the chunk counts with what it takes, the
+/// points and what is made of them included.
+#[test]
+fn a_cloth_that_is_larger_than_the_plan_says_counts_with_that() {
+    let nothing = json!({"algoname": "nothing", "loop": true});
+    let stage = cloth(json!({"iterations": 1}));
+    let counted = Mutex::new(Vec::new());
+    let hook = |index: usize, chunk: &StageChunk<'_>, points: &mut PointCloud| {
+        if index == 1 {
+            // 2 km to the east.
+            let scale = points.schema().coordinates()[0].scale();
+            let ValuesMut::I32(x) = points.values_mut(0) else {
+                panic!("X is stored in 32 bits")
+            };
+            x[0] += (2000.0 / scale) as i32;
+        }
+        let at = Coordinates::of(points);
+        let ends = |axis: usize| {
+            let values = (0..points.len()).map(|point| at.at(point)[axis]);
+            values.fold((f64::INFINITY, f64::NEG_INFINITY), |(min, max), v| {
+                (min.min(v), max.max(v))
+            })
+        };
+        let ((xmin, xmax), (ymin, ymax)) = (ends(0), ends(1));
+        let bounds = BoundingBox::new(xmin, ymin, xmax, ymax).unwrap();
+        let attributes = points.schema().attributes().iter();
+        let width: usize = attributes.map(|a| a.storage().size()).sum();
+        // The flags; three coordinates and whether each point is ground.
+        let needed = points.len() * (width + 1 + 3 * 8 + 1);
+        let needed = csf::memory(&bounds, &Cloth::default()) + needed as u64;
+        counted
+            .lock()
+            .unwrap()
+            .push((chunk.runner().counted(), needed));
+        Ok(())
+    };
+    let stages = [nothing.clone(), stage, nothing];
+    let (ended, _, _) = run_hooked(ONE, &stages, 2, &|| None, &hook).unwrap();
+    assert!(ended.message.is_none(), "{:?}", ended.message);
+    let counted = counted.into_inner().unwrap();
+    let [(before, needed), (after, _)] = counted[..] else {
+        panic!("{counted:?}")
+    };
+    assert!(before < needed, "{before} of {needed}");
+    assert_eq!(after, needed);
+}
+
+/// A coordinate that is not finite is told with the place of its point in the chunk,
+/// those included that the filter leaves out.
+#[test]
+fn a_point_without_a_place_is_named_by_its_place_in_the_chunk() {
+    const POINT: usize = 1700;
+    let nothing = json!({"algoname": "nothing", "loop": true});
+    let hook = |_: usize, _: &StageChunk<'_>, points: &mut PointCloud| {
+        // A scale with which whatever is not 0 has no finite X.
+        let parts = std::mem::replace(points, PointCloud::new(points.schema().clone(), 0));
+        let parts = parts.into_parts();
+        let [_, y, z] = parts.schema.coordinates();
+        let mut schema = Schema::new(Scaling::new(1e308, 0.0).unwrap(), y, z);
+        for attribute in &parts.schema.attributes()[3..] {
+            schema.push(attribute.clone()).unwrap();
+        }
+        *points = PointCloud::from_columns(schema, parts.columns, parts.flags).unwrap();
+        let all = points.parts_mut().columns.into_iter().enumerate();
+        for (index, values) in all {
+            match (index, values) {
+                (0, ValuesMut::I32(x)) => {
+                    x.fill(0);
+                    x[POINT] = 1000;
+                }
+                (3, ValuesMut::U16(intensity)) => {
+                    intensity.fill(5);
+                    intensity[..100].fill(1);
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(points.schema().attributes()[3].name(), "Intensity");
+        Ok(())
+    };
+    for more in [json!({}), json!({"filter": "Intensity == 5"})] {
+        let stages = [nothing.clone(), cloth(more)];
+        let (ended, _, _) = run_hooked(ONE, &stages, 2, &|| None, &hook).unwrap();
+        let error = ended.message.unwrap();
+        assert!(error.contains("a coordinate of point 1700 is"), "{error}");
+    }
+}
+
+/// One warning for the run, with the number of chunks, for cloths that did not arrive;
+/// none for those that did, with few steps or with many.
+#[test]
+fn cloths_that_do_not_arrive_are_told_once() {
+    let warnings = |size: f64, more: Value| {
+        let (ended, points, warnings) =
+            run_hooked(size, &[cloth(more)], 4, &|| None, &|_, _, _| Ok(())).unwrap();
+        assert!(ended.message.is_none(), "{:?}", ended.message);
+        (points.len(), warnings)
+    };
+    let (chunks, found) = warnings(12.0, json!({"iterations": 2}));
+    assert!(chunks > 4);
+    let [text] = &found[..] else {
+        panic!("{found:?}")
+    };
+    let expected = format!("stage 3, 'classify_with_csf': in {chunks} chunks the cloth still fell");
+    assert!(text.starts_with(&expected), "{text}");
+    assert!(text.contains("by up to 0.071 in the last one"), "{text}");
+    let (_, found) = warnings(ONE, json!({"iterations": 2}));
+    assert!(found[0].contains("in 1 chunk the cloth"), "{found:?}");
+    // So small that the first step counts as standing still.
+    let (_, found) = warnings(ONE, json!({"time_step": 0.3}));
+    assert_eq!(found.len(), 1, "{found:?}");
+    for more in [json!({}), json!({"iterations": 0})] {
+        assert_eq!(warnings(12.0, more).1, [""; 0]);
+    }
+}
+
 /// What only the points tell is an error of the run that names the stage; what the
 /// parameters tell is refused before anything is read.
 #[test]
@@ -335,6 +492,19 @@ fn what_a_cloth_cannot_do_is_told() {
     let error = ended.message.unwrap();
     assert!(error.contains("classify_with_csf"), "{error}");
     assert!(error.contains("cloth"), "{error}");
+}
+
+/// A cloth that is too large to be made is no reason to speak of more memory than there
+/// is in the world: a chunk counts with the largest that can be.
+#[test]
+fn a_cloth_that_cannot_be_has_an_estimate_that_can_be_read() {
+    let fine = cloth(json!({"cloth_resolution": 1e-6}));
+    let (_, _, warnings) = run_hooked(ONE, &[fine], 2, &|| None, &|_, _, _| Ok(())).unwrap();
+    let [text] = &warnings[..] else {
+        panic!("{warnings:?}")
+    };
+    // 2^31 - 1 particles of 29 bytes.
+    assert!(text.contains("needs 58.0 GiB of memory"), "{text}");
 }
 
 /// The defaults of the stage are those of lasR.

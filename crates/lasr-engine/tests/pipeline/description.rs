@@ -4,7 +4,7 @@
 use lasr_core::attribute::canonical;
 use lasr_core::{Scaling, Schema};
 use lasr_engine::describe::{
-    BufferNeed, Description, Files, KeepsChunks, Loads, Names, Product, describe,
+    BufferNeed, Description, Files, KeepsChunks, Loads, Names, OnePerChunk, Product, describe,
 };
 use lasr_engine::pipeline::{Operation, Stage, stages};
 use serde_json::{Value, json};
@@ -324,6 +324,11 @@ fn a_cloth_is_laid_on_the_chunk_and_its_buffer() {
     );
     assert_eq!((found.result_key, found.keeps_chunks), (None, None));
     assert_eq!(found.memory.cloth.unwrap().cloth_resolution, 0.1);
+    // D333: no buffer makes up for a cloth of its own.
+    assert_eq!(found.one_per_chunk, Some(OnePerChunk::Cloth));
+    for name in ["reader", "summarise", "write_las", "rasterize", "nothing"] {
+        assert_eq!(form(name, json!({})).one_per_chunk, None, "{name}");
+    }
 }
 
 #[test]

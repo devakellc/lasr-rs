@@ -318,7 +318,11 @@ impl<'c> ReadPlan<'c> {
         if mode != Mode::NoPoints {
             plan.fill()?;
             if plan.whole.is_none() {
+                let whole = plan.chunks.len();
                 plan.split()?;
+                if plan.chunks.len() > whole {
+                    warnings.extend(plan.cut());
+                }
             }
             plan.count_readers();
             if (0..pipeline.stages().len()).any(|stage| plan.writes_merged(stage)) {
@@ -520,6 +524,19 @@ impl<'c> ReadPlan<'c> {
         )?;
         self.chunks = chunks;
         Ok(())
+    }
+
+    /// The warning that chunks were cut, when a stage has one of something for each
+    /// chunk (D333).
+    fn cut(&self) -> Option<ReadWarning> {
+        let stages = self.descriptions.iter().enumerate();
+        let stages = stages.filter_map(|(index, d)| {
+            let one = d.one_per_chunk?;
+            Some((checks::name(self.pipeline, index), one))
+        });
+        let stages: Vec<_> = stages.collect();
+        let target = self.settings.split.target;
+        (!stages.is_empty()).then_some(ReadWarning::ChunksCut { target, stages })
     }
 
     /// The nodes of a source with an octree, those in a region of a remote
@@ -879,7 +896,9 @@ impl<'c> ReadPlan<'c> {
             core.xmax() + reach,
             core.ymax() + reach,
         );
-        bounds.map_or(u64::MAX, |bounds| csf::memory(&bounds, of))
+        // Of one that is too large the stage makes nothing, and says so.
+        let most = csf::most_memory(of);
+        bounds.map_or(most, |bounds| csf::memory(&bounds, of).min(most))
     }
 
     /// The memory of a chunk that reads this.
