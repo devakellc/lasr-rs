@@ -10,7 +10,7 @@
       "filter": [],
       "independent_files": false,
       "output": "",
-      "uid": "ed2e4ea4980d"
+      "uid": "d56817dc462b"
     },
     {
       "algoname": "reader",
@@ -18,25 +18,25 @@
         ""
       ],
       "output": "",
-      "uid": "b7d8397284c2"
+      "uid": "d616005e56e5"
     },
     {
       "algoname": "triangulate",
       "filter": [
-        "Classification == 2"
+        "Classification == 9"
       ],
       "max_edge": 0.0,
       "output": "",
-      "uid": "ea24a29efe47",
+      "uid": "cd9f37ff140b",
       "use_attribute": "Z"
     },
     {
       "algoname": "rasterize",
-      "connect": "ea24a29efe47",
+      "connect": "cd9f37ff140b",
       "filter": [],
       "output": "@OUT@/no_ground.tif",
       "res": 2.0,
-      "uid": "954a08ce70d3"
+      "uid": "496f3f7f7c92"
     }
   ],
   "processing": {
