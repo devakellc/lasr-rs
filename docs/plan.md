@@ -1544,7 +1544,7 @@ first stage starts (2.2).
 
 | ID | Work | Covers | Done when |
 |---|---|---|---|
-| P3-0 | This section: the packages, what decides OQ-8 and OQ-9, the tolerances of the exit | OQ-8, OQ-9, ST-10 to ST-20 | The packages below exist, and lasR's behaviour behind V295 to V303 was run in the reference image. Done 2026-12-24 |
+| P3-0 | This section: the packages, what decides OQ-8 and OQ-9, the tolerances of the exit | OQ-8, OQ-9, ST-10 to ST-20 | The packages below exist, and lasR's behaviour behind V295 to V302 was run in the reference image. Done 2026-12-24 |
 | P3-1 | The corpus of phase 3, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR give alike, on one thread; those that lasR does not repeat (V296) keep the lowest and highest value of each cell or point over ten runs. Tests that list the cases of the corpus say what each new one waits for |
 | P3a-1 | Spatial indexes: a 2D partition and a k-d tree in 2D and 3D | EN-18 to EN-21, EN-40 | The answers are those of a search through all points, ties by the number of the point, for every thread count |
 | P3a-2 | Products and connections in the engine; `load_matrix` and `transform_with` a matrix | EN-1, EN-32, ST-10, ST-14 | `connect` to a missing, later or wrong stage is refused at plan time. A product lives as long as its chunk and counts in its memory (EN-23). Needs add up along connections (EN-15). The identity matrix changes no point (V297); a rotation and its inverse give the points back within a step. Corpus cases: `transform_matrix_translate`, `transform_matrix_rotate`, `load_matrix_check` |
@@ -1619,8 +1619,9 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
   cells in 1,000 lie within the range of ten runs of lasR, widened by 1 mm. Two
   of its own runs differ in up to 515 of 160,000 cells, by up to 26 m, and after
   `pit_fill` in 3,419. Its noise has no seed that could be set, so the number of
-  runs is fixed and the range is kept as a golden file. The rest is explained by
-  OQ-249: with one point left at each place, the DTM's tolerance holds.
+  runs is fixed and the range is kept as a golden file. With one point left at
+  each place (OQ-249) the DTM's tolerance should hold; P3-1 checks both, which
+  P3-0 did not.
 - Ground classification: `classify_with_csf` equal to lasR on one thread in every
   point; `classify_with_ptd` in all but 1 of 1,000.
 - The DTM pipeline takes no more wall time than lasR on a benchmark tile, with 1
