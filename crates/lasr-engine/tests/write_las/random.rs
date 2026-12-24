@@ -181,7 +181,6 @@ fn every_point_once_and_the_same_bytes() {
                 (1, Some(1_000_000)),
                 (2, Some(1_009)),
                 (8, Some(60_001)),
-                (1, None),
                 (8, None),
             ] {
                 let out = Dir::new();

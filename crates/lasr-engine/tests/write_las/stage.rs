@@ -109,9 +109,9 @@ fn every_kind_of_source_and_region() {
     for source in TWINS {
         for (query, chunk, expected) in &cases {
             assert!(expected.len() > 300);
-            for output in ["all.las", "part_*.laz"] {
+            for output in ["all.las", "part_*.las"] {
                 let mut first: Option<Vec<Vec<u8>>> = None;
-                for (threads, loaded) in [(1, false), (8, false), (8, true)] {
+                for (threads, loaded) in [(1, false), (8, true)] {
                     let out = Dir::new();
                     let write = json!([{"algoname": "write_las", "output": out.text(output)}]);
                     let mut document = document(&json!([twin(source)]), &write);

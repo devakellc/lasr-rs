@@ -8,7 +8,7 @@ use lasr_io::las::LasFile;
 
 /// The encodings of the GPS times that points of an EPT dataset have, by the headers
 /// of their tiles. Of other sources there are none here: the catalog knows theirs
-/// ([`Source::gps_encoding`](lasr_io::Source::gps_encoding)), and the plan has
+/// ([`Source::gps_encoding`](lasr_io::CatalogSource::gps_encoding)), and the plan has
 /// compared them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TileTimes(pub(super) u8);
