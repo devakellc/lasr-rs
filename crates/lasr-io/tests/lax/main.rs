@@ -12,6 +12,8 @@
 
 #[path = "../golden/mod.rs"]
 mod golden;
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 // The body of the fuzz target `lax` (QR-8), which the nightly job runs under
 // libFuzzer; here on stable, over the mutations of `hostile`. The tests of

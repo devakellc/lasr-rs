@@ -70,13 +70,26 @@ impl Header {
     }
 }
 
+/// The most points of a cloud, so that the index of each fits in a `u32`
+/// (DM-12).
+pub const MAX_POINTS: u64 = u32::MAX as u64;
+
+/// That a cloud can hold this many points.
+fn check_len(len: usize) -> Result<(), Error> {
+    let points = len as u64;
+    if points > MAX_POINTS {
+        return Err(Error::TooManyPoints { points });
+    }
+    Ok(())
+}
+
 /// The points of one chunk, as one column per attribute (4.2).
 ///
 /// Invariants (DM-7): the schema starts with `X`, `Y` and `Z` as `i32`; there
 /// is one column per attribute of [`Schema::attributes`], at the same index
 /// and of its storage type; the flags column ([`crate::flags`]) is always
-/// present; every column has [`len`](Self::len) values. The methods that
-/// give mutable access to the values cannot change a length.
+/// present; every column has [`len`](Self::len) values, at most
+/// [`MAX_POINTS`] (DM-12). The methods that give mutable access to the values cannot change a length.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PointCloud {
     schema: Schema,
@@ -127,7 +140,14 @@ impl PointCloud {
 
     /// A cloud of `len` points whose values are all 0, without CRS and with
     /// default header fields.
+    ///
+    /// # Panics
+    ///
+    /// When `len` is above [`MAX_POINTS`] (DM-12).
     pub fn new(schema: Schema, len: usize) -> Self {
+        if let Err(error) = check_len(len) {
+            panic!("{error}");
+        }
         let columns = schema
             .attributes()
             .iter()
@@ -146,7 +166,7 @@ impl PointCloud {
     /// A cloud from its columns, one per attribute of the schema in its
     /// order, and its flags column, without CRS and with default header
     /// fields. The columns must match the schema and have the length of the
-    /// flags column (DM-7).
+    /// flags column (DM-7), at most [`MAX_POINTS`] (DM-12).
     pub fn from_columns(
         schema: Schema,
         columns: Vec<Column>,
@@ -160,6 +180,7 @@ impl PointCloud {
             });
         }
         let len = flags.len();
+        check_len(len)?;
         for (attribute, column) in attributes.iter().zip(&columns) {
             if column.storage() != attribute.storage() {
                 return Err(Error::ColumnStorage {
@@ -430,6 +451,17 @@ mod tests {
         .unwrap();
         s.add_flag(Flag::Withheld).unwrap();
         s
+    }
+
+    #[test]
+    fn the_most_points_of_a_cloud() {
+        assert_eq!(MAX_POINTS, (1 << 32) - 1);
+        check_len(MAX_POINTS as usize).unwrap();
+        // On a machine whose addresses are longer.
+        if let Ok(len) = usize::try_from(MAX_POINTS + 1) {
+            let points = MAX_POINTS + 1;
+            assert_eq!(check_len(len), Err(Error::TooManyPoints { points }));
+        }
     }
 
     #[test]

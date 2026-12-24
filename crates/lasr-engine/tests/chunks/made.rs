@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::io::Cursor;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -68,7 +68,7 @@ impl From<Readers> for Made {
 }
 
 /// A directory that goes with its value; none when it is empty.
-pub struct Directory(PathBuf);
+pub struct Directory(pub PathBuf);
 
 impl Drop for Directory {
     fn drop(&mut self) {
@@ -102,7 +102,7 @@ pub fn places(cloud: &PointCloud) -> Vec<(f64, f64)> {
 }
 
 /// The points of a LAS file as LAZ, in a point format or that of the file.
-fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
+pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
     let file = las(data);
     let mut cloud = whole(&file);
     let header = file.cloud_header().unwrap();
@@ -130,6 +130,35 @@ fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
     *cloud.header_mut() = header.clone();
     writer.write_cloud(Piece::new(0, 0), &cloud).unwrap();
     writer.finish(file.point_count()).unwrap().0.into_inner()
+}
+
+/// The start of the LAZ file of a LAS file up to its points, with chunks of so
+/// many of them, and its LASzip record.
+pub fn laz_start(data: &[u8], chunk: u32) -> (Vec<u8>, ::laz::LazVlr) {
+    let mut out = laz(data.to_vec(), None);
+    let start = u32::from_le_bytes(out[96..100].try_into().unwrap()) as usize;
+    out.truncate(start);
+    let id = out.windows(14).position(|w| w == b"laszip encoded");
+    let at = id.unwrap() + 52;
+    out[at + 12..at + 16].copy_from_slice(&chunk.to_le_bytes());
+    let vlr = ::laz::LazVlr::from_buffer(&out[at..]).unwrap();
+    (out, vlr)
+}
+
+/// A LAS file as LAZ in chunks of so many points, fewer than a writer makes.
+pub fn laz_in_chunks(data: &[u8], chunk: u32) -> Vec<u8> {
+    let (out, vlr) = laz_start(data, chunk);
+    let start = u32::from_le_bytes(data[96..100].try_into().unwrap()) as usize;
+    let count = u32::from_le_bytes(data[107..111].try_into().unwrap()) as usize;
+    let length = usize::from(u16::from_le_bytes([data[105], data[106]]));
+    assert_eq!(vlr.items_size() as usize, length);
+    let mut to = Cursor::new(out);
+    to.set_position(to.get_ref().len() as u64);
+    let mut compressor = ::laz::LasZipCompressor::new(to, vlr).unwrap();
+    let records = &data[start..start + count * length];
+    compressor.compress_many(records).unwrap();
+    compressor.done().unwrap();
+    compressor.into_inner().into_inner()
 }
 
 /// A LAS 1.2 file with the points of another for which `keep` holds, by their
@@ -219,13 +248,19 @@ fn copc(data: &[u8], cube: Cube) -> Vec<u8> {
     out
 }
 
-fn ept(data: &[u8], cube: Cube) -> (EptDataset, Directory) {
+/// An empty directory, removed with its value.
+pub fn directory() -> Directory {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let next = NEXT.fetch_add(1, Ordering::Relaxed);
     let name = format!("lasr-engine-chunks-{}-{next}", std::process::id());
     let directory = Directory(PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name));
-    let path = &directory.0;
-    let _ = fs::remove_dir_all(path);
+    let _ = fs::remove_dir_all(&directory.0);
+    fs::create_dir_all(&directory.0).unwrap();
+    directory
+}
+
+/// Writes an EPT dataset of the nodes of depth 1.
+fn write_ept(path: &Path, data: &[u8], cube: Cube) {
     fs::create_dir_all(path.join("ept-data")).unwrap();
     fs::create_dir_all(path.join("ept-hierarchy")).unwrap();
     let ([x, y, z], half) = cube;
@@ -238,6 +273,55 @@ fn ept(data: &[u8], cube: Cube) -> (EptDataset, Directory) {
         fs::write(path.join(format!("ept-data/1-{x}-{y}-{z}.laz")), laz).unwrap();
     }
     fs::write(path.join("ept-hierarchy/0-0-0-0.json"), page + "}").unwrap();
+}
+
+/// Writes a LAS file as a source of a kind, and gives its path.
+pub fn write(directory: &Directory, name: &str, data: &[u8], kind: Kind, cube: Cube) -> PathBuf {
+    write_in_chunks(directory, name, data, kind, cube, None)
+}
+
+/// As [`write`], a LAZ file in chunks of so many points.
+pub fn write_in_chunks(
+    directory: &Directory,
+    name: &str,
+    data: &[u8],
+    kind: Kind,
+    cube: Cube,
+    chunk: Option<u32>,
+) -> PathBuf {
+    let laz = |data: Vec<u8>, pdrf| match chunk {
+        Some(points) => laz_in_chunks(&data, points),
+        None => laz(data, pdrf),
+    };
+    let path = |ending: &str| directory.0.join(format!("{name}{ending}"));
+    let (path, bytes) = match kind {
+        Kind::Las => (path(".las"), data.to_vec()),
+        Kind::Laz => (path(".laz"), laz(data.to_vec(), None)),
+        Kind::LazWithLax => {
+            let bytes = laz(data.to_vec(), None);
+            fs::write(path(".lax"), index(&las(bytes.clone()), cube)).unwrap();
+            (path(".laz"), bytes)
+        }
+        Kind::Copc => (path(".copc.laz"), copc(data, cube)),
+        Kind::Ept => {
+            write_ept(&directory.0.join(name), data, cube);
+            return directory.0.join(name).join("ept.json");
+        }
+    };
+    fs::write(&path, bytes).unwrap();
+    path
+}
+
+/// A LAStools index of a file, over the square of a cube.
+pub fn index(file: &LasFile, ([x, y, _], half): Cube) -> Vec<u8> {
+    let edges = [x - half, x + half, y - half, y + half].map(|v| v as f32);
+    Index::of(&places(&whole(file)), 4, edges, 0, 2).write()
+}
+
+fn ept(data: &[u8], cube: Cube) -> (EptDataset, Directory) {
+    let directory = directory();
+    let path = &directory.0;
+    write_ept(path, data, cube);
     let location = Location::Local(path.join("ept.json"));
     let dataset = EptDataset::open(&byte_sources(), &location, MissingUnits::Fail);
     (dataset.unwrap_or_else(|e| panic!("{e}")), directory)
@@ -272,11 +356,7 @@ impl Made {
             Kind::Laz => Readers::Las(las(laz(data, None))),
             Kind::LazWithLax => {
                 let file = las(laz(data, None));
-                let ([x, y, _], half) = cube;
-                let edges = [x - half, x + half, y - half, y + half].map(|v| v as f32);
-                let points = places(&whole(&file));
-                let index = Index::of(&points, 4, edges, 0, 2).write();
-                let index = LaxIndex::parse(&index).unwrap();
+                let index = LaxIndex::parse(&index(&file, cube)).unwrap();
                 let [xmin, ymin, _, xmax, ymax, _] = file.header().bounds();
                 let fits = index.check(file.point_count(), [xmin, ymin, xmax, ymax]);
                 fits.unwrap();

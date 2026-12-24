@@ -209,7 +209,9 @@ dependencies = [
  "lasr-algo",
  "lasr-core",
  "lasr-io",
+ "laz",
  "libc",
+ "rayon",
  "serde_json",
  "windows-sys",
 ]

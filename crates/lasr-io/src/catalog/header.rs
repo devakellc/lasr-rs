@@ -25,11 +25,11 @@ use crate::batch::Asked;
 use crate::copc::is_copc;
 use crate::ept::EptDataset;
 use crate::error::{Error, Failure, guarded};
-use crate::las::{LasFile, PointFormat};
+use crate::las::{FileHeader, LasFile, PointFormat};
 use crate::location::Location;
 use crate::source::{
-    ByteSource, ByteSources, LastRequest, LocalFile, Reached, forget_metadata, last_request,
-    read_metadata_until,
+    ByteSource, ByteSources, LastRequest, LocalFile, Reached, Version, expect_length,
+    expect_version, forget_metadata, last_request, read_metadata_until, version,
 };
 use crate::warning::Warning;
 
@@ -121,6 +121,26 @@ pub struct SourceHeader {
     pub(super) crs: Option<Arc<Crs>>,
     pub(super) index: SpatialIndex,
     pub(super) warnings: Vec<Warning>,
+    /// What reads the points of a remote file without its header being asked
+    /// for again (D74), unless it takes more than [`MAX_KEPT_HEADER`].
+    pub(super) file: Option<FileHeader>,
+    /// The length of the file when its header was read, and what tells it from
+    /// another that takes its place (D219): of a remote file, as far as its
+    /// server said them.
+    length: Option<u64>,
+    object: Option<Version>,
+}
+
+/// The most bytes that the catalog keeps of the header of a remote file for
+/// the reader of its points (D74, IO-33). A file whose records take more is
+/// opened again, for one request more.
+pub(super) const MAX_KEPT_HEADER: usize = 16 << 10;
+
+/// What is kept of an open file for the reader of its points: nothing of a
+/// local one, whose header costs no request.
+fn kept(file: &LasFile) -> Option<FileHeader> {
+    let header = file.location().is_remote().then(|| file.file_header())?;
+    (header.held_bytes() <= MAX_KEPT_HEADER).then_some(header)
 }
 
 impl SourceHeader {
@@ -150,12 +170,26 @@ impl SourceHeader {
             records,
             bounds: file.header().bounds(),
             point_count: Some(file.point_count()),
-            schema: Arc::new(file.schema().clone()),
+            schema: Arc::clone(file.shared_schema()),
             crs,
             index,
             // After the CRS and the records, which list the extended ones.
             warnings: file.warnings(),
+            file: kept(file),
+            length: file.source().length(),
+            object: version(file.source()),
         })
+    }
+
+    /// Tells `source`, a later open of the file, which file it is: once it reads
+    /// another, that is an error (IO-1).
+    pub(super) fn expect(&self, source: &Arc<dyn ByteSource>) {
+        if let Some(length) = self.length {
+            expect_length(source, length);
+        }
+        if let Some(object) = self.object {
+            expect_version(source, object);
+        }
     }
 
     /// What the catalog keeps of an EPT dataset (IO-38, IO-42): the bounds and
@@ -177,6 +211,9 @@ impl SourceHeader {
             crs: dataset.crs().cloned().map(Arc::new),
             index: SpatialIndex::Ept,
             warnings: Vec::new(),
+            file: None,
+            length: None,
+            object: None,
         })
     }
 
@@ -434,6 +471,8 @@ fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
             Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
             Reached::Answer,
         ) => How::Unfinished,
+        // The servers answered, each with its own version.
+        (Failure::Versions, _) => return Told::Answered,
         // Of this machine, or of lasr-rs.
         (
             Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
@@ -460,7 +499,10 @@ fn not_asked(location: &Location, turns: &Turns, index: usize) -> Error {
 }
 
 /// Opens a location as a source of bytes.
-fn open(sources: &ByteSources, location: &Location) -> Result<Arc<dyn ByteSource>, Error> {
+pub(super) fn open(
+    sources: &ByteSources,
+    location: &Location,
+) -> Result<Arc<dyn ByteSource>, Error> {
     if let Location::Local(path) = location {
         regular(path)?;
     }
@@ -487,7 +529,9 @@ fn read_in_turn(
             turns: Arc::clone(turns),
             index,
         }))?;
-        SourceHeader::of(&file, records)
+        let mut header = SourceHeader::of(&file, records)?;
+        header.object = version(source);
+        Ok(header)
     })
 }
 
@@ -528,6 +572,10 @@ impl ByteSource for AsMetadata {
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.read_asked(Asked::Whole { most })
+    }
+
+    fn max_unit_bytes(&self) -> u64 {
+        self.source.max_unit_bytes()
     }
 }
 
@@ -601,12 +649,11 @@ fn has_lax(path: &Path) -> bool {
             .is_ok_and(|start| start == b"LASX")
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix, not(miri)))]
 mod tests {
     use super::*;
 
     /// Two devices may each have a file of one number: both count.
-    #[cfg(all(unix, not(miri)))]
     #[test]
     fn a_file_is_its_device_and_its_number() {
         use std::os::unix::fs::MetadataExt;

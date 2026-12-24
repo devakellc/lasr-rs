@@ -131,6 +131,7 @@ dependencies = [
  "lasr-core",
  "lasr-io",
  "libc",
+ "rayon",
  "serde_json",
  "windows-sys",
 ]

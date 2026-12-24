@@ -854,8 +854,8 @@ fn more_missing_pages_than_are_named_are_asked_for_once() {
 
 /// A page that is not read because the run has ended, by a cancel or by a
 /// panic of the scheduler, or because a local file cannot be read any more
-/// (D162), is not a missing one (IO-17): the query ends with that error, and
-/// nothing is kept, so that a later one reads the page again.
+/// (D162), is not a missing one (IO-17): the query ends with that error, and a
+/// later one reads that page again, but not those that were parsed (D135).
 #[test]
 fn a_run_that_has_ended_has_no_missing_pages() {
     let cancelled: Ended = |url, range| Error::Cancelled {
@@ -877,8 +877,8 @@ fn a_run_that_has_ended_has_no_missing_pages() {
         let url = Url::parse("https://h.example/made.copc.laz").unwrap();
         let expected = ended(Box::new(url), 0..1);
         let same = |e: &Error| std::mem::discriminant(e) == std::mem::discriminant(&expected);
-        // The root page and the one that fails, each time.
-        for reads in [2, 4] {
+        // The root page once, and the one that fails each time.
+        for reads in [2, 3] {
             let e = file.list_but_missing(&Query::default()).unwrap_err();
             assert!(same(&e), "{e}");
             assert_eq!(file.missing().0.count(), 0);

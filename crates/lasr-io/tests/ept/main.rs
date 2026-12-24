@@ -14,6 +14,8 @@
 //!   hierarchy leaves out;
 //! - `remote`: the same over HTTP, from the local test server, with the
 //!   requests that a dataset costs and the query string of its URL;
+//! - `replay`: a query cut into chunks that share tiles, from the recording of
+//!   the remote benchmark query and from the synthetic dataset (QR-4);
 //! - `answers`: what each answer of a server means for a page, a tile and the
 //!   probe tile: a unit that is left out, or the end of the run (IO-17);
 //! - `hostile`: pages that point to each other, counts that lie, and
@@ -30,6 +32,8 @@ mod golden;
 mod budget;
 #[path = "../../../../fuzz/src/ept.rs"]
 mod fuzz_ept;
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]
@@ -45,6 +49,8 @@ mod missing;
 mod places;
 #[cfg(feature = "remote")]
 mod remote;
+#[cfg(feature = "remote")]
+mod replay;
 mod twins;
 
 use std::fs;
@@ -171,9 +177,7 @@ impl Copy {
     }
 
     fn empty(name: &str) -> Self {
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("lasr-io-ept-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = scratch::fresh_dir(env!("CARGO_TARGET_TMPDIR"), &format!("io-ept-{name}"));
         fs::create_dir_all(dir.join("ept-data")).unwrap();
         fs::create_dir_all(dir.join("ept-hierarchy")).unwrap();
         Self(dir)

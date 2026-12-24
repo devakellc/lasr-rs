@@ -11,6 +11,10 @@
 //! - `remote`: files and VPC files behind URLs, from the local test server:
 //!   what they cost in requests, and that the catalog and its errors are the
 //!   same whatever the order of the answers;
+//! - `replaced`: a remote file that another took the place of since the catalog
+//!   read its header (D219);
+//! - `versions`: a remote file whose servers have different versions of it, or
+//!   name one version in several ways;
 //! - `vpc`: what a VPC supplies, and what is filled from its files;
 //! - `hostile`: VPC files that lie, are cut, mutated or made to cost memory.
 
@@ -29,6 +33,8 @@ mod golden;
 mod budget;
 #[path = "../../../../fuzz/src/vpc.rs"]
 mod fuzz_vpc;
+#[path = "../scratch/mod.rs"]
+mod scratch;
 
 #[cfg(feature = "remote")]
 #[path = "../test_server/mod.rs"]
@@ -42,10 +48,13 @@ mod inputs;
 mod readable;
 #[cfg(feature = "remote")]
 mod remote;
+#[cfg(feature = "remote")]
+mod replaced;
+#[cfg(feature = "remote")]
+mod versions;
 mod vpc;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use lasr_io::{
     ByteSources, Catalog, Environment, Error, HttpSettings, Location, Warning, WarningKind,
@@ -114,11 +123,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        let n = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("lasr-catalog-{}-{n}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(scratch::fresh_dir(std::env::temp_dir(), "catalog"))
     }
 
     /// Writes a file, in directories made as needed, and gives its path.

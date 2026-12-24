@@ -54,6 +54,12 @@ pub enum Error {
         /// The number of bytes given.
         length: usize,
     },
+    /// More points than a cloud holds (DM-12):
+    /// [`MAX_POINTS`](crate::cloud::MAX_POINTS).
+    TooManyPoints {
+        /// The number of points given.
+        points: u64,
+    },
     /// A numeric value asked of an attribute that holds opaque bytes.
     NotNumeric {
         /// The attribute.
@@ -171,6 +177,11 @@ impl fmt::Display for Error {
             Self::OpaqueLength { width, length } => write!(
                 f,
                 "{length} bytes are not a whole number of values of {width} bytes"
+            ),
+            Self::TooManyPoints { points } => write!(
+                f,
+                "a point cloud holds at most {} points, not {points}",
+                crate::cloud::MAX_POINTS
             ),
             Self::NotNumeric { attribute } => write!(
                 f,

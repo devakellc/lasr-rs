@@ -12,7 +12,7 @@ const WIDTH: usize = 16;
 
 /// The edges west, south, east and north of a closed rectangle, which may be
 /// infinite.
-pub(super) type Edges = [f64; 4];
+pub(crate) type Edges = [f64; 4];
 
 /// Whether two closed rectangles touch, edges included, as lasR tests it
 /// (`FileCollectionIndex::get_overlaps`).
@@ -41,7 +41,7 @@ pub(super) fn grown([west, south, east, north]: Edges, by: f64) -> Edges {
 
 /// Boxes with the numbers they have in a list, from 0.
 #[derive(Clone, Debug)]
-pub(super) struct Boxes {
+pub(crate) struct Boxes {
     /// The boxes, those near each other together.
     leaves: Vec<Node>,
     /// The nodes above them: each holds [`WIDTH`] of the level before, the
@@ -59,7 +59,7 @@ struct Node {
 impl Boxes {
     /// Packs boxes: strips of equal numbers of boxes from west to east, each
     /// from south to north (sort-tile-recursive packing).
-    pub(super) fn new(boxes: impl IntoIterator<Item = Edges>) -> Self {
+    pub(crate) fn new(boxes: impl IntoIterator<Item = Edges>) -> Self {
         let mut leaves: Vec<Node> = (0..)
             .zip(boxes)
             .map(|(first, edges)| Node { edges, first })
@@ -135,7 +135,7 @@ impl Boxes {
     }
 
     /// The numbers of the boxes that touch the rectangle, in order.
-    pub(super) fn all(&self, area: Edges) -> Vec<u32> {
+    pub(crate) fn all(&self, area: Edges) -> Vec<u32> {
         let mut all = Vec::new();
         let mut found = |number| {
             all.push(number);

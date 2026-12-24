@@ -31,12 +31,13 @@ use lasr_core::BoundingBox;
 use lasr_io::{CatalogSource, Location};
 
 use crate::pipeline::Query;
-use boxes::{Boxes, Edges, edges, grown, touch};
+pub(crate) use boxes::Boxes;
+use boxes::{Edges, edges, grown, touch};
 use owner::Cell;
 use squares::{Lattice, Square};
 
 pub use buffer::{Buffer, Need};
-pub use chunk::{Chunk, ChunkSource, Core, Piece, box_to_read};
+pub use chunk::{Chunk, ChunkSource, Core, CoreArea, Piece, box_to_read};
 pub use error::{PlanError, QueryMissed};
 pub use owner::{Place, PointTest};
 pub use split::Split;

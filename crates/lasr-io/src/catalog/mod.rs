@@ -464,10 +464,27 @@ impl Catalog {
     /// That of the first source, in catalog order, that cannot be read; then
     /// none is filled.
     pub fn fill_all(&self, sources: &ByteSources) -> Result<(), Error> {
+        self.fill_those(sources, |_| true)
+    }
+
+    /// As [`fill_all`](Self::fill_all), for the sources that `wanted` holds for,
+    /// by their index: a run over a few queries reads the headers of the files
+    /// that they meet, and not of every file that a VPC lists.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`fill_all`](Self::fill_all), of these sources.
+    pub fn fill_those(
+        &self,
+        sources: &ByteSources,
+        mut wanted: impl FnMut(usize) -> bool,
+    ) -> Result<(), Error> {
         let closed: Vec<&CatalogSource> = self
             .sources
             .iter()
-            .filter(|s| s.header().is_none())
+            .enumerate()
+            .filter(|(index, s)| s.header().is_none() && wanted(*index))
+            .map(|(_, s)| s)
             .collect();
         let locations: Vec<&Location> = closed.iter().map(|s| &s.location).collect();
         // Every error stops: what is read is there.
@@ -504,6 +521,45 @@ impl Catalog {
             self.set(source, SourceHeader::of(file, self.records)?);
         }
         Ok(())
+    }
+
+    /// Opens the file of the source at `index` to read its points: one that is
+    /// remote without a request when the catalog kept its header (D74), which
+    /// it does unless its records are long. A file that was not opened yet
+    /// fills its source ([`fill`](Self::fill)).
+    ///
+    /// A remote file that was replaced since the catalog read its header is an
+    /// error of the first read whose answer shows it (IO-1, D219): by another
+    /// length, or by another `ETag` or `Last-Modified` and other first bytes.
+    /// One whose server sends neither is read with the old header when it has
+    /// the same length, without a word.
+    ///
+    /// What the file
+    /// [tolerated](LasFile::warnings) until now is among the
+    /// [`warnings`](Self::warnings) of the catalog.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`LasFile::open`] and [`fill`](Self::fill); an EPT dataset,
+    /// whose tiles are read from it ([`CatalogSource::ept`]).
+    pub fn open(&self, index: usize, sources: &ByteSources) -> Result<LasFile, Error> {
+        let source = self.sources.get(index).filter(|s| s.ept.is_none());
+        let Some(source) = source else {
+            return Err(Error::Catalog {
+                reason: format!("its source {index} is no file"),
+            });
+        };
+        let bytes = header::open(sources, &source.location)?;
+        if let Some(header) = source.header() {
+            header.expect(&bytes);
+            if let Some(file) = &header.file {
+                return LasFile::from_header(bytes, file);
+            }
+        }
+        let file = guarded(&source.location, || LasFile::open(bytes))
+            .map_err(|error| beside(self.redirected.as_deref(), error))?;
+        self.fill(index, &file)?;
+        Ok(file)
     }
 
     /// Keeps the header of a source, with its warnings, unless another thread
@@ -674,6 +730,19 @@ impl CatalogSource {
     /// The scales and offsets of X, Y and Z; `None` until the file is opened.
     pub fn scaling(&self) -> Option<[Scaling; 3]> {
         self.schema().map(|s| s.coordinates())
+    }
+
+    /// Whether the header has more extra-bytes descriptors than are read
+    /// ([`WarningKind::ExtraBytesNotRead`], D166): an attribute that the schema
+    /// lacks may be one of these. Of an EPT dataset, that of its probe tile. The
+    /// warnings of the catalog, which are bounded, do not say it of every source.
+    /// `false` when the file was not opened yet.
+    pub fn has_unread_descriptors(&self) -> bool {
+        let left = |w: &Warning| matches!(w.kind, WarningKind::ExtraBytesNotRead { .. });
+        match self.ept() {
+            Some(dataset) => dataset.probe().1.warnings().iter().any(left),
+            None => self.header().is_some_and(|h| h.warnings.iter().any(left)),
+        }
     }
 
     /// Whether the header of the file was read, so that everything is known.

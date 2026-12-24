@@ -10,6 +10,7 @@ use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::error::Error;
 use crate::location::Location;
 use crate::source::ByteSources;
+use crate::units::UnitBytes;
 
 /// Reads whole files; gives each by its index in the order asked, as they
 /// arrive.
@@ -51,11 +52,11 @@ impl<'s> Reads<'s> {
 }
 
 impl Iterator for Reads<'_> {
-    type Item = (usize, Result<Vec<u8>, Error>);
+    type Item = (usize, Result<UnitBytes, Error>);
 
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            Self::Remote(batch) => batch.next(),
+            Self::Remote(batch) => batch.next_unit(),
             Self::Local {
                 sources,
                 left,
@@ -67,7 +68,7 @@ impl Iterator for Reads<'_> {
                     ReadKind::Metadata => source.read_all_metadata(*most),
                     ReadKind::Points => source.read_all(*most),
                 });
-                Some((index, read))
+                Some((index, read.map(UnitBytes::from)))
             }
         }
     }

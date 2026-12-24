@@ -39,6 +39,7 @@ mod roots;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{DefaultHasher, Hasher};
 use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -90,6 +91,101 @@ pub struct Answer {
     pub length: Option<u64>,
     /// Whether a redirect led to the answer (IO-15).
     pub redirected: bool,
+    /// What the answer says of the version of the object that it sends.
+    pub(crate) stamp: Stamp,
+}
+
+/// What an answer says of the version of its object, to be told from another
+/// (D219): its `ETag` and its `Last-Modified`, none where it has none. Hashes
+/// of them, so that ten thousand are small whatever servers send.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Stamp {
+    tag: Option<u64>,
+    /// Whether the tag promises the same bytes, and not only the same content.
+    strong: bool,
+    modified: Option<u64>,
+}
+
+impl Stamp {
+    /// The stamp of these headers. A weak tag, `W/"..."`, has the text of the
+    /// strong one, as HTTP compares the tags of a GET (RFC 9110, section
+    /// 8.8.3.2): the same server may send either for one file.
+    pub(crate) fn of(tag: Option<&str>, modified: Option<&str>) -> Self {
+        let hash = |text: &str| {
+            let mut hasher = DefaultHasher::new();
+            hasher.write(text.as_bytes());
+            hasher.finish()
+        };
+        let given = |text: Option<&str>| {
+            text.map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(hash)
+        };
+        let text = tag.map(|tag| tag.trim().trim_start_matches("W/"));
+        let tag_of = given(text);
+        Self {
+            tag: tag_of,
+            strong: tag_of.is_some() && tag.map(|tag| tag.trim().starts_with("W/")) == Some(false),
+            modified: given(modified),
+        }
+    }
+
+    /// Whether the two are of two versions: both have a tag, or a date, and it
+    /// is not the same. What only one of them has says nothing; and two strong
+    /// tags that are the same promise the same bytes, whatever the dates are.
+    pub(crate) fn differs(self, other: Self) -> bool {
+        let (tag, modified) = self.changed(other);
+        !self.is_strongly(other) && (tag || modified)
+    }
+
+    /// Whether both have a tag, and a date, that is not the same.
+    pub(crate) fn changed(self, other: Self) -> (bool, bool) {
+        let differ = |a: Option<u64>, b: Option<u64>| a.zip(b).is_some_and(|(a, b)| a != b);
+        (
+            differ(self.tag, other.tag),
+            differ(self.modified, other.modified),
+        )
+    }
+
+    fn is_strongly(self, other: Self) -> bool {
+        self.strong && other.strong && self.tag == other.tag
+    }
+
+    /// Whether the version named so is certainly also the one that `other`
+    /// names: all that `other` has is here, and the same, or their strong tags
+    /// are.
+    pub(crate) fn names(self, other: Self) -> bool {
+        let holds = |a: Option<u64>, b: Option<u64>| b.is_none() || a == b;
+        self.is_strongly(other)
+            || holds(self.tag, other.tag) && holds(self.modified, other.modified)
+    }
+
+    /// Whether both have a tag, or both a date.
+    pub(crate) fn compares(self, other: Self) -> bool {
+        self.tag.is_some() && other.tag.is_some()
+            || self.modified.is_some() && other.modified.is_some()
+    }
+
+    /// Whether both have the same tag, and the same date.
+    pub(crate) fn shares(self, other: Self) -> (bool, bool) {
+        let same = |a: Option<u64>, b: Option<u64>| a.is_some() && a == b;
+        (
+            same(self.tag, other.tag),
+            same(self.modified, other.modified),
+        )
+    }
+
+    /// The part of it that `other` has too, the tag and the date each only when
+    /// it `counts`.
+    pub(crate) fn within(self, other: Self, counts: (bool, bool)) -> Self {
+        let (has_tag, has_date) = (other.tag.is_some(), other.modified.is_some());
+        let tag = self.tag.filter(|_| has_tag && counts.0);
+        Self {
+            tag,
+            strong: self.strong && tag.is_some(),
+            modified: self.modified.filter(|_| has_date && counts.1),
+        }
+    }
 }
 
 /// How a request deviates from a plain GET: what S3 needs (P1-6).
@@ -104,6 +200,10 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
+    /// Ask a cache on the way for what its origin has now, and not for what it
+    /// kept: `Cache-Control: no-cache` (RFC 9111, section 5.2.1.4), in no
+    /// signature, and sent again after a redirect.
+    pub(crate) fresh: bool,
     /// Give an answer that refuses the request, a redirect that is not
     /// followed among them, as [`Reply::Refused`] instead of an error: S3
     /// says there why, and which region a bucket is in (IO-21).
@@ -162,6 +262,7 @@ impl fmt::Debug for RequestOptions {
             .field("follow_redirects", &self.follow_redirects)
             .field("use_proxy", &self.use_proxy)
             .field("headers", &names)
+            .field("fresh", &self.fresh)
             .field("keep_refusals", &self.keep_refusals)
             .finish()
     }
@@ -173,6 +274,7 @@ impl Default for RequestOptions {
             follow_redirects: true,
             use_proxy: true,
             headers: Vec::new(),
+            fresh: false,
             keep_refusals: false,
         }
     }
@@ -196,8 +298,14 @@ pub(crate) trait Observer {
     /// redirect's read so that its connection is reused.
     fn received(&self, bytes: u64);
     /// The headers of the answer that gives the object have arrived, after
-    /// any redirect: its body follows. An error page is no such answer.
-    fn answered(&self);
+    /// any redirect: its body follows, of `length` bytes when they say so. An
+    /// error page is no such answer.
+    fn answered(&self, length: Option<u64>);
+    /// Asked after each read of a body: whether the rest of it is to be read.
+    /// If not, the call fails, for no fault of the server.
+    fn goes_on(&self) -> bool {
+        true
+    }
 }
 
 /// Observes nothing.
@@ -207,7 +315,7 @@ impl Observer for () {
     fn not_sent(&self) {}
     fn led_on(&self) {}
     fn received(&self, _: u64) {}
-    fn answered(&self) {}
+    fn answered(&self, _: Option<u64>) {}
 }
 
 /// An HTTP client shared by every remote source of a run, and by any number
@@ -346,6 +454,7 @@ impl HttpClient {
                 bytes: Vec::new(),
                 length: None,
                 redirected: false,
+                stamp: Stamp::default(),
             }));
         }
         let fail = |failure, cause| Error::Request {
@@ -423,6 +532,9 @@ impl HttpClient {
         if let Asked::Range(range) = asked {
             let value = format!("bytes={}-{}", range.start, range.end - 1);
             request = request.header(header::RANGE, value);
+        }
+        if options.fresh {
+            request = request.header(header::CACHE_CONTROL, "no-cache");
         }
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());
@@ -511,7 +623,7 @@ impl HttpClient {
                 );
                 return Err((Failure::Final, cause));
             }
-            observer.answered();
+            observer.answered(head.content_length);
         }
         match (status, asked) {
             (206, Asked::Range(range)) => {
@@ -571,6 +683,7 @@ impl HttpClient {
                     bytes,
                     length: total,
                     redirected: false,
+                    stamp: head.stamp,
                 }))
             }
             (200, Asked::Range(range)) => match head.content_length {
@@ -580,6 +693,7 @@ impl HttpClient {
                         length: Some(bytes.len() as u64),
                         bytes,
                         redirected: false,
+                        stamp: head.stamp,
                     }))
                 }
                 // The body is not read: it may be large, and the connection
@@ -596,6 +710,7 @@ impl HttpClient {
                             bytes: Vec::new(),
                             length: Some(total),
                             redirected: false,
+                            stamp: Stamp::default(),
                         }))
                     }
                     _ if options.keep_refusals => refuse(body),
@@ -640,6 +755,7 @@ impl HttpClient {
                     bytes,
                     length,
                     redirected: false,
+                    stamp: head.stamp,
                 }))
             }
             (206, Asked::Whole { .. }) => {
@@ -717,6 +833,7 @@ struct Head {
     content_length: Option<u64>,
     content_range: Option<String>,
     location: Option<String>,
+    stamp: Stamp,
     /// `x-amz-bucket-region`, where S3 says which region a bucket is in.
     bucket_region: Option<String>,
     /// The first content coding other than `identity`, of any
@@ -766,6 +883,7 @@ impl Head {
             content_length,
             content_range: value(header::CONTENT_RANGE).map(str::to_string),
             location: value(header::LOCATION).map(str::to_string),
+            stamp: Stamp::of(value(header::ETAG), value(header::LAST_MODIFIED)),
             bucket_region: headers
                 .get("x-amz-bucket-region")
                 .and_then(|value| value.to_str().ok())

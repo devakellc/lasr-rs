@@ -12,7 +12,8 @@
 //! - `cases`: every case of point stages: run, refused, or named with the part
 //!   of the engine that it waits for;
 //! - `deviating`: what the specification says of the fields that a deviation
-//!   names, computed otherwise than by the product.
+//!   names, computed otherwise than by the product;
+//! - `pruning`: pipelines made at random, with and without what is not decoded.
 
 // Miri isolates the tests from the file system.
 #![cfg(not(miri))]
@@ -23,3 +24,4 @@ mod golden;
 mod cases;
 mod deviating;
 mod pipeline;
+mod pruning;

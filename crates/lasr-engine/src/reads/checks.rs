@@ -1,0 +1,496 @@
+//! What is found wrong with a run before it reads a point (EN-10): what its
+//! stages do to the attributes of the points, how the sources of a chunk go
+//! together (DM-9), GPS times of two encodings (D137), the most points of a
+//! chunk (DM-12), and the files that it writes (EN-34, EN-35).
+
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_core::attribute::canonical;
+use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
+use lasr_core::{Crs, Schema};
+use lasr_io::las::PointFormat;
+use lasr_io::{ChunkWarnings, Location};
+
+use super::error::{GpsSources, ReadError, ReadWarning};
+use super::share::{Density, edges};
+use super::units::kept_of_plain;
+use super::{Mode, ReadPlan};
+use crate::describe::Names;
+use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
+use crate::pipeline::{Operation, Pipeline, Stage, StageName};
+use crate::plan::{Chunk, box_to_read};
+use crate::summarise::Summarise;
+
+/// How many times as many points as its area says a chunk of a remote source with
+/// an octree may hold before its nodes are looked at while the run is planned.
+const DENSER: f64 = 4.0;
+
+/// The files that a run writes, each claimed before anything is read (EN-35).
+#[derive(Debug, Default)]
+pub struct Outputs {
+    /// For each stage, the file of each chunk by its place, in order, or the
+    /// one file of the run at the place `None`.
+    pub(super) stages: Vec<Vec<(Option<usize>, OutputPath)>>,
+}
+
+impl Outputs {
+    /// The file that a stage, by its index, writes for the chunk at a place, or
+    /// for the run; `None` when it writes none, as for a chunk that is stopped
+    /// before it.
+    pub fn of(&self, stage: usize, place: usize) -> Option<&OutputPath> {
+        let files = self.stages.get(stage)?;
+        if let [(None, file)] = &files[..] {
+            return Some(file);
+        }
+        let at = files.binary_search_by_key(&Some(place), |(place, _)| *place);
+        files.get(at.ok()?).map(|(_, file)| file)
+    }
+}
+
+/// Names a stage for a message.
+pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
+    pipeline.stage_name(stage).unwrap_or(StageName {
+        number: None,
+        algoname: String::new(),
+    })
+}
+
+/// What a stage does to the attributes of points of this schema.
+fn change(
+    stage: &Stage,
+    schema: &Schema,
+    descriptors: Descriptors,
+) -> Result<Change, lasr_algo::AttributeError> {
+    match stage.operation() {
+        Operation::EditAttribute { attribute, .. } => {
+            let every_point = stage.filter().is_empty();
+            attributes::plan_edit(schema, attribute, every_point, descriptors)
+        }
+        Operation::AddAttribute(added) => attributes::plan_add(schema, added, descriptors),
+        Operation::RemoveAttributes(names) => attributes::plan_remove(schema, names, descriptors),
+        Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, descriptors),
+        Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
+        Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
+        _ => Ok(Change::default()),
+    }
+}
+
+/// The schemas of the points before each stage, given that of the points read,
+/// which every stage can work on.
+pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+    let mut schema = read.clone();
+    let mut all = Vec::with_capacity(pipeline.stages().len());
+    for stage in pipeline.stages() {
+        all.push(schema.clone());
+        if let Ok(change) = change(stage, &schema, Descriptors::AllRead) {
+            let _ = change.apply_to_schema(&mut schema);
+        }
+    }
+    all
+}
+
+/// Checks each `set_crs` (DM-37).
+pub(super) fn crs(pipeline: &Pipeline, warnings: &mut Vec<ReadWarning>) -> Result<(), ReadError> {
+    for (index, stage) in pipeline.stages().iter().enumerate() {
+        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+            let stage = || name(pipeline, index);
+            let given = Crs::given(*epsg, wkt.as_deref()).map_err(|error| ReadError::Stage {
+                stage: stage(),
+                error,
+            })?;
+            if let Some(disagreement) = given.and_then(|given| given.disagreement) {
+                warnings.push(ReadWarning::Crs {
+                    stage: stage(),
+                    disagreement,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The sources that have GPS times, by their encoding, each once and in the
+/// order of the catalog.
+#[derive(Default)]
+struct Timed {
+    week: BTreeSet<usize>,
+    adjusted: BTreeSet<usize>,
+}
+
+impl Timed {
+    fn add(&mut self, source: usize, encoding: Option<GpsTimeType>) {
+        match encoding {
+            None => {}
+            Some(GpsTimeType::Week) => drop(self.week.insert(source)),
+            Some(GpsTimeType::AdjustedStandard) => drop(self.adjusted.insert(source)),
+        }
+    }
+
+    /// What there is of each, when there are both.
+    fn mixed(&self, plan: &ReadPlan<'_>) -> Option<GpsSources> {
+        let of = |sources: &BTreeSet<usize>| {
+            let first = plan.catalog.sources()[*sources.first()?].location();
+            Some((sources.len(), first.to_string()))
+        };
+        let (week, adjusted) = (Some(of(&self.week)?), Some(of(&self.adjusted)?));
+        Some(GpsSources { week, adjusted })
+    }
+}
+
+/// A `write_las` whose files may keep the GPS times of the sources.
+struct TimedWriter {
+    stage: usize,
+    keep_buffer: bool,
+    merged: bool,
+    /// Those of the file of the run.
+    of_run: Timed,
+}
+
+/// What the stages do with the GPS times of the sources, whatever the points
+/// have: the writers that can keep them, and the first stage that reads them.
+fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
+    let gps = canonical::GPS_TIME;
+    let mut writers = Vec::new();
+    let mut reader = None;
+    for (index, stage) in plan.pipeline.stages().iter().enumerate() {
+        let filtered = || stage.filter().attributes().iter().any(|n| n == gps.name());
+        let attributes = &plan.descriptions[index].attributes;
+        let reads = match (stage.operation(), &attributes.reads) {
+            (Operation::WriteLas { .. }, _) => filtered(),
+            (_, Names::These(names)) => names.contains(gps.name()),
+            (_, Names::AllBut(_)) => false,
+        };
+        // An `edit_attribute` with a condition counts as reading what it keeps:
+        // it compares nothing, but its condition may.
+        let compares = match stage.operation() {
+            Operation::EditAttribute { .. } => filtered(),
+            _ => reads,
+        };
+        if compares && reader.is_none() {
+            reader = Some(index);
+        }
+        if let Operation::WriteLas {
+            keep_buffer, pdrf, ..
+        } = stage.operation()
+            && pdrf
+                .and_then(PointFormat::new)
+                .is_none_or(PointFormat::has_gps_time)
+        {
+            writers.push(TimedWriter {
+                stage: index,
+                keep_buffer: *keep_buffer,
+                merged: plan.writes_merged(index),
+                of_run: Timed::default(),
+            });
+        }
+        // From here on the times are not those of the sources: they are gone, or
+        // a stage gave every point its own (P2a-7).
+        let sets_all = attributes.writes.contains(gps.name()) && stage.filter().is_empty();
+        if attributes.removes.contains(gps.name()) || sets_all {
+            break;
+        }
+    }
+    (writers, reader)
+}
+
+/// Goes over the chunks that are read, each described, checked and dropped.
+pub(super) fn chunks(
+    plan: &ReadPlan<'_>,
+    warnings: &mut Vec<ReadWarning>,
+) -> Result<(), ReadError> {
+    let sources = plan.catalog.sources();
+    let (mut writers, times_read) = timed_stages(plan);
+    let mut read = Timed::default();
+    let mut densities = HashMap::new();
+    let mut of_schemas = ChunkWarnings::default();
+    // The points that the stages were checked for.
+    let mut checked = HashSet::new();
+    let told = UnreadOnce::default();
+    for chunk in plan.chunks.iter() {
+        if !plan.reads(&chunk) {
+            continue;
+        }
+        let stopped = plan.stopped_at(&chunk);
+        let schema = plan.chunk_schema(&chunk)?;
+        of_schemas.add(&schema.schema);
+
+        let unread = chunk
+            .sources()
+            .iter()
+            .any(|s| sources[s.index].has_unread_descriptors());
+        let descriptors = if unread {
+            Descriptors::SomeLeft
+        } else {
+            Descriptors::AllRead
+        };
+        if checked.insert((schema.first, unread, stopped)) {
+            stages(plan, schema.first, stopped, descriptors, &told, warnings)?;
+        }
+
+        for source in chunk.sources() {
+            read.add(source.index, sources[source.index].gps_encoding());
+        }
+        for writer in &mut writers {
+            let has_times = || {
+                let schema = sources[schema.first].schema();
+                schema.is_some_and(|s| s.find(canonical::GPS_TIME.name()).is_some())
+            };
+            if stopped.is_some_and(|stage| stage <= writer.stage) || !has_times() {
+                continue;
+            }
+            let mut of_chunk = Timed::default();
+            let of = if writer.merged {
+                &mut writer.of_run
+            } else {
+                &mut of_chunk
+            };
+            for source in chunk.sources() {
+                if source.core || writer.keep_buffer {
+                    of.add(source.index, sources[source.index].gps_encoding());
+                }
+            }
+            if !writer.merged
+                && let Some(sources) = of_chunk.mixed(plan)
+            {
+                return Err(ReadError::GpsTimes {
+                    stage: name(plan.pipeline, writer.stage),
+                    chunk: Some(chunk.name().to_owned()),
+                    sources: Box::new(sources),
+                });
+            }
+        }
+        if plan.mode == Mode::Loaded {
+            most_points(plan, &chunk, &mut densities)?;
+        }
+    }
+    for writer in &writers {
+        if let Some(sources) = writer.of_run.mixed(plan) {
+            return Err(ReadError::GpsTimes {
+                stage: name(plan.pipeline, writer.stage),
+                chunk: None,
+                sources: Box::new(sources),
+            });
+        }
+    }
+    if let (Some(stage), Some(sources)) = (times_read, read.mixed(plan)) {
+        warnings.push(ReadWarning::GpsTimes {
+            stage: name(plan.pipeline, stage),
+            sources,
+        });
+    }
+    warnings.extend(of_schemas.finish().into_iter().map(ReadWarning::Source));
+    Ok(())
+}
+
+/// Checks what the stages before `stopped` do to points that have every
+/// attribute of the source `first`.
+fn stages(
+    plan: &ReadPlan<'_>,
+    first: usize,
+    stopped: Option<usize>,
+    descriptors: Descriptors,
+    told: &UnreadOnce,
+    warnings: &mut Vec<ReadWarning>,
+) -> Result<(), ReadError> {
+    let source = &plan.catalog.sources()[first];
+    let Some(schema) = source.schema() else {
+        return Ok(());
+    };
+    let mut schema = Schema::clone(schema);
+    let all = plan.pipeline.stages().iter().enumerate();
+    for (index, stage) in all.take(stopped.unwrap_or(usize::MAX)) {
+        let refused = |error| ReadError::Attribute {
+            stage: name(plan.pipeline, index),
+            source: source.location().to_string(),
+            error,
+        };
+        let mut unread = match (Summarise::of(stage), stage.filter().of_reader()) {
+            (Some(summarise), _) => summarise.unread(&schema),
+            (None, Some(filter)) => filter.unread(&schema),
+            (None, None) => {
+                let filter = stage.filter().of_stage();
+                filter.map_or_else(Vec::new, |filter| filter.unread(&schema))
+            }
+        };
+        if let Operation::Rasterize { method, .. } = stage.operation() {
+            unread.extend(method.set().unread(&schema));
+        }
+        let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
+        let new = unread.into_iter().filter(|unread| told.first(unread));
+        warnings.extend(new.map(ReadWarning::Unread));
+        let change = change(stage, &schema, descriptors).map_err(refused)?;
+        change
+            .apply_to_schema(&mut schema)
+            .map_err(|error| ReadError::Stage {
+                stage: name(plan.pipeline, index),
+                error,
+            })?;
+    }
+    Ok(())
+}
+
+/// That a loaded chunk holds no more points than a cloud (DM-12). Its units are
+/// listed only when its sources have more together, and what is known of where
+/// they lie leaves it open: for a local octree the counts of its nodes, for a
+/// remote one its box, since the many small chunks of a dataset of billions of
+/// points are not all to ask for its hierarchy now (EN-14). They are again when
+/// they run.
+///
+/// `densities` holds the nodes of the octrees that were looked at.
+fn most_points(
+    plan: &ReadPlan<'_>,
+    chunk: &Chunk,
+    densities: &mut HashMap<usize, Density>,
+) -> Result<(), ReadError> {
+    let sources = plan.catalog.sources();
+    // Of a remote dataset the whole hierarchy is read when the chunk reads it.
+    let is_near =
+        |index: usize| !sources[index].location().is_remote() || chunk.region(index).is_none();
+    let mut all = 0u64;
+    for source in chunk.sources() {
+        let index = source.index;
+        let points = match (sources[index].point_count(), densities.get(&index)) {
+            (Some(points), _) => points,
+            (None, Some(density)) => density.total(),
+            // A dataset that does not count its points (D95).
+            (None, None) if is_near(index) => {
+                let density = plan.density(&*plan.source(index)?, None)?;
+                let points = density.total();
+                densities.insert(index, density);
+                points
+            }
+            (None, None) => 0,
+        };
+        all = all.saturating_add(points);
+    }
+    if all <= MAX_POINTS {
+        return Ok(());
+    }
+    if points_at_most(plan, chunk, densities)? > MAX_POINTS as f64 {
+        plan.units(chunk)?;
+    }
+    Ok(())
+}
+
+/// The points that a chunk may hold, by the counts of the nodes of its local
+/// octrees and [`DENSER`] times the share of the box of a remote one.
+fn points_at_most(
+    plan: &ReadPlan<'_>,
+    chunk: &Chunk,
+    densities: &mut HashMap<usize, Density>,
+) -> Result<f64, ReadError> {
+    let sources = plan.catalog.sources();
+    let is_near =
+        |index: usize| !sources[index].location().is_remote() || chunk.region(index).is_none();
+    let mut most = 0.0;
+    for source in chunk.sources() {
+        let index = source.index;
+        let region = chunk.region(index);
+        if plan.has_octree(index) && is_near(index) {
+            let open = plan.source(index)?;
+            let density = match densities.entry(index) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(at) => at.insert(plan.density(&open, None)?),
+            };
+            // A disc lies in its box: no less than its nodes give.
+            most += match region.as_ref().map(box_to_read) {
+                Some(Some(area)) => open.points_within(density, &area),
+                _ => density.total() as f64,
+            };
+            continue;
+        }
+        let (Some(points), Some(schema)) = (sources[index].point_count(), sources[index].schema())
+        else {
+            continue;
+        };
+        let bounds = edges(&sources[index].bounds());
+        let kept = kept_of_plain(bounds, points, region.as_ref(), schema.coordinates());
+        most += if plan.has_octree(index) {
+            (kept * DENSER).min(points as f64)
+        } else {
+            kept
+        };
+    }
+    Ok(most)
+}
+
+/// Claims every file that the run writes, but for those of the chunks that are
+/// stopped before (EN-47), and of a raster without core region (EN-46).
+pub(super) fn outputs(
+    plan: &ReadPlan<'_>,
+    inputs: &[Location],
+) -> Result<(Outputs, Claims), ReadError> {
+    let of_catalog = plan.catalog.sources().iter().map(|s| s.location());
+    let given = plan.pipeline.catalog().files.iter();
+    let mut claims = Claims::new(inputs.iter().chain(given).chain(of_catalog))?;
+    let mut outputs = Outputs::default();
+    for (index, stage) in plan.pipeline.stages().iter().enumerate() {
+        let mut files = Vec::new();
+        let output = stage.output().filter(|_| stage.operation().takes_output());
+        if let Some(output) = output {
+            let owner = name(plan.pipeline, index);
+            let is_raster = matches!(stage.operation(), Operation::Rasterize { .. });
+            let output = if is_raster {
+                OutputName::new(owner, output)?
+            } else {
+                OutputName::of_las(owner, output)?
+            };
+            if output.is_per_chunk() {
+                for chunk in plan.chunks.iter() {
+                    let stopped = plan.stopped_at(&chunk).is_some_and(|stage| stage <= index);
+                    if stopped || (is_raster && chunk.core().bounds().is_none()) {
+                        continue;
+                    }
+                    let tags = ChunkTags {
+                        index: chunk.index(),
+                        name: chunk.name(),
+                        core: chunk.frame(),
+                    };
+                    files.push((Some(chunk.place()), claims.claim(&output, Some(&tags))?));
+                }
+            } else {
+                files.push((None, claims.claim(&output, None)?));
+            }
+        }
+        outputs.stages.push(files);
+    }
+    Ok((outputs, claims))
+}
+
+#[cfg(all(test, not(miri)))]
+mod tests {
+    use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+    use serde_json::json;
+
+    use super::*;
+    use crate::reads::ReadSettings;
+
+    /// The points of a chunk of a local file are those that its nodes give, and
+    /// no multiple of them (DM-12, OQ-179).
+    #[test]
+    fn the_nodes_of_a_local_file_are_counted_as_they_are() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [format!("{root}/pdrf6/dataset.copc.laz")],
+             "chunk": 20.0},
+            {"algoname": "reader"},
+            {"algoname": "summarise", "metrics": ["count"]},
+        ]});
+        let read = crate::pipeline::read(text.to_string().as_bytes()).unwrap();
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&read.pipeline.catalog().files, &sources).unwrap();
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(&read.pipeline, &catalog, &sources, settings, &[]).unwrap();
+        let mut densities = HashMap::new();
+        let mut all = 0.0;
+        for chunk in plan.chunks().iter() {
+            let most = points_at_most(&plan, &chunk, &mut densities).unwrap();
+            let kept = plan.units(&chunk).unwrap().estimate.reads.kept;
+            assert!((most - kept).abs() <= 1e-6 * kept, "{most} {kept}");
+            all += most;
+        }
+        assert!(plan.chunks().len() > 1 && all > 0.0);
+    }
+}

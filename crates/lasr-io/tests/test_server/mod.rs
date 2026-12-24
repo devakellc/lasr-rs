@@ -224,10 +224,29 @@ struct Shared {
     stopping: AtomicBool,
 }
 
+/// What a server has at a path, by the first byte that a request asks for: the
+/// whole object and the headers of the answer ([`TestServer::put_by`]).
+type Rule = dyn Fn(u64) -> Object + Send + Sync;
+
+/// An object, and headers of the answer that brings it.
+type Object = (Arc<Vec<u8>>, Vec<(String, String)>);
+
+/// What a cache before the server keeps of a path ([`TestServer::cache`]).
+struct Kept {
+    /// Whether a request with `Cache-Control: no-cache` goes past it.
+    honours: bool,
+    /// The answers, by the range asked for.
+    answers: HashMap<Option<(u64, Option<u64>)>, Object>,
+}
+
 #[derive(Default)]
 struct State {
+    rules: HashMap<String, Arc<Rule>>,
+    caches: HashMap<String, Kept>,
     objects: HashMap<String, Arc<Vec<u8>>>,
     dir: Option<PathBuf>,
+    /// The headers that every answer with the object at a path has.
+    headers: HashMap<String, Vec<(String, String)>>,
     faults: HashMap<String, VecDeque<Fault>>,
     any_faults: VecDeque<Fault>,
     seen: Vec<Seen>,
@@ -349,6 +368,38 @@ impl TestServer {
             .insert(path.to_string(), Arc::new(bytes.into()));
     }
 
+    /// From now on, each answer that sends the object at `path` has these
+    /// headers in place of those given before, such as its `ETag`.
+    pub fn describe_as(&self, path: &str, headers: &[(&str, &str)]) {
+        let headers = headers.iter().map(|&(n, v)| (n.to_string(), v.to_string()));
+        self.shared
+            .lock()
+            .headers
+            .insert(path.to_string(), headers.collect());
+    }
+
+    /// From now on, `rule` says for each request for `path`, given the first
+    /// byte that it asks for, which object the server has there and what headers
+    /// the answer gets: several servers behind one name. It may wait.
+    pub fn put_by(&self, path: &str, rule: impl Fn(u64) -> Object + Send + Sync + 'static) {
+        self.shared
+            .lock()
+            .rules
+            .insert(path.to_string(), Arc::new(rule));
+    }
+
+    /// Puts a cache before a `path` of [`put_by`](Self::put_by): from now on the first answer to each range is
+    /// given again to every later request for it, but for one that asks with
+    /// `Cache-Control: no-cache` when the cache `honours` that. Such an answer
+    /// takes the place of what was kept.
+    pub fn cache(&self, path: &str, honours: bool) {
+        let kept = Kept {
+            honours,
+            answers: HashMap::new(),
+        };
+        self.shared.lock().caches.insert(path.to_string(), kept);
+    }
+
     /// Serves the files of `dir`: the path `/a/b.laz` is the file `a/b.laz`
     /// of `dir`. A path with `..` is not found.
     pub fn serve_dir(&self, dir: impl Into<PathBuf>) {
@@ -424,6 +475,19 @@ impl TestServer {
         drop(state);
         self.shared.granted.notify_all();
         total
+    }
+
+    /// Lets the body of this connection ([`Seen::connection`]), if it waits,
+    /// send up to `bytes` more. Returns whether it waits.
+    pub fn grant_to(&self, connection: usize, bytes: u64) -> bool {
+        let mut state = self.shared.lock();
+        let waits = state.unsent.contains_key(&connection);
+        if waits {
+            state.allowance.insert(connection, bytes);
+        }
+        drop(state);
+        self.shared.granted.notify_all();
+        waits
     }
 
     /// The bodies that wait for a grant: not one whose last bytes were
@@ -506,13 +570,14 @@ impl TestServer {
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Stops the server: its connections are shut down and their threads
-/// joined. A thread blocked reading a connection that its client keeps open
-/// is woken by the shutdown on Linux and macOS, but not on Windows, where it
-/// waits until the client closes the connection, or for the 120 s after
-/// which the system drops a half-closed connection. A test must therefore
-/// close its clients, or drop them, before its servers; one that does not
-/// fails here after 10 s, naming the server and the connections still open,
-/// instead of hanging.
+/// joined. On Windows that does not wake a thread that reads a connection which
+/// its client keeps open: it waits until the client closes the connection, or for
+/// the 120 s after which the system drops a half-closed one. The other systems
+/// would wake it, and are not asked to, so that a test which fails there fails
+/// everywhere. A test must therefore close its clients, or drop them, before its
+/// servers (the fields of a structure are dropped from the first to the last); one
+/// that does not fails here after 10 s, naming the server and the connections
+/// still open, instead of hanging.
 impl Drop for TestServer {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
@@ -530,8 +595,13 @@ impl Drop for TestServer {
         };
         self.shared.held.notify_all();
         self.shared.granted.notify_all();
+        let how = if cfg!(windows) {
+            Shutdown::Both
+        } else {
+            Shutdown::Write
+        };
         for socket in sockets.values().flatten() {
-            let _ = socket.shutdown(Shutdown::Both);
+            let _ = socket.shutdown(how);
         }
         let deadline = Instant::now() + STOP_TIMEOUT;
         let mut stuck = Vec::new();
@@ -1032,11 +1102,32 @@ fn answer(
         }
         _ => {}
     }
-    let Some(object) = shared.object(path) else {
-        return write_head(stream, 404, &extra, Some(0)).is_ok();
+    let range = header(request, "range").and_then(parse_range);
+    let rule = shared.lock().rules.get(path).cloned();
+    let is_fresh = header(request, "cache-control") == Some("no-cache");
+    let kept = shared.lock().caches.get(path).and_then(|cache| {
+        let kept = cache.answers.get(&range).cloned();
+        kept.filter(|_| !(cache.honours && is_fresh))
+    });
+    let object = if let Some((object, headers)) = kept {
+        extra.extend(headers);
+        object
+    } else if let Some(rule) = rule {
+        let (object, headers) = rule(range.map_or(0, |(first, _)| first));
+        if let Some(cache) = shared.lock().caches.get_mut(path) {
+            let answer = (Arc::clone(&object), headers.clone());
+            cache.answers.insert(range, answer);
+        }
+        extra.extend(headers);
+        object
+    } else {
+        let Some(object) = shared.object(path) else {
+            return write_head(stream, 404, &extra, Some(0)).is_ok();
+        };
+        extra.extend(shared.lock().headers.get(path).cloned().unwrap_or_default());
+        object
     };
     let length = object.len() as u64;
-    let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {
         Some((first, last)) if !ignore_range => {
             let last = last.map_or(length.saturating_sub(1), |last| {

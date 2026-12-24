@@ -15,7 +15,7 @@ use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::error::Error;
 use crate::las::coordinates::offsets_rounding;
 use crate::las::{LasFile, Region, Selected};
-use crate::source::ByteSource;
+use crate::source::{ByteSource, forget_metadata_range};
 use crate::warning::{Warning, WarningKind};
 
 /// What is asked of a COPC file: a region of the plane, all of it when
@@ -165,8 +165,10 @@ pub struct CopcFile {
     info: CopcInfo,
     hierarchy: Mutex<Hierarchy>,
     /// Held by the thread that loads the hierarchy, the others waiting for
-    /// it; `hierarchy` is held only to look at it.
-    loading: Mutex<()>,
+    /// it; `hierarchy` is held only to look at it. What was loaded before a page
+    /// could not be read: the bytes of its pages were given back (D135), and the
+    /// next query asks for the others alone.
+    loading: Mutex<Option<Tree>>,
     /// How far the box of the header reaches beyond the root cube, when it
     /// does by more than a stored step.
     beyond: Option<f64>,
@@ -270,7 +272,7 @@ impl CopcFile {
     /// # Errors
     ///
     /// A selection prepared for another file; a page that cannot be read,
-    /// after which the next call reads the hierarchy again, unless
+    /// after which the next call goes on with the pages not read yet, unless
     /// [`nodes_but_missing`](Self::nodes_but_missing) was called for this file
     /// and went on without it; [`Error::CopcTooLarge`];
     /// [`Error::CopcHierarchy`], for a hierarchy that contradicts itself or
@@ -279,7 +281,9 @@ impl CopcFile {
     /// ([`Error::concerns_run`], D161), for a query that leaves nodes out by
     /// their cubes, whether it needs any or none, once a node that was decoded
     /// held points outside its cube ([`decode`](Self::decode)), and from then on
-    /// for every query of the file.
+    /// for every query of the file; [`Error::UnitTooLarge`], of the run too, for
+    /// a node that the query needs and that is longer than
+    /// [`ByteSource::max_unit_bytes`] (EN-42).
     pub fn nodes(&self, query: &Query, selected: &Selected) -> Result<Vec<Node>, Error> {
         Ok(self.answer(false, query, selected)?.0)
     }
@@ -300,8 +304,8 @@ impl CopcFile {
     ///
     /// The root page cannot be read; the error of another is of the run
     /// ([`Error::concerns_run`]: it has ended, or whether the page is there is
-    /// not known), after which nothing is kept; and those of
-    /// [`nodes`](Self::nodes) but for the other pages.
+    /// not known), after which the next call goes on with the pages not read
+    /// yet; and those of [`nodes`](Self::nodes) but for the other pages.
     pub fn nodes_but_missing(
         &self,
         query: &Query,
@@ -360,17 +364,29 @@ impl CopcFile {
                 .any(|&key| above(key) && !touched(key));
         // Asked of the query and not of its nodes: it may leave out all.
         self.ask(others_left_out)?;
+        let most = self.las.source().max_unit_bytes();
         let nodes = found
             .iter()
-            .map(|e| Node {
-                key: e.key,
-                bytes: e.start..e.start + u64::from(e.size),
-                points: e.points,
-                cube: self.info.cube(e.key),
-                slack,
-                others_left_out,
+            .map(|e| {
+                let bytes = e.start..e.start + u64::from(e.size);
+                if u64::from(e.size) > most {
+                    return Err(Error::UnitTooLarge {
+                        location: self.las.location().to_string(),
+                        unit: format!("the node {} of its COPC hierarchy", e.key),
+                        bytes,
+                        most,
+                    });
+                }
+                Ok(Node {
+                    key: e.key,
+                    bytes,
+                    points: e.points,
+                    cube: self.info.cube(e.key),
+                    slack,
+                    others_left_out,
+                })
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         let missing = loaded.missing.select(|key| above(key) && touched(key));
         Ok((nodes, missing))
     }
@@ -390,12 +406,12 @@ impl CopcFile {
         if let Some(known) = known() {
             return known;
         }
-        let _loading = lock(&self.loading);
+        let mut loading = lock(&self.loading);
         // Loaded while this thread waited.
         if let Some(known) = known() {
             return known;
         }
-        let (tree, missing) = self.read_pages(allow_missing)?;
+        let (tree, missing) = self.read_pages(allow_missing, &mut loading)?;
         if let Some(fault) = tree.fault() {
             let error = self.wrong(fault);
             *lock(&self.hierarchy) = Hierarchy::Damaged(fault.clone());
@@ -444,16 +460,23 @@ impl CopcFile {
 
     /// Reads the pages of the hierarchy, those of one depth at once, and the
     /// pages that could not be read, when that is allowed. Stops at a fault,
-    /// which the tree holds.
-    fn read_pages(&self, allow_missing: bool) -> Result<(Tree, Missing), Error> {
-        let mut tree = Tree::new(
-            self.info.root_page(),
-            Limits {
-                data: u64::from(self.las.header().offset_to_point_data()),
-                length: self.las.source().length(),
-                points: self.las.point_count(),
-            },
-        );
+    /// which the tree holds. Goes on from the tree `loading`, where it leaves
+    /// what it has when a page is an error.
+    fn read_pages(
+        &self,
+        allow_missing: bool,
+        loading: &mut Option<Tree>,
+    ) -> Result<(Tree, Missing), Error> {
+        let mut tree = loading.take().unwrap_or_else(|| {
+            Tree::new(
+                self.info.root_page(),
+                Limits {
+                    data: u64::from(self.las.header().offset_to_point_data()),
+                    length: self.las.source().length(),
+                    points: self.las.point_count(),
+                },
+            )
+        });
         let mut missing = Missing::default();
         // Each turn reads the pages that the last one named: a pointer leads
         // below its own page, so there are at most as many turns as depths.
@@ -479,7 +502,7 @@ impl CopcFile {
                 let (key, range) = pages[i].clone();
                 match bytes {
                     Ok(bytes) => {
-                        read.insert(key, bytes);
+                        read.insert(key, (range, bytes));
                     }
                     Err(error)
                         if allow_missing && key != VoxelKey::ROOT && !error.concerns_run() =>
@@ -487,11 +510,15 @@ impl CopcFile {
                         let bytes = range;
                         missing.insert(MissingPage { key, bytes, error });
                     }
-                    Err(error) => return Err(error),
+                    Err(error) => {
+                        *loading = Some(tree);
+                        return Err(error);
+                    }
                 }
             }
-            for (key, bytes) in read {
+            for (key, (range, bytes)) in read {
                 tree.load(key, &bytes);
+                forget_metadata_range(self.las.source(), &range);
             }
         }
         Ok((tree, missing))
@@ -558,13 +585,17 @@ impl CopcFile {
     /// by its index in `nodes`, as it arrives, with its own error (IO-17);
     /// the bytes of one go to [`decode`](Self::decode).
     pub fn batch(&self, nodes: &[Node]) -> Batch {
-        Batch::new(nodes.iter().map(|node| {
-            BatchRead::range(
-                Arc::clone(self.las.source()),
-                node.bytes(),
-                ReadKind::Points,
-            )
-        }))
+        Batch::new(self.reads(nodes))
+    }
+
+    /// The reads of `nodes`, in their order, for [`Units`](crate::Units), which
+    /// fetches the nodes of the chunks of a run.
+    pub fn reads(&self, nodes: &[Node]) -> Vec<BatchRead> {
+        let read = |node: &Node| {
+            let source = Arc::clone(self.las.source());
+            BatchRead::range(source, node.bytes(), ReadKind::Points)
+        };
+        nodes.iter().map(read).collect()
     }
 
     /// The points of a node of this file from its bytes, with the attributes
@@ -836,7 +867,7 @@ mod tests {
                 )),
                 depth,
             };
-            let (tree, mut missing) = file.read_pages(true).unwrap();
+            let (tree, mut missing) = file.read_pages(true, &mut None).unwrap();
             let (index, unlisted) = tree.into_index();
             let first = (0..MAX_PAGES_NAMED as u32).map(|x| VoxelKey {
                 depth: 12,

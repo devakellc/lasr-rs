@@ -6,17 +6,19 @@
 //!
 //! [`pipeline`] holds the model of a pipeline, its constructors and the reader
 //! of lasR's JSON; [`describe`] says what each stage needs of a run (6.5);
-//! [`plan`] cuts a run into chunks; [`summarise`] makes the result of that stage
-//! from the parts of the chunks, and [`result`] writes what a run returns;
-//! [`output`] names, writes and removes its files; [`progress`] and [`report`]
-//! say what it did.
+//! [`plan`] cuts a run into chunks, [`reads`] says what each will read, and what
+//! is wrong with a run before it reads, and [`runner`] runs them; [`summarise`]
+//! makes the result of that stage from the parts of the chunks, and [`result`]
+//! writes what a run returns; [`output`] names, writes and removes its files;
+//! [`progress`] and [`report`] say what it did; [`platform`] asks the operating
+//! system.
 
 #![deny(unsafe_code)]
 
 // The only module of this crate allowed to contain `unsafe` code (AR-5,
 // QR-15).
 #[allow(unsafe_code)]
-mod platform;
+pub mod platform;
 
 pub mod describe;
 pub mod info;
@@ -25,8 +27,10 @@ pub mod pipeline;
 pub mod plan;
 mod printable;
 pub mod progress;
+pub mod reads;
 pub mod report;
 pub mod result;
+pub mod runner;
 pub mod summarise;
 
 pub use describe::Description;

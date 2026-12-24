@@ -8,6 +8,12 @@
 //!   specification where a deviation of the case names them;
 //! - `partition`: every point has one owner (VF-4), read through the region
 //!   that each chunk asks for, from sources of every kind;
+//! - `planned`: the same cases and the same property with the units that a read
+//!   plan chooses, and how often it has them decoded;
+//! - `plans`: what a read plan decides, estimates and refuses;
+//! - `random`: the property of `planned` for runs made at random;
+//! - `estimates`: what is estimated of files that lie, and files of millions of
+//!   chunks;
 //! - `made`: those sources, made of the fixtures.
 
 // Miri isolates the tests from the file system.
@@ -20,8 +26,12 @@ mod golden;
 mod lax_index;
 
 mod corpus;
+mod estimates;
 mod made;
 mod partition;
+mod planned;
+mod plans;
+mod random;
 
 /// The bytes of a file of the repository.
 fn bytes(relative: &str) -> Vec<u8> {

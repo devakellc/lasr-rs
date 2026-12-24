@@ -6,12 +6,12 @@
 //! default (AR-4): without it the crate holds no native code, and opening a
 //! remote location is an error that says so.
 //!
-//! What is built so far is sections 5.1 and 5.2 but the cache of read units
-//! and the read-ahead (IO-12, IO-14): locations ([`Location`], IO-2 to
-//! IO-4), byte sources ([`ByteSource`], IO-1, IO-5) and batches of reads
-//! ([`Batch`]), bytes in memory read as a source ([`MemorySource`]), and,
-//! with `remote`, the I/O scheduler that every remote read of a run goes
-//! through (IO-6, IO-9 to IO-11, IO-13, IO-17), on the HTTP client
+//! What is built so far is sections 5.1 and 5.2: locations ([`Location`],
+//! IO-2 to IO-4), byte sources ([`ByteSource`], IO-1, IO-5), batches of reads
+//! ([`Batch`]) and the read units of the chunks of a run ([`Units`], IO-12),
+//! bytes in memory read as a source ([`MemorySource`]), and, with `remote`,
+//! the I/O scheduler that every remote read of a run goes through (IO-6, IO-9
+//! to IO-11, IO-13, IO-14, IO-17), on the HTTP client
 //! (`HttpClient`, IO-7, IO-8, IO-15, IO-16); and the LAS and LAZ reader of
 //! sections 5.4 and 5.5 ([`las`], IO-22 to IO-24, IO-28 to IO-30), whose
 //! tolerances come back to the caller as [`Warning`]s, with the `.lax` index
@@ -42,11 +42,13 @@ mod json;
 pub mod las;
 mod location;
 mod memory;
+mod open_files;
 pub mod s3;
 #[cfg(feature = "remote")]
 mod scheduler;
 mod settings;
 mod source;
+mod units;
 mod warning;
 
 pub use batch::{Asked, Batch, BatchRead, ReadKind};
@@ -57,13 +59,15 @@ pub use catalog::{
 pub use chunk_schema::{Carry, ChunkSchema, ChunkSource, ChunkWarnings, SourceConversion};
 pub use counters::{Counts, HostCounts, IoCounts};
 pub use env::Environment;
-pub use error::{Error, Failure, ServerFailures};
+pub use error::{Error, Failure, ServerFailures, literal_message};
 #[cfg(feature = "remote")]
 pub use http::{Answer, EndpointClient, HttpClient, HttpObject};
 pub use location::{Location, Url};
 pub use memory::MemorySource;
+pub use open_files::MAX_OPEN_FILES;
 pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile};
+pub use units::{ChunkUnits, UnitBytes, Units};
 pub use warning::{AliasRenamed, MAX_LISTED_ALIASES, MAX_WARNINGS_PER_KIND, Warning, WarningKind};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.
@@ -71,6 +75,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Whether network access, the Cargo feature `remote`, is compiled in.
 pub const REMOTE: bool = cfg!(feature = "remote");
+
+#[cfg(test)]
+#[path = "../tests/scratch/mod.rs"]
+mod scratch;
 
 #[cfg(test)]
 mod tests {

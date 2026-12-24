@@ -267,10 +267,12 @@ fn a_request_that_no_worker_took_is_withdrawn() {
     let seen = shared.locked(|state| {
         let whole = Asked::Whole { most: MOST };
         let read = (0, object, whole, ReadKind::Metadata);
-        rig.scheduler.queue(state, vec![read], &link);
+        rig.scheduler
+            .queue(state, None, vec![read], &link, &mut Vec::new());
+        shared.dispatch(state);
         let before = (state.handoff.len(), state.core.in_flight());
         link.batch.abandoned.store(true, Ordering::Relaxed);
-        shared.leave(state);
+        shared.leave(state, &[]);
         let after = (state.handoff.len(), state.core.in_flight());
         (before, after, state.cache.pending.len())
     });
@@ -344,8 +346,10 @@ fn reads_given_up_before_they_are_queued_are_not() {
     });
     rig.scheduler.give_up(&[Arc::clone(&link)]);
     let whole = Asked::Whole { most: MOST };
-    rig.scheduler
-        .submit(vec![(0, object, whole, ReadKind::Metadata)], &link);
+    rig.scheduler.submit(
+        vec![(None, vec![(0, object, whole, ReadKind::Metadata)])],
+        &link,
+    );
     drop(link);
     let told = within(&background(move || receiver.iter().collect::<Vec<_>>()));
     assert!(matches!(told[..], [Message::Cancelled]));
@@ -462,12 +466,13 @@ fn a_local_file_at_fault_ends_the_reads_after_it() {
     let rig = rig(8);
     let mut inputs = files(&rig, 40, usize::MAX);
     rig.server.faults_any(vec![Fault::Stall; 40]);
-    let local = std::env::temp_dir().join(format!("lasr-unwanted-{}.las", std::process::id()));
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "unwanted");
+    let local = dir.join("none.las");
     std::fs::write(&local, "no LAS file").unwrap();
     inputs.insert(0, Location::Local(local.clone()));
     let sources = ByteSources::with_scheduler(Arc::clone(&rig.scheduler));
     let error = Catalog::build(&inputs, &sources).unwrap_err();
-    std::fs::remove_file(&local).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
     assert!(matches!(error, Error::InvalidLas { .. }), "{error}");
     drop(sources);
     wait_for("the threads to end", || {
@@ -599,8 +604,7 @@ fn a_reader_of_headers_that_panics_beside_reads_given_up() {
 fn reads_are_given_up_while_a_local_file_is_read() {
     let rig = rig(20);
     let mut inputs = files(&rig, 20, 1);
-    let dir = std::env::temp_dir().join(format!("lasr-held-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::scratch::fresh_dir(std::env::temp_dir(), "held");
     let local = dir.join("panics-told.las");
     std::fs::write(&local, LAS).unwrap();
     inputs[0] = Location::Local(local);
@@ -753,11 +757,13 @@ fn one_of_two_that_no_worker_took_is_withdrawn() {
     let (first, second) = (read(0), read(1));
     let shared = &rig.scheduler.shared;
     let seen = shared.locked(|state| {
-        rig.scheduler.queue(state, first, &goes);
-        rig.scheduler.queue(state, second, &stays);
+        let tickets = &mut Vec::new();
+        rig.scheduler.queue(state, None, first, &goes, tickets);
+        rig.scheduler.queue(state, None, second, &stays, tickets);
+        shared.dispatch(state);
         let before = state.handoff.len();
         goes.batch.abandoned.store(true, Ordering::Relaxed);
-        shared.leave(state);
+        shared.leave(state, &[]);
         let core = &state.core;
         (before, state.handoff.len(), core.in_flight(), core.limit())
     });

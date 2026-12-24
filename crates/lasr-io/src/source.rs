@@ -20,7 +20,8 @@ use crate::cutoff::Cutoff;
 use crate::env::Environment;
 use crate::error::Error;
 use crate::location::Location;
-use crate::settings::HttpSettings;
+use crate::open_files::{OPEN_FILES, OpenFiles, SharedFile};
+use crate::settings::{HttpSettings, SchedulerSettings};
 
 /// An object that answers "read this range" (IO-1). Readers work on byte
 /// sources only and never assume a file system. A source is shared by the
@@ -70,21 +71,39 @@ pub trait ByteSource: Any + Send + Sync + fmt::Debug {
     fn read_all_metadata(&self, most: u64) -> Result<Vec<u8>, Error> {
         self.read_all(most)
     }
+
+    /// The longest unit that a reader asks for whole on the word of a table of
+    /// the object ([`SchedulerSettings::max_unit_bytes`], EN-42): that of the
+    /// [`ByteSources`] that opened it, else the default.
+    fn max_unit_bytes(&self) -> u64 {
+        SchedulerSettings::default().max_unit_bytes
+    }
 }
 
 /// A local file, read with positional reads from the calling thread (IO-5):
-/// any number of threads read it at once, without a lock and without moving
-/// a shared file position.
+/// any number of threads read it at once, without moving a shared file position.
+///
+/// Any number of these live at once, more than the process may open files: at
+/// most [`MAX_OPEN_FILES`](crate::MAX_OPEN_FILES) of them are open, and one that
+/// was closed is opened again when it is read. That many files are read at the
+/// same moment, and no read waits for another until then. A thread that comes to
+/// read one more waits until one of those reads ends, in the order in which the
+/// threads came.
+///
+/// A file that has another length or time of modification than when it was opened
+/// first gives an error of the run ([`Error::concerns_run`]) at every read, and
+/// so does one that was closed and is then no longer there or is another one.
+/// One that was deleted, or whose name another took, while it stayed open is
+/// read to its end.
 pub struct LocalFile {
     location: Location,
     path: PathBuf,
-    file: File,
-    length: u64,
+    file: SharedFile,
+    max_unit_bytes: u64,
 }
 
 impl LocalFile {
-    /// Opens a file. Its length is that of the file when it is opened: bytes
-    /// added later are not read.
+    /// Opens a file. Its length is that of the file when it is opened.
     ///
     /// # Errors
     ///
@@ -94,6 +113,14 @@ impl LocalFile {
     /// made a named pipe between that check and the opening still waits for
     /// ever.
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::open_among(&OPEN_FILES, path)
+    }
+
+    /// [`LocalFile::open`], with the descriptors of `files`.
+    pub(crate) fn open_among(
+        files: &'static OpenFiles,
+        path: impl AsRef<Path>,
+    ) -> Result<Self, Error> {
         let path = path.as_ref().to_path_buf();
         let error = |error| Error::File {
             path: path.clone(),
@@ -113,28 +140,52 @@ impl LocalFile {
                 "it is not a regular file",
             )));
         }
-        let file = File::open(&path).map_err(error)?;
-        let metadata = file.metadata().map_err(error)?;
+        let file = SharedFile::open(files, &path).map_err(error)?;
         Ok(Self {
             location: Location::Local(path.clone()),
             path,
             file,
-            length: metadata.len(),
+            max_unit_bytes: SchedulerSettings::default().max_unit_bytes,
         })
     }
 
+    /// [`LocalFile::open`], with the bound of a unit that `settings` give.
+    fn open_with(path: &Path, settings: &HttpSettings) -> Result<Arc<dyn ByteSource>, Error> {
+        let mut file = Self::open(path)?;
+        file.max_unit_bytes = settings.scheduler.max_unit_bytes;
+        Ok(Arc::new(file))
+    }
+
     /// Fills `buf` from `offset` on, and returns how many bytes it read: fewer
-    /// than asked only at the end of the file.
+    /// than asked only at the end of the file. The file is looked at after that:
+    /// what was written to it since it was opened may be among the bytes.
     fn read_at(&self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        self.read_at_then(buf, offset, || ())
+    }
+
+    /// [`LocalFile::read_at`], with `then` between the bytes and the look at the
+    /// file, for the tests.
+    pub(crate) fn read_at_then(
+        &self,
+        buf: &mut [u8],
+        offset: u64,
+        then: impl FnOnce(),
+    ) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let file = self.file.reading()?;
         let mut filled = 0;
         while filled < buf.len() {
-            match positional_read(&self.file, &mut buf[filled..], offset + filled as u64) {
+            match positional_read(&file, &mut buf[filled..], offset + filled as u64) {
                 Ok(0) => break,
                 Ok(n) => filled += n,
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) => return Err(e),
             }
         }
+        then();
+        self.file.check(&file)?;
         Ok(filled)
     }
 }
@@ -175,12 +226,13 @@ impl ByteSource for LocalFile {
     }
 
     fn length(&self) -> Option<u64> {
-        Some(self.length)
+        Some(self.file.length())
     }
 
     fn read(&self, range: Range<u64>) -> Result<Vec<u8>, Error> {
-        let start = range.start.min(self.length);
-        let end = range.end.clamp(start, self.length);
+        let length = self.file.length();
+        let start = range.start.min(length);
+        let end = range.end.clamp(start, length);
         let error = |error| Error::File {
             path: self.path.clone(),
             range: Some(range.clone()),
@@ -195,13 +247,13 @@ impl ByteSource for LocalFile {
         let mut bytes = vec![0; size];
         let filled = self.read_at(&mut bytes, start).map_err(error)?;
         if filled < size {
-            // It shrank since it was opened, as a remote object may (IO-1).
+            // It ends early and has its length and its time all the same, on a
+            // disk that is wrong about one of them.
             return Err(error(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 format!(
-                    "the file changed while it was read: it was {} bytes long and now ends at \
-                     or before byte {}",
-                    self.length,
+                    "the file changed while it was read: it was {length} bytes long and now ends \
+                     at or before byte {}",
                     start + filled as u64
                 ),
             )));
@@ -210,8 +262,13 @@ impl ByteSource for LocalFile {
     }
 
     fn read_all(&self, most: u64) -> Result<Vec<u8>, Error> {
-        check_length(&self.path, self.length, most)?;
-        self.read(0..self.length)
+        let length = self.file.length();
+        check_length(&self.path, length, most)?;
+        self.read(0..length)
+    }
+
+    fn max_unit_bytes(&self) -> u64 {
+        self.max_unit_bytes
     }
 }
 
@@ -219,7 +276,7 @@ impl fmt::Debug for LocalFile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("LocalFile")
             .field("path", &self.path)
-            .field("length", &self.length)
+            .field("length", &self.file.length())
             .finish()
     }
 }
@@ -327,7 +384,7 @@ impl ByteSources {
         use crate::scheduler::ScheduledObject;
         #[cfg(feature = "remote")]
         let object = match location {
-            Location::Local(path) => return Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Local(path) => return LocalFile::open_with(path, &self.settings),
             Location::Http(url) => ScheduledObject::new(self.scheduler()?, url.clone()),
             Location::S3 { bucket, key } => {
                 let object = self.s3()?.object(bucket, key)?;
@@ -342,7 +399,7 @@ impl ByteSources {
         }));
         #[cfg(not(feature = "remote"))]
         match location {
-            Location::Local(path) => Ok(Arc::new(LocalFile::open(path)?)),
+            Location::Local(path) => LocalFile::open_with(path, &self.settings),
             Location::Http(_) | Location::S3 { .. } => Err(Error::NoNetwork {
                 location: location.to_string(),
             }),
@@ -386,18 +443,22 @@ impl ByteSources {
     /// What was tolerated for the run as a whole and not for one source: the
     /// settings of an AWS profile that S3 access passed over (D51), and each
     /// bucket that is not in the region that is set (D98), known once S3
-    /// objects were read. Each warning is there once, whatever the number of
-    /// objects and of calls: the caller reports the list once, at the end.
+    /// objects were read. Then the remote objects that may have been written
+    /// again while they were read (IO-1), whichever reader met it. Each warning
+    /// is there once, whatever the number of objects and of calls: the caller
+    /// reports the list once, at the end.
     pub fn warnings(&self) -> Vec<crate::warning::Warning> {
         #[cfg(feature = "remote")]
-        if let Some(s3) = self
-            .s3
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
         {
-            return s3.warnings();
+            use std::sync::PoisonError;
+            let s3 = self.s3.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut warnings = s3.as_ref().map(|s3| s3.warnings()).unwrap_or_default();
+            drop(s3);
+            let scheduler = (self.scheduler.lock()).unwrap_or_else(PoisonError::into_inner);
+            warnings.extend(scheduler.iter().flat_map(|scheduler| scheduler.warnings()));
+            warnings
         }
+        #[cfg(not(feature = "remote"))]
         Vec::new()
     }
 
@@ -480,20 +541,6 @@ impl ByteSources {
         1
     }
 
-    /// Counts a read unit of `source` fetched again after the cache of read
-    /// units dropped it (IO-12, IO-13): only that cache knows it did, and
-    /// it says so here when it asks for the unit again. A source that the
-    /// scheduler of these sources does not serve, a local file among them,
-    /// is not counted.
-    pub fn fetched_again(&self, source: &Arc<dyn ByteSource>) {
-        #[cfg(feature = "remote")]
-        if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
-            scheduler.refetched(&object);
-        }
-        #[cfg(not(feature = "remote"))]
-        let _ = source;
-    }
-
     /// The I/O counters of the run so far (IO-13), empty until a remote
     /// location is opened.
     pub fn counts(&self) -> IoCounts {
@@ -512,12 +559,22 @@ impl ByteSources {
 
 /// [`ByteSources::forget_metadata`], for a thread that holds the source alone.
 pub(crate) fn forget_metadata(source: &Arc<dyn ByteSource>) {
+    forget(source, None);
+}
+
+/// [`ByteSources::forget_metadata`], for what was read within `range` alone, a
+/// page of a hierarchy that was parsed.
+pub(crate) fn forget_metadata_range(source: &Arc<dyn ByteSource>, range: &Range<u64>) {
+    forget(source, Some(range));
+}
+
+fn forget(source: &Arc<dyn ByteSource>, range: Option<&Range<u64>>) {
     #[cfg(feature = "remote")]
     if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
-        scheduler.forget(&object);
+        scheduler.forget(&object, range);
     }
     #[cfg(not(feature = "remote"))]
-    let _ = source;
+    let _ = (source, range);
 }
 
 /// Reads metadata of `source` for the reader at `place` of `cutoff`, which
@@ -541,6 +598,49 @@ pub(crate) fn read_metadata_until(
         Asked::Range(range) => source.read_metadata(range),
         Asked::Whole { most } => source.read_all_metadata(most),
     }
+}
+
+/// Tells `source` the length of its object, learned by another open of it,
+/// unless it knows one: an answer that gives another is then an error (IO-1).
+/// Only a source of the scheduler has something to learn.
+pub(crate) fn expect_length(source: &Arc<dyn ByteSource>, length: u64) {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        object.expect_length(length);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (source, length);
+}
+
+/// What tells the object of a remote source from one that takes its place, once
+/// its first bytes were read (D219); nothing for a server that sends neither
+/// `ETag` nor `Last-Modified`.
+#[cfg(feature = "remote")]
+pub(crate) use crate::scheduler::Version;
+/// Without remote sources none is ever made.
+#[cfg(not(feature = "remote"))]
+pub(crate) type Version = u64;
+
+/// The [`Version`] of the object of `source`.
+pub(crate) fn version(source: &Arc<dyn ByteSource>) -> Option<Version> {
+    #[cfg(feature = "remote")]
+    return crate::scheduler::scheduled(source).and_then(|(_, object)| object.version());
+    #[cfg(not(feature = "remote"))]
+    {
+        let _ = source;
+        None
+    }
+}
+
+/// Tells `source` the version of its object, learned by another open of it: an
+/// answer of another one is then an error (IO-1).
+pub(crate) fn expect_version(source: &Arc<dyn ByteSource>, version: Version) {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        object.expect_version(version);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (source, version);
 }
 
 /// Whether an answer to `source` came after a redirect.

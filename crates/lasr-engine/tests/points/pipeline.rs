@@ -11,7 +11,7 @@
 //! file only, so buffer points of other files, which no result counts, are not
 //! read; and a point on an edge between two files is not given to one of them.
 
-use std::collections::BTreeSet;
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -22,8 +22,9 @@ use lasr_algo::{
 };
 use lasr_core::flags::BUFFERED;
 use lasr_core::{BoundingBox, Column, Crs, Grid, PointCloud, Schema, Values};
-use lasr_engine::describe::{Names, describe};
+use lasr_engine::describe::describe;
 use lasr_engine::pipeline::{self, Operation, PipelineError, Query, Stage};
+use lasr_engine::reads::Decoded;
 use lasr_engine::result::{StageResult, to_json};
 use lasr_engine::summarise::{ChunkSummary, Summarise};
 use lasr_io::las::{LasFile, Selected, Selection};
@@ -42,6 +43,9 @@ pub struct Pipeline {
     pipeline: pipeline::Pipeline,
     /// The attributes that read as 0, as a run warns of them (DM-6).
     pub warned: Vec<String>,
+    /// While it is some, the points of buffers get other values, and the
+    /// columns that did are counted.
+    scrambled: Cell<Option<usize>>,
 }
 
 /// What a run gives.
@@ -138,12 +142,23 @@ fn apply(stage: &Stage, cloud: &mut PointCloud) {
 }
 
 impl Pipeline {
+    /// A pipeline that is none of the corpus; it names itself.
+    pub fn of_text(text: &str) -> Result<Self, PipelineError> {
+        Ok(Self {
+            id: text.to_owned(),
+            pipeline: pipeline::read(text.as_bytes())?.pipeline,
+            warned: Vec::new(),
+            scrambled: Cell::new(None),
+        })
+    }
+
     pub fn load(id: &str) -> Result<Self, PipelineError> {
         let text = std::fs::read(corpus(id)).unwrap();
         Ok(Self {
             id: id.to_owned(),
             pipeline: pipeline::read(&text)?.pipeline,
             warned: Vec::new(),
+            scrambled: Cell::new(None),
         })
     }
 
@@ -189,12 +204,12 @@ impl Pipeline {
         let all = |_: &LasFile| Selection::all();
         let loaded = self.run_on(&files, &all, &crs, false)?;
         if describe(&self.pipeline).iter().all(|d| d.streams()) {
-            let needed = |file: &LasFile| self.needed(file.schema());
+            let needed = |_: &LasFile| self.needed();
             let streamed = self.run_on(&files, &needed, &crs, true)?;
             assert_eq!(streamed.results, loaded.results, "{}: streamed", self.id);
             same_points(&streamed.written, &loaded.written, &self.id);
         } else {
-            let needed = |file: &LasFile| self.needed(file.schema());
+            let needed = |_: &LasFile| self.needed();
             let pruned = self.run_on(&files, &needed, &crs, false)?;
             assert_eq!(pruned.results, loaded.results, "{}: pruned", self.id);
             same_points(&pruned.written, &loaded.written, &self.id);
@@ -245,28 +260,56 @@ impl Pipeline {
         Ok(seen)
     }
 
-    /// The attributes that a read must select, by the descriptions alone: those
-    /// used after each stage, from the last to the first (EN-11), and those that
-    /// a stage writes, which must be there.
-    fn needed(&self, schema: &Schema) -> Selection {
-        let mut used = BTreeSet::new();
-        let mut written = BTreeSet::new();
-        for stage in describe(&self.pipeline).iter().rev() {
-            let a = &stage.attributes;
-            used.retain(|name: &String| !a.removes.contains(name) && !a.writes.contains(name));
-            match &a.reads {
-                Names::These(names) => used.extend(names.iter().cloned()),
-                Names::AllBut(_) => {
-                    let names = schema.attributes().iter().map(|a| a.name());
-                    let names = names.chain(schema.flags().map(|flag| flag.name()));
-                    let read = names.filter(|name| a.reads.contains(name));
-                    used.extend(read.map(str::to_owned));
-                }
-            }
-            written.extend(a.writes.iter().cloned());
+    /// The attributes that a run of it decodes (EN-11).
+    fn needed(&self) -> Selection {
+        Decoded::of(&self.pipeline, &describe(&self.pipeline)).all
+    }
+
+    /// Runs the pipeline, loaded, with other values for the points of the
+    /// buffers in what no stage uses of them ([`Decoded::in_buffer`]): the
+    /// results are the same, and so are the core points that are written. How
+    /// many columns got others.
+    pub fn check_buffer(&mut self) -> Result<usize, String> {
+        let files = self.open()?;
+        let crs = self.check(&files)?;
+        let all = |_: &LasFile| Selection::all();
+        let plain = self.run_on(&files, &all, &crs, false)?;
+        self.scrambled.set(Some(0));
+        let other = self.run_on(&files, &all, &crs, false);
+        let scrambled = self.scrambled.take().unwrap();
+        let other = other?;
+        assert_eq!(plain.results, other.results, "{}: scrambled", self.id);
+        let core = |mut cloud: PointCloud| {
+            let gone = Mask::from_fn(cloud.len(), |i| cloud.flags()[i] & BUFFERED != 0);
+            mark_removed(&mut cloud, &gone);
+            compact(&mut cloud).unwrap();
+            cloud
+        };
+        assert_eq!(plain.written.len(), other.written.len());
+        for (a, b) in plain.written.into_iter().zip(other.written) {
+            assert!(core(a) == core(b), "{}: scrambled points", self.id);
         }
-        used.extend(written);
-        Selection::of(used)
+        Ok(scrambled)
+    }
+
+    /// Gives the points beside the core other values in what is not used of
+    /// them.
+    fn scramble(&self, cloud: &mut PointCloud, core: &Mask) {
+        let used = Decoded::of(&self.pipeline, &describe(&self.pipeline)).in_buffer;
+        let names = cloud.schema().attributes().iter();
+        let mut names: Vec<String> = names.map(|a| a.name().to_owned()).collect();
+        names.retain(|name| !["X", "Y", "Z"].contains(&name.as_str()));
+        let flags = ["Synthetic", "Keypoint", "Withheld", "Overlap"];
+        let bits = ["EdgeOfFlightline", "ScanDirectionFlag"];
+        names.extend(flags.iter().chain(&bits).map(ToString::to_string));
+        let buffer = Mask::from_fn(cloud.len(), |i| !core.contains(i));
+        for name in names.iter().filter(|name| !used.contains(name)) {
+            let planned = attributes::plan_edit(cloud.schema(), name, false, Descriptors::AllRead);
+            if planned.is_ok() {
+                attributes::edit_attribute(cloud, name, 1.0, Some(&buffer)).unwrap();
+                self.scrambled.update(|n| n.map(|n| n + 1));
+            }
+        }
     }
 
     fn run_on(
@@ -357,8 +400,11 @@ impl Pipeline {
                 let last = count.min(first + BATCH);
                 let batch = files[file].read(first..last, &selected[file]);
                 let mut batch = batch.map_err(|e| e.to_string())?;
-                let mut kept = reader.evaluate(&batch, first);
                 let (core, read) = chunk.region.masks(&batch);
+                if self.scrambled.get().is_some() {
+                    self.scramble(&mut batch, &core);
+                }
+                let mut kept = reader.evaluate(&batch, first);
                 kept.and(&read);
                 head.take(&mut kept);
                 let gone = Mask::from_fn(batch.len(), |i| !kept.contains(i));
