@@ -316,12 +316,13 @@ fn a_surface_loads_the_points_of_20_metres_around() {
     assert_eq!(found.attributes.reads, read);
     assert!(!found.needs_order);
     assert_eq!(found.result_key, Some("spikefree"));
-    assert_eq!((found.memory.per_area, found.keeps_chunks), (2.0, None));
+    // With a byte that says whether a cell is in the region of a chunk (D357).
+    assert_eq!((found.memory.per_area, found.keeps_chunks), (2.25, None));
     // What the kernel says, a coordinate of each axis and the filter.
     assert_eq!(found.memory.per_point, 285.0 + 12.0 + 0.125);
     let file = of(json!({"res": 2, "output": "a_*.tif"}));
     assert_eq!(file.keeps_chunks, Some(KeepsChunks::FilePerChunk));
-    assert_eq!(file.memory.per_area, 3.0);
+    assert_eq!(file.memory.per_area, 3.25);
     assert_eq!(of(json!({})).result_key, None);
 }
 

@@ -75,8 +75,13 @@ fn run(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value, thread
 /// That a run in chunks makes the rasters of one in one chunk; how many cells of the last
 /// of them have a value.
 fn is_that_of_one(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value) -> usize {
+    data_of(&as_one(files, catalog, stages))
+}
+
+/// The last raster of a run in one chunk, when one in chunks makes the same rasters.
+fn as_one(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Value) -> Image {
     let one = run(files, &json!({"chunk": 1e6}), stages, 1);
-    let mut count = 0;
+    let mut last = None;
     for name in one.files.keys() {
         let expected = one.image(name);
         for threads in [1, 4] {
@@ -97,9 +102,9 @@ fn is_that_of_one(files: &[String], catalog: &Value, stages: &dyn Fn(&Dir) -> Va
                 );
             }
         }
-        count = data_of(&expected);
+        last = Some(expected);
     }
-    count
+    last.unwrap()
 }
 
 fn data_of(image: &Image) -> usize {
@@ -107,33 +112,50 @@ fn data_of(image: &Image) -> usize {
     image.bands.iter().map(of).sum()
 }
 
+/// Three tiles of 20 m that lie 6 m apart.
 fn three_tiles() -> Vec<Vec<[i32; 3]>> {
     let mut r = Rng(3);
     let places = [0.0, 26.0, 52.0];
-    let of = |x: f64| tile(&mut r, [100.0 + x, 200.0, 120.0 + x, 220.0], 600);
+    let of = |x: f64| tile(&mut r, [100.0 + x, 200.0, 120.0 + x, 220.0], 4000);
     places.map(of).to_vec()
 }
 
-/// Three tiles 6 m apart: the filters have values between them, whatever cuts the run.
+/// Tiles that lie apart: the filters have values between them, whatever cuts the run.
+/// Alone `pit_fill` makes none beside a wide gap (ST-22), but it changes those of a
+/// `rasterize` with a window.
 #[test]
 fn filters_reach_over_the_gaps_between_files() {
     let dir = Dir::new();
-    let files = written(&dir, &three_tiles());
-    let r = json!({"algoname": "rasterize", "uid": "r", "res": 1, "method": "max"});
-    for filter in [
-        json!({"algoname": "focal", "size": 7}),
-        json!({"algoname": "pit_fill"}),
-        json!({"algoname": "pit_fill", "lap_size": 3, "med_size": 5, "dil_radius": 1,
-            "thr_lap": 20, "thr_spk": -20}),
+    // Nearly flat, or most cells are pits and are filled from others that are.
+    let flat = |[x, y, z]: [i32; 3]| [x, y, 1000 + z / 100];
+    let tiles = three_tiles().into_iter();
+    let tiles: Vec<Vec<_>> = tiles.map(|t| t.into_iter().map(flat).collect()).collect();
+    let files = written(&dir, &tiles);
+    for (window, filter) in [
+        (1, json!({"algoname": "focal", "size": 7})),
+        (7, json!({"algoname": "pit_fill"})),
+        (
+            7,
+            json!({"algoname": "pit_fill", "lap_size": 5, "med_size": 5, "dil_radius": 1}),
+        ),
     ] {
         let stages = |dir: &Dir| {
             let mut filter = filter.clone();
             filter["connect"] = json!("r");
             filter["output"] = dir.text("a.tif").into();
-            json!([r, filter])
+            json!([{"algoname": "rasterize", "uid": "r", "res": 1, "window": window,
+                "method": "max"}, filter])
         };
         for catalog in [json!({}), json!({"chunk": 10}), json!({"chunk": 17})] {
-            assert!(is_that_of_one(&files, &catalog, &stages) > 100, "{filter}");
+            let image = as_one(&files, &catalog, &stages);
+            let ncols = image.size[0] as usize;
+            let cells = image.bands[0].1.iter().enumerate();
+            let between = cells.filter(|(at, v)| {
+                let x = image.origin[0] + (at % ncols) as f64;
+                (122.0..124.0).contains(&x) && **v != NODATA
+            });
+            let between = between.count();
+            assert!(between > 10, "{filter}");
         }
     }
 }

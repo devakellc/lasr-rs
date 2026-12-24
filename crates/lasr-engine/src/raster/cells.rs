@@ -734,11 +734,13 @@ impl ChunkCells {
             return Block::default();
         };
         let [rows, cols] = square_of(&self.frame, self.half, &point);
-        let without = |ends: [i64; 2]| {
-            let more = i64::from(self.shift) - i64::from(self.margin);
-            ends.map(|v| v.saturating_add(more))
-        };
-        Block::clipped(&self.grid, without(rows), without(cols)).shared(&self.hull)
+        Block::clipped(&self.grid, self.on_grid(rows), self.on_grid(cols)).shared(&self.hull)
+    }
+
+    /// Rows or columns of `frame` as `grid` counts them.
+    fn on_grid(&self, ends: [i64; 2]) -> [i64; 2] {
+        let more = i64::from(self.shift) - i64::from(self.margin);
+        ends.map(|at| at.saturating_add(more))
     }
 
     /// Whether the chunk writes only the cells that a point of its core counts in,
@@ -758,9 +760,7 @@ impl ChunkCells {
             return Some([cell.row, cell.col].map(|at| [i64::from(at); 2]));
         }
         let point = BoundingBox::new(x, y, x, y).ok()?;
-        let more = i64::from(self.shift) - i64::from(self.margin);
-        let ends = square_of(&self.frame, self.half, &point);
-        let ends = ends.map(|ends| ends.map(|at| at.saturating_add(more)));
+        let ends = square_of(&self.frame, self.half, &point).map(|ends| self.on_grid(ends));
         let meets = |[first, last]: [i64; 2], of: &Range<u32>| {
             first < i64::from(of.end) && last >= i64::from(of.start)
         };

@@ -821,4 +821,15 @@ fn a_stage_that_is_not_built_is_a_warning() {
     assert!(error.contains("stage 4, 'transform_with': "), "{error}");
     assert!(error.contains("does not run this stage yet"), "{error}");
     assert_eq!(error.lines().count(), 1, "{error}");
+    // What a stage takes is there once the chunk is whole, so the raster is loaded (EN-32).
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(printed.starts_with("mode         loaded"), "{printed}");
+    let taker = ",\n        {\"algoname\": \"transform_with\", \"connect\": \"r\"}";
+    assert!(text.contains(taker));
+    let alone = text
+        .replace(taker, "")
+        .replace("\"res\"", "\"output\": \"a.tif\", \"res\"");
+    let file = scratch.write("alone.json", alone);
+    let printed = String::from_utf8(lasr(&scratch.0, &["plan", &file]).stdout).unwrap();
+    assert!(printed.starts_with("mode         streaming"), "{printed}");
 }

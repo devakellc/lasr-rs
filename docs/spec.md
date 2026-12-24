@@ -8693,7 +8693,7 @@ P3-1, the corpus of phase 3 (2026-12-24):
 - EN-9 has the results of the stages of phase 3, and appendix B the shapes of
   their keys, as lasR's builders write them.
 
-P2b-1b, `rasterize` on the engine (2026-12-24):
+P3a-2, products and connections, and points moved by a matrix (2026-12-24):
 
 - EN-1 and EN-32 say what is checked of a connection and what a product counts
   in. The table of 8.3 is that of the code: a test compares them. 8.3 says that

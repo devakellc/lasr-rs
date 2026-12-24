@@ -99,10 +99,10 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///    forgets it. What takes long to compute goes to the pool.
 /// 3. Say in [`Description::memory`] what the product takes for each point
 ///    ([`product_per_point`](crate::describe::Memory::product_per_point)) or for each
-///    unit of area
-///    ([`product_per_area`](crate::describe::Memory::product_per_area)). It stays until the chunk ends, and what it holds beyond that is
-///    added to the need of the chunk when it is given: later chunks wait for it, but
-///    the budget may be exceeded meanwhile.
+///    unit of area ([`product_per_area`](crate::describe::Memory::product_per_area)).
+///    It stays until the chunk ends, and what it holds beyond that is added to the need
+///    of the chunk when it is given: later chunks wait for it, but the budget may be
+///    exceeded meanwhile.
 /// 4. Say in [`Description::buffer`] what buffer the stage needs for itself, a fixed
 ///    length with [`BufferNeed::of_metres`](crate::describe::BufferNeed::of_metres).
 ///    That of the stage it reads from is added by the plan. A need of whole cells says
