@@ -251,7 +251,7 @@ fn agrees(id: &str) -> [usize; 2] {
                 _ if is_direction => (a.abs() - b.abs(), 1.0),
                 // The root of what is nearly 0, or below it.
                 "omnivariance" if is_flat && b.is_nan() => (0.0, 0.0),
-                "omnivariance" if is_flat => (b, 10.0 * first),
+                "omnivariance" if is_flat => (b, first),
                 "lambda1" | "lambda2" | "lambda3" if a < 1e-12 * first => (b, first),
                 "lambda1" | "lambda2" | "lambda3" | "omnivariance" | "eigensum" => (a - b, a),
                 "sphericity" | "curvature" if !is_flat => (a - b, a),

@@ -166,6 +166,9 @@ fn lines_planes_and_lattices_are_exact() {
         ([0.0, 0.0, 1.0], 0.0)
     );
     let wall = shape(&places(1, 5, 4));
+    for (found, expected) in wall.values.iter().zip([40.0 / 19.0, 25.0 / 19.0, 0.0]) {
+        assert!((found - expected).abs() < 1e-15, "{:?}", wall.values);
+    }
     assert_eq!(
         (wall.normal(false), wall.inclination()),
         ([1.0, 0.0, 0.0], 90.0)
@@ -205,6 +208,40 @@ fn lines_planes_and_lattices_are_exact() {
     // At 45 degrees.
     let slope = shape(&[[0, 0, 0], [1, 0, 1], [0, 1, 0], [1, 1, 1], [2, 0, 2]]);
     assert!((slope.inclination() - 45.0).abs() < 1e-13);
+}
+
+/// FX-35: the component of the largest amount is positive, the first of those that are
+/// equal, whatever the way that the places go and the sign of a scale.
+#[test]
+fn directions_have_the_sign_of_their_largest_component() {
+    let half = 0.5_f64.sqrt();
+    for (way, expected) in [
+        ([1, -1, 0], [half, -half, 0.0]),
+        ([-1, 1, 0], [half, -half, 0.0]),
+        ([0, 1, -1], [0.0, half, -half]),
+        ([1, 0, 1], [half, 0.0, half]),
+        ([-1, 0, 2], [-0.2_f64.sqrt(), 0.0, 0.8_f64.sqrt()]),
+        ([1, 0, -2], [-0.2_f64.sqrt(), 0.0, 0.8_f64.sqrt()]),
+    ] {
+        let line = [0, 1, 2, 5].map(|i| way.map(|v| v * i));
+        let found = shape(&line).directions[0];
+        for (a, b) in found.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-15, "{way:?}: {found:?}");
+        }
+    }
+    let mut r = Random(8);
+    for _ in 0..200 {
+        let places = [(); 6].map(|()| [0; 3].map(|_| r.around(50)));
+        let mirrored = places.map(|[x, y, z]| [-x, y, -z]);
+        let found = Shape::of(places, [-0.01, 0.1, -0.003]);
+        assert_eq!(found, Shape::of(mirrored, [0.01, 0.1, 0.003]));
+        for direction in found.directions {
+            let largest = direction
+                .into_iter()
+                .max_by(|a, b| a.abs().total_cmp(&b.abs()));
+            assert!(largest.unwrap() > 0.0, "{direction:?}");
+        }
+    }
 }
 
 /// V396, V445: a shape has no direction then, and what divides by λ1 is no number.

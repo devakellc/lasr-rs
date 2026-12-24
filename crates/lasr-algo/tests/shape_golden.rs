@@ -132,12 +132,17 @@ fn same(shape: &Shape, line: &str, name: &str) -> usize {
             );
             continue;
         }
-        let small = if flat { 1e-3 * first } else { 0.0 };
+        let allowed = match i {
+            _ if !flat => TOLERANCE * ours.abs(),
+            // The values and their sum, beside λ1.
+            0..=2 | 9 => 1e-7 * first,
+            // The cube root of what is nearly 0.
+            7 => 1e-5 * first,
+            // Shares of λ1.
+            _ => 1e-7,
+        };
         let off = (ours - theirs).abs();
-        assert!(
-            off <= TOLERANCE * ours.abs() + small,
-            "{name}, {i}: {ours} {theirs}"
-        );
+        assert!(off <= allowed, "{name}, {i}: {ours} {theirs}");
     }
     if first == 0.0 {
         assert!(shape.directions[2][2].is_nan() && shape.inclination().is_nan());

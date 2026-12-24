@@ -49,6 +49,11 @@ impl Shape {
     /// they lie, where whole numbers of 128 bits hold the determinant: as long as the
     /// steps from one end to the other, times the number of places, are below a million.
     /// Beyond that it is what rounding leaves, some 10⁻¹⁶ of λ1.
+    ///
+    /// The places are at most 2³² steps apart along an axis, and at most 2³² of them, as
+    /// the points of a cloud are, whose stored numbers have 32 bits. That is not checked:
+    /// beyond it the sums can leave their 128 bits, and the values are wrong, 0 for one,
+    /// or the build with debug assertions panics.
     pub fn of(offsets: impl IntoIterator<Item = [i64; 3]>, scales: [f64; 3]) -> Self {
         let mut sums = Sums::default();
         for offset in offsets {
