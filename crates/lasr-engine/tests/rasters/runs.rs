@@ -212,11 +212,12 @@ fn large_fixtures_the_files_of_the_cases_are_those_of_lasr() {
 fn is_lasr(ids: &[&str], ways: &[Way]) {
     for id in ids {
         let (_, skipped) = is_case(id, ways);
-        // Ties of a mode and moments that lasR rounds (V26, V44).
-        let named: usize = if *id == "rasterize_metrics_sparse" {
-            18
-        } else {
-            0
+        // Ties of a mode, and moments that lasR rounds (V26, V44): lasr-algo has the
+        // tests of these values.
+        let named: usize = match *id {
+            "rasterize_metrics_sparse" => 18,
+            "rasterize_all_metrics" => 1985,
+            _ => 0,
         };
         assert_eq!(skipped.values().flatten().sum::<usize>(), named, "{id}");
     }
@@ -260,7 +261,11 @@ fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
 
 /// The document of a pipeline over the two sources whose scales differ.
 fn over_scales(catalog: Value, stages: Value) -> String {
-    let files = ["coarse", "fine"].map(|f| data(&format!("synthetic/edges/scales/{f}.las")));
+    over(["coarse.las", "fine.las"], catalog, stages)
+}
+
+fn over(files: [&str; 2], catalog: Value, stages: Value) -> String {
+    let files = files.map(|f| data(&format!("synthetic/edges/scales/{f}")));
     let text = super::made::text(&files, &catalog, &stages);
     String::from_utf8(text).unwrap()
 }
@@ -283,14 +288,19 @@ fn the_places_of_the_sources_stay_with_the_points() {
                 }
                 over_scales(json!({"chunk": chunk}), json!(stages))
             });
-            let image = made.image("a.tif");
-            image
+            made.image("a.tif")
         };
-        let all = in_two_ways(&|dir| {
-            let stage = json!({"algoname": "rasterize", "res": 2, "window": 2,
-                "method": method, "output": dir.text("a.tif")});
-            over_scales(json!({"chunk": 10}), json!([stage]))
-        });
+        let of = |files| {
+            in_two_ways(&|dir| {
+                let stage = json!({"algoname": "rasterize", "res": 2, "window": 2,
+                    "method": method, "output": dir.text("a.tif")});
+                over(files, json!({"chunk": 10}), json!([stage]))
+            })
+        };
+        let all = of(["coarse.las", "fine.las"]);
+        // The same points, read by nodes.
+        let nodes = of(["coarse.las", "fine.copc.laz"]);
+        assert!(all.files == nodes.files, "{method}");
         let chunks = filtered(10.0, false);
         assert!(chunks == filtered(0.0, false), "{method}");
         assert!(chunks == filtered(10.0, true), "{method}");

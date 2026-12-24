@@ -3951,6 +3951,8 @@ A stage provides:
   of the memory it needs per point and per unit of area;
 - its making from the read plan: it checks its parameters and connections, and
   creates nothing (EN-10);
+- `told`, called first: the memory budget of the run, and whether it keeps
+  going (EN-44);
 - `prepare`, called once before reading: it creates the files of the run that
   the stage writes, and their spill files. `needs` says what memory it takes
   beside the chunks and for each of them, and `sink` gives its ordered output
@@ -3958,7 +3960,9 @@ A stage provides:
 - the calls of a chunk: `begin`; `points`, on the thread pool, which gets the
   points and may change them; `take`, with what each call of `points` gave, in
   reading order; `end`; and `commit`, once every stage of the chunk has ended,
-  where the files of the chunk get their names (EN-37);
+  where the files of the chunk get their names (EN-37). `merge` comes last, when
+  every stage has committed: what a chunk adds to a product of the run that
+  cannot be taken back, such as the cells of a raster (D269);
 - the calls of the run, in a single thread: `join`, with the output of each
   chunk in the order of the chunks, while others still run (EN-31); after the
   last chunk `finish` of every stage, then `result` of every stage, which gives
@@ -3976,7 +3980,7 @@ calls of a chunk but `points` are made on its own thread, and may wait.
 
 | A chunk that | gives a stage |
 |---|---|
-| has no point, or none left (EN-46) | `begin`, `end` and `commit`, without `points` |
+| has no point, or none left (EN-46) | `begin`, `end`, `commit` and `merge`, without `points` |
 | a `stop_if` before the stage stopped (EN-47) | nothing, `join` included |
 | failed in a run that keeps going (EN-44) | `join` without an output |
 
@@ -3989,6 +3993,7 @@ pub trait Execute: Sync {
     type Output: Send;
     type Sum: Default + Send;
 
+    fn told(&mut self, run: RunKind);
     fn needs(&self, threads: usize) -> Needs;
     fn prepare(&mut self, files: &OutputFiles) -> Result<()>;
     fn sink(&self) -> Option<&dyn Ordered>;
@@ -4011,6 +4016,11 @@ pub trait Execute: Sync {
         state: Self::State,
     ) -> Result<Self::Output>;
     fn commit(
+        &self,
+        chunk: &StageChunk,
+        output: &mut Self::Output,
+    ) -> Result<()>;
+    fn merge(
         &self,
         chunk: &StageChunk,
         output: &mut Self::Output,
@@ -4681,7 +4691,13 @@ is an execution detail and does not change results.
   those that are missing as `u16` with a scale of 1 (lasR adds 16-bit signed
   integers with a scale of 0, V38).
 - **ST-8.** `rasterize`. Cells are computed from the points of DM-32 or
-  DM-33; a `.vrt` output follows IO-58.
+  DM-33; a `.vrt` output follows IO-58. An output with another extension than
+  `.vrt`, `.tif` and `.tiff`, in capitals or not, is refused before the run
+  (V353, OQ-316), and so is a raster that a GeoTIFF cannot hold. The raster of a
+  run is not written when `stop_if` stopped every chunk before the stage
+  (OQ-315), nor when a chunk failed in a run that keeps going and no other gave
+  a value: an earlier file stays under the name then, and a warning says that
+  none was written, as for ST-9.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
   chunk without core points (V35), nor for one of which the condition of the
   stage leaves no point (V253). The file of a run is written also when no chunk
@@ -5326,6 +5342,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V292 | GDAL writes the GeoTIFF keys of a raster from the EPSG code, with the names of the CRS and of its base and the codes of its units (keys 1026, 2049, 2054, 3076; `rasterize_metrics`), and user-defined keys for a CRS without a code of EPSG (`crs_wkt_esri_authority`) | The keys of the source, of revision 1.1 when they hold a vertical EPSG code, else the codes alone (keys 1024, 1025, 3072 or 2048, 4096), else the WKT in a `.aux.xml` (IO-56) | Names and definitions need a CRS database (D4). GDAL finds the same CRS |
 | V293 | GDAL, through which lasR creates a raster, deletes the files `.aux.xml`, `.ovr` and `.msk` beside one that it replaces (run in the reference image on GDAL 3.8.4) | The same three, once the new raster is there, but no file that the run reads (IO-56, D276) | An input is not lost |
 | V294 | The CRS of a VRT is the WKT 1 that GDAL makes (`rasterize_vrt`: without the vertical part, V22) | The WKT that is known, else the EPSG codes, with the vertical one (IO-58) | No CRS database (D4) |
+| V353 | GDAL takes the format of a raster from the extension of its name (`GDALdataset::create_file`): `.img`, `.asc` and many more, and an unknown one ends the run | GeoTIFF for `.tif` and `.tiff`, a VRT for `.vrt`; anything else is refused before the run (ST-8) | The other formats need GDAL |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5522,6 +5539,9 @@ they stay cheap:
 | OQ-246 | GeoTIFF keys of a LAS file that do harm in a raster. IO-56 said that they are copied as they are. Key 1025 with the value 2 (`PixelIsPoint`), which says nothing of points, moves the raster by half a cell in GDAL; keys that are damaged in one place make GDAL ignore them all (both run in the reference image). Options: (a) write 1 for key 1025, and for damaged keys the code, when they hold one, else nothing with a warning, as built; (b) copy them all the same. Recommendation: (a). Answered on 2026-12-24 (D277): (a) | Answered; built |
 | OQ-247 | The vertical CRS of keys that are copied. LAS files hold keys of revision 1.0, also with key 4096 (the `bcts` tiles: 3005 and 5713). GDAL 3.8 then shows the horizontal CRS alone, unless `GTIFF_REPORT_COMPD_CS=YES` is set; with revision 1.1 it shows both (run in the reference image). Options: (a) copy the revision as it is, as IO-56 said; (b) write 1.1 when key 4096 holds a code, all else copied, as for the second form of IO-56. Recommendation: (b). Answered on 2026-12-24 (D278): (b), but for the codes of GeoTIFF 1.0 (5101 to 5112 and 5171), with which GDAL finds no vertical CRS in keys of revision 1.1, asked for it or not, and with revision 1.0 the CRS of today when asked (each code from 1 to 32766 run in the reference image) | Answered; built |
 | OQ-248 | The level of Deflate for rasters, which decides their size and most of the time to write them. Measured once with `miniz_oxide` 0.9.1 on a busy machine, one thread, a tile of 512 × 512: the 1 m raster of the `bcts` tiles 27 ms and 275 KB at level 1, 78 ms and 264 KB at level 6; five metrics at 5 m, 7 ms and 194 KB, 21 ms and 158 KB. Options: (a) 6, GDAL's default, as built; (b) 1: a third of the time, 4 to 50 % more bytes. Recommendation: (a), as a raster is small beside the points it is made from; P2b-4 measures the whole run. Answered on 2026-12-24 (D279): (a) | Answered; built |
+| OQ-315 | The raster of a run whose every chunk `stop_if` stopped before the stage. EN-46 writes the raster of a run without a point, all no-data; EN-47 says that a stopped chunk gives nothing and that EN-46 does not apply to it. Options: (a) no file, as `write_las` (ST-9): built; (b) a raster of no-data on the grid of DM-27. Recommendation: (a) | Open |
+| OQ-316 | The extension of a raster that is no `.vrt`. Options: (a) only `.tif` and `.tiff`, anything else refused before the run: built; (b) a GeoTIFF under any name, with a warning. GDAL reads such a file whatever its name, but a pipeline made for lasR meant another format. Recommendation: (a) | Open |
+| OQ-317 | A run with `--keep-going` in which chunks failed and no other gave a raster a value. Options: (a) as OQ-199 for `write_las`: no file, an earlier one stays, and a warning: built; (b) a raster of no-data, which cannot be told from one of a place without points. Recommendation: (a) | Open |
 
 ## 15. References
 
@@ -7467,3 +7487,11 @@ P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
 - After the answers to its questions: what lies beside a raster that is replaced
   goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
 - New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.
+
+P2b-1b, `rasterize` on the engine (2026-12-24):
+
+- ST-8 says which extensions an output can have and when the raster of a run is
+  not written. 6.5 has two more calls of a stage, `told` and `merge`.
+- EN-12 and EN-27 are built: the estimate of a chunk counts the cells of its
+  rasters, and with `--keep-going` those that a streaming chunk gathers.
+- New: V353, OQ-315 to OQ-317.

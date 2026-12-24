@@ -283,6 +283,7 @@ fn check(seed: u64, cuts: usize) {
                         // Boxes are learned anew.
                         let plan = input.plan();
                         let settings = RunSettings {
+                            gathers: false,
                             shared_bytes: r.one(&[0, 3000, 1 << 20]),
                             cursor_points,
                             record_bytes,

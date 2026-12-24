@@ -114,6 +114,7 @@ fn how(r: &mut Rng, chunks: &Chunks) -> How {
         },
         limit,
         independent: false,
+        product: r.below(2) == 0,
     }
 }
 
