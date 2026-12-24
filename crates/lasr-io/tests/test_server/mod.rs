@@ -570,13 +570,14 @@ impl TestServer {
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Stops the server: its connections are shut down and their threads
-/// joined. A thread blocked reading a connection that its client keeps open
-/// is woken by the shutdown on Linux and macOS, but not on Windows, where it
-/// waits until the client closes the connection, or for the 120 s after
-/// which the system drops a half-closed connection. A test must therefore
-/// close its clients, or drop them, before its servers; one that does not
-/// fails here after 10 s, naming the server and the connections still open,
-/// instead of hanging.
+/// joined. On Windows that does not wake a thread that reads a connection which
+/// its client keeps open: it waits until the client closes the connection, or for
+/// the 120 s after which the system drops a half-closed one. The other systems
+/// would wake it, and are not asked to, so that a test which fails there fails
+/// everywhere. A test must therefore close its clients, or drop them, before its
+/// servers (the fields of a structure are dropped from the first to the last); one
+/// that does not fails here after 10 s, naming the server and the connections
+/// still open, instead of hanging.
 impl Drop for TestServer {
     fn drop(&mut self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
@@ -594,8 +595,13 @@ impl Drop for TestServer {
         };
         self.shared.held.notify_all();
         self.shared.granted.notify_all();
+        let how = if cfg!(windows) {
+            Shutdown::Both
+        } else {
+            Shutdown::Write
+        };
         for socket in sockets.values().flatten() {
-            let _ = socket.shutdown(Shutdown::Both);
+            let _ = socket.shutdown(how);
         }
         let deadline = Instant::now() + STOP_TIMEOUT;
         let mut stuck = Vec::new();
