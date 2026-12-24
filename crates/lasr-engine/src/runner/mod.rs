@@ -788,6 +788,15 @@ impl Chunk<'_> {
         running.get(&self.place).copied().unwrap_or_default()
     }
 
+    /// The threads of the pool for each chunk that runs just now, one at least: for a
+    /// job whose threads wait for each other, which is slower when several such jobs
+    /// share all of them (D322). What the job gives must not depend on it.
+    pub fn threads(&self) -> NonZeroUsize {
+        let running = lock(&self.shared.running).len().max(1);
+        let each = self.shared.pool.threads().get() / running;
+        NonZeroUsize::new(each).unwrap_or(NonZeroUsize::MIN)
+    }
+
     /// It took so many bytes that no estimate knew of, beside all others.
     pub(crate) fn needs_more(&self, bytes: u64) {
         if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {

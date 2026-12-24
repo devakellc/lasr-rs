@@ -2,6 +2,7 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod attributes;
+mod cloth;
 mod delete;
 mod info;
 mod matrix;
@@ -127,6 +128,9 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithCsf { parameters, class } => {
+            some(cloth::ground(setup, *parameters, *class))
+        }
         Operation::ClassifyWithSor { k, m, class } => some(noise::sor(setup, *k, *m, *class)),
         Operation::ClassifyWithIpf { radius, n, class } => {
             some(noise::ipf(setup, *radius, *n, *class))

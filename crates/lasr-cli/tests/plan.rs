@@ -321,6 +321,41 @@ fn plans_of_other_pipelines() {
             expected.insert(format!("{name}.{end}"));
         }
     }
+    // D333: a split that changes what a stage finds is told once, by the plan and by the
+    // run, which reads the points that are there.
+    for (stage, one) in [
+        ("classify_with_csf", "a cloth"),
+        ("classify_with_sor", "a threshold"),
+    ] {
+        let stages = format!(r#", {{"algoname": "{stage}"}}, {{"algoname": "summarise"}}"#);
+        let expected = format!(
+            "warning: chunks of more than 8000000 points are cut into pieces, on which results \
+             depend: stage 3, '{stage}' has {one} of its own for each piece; "
+        );
+        for (files, count) in [(r#""large/ept.json""#, 1), (r#""small/ept.json""#, 0)] {
+            let file = scratch.write("pipeline.json", pipeline(files, &stages));
+            for command in ["plan", "run"] {
+                let output = lasr(&scratch.0, &[&[command, &file], &MACHINE[..]].concat());
+                let error = String::from_utf8(output.stderr).unwrap();
+                assert_eq!(output.status.code(), Some(0), "{error}");
+                let cut = |line: &&str| line.contains("cut into pieces");
+                let found: Vec<&str> = error.lines().filter(cut).collect();
+                assert_eq!(found.len(), count, "{error}");
+                assert!(
+                    found.iter().all(|line| line.starts_with(&expected)),
+                    "{error}"
+                );
+                // The run also tells how far it is, and of tiles that hold fewer points
+                // than the hierarchy says.
+                let whole = error.contains("chunk 0 of 1,");
+                assert!(
+                    command == "run" || error.lines().count() == count,
+                    "{error}"
+                );
+                assert!(command == "plan" || whole == (count == 0), "{error}");
+            }
+        }
+    }
     let there = fs::read_dir(&golden)
         .unwrap()
         .map(|e| e.unwrap().file_name());
@@ -559,6 +594,38 @@ fn warnings_of_a_stage() {
     }
     let report = fs::read_to_string(report).unwrap();
     assert_eq!(report.matches("no field for").count(), 1, "{report}");
+}
+
+/// A name of no attribute is told by both commands, once, though the plan of the run
+/// has several chunks (ST-6).
+#[test]
+fn a_name_of_no_attribute() {
+    let scratch = Scratch::new();
+    let source = r#""synthetic/pdrf6/dataset.laz""#;
+    let stages = format!(r#", {{"algoname": "keep_attributes", "keep": ["i"]}}{SUMMARISE}"#);
+    let text = pipeline(source, &stages).replacen("\"files\"", "\"chunk\": 20, \"files\"", 1);
+    assert!(text.contains("chunk"));
+    let file = scratch.write("p.json", text);
+    let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+    for (command, options) in [("plan", &[][..]), ("run", &["--no-progress"])] {
+        let arguments = [&[command, &file, "--report", &report], options].concat();
+        let (status, _, error) = run(&arguments);
+        assert_eq!(status, Some(0), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(
+            lines[0],
+            "warning: stage 3, 'remove_attributes' with `keep`, or 'keep_attributes': the points that are read have no attribute \
+             'i' (write 'Intensity' if that is meant); it is ignored"
+        );
+        // Then what comes of it.
+        assert!(
+            lines[1].contains("no attribute 'Intensity'; it reads as 0"),
+            "{error}"
+        );
+        assert_eq!(error.matches("if that is meant").count(), 1, "{error}");
+    }
+    let report = fs::read_to_string(report).unwrap();
+    assert_eq!(report.matches("if that is meant").count(), 1, "{report}");
 }
 
 /// The plan and the run say the same of the memory of the chunks (EN-13, EN-23): what
