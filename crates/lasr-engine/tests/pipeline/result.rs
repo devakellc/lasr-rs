@@ -149,7 +149,11 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::Summarise { .. } => Some("summary"),
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
-                Operation::Rasterize { .. } if stage.output().is_some() => Some("rasterize"),
+                Operation::Rasterize { .. } | Operation::RasterizeTriangulation { .. }
+                    if stage.output().is_some() =>
+                {
+                    Some("rasterize")
+                }
                 Operation::Spikefree { .. } if stage.output().is_some() => Some("spikefree"),
                 Operation::Focal { .. } if stage.output().is_some() => Some("focal"),
                 Operation::PitFill { .. } if stage.output().is_some() => Some("pit_fill"),

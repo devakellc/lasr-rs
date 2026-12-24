@@ -161,7 +161,7 @@ fn each_point_has_its_cell_in_every_chunk() {
 
 /// A TIFF of tiles of 256 by 256 cells of `f32` that are all one tile of the file, in
 /// which the value of a cell is its number, but for the first, a NaN.
-fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
+pub(super) fn tiled(tiles: u32, size: f64, corner: [f64; 2]) -> Vec<u8> {
     let value = |at: u32| if at == 0 { f32::NAN } else { at as f32 };
     let cells: Vec<u8> = (0..256 * 256)
         .flat_map(|at| value(at).to_le_bytes())
@@ -643,7 +643,9 @@ fn a_damaged_raster_fails_the_chunk() {
 fn a_cell_beyond_the_window_has_no_value() {
     let points = [data("heights/topography.laz")];
     let taken = json!({"algoname": "transform_with", "connect": "r"});
-    let stages = json!([{"algoname": "filter"}, load(&data(BESIDE), 1), taken]);
+    // It gets the whole chunk, when all is known that its points take.
+    let whole = json!({"algoname": "nothing", "loop": true});
+    let stages = json!([whole, load(&data(BESIDE), 1), taken]);
     let input = Input::new(&points, &json!({"chunk": 60}), &stages);
     let plan = input.plan();
     let counted = Mutex::new(BTreeMap::new());
