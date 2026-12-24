@@ -16,15 +16,14 @@ use serde_json::{Value, json};
 use super::made::{Dir, Input, data, no_files, pool, run, tiles};
 
 /// The file whose cells lie 4 m beside multiples of 10 m.
-const BESIDE: &str = "raster/topo_10m_beside.tif";
+pub(super) const BESIDE: &str = "raster/topo_10m_beside.tif";
 
-fn load(file: &str, band: u32) -> Value {
+pub(super) fn load(file: &str, band: u32) -> Value {
     json!({"algoname": "load_raster", "file": file, "band": band, "uid": "r"})
 }
 
 fn take() -> Value {
-    json!({"algoname": "transform_with", "connect": "r", "operator": "=",
-           "store_in_attribute": "cell"})
+    json!({"algoname": "transform_with", "connect": "r"})
 }
 
 /// A point and the value of its cell.
@@ -228,7 +227,7 @@ fn in_deflate(cells: &[u8]) -> Vec<u8> {
 
 /// A TIFF with the bytes of these tiles, of one length, packed like this: each of the
 /// raster has those of its [`kind`], or of the only one.
-fn tiff(
+pub(super) fn tiff(
     tiles: u32,
     [width, height]: [f64; 2],
     [west, north]: [f64; 2],
@@ -299,8 +298,9 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     let of_window = 506_u64.pow(2) * 4;
     for chunk in plan.chunks().iter().filter(|chunk| plan.reads(chunk)) {
         let memory = plan.units(&chunk).unwrap().estimate.memory;
+        // Beside the cells their marks, 1.5 bytes for each.
         assert!(
-            memory > 500 * 500 * 4 && memory < of_window + (4 << 20),
+            memory > 500 * 500 * 4 && memory < of_window / 8 * 11 + (4 << 20),
             "{memory}"
         );
     }
@@ -322,7 +322,8 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     let more = both.map(|(twice, once)| twice - once).max().unwrap();
     // The needs of two stages that change points add up (EN-15): both windows have a cell
     // more on each side than the one had.
-    let of_two = 2 * 508_u64.pow(2) * 4 - of_window;
+    // The second stage has marks of its own.
+    let of_two = 2 * 508_u64.pow(2) * 11 / 2 - 506_u64.pow(2) * 11 / 2;
     assert!(more > 500 * 500 * 4 && more <= of_two, "{more}");
     let (found, bytes, ended) = looked_up(&input, 4, budget);
     assert!(ended.error.is_none(), "{:?}", ended.message);
@@ -437,7 +438,7 @@ fn a_remote_raster_takes_what_remote_points_take() {
 }
 
 /// The plan of these stages over the tiles, or why there is none, and its warnings.
-fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
+pub(super) fn planned(files: &[String], stages: Value) -> Result<Vec<String>, String> {
     let input = Input::new(files, &json!({}), &stages);
     let settings = ReadSettings::default();
     let plan = ReadPlan::new(

@@ -78,7 +78,7 @@ impl Connectable for RasterWindow {
 
     fn held(&self) -> usize {
         let values = self.values.iter().map(Vec::capacity);
-        size_of::<f32>() * values.sum::<usize>()
+        size_of::<f32>() * values.sum::<usize>() + self.complete.held()
     }
 
     fn raster(&self) -> Option<&dyn RasterView> {

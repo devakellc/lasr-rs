@@ -5866,6 +5866,98 @@
      "horizontal_epsg": 26917
     }
    }
+  ],
+  "terrain/east.laz.json": [
+   {
+    "source": "terrain/east.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 7318,
+    "bounds": [
+     273480.0112,
+     5274400.021,
+     801.324,
+     273559.9973,
+     5274479.974,
+     829.75825
+    ],
+    "scale": [
+     0.00025,
+     0.00025,
+     0.00025
+    ],
+    "offset": [
+     270000,
+     5270000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      16
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      46
+     ]
+    ]
+   }
+  ],
+  "terrain/west.laz.json": [
+   {
+    "source": "terrain/west.laz",
+    "kind": "laz",
+    "version": "1.2",
+    "point_format": 1,
+    "point_count": 6717,
+    "bounds": [
+     273400.1685,
+     5274400.003,
+     805.636,
+     273479.9848,
+     5274479.996,
+     826.948
+    ],
+    "scale": [
+     0.00025,
+     0.00025,
+     0.00025
+    ],
+    "offset": [
+     270000,
+     5270000,
+     0
+    ],
+    "crs": {
+     "horizontal_epsg": 2949,
+     "vertical_epsg": null,
+     "linear_unit": "metre"
+    },
+    "records": [
+     [
+      "LASF_Projection",
+      34735,
+      "by LAStools of rapidlasso GmbH",
+      16
+     ],
+     [
+      "laszip encoded",
+      22204,
+      "by laszip of LAStools (260326)",
+      46
+     ]
+    ]
+   }
   ]
  }
 }

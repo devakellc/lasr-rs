@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use lasr_algo::{Change, Descriptors, StageFilter, attributes};
-use lasr_core::attribute::canonical;
+use lasr_algo::{Descriptors, StageFilter};
 use lasr_core::cloud::{GpsTimeType, Header};
 use lasr_core::{Crs, Schema};
 use lasr_io::las::{LasContent, LasOptions, LasPlan, TimedSource};
@@ -17,10 +16,11 @@ use lasr_io::{
 
 use super::write::BUFFER;
 use super::{WriteError, WriteWarning};
+use crate::describe::replaces_gps_times;
 use crate::output::OutputPath;
 use crate::pipeline::{Operation, Pipeline, Stage, StageName};
 use crate::plan::Chunk;
-use crate::reads::ReadPlan;
+use crate::reads::{self, ReadPlan};
 use crate::run::TileTimes;
 use crate::runner::WAITING_MEMORY;
 
@@ -235,7 +235,6 @@ impl<'c> LasOutputs<'c> {
 
     /// The `write_las` stages, with what the stages before each do.
     fn writers(&self, reads: &ReadPlan<'_>) -> Result<Vec<Writer<'c>>, WriteError> {
-        let gps = canonical::GPS_TIME;
         let mut crs = self.catalog.crs().cloned();
         let mut all_set = false;
         let mut changed: Vec<String> = Vec::new();
@@ -279,8 +278,7 @@ impl<'c> LasOutputs<'c> {
                     changed.push(name.clone());
                 }
             }
-            let sets_all = attributes.writes.contains(gps.name()) && stage.filter().is_empty();
-            all_set |= sets_all || attributes.removes.contains(gps.name());
+            all_set |= replaces_gps_times(stage, attributes);
         }
         Ok(found)
     }
@@ -548,9 +546,9 @@ impl<'c> LasOutputs<'c> {
         };
         let of_chunk = reads.chunk_schema(chunk)?;
         let mut schema = Schema::clone(of_chunk.schema.schema());
-        for (index, stage) in self.pipeline.stages()[..writer.stage].iter().enumerate() {
+        for index in 0..writer.stage {
             // What cannot be done is an error of the plan of the run.
-            if let Ok(change) = change(stage, &schema) {
+            if let Ok(change) = reads::change(self.pipeline, index, &schema, Descriptors::AllRead) {
                 let _ = change.apply_to_schema(&mut schema);
             }
             if let Some(matrix) = self.pipeline.moves_by(index) {
@@ -671,22 +669,6 @@ fn sizes(file: &LasFile<'_>, width: u64) -> (u64, u64, u64, u64) {
     let encoding = file.plan.encoding_memory() + run * (width + list);
     let record = u64::from(file.plan.record_length());
     (encoding, width + record, record, run)
-}
-
-/// What a stage does to the attributes of points of this schema.
-fn change(stage: &Stage, schema: &Schema) -> Result<Change, lasr_algo::AttributeError> {
-    let all = Descriptors::AllRead;
-    match stage.operation() {
-        Operation::EditAttribute { attribute, .. } => {
-            attributes::plan_edit(schema, attribute, stage.filter().is_empty(), all)
-        }
-        Operation::AddAttribute(added) => attributes::plan_add(schema, added, all),
-        Operation::RemoveAttributes(names) => attributes::plan_remove(schema, names, all),
-        Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, all),
-        Operation::AddRgb => Ok(attributes::plan_add_rgb(schema)),
-        Operation::RemoveRgb => Ok(attributes::plan_remove_rgb(schema)),
-        _ => Ok(Change::default()),
-    }
 }
 
 /// The warnings of a run: each thing once, however many files it is true of.
