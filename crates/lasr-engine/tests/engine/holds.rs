@@ -105,7 +105,7 @@ fn a_signal_after_the_last_chunk_leaves_all_files_of_the_run_or_none() {
         (("result", 1), [2, 2]),
     ] {
         let two = json!([
-            {"algoname": "filter"}, {"algoname": "filter"}, {"algoname": "summarise"},
+            {"algoname": "filter"}, {"algoname": "summarise"}, {"algoname": "filter"},
         ]);
         let input = Input::new(&tiles(), &json!({}), &two);
         let plan = input.plan();

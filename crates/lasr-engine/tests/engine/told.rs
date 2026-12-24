@@ -193,6 +193,24 @@ fn warnings_of_the_catalog_are_reported_once() {
     assert_eq!(listed(&report), texts);
 }
 
+/// What was tolerated when a source was opened is told once, whatever the number of
+/// chunks that read it.
+#[test]
+fn a_hierarchy_that_is_not_used_is_told_once() {
+    let path = super::golden::path("tests/golden/copc/made/damaged/page-cycle.copc.laz");
+    let path = path
+        .to_str()
+        .unwrap()
+        .trim_start_matches(r"\\?\")
+        .to_owned();
+    let input = Input::new(&[path], &json!({}), &one_stage());
+    let (ended, texts, report) = told(&input, Needs::default(), NOTHING, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let of_it = texts.iter().filter(|text| text.contains("hierarchy"));
+    assert_eq!(of_it.count(), 1, "{texts:?}");
+    assert_eq!(listed(&report), texts);
+}
+
 /// IO-1: a file that may have been written again is told of at the end.
 #[test]
 #[cfg(feature = "remote")]
