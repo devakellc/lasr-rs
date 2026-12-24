@@ -154,6 +154,33 @@ fn a_point_at_the_limit_is_not_ground() {
 }
 
 #[test]
+fn triangles_shorter_than_the_spacing_are_not_refined() {
+    let [a, b, c] = [[0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]];
+    for corners in [[a, b, c], [b, c, a], [c, a, b]] {
+        assert!((longest2(corners) - 5.0).abs() < 1e-12);
+    }
+    // Four points around the corner of four cells of 10, the last, a little
+    // higher, in the triangle of the others; and two that make the box.
+    let columns = [
+        vec![990, 1010, 990, 1001, 0, 2000],
+        vec![990, 990, 1020, 1001, 0, 2000],
+        vec![0, 0, 0, 10, 50, 50],
+    ];
+    let ground = |spacing| {
+        let p = Parameters {
+            angle: 89.0,
+            res: 20.0,
+            spacing,
+            max_iter: 9,
+            ..Parameters::default()
+        };
+        of(&columns, scales(0.01), None, &p).ground
+    };
+    assert_eq!(ground(10.0), [0, 1, 2]);
+    assert!(ground(0.1).starts_with(&[0, 1, 2, 3]));
+}
+
+#[test]
 fn three_vertices_are_enough_for_an_outlier() {
     let columns = [vec![0, 30, 60, 30], vec![0, 60, 0, 20], vec![0, 0, 0, 40]];
     let p = Parameters {

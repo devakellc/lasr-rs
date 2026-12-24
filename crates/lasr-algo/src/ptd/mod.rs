@@ -588,13 +588,7 @@ impl<'a> Ground<'a> {
             let name = self.names[(v - OUTER) as usize];
             self.vertices[name as usize].at
         });
-        let [a, b, c] = corners;
-        let square = |p, q| {
-            let way = less(p, q);
-            dot(way, way)
-        };
-        let longest = square(a, b).max(square(b, c)).max(square(c, a));
-        if longest < parameters.spacing * parameters.spacing {
+        if longest2(corners) < parameters.spacing * parameters.spacing {
             self.done[i] = true;
             return;
         }
@@ -753,6 +747,15 @@ fn ring([least, greatest]: [[f64; 2]; 2], parameters: &Parameters) -> Vec<[f64; 
         ring.push([greatest[0] + random.half(), y]);
     }
     ring
+}
+
+/// The square of the longest side of a triangle in space.
+fn longest2([a, b, c]: [[f64; 3]; 3]) -> f64 {
+    let square = |p, q| {
+        let way = less(p, q);
+        dot(way, way)
+    };
+    square(a, b).max(square(b, c)).max(square(c, a))
 }
 
 /// How far a point is from the plane of a triangle in space, and the largest

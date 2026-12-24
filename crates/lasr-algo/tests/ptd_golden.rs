@@ -70,12 +70,17 @@ fn the_classes_are_those_of_lasr_where_no_point_lies_on_a_side() {
             }
         }
         let differ: Vec<usize> = (0..x.len()).filter(|&p| got[p] != set.classes[p]).collect();
-        // lasR forgets the first seed, the westernmost (V335).
-        let west = *x.iter().min().unwrap();
+        // lasR forgets the first seed, the westernmost (V335), which lies in the
+        // first cells of `res`.
+        let west = set.scaling[0].coordinate(*x.iter().min().unwrap());
         assert!(differ.len() <= 1, "{}: {differ:?}", set.name);
         for p in differ {
             assert!(got[p] != 1 && set.classes[p] == 1, "{}: {p}", set.name);
-            assert!(x[p] - west < 2000, "{}: {p}", set.name);
+            assert!(
+                set.scaling[0].coordinate(x[p]) - west < set.parameters.res,
+                "{}: {p}",
+                set.name
+            );
         }
         got.iter().for_each(|&c| seen[usize::from(c)] += 1);
     }
