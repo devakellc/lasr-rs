@@ -33,7 +33,7 @@ const NOT_YET: [&str; 3] = [
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
 const LEAST: (usize, usize) = (157, 23);
-const LEAST_LARGE: (usize, usize) = (125, 24);
+const LEAST_LARGE: (usize, usize) = (124, 25);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -56,6 +56,23 @@ const WITHIN: [&str; 6] = [
     "svd_letters",
     "svd_nearest",
     "svd_sphere",
+];
+
+/// Records of `labels.laz` of `crowns_label` with the numbers that lasR stores in them:
+/// each point lies exactly as near to a cell of one tree as to one of another (V447).
+const TIES: [(usize, i32); 12] = [
+    (3841, 9400),
+    (3991, 3300),
+    (4510, 900),
+    (9798, 9900),
+    (12578, 1600),
+    (19264, 15200),
+    (24807, 13700),
+    (28290, 9400),
+    (28583, 900),
+    (30196, 15200),
+    (30453, 15200),
+    (36829, 5300),
 ];
 
 fn repository() -> PathBuf {
@@ -264,6 +281,14 @@ impl Case<'_> {
         assert_eq!(counted, count, "{id}: {name}");
         let start = number(96) as usize;
         let mut records = bytes[start..start + count as usize * length].to_vec();
+        if id == "crowns_label" {
+            // The number of the tree ends a record. With these every byte is that of lasR.
+            for (record, number) in TIES {
+                let place = &mut records[(record + 1) * length - 4..][..4];
+                assert_ne!(place, number.to_le_bytes(), "{id}: {name}: {record}");
+                place.copy_from_slice(&number.to_le_bytes());
+            }
+        }
         let mut key = "records_sha256";
         if self.names(name, "order") {
             let mut sorted: Vec<&[u8]> = records.chunks_exact(length).collect();
@@ -501,6 +526,22 @@ fn a_cloth_finds_the_ground() {
         assert_eq!((status, printed.as_str()), (Some(2), ""), "{error}");
         let expected = "'classify_with_csf': `time_step` must be a number above 0";
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+/// A COPC file of few points needs little memory, however many threads there are, and
+/// the run does not say that it had too little (IO-66).
+#[test]
+fn a_small_copc_file_has_enough_memory() {
+    let scratch = Scratch::new();
+    let output = in_json(Path::new(&scratch.at("a.copc.laz")));
+    let stages = format!(r#", {{"algoname": "write_las", "output": {output}}}"#);
+    let file = scratch.pipeline(&[&data("synthetic/pdrf6/dataset.las")], &stages);
+    let few = ["--threads", "8", "--memory", "100M"];
+    for options in [few, ["--threads", "36", "--memory", "512M"]] {
+        let (status, _, error) = run(&[&["run", &file, "--no-progress"], &options[..]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        assert!(!error.contains("more than there was"), "{error}");
     }
 }
 

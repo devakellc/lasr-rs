@@ -23,7 +23,9 @@ use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::{Description, Names, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, PixelMethod, Stage, StageName, is_coordinate};
+use crate::pipeline::{
+    Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
+};
 use crate::plan::{Chunk, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
@@ -263,7 +265,7 @@ pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     let stages = plan.pipeline.stages().iter().enumerate();
     let mut crowns =
         stages.filter(|(_, stage)| matches!(stage.operation(), Operation::RegionGrowing { .. }));
-    let taken = crowns.find_map(|(maker, _)| Some((plan.takers(maker).next()?, maker)));
+    let taken = crowns.find_map(|(maker, _)| Some((plan.pipeline.takers(maker).next()?, maker)));
     match taken {
         Some((stage, maker)) if chunks > 1 => Err(ReadError::Crowns {
             stage: name(plan.pipeline, stage),
@@ -360,8 +362,9 @@ pub(super) fn rasters(
             });
         }
         let mut crs = None;
-        for taker in plan.takers(index) {
-            if plan.pipeline.stages()[taker].operation().makes_raster()
+        for taker in plan.pipeline.takers(index) {
+            let links = plan.pipeline.stages()[taker].operation().links();
+            if (links.makes == Some(ProductKind::Raster) || links.at_end)
                 && let Some(reason) = file.grid().beside()
             {
                 return Err(ReadError::RasterGrid {
@@ -521,11 +524,15 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
             keep_buffer,
             pdrf,
             gps_time_type: None,
+            copc,
             ..
         } = stage.operation()
-            && pdrf
-                .and_then(PointFormat::new)
-                .is_none_or(PointFormat::has_gps_time)
+            // The formats of a COPC file all have times, whatever `pdrf` they are
+            // promoted from (IO-69).
+            && (copc.is_some()
+                || pdrf
+                    .and_then(PointFormat::new)
+                    .is_none_or(PointFormat::has_gps_time))
         {
             writers.push(TimedWriter {
                 stage: index,
@@ -930,7 +937,8 @@ pub(super) fn outputs(
         let output = stage.output().filter(|_| stage.operation().takes_output());
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
-            let is_raster = stage.operation().makes_raster();
+            let is_raster = stage.operation().makes_raster()
+                || matches!(stage.operation(), Operation::WriteCog { .. });
             let is_points = matches!(stage.operation(), Operation::WriteLas { .. });
             let is_vrt = Path::new(output)
                 .extension()

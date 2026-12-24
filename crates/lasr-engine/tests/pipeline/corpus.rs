@@ -5,8 +5,8 @@ use std::num::NonZeroUsize;
 use lasr_algo::focal::Function;
 use lasr_algo::pit_fill::Parameters;
 use lasr_engine::pipeline::{
-    CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
-    Pipeline, PixelMethod, Query, Stage, StopCondition, Windows, stages,
+    CatalogOptions, Cloth, CopcOptions, Densification, Document, Extreme, Operation, Operator,
+    Options, Pipeline, PixelMethod, Query, Stage, StopCondition, Windows, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -192,6 +192,9 @@ fn construct(json: &Value) -> Stage {
         "load_raster" => {
             let band = take("band").as_u64().unwrap().try_into().unwrap();
             stages::load_raster(string(take("file")), band)
+        }
+        "write_cog" => {
+            stages::write_cog(string(take("connect")), output, string(take("resampling")))
         }
         "load_matrix" => {
             let matrix = numbers(take("matrix")).try_into().unwrap();
@@ -796,8 +799,12 @@ fn constructors_check_their_arguments() {
         ),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
-            stages::write_las("a.copc.laz", &[], false, None, None),
-            "phase 5",
+            stages::write_las("a.copc.laz", &[], false, Some(2), None),
+            "has `version` 4",
+        ),
+        (
+            stages::write_copc("a.laz", &[], false, CopcOptions::default()),
+            "must end with `.copc.laz`",
         ),
         // LASlib would write text, or LAS bytes into `a.txt` (V226).
         (
@@ -825,7 +832,15 @@ fn constructors_check_their_arguments() {
 /// The extension counts in any case, as for LASlib.
 #[test]
 fn write_las_writes_las_and_laz() {
-    for output in ["a.las", "A.LAZ", "o/*.las", "a.copc.las", ".las"] {
+    for output in [
+        "a.las",
+        "A.LAZ",
+        "o/*.las",
+        "a.copc.las",
+        ".las",
+        "a.copc.laz",
+        "*.COPC.LAZ",
+    ] {
         assert!(stages::write_las(output, &[], false, None, None).is_ok());
     }
 }

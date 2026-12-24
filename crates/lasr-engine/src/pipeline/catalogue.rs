@@ -48,14 +48,10 @@ const USER_CODE: Unsupported = Unsupported::NotPlanned("it runs R or Python code
 /// `type`.
 pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an object of R");
 
-/// Of `write_las` to a `.copc.laz` file.
-pub(super) const COPC: Unsupported = Unsupported::Planned(5);
-
 /// Why the stage of this `algoname`, which is none of those supported, is
 /// refused: the table of section 8.
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
-        "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),
         "write_pcd" => Unsupported::Deferred("PCD files"),

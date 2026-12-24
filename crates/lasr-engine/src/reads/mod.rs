@@ -330,7 +330,8 @@ fn needs(
 /// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
 /// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
 /// none. They do not go by the buffer, and are the same when a chunk is split. A filter in
-/// whose raster `local_maximum` finds the tops of trees counts as one that is written.
+/// whose raster `local_maximum` finds the tops of trees, or `region_growing` lets crowns
+/// grow, counts as one that is written.
 fn cells_beyond(
     pipeline: &Pipeline,
     catalog: &Catalog,
@@ -344,12 +345,19 @@ fn cells_beyond(
             stage.operation(),
             Operation::Focal { .. } | Operation::PitFill { .. }
         );
-        // So do those among whose cells tops of trees are, which one chunk owns each.
-        let has_tops = pipeline.stages().iter().enumerate().any(|(taker, stage)| {
-            matches!(stage.operation(), Operation::LocalMaximum { .. })
-                && pipeline.connection(taker, ConnectKey::Connect) == Some(index)
+        // So do those among whose cells tops of trees are, which one chunk owns each, and
+        // those in which crowns grow, whose raster has the same cells.
+        let has_trees = pipeline.stages().iter().enumerate().any(|(taker, stage)| {
+            let key = match stage.operation() {
+                Operation::LocalMaximum { .. } => ConnectKey::Connect,
+                Operation::RegionGrowing { .. } => ConnectKey::Connect1,
+                _ => return false,
+            };
+            pipeline.connection(taker, key) == Some(index)
         });
-        let is_merged = has_tops || description.product == Product::Raster(Files::Merged);
+        let is_merged = has_trees
+            || description.product == Product::Raster(Files::Merged)
+            || pipeline.taken_at_end(index).is_some();
         // Behind a matrix a run has one chunk (D251).
         let is_moved = pipeline.moved_before(index).is_some();
         let (true, true, false, Some(res)) = (is_filter, is_merged, is_moved, cells[index]) else {
@@ -645,8 +653,7 @@ impl<'c> ReadPlan<'c> {
     /// together stay within an eighth of the budget, the smallest needs first, and more
     /// while they stay within 256 MiB. Warns of a file whose need has no room.
     fn store_blocks(&mut self) -> Vec<ReadWarning> {
-        let is_taken =
-            |stage: &usize| self.rasters[*stage].is_some() && self.pipeline.is_taken(*stage);
+        let is_taken = |stage: &usize| self.rasters[*stage].is_some() && self.is_read(*stage);
         let taken: Vec<usize> = (0..self.rasters.len()).filter(is_taken).collect();
         let all: Vec<_> = taken.iter().map(|&stage| self.blocks(stage)).collect();
         let settings = &self.sources.settings().scheduler;
@@ -808,6 +815,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::Hulls
             | Operation::LocalMaximum { .. }
             | Operation::RegionGrowing { .. }
+            | Operation::WriteCog { .. }
             | Operation::Spikefree { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
@@ -842,13 +850,10 @@ impl<'c> ReadPlan<'c> {
         })
     }
 
-    /// The stages that take the product of one.
-    fn takers(&self, stage: usize) -> impl Iterator<Item = usize> + '_ {
-        let all = 0..self.pipeline.stages().len();
-        all.filter(move |taker| {
-            let mut taken = self.pipeline.connections(*taker).iter();
-            taken.any(|&(_, from)| from == stage)
-        })
+    /// Whether chunks read the raster file of a stage: a later stage takes it, in each
+    /// chunk or for the run.
+    fn is_read(&self, stage: usize) -> bool {
+        self.pipeline.takers(stage).next().is_some()
     }
 
     /// Where the points of a chunk, and those less than `reach` beside its core region,
@@ -871,8 +876,8 @@ impl<'c> ReadPlan<'c> {
                 .map(|(a, b)| [a[0].min(b[0]), a[1].max(b[1])]);
         }
         let heights = heights.filter(|z| z[0] <= z[1]);
-        let alone = (!self.pipeline.is_taken(stage)).then_some(stage);
-        let all = self.takers(stage).chain(alone);
+        let alone = (!self.is_read(stage)).then_some(stage);
+        let all = self.pipeline.takers(stage).chain(alone);
         all.filter_map(move |at| {
             let mut place = (core?, heights);
             for matrix in (0..at).filter_map(|before| self.pipeline.moves_by(before)) {
@@ -903,7 +908,7 @@ impl<'c> ReadPlan<'c> {
             return 0;
         };
         let area = self.raster_area(stage, chunk);
-        let area = area.filter(|_| self.pipeline.is_taken(stage));
+        let area = area.filter(|_| self.is_read(stage));
         area.map_or(0, |area| file.window_bytes(area))
     }
 
@@ -1238,6 +1243,12 @@ impl<'c> ReadPlan<'c> {
             }
             _ => false,
         })
+    }
+
+    /// Whether the chunk of this place gets to a stage and is not stopped before it.
+    pub(crate) fn gets_to(&self, place: usize, stage: usize) -> bool {
+        let chunk = self.chunks.get(place);
+        chunk.is_some_and(|chunk| self.stopped_at(&chunk).is_none_or(|at| at > stage))
     }
 
     /// Whether points of a chunk are read: a stage needs them, before the one
@@ -1703,7 +1714,7 @@ impl<'c> ReadPlan<'c> {
         // Each window of a raster file, and one while it is read.
         let stages = 0..self.rasters.len().min(stopped);
         let (mut windows, mut reading) = (0, 0);
-        for stage in stages.filter(|stage| self.pipeline.is_taken(*stage)) {
+        for stage in stages.filter(|stage| self.is_read(*stage)) {
             if let Some(file) = &self.rasters[stage] {
                 windows += self.window_bytes(stage, chunk);
                 reading = file.reading_bytes().max(reading);

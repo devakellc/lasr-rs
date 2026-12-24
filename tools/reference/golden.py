@@ -70,15 +70,15 @@ CORPUS = REPO / "tests" / "corpus"
 CELLS = CORPUS / "cells"
 GOLDEN = REPO / "tests" / "golden"
 # Directories of tests/golden that other steps write (grid: grid_cases.py;
-# copc: copc.py; crowns: crown_cases.py; csf: csf_cases.py; delaunay:
+# cog: cog.py; copc: copc.py; crowns: crown_cases.py; csf: csf_cases.py; delaunay:
 # delaunay_cases.py; geojson: geojson.py and the tests of lasr-io; geotiff:
 # geotiff.py; geotiff_read: geotiff_read.py; index: index_cases.py; info: info.py
 # and the tests of lasr-cli; inputs: inputs.py; lax: lax.py; laz: laz.py; noise:
 # noise.py; outline: outline.py; plan: the tests of lasr-cli; raster_filters:
 # raster_filter_cases.py; shape: shape.py; tops: tops.py; voxels: voxels.py; written: written.py).
 # This script neither compares nor removes them.
-OTHER_STEPS = ("copc", "crowns", "csf", "delaunay", "geojson", "geotiff",
-               "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
+OTHER_STEPS = ("cog", "copc", "crowns", "csf", "delaunay", "geojson",
+               "geotiff", "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
                "noise", "outline", "plan", "raster_filters", "shape", "tops",
                "transform_with", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}

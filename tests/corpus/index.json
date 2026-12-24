@@ -581,6 +581,15 @@
           "fields": [
             "tops.geojson#z"
           ]
+        },
+        {
+          "ids": [
+            "V447"
+          ],
+          "touches": "points as near to one tree as to another",
+          "fields": [
+            "labels.laz#attribute:tree_id"
+          ]
         }
       ]
     },

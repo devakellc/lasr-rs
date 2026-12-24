@@ -39,7 +39,6 @@ pub(super) struct Crowns {
     parameters: Parameters,
     /// The name of the band, that of the raster in which they grow, as in lasR.
     name: Vec<String>,
-    res: f64,
     /// Which chunks can own the same tree.
     owners: Owners,
     /// Where the cells of the chunks wait that have a file each, once prepared.
@@ -106,12 +105,12 @@ impl Crowns {
             ));
         }
         // Those of a file are on a grid of the run, as the plan has checked.
-        let res = setup.plan().cell(setup.index());
-        let res = res.ok_or(Error::Misused("a raster without cells"))?;
+        if setup.plan().cell(setup.index()).is_none() {
+            return Err(Error::Misused("a raster without cells").into());
+        }
         Ok(Some(Self {
             parameters,
             name: pipeline.bands(setup.index()),
-            res,
             owners: Owners::of(setup.plan()),
             waiting: None,
         }))
@@ -119,10 +118,6 @@ impl Crowns {
 
     pub(super) fn names(&self) -> &[String] {
         &self.name
-    }
-
-    pub(super) fn res(&self) -> f64 {
-        self.res
     }
 
     /// The bytes that a chunk needs for the cells of its window, those around its region
@@ -237,8 +232,7 @@ impl Crowns {
     /// Keeps the cells of a chunk for its file. Gives their place.
     pub(super) fn wait(&self, store: &Store) -> Result<u64, Error> {
         let waiting = self.waiting()?;
-        let grid = store.layout().grid();
-        let all = u64::from(grid.nrows()) * u64::from(grid.ncols()) * SIZE;
+        let all = waiting_bytes(store.layout().grid());
         let first = waiting.end.fetch_add(all, Ordering::Relaxed);
         // Without its space no chunk can go on.
         let written = waiting.write(store, first);
@@ -442,6 +436,11 @@ struct Waiting {
     file: ScratchFile,
     /// The end of what is given away.
     end: AtomicU64,
+}
+
+/// What the cells of a file with this grid take while they wait.
+pub(super) fn waiting_bytes(grid: &Grid) -> u64 {
+    u64::from(grid.nrows()) * u64::from(grid.ncols()) * SIZE
 }
 
 /// The rows and columns of the grid that a tile holds, and the cells before it.
