@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
     CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
-    Pipeline, PixelMethod, Query, Stage, StopCondition, stages,
+    Pipeline, PixelMethod, Query, Stage, StopCondition, Windows, stages,
 };
 use lasr_io::Location;
 use serde_json::{Value, json};
@@ -251,6 +251,35 @@ fn construct(json: &Value) -> Stage {
             let [n, class] = ["n", "class"].map(|k| whole(take(k)));
             let (n, class) = (n.try_into().unwrap(), class.try_into().unwrap());
             stages::classify_with_ivf(&res, n, class, &filter)
+        }
+        "local_maximum" => {
+            let windows = match json.get("ws_lut") {
+                Some(_) => {
+                    take("ws");
+                    let table = numbers(take("ws_lut"));
+                    let [min, step] = ["ws_lut_min", "ws_lut_step"].map(|k| number(take(k)));
+                    Windows::table(min, step, table)
+                }
+                None => Windows::fixed(number(take("ws"))),
+            };
+            let (windows, min_height) = (windows.unwrap(), number(take("min_height")));
+            if json.get("connect").is_some() {
+                assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+                stages::local_maximum_raster(string(take("connect")), windows, min_height, output)
+            } else {
+                let attribute = string(take("use_attribute"));
+                let record = boolean(take("record_attributes"));
+                let store = Some(string(take("store_in_attribute"))).filter(|s| !s.is_empty());
+                stages::local_maximum(
+                    windows, min_height, &filter, output, attribute, record, store,
+                )
+            }
+        }
+        "region_growing" => {
+            let [raster, seeds] = ["connect1", "connect2"].map(|key| string(take(key)));
+            let limits = ["th_tree", "th_seed", "th_cr", "max_cr"];
+            let [tree, seed, mean, most] = limits.map(|key| number(take(key)));
+            stages::region_growing(raster, seeds, tree, seed, mean, most, output)
         }
         "sort" => stages::sort_points(boolean(take("spatial"))),
         "classify_with_csf" => {

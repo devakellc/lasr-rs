@@ -9,7 +9,7 @@ use lasr_algo::crowns::{NONE, Parameters, Seed, grow};
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
-use lasr_engine::pipeline::Operation;
+use lasr_engine::pipeline::{ConnectKey, Operation};
 use lasr_engine::plan::{self, Chunk, Chunks};
 use lasr_engine::platform::Signal;
 use lasr_engine::raster::{Layout, Merge, MergedCells, Patch, RasterWindow};
@@ -136,6 +136,30 @@ impl Execute for Tops<'_> {
     }
 }
 
+/// The centre of a cell and its value.
+type Taken = ([f64; 2], f32);
+
+/// The stage in the place of `transform_with`: keeps the cells that it is given.
+struct Takes<'t> {
+    to: &'t Mutex<Vec<Taken>>,
+}
+
+impl Execute for Takes<'_> {
+    no_points!();
+
+    fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+        let raster = chunk.connected_raster(ConnectKey::Connect)?;
+        let mut to = self.to.lock().unwrap();
+        for row in raster.rows() {
+            for col in raster.cols() {
+                let cell = Cell { row, col };
+                to.push((raster.centre(cell), raster.value(0, cell).unwrap_or(NODATA)));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Where the heights of a run come from.
 #[derive(Clone, Copy)]
 enum From {
@@ -152,6 +176,10 @@ struct Runs<'t> {
     way: Way,
     fails: Fails<'t>,
     interrupted: &'t (dyn Fn() -> bool + Sync),
+    /// The cells that the stage in the place of `transform_with` takes.
+    taken: Option<&'t Mutex<Vec<Taken>>>,
+    /// Whether the tops are those that the stage itself finds, and not `tops`.
+    finds: bool,
 }
 
 impl Runs<'_> {
@@ -162,6 +190,8 @@ impl Runs<'_> {
             way,
             fails: &|_| false,
             interrupted: &|| false,
+            taken: None,
+            finds: false,
         }
     }
 
@@ -183,11 +213,12 @@ impl Runs<'_> {
                         of,
                     }))
                 }
-                (Operation::LocalMaximum { .. }, _) => Some(Own::new(Tops {
+                (Operation::LocalMaximum { .. }, _) if !self.finds => Some(Own::new(Tops {
                     tops: self.tops,
                     chunks: plan.chunks(),
                     fails: self.fails,
                 })),
+                (Operation::TransformWith { .. }, _) => self.taken.map(|to| Own::new(Takes { to })),
                 _ => None,
             }
         });
@@ -450,6 +481,141 @@ fn crowns_of_chunks_are_those_of_one_with_the_numbers_of_the_features() {
             files = Some(made.files);
         }
     }
+}
+
+/// Of two equal trees in a cell the first has the crown in every chunk that sees them,
+/// though each chunk owns one of the two.
+#[test]
+fn equal_trees_at_the_edge_of_two_chunks_have_the_crown_of_the_first() {
+    let catalog = json!({"chunk": 20.5, "buffer": 18});
+    let dir = Dir::new();
+    let text = document(&catalog, &dir.text("a.tif"));
+    let grid = grid_of(&text);
+    let mut tops = tops_of(bumps, &grid);
+    let input = Input::of(text.as_bytes());
+    let plan = input.plan();
+    let chunks = plan.chunks();
+    // Before those that are there and after them, 0.45 to each side of the centres.
+    let beside = |by: f64| tops.iter().map(move |&[x, y, z]| [x + by, y + by, z]);
+    let (before, after): (Vec<_>, Vec<_>) = (beside(0.45).collect(), beside(-0.45).collect());
+    tops = [before, tops, after].concat();
+    let third = tops.len() / 3;
+    let shared = (0..third)
+        .filter(|&top| owner(chunks, tops[top]) != owner(chunks, tops[top + 2 * third]))
+        .count();
+    assert!(shared > 2, "{shared}");
+    let numbers = numbers(chunks, &tops);
+    let crowns = alone(bumps, &grid, &tops).into_iter();
+    let expected: Vec<f32> = crowns
+        .map(|top| top.map_or(NODATA, |top| numbers[top]))
+        .collect();
+    let first: BTreeSet<_> = numbers[..third].iter().map(|&n| n as u32).collect();
+    let shown = expected.iter().filter(|&&n| n != NODATA);
+    assert!(shown.clone().all(|&n| first.contains(&(n as u32))));
+    let made = Runs::new(From::Function(bumps), &tops, WAYS[3]).made(&text, &dir);
+    let made = made.well();
+    assert!(made.image("a.tif").bands[0].1 == expected);
+    let told = format!("{} trees have no crown", 2 * third);
+    assert!(warned(&made)[0].contains(&told), "{:?}", warned(&made));
+}
+
+/// What a later stage takes from a run of one chunk: the cells and the file have the same
+/// numbers, whether the stage writes the file or not.
+#[test]
+fn a_later_stage_takes_the_numbers_of_the_file() {
+    let grid = grid_of(&document(&json!({}), "a.tif"));
+    let tops = tops_of(bumps, &grid);
+    let run = |output: &str, dir: &Dir| {
+        let output = if output.is_empty() {
+            String::new()
+        } else {
+            dir.text(output)
+        };
+        let mut stages = stages(json!(output));
+        stages[2]["uid"] = json!("c");
+        stages.as_array_mut().unwrap().push(json!({
+            "algoname": "transform_with", "connect": "c", "operator": "=",
+            "store_in_attribute": "tree", "bilinear": false}));
+        // The disc leaves trees beside it, whose crowns reach into it.
+        let center = grid.centre(Cell {
+            row: grid.nrows() / 2,
+            col: grid.ncols() / 2,
+        });
+        let mut document: Value =
+            serde_json::from_slice(&text(&tiles(), &json!({}), &stages)).unwrap();
+        let reader = document["pipeline"][1].as_object_mut().unwrap();
+        reader.extend(
+            json!({"xcenter": [center[0]], "ycenter": [center[1]], "radius": [12.3]})
+                .as_object()
+                .unwrap()
+                .clone(),
+        );
+        let taken = Mutex::new(Vec::new());
+        let mut runs = Runs::new(From::Function(bumps), &tops, WAYS[1]);
+        runs.taken = Some(&taken);
+        let made = runs.made(&document.to_string(), dir).well();
+        (made, taken.into_inner().unwrap())
+    };
+    let dir = Dir::new();
+    let (made, taken) = run("a.tif", &dir);
+    let image = made.image("a.tif");
+    let [west, north, res] = image.origin;
+    let mut compared = 0;
+    for &([x, y], value) in &taken {
+        let (col, row) = ((x - west) / res, (north - y) / res);
+        if col < 0.0 || row < 0.0 || col as u64 >= image.size[0] || row as u64 >= image.size[1] {
+            continue;
+        }
+        let shown = image.bands[0].1[(row as u64 * image.size[0] + col as u64) as usize];
+        // The cells of the file end at the circle.
+        if shown != NODATA {
+            assert_eq!(value, shown, "{x} {y}");
+            compared += 1;
+        }
+    }
+    let shown = image.bands[0].1.iter().filter(|&&v| v != NODATA).count();
+    assert!(compared == shown && shown > 200, "{compared} of {shown}");
+    let owned = |[x, y]: [f64; 2]| {
+        let centre = [
+            west + image.size[0] as f64 / 2.0 * res,
+            north - image.size[1] as f64 / 2.0 * res,
+        ];
+        (x - centre[0]).hypot(y - centre[1])
+    };
+    assert!(taken.iter().any(|&(at, v)| v != NODATA && owned(at) > 13.0));
+    // One number for each tree, and none without a tree.
+    let numbers: BTreeSet<u32> = taken
+        .iter()
+        .filter(|t| t.1 != NODATA)
+        .map(|t| t.1 as u32)
+        .collect();
+    assert!((*numbers.last().unwrap() as usize) < tops.len());
+    let (made, alone) = run("", &Dir::new());
+    assert!(made.ended.results.is_empty());
+    assert_eq!(alone, taken);
+}
+
+/// The numbers are known when all chunks have ended (D387).
+#[test]
+fn a_run_of_several_chunks_says_how_to_take_crowns() {
+    let mut stages = stages(json!(""));
+    stages[2]["uid"] = json!("c");
+    stages.as_array_mut().unwrap().push(json!({
+        "algoname": "transform_with", "connect": "c", "operator": "=",
+        "store_in_attribute": "tree", "bilinear": false}));
+    let input = Input::of(&text(&tiles(), &json!({"chunk": 20}), &stages));
+    let refused = input.try_plan().err().unwrap().to_string();
+    assert!(refused.contains("stage 6, 'transform_with': it takes the numbers of trees from stage 5, 'region_growing'"), "{refused}");
+    assert!(
+        refused.contains("take them in a second run by `load_raster`"),
+        "{refused}"
+    );
+    // The automatic split leaves the one chunk whole.
+    assert!(
+        Input::of(&text(&tiles(), &json!({}), &stages))
+            .try_plan()
+            .is_err_and(|e| e.to_string().contains("this run has 2"))
+    );
 }
 
 /// Trees of a chunk that failed keep the crowns that others show, with numbers after
@@ -770,5 +936,49 @@ fn large_fixtures_crowns_of_chunks_are_those_of_one() {
         for chunk in [50.0, 100.0] {
             assert!(run(chunk, WAYS[3]) == one, "{id} {chunk}");
         }
+    }
+}
+
+/// The exit of phase 4: from the tops that are found here, the crowns are those of lasR,
+/// matched by the places of their tops, in every cell on the one cloud, and on the other
+/// but for those around the 7 tops that are not found here, since they have an equal height beside them (V380).
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_crowns_of_found_tops_are_those_of_lasr() {
+    for (id, file, others) in [
+        ("crowns_raster", "crowns.tif", 0),
+        ("crowns_megaplot", "crowns_megaplot.tif", 205),
+    ] {
+        let tops = tops_of_lasr(id);
+        let run = |finds| {
+            let dir = Dir::new();
+            let mut document: Value = serde_json::from_str(&of_case(id, 0.0, &dir)).unwrap();
+            for stage in document["pipeline"].as_array_mut().unwrap() {
+                if stage["algoname"] == "local_maximum" {
+                    stage["output"] = json!("");
+                }
+            }
+            let mut runs = Runs::new(From::Points, &tops, WAYS[1]);
+            runs.finds = finds;
+            let made = runs.made(&document.to_string(), &dir).well();
+            made.image(file).bands.remove(0).1
+        };
+        let (lasr, ours) = (run(false), run(true));
+        // How many cells the crowns of the two share.
+        let mut shared = BTreeMap::<(i32, i32), usize>::new();
+        for (a, b) in lasr.iter().zip(&ours) {
+            *shared.entry((*a as i32, *b as i32)).or_default() += 1;
+        }
+        // Each crown here is that crown of lasR with which it shares the most.
+        let mut of = BTreeMap::<i32, (usize, i32)>::new();
+        for (&(a, b), &count) in &shared {
+            let best = of.entry(b).or_insert((count, a));
+            *best = (*best).max((count, a));
+        }
+        let differs = lasr.iter().zip(&ours);
+        let differs = differs.filter(|(a, b)| of[&(**b as i32)].1 != **a as i32);
+        let in_crowns = lasr.iter().filter(|&&value| value != NODATA).count();
+        println!("{id}: {} of {in_crowns}", differs.clone().count());
+        assert_eq!(differs.count(), others, "{id}");
     }
 }

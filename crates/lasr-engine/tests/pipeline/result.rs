@@ -48,6 +48,11 @@ fn typed(element: &Value) -> StageResult {
     match key.as_str() {
         "write_las" => StageResult::WriteLas(files()),
         "rasterize" => StageResult::Rasterize(files()),
+        "region_growing" => StageResult::RegionGrowing(files()),
+        "local_maximum" => StageResult::Vectors {
+            key: "local_maximum",
+            files: files(),
+        },
         "summary" => {
             let pairs = |key: &str| {
                 let pairs = value[key].as_array().unwrap().iter();
@@ -150,6 +155,10 @@ fn stages_return_the_elements_of_the_golden_files() {
                     if stage.output().is_some() =>
                 {
                     Some("rasterize")
+                }
+                Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
+                Operation::RegionGrowing { .. } if stage.output().is_some() => {
+                    Some("region_growing")
                 }
                 _ => None,
             })

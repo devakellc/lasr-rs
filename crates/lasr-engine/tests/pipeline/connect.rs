@@ -93,6 +93,36 @@ fn a_connection_that_cannot_be_is_refused() {
     }
 }
 
+/// The cells of `region_growing` hold the numbers of trees: a label for points, and nothing
+/// to compute with (D387).
+#[test]
+fn crowns_are_taken_as_labels_alone() {
+    let trees = json!({"algoname": "local_maximum", "ws": 3, "connect": "a", "uid": "s"});
+    let crowns =
+        json!({"algoname": "region_growing", "connect1": "a", "connect2": "s", "uid": "c"});
+    let with = |last: Value| after_reader(&[raster("a"), trees.clone(), crowns.clone(), last]);
+    let label = json!({"algoname": "transform_with", "connect": "c", "operator": "=",
+        "store_in_attribute": "tree", "bilinear": false});
+    let read = read(&with(label.clone())).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(read.pipeline.connection(4, ConnectKey::Connect), Some(3));
+    let mut smooth = label.clone();
+    smooth["bilinear"] = true.into();
+    for stage in [
+        smooth,
+        transform("c"),
+        json!({"algoname": "transform_with", "connect": "c", "operator": "+", "bilinear": false}),
+        json!({"algoname": "local_maximum", "ws": 3, "connect": "c"}),
+        json!({"algoname": "region_growing", "connect1": "c", "connect2": "s"}),
+    ] {
+        let message = refusal(&with(stage));
+        assert!(
+            message
+                .contains("names stage 4, 'region_growing', whose cells hold the numbers of trees"),
+            "{message}"
+        );
+    }
+}
+
 /// A stage made by the library is checked like one of a document.
 #[test]
 fn a_pipeline_of_the_library_is_checked_too() {

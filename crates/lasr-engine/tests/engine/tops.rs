@@ -204,6 +204,12 @@ fn as_in_one_chunk(files: &[String], stages: &[Value]) -> usize {
         for (found, expected) in found.iter().zip(&expected) {
             assert_eq!(place(found), place(expected), "{chunk} {stages:?}");
         }
+        // In the order of one chunk, which says which of two equal seeds has a crown.
+        let place = |key| one[0].all().iter().position(|tree| tree.key == key);
+        for trees in &all {
+            let places = trees.all().iter().filter_map(|tree| place(tree.key));
+            assert!(places.is_sorted(), "{chunk} {stages:?}");
+        }
         // What a chunk sees of its neighbours are their trees, but at the very edge of
         // what it reads.
         let is_known = |tree: &&Tree| {

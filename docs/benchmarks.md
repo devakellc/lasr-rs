@@ -4359,8 +4359,11 @@ milliseconds, with the default parameters:
   join.
 - The third is no forest, and shows what a hard case costs: one crown over noise
   has a long border for as many rounds as it is wide. The caller can stop it.
-- Memory: at most 40 bytes a cell and 116 a tree (`crowns::bytes`, held by a
-  test).
+  The review of the kernel, on the same busy machine: 3.6 s for such a crown of
+  0.72 million cells and 25.6 s for one of 2.87 million, so that the time grows
+  as the power 1.4 of the cells, not as their square. `max_cr` bounds it.
+- Memory: at most 40 bytes a cell, 104 a crown and 12 a tree (`crowns::bytes`,
+  held by a test).
 
 ## P4a-2: tops of trees
 

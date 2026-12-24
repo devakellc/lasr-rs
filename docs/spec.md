@@ -5964,7 +5964,7 @@ vectors (DM-34, IO-61).
 |---|---|---|---|
 | `local_maximum` | half of the largest window | nothing | trees |
 | `local_maximum` with `connect` | half of the largest window, and a cell | a raster | trees |
-| `region_growing` | `max_cr` | `connect1` a raster, `connect2` trees | a raster file |
+| `region_growing` | `max_cr` | `connect1` a raster, `connect2` trees | a raster, which `transform_with` with `=` alone takes, in one chunk (D387) |
 | `hulls` | 0 | nothing, or a triangulation | features |
 | `triangulate` with `output` | 20 m, as without | nothing | a triangulation and features |
 | `svd` | `r`, or 10 m where `r` is 0 | nothing | attributes of the points |

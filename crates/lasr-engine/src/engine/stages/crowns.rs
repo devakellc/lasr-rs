@@ -268,18 +268,24 @@ impl Grown<'_> {
         (labels, are_shown)
     }
 
-    /// The cells that a chunk writes, with provisional numbers.
+    /// What the chunk says of its trees before it writes any.
+    pub(super) fn found(&self) -> Found {
+        let without = self.crowns.without.iter();
+        let without = without.filter(|&&tree| self.trees[tree as usize].is_owned);
+        Found {
+            without: without.count() as u64,
+            ..Found::default()
+        }
+    }
+
+    /// The cells that a chunk writes, with provisional numbers, and these.
     pub(super) fn patch(
         &self,
         chunk: &StageChunk<'_>,
         layout: &Layout,
         cells: &ChunkCells,
-    ) -> Result<(Patch, Found), Error> {
+    ) -> Result<(Patch, Vec<u32>), Error> {
         let trees = self.trees;
-        let without = self.crowns.without.iter();
-        let without = without.filter(|&&tree| trees[tree as usize].is_owned);
-        let without = without.count() as u64;
-
         let (labels, are_shown) = self.labels(cells);
         let shown = || (0..trees.len()).filter(|&tree| are_shown[tree]);
         let given = chunk
@@ -290,12 +296,7 @@ impl Grown<'_> {
             numbers[tree] = *number;
         }
         let patch = values(layout, cells, labels, &numbers, NO_CROWN);
-        let found = Found {
-            shown: given,
-            without,
-            waits_at: None,
-        };
-        Ok((patch, found))
+        Ok((patch, given))
     }
 
     /// The cells of the window that later stages take in a run of one chunk, with the

@@ -467,8 +467,6 @@ mod tests {
                         .into_iter()
                         .filter(is_made)
                         .map(|kind| kind.to_string());
-                    // The file of a `region_growing` is no product.
-                    let expected = expected.filter(|_| makes != "a raster file");
                     assert_eq!(made, expected.collect::<Vec<_>>(), "{line}");
                     assert_eq!(found.of_run, makes.contains("of the run"), "{line}");
                     // These have a form without `connect` too.

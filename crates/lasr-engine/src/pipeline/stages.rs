@@ -32,7 +32,7 @@ use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
-    Cloth, Densification, Extreme, Matrix, Metrics, Operation, Operator, PipelineError,
+    Cloth, ConnectKey, Densification, Extreme, Matrix, Metrics, Operation, Operator, PipelineError,
     PixelMethod, Query, Stage, StageName, StopCondition, Tops, Windows,
 };
 
@@ -642,6 +642,33 @@ pub fn local_maximum_raster(
 ) -> Result {
     let stage = local_maximum(ws, min_height, &[], ofile, canonical::Z, false, None)?;
     Ok(stage.with_connect(connect_uid))
+}
+
+/// Finds the crowns of trees (ST-32) in the raster of the stage whose identifier is
+/// `raster`, from the tops of that whose identifier is `seeds`. lasR's `th_tree`,
+/// `th_seed`, `th_cr` and `max_cr` are 2, 0.45, 0.55 and 20.
+///
+/// # Errors
+///
+/// A number that is not finite, a `max_cr` that is not above 0.
+pub fn region_growing(
+    raster: &str,
+    seeds: &str,
+    th_tree: f64,
+    th_seed: f64,
+    th_cr: f64,
+    max_cr: f64,
+    ofile: &str,
+) -> Result {
+    let operation = Operation::RegionGrowing {
+        th_tree,
+        th_seed,
+        th_cr,
+        max_cr,
+    };
+    let stage = Stage::new(operation, Vec::new(), ofile)?;
+    let stage = stage.with_connection(ConnectKey::Connect1, raster);
+    Ok(stage.with_connection(ConnectKey::Connect2, seeds))
 }
 
 /// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's

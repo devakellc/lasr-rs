@@ -1002,8 +1002,7 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn numbers(&self) -> Option<ConnectKey> {
-        let writes = !matches!(self.to, To::Nothing);
-        (writes && matches!(self.makes, Makes::Crowns(_))).then_some(ConnectKey::Connect2)
+        matches!(self.makes, Makes::Crowns(_)).then_some(ConnectKey::Connect2)
     }
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
@@ -1105,9 +1104,10 @@ impl Execute for Rasterize<'_, '_> {
         let (mut found, is_taken) = (None, self.windows.is_some());
         if let (Makes::Crowns(crowns), true) = (&self.makes, state.cells.is_some() || is_taken) {
             let grown = crowns.grown(chunk)?;
+            let made = found.insert(grown.found());
             if let Some(cells) = &state.cells {
-                let (patch, of) = grown.patch(chunk, &self.layout(cells)?, cells)?;
-                found = Some(of);
+                let (patch, shown) = grown.patch(chunk, &self.layout(cells)?, cells)?;
+                made.shown = shown;
                 let part = Part {
                     patches: vec![patch],
                     ..Part::default()
