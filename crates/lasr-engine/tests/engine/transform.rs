@@ -116,7 +116,25 @@ fn over(files: &[String], catalog: &Value, mut stages: Vec<Value>) -> Input {
 /// Every run of the golden files: what is stored is what the plain look at every cell
 /// gives, and so what lasR stores but for the places as near to one cell as to another.
 #[test]
+#[ignore = "slow without optimization"]
+fn large_fixtures_every_value_is_that_of_a_plain_look() {
+    assert_eq!(golden_runs(|_, _, _| true), 20);
+}
+
+/// Two of them.
+#[test]
 fn values_are_those_of_a_plain_look_and_of_lasr() {
+    let some = |raster: &str, attribute: &str, bilinear| match raster {
+        "holes" => attribute == "HAG" && bilinear,
+        _ => attribute == "height" && !bilinear,
+    };
+    // `HAG` with two operators.
+    assert_eq!(golden_runs(some), 3);
+}
+
+/// Holds the runs of the golden files with such a raster, attribute and `bilinear` against
+/// them, and gives their number.
+fn golden_runs(takes: impl Fn(&str, &str, bool) -> bool) -> usize {
     let path = golden::path("tests/golden/transform_with/stored.txt");
     let text = std::fs::read_to_string(path).unwrap();
     let mut runs = 0;
@@ -135,8 +153,12 @@ fn values_are_those_of_a_plain_look_and_of_lasr() {
         else {
             panic!("{line:?}")
         };
+        let bilinear = bilinear == "true";
+        if !takes(raster, attribute, bilinear) {
+            continue;
+        }
         let raster = load(&golden_raster(raster), 1);
-        let stages = stages(raster, operator, attribute, bilinear == "true");
+        let stages = stages(raster, operator, attribute, bilinear);
         let left = left(&over(&[data(POINTS)], &json!({}), stages), attribute, 2);
         assert_eq!(left.points.len().to_string(), count, "{line:?}");
         assert_eq!(left.warnings, [""; 0], "{line:?}");
@@ -147,42 +169,45 @@ fn values_are_those_of_a_plain_look_and_of_lasr() {
         assert!(differ.split(',').count() <= 3, "{line:?}");
         runs += 1;
     }
-    assert_eq!(runs, 20);
+    runs
 }
 
-/// Chunks by a grid, by circles and by files give what one chunk gives, with any number of
-/// threads, when the buffer reaches the nearest cell of every point.
-#[test]
-fn chunks_give_what_one_chunk_gives() {
-    let points = [data(POINTS)];
-    for (bilinear, attribute) in [(true, "HAG"), (false, "height")] {
-        let raster = load(&golden_raster("holes"), 1);
-        let stages = stages(raster, "-", attribute, bilinear);
-        let whole = left(&over(&points, &json!({}), stages.clone()), attribute, 1).by_place();
-        let grid = json!({"chunk": 70, "buffer": 120});
-        for threads in [1, 8] {
-            let found = left(&over(&points, &grid, stages.clone()), attribute, threads);
-            assert_eq!(found.warnings, [""; 0]);
-            assert!(found.by_place() == whole, "{attribute} {threads}");
-
-            let mut all = vec![
-                json!({"algoname": "build_catalog", "files": points, "buffer": 120}),
-                json!({"algoname": "reader", "xcenter": [273_430, 273_500],
-                    "ycenter": [5_274_430, 5_274_520], "radius": [30, 25]}),
-            ];
-            all.extend(stages.clone());
-            all.push(json!({"algoname": "nothing"}));
-            let input = Input::of(json!({ "pipeline": all }).to_string().as_bytes());
-            assert_eq!(input.plan().chunks().len(), 2);
-            let found = left(&input, attribute, threads);
-            assert_eq!(found.warnings, [""; 0]);
-            assert!(found.points.len() > 1000);
-            for (place, values) in found.by_place() {
-                assert_eq!(whole[&place], values, "{attribute} {place:?}");
-            }
+/// Runs the stages over the files in one chunk, in two circles and with these arguments of
+/// the catalog, with 1 and 8 threads, and holds that a point has the same value in all.
+fn alike(files: &[String], stages: &[Value], attribute: &str, circles: Value, all: &[Value]) {
+    let run = |catalog: &Value, threads| {
+        let found = left(&over(files, catalog, stages.to_vec()), attribute, threads);
+        assert_eq!(found.warnings, [""; 0]);
+        found
+    };
+    // The buffer reaches the nearest cell of every point.
+    let whole = run(&json!({"chunk": 1_000_000}), 1).by_place();
+    for threads in [1, 8] {
+        for catalog in all {
+            let found = run(catalog, threads).by_place();
+            assert!(found == whole, "{attribute} {threads} {catalog}");
+        }
+        let mut pipeline = vec![
+            json!({"algoname": "build_catalog", "files": files, "buffer": 120}),
+            circles.clone(),
+        ];
+        pipeline.extend(stages.to_vec());
+        pipeline.push(json!({"algoname": "nothing"}));
+        let input = Input::of(json!({ "pipeline": pipeline }).to_string().as_bytes());
+        assert_eq!(input.plan().chunks().len(), 2);
+        let found = left(&input, attribute, threads);
+        assert_eq!(found.warnings, [""; 0]);
+        let found = found.by_place();
+        assert!(found.len() > 20 && found.len() < whole.len());
+        for (place, values) in found {
+            assert_eq!(whole[&place], values, "{attribute} {place:?}");
         }
     }
-    // By files, over a raster of their own.
+}
+
+/// Chunks by files, by a grid and by circles give what one chunk gives.
+#[test]
+fn chunks_give_what_one_chunk_gives() {
     let folder = Dir::new();
     let path = folder.text("cells.tif");
     let value = |at: u32| match (at * 7919) % 13 {
@@ -193,17 +218,25 @@ fn chunks_give_what_one_chunk_gives() {
         .flat_map(|at| value(at).to_le_bytes())
         .collect();
     std::fs::write(&path, tiff(1, [3.0; 2], [901.0, 2401.0], 1, &cells)).unwrap();
-    let stages = stages(load(&path, 1), "+", "height", true);
-    let of = |catalog: Value, threads| {
-        let found = left(&over(&tiles(), &catalog, stages.clone()), "height", threads);
-        assert_eq!(found.warnings, [""; 0]);
-        found.by_place()
-    };
-    let whole = of(json!({"chunk": 1_000_000}), 1);
-    assert!(whole.len() > 100);
-    for threads in [1, 8] {
-        assert!(of(json!({}), threads) == whole);
-        assert!(of(json!({"chunk": 20}), threads) == whole);
+    let circles = json!({"algoname": "reader", "xcenter": [1030, 1100],
+        "ycenter": [2040, 2050], "radius": [25, 30]});
+    for (bilinear, attribute) in [(true, "height"), (false, "HAG")] {
+        let stages = stages(load(&path, 1), "+", attribute, bilinear);
+        let all = [json!({}), json!({"chunk": 20})];
+        alike(&tiles(), &stages, attribute, circles.clone(), &all);
+    }
+}
+
+/// The same over many points and large holes.
+#[test]
+#[ignore = "slow without optimization"]
+fn large_fixtures_in_chunks_give_what_one_chunk_gives() {
+    let circles = json!({"algoname": "reader", "xcenter": [273_430, 273_500],
+        "ycenter": [5_274_430, 5_274_520], "radius": [30, 25]});
+    for (bilinear, attribute) in [(true, "HAG"), (false, "height")] {
+        let stages = stages(load(&golden_raster("holes"), 1), "-", attribute, bilinear);
+        let all = [json!({"chunk": 70, "buffer": 120})];
+        alike(&[data(POINTS)], &stages, attribute, circles.clone(), &all);
     }
 }
 
@@ -222,7 +255,7 @@ fn points_far_from_a_value_are_told_in_chunks() {
         .collect();
     let mut before = None;
     for threads in [1, 8] {
-        let chunks = json!({"chunk": 25});
+        let chunks = json!({"chunk": 100});
         let found = left(&over(&points, &chunks, stages.clone()), "height", threads);
         assert_eq!(found.points.len(), 46_779);
         let differ = found

@@ -22,8 +22,7 @@ pub(super) fn load(file: &str, band: u32) -> Value {
 }
 
 fn take() -> Value {
-    json!({"algoname": "transform_with", "connect": "r", "operator": "=",
-           "store_in_attribute": "cell"})
+    json!({"algoname": "transform_with", "connect": "r"})
 }
 
 /// A point and the value of its cell.
@@ -272,8 +271,9 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     let of_window = 506_u64.pow(2) * 4;
     for chunk in plan.chunks().iter().filter(|chunk| plan.reads(chunk)) {
         let memory = plan.units(&chunk).unwrap().estimate.memory;
+        // Beside the cells their marks, 1.5 bytes for each.
         assert!(
-            memory > 500 * 500 * 4 && memory < of_window + (4 << 20),
+            memory > 500 * 500 * 4 && memory < of_window / 8 * 11 + (4 << 20),
             "{memory}"
         );
     }
@@ -295,7 +295,8 @@ fn a_raster_larger_than_the_memory_is_read_by_window() {
     let more = both.map(|(twice, once)| twice - once).max().unwrap();
     // The needs of two stages that change points add up (EN-15): both windows have a cell
     // more on each side than the one had.
-    let of_two = 2 * 508_u64.pow(2) * 4 - of_window;
+    // The second stage has marks of its own.
+    let of_two = 2 * 508_u64.pow(2) * 11 / 2 - 506_u64.pow(2) * 11 / 2;
     assert!(more > 500 * 500 * 4 && more <= of_two, "{more}");
     let (found, bytes, ended) = looked_up(&input, 4, budget);
     assert!(ended.error.is_none(), "{:?}", ended.message);
