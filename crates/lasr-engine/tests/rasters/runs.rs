@@ -96,7 +96,10 @@ impl Made {
     /// The names that each stage that writes rasters gives in the result.
     pub fn results(&self, dir: &Dir) -> Vec<Vec<String>> {
         let results = self.ended.results.iter().filter_map(|result| match result {
-            StageResult::Rasterize(names) | StageResult::Spikefree(names) => Some(names),
+            StageResult::Rasterize(names)
+            | StageResult::Spikefree(names)
+            | StageResult::Focal(names)
+            | StageResult::PitFill(names) => Some(names),
             _ => None,
         });
         let before = dir.0.to_str().unwrap();

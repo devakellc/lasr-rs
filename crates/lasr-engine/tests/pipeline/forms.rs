@@ -533,6 +533,34 @@ fn values_that_are_refused() {
             "`res` must be a number above 0",
         ),
         (
+            json!({"algoname": "focal", "connect": "a"}),
+            "`size` is missing",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a", "size": -1}),
+            "`size` must be a number of 0 or more",
+        ),
+        (
+            json!({"algoname": "focal", "connect": "a", "size": 1, "fun": "mode"}),
+            "`fun` must be mean, median, sum, min or max, not 'mode'",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "lap_size": 0}),
+            "`lap_size` must be a number of cells of 1 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "med_size": 5_000_000_000_u64}),
+            "`med_size` must be a number of cells of 1 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "dil_radius": -1}),
+            "`dil_radius` must be a number of cells of 0 or more",
+        ),
+        (
+            json!({"algoname": "pit_fill", "connect": "a", "filter": "Z > 1"}),
+            "it takes no `filter`",
+        ),
+        (
             json!({"algoname": "spikefree", "res": -1}),
             "`res` must be a number above 0",
         ),

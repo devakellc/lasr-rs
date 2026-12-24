@@ -1,5 +1,5 @@
 //! `rasterize` (ST-8), and the rasters of the other stages that make their cells from
-//! the points of a chunk ([`Makes`]): one for the run, or one for each chunk, which a
+//! the points of a chunk or from another raster ([`Makes`]): one for the run, or one for each chunk, which a
 //! VRT may show as one (IO-58).
 
 use std::error::Error as StdError;
@@ -13,6 +13,7 @@ use lasr_core::{Crs, Grid, PointCloud, ReadTiles, Tile};
 use lasr_io::Location;
 use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
+use super::filtered::Filtered;
 use super::spikefree::{self, Spikefree};
 use crate::describe::Description;
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
@@ -45,16 +46,20 @@ pub(super) struct Rasterize<'p, 'c> {
     goes_by_sources: bool,
     /// The windows of the chunks, when a later stage takes the raster.
     windows: Option<MergedCells>,
+    /// What a filter of cells needs for a chunk beside what goes by its area.
+    working: u64,
     to: To,
 }
 
-/// What makes the cells of the points: one variant for each kind of stage that writes
+/// What makes the cells: one variant for each kind of stage that writes
 /// its raster as `rasterize` does.
 enum Makes<'c> {
     /// `rasterize`: metrics, of the points that the filter has.
     Metrics(Metrics, Option<&'c StageFilter>),
     /// `spikefree`.
     Surface(Spikefree<'c>),
+    /// `focal` and `pit_fill`, from the raster that the stage takes.
+    Filtered(Filtered),
 }
 
 impl Makes<'_> {
@@ -67,13 +72,14 @@ impl Makes<'_> {
                 static ONE: [String; 1] = [String::new()];
                 &ONE
             }
+            Self::Filtered(filtered) => filtered.names(),
         }
     }
 
     fn layout(&self, grid: Grid) -> Result<Layout, lasr_core::Error> {
         match self {
             Self::Metrics(metrics, _) => metrics.layout(grid),
-            Self::Surface(_) => {
+            Self::Surface(_) | Self::Filtered(_) => {
                 let bands = self.names().iter().cloned();
                 Layout::new(grid, bands.map(|name| (name, Merge::First)))
             }
@@ -86,6 +92,7 @@ impl Makes<'_> {
         match self {
             Self::Metrics(..) => 0.0,
             Self::Surface(surface) => surface.reach(),
+            Self::Filtered(filtered) => filtered.reach(),
         }
     }
 }
@@ -139,11 +146,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         warnings: &mut Vec<String>,
     ) -> Result<Option<Self>, Refusal> {
         let (plan, index, stage) = (setup.plan(), setup.index(), setup.stage());
-        let (res, window) = match stage.operation() {
-            Operation::Rasterize { res, window, .. } => (*res, *window),
-            Operation::Spikefree { res, .. } => (*res, *res),
-            _ => return Ok(None),
-        };
         if stage.output().is_none() && !setup.is_taken() {
             return Ok(None);
         }
@@ -162,6 +164,17 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         }
         let crs = setup.crs()?;
         let moved = moved_before(setup)?;
+        let window = match stage.operation() {
+            Operation::Rasterize { window, .. } => Some(*window),
+            _ => None,
+        };
+        let filtered = Filtered::new(setup, crs.as_ref())?;
+        let res = match (stage.operation(), &filtered) {
+            (Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. }, _) => *res,
+            (_, Some(filtered)) => filtered.res(),
+            _ => return Ok(None),
+        };
+        let window = window.unwrap_or(res);
         let makes = match stage.operation() {
             Operation::Rasterize {
                 method,
@@ -186,7 +199,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let moved = moved.as_ref();
                 Makes::Surface(Spikefree::new(setup, parameters, crs.as_ref(), moved)?)
             }
-            _ => return Ok(None),
+            _ => match filtered {
+                Some(filtered) => Makes::Filtered(filtered),
+                None => return Ok(None),
+            },
         };
         let owner = setup.name().to_string();
         let chunks = plan.chunks();
@@ -209,6 +225,10 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 Some(windows)
             }
             false => None,
+        };
+        let working = match &makes {
+            Makes::Filtered(filtered) => filtered.memory(plan, &of_run()?)?,
+            _ => 0,
         };
         let to = if stage.output().is_none() {
             To::Nothing
@@ -304,6 +324,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             threads: 1,
             goes_by_sources: moved.is_none(),
             windows,
+            working,
             to,
         }))
     }
@@ -365,6 +386,29 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let complete = complete.map_err(of_grid)?;
         let layout = self.layout(&cells)?;
         Ok(RasterWindow::new(&cells, &complete, &layout, patches))
+    }
+
+    /// What a filter makes of the raster that the stage takes.
+    fn filtered(
+        &self,
+        filtered: &Filtered,
+        chunk: &StageChunk<'_>,
+        cells: Option<&ChunkCells>,
+    ) -> Result<Part, Error> {
+        let raster = chunk.connected_raster()?;
+        let image = filtered.of(raster, &|| chunk.runner().check())?;
+        let patches = cells.map(|cells| -> Result<_, Error> {
+            Ok(vec![image.patch(raster, &self.layout(cells)?, cells)])
+        });
+        let window = self.windows.as_ref().map(|windows| {
+            let cells = windows.around(chunk.plan()).map_err(of_grid)?;
+            let patch = image.patch(raster, &self.layout(&cells)?, &cells);
+            self.window(windows, chunk.plan(), vec![patch])
+        });
+        Ok(Part {
+            patches: patches.transpose()?.unwrap_or_default(),
+            window: window.transpose()?,
+        })
     }
 
     /// Whether chunks add their cells to the raster of the run as they come: in a run
@@ -785,7 +829,7 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn needs(&self, threads: usize) -> Needs {
-        match &self.to {
+        let needs = match &self.to {
             To::Nothing => Needs::default(),
             To::Run(merged) => Needs {
                 run: merged.layout.memory(self.limit),
@@ -798,6 +842,11 @@ impl Execute for Rasterize<'_, '_> {
                     .map_or(0, |_| 1024 * self.plan.chunks().len() as u64),
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
             },
+        };
+        Needs {
+            // One after the other.
+            chunk: needs.chunk.max(self.working),
+            ..needs
         }
     }
 
@@ -843,6 +892,8 @@ impl Execute for Rasterize<'_, '_> {
             Makes::Surface(surface) => {
                 Values::Surface(Box::new(surface.of(chunk, points, self.goes_by_sources)?))
             }
+            // At the end, also of a chunk without points.
+            Makes::Filtered(_) => return Ok(Part::default()),
         };
         let patches = cells.map(|cells| self.patches(&cells, points, &values, of_core, &check));
         let window = self.windows.as_ref().map(|windows| {
@@ -879,7 +930,11 @@ impl Execute for Rasterize<'_, '_> {
         Ok(())
     }
 
-    fn end(&self, chunk: &StageChunk<'_>, state: State) -> Result<Made, Error> {
+    fn end(&self, chunk: &StageChunk<'_>, mut state: State) -> Result<Made, Error> {
+        if let Makes::Filtered(filtered) = &self.makes {
+            let part = self.filtered(filtered, chunk, state.cells.as_ref())?;
+            self.take(chunk, &mut state, part)?;
+        }
         let State {
             cells,
             store,
@@ -1003,9 +1058,10 @@ impl Execute for Rasterize<'_, '_> {
             sum.names.push(name);
             warnings.iter().for_each(|warning| run.warn(warning));
         }
-        Ok(Some(match self.makes {
+        Ok(Some(match &self.makes {
             Makes::Metrics(..) => StageResult::Rasterize(sum.names),
             Makes::Surface(_) => StageResult::Spikefree(sum.names),
+            Makes::Filtered(filtered) => filtered.result(sum.names),
         }))
     }
 }

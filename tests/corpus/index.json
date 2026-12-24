@@ -2336,11 +2336,31 @@
       "deviations": [
         {
           "ids": [
+            "V21",
+            "V368"
+          ],
+          "touches": "a point on the south edge that lasR loses, and points of the buffer in cells that reach beyond the query",
+          "fields": [
+            "max.tif#band:max"
+          ]
+        },
+        {
+          "ids": [
+            "V21",
             "V295"
           ],
-          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "touches": "the disc of 9 cells, where lasR gives the raster back, and the cells around that point",
           "fields": [
             "size_03.tif#band:max"
+          ]
+        },
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the cells around that point",
+          "fields": [
+            "size_05.tif#band:max"
           ]
         }
       ]

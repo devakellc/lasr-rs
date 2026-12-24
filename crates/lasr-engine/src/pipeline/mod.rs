@@ -27,6 +27,7 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::{focal, pit_fill};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox};
 use lasr_io::Location;
@@ -350,6 +351,18 @@ pub enum Operation {
         /// How far below its corners a point must lie to freeze it.
         height_buffer: f64,
     },
+    /// `focal` (ST-21).
+    Focal {
+        /// The diameter of the window around a cell, in the unit of the coordinates.
+        size: f64,
+        /// What is made of the values in it.
+        function: focal::Function,
+    },
+    /// `pit_fill` (ST-22).
+    PitFill {
+        /// What is a pit or a spike, and how it is filled.
+        parameters: pit_fill::Parameters,
+    },
     /// `write_las` to a LAS or LAZ file (ST-9).
     WriteLas {
         /// Whether the points of the buffer are written too.
@@ -418,6 +431,8 @@ impl Operation {
             Self::Nothing { .. } => "nothing",
             Self::Rasterize { .. } => "rasterize",
             Self::Spikefree { .. } => "spikefree",
+            Self::Focal { .. } => "focal",
+            Self::PitFill { .. } => "pit_fill",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
@@ -438,6 +453,8 @@ impl Operation {
             | Self::Info
             | Self::SetCrs { .. }
             | Self::StopIf(_)
+            | Self::Focal { .. }
+            | Self::PitFill { .. }
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -469,7 +486,7 @@ impl Operation {
 
     /// Whether the stage makes a raster, which goes to its output if it has one.
     pub(crate) fn makes_raster(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::Spikefree { .. })
+        self.links().makes == Some(ProductKind::Raster) && !self.links().of_run
     }
 
     /// Checks the parameters alone.
@@ -525,6 +542,9 @@ impl Operation {
                 } else {
                     Ok(())
                 }
+            }
+            Self::Focal { size, .. } if !(size.is_finite() && *size >= 0.0) => {
+                Err("`size` must be a number of 0 or more".into())
             }
             Self::Spikefree {
                 res,
@@ -615,6 +635,9 @@ pub struct Pipeline {
     stages: Vec<Stage>,
     /// The place of the stage that each connects to.
     connections: Vec<Option<usize>>,
+    /// For each stage that makes a raster out of another, the place of the one with which
+    /// they begin; its own for any other.
+    makers: Vec<usize>,
     /// The place of the first stage: 2 after a `build_catalog`.
     first: usize,
 }
@@ -628,6 +651,7 @@ impl PartialEq for Pipeline {
             stages,
             // They follow from the stages.
             connections: _,
+            makers: _,
             first: _,
         } = self;
         *catalog == other.catalog && *options == other.options && *stages == other.stages
@@ -643,8 +667,9 @@ impl Pipeline {
     ///
     /// No reader, or more than one; a stage that needs points before the
     /// reader (EN-1); a `connect` that names no earlier stage that makes what the stage
-    /// takes, or one of several with the same identifier (ST-10, D111); no input file, a negative buffer or chunk, or `independent_files` with a buffer, chunks
-    /// or queries (EN-6).
+    /// takes, or one of several with the same identifier (ST-10, D111); a `pit_fill` of a raster
+    /// of several bands (ST-10); no input file, a negative buffer or chunk, or
+    /// `independent_files` with a buffer, chunks or queries (EN-6).
     pub fn new(
         catalog: CatalogOptions,
         options: Options,
@@ -689,13 +714,40 @@ impl Pipeline {
         }
         name_stages(&mut stages, first);
         let connections = connect::resolve(&stages, first)?;
-        Ok(Self {
+        let mut makers: Vec<usize> = Vec::with_capacity(stages.len());
+        for (index, from) in connections.iter().enumerate() {
+            let is_raster =
+                |of: &usize| stages[*of].operation.links().makes == Some(ProductKind::Raster);
+            let from = from.filter(|from| is_raster(&index) && is_raster(from));
+            makers.push(from.map_or(index, |from| makers[from]));
+        }
+        let pipeline = Self {
             catalog,
             options,
             connections,
+            makers,
             stages,
             first,
-        })
+        };
+        for (index, stage) in pipeline.stages.iter().enumerate() {
+            let bands = pipeline.band_count(index);
+            if let (Operation::PitFill { .. }, true) = (&stage.operation, bands > 1) {
+                let name = |of: usize| {
+                    StageName::new(Some(first + of), pipeline.stages[of].operation.algoname())
+                };
+                let from = pipeline.connection(index).unwrap_or_default();
+                // lasR finds it when it comes to the cells (ST-10).
+                return Err(PipelineError::Stage {
+                    stage: name(index),
+                    reason: format!(
+                        "`connect` names {}, whose raster has {bands} bands, and it fills the \
+                         pits of a raster of one",
+                        name(from)
+                    ),
+                });
+            }
+        }
+        Ok(pipeline)
     }
 
     /// Names a stage for a message, given its index in
@@ -737,19 +789,30 @@ impl Pipeline {
     /// raster. The names of the metrics for a `rasterize`; for a stage that makes a raster
     /// out of another those of that one, as in lasR; else one band without a name.
     pub fn bands(&self, index: usize) -> Vec<String> {
-        let makes_raster = |stage: &usize| {
-            self.stages[*stage].operation().links().makes == Some(ProductKind::Raster)
-        };
-        if !makes_raster(&index) {
+        if self.band_count(index) == 0 {
             return Vec::new();
         }
-        if let Some(from) = self.connection(index).filter(makes_raster) {
-            return self.bands(from);
-        }
-        match self.stages[index].operation() {
+        match self.stages[self.maker(index)].operation() {
             Operation::Rasterize { method, .. } => method.names().to_vec(),
             _ => vec![String::new()],
         }
+    }
+
+    /// How many bands the raster has that the stage at a place makes.
+    pub(crate) fn band_count(&self, index: usize) -> usize {
+        if self.stages[index].operation().links().makes != Some(ProductKind::Raster) {
+            return 0;
+        }
+        match self.stages[self.maker(index)].operation() {
+            Operation::Rasterize { method, .. } => method.names().len(),
+            _ => 1,
+        }
+    }
+
+    /// The stage that made the raster out of which the stage at a place makes its own, be
+    /// it through others; that stage itself when it takes none.
+    pub(crate) fn maker(&self, index: usize) -> usize {
+        self.makers[index]
     }
 
     /// Whether a later stage takes the product of the stage at a place.

@@ -32,7 +32,13 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 3] = ["load_matrix", "spikefree", "transform_with"];
+const OF_PHASE_3: [&str; 5] = [
+    "focal",
+    "load_matrix",
+    "pit_fill",
+    "spikefree",
+    "transform_with",
+];
 
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {

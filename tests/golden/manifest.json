@@ -2744,9 +2744,60 @@
       "deviations": [
         {
           "ids": [
+            "V21",
+            "V368"
+          ],
+          "touches": "a point on the south edge that lasR loses, and points of the buffer in cells that reach beyond the query",
+          "fields": [
+            "max.tif#band:max"
+          ],
+          "cells": {
+            "max.tif#band:max": [
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                6
+              ],
+              [
+                0,
+                15
+              ],
+              [
+                0,
+                28
+              ],
+              [
+                0,
+                30
+              ],
+              [
+                0,
+                56
+              ],
+              [
+                57,
+                70
+              ],
+              [
+                63,
+                70
+              ],
+              [
+                70,
+                28
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21",
             "V295"
           ],
-          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "touches": "the disc of 9 cells, where lasR gives the raster back, and the cells around that point",
           "fields": [
             "size_03.tif#band:max"
           ],
@@ -9282,6 +9333,18 @@
               ],
               [
                 69,
+                27
+              ],
+              [
+                69,
+                28
+              ],
+              [
+                69,
+                29
+              ],
+              [
+                69,
                 31
               ],
               [
@@ -9519,6 +9582,35 @@
               [
                 70,
                 66
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the cells around that point",
+          "fields": [
+            "size_05.tif#band:max"
+          ],
+          "cells": {
+            "size_05.tif#band:max": [
+              [
+                68,
+                27
+              ],
+              [
+                68,
+                28
+              ],
+              [
+                68,
+                29
+              ],
+              [
+                69,
+                30
               ]
             ]
           }

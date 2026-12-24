@@ -1,5 +1,5 @@
-//! `rasterize` and `spikefree` through `lasr run`: the cases of the corpus, against the cells that
-//! lasR wrote, for several settings of a run, and a disk that is full.
+//! `rasterize`, `spikefree`, `focal` and `pit_fill` through `lasr run`: the cases of the
+//! corpus, against the cells that lasR wrote, for several settings of a run, and a disk that is full.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,9 @@ use serde_json::Value;
 
 #[path = "../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
+
+#[path = "../../lasr-io/tests/golden/sha256.rs"]
+mod sha256;
 
 use tiff::{Tiff, Vrt};
 
@@ -89,11 +92,6 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
     let bytes = &files[name];
     let golden = repository().join("tests/golden").join(id);
     let header = json(&golden.join(format!("{name}.json")));
-    let cells = std::fs::read(golden.join(header["cells"].as_str().unwrap())).unwrap();
-    let cells: Vec<f32> = cells
-        .chunks(4)
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-        .collect();
     let (ncols, nrows, bands) = if name.ends_with(".vrt") {
         let vrt = Vrt::parse(std::str::from_utf8(bytes).unwrap());
         // One for each chunk, in order, all of them written.
@@ -124,6 +122,21 @@ fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<
     assert_eq!([ncols, nrows], [of("width"), of("height")], "{id}");
     assert_eq!(header["bands"].as_array().unwrap().len(), bands.len());
     let named = manifest["cases"][id]["deviations"].as_array().unwrap();
+    let Some(cells) = header["cells"].as_str() else {
+        // Of a large raster there are the digests of the bands alone.
+        assert!(named.is_empty(), "{id}");
+        for (band, expected) in bands.iter().zip(header["bands"].as_array().unwrap()) {
+            let band: Vec<u8> = band.iter().flat_map(|v: &f32| v.to_le_bytes()).collect();
+            let digest = sha256::hex(&sha256::sha256(&band));
+            assert_eq!(digest, expected["sha256"].as_str().unwrap(), "{id} {name}");
+        }
+        return;
+    };
+    let cells = std::fs::read(golden.join(cells)).unwrap();
+    let cells: Vec<f32> = cells
+        .chunks(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
     for (band, golden) in cells.chunks(ncols * nrows).enumerate() {
         let of = header["bands"][band]["name"].as_str().unwrap();
         let field = format!("{name}#band:{of}");
@@ -209,7 +222,8 @@ fn cases(large: bool) -> Vec<String> {
         text.contains("@DATA@") == large
     });
     let ids = cases.map(|case| case["id"].as_str().unwrap().to_owned());
-    ids.filter(|id| id.starts_with("rasterize_") || id.starts_with("spikefree_"))
+    let stages = ["rasterize_", "spikefree_", "focal_", "pit_fill_"];
+    ids.filter(|id| stages.iter().any(|of| id.starts_with(of)))
         .collect()
 }
 

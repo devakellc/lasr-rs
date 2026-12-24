@@ -15,6 +15,8 @@
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
 //! - `spikefree`: that stage against its kernel, in chunks against one, under queries
 //!   and behind a matrix;
+//! - `filtered`: `focal` and `pit_fill` against their kernels, in chunks, under queries
+//!   and behind a matrix;
 //! - `windows`: the raster of a chunk that later stages take;
 //! - `cuts`: what a chunk writes, in the cases of DM-30, and the grids of the
 //!   files of a VRT.
@@ -28,6 +30,7 @@ mod golden;
 mod corpus;
 mod cuts;
 mod engine;
+mod filtered;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
 mod made;

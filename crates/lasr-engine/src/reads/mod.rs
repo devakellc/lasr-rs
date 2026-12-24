@@ -508,7 +508,9 @@ impl<'c> ReadPlan<'c> {
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
             | Operation::Rasterize { .. }
-            | Operation::Spikefree { .. } => true,
+            | Operation::Spikefree { .. }
+            | Operation::Focal { .. }
+            | Operation::PitFill { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
             | Operation::StopIf(_)

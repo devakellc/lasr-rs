@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::focal::Window;
 use lasr_algo::spikefree::Surface;
 use lasr_algo::{Function, MetricSet};
 use lasr_core::attribute::canonical;
@@ -349,6 +350,16 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
             {
                 description.memory.product_per_area = CELL / (res * res);
             }
+            if let Some(res) = cell(pipeline, index)
+                && let Some(around) = cells_around(stage.operation(), res)
+            {
+                let bands = pipeline.band_count(index);
+                of_cells(&mut description, res, around, bands);
+                if pipeline.is_taken(index) {
+                    let values = CELL * bands as f64;
+                    description.memory.product_per_area = values / (res * res);
+                }
+            }
             if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
                 if let Operation::LoadMatrix { .. } = pipeline.stages()[maker].operation() {
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
@@ -371,14 +382,47 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     all
 }
 
+/// The bytes that `pit_fill` needs for each cell beside its result: the cells it is
+/// given and those with infinities taken out, those filled, and two marks.
+pub(crate) const PIT_FILL_CELL: u64 = 14;
+
+/// How many cells around a cell a filter of the cells of a raster takes, at most; `None`
+/// for another stage.
+pub(crate) fn cells_around(operation: &Operation, res: f64) -> Option<u32> {
+    match operation {
+        Operation::Focal { size, .. } => Window::new(*size, res).ok().map(|w| w.reach()),
+        Operation::PitFill { parameters } => Some(parameters.reach()),
+        _ => None,
+    }
+}
+
+/// What a filter of the cells of a raster of resolution `res` needs, which takes the
+/// cells `around` each and makes these bands (ST-21, ST-22).
+fn of_cells(d: &mut Description, res: f64, around: u32, bands: usize) {
+    d.buffer = (around > 0).then(|| BufferNeed {
+        cell: res,
+        ..BufferNeed::of(f64::from(around) * res)
+    });
+    // The results, the patch of the chunk, and the raster that has a file; and what the
+    // filter works in, for a band after the other.
+    let copies = match d.product {
+        Product::Raster(Files::PerChunk) => 3.0,
+        _ => 2.0,
+    };
+    let per_cell = copies * CELL * bands as f64 + PIT_FILL_CELL as f64;
+    d.memory.per_area = per_cell / (res * res);
+}
+
 /// The size of the cells of the raster that a stage makes, `None` when it makes none.
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+pub(crate) fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
-    let cell = match operation {
+    let cell = match pipeline.stages()[pipeline.maker(stage)].operation() {
         Operation::Rasterize { res, .. } | Operation::Spikefree { res, .. } => Some(*res),
+        // Of the raster that they take, whose stage is the one looked at.
+        Operation::Focal { .. } | Operation::PitFill { .. } => None,
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -592,6 +636,13 @@ impl Description {
                 // The heights, the patch of the chunk and the raster that has a file.
                 let copies = if files == Files::PerChunk { 3.0 } else { 2.0 };
                 d.memory.per_area = copies * CELL / (res * res);
+            }
+            Operation::Focal { .. } | Operation::PitFill { .. } => {
+                // `describe` knows the raster that it takes.
+                d.product = Product::Raster(files);
+                let key = operation.algoname();
+                d.result_key = (files != Files::None).then_some(key);
+                d.loads = Some(Loads::Connection);
             }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);

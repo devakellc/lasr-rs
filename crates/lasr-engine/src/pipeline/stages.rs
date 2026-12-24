@@ -26,6 +26,8 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use lasr_algo::focal::Function;
+use lasr_algo::pit_fill::Parameters;
 use lasr_core::{Attribute, BoundingBox};
 
 use super::json::{scaling, storage};
@@ -173,6 +175,37 @@ pub fn spikefree(
         height_buffer,
     };
     Stage::new(operation, owned(filter), ofile)
+}
+
+/// Makes a raster of the values around each cell of that of the stage whose identifier is
+/// `connect` (ST-21): of the cells whose centres are within half of `size` of its own,
+/// in the unit of the coordinates. Each of its bands is filtered. A cell without data
+/// gets a value when there is one around it. Without `ofile`, empty, the raster is not
+/// written.
+///
+/// # Errors
+///
+/// A `size` below 0.
+pub fn focal(connect: &str, size: f64, fun: Function, ofile: &str) -> Result {
+    let function = fun;
+    let stage = Stage::new(Operation::Focal { size, function }, Vec::new(), ofile)?;
+    Ok(stage.with_connect(connect))
+}
+
+/// Fills the pits and takes off the spikes of the canopy raster of the stage whose
+/// identifier is `connect` (ST-22), which has one band. Without `ofile`, empty, the
+/// raster is not written.
+///
+/// The cells along the edge of the data and around each larger gap in it are taken for
+/// spikes and lose their value: one line of them with a `dil_radius` of 0, and far more
+/// with a larger one, more than half of a small raster with 2.
+///
+/// # Errors
+///
+/// None.
+pub fn pit_fill(connect: &str, parameters: Parameters, ofile: &str) -> Result {
+    let stage = Stage::new(Operation::PitFill { parameters }, Vec::new(), ofile)?;
+    Ok(stage.with_connect(connect))
 }
 
 /// Reads the whole catalog (ST-1). A `depth` limits that of octree sources

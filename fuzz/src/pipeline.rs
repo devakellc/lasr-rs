@@ -21,6 +21,8 @@
 use std::collections::HashSet;
 use std::fmt::{Display, Write as _};
 
+use lasr_algo::focal::Function;
+use lasr_algo::pit_fill::Parameters;
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
     self, Document, Operation, Operator, Options, Query, Stage, StopCondition,
@@ -57,7 +59,7 @@ pub const WAITING: &[(&str, &[&str])] = &[
         &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
     ),
     (
-        "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
+        "`triangulate`, and `rasterize` with `connect` (P3b-4)",
         &[
             "chm_tin_first",
             "dtm_attribute",
@@ -82,18 +84,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "normalize_raster",
             "normalize_topography",
             "normalize_two_points",
-        ],
-    ),
-    (
-        "`focal` and `pit_fill` (P3b-6)",
-        &[
-            "focal_functions",
-            "focal_small_cells",
-            "focal_window",
-            "pit_fill_chm",
-            "pit_fill_chunks",
-            "pit_fill_parameters",
-            "pit_fill_topography",
         ],
     ),
     (
@@ -482,6 +472,22 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*res, number("res", 1.0));
             assert_eq!(*freeze_distance, number("freeze_distance", 0.5));
             assert_eq!(*height_buffer, number("height_buffer", 0.5));
+        }
+        Operation::Focal { size, function } => {
+            assert_eq!(Some(*size), element["size"].as_f64());
+            let name = element["fun"].as_str().unwrap_or("mean");
+            assert_eq!(Some(*function), Function::from_name(name));
+        }
+        Operation::PitFill { parameters } => {
+            let cells = |key, default| number(key, default) as u32;
+            let expected = Parameters::new(
+                cells("lap_size", 3.0),
+                number("thr_lap", 0.1) as f32,
+                number("thr_spk", -0.1) as f32,
+                cells("med_size", 3.0),
+                cells("dil_radius", 0.0),
+            );
+            assert_eq!(Ok(*parameters), expected);
         }
         Operation::WriteLas {
             keep_buffer,

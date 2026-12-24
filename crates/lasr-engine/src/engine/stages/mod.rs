@@ -3,6 +3,7 @@
 
 mod attributes;
 mod delete;
+mod filtered;
 mod info;
 mod matrix;
 mod rasterize;
@@ -98,7 +99,10 @@ pub(super) fn made<'p, 'c: 'p>(
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
-        Operation::Rasterize { .. } | Operation::Spikefree { .. } => {
+        Operation::Rasterize { .. }
+        | Operation::Spikefree { .. }
+        | Operation::Focal { .. }
+        | Operation::PitFill { .. } => {
             let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
             let stage = stage.map_err(|error| Refused {
                 stage: setup.name(),

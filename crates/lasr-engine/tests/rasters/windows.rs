@@ -164,15 +164,36 @@ fn a_complete_cell_is_that_of_one_chunk() {
         "xmin": [x0 + 0.1 * w, x + 0.1 * w], "ymin": [y0 + 0.2 * h, y],
         "xmax": [x, x1 + 1.0], "ymax": [y - 0.1 * h, y1 - 0.2 * h]});
     let mut partial = 0;
-    for raster in [
-        json!({"res": 1, "method": ["max", "count"]}),
-        json!({"res": 1.5, "method": ["z_mean", "count"]}),
-        json!({"res": 1, "window": 3, "method": ["z_mean", "count", "max"]}),
+    let focal = json!({"algoname": "focal", "size": 4, "fun": "sum"});
+    let filled = json!({"algoname": "pit_fill"});
+    for (raster, filters) in [
+        (json!({"res": 1, "method": ["max", "count"]}), vec![]),
+        (json!({"res": 1.5, "method": ["z_mean", "count"]}), vec![]),
+        (
+            json!({"res": 1, "window": 3, "method": ["z_mean", "count", "max"]}),
+            vec![],
+        ),
+        (
+            json!({"res": 1, "window": 3, "method": ["z_mean", "count"]}),
+            vec![&focal],
+        ),
+        (json!({"res": 0.5, "method": "max"}), vec![&focal, &filled]),
     ] {
         let mut raster = raster;
         raster["algoname"] = json!("rasterize");
-        raster["uid"] = json!("r");
-        let raster = [raster];
+        let mut raster = vec![raster];
+        raster.extend(filters.into_iter().cloned());
+        let last = raster.len() - 1;
+        for (at, stage) in raster.iter_mut().enumerate() {
+            stage["uid"] = json!(if at == last {
+                "r".into()
+            } else {
+                format!("r{at}")
+            });
+            if at > 0 {
+                stage["connect"] = json!(format!("r{}", at - 1));
+            }
+        }
         // A query over all of it, whose window reaches beyond the raster.
         let one = windows(&json!({"buffer": 8}), &around, &raster);
         let one = one.into_values().next().unwrap();
