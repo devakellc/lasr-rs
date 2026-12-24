@@ -21,12 +21,12 @@ use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Description, Names, needs_one_chunk, replaces_gps_times};
+use crate::describe::{Description, Files, Names, Product, needs_one_chunk, replaces_gps_times};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{
     Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
 };
-use crate::plan::{Chunk, box_to_read};
+use crate::plan::{Chunk, Owners, box_to_read};
 use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
 
@@ -274,6 +274,34 @@ pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
         }),
         _ => Ok(()),
     }
+}
+
+/// That queries which share points get to all stages that write triangles or to none: a
+/// point keeps one owner, and a query that is stopped owns none (D424).
+pub(super) fn triangles(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
+    let mut writers = plan.writers_of_triangles();
+    let (Some(first), Some(last)) = (writers.next(), writers.last()) else {
+        return Ok(());
+    };
+    if plan.pipeline.catalog().independent_files {
+        return Ok(());
+    }
+    let is_of_run = plan
+        .writers_of_triangles()
+        .any(|writer| plan.descriptions[writer].product == Product::Vectors(Files::Merged));
+    let between = plan.chunks.iter().find_map(|chunk| {
+        let stop = plan
+            .stopped_at(&chunk)
+            .filter(|at| (first..last).contains(at))?;
+        Owners::is_shared(&plan.chunks, &chunk, is_of_run).then_some(stop)
+    });
+    between.map_or(Ok(()), |stop| {
+        Err(ReadError::StopBetween {
+            stage: name(plan.pipeline, stop),
+            first: name(plan.pipeline, first),
+            last: name(plan.pipeline, last),
+        })
+    })
 }
 
 /// That no stage which measures in space ([`measures_space`]) gets points with

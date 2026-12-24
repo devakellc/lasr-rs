@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 
 use lasr_core::{Owner, Whose};
 
-use super::boxes::{edges, grown, touch};
+use super::boxes::{Edges, edges, grown, touch};
 use super::owner::Cell;
 use super::{Chunk, Chunks, Cut, boxes_of, chunk};
 
@@ -22,10 +22,15 @@ pub(crate) struct Owners<'c> {
     pieces: Vec<(u32, Cell)>,
     /// Whether an earlier query can hold points of this one.
     overlaps: bool,
+    /// The chunks of queries near this one that own no points (D424): those of a query, or
+    /// the pieces of it that these cells tell.
+    without: Vec<(u32, Option<Cell>)>,
 }
 
 impl<'c> Owners<'c> {
-    pub(crate) fn new(chunks: &'c Chunks, of: &Chunk) -> Self {
+    /// Those of the chunks, by their places, of which `counts` says that they get to what
+    /// asks: a query that is stopped before it owns no points (D424).
+    pub(crate) fn new(chunks: &'c Chunks, of: &Chunk, counts: impl Fn(usize) -> bool) -> Self {
         let index = of.index() as u32;
         let number = of.piece().map_or(0, |piece| piece.number as u32);
         let mut pieces = Vec::new();
@@ -46,13 +51,41 @@ impl<'c> Owners<'c> {
             }
             _ => false,
         };
+        let mut without = Vec::new();
+        if let Cut::Query { queries, boxes } = &chunks.cut {
+            let around = chunk::reach_of(&queries[of.index()], chunks.buffer.reach());
+            let _ = boxes_of(queries, boxes).each(around, |query| {
+                let first = chunks.entries.partition_point(|entry| entry.index < query);
+                let all = chunks.entries.iter().enumerate().skip(first);
+                let all = all.take_while(|(_, entry)| entry.index == query);
+                let stopped = all.filter(|&(place, _)| place != of.place() && !counts(place));
+                without.extend(stopped.map(|(_, entry)| {
+                    let piece = entry
+                        .piece
+                        .and_then(|piece| chunks.pieces.get(piece as usize));
+                    (query, piece.map(|piece| piece.cell))
+                }));
+                ControlFlow::Continue(())
+            });
+        }
         Self {
             chunks,
             index,
             number,
             pieces,
             overlaps,
+            without,
         }
+    }
+
+    /// Whether a query owns a point at this place of a source of this box, and is not
+    /// stopped where the point is.
+    fn query_owns(&self, query: u32, at: [f64; 2], bounds: Edges) -> bool {
+        let [x, y] = at;
+        let is_without = |&(of, cell): &(u32, Option<Cell>)| {
+            of == query && cell.is_none_or(|cell| cell.owns_of([x, y, x, y]))
+        };
+        self.chunks.query_holds(query, at, bounds) && !self.without.iter().any(is_without)
     }
 
     /// Whose a core point of the chunk is: in the run of an earlier query, if one holds it.
@@ -61,7 +94,7 @@ impl<'c> Owners<'c> {
             Cut::Query { queries, boxes } if self.overlaps => {
                 let bounds = edges(&self.chunks.sources[source].bounds);
                 let is_earlier = boxes_of(queries, boxes).any([x, y, x, y], |index| {
-                    index < self.index && self.chunks.query_holds(index, [x, y], bounds)
+                    index < self.index && self.query_owns(index, [x, y], bounds)
                 });
                 let of_run = match is_earlier {
                     true => Whose::Earlier,
@@ -101,7 +134,7 @@ impl<'c> Owners<'c> {
                 let bounds = edges(&chunks.sources[source].bounds);
                 let mut found = Whose::Nobody;
                 let _ = boxes_of(queries, boxes).each([x, y, x, y], |index| {
-                    if chunks.query_holds(index, [x, y], bounds) {
+                    if self.query_owns(index, [x, y], bounds) {
                         found = found.max(of(index));
                     }
                     match found {
@@ -110,13 +143,24 @@ impl<'c> Owners<'c> {
                     }
                 });
                 let is_split = !self.pieces.is_empty();
-                let of_query = match is_split && chunks.query_holds(self.index, [x, y], bounds) {
+                let of_query = match is_split && self.query_owns(self.index, [x, y], bounds) {
                     true => self.of_pieces(x, y),
                     false => Whose::Nobody,
                 };
                 Owner::new(found, of_query)
             }
         }
+    }
+
+    /// Whether other chunks can own points of that of a query: the other pieces of the
+    /// query, and in what the run has once those of other queries that overlap it.
+    pub(crate) fn is_shared(chunks: &Chunks, chunk: &Chunk, is_of_run: bool) -> bool {
+        let Cut::Query { queries, boxes } = &chunks.cut else {
+            return false;
+        };
+        let around = chunk::reach_of(&queries[chunk.index()], 0.0);
+        let other = |other: u32| other as usize != chunk.index();
+        chunk.piece().is_some() || is_of_run && boxes_of(queries, boxes).any(around, other)
     }
 
     /// Whose a point is that lies in this chunk before it was split.

@@ -191,6 +191,8 @@ fn cells_of_run(
     let cells = MergedCells::behind(plan.chunks(), moved, res, window, independent)?;
     let stage = cells_of(plan.pipeline(), stage);
     let operation = plan.pipeline().stages()[stage].operation();
+    // By the operation and not the number: with 0 cells beyond, the region of a filter is
+    // still the whole block.
     match cells_around(operation, res) {
         Some(_) => cells.reaching(plan.cells_beyond(stage), plan.chunks()),
         None => Ok(cells),

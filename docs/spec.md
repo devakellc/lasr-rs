@@ -6473,6 +6473,12 @@ vectors (DM-34, IO-61).
   is not taken from a later query, but counted in the warning of the first. In
   a file for each chunk a query has the triangles that it would have alone,
   whichever other query has them too: D388 decides between its pieces (D423).
+  A query that is stopped before the triangles are written, or a piece of one,
+  owns no points (D424): the triangles that it shares are those of the first
+  that is not stopped, and none is lost. A point keeps one owner, so that a
+  `stop_if` that stops a query between two stages that write triangles is an
+  error at plan time where the query shares points with another one of the run
+  and a file of the run is written, or with other pieces of its own (OQ-445).
 - **ST-34.** `triangulate` with `output`. A feature is a multipolygon with Z, a
   triangle a polygon, counterclockwise, of the kept triangles that the chunk
   owns (ST-33), in the order of their corners. It holds at most 50,000
@@ -7624,6 +7630,7 @@ they stay cheap:
 | OQ-398 | A COPC file whose hierarchy has more entries than lasr-rs reads, 8,388,608 (D87): only a deep octree of few points in a node comes to that. Options: (a) the writer refuses it, after the points were sampled and written; (b) it writes the file, which other readers may take and lasr-rs does not; (c) the bound of the reader is raised for all files, 268 MB of entries being its cost now. Built: (a). Recommendation: (a), as no run should write what the next one refuses; undone by taking out one check. Answered on 2026-12-24 (D425): (a) | Answered; built |
 | OQ-399 | The order of the entries in a page of the hierarchy, and the density of the cube, which COPC 1.0 leaves free. The files of lasR, and some of PDAL, have the entries in no order. Options: (a) by depth, X, Y and Z in each page, and `spacing` the side of the cube over `density`, both asserted of our files (section 10a of the plan, 14 and 15) and asked of no file that is read; (b) free, and not asserted. Built: (a). Recommendation: (a): the same points give the same bytes (IO-67). Answered on 2026-12-24 (D426): (a) | Answered; built |
 | OQ-412 | The values of a triangulation when a stage between `triangulate` and the stage that takes it has changed them, such as `transform_with` with `-`. lasR reads them anew, so that a terrain model asked for after the normalisation is 0 everywhere (V403). Options: (a) those at the place of `triangulate`; (b) as lasR. Recommendation: (a): it gives the terrain model that whoever writes the stages in this order wants. For (b) the stages that take a triangulation would read the cloud again. Answered on 2026-12-24 (D422): (a) | Answered; built |
+| OQ-445 | A `stop_if` that stops a query between two stages that write triangles, `triangulate` with an `output` or `hulls`, where queries share points. D424 asks for each stage which queries are stopped before it, and a point keeps one owner for all of them. Options: (a) an error at plan time that names the three stages; (b) an owner for each such stage, a byte more for each point and stage; (c) the owner of the first stage for all, by which triangles are missing from the file of the last. Built: (a). Recommendation: (a), as the pipeline is rare, two runs do the same, and nothing is lost in silence; undone by (b), which refuses nothing | Open; (a) is built |
 
 ## 15. References
 
@@ -10159,7 +10166,9 @@ P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
 - EN-22: a run says when the sides of an outline took a chunk beyond the memory.
 - ST-33: where queries overlap a file of the run has a triangle once (D420),
   and one for each query all that the query has alone (D423).
-- New: D389, D407, D420, D423, OQ-347.
+- ST-33: a query that is stopped before the triangles are written owns none of
+  them (D424). Those that it shared were missing from the file of the run.
+- New: D389, D407, D420, D423, OQ-347, OQ-445.
 
 P4c-5, the stage `neighborhood_metrics` (2026-12-24):
 

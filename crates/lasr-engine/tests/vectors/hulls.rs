@@ -392,6 +392,99 @@ fn queries_that_overlap_write_each_triangle_once() {
     }
 }
 
+/// D424: a query that is stopped before the triangles are written owns none of them: those
+/// that it shares are of the first query that is not stopped, and none is lost.
+#[test]
+fn a_stopped_query_leaves_its_triangles_to_the_others() {
+    let mut r = Random::new(424);
+    let dir = Dir::new();
+    let points: Vec<_> = (0..1500)
+        .map(|_| [r.below(10_001), r.below(10_001), r.below(500)].map(|v| v as i32))
+        .collect();
+    let file = [write_las(&dir, "all.las", &points)];
+    is_well(&ran_over(&file, &json!({}), &both(&dir, 0.0, "Z"), 2));
+    let all = read(&dir).0;
+    let queries = [
+        [20.005, 20.005, 60.005, 70.005],
+        [40.005, 30.005, 80.005, 80.005],
+        [30.005, 10.005, 70.005, 60.005],
+    ];
+    let of = |k: usize| queries.map(|b| b[k]);
+    let reader = json!({"algoname": "reader",
+        "xmin": of(0), "ymin": of(1), "xmax": of(2), "ymax": of(3)});
+    let holds = |query: usize, corner: &[i64; 3]| {
+        let [x, y] = [0, 1].map(|k| corner[k] as f64 * 1e-5);
+        let [west, south, east, north] = queries[query];
+        west <= x && x <= east && south <= y && y <= north
+    };
+    // The first query is stopped, the first two, and none.
+    for stopped in [1, 2, 0] {
+        let has = |t: &&Vec<[i64; 3]>| {
+            t.iter()
+                .any(|corner| (stopped..3).any(|query| holds(query, corner)))
+        };
+        let expected: Vec<_> = all.iter().filter(has).collect();
+        let shared = expected
+            .iter()
+            .filter(|t| t.iter().any(|corner| holds(0, corner)));
+        assert!(shared.count() > 100);
+        let mut document = vec![
+            json!({"algoname": "build_catalog", "files": file, "buffer": 200}),
+            reader.clone(),
+            json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": stopped + 1}),
+        ];
+        document.extend(both(&dir, 0.0, "Z").as_array().unwrap().iter().cloned());
+        let input = Input::of(json!({ "pipeline": document }).to_string().as_bytes());
+        let plan = input.plan();
+        for threads in [1, 4] {
+            let files = no_files();
+            let engine = Engine::new(&plan).unwrap();
+            is_well(&run(engine, &pool(threads), &files, |_| {}));
+            let (found, of_mesh, of_hulls) = read(&dir);
+            assert!(
+                found.iter().eq(expected.iter().copied()),
+                "{stopped}: {} of {}",
+                found.len(),
+                expected.len()
+            );
+            assert_eq!(of_mesh, of_hulls);
+        }
+    }
+}
+
+/// D424: a stop between two stages that write triangles would leave a point two owners, and
+/// is refused where queries share points: not where each query has its own files, nor where
+/// the queries lie apart.
+#[test]
+fn a_stop_between_two_writers_of_triangles_is_refused() {
+    let dir = Dir::new();
+    let file = tiles();
+    let planned = |output: &str, east: f64, below: i64| {
+        let mut stages = both(&dir, 0.0, "Z");
+        for (stage, name) in [(0, "mesh"), (1, "hulls")] {
+            stages[stage]["output"] = dir.text(&format!("{name}{output}.geojson")).into();
+        }
+        let input = Input::of(
+            json!({"pipeline": [
+                {"algoname": "build_catalog", "files": file},
+                {"algoname": "reader", "xmin": [0, east], "ymin": [0, 0],
+                 "xmax": [1e7, 2e7], "ymax": [1e7, 1e7]},
+                stages[0],
+                {"algoname": "stop_if", "condition": "chunk_id_below", "index": below},
+                stages[1],
+            ]})
+            .to_string()
+            .as_bytes(),
+        );
+        input.try_plan().map(drop).map_err(|e| e.to_string())
+    };
+    let error = planned("", 0.0, 2).unwrap_err();
+    assert!(error.contains("stops a query between"), "{error}");
+    planned("*", 0.0, 2).unwrap();
+    planned("", 0.0, 1).unwrap();
+    planned("", 1.5e7, 2).unwrap();
+}
+
 /// A lake at the edge of two files: the triangles across it have corners that a chunk does
 /// not read with a small buffer, and are missing. The warning says so, and with the buffer
 /// that it asks for all are there (ST-11).
