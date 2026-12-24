@@ -7131,7 +7131,7 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
   1,024, 1,536 of 2,048 and 1,978 of 4,096. What glibc keeps is some 300 MiB of
   that. With chunks that do not fit, a run took 798 MiB of 512, with the
   warning. A test on one of the tiles holds four runs to 15 %.
-- QR-4 through the engine: the remote benchmark query, from its recording, in 1, 16
-  and 64 chunks with 20 m of buffer asked for each of its 1,592 tiles once and
-  decoded it once.
+- QR-4 through the engine: the remote benchmark query, from its recording, in 1,
+  16 and 64 chunks with 20 m of buffer asked for each of its 1,592 tiles once
+  and decoded it once.
 - New: OQ-191 to OQ-193.
