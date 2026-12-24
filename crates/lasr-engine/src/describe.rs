@@ -556,10 +556,9 @@ impl Description {
             }
             Operation::Triangulate { attribute, .. } => {
                 let z = canonical::Z;
-                // Of several points at one place the highest counts, and of several of
-                // these the first, which matters when their values are not their heights.
+                // Of points at one place and one height the values decide, not the order
+                // (D336).
                 d.attributes.reads = filtered(&[canonical::X, canonical::Y, z, attribute]);
-                d.needs_order = attribute != z;
                 d.product = Product::Triangulation;
                 d.loads = Some(Loads::Connection);
                 d.buffer = Some(BufferNeed::of_metres(20.0));

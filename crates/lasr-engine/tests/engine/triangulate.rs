@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex};
 
 use lasr_core::PointCloud;
 use lasr_engine::engine::{Ended, Engine, Execute, Own, StageChunk, StageRun, Triangulation};
+use lasr_engine::output::OutputFiles;
 use lasr_engine::plan;
 use lasr_engine::reads::Mode;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
-use super::made::{Input, no_files, pool, run, tiles};
+use super::made::{Dir, Input, no_files, pool, run, tiles};
 
 type Look<'t> = &'t (dyn Fn(&StageChunk<'_>, &Triangulation, &PointCloud) + Sync);
 
@@ -57,9 +58,19 @@ impl Execute for Taker<'_> {
     }
 }
 
-/// Runs these stages, of which the last is the taker.
+/// Runs these stages over both tiles; the last stage is the taker.
 fn ran(catalog: &Value, stages: &Value, threads: usize, look: Look<'_>) -> Ended {
-    let input = Input::new(&tiles(), catalog, stages);
+    ran_over(&tiles(), catalog, stages, threads, look)
+}
+
+fn ran_over(
+    files: &[String],
+    catalog: &Value,
+    stages: &Value,
+    threads: usize,
+    look: Look<'_>,
+) -> Ended {
+    let input = Input::new(files, catalog, stages);
     let plan = input.plan();
     assert_eq!(plan.mode(), Mode::Loaded);
     let last = stages.as_array().unwrap().len();
@@ -182,4 +193,40 @@ fn one_that_no_stage_takes_is_no_error() {
     let (pool, files) = (pool(2), no_files());
     let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |_| {});
     assert!(ended.error.is_none(), "{:?}", ended.message);
+}
+
+/// D336: two files with the same points, but for an intensity of 500 in one. The chunk of
+/// each reads its own file first and the other for its buffer, so that every place comes
+/// in both orders, and both have the larger value there.
+#[test]
+fn chunks_that_share_places_agree_on_their_values() {
+    let dir = Dir::new();
+    let tile = tiles().remove(0);
+    let copy = dir.text("copy.las");
+    let stages_of_copy = json!([
+        {"algoname": "edit_attribute", "attribute": "Intensity", "value": 500},
+        {"algoname": "write_las", "output": copy},
+    ]);
+    let input = Input::new(&[tile.clone()], &json!({}), &stages_of_copy);
+    let plan = input.plan();
+    let files = OutputFiles::new(false, None).unwrap();
+    let pool = pool(2);
+    let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |_| {});
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let found = Mutex::new(Vec::new());
+    let look = |_: &StageChunk<'_>, made: &Triangulation, points: &PointCloud| {
+        let mut all: Vec<_> = made.vertices().collect();
+        all.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        found.lock().unwrap().push((points.len(), all));
+    };
+    let stages = stages(&json!({"use_attribute": "Intensity"}));
+    let ended = ran_over(&[tile, copy], &json!({"buffer": 5}), &stages, 1, &look);
+    assert!(ended.error.is_none(), "{:?}", ended.message);
+    let found = found.into_inner().unwrap();
+    let [(points, one), (_, other)] = &found[..] else {
+        panic!("{} chunks", found.len())
+    };
+    assert!(*points >= 2 * one.len() && one.len() > 50, "{points}");
+    assert_eq!(one, other);
+    assert!(one.iter().all(|vertex| vertex[2] >= 500.0));
 }

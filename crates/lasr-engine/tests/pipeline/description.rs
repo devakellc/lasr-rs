@@ -321,7 +321,7 @@ fn what_depends_on_the_order_of_the_points() {
         ("write_las", json!({}), true),
         ("filter", json!({}), false),
         ("triangulate", json!({}), false),
-        ("triangulate", json!({"use_attribute": "Intensity"}), true),
+        ("triangulate", json!({"use_attribute": "Intensity"}), false),
     ] {
         assert_eq!(
             form(name, more.clone()).needs_order,

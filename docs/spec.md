@@ -352,6 +352,7 @@ with evidence; the step is named.
 | D327 | A VRT after chunks failed with `--keep-going` | It lists the files of the other chunks, and a warning says which are missing. When no chunk has a file, no VRT is written and an earlier one stays. Answers OQ-318 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that an older VRT of the same name never shows a mix for longer than the renames take. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D331 | The outermost cells of the window of a chunk that another stage reads | They are there, as in lasR, also those that hold a part of their points alone, and the window tells which cells are complete. A value that comes from another cell is used and counts as not sure in the warning of ST-13: without it the nearest complete cell would be farther away and no surer. Answers OQ-342 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D336 | Which of several points at one place and one height counts in a triangulation of another attribute than Z | The one with the largest value of the attribute, then the first, so that no order of files decides; one whose value is no number counts after all others. Completes D249, whose first point is that of the order in which a chunk reads its files. Answers OQ-338 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -5118,14 +5119,16 @@ the filters of cells, whose needs are in their own requirements.
   of the buffer included, in x and y (QR-13). `max_edge` of 0 keeps every
   triangle, a positive one those whose longest edge is shorter, a negative one
   those whose longest edge is longer than its absolute value, as in lasR. Of
-  several points at one place one counts (OQ-249). A chunk with fewer than three
-  places, or with all of them on one line, has no triangulation; that is no
-  error, and ST-12 and ST-13 say what follows. No noise is added to the
-  coordinates (V296). `use_attribute` names what is interpolated, `Z` by
-  default; the JSON must have it and `max_edge`, as lasR's builders write them.
-  An `output` is an error until phase 4. Nothing is triangulated when no stage
-  takes it. A signal ends it while it computes (EN-45): the sort, the sweep and
-  the grid by which places are found ask for one every some ten milliseconds.
+  several points at one place one counts, the highest (D249), and of equally
+  high ones that with the largest value of the attribute (D336). A chunk with
+  fewer than three places, or with all of them on one line, has no
+  triangulation; that is no error, and ST-12 and ST-13 say what follows. No
+  noise is added to the coordinates (V296). `use_attribute` names what is
+  interpolated, `Z` by default; the JSON must have it and `max_edge`, as lasR's
+  builders write them. An `output` is an error until phase 4. Nothing is
+  triangulated when no stage takes it. A signal ends it while it computes
+  (EN-45): the sort, the sweep and the grid by which places are found ask for
+  one every some ten milliseconds.
 
   When a place is sure, for ST-12 and ST-13. A chunk knows the points of its
   region, the core with the buffer. A shape in the plane is *covered* when the
@@ -5272,10 +5275,11 @@ The stages are parts of phase 3.
   to 22 binary digits; scales of which one is 2²² times the other or more are an
   error (D282).
 - **AL-2.** Of several points at one place one is a corner of triangles: the
-  highest, and of these the first of the cloud (D249). The others can be asked
-  for. No triangle is flat, and points along a straight border are on the hull.
-  Fewer than three places, and places on one line, give no triangulation, which
-  is not an error. More than 715,827,882 points are one.
+  highest, and of these the first of the cloud (D249), unless the caller tells
+  them apart by a value (D336). The others can be asked for. No triangle is
+  flat, and points along a straight border are on the hull. Fewer than three
+  places, and places on one line, give no triangulation, which is not an error.
+  More than 715,827,882 points are one.
 - **AL-3.** A triangle of the points of a region is one of all points when its
   circle lies within the region: a function says so, and says no when less than
   a step of the scale is missing. The need of EN-15 does not ensure it: beside
@@ -6268,7 +6272,7 @@ they stay cheap:
 | OQ-319 | When the files that a VRT lists get their names. Options: (a) with the VRT, when the run ends: built. An older VRT stays whole when the run fails, but a run that is stopped after hours leaves none of its files, and until the end there is room for both on the disk; (b) each when its chunk ends, as other files of chunks (EN-37): a run that is stopped leaves what is done, and an older VRT of the same name then shows old and new files together. Recommendation: (a); who wants to keep what is done can ask for `*_<stem>.tif`. Answered on 2026-12-24 (D328): (a) | Answered; built |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
-| OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Built: (a). Recommended: (b) | Before phase 3 is done |
+| OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Recommended: (b). Answered on 2026-12-24 (D336): (b) | Answered; built |
 | OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
 
 ## 15. References
@@ -8376,4 +8380,5 @@ P3b-4, first part, `triangulate` (2026-12-24):
   which keys the JSON must have, that nothing is made that no stage takes, and
   how it ends early. After the second look at P3a-2 it has the margins for
   matrices that keep distances only within 10⁻⁶.
-- New: OQ-338, equal points when an attribute other than Z is interpolated.
+- New: OQ-338, equal points when an attribute other than Z is interpolated,
+  answered by D336.

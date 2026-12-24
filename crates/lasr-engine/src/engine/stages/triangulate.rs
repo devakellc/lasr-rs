@@ -1,12 +1,13 @@
 //! `triangulate` (ST-11): the triangles of the points of a chunk, for the stages that
 //! take their values (ST-12, ST-13).
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use lasr_algo::delaunay::{self, Delaunay, HullSides, Locator};
 use lasr_algo::plane::{Plane, Site};
 use lasr_algo::{Mask, Matrix};
-use lasr_core::{PointCloud, RasterView, Scaling};
+use lasr_core::{AttributeId, PointCloud, RasterView, Scaling};
 use rayon::prelude::*;
 
 use crate::engine::{Connectable, Execute, Setup, StageChunk, StageRun};
@@ -92,7 +93,9 @@ impl Triangulation {
     ) -> Result<Self, delaunay::Error> {
         let columns = [cloud.x(), cloud.y(), cloud.z()];
         let scaling = cloud.schema().coordinates();
-        let shape = match Delaunay::new(columns, scaling, mask, stop)? {
+        let values = Values::new(cloud, attribute);
+        let ties = |a: u32, b: u32| values.ties(a, b);
+        let shape = match Delaunay::with_ties(columns, scaling, mask, &ties, stop)? {
             Some(mut delaunay) => {
                 let places = delaunay.renumber();
                 let locator = Locator::new(delaunay, stop)?;
@@ -101,13 +104,13 @@ impl Triangulation {
                         .delaunay()
                         .hull_sides(|ends| known.covers_left(ends)),
                     locator,
-                    values: values(cloud, attribute, &places),
+                    values: values.all(&places),
                     max_edge,
                 }))
             }
             None => {
                 let plane = Plane::new(scaling[0], scaling[1]).map_err(delaunay::Error::from)?;
-                let places = on_a_line(columns, scaling, &plane, mask);
+                let places = on_a_line(columns, scaling, &plane, mask, &values);
                 if places.is_empty() {
                     Shape::NoPoint
                 } else {
@@ -116,7 +119,7 @@ impl Triangulation {
                     Shape::NoTriangle {
                         plane,
                         sites: places.iter().map(site).collect(),
-                        values: values(cloud, attribute, &places),
+                        values: values.all(&places),
                     }
                 }
             }
@@ -142,7 +145,7 @@ impl Triangulation {
     }
 
     /// The vertices, each with its X, its Y and its value: one for each place that has
-    /// points, the highest of them (D249), in no order that means something. Those of a
+    /// points, the highest of them (D249, D336), in no order that means something. Those of a
     /// chunk without triangles are here too.
     pub fn vertices(&self) -> impl ExactSizeIterator<Item = [f64; 3]> + '_ {
         let (plane, sites, values): (Option<&Plane>, &[Site], &[f64]) = match &self.shape {
@@ -235,33 +238,63 @@ impl Lookup<'_> {
     }
 }
 
-/// The values of the points at these places of a cloud.
-fn values(cloud: &PointCloud, attribute: &str, places: &[u32]) -> Vec<f64> {
-    const WORK: usize = 1 << 14;
-    let mut values = vec![0.0; places.len()];
-    // One that is not there, or has no value, reads as 0 (DM-6).
-    let Some(id) = cloud.schema().find(attribute) else {
-        return values;
-    };
-    let blocks = values.par_chunks_mut(WORK).zip(places.par_chunks(WORK));
-    blocks.for_each(|(values, places)| {
-        for (value, &place) in values.iter_mut().zip(places) {
-            let read = cloud.read_f64(id, place as usize, std::slice::from_mut(value));
-            if read.is_err() {
-                *value = 0.0;
+/// The values of an attribute in a cloud. One that is not there, or has no value, reads
+/// as 0 (DM-6).
+struct Values<'c> {
+    cloud: &'c PointCloud,
+    column: Option<AttributeId>,
+}
+
+impl<'c> Values<'c> {
+    fn new(cloud: &'c PointCloud, attribute: &str) -> Self {
+        let column = cloud.schema().find(attribute);
+        Self { cloud, column }
+    }
+
+    fn of(&self, point: u32) -> f64 {
+        let mut value = [0.0];
+        match self.column {
+            Some(column) if (self.cloud.read_f64(column, point as usize, &mut value)).is_ok() => {
+                value[0]
             }
+            _ => 0.0,
         }
-    });
-    values
+    }
+
+    /// Which of two points at one place and one height counts before the other: that
+    /// with the larger value, and one with a number before one without (D336).
+    fn ties(&self, a: u32, b: u32) -> Ordering {
+        let (a, b) = (self.of(a), self.of(b));
+        (a.is_nan().cmp(&b.is_nan())).then_with(|| match a.is_nan() {
+            true => Ordering::Equal,
+            // It tells the two zeros apart.
+            false => b.total_cmp(&a),
+        })
+    }
+
+    /// Those of the points at these places of the cloud.
+    fn all(&self, places: &[u32]) -> Vec<f64> {
+        const WORK: usize = 1 << 14;
+        let mut values = vec![0.0; places.len()];
+        let blocks = values.par_chunks_mut(WORK).zip(places.par_chunks(WORK));
+        blocks.for_each(|(values, places)| {
+            for (value, &place) in values.iter_mut().zip(places) {
+                *value = self.of(place);
+            }
+        });
+        values
+    }
 }
 
 /// The points that count of those that make no triangle, by the rule of the
-/// triangulation (D249): for each place the highest, of these the first.
+/// triangulation: for each place the highest (D249), of these the one that `values`
+/// puts first (D336).
 fn on_a_line(
     [x, y, z]: [&[i32]; 3],
     scaling: [Scaling; 3],
     plane: &Plane,
     mask: Option<&Mask>,
+    values: &Values<'_>,
 ) -> Vec<u32> {
     let mut all: Vec<u32> = match mask {
         None => (0..x.len() as u32).collect(),
@@ -273,7 +306,12 @@ fn on_a_line(
         z if scaling[2].scale() < 0.0 => z,
         z => !z,
     };
-    all.par_sort_unstable_by_key(|&p| (site(p), height(p), p));
+    all.par_sort_unstable_by(|&p, &q| {
+        let by_place = (site(p), height(p)).cmp(&(site(q), height(q)));
+        by_place
+            .then_with(|| values.ties(p, q))
+            .then_with(|| p.cmp(&q))
+    });
     all.dedup_by_key(|p| site(*p));
     all.shrink_to_fit();
     all

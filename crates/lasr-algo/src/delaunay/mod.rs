@@ -152,6 +152,27 @@ impl Delaunay {
         mask: Option<&Mask>,
         stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Self>, Error> {
+        Self::with_ties(columns, scaling, mask, &|_, _| Ordering::Equal, stop)
+    }
+
+    /// As [`Delaunay::new`], but of several points at one site and one height that one is
+    /// kept which `ties` puts before the others, and the first where it says that they
+    /// are equal: for an attribute that tells them apart (D336).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Delaunay::new`].
+    ///
+    /// # Panics
+    ///
+    /// As [`Delaunay::new`].
+    pub fn with_ties(
+        columns: [&[i32]; 3],
+        scaling: [Scaling; 3],
+        mask: Option<&Mask>,
+        ties: &(dyn Fn(u32, u32) -> Ordering + Sync),
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Self>, Error> {
         let [x, y, z] = columns;
         let same = x.len() == y.len() && x.len() == z.len();
         assert!(same, "columns of different lengths");
@@ -190,6 +211,10 @@ impl Delaunay {
         let compare = |&(d, p): &(u64, u32), &(e, q): &(u64, u32)| {
             d.cmp(&e)
                 .then_with(|| site(p).cmp(&site(q)))
+                .then_with(|| match height(p) == height(q) {
+                    true => ties(p, q),
+                    false => Ordering::Equal,
+                })
                 .then_with(|| at_one_site((height(p), p), (height(q), q)))
         };
         sort(&mut order, &compare, stop)?;

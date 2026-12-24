@@ -176,8 +176,8 @@ fn what_is_sure_is_what_all_points_say() {
     assert!(wrong > 1000 && unsure < 8 * wrong, "{unsure} {wrong}");
 }
 
-/// D249: of several points at one place the highest counts, of equal ones the first,
-/// with and without triangles.
+/// D249 and D336: of several points at one place the highest counts, of equally high ones
+/// that with the largest value, with and without triangles.
 #[test]
 fn the_vertices_are_the_highest_points() {
     let line = [
@@ -195,7 +195,7 @@ fn the_vertices_are_the_highest_points() {
         all.sort_by(|a, b| a.partial_cmp(b).unwrap());
         (made.has_triangles(), all)
     };
-    let expected = vec![[0.0, 0.0, 3.0], [1.0, 1.0, 2.0], [2.0, 2.0, 5.0]];
+    let expected = vec![[0.0, 0.0, 6.0], [1.0, 1.0, 4.0], [2.0, 2.0, 5.0]];
     assert_eq!(vertices(&line, "Intensity"), (false, expected.clone()));
     let mut more = line.to_vec();
     more.push(([0, 100, 0], 7));
@@ -356,4 +356,51 @@ fn the_highest_point_that_was_read() {
     let numbers: Vec<f64> = rows.into_iter().flatten().collect();
     let lifted = Matrix::new(numbers.try_into().unwrap()).unwrap();
     assert!((highest(&cloud, &lifted) - 107.0).abs() < 1e-9);
+}
+
+/// D336: the order of the points decides nothing, also of those at one place and one
+/// height, and one without a number counts after all others there. Two chunks that read
+/// the files at their common place in different orders so agree.
+#[test]
+fn the_order_of_equal_points_decides_nothing() {
+    let values = [f64::NAN, -0.0, 7.0, 0.0, -3.0, f64::NAN];
+    // Four corners with points of one height, of which only the values differ; the last
+    // of them without any number.
+    let at = |corner: usize| [[0, 0, 5], [0, 200, 5], [200, 0, 5], [200, 210, 5]][corner];
+    let mut all: Vec<(usize, f64)> = Vec::new();
+    for corner in 0..4 {
+        let of = match corner {
+            0 => &values[..],
+            1 => &values[..2],
+            2 => &[-0.0, 0.0, -1.0],
+            _ => &[f64::NAN, f64::NAN],
+        };
+        all.extend(of.iter().map(|value| (corner, *value)));
+    }
+    for (corners, has_triangles) in [(4, true), (2, false)] {
+        let all: Vec<_> = all.iter().filter(|p| p.0 < corners).copied().collect();
+        for turned in 0..2 * all.len() {
+            let mut all = all.clone();
+            if turned >= all.len() {
+                all.reverse();
+            }
+            let by = turned % all.len();
+            all.rotate_left(by);
+            let points: Vec<_> = all.iter().map(|(corner, _)| (at(*corner), 0)).collect();
+            let mut cloud = cloud(&points);
+            cloud.add_attribute(canonical::GPS_TIME).unwrap();
+            let ValuesMut::F64(column) = cloud.values_mut(4) else {
+                panic!("the time")
+            };
+            (column.iter_mut().zip(&all)).for_each(|(v, (_, value))| *v = *value);
+            let made = made(&cloud, "gpstime", 0.0, Known::everything());
+            assert_eq!(made.has_triangles(), has_triangles);
+            let mut found: Vec<_> = made.vertices().collect();
+            found.sort_by(|a, b| a[..2].partial_cmp(&b[..2]).unwrap());
+            let found: Vec<u64> = found.iter().map(|v| v[2].to_bits()).collect();
+            // A cloud reads -0 as 0.
+            let expected = [7.0, 0.0, 0.0, f64::NAN].map(f64::to_bits);
+            assert_eq!(found, expected[..corners], "{turned}");
+        }
+    }
 }
