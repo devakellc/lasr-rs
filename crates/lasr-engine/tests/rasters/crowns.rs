@@ -483,6 +483,40 @@ fn crowns_of_chunks_are_those_of_one_with_the_numbers_of_the_features() {
     }
 }
 
+/// The files of chunks whose cells take several tiles, in both directions.
+#[test]
+fn files_of_several_tiles_have_the_cells_of_the_merged_one() {
+    let tops = tops_of(bumps, &grid_of(&document(&json!({}), "a.tif")));
+    let run = |output: &str| {
+        let dir = Dir::new();
+        let mut document: Value =
+            serde_json::from_str(&document(&json!({}), &dir.text(output))).unwrap();
+        document["pipeline"][2]["res"] = json!(0.15);
+        let runs = Runs::new(From::Function(bumps), &tops, WAYS[3]);
+        runs.made(&document.to_string(), &dir).well()
+    };
+    let merged = run("a.tif").image("a.tif");
+    let made = run("*_a.tif");
+    assert_eq!(made.files.len(), 2);
+    for name in made.files.keys() {
+        let image = made.image(name);
+        assert!(image.size.iter().all(|&n| n > 512), "{:?}", image.size);
+        let by = [
+            image.origin[0] - merged.origin[0],
+            merged.origin[1] - image.origin[1],
+        ];
+        let [col, row] = by.map(|by| (by / 0.15).round() as usize);
+        let [ncols, all] = [image.size[0], merged.size[0]].map(|n| n as usize);
+        for (at, cells) in image.bands[0].1.chunks(ncols).enumerate() {
+            let first = (row + at) * all + col;
+            assert!(
+                merged.bands[0].1[first..first + ncols] == *cells,
+                "{name} {at}"
+            );
+        }
+    }
+}
+
 /// Of two equal trees in a cell the first has the crown in every chunk that sees them,
 /// though each chunk owns one of the two.
 #[test]
