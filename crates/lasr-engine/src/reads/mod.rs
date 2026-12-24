@@ -486,8 +486,9 @@ impl<'c> ReadPlan<'c> {
         Ok(())
     }
 
-    /// Whether a stage puts the CRS of the catalog in what it gives: one before every
-    /// `set_crs`, which replaces it.
+    /// Whether a stage puts the CRS of the catalog in what it gives, or depends on its
+    /// unit, as the cloth of `classify_with_csf` does: one before every `set_crs`, which
+    /// replaces it.
     fn uses_crs(&self) -> bool {
         let operations = self.pipeline.stages().iter().map(Stage::operation);
         let mut before = operations.take_while(|o| !matches!(o, Operation::SetCrs { .. }));
@@ -495,7 +496,8 @@ impl<'c> ReadPlan<'c> {
             Operation::Info
             | Operation::Summarise { .. }
             | Operation::WriteLas { .. }
-            | Operation::Rasterize { .. } => true,
+            | Operation::Rasterize { .. }
+            | Operation::ClassifyWithCsf { .. } => true,
             Operation::Reader(_)
             | Operation::Nothing { .. }
             | Operation::StopIf(_)
@@ -508,8 +510,7 @@ impl<'c> ReadPlan<'c> {
             | Operation::AddRgb
             | Operation::RemoveRgb
             | Operation::LoadMatrix { .. }
-            | Operation::TransformWith { .. }
-            | Operation::ClassifyWithCsf { .. } => false,
+            | Operation::TransformWith { .. } => false,
         })
     }
 

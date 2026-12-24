@@ -5410,8 +5410,8 @@ classes. Its buffer need is in the table of 8.3.
     changes 4.3 % of the points in place of 1.6 %. Such points are to be removed
     or filtered before.
   - A `class` above 31 is taken, as in lasR. A file of a format below 6 cannot
-    hold it: `write_las` ends with an error that names the class and the format, and
-    leaves no file (V39).
+    hold it: `write_las` ends with an error that names the class and the format,
+    and leaves no file (V39).
   - It asks every few milliseconds whether the run is to stop (EN-45), on every
     thread, and none stays waiting for another then.
   - The memory is known before any is taken: 29 bytes for a particle, 30 with
