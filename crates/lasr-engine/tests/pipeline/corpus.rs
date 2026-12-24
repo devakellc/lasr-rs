@@ -187,6 +187,9 @@ fn construct(json: &Value) -> Stage {
             let band = take("band").as_u64().unwrap().try_into().unwrap();
             stages::load_raster(string(take("file")), band)
         }
+        "write_cog" => {
+            stages::write_cog(string(take("connect")), output, string(take("resampling")))
+        }
         "load_matrix" => {
             let matrix = numbers(take("matrix")).try_into().unwrap();
             stages::load_matrix(matrix, boolean(take("check")))

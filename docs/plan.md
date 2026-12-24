@@ -1481,7 +1481,7 @@ built in P1-1. The list of structural assertions of IO-65 is in section 10a.
 
 Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
-IO-69) and `write_cog` (IO-60).
+IO-69) and `write_cog` (IO-60; P5a-2, built).
 
 Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
 and the EPT forms of OQ-14.

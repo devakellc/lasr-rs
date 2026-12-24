@@ -53,6 +53,9 @@ pub(super) const OF_PHASE_3: [&str; 18] = [
     "triangulate",
 ];
 
+/// The stages of phase 5 that are read.
+const OF_PHASE_5: [&str; 1] = ["write_cog"];
+
 /// The least that a stage needs, of those that are read.
 pub(super) fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
@@ -75,6 +78,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "transform_with" | "pit_fill" => json!({"connect": "m"}),
         "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
         "focal" => json!({"connect": "m", "size": 3}),
+        "write_cog" => json!({"connect": "m", "output": "a.tif"}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -86,10 +90,14 @@ pub(super) fn with(stage: Value) -> Value {
     match stage["algoname"].as_str().unwrap() {
         "build_catalog" => json!({"pipeline": [stage, {"algoname": "reader"}]}),
         "reader" | "reader_las" => document(json!([stage])),
-        "transform_with" => {
-            let mut matrix = least("load_matrix");
-            matrix["uid"] = "m".into();
-            document(json!([{"algoname": "reader"}, matrix, stage]))
+        name @ ("transform_with" | "write_cog") => {
+            let maker = match name {
+                "write_cog" => "rasterize",
+                _ => "load_matrix",
+            };
+            let mut maker = least(maker);
+            maker["uid"] = "m".into();
+            document(json!([{"algoname": "reader"}, maker, stage]))
         }
         "rasterize" if stage.get("connect").is_some() => {
             let mut triangulate = least("triangulate");
@@ -129,9 +137,10 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             }
         };
         for name in names {
-            // A COPC file is what phase 5 has.
+            // A `write_las` of phase 5 is one to a COPC file.
             let is_copc = form["output"] == "a.copc.laz";
-            if phase == "2" || OF_PHASE_3.contains(&name) || is_copc {
+            let is_read = OF_PHASE_3.contains(&name) || OF_PHASE_5.contains(&name);
+            if phase == "2" || is_read || is_copc {
                 if cell == "`rasterize` with `connect`" {
                     let mut stage = form.clone();
                     stage["algoname"] = name.into();
@@ -172,7 +181,7 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
     }
     assert_eq!(
         supported, 37,
-        "those of phase 2, eighteen of phase 3, one of phase 5"
+        "of phase 2, eighteen of phase 3 and two of phase 5"
     );
     assert_eq!(refused.len(), 12, "{refused:?}");
 
@@ -183,7 +192,6 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         "local_maximum",
         "neighborhood_metrics",
         "svd",
-        "write_cog",
         "write_vpc",
         "write_pcd",
         "write_lax",
@@ -290,7 +298,8 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
     let mut checked = 0;
     for row in rows(&text, "## Appendix B.", "\nValue shapes.") {
         for stage in ticks(row[0]) {
-            if !phase2.contains(&stage) && !OF_PHASE_3.contains(&stage) {
+            let of_later = [&OF_PHASE_3[..], &OF_PHASE_5].concat();
+            if !phase2.contains(&stage) && !of_later.contains(&stage) {
                 continue;
             }
             let words = ticks(row[1]).into_iter();

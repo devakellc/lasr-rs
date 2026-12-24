@@ -32,6 +32,7 @@ without any tool (spec VF-1, VF-2).
 | [info.py](info.py) | Compares the golden files of `lasr info --json`, `tests/golden/info`, with `pdal info` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
+| [cog.py](cog.py) | Validates Cloud Optimized GeoTIFF files that lasr-rs wrote, and compares their overviews with those that GDAL makes, into `tests/golden/cog` |
 | [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
 | [geotiff_read.py](geotiff_read.py) | Has GDAL write GeoTIFF files of every layout that lasr-rs reads, and some that it refuses, into `tests/golden/geotiff_read`, with what GDAL reads from them |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
@@ -163,6 +164,8 @@ tools/reference/run.sh terrain           # tests/data/terrain from Topography.la
 tools/reference/run.sh terrain --check   # fail if it would change
 tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
+tools/reference/run.sh cog               # GDAL's validation of our COGs
+tools/reference/run.sh cog --check       # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
 tools/reference/run.sh heights           # tests/data/heights from Topography.las
@@ -191,8 +194,8 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
 `tests/golden/voxels` for `voxels`,
-`tests/golden/geotiff` for `geotiff`, `tests/golden/geotiff_read` for
-`geotiff_read`, `tests/data` for `fixtures`),
+`tests/golden/cog` for `cog`, `tests/golden/geotiff` for `geotiff`,
+`tests/golden/geotiff_read` for `geotiff_read`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -340,6 +343,14 @@ corpus and takes about 20 seconds.
 It records as well which codes of EPSG are vertical CRS for GDAL, and which
 codes of GeoTIFF 1.0 it reads as others: a test of `lasr-io` holds the tables of
 the writer against them.
+
+`cog` needs files that are not kept: `cargo test -p lasr-io --test geotiff --
+--ignored write_the_cog_files` writes them into `target/cog`. It runs the script
+of GDAL that validates Cloud Optimized GeoTIFF files on each, has the COG driver
+of GDAL make one of the same raster with the options of lasR and the same
+resampling method, and counts the cells of the overviews that differ, bit for
+bit (spec IO-60). The digests of the files are in `gdal.json`, against which a
+test of `lasr-io` holds what the writer writes.
 
 `geotiff_read` has GDAL write small rasters with each layout, compression,
 predictor, byte order and sample type of IO-59, and some that are refused, and

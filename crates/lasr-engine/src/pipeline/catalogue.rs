@@ -58,7 +58,6 @@ pub(super) fn unsupported(algoname: &str) -> Unsupported {
         "local_maximum" | "region_growing" | "hulls" | "svd" | "neighborhood_metrics" => {
             Unsupported::Planned(4)
         }
-        "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),
         "write_pcd" => Unsupported::Deferred("PCD files"),

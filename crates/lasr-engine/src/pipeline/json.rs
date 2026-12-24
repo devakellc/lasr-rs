@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use lasr_algo::{focal, pit_fill, ptd, quote};
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
+use lasr_io::geotiff::Resampling;
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
@@ -598,6 +599,12 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "write_cog" => Operation::WriteCog {
+            resampling: match object.text("resampling")? {
+                Some(name) => super::resampling(&name)?,
+                None => Resampling::default(),
+            },
+        },
         "sampling_voxel" => {
             // lasR has one method here, and reads none.
             pixel_method(object, &["random"])?;
