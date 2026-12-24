@@ -10,7 +10,7 @@ not edit them by hand.
 
 They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB, `crowns/` 0.7 MB.
 
 ## Layout
 
@@ -34,6 +34,7 @@ tests/golden/
   delaunay/triangles.txt   triangulations, from lasR's delaunator
   delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
   delaunay/spikefree.txt   surfaces of lasR's spikefree
+  crowns/                  the crowns of trees that lasR grows from its seeds
   raster_filters/          what lasR's focal and pit_fill make of rasters
   delaunay/ptd.txt         ground and outliers, from lasR's PTD
   index/queries.txt        neighbours and points of shapes, from lasR's indexes
@@ -457,6 +458,27 @@ The tier 1 test is `golden_files_of_lasr` of
 `crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
 bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
 141 cells of V310.
+
+## Crowns
+
+`crowns/` is not made from a corpus run either:
+[crown_cases.py](../../tools/reference/crown_cases.py) grows the crowns with the
+class of lasR's own library in the reference image
+(`tools/reference/run.sh crowns`), and fails when they are not those of the stage
+in a pipeline. `golden.py` neither compares nor removes the directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <west> <north> <res>` for each
+raster of heights, and after it a line
+`C <th_tree> <th_seed> <th_cr> <max_cr> <seeds>` for each case. `cells.bin` holds,
+in the order of the lines, little-endian, the heights of a raster (`f32`, no data
+−9999), and for a case x, y and z of each seed (`f64`) and the label of each cell
+(`u16`): the place of its seed in the list, from 0, or 65535.
+
+The heights are the highest Z of `MixedConifer.las` and `Megaplot.las` in cells
+of 1 m, the seeds lasR's tops of these cells or of the points, and there are
+eight rasters that the script makes. The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/crowns.rs`: every cell is in the crown that it has in
+lasR.
 
 ## The cloth simulation
 
