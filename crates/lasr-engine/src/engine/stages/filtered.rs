@@ -247,23 +247,27 @@ impl Image {
     ) -> Patch {
         let block = cells.block();
         let mut patch = Patch::of_block(layout, block.clone());
-        let centre = |row, col| cells.grid().centre(Cell { row, col });
-        let (Some(row), Some(col)) = (block.rows.clone().next(), block.cols.clone().next()) else {
-            return patch;
-        };
-        // A row of cells is one there, and so is a column.
-        let of = |[x, y]: [f64; 2]| raster.cell(x, y);
-        let rows = block
-            .rows
-            .clone()
-            .map(|row| Some(of(centre(row, col))?.row));
-        let rows: Vec<Option<u32>> = rows.collect();
-        let cols = block
-            .cols
-            .clone()
-            .map(|col| Some(of(centre(row, col))?.col));
-        let cols: Vec<Option<u32>> = cols.collect();
         let own = &self.block;
+        if own.is_empty() || block.is_empty() {
+            return patch;
+        }
+        // A row of cells is one there, and so is a column: each is looked up with the
+        // other coordinate in the window, which may begin or end within the block.
+        let [x, y] = raster.centre(Cell {
+            row: own.rows.start,
+            col: own.cols.start,
+        });
+        let centre = |row, col| cells.grid().centre(Cell { row, col });
+        let (first_row, first_col) = (block.rows.start, block.cols.start);
+        let rows = block.rows.clone().map(|row| {
+            let [_, y] = centre(row, first_col);
+            Some(raster.cell(x, y)?.row)
+        });
+        let cols = block.cols.clone().map(|col| {
+            let [x, _] = centre(first_row, col);
+            Some(raster.cell(x, y)?.col)
+        });
+        let cols: Vec<Option<u32>> = cols.collect();
         for (row, there) in block.rows.clone().zip(rows) {
             let Some(there) = there.filter(|row| own.rows.contains(row)) else {
                 continue;
@@ -284,5 +288,160 @@ impl Image {
             }
         }
         patch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lasr_core::{BoundingBox, Grid};
+
+    use super::*;
+    use crate::plan::{Chunks, Cutting, Source};
+    use crate::raster::Merge;
+
+    /// A raster of which each cell tells its place, but for a few without data, and the
+    /// part of it that is the window.
+    struct File {
+        grid: Grid,
+        rows: Range<u32>,
+        cols: Range<u32>,
+    }
+
+    fn bounds([xmin, ymin, xmax, ymax]: [f64; 4]) -> BoundingBox {
+        BoundingBox::new(xmin, ymin, xmax, ymax).unwrap()
+    }
+
+    impl File {
+        /// All cells of 1 m of this box.
+        fn new(of: [f64; 4]) -> Self {
+            let grid = Grid::aligned(&bounds(of), 1.0).unwrap();
+            let (rows, cols) = (0..grid.nrows(), 0..grid.ncols());
+            Self { grid, rows, cols }
+        }
+    }
+
+    fn value_at([x, y]: [f64; 2]) -> Option<f32> {
+        let value = (x * 37.0 + y * 101.0).rem_euclid(89.0);
+        (value > 5.0).then_some(value as f32)
+    }
+
+    impl RasterView for File {
+        fn bands(&self) -> usize {
+            1
+        }
+
+        fn cell(&self, x: f64, y: f64) -> Option<Cell> {
+            self.grid.cell(x, y)
+        }
+
+        fn value(&self, _: usize, cell: Cell) -> Option<f32> {
+            let has = self.rows.contains(&cell.row) && self.cols.contains(&cell.col);
+            has.then(|| value_at(self.centre(cell)))?
+        }
+
+        fn centre(&self, cell: Cell) -> [f64; 2] {
+            self.grid.centre(cell)
+        }
+
+        fn raster_size(&self) -> [u32; 2] {
+            [self.grid.nrows(), self.grid.ncols()]
+        }
+
+        fn rows(&self) -> Range<u32> {
+            self.rows.clone()
+        }
+
+        fn cols(&self) -> Range<u32> {
+            self.cols.clone()
+        }
+
+        fn complete(&self) -> [Range<u32>; 2] {
+            [self.rows(), self.cols()]
+        }
+    }
+
+    fn of(filter: Filter) -> Filtered {
+        Filtered {
+            filter,
+            names: vec![String::new()],
+            res: 1.0,
+            reach: 0.0,
+        }
+    }
+
+    fn focal_of(size: f64) -> Filtered {
+        let window = Window::new(size, 1.0).unwrap();
+        of(Filter::Focal(window, Function::from_name("sum").unwrap()))
+    }
+
+    /// Wherever the raster that is taken begins and ends, a chunk writes the cells that
+    /// both have.
+    #[test]
+    fn a_raster_that_does_not_cover_the_chunk_gives_the_cells_it_has() {
+        let source = Source {
+            stem: "f".into(),
+            bounds: bounds([0.0, 0.0, 10.0, 12.0]),
+        };
+        let chunks = Chunks::new(vec![source], &Cutting::default()).unwrap();
+        let merged = MergedCells::new(&chunks, 1.0, 1.0, false).unwrap();
+        let cells = merged.of(&chunks.get(0).unwrap()).unwrap();
+        let layout = Layout::new(*merged.grid(), [("a".to_owned(), Merge::First)]).unwrap();
+        let mut part = File::new([-5.0, -5.0, 15.0, 17.0]);
+        (part.rows, part.cols) = (8..14, 7..11);
+        let mut none = File::new([0.0, 0.0, 10.0, 12.0]);
+        none.cols = 4..4;
+        let all = cells.block().len() as usize;
+        for (file, has) in [
+            (File::new([-3.0, -3.0, 13.0, 15.0]), all..=all),
+            // East of the first column and south of the first row, and the other way.
+            (File::new([3.0, 2.0, 8.0, 6.0]), 20..=all / 2),
+            (File::new([-4.0, 7.0, 5.0, 20.0]), 20..=all / 2),
+            (File::new([4.0, -4.0, 30.0, 3.0]), 20..=all / 2),
+            (part, 20..=24),
+            (File::new([20.0, 20.0, 24.0, 23.0]), 0..=0),
+            (none, 0..=0),
+        ] {
+            let image = focal_of(1.0).of(&file, &|| Ok(())).unwrap();
+            let patch = image.patch(&file, &layout, &cells);
+            let mut found = 0;
+            let mut expected = Vec::new();
+            for cell in cells.block().cells() {
+                let [x, y] = cells.grid().centre(cell);
+                let there = file.cell(x, y);
+                let there =
+                    there.filter(|c| file.rows.contains(&c.row) && file.cols.contains(&c.col));
+                found += usize::from(there.is_some());
+                let value = there.and_then(|_| value_at([x, y]));
+                expected.push(value.unwrap_or(NODATA));
+            }
+            assert!(has.contains(&found), "{found} {has:?}");
+            assert_eq!(patch.into_values().next().unwrap(), expected, "{has:?}");
+        }
+    }
+
+    /// The parts in which a `focal` goes over a window do not show, whether they are
+    /// the least ones or those of a window of many rows.
+    #[test]
+    fn a_focal_in_parts_is_that_of_the_whole() {
+        for (size, sides) in [(7.0, [3.0, 600.0]), (141.0, [2.0, 700.0])] {
+            let file = File::new([0.0, 0.0, sides[0], sides[1]]);
+            let filtered = focal_of(size);
+            let Filter::Focal(window, function) = &filtered.filter else {
+                panic!()
+            };
+            let mut all = vec![0.0; file.rows.len() * file.cols.len()];
+            file.copy_block(0, file.rows(), file.cols(), &mut all);
+            let all = Cells::new(&all, file.cols.len(), file.rows.len(), NODATA).unwrap();
+            let expected = focal(&all, window, *function);
+            let asked = std::cell::Cell::new(0);
+            let check = || {
+                asked.set(asked.get() + 1);
+                Ok(())
+            };
+            let image = filtered.of(&file, &check).unwrap();
+            assert!(image.bands == [expected], "{size}");
+            // Once for the band, and for each part.
+            assert_eq!(asked.get(), 4, "{size}");
+        }
     }
 }
