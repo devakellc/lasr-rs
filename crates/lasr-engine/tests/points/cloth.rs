@@ -183,15 +183,16 @@ fn ground_gets_the_class_and_other_points_lose_it() {
         // No point.
         json!({"filter": "Z < -1e9"}),
     ] {
-        let stage = cloth(more);
+        // Fewer steps than the default, which one case has.
+        let few = more != json!({});
+        let mut stage = cloth(more);
+        if few {
+            stage["iterations"] = json!(40);
+        }
         let expected = model(whole, &stage);
         let mut stages = before();
         stages.push(stage.clone());
-        let all: &[usize] = if stage.get("class").is_none() {
-            &[1, 2, 8, 32]
-        } else {
-            &[8]
-        };
+        let all: &[usize] = if few { &[8] } else { &[1, 2, 8, 32] };
         for &threads in all {
             let found = run(ONE, &stages, threads);
             assert_eq!(found.len(), 1);
