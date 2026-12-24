@@ -667,14 +667,7 @@ What P1-7 leaves to the packages that build on it:
   run ends and says so, for a local file as for a remote one, and the file is not
   read as plain LAZ instead. The node is never a missing unit, whatever
   `--allow-missing` says. A file whose queries never left a node out, as that of
-  the stage `info` (P2a-6), gives every point and a warning.
-- P2a-6. The stage `info` prints the points of each depth, from
-  `nodes(&Query::default())`: lasR's gives for a COPC file, between the CRS and
-  the schema, the number of levels and of each its points, its nodes, their
-  spacing and two densities (seen in the reference image on 2026-12-23). ST-2
-  does not name these lines yet, and is completed first. lasR counts nodes
-  without points too, which `nodes(&Query::default())` leaves out: for
-  `pages.copc.laz` it gives 150 nodes, against 149 with points.
+  the stage `info`, gives every point and a warning.
 - Phase 5, the COPC writer. The files of `tests/golden/copc` and the queries
   on them can test what it writes; IO-65 should ask that a point lies in the
   cube of its node after it is rounded.
@@ -993,7 +986,7 @@ tests, so the pin stays at `c16f7aa9`.
 | P2a-3 | Planner: chunks and their order, names and ownership; buffers; read plans; the automatic split; estimates; attribute pruning; partial reads of plain files | EN-10 to EN-16, DM-9, DM-12, DM-17 to DM-25, IO-49 to IO-51 | The limit of DM-12 is checked where a cloud is assembled: `PointCloud::new` and `PointCloud::from_columns` of P1-1 do not check it. The partition invariant holds for every mode and source kind, including tiles that share an edge and points outside declared bounds. It holds with sources of other scales (D136, VF-4): `edges/scales/fine.las` and `coarse.las`, read as LAS, LAZ, LAZ with LAX, COPC and EPT, in both arrangements, a point that rounds over an edge from a fine chunk into a coarse one and the reverse, along X and, with `fine_y.las` and `coarse_y.las`, along Y, for chunks of 10 m, for the cells of an automatic split and for rectangles that touch at x = 1010 and 1020; every point has exactly one owner, and a point put on the edge itself has one in chunks and cells and two in the rectangles. An outer chunk owns the points beyond its square, which needs their units read (DM-23), and the report names, once each, the points without an owner of both kinds of DM-24 (`edges/strays`: two owned, two not). The tolerance of EN-15 keeps a point exactly at the end of the need, at a resolution of 0.2. The pieces of a rectangle that is split know the cells of the whole (DM-30). Chunk order and names equal lasR's on the corpus. The split follows EN-12, including the cases where it is skipped. Decoded estimates are exact for octree sources; kept estimates are within 10 % for chunks above one million points. A hundred queries on one plain tile decode it once Corpus cases: `summarise_grid_chunks`, `summarise_copc_chunks`, `summarise_ept_chunks`, `summarise_edges_tiles`, `summarise_edges_vpc`, `summarise_scales_chunks` (V160: 13, 30 and 12 points), `summarise_scales_y_chunks` (11, 30 and 14), `summarise_l_shape_chunks` (V1: 64, 65, 1 and 66; the square of the empty corner is a chunk, its edge being that of a file), `summarise_stale_bounds_chunks` (V28: 33, 27, 21 and 19), `summarise_strays_chunks` (V28: 16 and 18, chunks counted from the north-west; the golden file holds lasR's 16 and 16, so the test takes its numbers from here), `summarise_overlapping_files`, `reader_circles` and `reader_circles_covering` (DM-19, D23), `query_circle_two_tiles`, `query_rectangle_two_tiles`, `hw_reader_circles_and_rectangles` (V45), `processing_noprocess`, `summarise_ept_buffer`, `summarise_copc_buffer` |
 | P2a-4 | Scheduler and memory: the pool, coordinators, admission, loaded and streaming modes, read-ahead, the shared cache of read units, the `platform` module. Tested with a test stage and a test sink | EN-18 to EN-28, IO-12, IO-14, the bound of IO-11 (D135), AR-5, DM-9, DM-10, QR-4, the replay of VF-6 | Before its tests, the package records the replay of the remote benchmark query of 2.3 (`ept.json`, the 9 hierarchy files and the tile bodies of the query, about 391 MB, in `LASR_RS_DATA` with checksums in `tools/data/manifest.json`). Served by the local test server, the query split into 4, 16 and 64 chunks fetches every tile once at the default limit of IO-12 and meets QR-4; with a small limit (16 MiB) tiles are dropped and fetched again, and the counter of IO-13 equals the number of fetches beyond the first. A run with remote reads and an ordered output completes on a pool of one thread. A LAZ file without a usable chunk table is streamed through a sequential cursor (D44): in batches, it gives the points of the file with its table, in one pass, its bytes fetched once and the memory of one batch, asserted on the requests and the peak. A panic in a job is reported as an error. Float reductions are equal with 1 and 8 threads. On the benchmark tiles with a budget of 4 GiB the peak meets QR-7. The limit of a control group is honoured on Linux |
 | P2a-5 | Stage contract, sinks and reducers, output files, errors, skipped chunks, progress and report | EN-29 to EN-31, EN-34 to EN-49 | Name collisions and outputs equal to inputs fail before reading. Files appear under their final name only when complete, on the three platforms. A cancelled run leaves the committed per-chunk files and nothing else. `--keep-going` records the failed chunk and exits with 1. `stop_if` gives the same result in both modes. The report holds the fields of EN-49 and no query string Corpus cases: `stop_if_*` (V18) but `stop_if_streaming_rasterize`, which P2b-2 runs, `write_las_per_chunk_empty` (no file for an empty chunk), `write_las_buffer_only_chunk` (V35), `summarise_metrics_buffer_only` and `summarise_metrics_emptied_chunk` (ST-3, EN-46, D25), `processing_log_files` (EN-48) |
-| P2a-6 | Point stages: reader variants, `info`, `summarise`, `filter`, `edit_attribute`, attribute add and remove, RGB add and remove, `set_crs`, `stop_if`, `nothing` | ST-1 to ST-7, DM-37, VF-3 | Each passes conformance on the corpus; every case that touches a deviation names it. `set_crs` refuses a code outside the EPSG table at plan time (V58), and warns when the root of its WKT carries another code than the one given with it (DM-37) Corpus cases: every case of the corpus whose stages are all point stages, with `summarise_example_las`, `summarise_bcts`, `summarise_copc` and `summarise_ept` first |
+| P2a-6 | Point stages: reader variants, `info`, `summarise`, `filter`, `edit_attribute`, attribute add and remove, RGB add and remove, `set_crs`, `stop_if`, `nothing` | ST-1 to ST-7, DM-37, VF-3 | Each passes conformance on the corpus; every case that touches a deviation names it. `set_crs` refuses a code outside the EPSG table at plan time (V58), and warns when the root of its WKT carries another code than the one given with it (DM-37) Corpus cases: every case of the corpus whose stages are all point stages, with `summarise_example_las`, `summarise_bcts`, `summarise_copc` and `summarise_ept` first. In parts: P2a-6a, P2a-5b (`filter`, `summarise`, `stop_if`) and P2a-6b |
 | P2a-7 | `write_las` for LAS and LAZ, merged and per chunk | IO-52, IO-53, ST-9, DM-38 | Conformance on the corpus, the cases of P1-4 run as pipelines included, with the refusals of DM-38 before reading and the merged files of IO-27. A bounded query on COPC and on EPT with buffer 0 writes only the points inside the query (V2). Tiles that share an edge are written without duplicates (V13). A merged LAZ is the same bytes with 1, 2 and 8 threads Corpus cases: the `write_las_*` cases; `write_las_merged_laz`, `write_las_merged_buffer` and `write_las_merged_chunks` check the order of the records by their digest in file order |
 | P2a-8 | `lasr run` and `lasr plan` | CL-1, CL-2, EN-17 | Exit statuses, the options of section 9 and the split of standard output and standard error are tested; the output of `lasr plan` equals golden files |
 
@@ -1016,7 +1009,7 @@ seven parts need only what phase 1 left.
 | P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3) | P2a-4f, P2a-5a, P2a-6a |
-| P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
+| P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names (VF-3). Done 2026-12-24 | P2a-5b |
 
 What P2a-6a leaves to the parts that build on it:
 
@@ -1046,16 +1039,26 @@ What P2a-6a leaves to the parts that build on it:
   their own, and `WAITING` of its `cases.rs` names each case that this engine
   cannot run and the part that it waits for: when the engine runs them all, the
   small one goes.
-- P2a-6b. `info` reads no attribute by its description, so that a run may have
-  pruned them all, but it prints the schema: it takes that of the source, not
-  that of the points it gets. It prints one text for the pieces of a chunk.
 - P2a-7. `Change` says which attributes a stage wrote, whether it did so for
   every point (the kind of GPS time of a file still holds for the others), and
   which are gone.
 
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
-`write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
+`write_las_buffer_only_chunk`. P2a-8 waits for P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
+
+What P2a-6b leaves to the parts that build on it:
+
+- P2a-5b. `made` refuses `rasterize` and `write_las` alone. The tests
+  `stages` of `crates/lasr-engine/tests/points` run every case of `cases.rs` that
+  runs on the engine with its own stages, so that the stages of the tests can go,
+  and `WAITING` names cases of P2a-7 alone.
+- P2a-3b, the CRS of a VPC that gives none (DM-39). The headers that a plan reads
+  are those of the sources that its chunks read. When the first source of the
+  catalog is not among them, its CRS is not known, and `summarise` reports none:
+  the plan has to read that header too, as `info` does for itself.
+- P2a-8. `Settings::tell` gets each text of `info` at its place among the chunks;
+  the command prints it to standard error (CL-2, V23).
 
 What P2a-4c leaves to the parts that build on it:
 
@@ -1195,10 +1198,6 @@ What P2a-4g leaves:
 
 What P2a-4e leaves to the parts that build on it:
 
-- P2a-6b, a replaced file. The error ends the run (IO-17) and may
-  come with any answer for a file, after chunks were written. Only sources that
-  come from the catalog, or that read the header themselves, know what the file
-  was: a file is not opened by its location alone for its points.
 - P2a-5b, a file that may have been written again (IO-1). The warning,
   `WarningKind::MayBeRewritten`, comes while points are read, after the catalog
   gave its own. It is in `ByteSources::warnings`, with those of S3, whichever
@@ -1296,11 +1295,11 @@ What P2a-1 leaves to the packages that build on it:
   thread available (an `ncores` of 0), and `Options::threads` gives that of
   the run. `Pipeline::stage_name` gives the place of a stage in messages, as
   EN-8 counts it. An empty `noprocess` is there, and of the wrong length.
-- P2a-5 and P2a-6. A stage returns a `StageResult`, and `result::to_json`
+- P2a-5 and P2a-7. A stage returns a `StageResult`, and `result::to_json`
   writes them. `Summary` holds what is counted and computes the densities;
   its metrics are one array for each name (V145, D115), which must be there
   also when no chunk counts (V148).
-- P2a-6 and P2a-7. An output of `write_las` that is neither `.las` nor `.laz`
+- P2a-7. An output of `write_las` that is neither `.las` nor `.laz`
   is refused with the pipeline (IO-52, D204), and `OutputName::of_las` makes
   `a.las` of `a.copc.las`, as lasR.
 - P2a-8. `pipeline::read` gives the warnings of EN-8 beside the pipeline: the
@@ -1373,12 +1372,6 @@ it too (D120).
   them are told of for the first time (DM-6). Filters and metrics test the
   points that a stage removed, and buffer points, as any other: the caller
   drops them from the mask.
-- P2a-6, the stages. `StageFilter::evaluate` gives the mask of a stage, and
-  `MetricSet::evaluate` the metrics of a chunk, `None` where ST-3 writes
-  `null`. The parts of an engine that `crates/lasr-engine/tests/points` holds
-  for its cases go when the engine runs them (P2a-5b). `add_attribute` refuses
-  every name that is an alias (`lasr_core::canonical_of_alias`, V231), so that
-  no schema holds one (DM-5).
 - P2a-7, writing. The writer gives an extra-bytes attribute the name of
   `Attribute::name_in_file()`, which differs from its name for one named as an
   alias (DM-3, D120), and refuses a second attribute of that name that no
