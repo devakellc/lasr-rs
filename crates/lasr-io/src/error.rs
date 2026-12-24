@@ -978,8 +978,8 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
 /// `&'static str` is. One that was made as it ran may repeat a part of a
 /// location, with what locations hide (IO-4), a query string or a password, in
 /// any form: it is not given, and the place that the panic hook prints finds the
-/// defect.
-pub(crate) fn literal_message(payload: &(dyn Any + Send)) -> String {
+/// defect. The engine asks for the panics of its jobs too (EN-43).
+pub fn literal_message(payload: &(dyn Any + Send)) -> String {
     if payload.is::<String>() {
         return "a message that is not shown, as it may hold a part of a location".into();
     }

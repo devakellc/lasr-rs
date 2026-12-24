@@ -25,6 +25,22 @@ lasr-algo = { path = "../lasr-algo" }
 # `float_roundtrip` parses a number to the f64 it was written from: the
 # numbers of a pipeline decide chunks and cells.
 serde_json = { version = "1.0.157", features = ["float_roundtrip", "raw_value"] }
+# QR-12, EN-18: the thread pool.
+rayon = "1.12"
+
+# QR-12, AR-5: the bindings of `platform`, without native code.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.192"
+
+# The version that the TLS of lasr-io brings, so that there is one.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_ProcessStatus",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
 
 [dev-dependencies]
 # The JSON of the corpus and of the golden files, read by the conformance

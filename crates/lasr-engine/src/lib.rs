@@ -5,19 +5,21 @@
 //! feature `remote`, on by default, turns on the one of lasr-io (AR-4).
 //!
 //! [`pipeline`] holds the model of a pipeline, its constructors and the reader
-//! of lasR's JSON; [`result`] writes what a run returns.
+//! of lasR's JSON; [`result`] writes what a run returns. [`runner`] runs the
+//! chunks of a plan, and [`platform`] asks the operating system.
 
 #![deny(unsafe_code)]
 
 // The only module of this crate allowed to contain `unsafe` code (AR-5,
 // QR-15).
 #[allow(unsafe_code)]
-mod platform;
+pub mod platform;
 
 pub mod info;
 pub mod pipeline;
 mod printable;
 pub mod result;
+pub mod runner;
 
 pub use info::Info;
 pub use printable::printable;

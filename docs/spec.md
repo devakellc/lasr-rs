@@ -3187,7 +3187,7 @@ and optional connections to earlier stages by identifier.
 
 | Key | Meaning |
 |---|---|
-| `ncores`, `strategy` | Mapped to a thread count: `sequential` gives 1; `concurrent-points` (the default) and `concurrent-files` give `ncores[0]`; `nested` gives `ncores[0] × ncores[1]`. The result is capped by the number of available threads. Without `ncores`, one thread (lasR takes half the threads of the current OpenMP team, which is 1 there). 0 is every thread available, as in lasR, whose OpenMP takes it so (`ncores` 0 runs the chunks on 4 threads with 4 CPUs; `processing_ncores_zero`), but as the second number of `nested`, where it adds none; a number under 0 is an error where the strategy uses it (D116): lasR fails on it ("libgomp: Out of memory") when it starts threads with it, and runs when it does not (`concurrent-points` with stages that use one thread, the second number of `nested`). When the number of threads available cannot be told, 0 gives one thread, with a warning, and another number is kept (P2a-4). lasR's builders write `[n, 0]`, or `[n1, n2]` with `nested`. A command-line thread count takes precedence |
+| `ncores`, `strategy` | Mapped to a thread count: `sequential` gives 1; `concurrent-points` (the default) and `concurrent-files` give `ncores[0]`; `nested` gives `ncores[0] × ncores[1]`. The result is capped by the number of available threads. Without `ncores`, one thread (lasR takes half the threads of the current OpenMP team, which is 1 there). 0 is every thread available, as in lasR, whose OpenMP takes it so (`ncores` 0 runs the chunks on 4 threads with 4 CPUs; `processing_ncores_zero`), but as the second number of `nested`, where it adds none; a number under 0 is an error where the strategy uses it (D116): lasR fails on it ("libgomp: Out of memory") when it starts threads with it, and runs when it does not (`concurrent-points` with stages that use one thread, the second number of `nested`). When the number of threads available cannot be told, 0 gives one thread, with a warning, and another number is kept. lasR's builders write `[n, 0]`, or `[n1, n2]` with `nested`. A command-line thread count takes precedence |
 | `files`, `buffer` | Used only when the pipeline has no `build_catalog` stage. lasR's builders always write `build_catalog`, and never `files` here |
 | `chunk` | The `chunk` of `build_catalog`, written again by lasR's builders. Read only to refuse `independent_files` with a `chunk` |
 | `independent_files` | Each file is processed alone: no buffer, no neighbours. Requires `buffer` 0 and `chunk` 0 |
@@ -3360,33 +3360,41 @@ Before reading any point the planner decides what to read and how.
   threads, built once as the global pool, so that the LAZ codec uses it too.
   Decoding read units, running chunks, and loops inside stages all submit
   work to this pool. There are no nested pools and no user-visible
-  strategies.
+  strategies. A process that made its global pool before, as one that runs a
+  second pipeline has, keeps it, with a warning when its size is another.
 - **EN-19.** A thread of the pool never waits: not for the network, not for
   admission, not for its turn in an ordered output. Remote I/O runs on its
   own threads (5.2). Each running chunk has a coordinator thread outside the
   pool that waits for data and for its turn, and hands work to the pool. No
-  lock is held across a call into the pool.
+  lock is held across a call into the pool. A call that would make a thread of
+  the pool wait for an output is an internal error, not a run that hangs.
 - **EN-20.** Every job given to the pool catches panics and turns them into
   errors (EN-43).
 - **EN-21.** Sums and other reductions of floating-point values are computed
-  over blocks of fixed size, combined in index order, never in the order
-  threads finish. lasR merges the partial results of chunks in the order
-  threads finish (V40).
+  over blocks of fixed size, 65,536 values, combined in index order, never in
+  the order threads finish. lasR merges the partial results of chunks in the
+  order threads finish (V40).
 - **EN-22.** The memory budget covers the whole process. Its default is 60 %
   of the memory available at start, where available is the smaller of what
   the system reports and the limit of the control group of the process; it is
   a setting. What the system reports is `MemAvailable` of `/proc/meminfo` on
   Linux, the free, inactive and purgeable pages of `host_statistics64` on
-  macOS, and `ullAvailPhys` of `GlobalMemoryStatusEx` on Windows.
+  macOS, and `ullAvailPhys` of `GlobalMemoryStatusEx` on Windows. The limit is
+  the smallest of the group of the process and of those that it is in, of
+  version 1 or 2 (OQ-154). When neither can be told the budget is 1 GiB, with a
+  warning (OQ-153).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the raster store when it is in memory (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
   chunks.
 - **EN-24.** Chunks are started in index order. A chunk is admitted when the
   sum of the memory estimates of the running chunks plus its own fits what
-  EN-23 leaves, or when no chunk is running.
-- **EN-25.** A chunk whose estimate exceeds the budget runs alone, with a
-  warning that suggests the `chunk` option when it applies.
+  EN-23 leaves, or when no chunk is running. At most two chunks for each thread
+  of the pool run at once, whatever the memory (OQ-153): each has a thread of
+  its own, and small chunks would otherwise all start.
+- **EN-25.** A chunk whose estimate exceeds what EN-23 leaves runs alone. One
+  warning for the run gives the number of such chunks, the first of them and the
+  largest estimate, and suggests the `chunk` option when it applies.
 - **EN-26.** Loaded mode: the read units of a chunk are decoded in parallel,
   assembled into one point cloud in unit order, then the stages run in order.
 - **EN-27.** Streaming mode: each batch goes through the stages on its own
@@ -3397,7 +3405,9 @@ Before reading any point the planner decides what to read and how.
   table is read through a sequential cursor to be so (D44, IO-29), which
   phase 2a builds.
 - **EN-28.** The engine measures the resident memory of the process during
-  the run and reports the peak.
+  the run and reports the peak: the one that the system keeps, when it rose
+  during the run, and otherwise, when the process held more before the run, the
+  highest of what was seen every 50 ms.
 
 ### 6.5 Stage contract
 
@@ -3467,7 +3477,14 @@ pub trait StreamingStage: Stage {
   streaming mode, by the index of the batch in its chunk. The engine commits
   pieces in key order. A piece that arrives early waits in its final encoded
   form, in memory up to a limit that is part of the budget (EN-23), then in a
-  spill file (EN-37); when both are full the producer is held back.
+  spill file (EN-37); when both are full the producer is held back. The limits
+  are 64 MiB and 16 GiB for each sink (OQ-153). A spill file that cannot be
+  written, as on a full disk, counts as full. The piece whose turn it is needs
+  no room and is never held back, and a chunk gives its pieces in their order:
+  the chunk that all others wait for thus always goes on, since it is the first
+  that has not ended and was started before them (EN-24). The sink is told when
+  a chunk has ended. One that failed in a run that keeps going (EN-44) is taken
+  back out of the output (OQ-151).
 - **EN-31.** A reducer receives one partial result per chunk and combines
   them in chunk order in `finish`. Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
@@ -3497,6 +3514,9 @@ pub trait StreamingStage: Stage {
 - **EN-37.** A file is written under a temporary name beside its final name
   and renamed when complete (committed). Spill and scratch files are created
   beside the output they belong to, or in the directory given by the user. A
+  spill file is made before anything is read (EN-10) and has no name: it is
+  removed from its directory as soon as it is open or, on Windows, by the system
+  when it is closed, so that nothing is left of it however the program ends. A
   per-chunk file is committed when its chunk completes; a merged file at the
   end of the run.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
@@ -3515,7 +3535,8 @@ pub trait StreamingStage: Stage {
   functions of the platform (`sd`, `skew`, `kurt`).
 - **EN-41.** Stages that draw random numbers (`sampling_*`) derive their seed
   from a run seed, the chunk index and the batch index, never from time or
-  thread identity.
+  thread identity. The function that makes it is a part of the result of a run
+  (SplitMix64 over the three numbers) and does not change.
 
 ### 6.9 Errors, cancellation and skipped chunks
 
@@ -3530,53 +3551,71 @@ pub trait StreamingStage: Stage {
   a COPC file as long as its hierarchy says, which is checked only against the
   length of the file, where that is known, and the bytes of the other nodes and
   pages, and a file without a usable chunk table as long as its server says.
-- **EN-43.** The first error cancels the run: no new request is issued and
-  running chunks stop at their next check. The error is reported once, with its
-  context. A panic in a job is reported as an internal error with its location;
-  one of a thread that reads headers for the catalog, or that opens an EPT
-  dataset, names the file that was read: the `ept.json`, or the tile when it
+- **EN-43.** The first error cancels the run. The first is the one that a single
+  thread would meet, chunk after chunk and in a chunk batch after batch, not the
+  first in time, so that a run gives the same error for the same input whatever
+  the threads do (EN-40): an error of the network or of a disk can still come at
+  another place each time. For this the chunks before the one that failed run to
+  their ends, since one of them may fail too, and pieces that chunks gave to an
+  output before the error are written, since the output may refuse one. No chunk
+  is started any more, and those after the one that failed stop at their next
+  check; once none before it runs, the I/O of the run is cancelled (5.2), which
+  ends what they wait for. Which of the later chunks completed, and left their
+  per-chunk files (EN-39), does depend on time. The error is reported once, with
+  its context. A panic in a job is reported as an internal error with its
+  location; one of a thread that reads headers for the catalog, or that opens an
+  EPT dataset, names the file that was read: the `ept.json`, or the tile when it
   came while a probe tile was opened. The message says that it is a defect of
-  lasr-rs to be reported. The catalog of a run ends with it, and it is not
-  taken for an error of that file, for which something could be left out
-  (EN-44); `lasr info` names the source and prints the others (D173, CL-4). The
-  thread goes on with the next file. The text of such a panic, and of one in an
-  attempt of a request (5.2), is repeated only when it is a literal of the
-  code: one made as the program ran may hold a part of a location that no
-  message shows (IO-4). The program prints on standard error the place of each
-  panic in the code, once for each place, without its text, and what called it
-  when `RUST_BACKTRACE` asks. One in the bookkeeping of the I/O scheduler
-  cancels the run, and its message is the error of every remote read not yet
-  given (D130, 5.2).
+  lasr-rs to be reported. The catalog of a run ends with it, and it is not taken
+  for an error of that file, for which something could be left out (EN-44);
+  `lasr info` names the source and prints the others (D173, CL-4). The thread
+  goes on with the next file. The text of such a panic, and of one in an attempt
+  of a request (5.2), is repeated only when it is a literal of the code: one
+  made as the program ran may hold a part of a location that no message shows
+  (IO-4). The program prints on standard error the place of each panic in the
+  code, once for each place, without its text, and what called it when
+  `RUST_BACKTRACE` asks. One in the bookkeeping of the I/O scheduler cancels the
+  run, and its message is the error of every remote read not yet given (D130,
+  5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
-  standard error and recorded in the run report (EN-49), as an object with
-  its `index`, `name` and `error`, in chunk order; the other chunks run, and
-  the exit status is 1. The result keeps the shape of EN-9: the elements of
-  the stages hold what the other chunks produced, a failed chunk listing no
-  file and giving the metric values of a chunk without core points (ST-3,
-  D25). No
-  element is added for failed chunks, because the result is the array of
-  stage results that lasR's front ends read, and an element that is not a
-  stage's would break them. An error that says that the run has ended, by a
-  cancel or by a panic of the scheduler (IO-17, D130), is not that of a
-  chunk: the run stops with it, as EN-43 says, since every later remote read
-  would fail with it too. The same holds for every other error that IO-17 says
-  ends the run: one that leaves open whether the data is there, such as that of
-  a server that is overloaded after all retries or of a machine without a file
-  descriptor left (D145, D149, D162), or an answer that is no tile or page of an
-  EPT dataset (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic
-  while a header is read (EN-43), a defect of lasr-rs that says nothing of the
-  file; that of an EPT dataset whose tiles do not hold the points of their nodes
+  standard error and recorded in the run report (EN-49), as an object with its
+  `index`, `name` and `error`, in chunk order; the other chunks run, and the
+  exit status is 1. A panic in the work of a chunk is such a failure (OQ-152);
+  one of an output ends the run. The result keeps the shape of EN-9: the
+  elements of the stages hold what the other chunks produced, a failed chunk
+  listing no file and giving the metric values of a chunk without core points
+  (ST-3, D25). No element is added for failed chunks, because the result is the
+  array of stage results that lasR's front ends read, and an element that is not
+  a stage's would break them. An error that says that the run has ended, by a
+  cancel or by a panic of the scheduler (IO-17, D130), is not that of a chunk:
+  the run stops with it, as EN-43 says, since every later remote read would fail
+  with it too. The same holds for every other error that IO-17 says ends the
+  run: one that leaves open whether the data is there, such as that of a server
+  that is overloaded after all retries or of a machine without a file descriptor
+  left (D145, D149, D162), or an answer that is no tile or page of an EPT
+  dataset (D163, D165, D171) or no LAS or LAZ file (D172) at all; a panic while
+  a header is read (EN-43), a defect of lasr-rs that says nothing of the file;
+  that of an EPT dataset whose tiles do not hold the points of their nodes
   (IO-40, D132), and that of a COPC file of which a node holds points outside
   its cube, once a query left nodes out (IO-34, D161), since chunks done before
   may be short; that of a `.lax` index that the points show to be wrong (IO-48,
   D191), for the same reason; and that of an EPT dataset whose hierarchy is too
   large (IO-39, D159), which cannot be read whole whatever comes next.
   `Error::concerns_run` is true for all of them, for the index once P2a-3b is
-  built. A COPC file that is too large (D87) is an error of
-  that file: its hierarchy is read whole before any of its points, so that no
-  chunk was made from it, and each query finds the same. So is one whose
-  hierarchy is damaged (D84).
-- **EN-45.** An interrupt signal cancels the run the same way as an error.
+  built. A COPC file that is too large (D87) is an error of that file: its
+  hierarchy is read whole before any of its points, so that no chunk was made
+  from it, and each query finds the same. So is one whose hierarchy is damaged
+  (D84).
+- **EN-45.** An interrupt signal cancels the run at once, the chunks before a
+  failed one included: no chunk is started, no piece of an output is written and
+  no request is made any more, and running chunks stop at their next check. The
+  signal is `SIGINT`, and Ctrl-C and Ctrl-Break on Windows (OQ-155). A second
+  one ends the program at once, as if nobody listened, for a run that is stuck
+  where nothing is checked. A program that was started with `SIGINT` ignored, as
+  a shell starts what runs in the background, goes on ignoring it. The error of
+  the run is then the interrupt, also when a chunk had failed before, and the
+  exit status is 130 (CL-1); an interrupt that comes after the last chunk ended
+  changes nothing in them.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -4719,6 +4758,11 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
+| OQ-151 | What a merged output holds of a chunk that failed with `--keep-going`. In streaming mode the first batches of a chunk may be in the file when a later one fails, and EN-44 says only that the result lists nothing of a failed chunk. Options: (a) the sink is told that the chunk ended incomplete and takes back what it wrote of it, for a LAS or LAZ file by cutting it where the chunk began, as built in the runner (P2a-4b) and left to the writer (P2a-7); (b) the points written stay, and a file holds a part of a chunk without a word in it; (c) the pieces of a chunk wait until it is complete, which holds back a chunk larger than the limits of EN-30 for ever. Recommendation: (a) | Open |
+| OQ-152 | A panic in the work of a chunk, in a stage or while its points are decoded, with `--keep-going`. EN-44 ends the run for a panic while a header is read, a defect that says nothing of the file. Options: (a) the chunk has failed, as after any error of it, and the others run, as built: the stages are shared and never changed (6.5), so that nothing of the panic is left, and most such defects are met on the points of one chunk; the message says that it is a defect to be reported, and the exit status is 1; (b) the run ends. A panic of an output ends the run in both. Recommendation: (a) | Open |
+| OQ-153 | Numbers that EN-22, EN-24 and EN-30 leave open. As built, none measured: at most two chunks at once for each thread of the pool, so that some wait for data while others compute; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at each ordered output; a budget of 1 GiB when the system does not tell its memory. Options: (a) these, checked on the benchmark tiles and on the replay of the remote query by P2a-4f, which has readers and stages; (b) more chunks at once with few threads, for remote sources whose requests wait longer than the points take to decode, which read-ahead (IO-14) is to cover; (c) no limit of the spill file but the disk. Recommendation: (a) | Open |
+| OQ-154 | The limit of the control group when others share the group. EN-22 takes the limit itself, and what other processes of the group hold is not in it: a job of 8 GiB whose other program holds 6 has a budget of 4.8 GiB. Options: (a) the limit, as EN-22 says and as built; (b) at each level the limit less what the group holds and cannot give back (`memory.current` less `inactive_file` of `memory.stat`, as container tools show it), so that "available" means the same as for the system. `memory.high`, above which the kernel slows a process down and does not end it, would count as a limit too. Recommendation: (b) | Open |
+| OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, ends the program at once: the exit status is that of the signal, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to, as EN-45 says and as built; (b) `SIGTERM` cancels the run in the same way, with the exit status 143 that a shell gives for it. Recommendation: (b) | Open |
 
 ## 15. References
 
@@ -6398,3 +6442,21 @@ that its packages need were answered: OQ-53
 (D190, the box of a VPC stands, IO-47), OQ-44 (D191, an index found wrong ends
 the run, IO-48, EN-44) and OQ-15 (D192, the chunks that count in the area, ST-3,
 EN-46).
+
+P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
+(2026-12-24), in `lasr_engine::runner` and `lasr_engine::platform`:
+
+- EN-43 says which error is the first: the one that a single thread would meet.
+  The first in time would change from run to run. It costs the time that the
+  chunks before the failed one still take, as IO-45 has it for the files of a
+  catalog. EN-45 says what an interrupt does, at once, and what a second does.
+- EN-24 bounds the chunks that run at once, EN-25 gives one warning for a run,
+  EN-28 says which peak is reported, and EN-30 why the producer that is waited
+  for is never held back.
+- EN-37: a spill file has no name.
+- OQ-151 to OQ-155 ask about failed chunks in merged outputs, panics with
+  `--keep-going`, the numbers above, control groups that are shared, and
+  `SIGTERM`.
+- `rayon`, `libc` and `windows-sys`, which QR-12 lists, are dependencies of
+  `lasr-engine` now; `windows-sys` in version 0.52, the one that the TLS of
+  `lasr-io` brings.
