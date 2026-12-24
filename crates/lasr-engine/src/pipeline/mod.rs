@@ -162,7 +162,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
+    /// (D204), or what else lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -186,13 +186,6 @@ impl Stage {
                 _ => "",
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
-        }
-        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
-            return Err(PipelineError::Unsupported {
-                stage: StageName::new(None, operation.algoname()),
-                form: Some("with an `output`"),
-                support: catalogue::VECTORS,
-            });
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
@@ -382,6 +375,9 @@ pub enum Operation {
         /// The band, counted from 1.
         band: u32,
     },
+    /// `hulls` (ST-33): the box of each chunk, or with `connect` the outline of its
+    /// triangles.
+    Hulls,
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -605,6 +601,7 @@ impl Operation {
             Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
             Self::Triangulate { .. } => "triangulate",
             Self::LoadRaster { .. } => "load_raster",
+            Self::Hulls => "hulls",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
             Self::WriteLas { .. } => "write_las",
@@ -644,6 +641,7 @@ impl Operation {
             | Self::SetCrs { .. }
             | Self::StopIf(_)
             | Self::LoadRaster { .. }
+            | Self::Hulls
             | Self::LoadMatrix { .. } => false,
             Self::Nothing {
                 read,
@@ -681,7 +679,14 @@ impl Operation {
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        self.makes_raster() || matches!(self, Self::WriteLas { .. } | Self::LocalMaximum { .. })
+        self.makes_raster()
+            || matches!(
+                self,
+                Self::WriteLas { .. }
+                    | Self::Hulls
+                    | Self::Triangulate { .. }
+                    | Self::LocalMaximum { .. }
+            )
     }
 
     /// Checks the parameters alone.

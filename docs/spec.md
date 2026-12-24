@@ -408,6 +408,7 @@ with evidence; the step is named.
 | D386 | A cell at half of `max_cr` from the seed | It is outside, and the squares of the distances are compared as `f32`, that of the limit less a millionth of itself, not as `f64` as in lasR, where the last bits of a centre decide (FX-33, V442): the answer must not hang on the chunk | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D387 | Which stage takes the crowns of `region_growing` | `transform_with` with `=`, in a run of one chunk: there the numbers are final once the tops are known. With several chunks it is an error at plan time that names the way that works, one run that writes the crowns and a second that takes them by `load_raster`. Another operator, and another stage that takes the raster, is an error (ST-32, V399, OQ-361) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D388 | The chunk of a triangle | That of its first corner, by X and then Y, among the corners that belong to a chunk, so that under a query a triangle with one corner in it has an owner whichever side it lies on (ST-33, ST-34) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D389 | A triangle where the boxes of three files meet | By file, with `noprocess` sources or files that share points, it can be missing or be written twice. ST-33 says so with the way out, `chunk` with a size, where it cannot happen; a flag on the points of the buffer that no chunk owns is an open question for later (OQ-347) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D390 | The `crs` member of a GeoJSON file whose CRS has no EPSG code | It is left out, with a warning (IO-62): readers then take longitude and latitude of WGS 84, and a name that no list has would not help them | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D391 | When a file of a chunk is written whose features carry numbers of the run | When the turn of its chunk comes: the chunks before have ended then, which give the first number. Until then its features wait as the pieces of any ordered output (EN-30, EN-37) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D393 | Such a file that cannot be written when its turn comes | It ends the run, also with `--keep-going` (EN-44): the other files of its chunk are there by then, and a disk that takes nothing fails the next chunk as well. The error names the file, and says how many files of the chunks before are there and which is the last. A file whose features carry no such numbers fails its chunk alone | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
@@ -3978,7 +3979,8 @@ and optional connections to earlier stages by identifier.
   has no element, as in lasR (run in the reference image: a `write_las` whose
   reader keeps no point). The text is laid out as in the golden files: keys in
   byte order, two spaces for each level, a line end after the last bracket.
-  Shapes for the stages of phases 2 and 3:
+  Shapes for the stages of phases 2 and 3, and of those of phase 4 that are
+  built:
 
 | Stage | Key | Value |
 |---|---|---|
@@ -3989,6 +3991,7 @@ and optional connections to earlier stages by identifier.
 | `focal`, `pit_fill`, `spikefree` | `focal`, `pit_fill`, `spikefree` | As of `rasterize` |
 | `load_matrix` | no object | The matrix itself, an array of four rows of four numbers, as in lasR (D303) |
 | others of phase 3 | none | Nothing is returned |
+| `hulls`, and `triangulate` with an `output` | `hulls`, `triangulate` | Array of the vector files written, in chunk order. Every chunk's file is listed, also one without a feature (EN-46), except those of chunks stopped before the stage (EN-47) |
 
   Shapes of later stages are fixed when their phase is detailed; the keys are
   lasR's (`csf`, `edit`, `voxel_sampling`, `load_matrix`, and so on).
@@ -5506,11 +5509,11 @@ own requirements, and where the table names another.
   triangulation; that is no error, and ST-12 and ST-13 say what follows. No
   noise is added to the coordinates (V296). `use_attribute` names what is
   interpolated, `Z` by default; the JSON must have it and `max_edge`, as lasR's
-  builders write them. An `output` is an error until phase 4. Nothing is
-  triangulated when no stage takes it. A signal ends it while it computes
-  (EN-45): the sort, the sweep and the grid by which places are found ask for
-  one every some ten milliseconds, but for the first steps of the sort, which
-  take half a second for 20 million points.
+  builders write them. With an `output` the triangles are written (ST-34).
+  Nothing is triangulated when no stage takes it and it has no output. A signal
+  ends it while it computes (EN-45): the sort, the sweep and the grid by which
+  places are found ask for one every some ten milliseconds, but for the first
+  steps of the sort, which take half a second for 20 million points.
 
   When a place is sure, for ST-12 and ST-13. A chunk knows the points of its
   region, the core with the buffer. A shape in the plane is *covered* when the
@@ -6077,15 +6080,24 @@ vectors (DM-34, IO-61).
   - In a run of one chunk the raster that `transform_with` takes has the numbers
     of the files at once.
 - **ST-33.** `hulls`. Without `connect` a feature is the box of the core region
-  of each chunk, as in lasR. With a triangulation it is the outline (FX-34) of
-  the triangles that the chunk owns, a multipolygon without Z, one feature a
-  chunk (OQ-355), whatever its size: a polygon cannot be cut, and the writer
-  warns of one that GDAL may refuse. A triangle belongs to the chunk of its
-  first corner, by X and then Y, among those that belong to a chunk (D388):
-  under a query some may belong to none. A chunk without a triangle has no
-  feature. Where the triangles are sure (AL-3) the polygons of the chunks do not
-  overlap and together are the outline of a run in one chunk; those that are not
-  sure are counted in the warning of ST-11.
+  of each chunk, as in lasR. A chunk that is split for its size (EN-12) writes
+  its box once, and a region without area has none. No point is read for it, so
+  behind a stage that moves points by a matrix it is an error before anything is
+  read. With a triangulation it is the outline (FX-34) of the triangles that the
+  chunk owns, a multipolygon without Z, one feature a chunk (OQ-355), whatever
+  its size: a polygon cannot be cut, and the writer warns of one that GDAL may
+  refuse. A chunk without a triangle has no feature. Where the triangles are
+  sure (AL-3) the polygons of the chunks do not overlap and together are the
+  outline of a run in one chunk; those that are not sure are counted in the
+  warning of ST-11.
+
+  A triangle belongs to the chunk of its first corner, by X and then Y, among
+  those that belong to a chunk (D388): under a query some may belong to none.
+  Whether a corner in the buffer belongs to another chunk is told by the regions
+  of the chunks. By file these are the boxes of the files, which do not say
+  which file has a point. Where three boxes meet, and one is of a `noprocess`
+  source or files share points, a triangle can therefore be missing or be
+  written twice (D389); `chunk` with a size avoids it.
 - **ST-34.** `triangulate` with `output`. A feature is a multipolygon with Z, a
   triangle a polygon, counterclockwise, of the kept triangles that the chunk
   owns (ST-33), in the order of their corners. It holds at most 50,000
@@ -7170,17 +7182,18 @@ they stay cheap:
 | OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Recommended: (b). Answered on 2026-12-24 (D336): (b) | Answered; built |
 | OQ-339 | A cell of the merged raster of a triangulation that lies in the region of no chunk (ST-12): in a run by file, the gaps between files that do not touch, of less than a cell or of kilometres. In one chunk a triangle can span the gap and give it a value. Options: (a) no data, as in lasR, not counted in the warning of ST-11, which names a `buffer` that would not help, as built; (b) no data, with a warning of its own that counts them; (c) the nearest chunk writes them, so that the raster is that of one chunk, at the price of long triangles over what was never flown. Recommended: (a). Answered on 2026-12-24 (D354): (a) | Answered; built |
 | OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
+| OQ-347 | The chunk of a triangle where the boxes of three files meet (D389, ST-33). A chunk by file knows of a point of its buffer that it lies in the box of another file, not that this file gave it. A point of a `noprocess` file, or one that two files have, can so count as owned by a chunk that has not got it, and a triangle there is missing or written twice. Options: (a) as it is, with `chunk` with a size as the way out; (b) a flag on each point of the buffer, made when it is read, that says which chunk owns it: exact, for a byte or more a point in every chunk by file. Recommendation: (a) until a user meets it | Open; not in the way of phase 4 |
 | OQ-350 | Which of equal heights in one window is the tree top (V380). lasR: the first of the points that is not beside a top already, in the order in which they come, so that threads and chunks change it. Options: (a) one that has no equal before it in its window, whether that is a top or not: the points in the window decide, and a chunk with a buffer of half the window gives what the run gives; of a row of equal heights longer than the window one top is left where lasR has several; (b) as lasR, on one thread within a chunk: its tops exactly in a run of one chunk, but chunks differ at their edges and the kernel cannot use threads. Of 3,743 tops of `Megaplot.las` with `ws` 3 (a) has 35 fewer and no other, of 1,007 with `ws` 5 5, on a raster of 1 m 7 of 954, which changes 205 of 35,886 cells of crowns; lasR itself differs by 16 to 20 when the points come in another order. Recommendation: (a). Answered on 2026-12-24 (D360): (a) | Answered; to be built by P4a-2 |
 | OQ-351 | The number of a tree (V381, V382). Options: (a) its place among the features of the run, 0 to n − 1, given at the end: the files of crowns wait for the end of the run; (b) given when a chunk that sees the tree comes to its turn: files of chunks are done with their chunk, but numbers are not in the order of the features, and cells wait for their turn; (c) from the place of the tree, unique without a table, but larger than `f32` holds and different for each resolution. In one chunk (a) and (b) are lasR's. Recommendation: (a). Answered on 2026-12-24 (D361): (a) | Answered; to be built by P4b-1 |
 | OQ-352 | The type of the cells of `region_growing` (V390). Options: (a) `f32` as every raster here and in lasR, and an error beyond 16,777,216 trees; (b) `i32`, for which the store and the writer of rasters need a second type. Recommendation: (a), and (b) when a run needs it: at 400 trees a hectare the limit is 419 square kilometres in one file, and files by chunk do not help, since the numbers are those of the run. Answered on 2026-12-24 (D362): (a) | Answered; built |
 | OQ-353 | The two limits of `region_growing` (V387). Options: (a) the lower counts, as in lasR; (b) both must hold, as its documentation says; (c) (a), with a parameter for (b). Recommendation: (a): the exit compares with lasR. Answered on 2026-12-24 (D363): (a) | Answered; to be built by P4a-3 |
 | OQ-354 | The need of `region_growing` (V388). Options: (a) `max_cr`, two radii of the largest crown: no cell differed where it was measured; (b) half of `max_cr`: 4 of 35,951 cells differ with 20, and 4 of 35,189 with 40 and `ws` 10; (c) 10, as lasR. No need makes a chunk exact. Recommendation: (a). Answered on 2026-12-24 (D364): (a) | Answered; built |
-| OQ-355 | The features of `hulls` with a triangulation in chunks. Options: (a) one a chunk, of the triangles that the chunk owns: no overlap, and jagged edges between chunks; (b) one for the run, dissolved over the chunks, which must hold the open sides along the edges of chunks until the end; (c) one a chunk of its whole region, as lasR, which overlap (V393). Recommendation: (a) now; (b) can come later as an option. Answered on 2026-12-24 (D365): (a) | Answered; to be built by P4c-3 |
+| OQ-355 | The features of `hulls` with a triangulation in chunks. Options: (a) one a chunk, of the triangles that the chunk owns: no overlap, and jagged edges between chunks; (b) one for the run, dissolved over the chunks, which must hold the open sides along the edges of chunks until the end; (c) one a chunk of its whole region, as lasR, which overlap (V393). Recommendation: (a) now; (b) can come later as an option. Answered on 2026-12-24 (D365): (a) | Answered; built by P4c-3 |
 | OQ-356 | Two seeds in one cell (V389). Options: (a) the higher has the crown, and a warning counts the trees without one; (b) the last, as lasR. Recommendation: (a). Answered on 2026-12-24 (D366): (a) | Answered; to be built by P4a-3 |
 | OQ-357 | The need of `svd` and `neighborhood_metrics` when `k` alone is given (V394). Options: (a) 10 m, as `classify_with_sor` has, and a warning that counts the points whose neighbours may lie beyond; (b) 0 as lasR, and the warning. Recommendation: (a). Answered on 2026-12-24 (D367): (a) | Answered; to be built by P4c-4 |
 | OQ-358 | `svd` where there is no direction (V396). Options: (a) not a number for normal, inclination and `coeff`, and for the ratios as in lasR; (b) as lasR. Recommendation: (a). Answered on 2026-12-24 (D368): (a) | Answered; to be built by P4a-5 |
 | OQ-359 | The `filter` of `local_maximum` with `connect`. lasR makes a cloud of the cells and applies the filter to it, so that one on `Z`, `X` or `Y` works, and one on another attribute has nothing to compare (read, not run). Options: (a) an error at plan time: `min_height` does what a filter on `Z` is for; (b) `X`, `Y` and `Z` of the cells are allowed, any other name an error; (c) as lasR. Recommendation: (a), as the most careful, and (b) when somebody asks. How to undo: allow it in the parser of the stage and pass a mask to the kernel. Answered on 2026-12-24 (D374): (a) | Answered; to be built by P4c-1 |
-| OQ-360 | How many triangles a feature of `triangulate` holds. GDAL 3.8.4 does not open a GeoJSON file at all when one feature takes more than 200 MiB in its memory: with Z about 198,600 triangles in one multipolygon, 23 MB of text (measured by P4a-1 in the reference image). With one feature a chunk, 100,000 ground points can make a file that GDAL refuses. Options: (a) a feature for each triangle; (b) several features a chunk, each of at most 50,000 triangles; (c) one a chunk, with a warning. Recommendation: (b): a chunk below that is as in lasR. Answered on 2026-12-24 (D375): (b) | Answered; to be built by P4c-3 |
+| OQ-360 | How many triangles a feature of `triangulate` holds. GDAL 3.8.4 does not open a GeoJSON file at all when one feature takes more than 200 MiB in its memory: with Z about 198,600 triangles in one multipolygon, 23 MB of text (measured by P4a-1 in the reference image). With one feature a chunk, 100,000 ground points can make a file that GDAL refuses. Options: (a) a feature for each triangle; (b) several features a chunk, each of at most 50,000 triangles; (c) one a chunk, with a warning. Recommendation: (b): a chunk below that is as in lasR. Answered on 2026-12-24 (D375): (b) | Answered; built by P4c-3 |
 | OQ-361 | Points with the number of their tree in a run of several chunks. The numbers are final only when all chunks have ended (ST-30), and the points are written before. Options: (a) as D387: two runs, the second with `load_raster`; (b) a run in two passes, which grows the crowns first and then reads the points again; (c) numbers that need no pass, such as the key of a tree, which are no small whole numbers. Recommendation: (a) now, and (b) when a user asks for it: it needs a plan that reads sources twice | Open; after phase 4 |
 
 ## 15. References
@@ -9593,3 +9606,10 @@ P4c-2, the stage `region_growing` (2026-12-24):
   product, for `transform_with` alone (D387).
 - FX-33 and D386: the limit of the distance is a millionth lower, so that a cell
   at it is outside from every origin.
+
+P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
+
+- ST-33 has which chunk a triangle belongs to where the boxes of files meet
+  (D389), the box of a chunk that is split, and what `hulls` is refused for
+  behind a matrix. ST-11 no longer refuses an `output`.
+- New: D389, and OQ-347, which is open.

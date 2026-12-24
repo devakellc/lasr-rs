@@ -6,6 +6,7 @@
 
 #[path = "../../../lasr-io/tests/golden/mod.rs"]
 mod golden;
+mod hulls;
 #[allow(dead_code)]
 #[path = "../engine/made.rs"]
 mod made;

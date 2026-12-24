@@ -156,6 +156,8 @@ fn stages_return_the_elements_of_the_golden_files() {
                 {
                     Some("rasterize")
                 }
+                Operation::Triangulate { .. } if stage.output().is_some() => Some("triangulate"),
+                Operation::Hulls if stage.output().is_some() => Some("hulls"),
                 Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
                 Operation::RegionGrowing { .. } if stage.output().is_some() => {
                     Some("region_growing")

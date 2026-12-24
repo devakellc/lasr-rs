@@ -48,9 +48,6 @@ const USER_CODE: Unsupported = Unsupported::NotPlanned("it runs R or Python code
 /// `type`.
 pub(super) const R_OBJECTS: Unsupported = Unsupported::NotPlanned("it reads an object of R");
 
-/// Of `triangulate` with an `output`.
-pub(super) const VECTORS: Unsupported = Unsupported::Planned(4);
-
 /// Of `write_las` to a `.copc.laz` file.
 pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 
@@ -59,7 +56,7 @@ pub(super) const COPC: Unsupported = Unsupported::Planned(5);
 pub(super) fn unsupported(algoname: &str) -> Unsupported {
     match algoname {
         "focal" | "pit_fill" | "spikefree" => Unsupported::Planned(3),
-        "hulls" | "neighborhood_metrics" => Unsupported::Planned(4),
+        "neighborhood_metrics" => Unsupported::Planned(4),
         "write_cog" => Unsupported::Planned(5),
         "write_lax" => Unsupported::Optional(5),
         "write_vpc" => Unsupported::Deferred("it needs the footprints of the files in WGS 84"),

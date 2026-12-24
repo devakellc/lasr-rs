@@ -613,6 +613,51 @@ fn a_plane_comes_back_behind_a_turn() {
     });
 }
 
+/// D354: the cells between two files that do not touch have no value in a run by file,
+/// and no warning counts them; the triangles of one chunk span the gap.
+#[test]
+fn a_gap_between_files_is_filled_by_one_chunk_alone() {
+    let from = Dir::new();
+    let names = ["a", "b"].map(|name| from.text(&format!("{name}.las")));
+    for (name, west) in names.iter().zip([0, 4000]) {
+        let along = |n: i32| 50 + 100 * n;
+        let points = (0..400).map(|i| [west + along(i % 20), along(i / 20), 1000]);
+        std::fs::write(name, las(&points.collect::<Vec<_>>())).unwrap();
+    }
+    let of = |catalog: Value| {
+        in_ways(&FAR, &|dir| {
+            let stages = json!([
+                {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+                {"algoname": "rasterize", "connect": "t", "res": 1, "output": dir.text("a.tif")},
+            ]);
+            String::from_utf8(text(&names, &catalog, &stages)).unwrap()
+        })
+    };
+    // From 19.5 to 40.5 no file has a point: the cells from 20 to 40, without the one
+    // that each edge lies in.
+    let empty = |made: &Made| {
+        let image = made.image("a.tif");
+        let across = image.size[0] as usize;
+        let west = image.origin[0];
+        let cells = image.bands[0].1.iter().enumerate();
+        let between = cells.filter(|(at, _)| {
+            let x = west + (at % across) as f64 + 0.5;
+            (20.0..40.0).contains(&x)
+        });
+        let between: Vec<bool> = between.map(|(_, &value)| value == NODATA).collect();
+        (
+            between.len(),
+            between.iter().filter(|&&empty| empty).count(),
+        )
+    };
+    let (by_file, one) = (of(json!({"buffer": 30})), of(json!({"chunk": 1000})));
+    let (all, without) = empty(&by_file);
+    assert!(all > 300 && without == all, "{without} of {all}");
+    assert_eq!(counted(&by_file), 0, "{:?}", by_file.warnings);
+    let (all, without) = empty(&one);
+    assert!(without * 5 < all, "{without} of {all}");
+}
+
 /// A circle has the cells of its mask, a rectangle its own, each chunk its file, and the
 /// values are those of the whole where they are sure.
 #[test]

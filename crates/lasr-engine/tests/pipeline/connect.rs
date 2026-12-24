@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Loads, describe, describe_with};
+use lasr_engine::describe::{Files, Loads, Product, describe, describe_with};
 use lasr_engine::pipeline::{ConnectKey, Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -339,4 +339,31 @@ fn the_bands_of_a_raster_have_the_names_of_its_metrics() {
     let bands = |index| piped.bands(index);
     assert_eq!(bands(1), ["z_max", "count"]);
     assert!([0, 2, 3].map(bands).iter().all(Vec::is_empty));
+}
+
+/// `hulls` takes a triangulation or nothing, and reads no points of its own (ST-33).
+#[test]
+fn what_hulls_takes() {
+    let hulls =
+        |connect: &str| json!({"algoname": "hulls", "connect": connect, "output": "h.json"});
+    let triangles = json!({
+        "algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"
+    });
+    let alone = &describe(&piped(&[hulls("")]))[1];
+    assert!(!alone.reads_points && alone.loads.is_none() && alone.buffer.is_none());
+    assert_eq!(alone.product, Product::Vectors(Files::Merged));
+    let pipeline = piped(&[triangles.clone(), hulls("t")]);
+    assert_eq!(pipeline.connection(2, ConnectKey::Connect), Some(1));
+    assert!(pipeline.is_taken(1));
+    let of_triangles = &describe(&pipeline)[2];
+    assert_eq!(of_triangles.loads, Some(Loads::Connection));
+    assert!(of_triangles.buffer.is_none());
+    let message = refusal(&after_reader(&[raster("a"), hulls("a")]));
+    let expected = "which makes a raster, and it takes a triangulation";
+    assert!(message.contains(expected), "{message}");
+    // The builder says the same as the document.
+    let built = stages::hulls(Some("t"), "h.json").unwrap();
+    assert_eq!(built.connect(), Some("t"));
+    assert_eq!(built.operation(), pipeline.stages()[2].operation());
+    assert_eq!(stages::hulls(None, "").unwrap().connect(), None);
 }
