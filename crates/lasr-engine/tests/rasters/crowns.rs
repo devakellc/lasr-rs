@@ -542,25 +542,35 @@ fn the_chunk_of_a_cell_decides_that_it_has_no_crown() {
         (core.xmax() - core.xmin()) * (core.ymax() - core.ymin())
     };
     let whole = plan.chunks().iter().filter(|chunk| area(chunk) > 1000.0);
-    // Neighbours before it and after it write its cells at the edges too.
     let whole: Vec<Chunk> = whole.collect();
     let blind = &whole[whole.len() / 2];
     runs.blind = Some(blind.place());
-    let core = blind.core().bounds();
+    let touches = |chunk: &Chunk, x: f64, y: f64| {
+        let core = chunk.core().bounds().unwrap();
+        x + 0.5 > core.xmin()
+            && x - 0.5 < core.xmax()
+            && y + 0.5 > core.ymin()
+            && y - 0.5 < core.ymax()
+    };
     let made = runs.made(&text, &dir);
-    let (image, core) = (made.well().image("a.tif"), core.unwrap());
+    let image = made.well().image("a.tif");
     let [west, north, res] = image.origin;
-    let (mut inside, mut crowns) = (0, 0);
+    let (mut inside, mut shared, mut crowns) = (0, 0, 0);
     for (at, &value) in (0..).zip(&image.bands[0].1) {
         let x = west + ((at % image.size[0]) as f64 + 0.5) * res;
         let y = north - ((at / image.size[0]) as f64 + 0.5) * res;
-        if x > core.xmin() && x < core.xmax() && y > core.ymin() && y < core.ymax() {
+        // The first that touches a cell has it.
+        let first = plan.chunks().iter().find(|chunk| touches(chunk, x, y));
+        if first.is_some_and(|chunk| chunk.place() == blind.place()) {
             assert_eq!(value, NODATA, "{x} {y}");
             inside += 1;
+            let mut others = plan.chunks().iter().skip(blind.place() + 1);
+            shared += u32::from(others.any(|chunk| touches(&chunk, x, y)));
         }
         crowns += u32::from(value != NODATA);
     }
-    assert!(inside > 900 && crowns > 9000, "{inside} {crowns}");
+    assert!(inside > 900 && shared > 20, "{inside} {shared}");
+    assert!(crowns > 9000, "{crowns}");
 }
 
 /// Of two equal trees in a cell the first has the crown in every chunk that sees them,
