@@ -422,10 +422,11 @@ with evidence; the step is named.
 | D401 | Where lasR's own tests run against lasr-rs | In a second image on top of the reference image, with `testthat`, `terra` and `sf` of the same Ubuntu snapshot; the reference image stays as every golden file was made with it. Answers OQ-407 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D402 | Tests of lasR that look for its words in an error | We keep our words, and these tests are listed one by one with the text that comes, but where ours says less than lasR's. Answers OQ-408 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D404 | The names of a finished run after a power cut | At its end the engine sends each directory in which it gave names to the disk, once, and so the one above a directory that it made (EN-45): without it a run that said that it had finished could have files that are whole and lack their names. A file system that says that it cannot do so is no error; any other error is a warning that names the directory, since every file is there. Windows has no such call | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D405 | The default budget of a run in a program that has several | 60 % of the memory available, less what the runs under way in the process were given, so that two runs with the default never plan with 120 %. An explicit `memory` is taken as it is (EN-22, BN-5) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D405 | The default budget of a run in a program that has several | 60 % of the memory available, less what the runs under way in the process were given, so that two runs with the default never plan with 120 %. An explicit `memory` is taken as it is (EN-22, BN-5). **Its arithmetic is replaced by D432** | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D406 | What `lasr-cli` may use beside `api` | A second public module, `process`, with what belongs to a program and not to a run; the promise of BN-3 leaves it out. Everything else that the command line uses is in `api`, or it stops using it (BN-3) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D432 | The default budget of a second run in one program | A run with the default gets 60 % of what no other run of the process was given, so 60 %, 24 %, 10 %, and never more than 100 % together; an explicit `memory` is taken as it is and counts as given (EN-22). Replaces the arithmetic of D405, by which the second had nothing | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4224,13 +4225,21 @@ Before reading any point the planner decides what to read and how.
   `memory.limit_in_bytes`, `memory.usage_in_bytes`, and `total_inactive_file`
   and `total_active_file`. A group without a limit does not count. When neither
   can be told the budget is 1 GiB, with a warning (D214). In a program that has
-  several runs the default of one is less by what those under way were given
-  (D405). The budget is what the engine plans with and not a limit that it
-  enforces: the memory resident can be more, by what the allocator of the system
-  keeps of freed blocks, by estimates that fall short (EN-24) and by what EN-23
-  does not take off. With a budget of 1 GiB and loaded chunks a run on Linux
-  took up to 1,337 MiB; in those where it was counted, what was allocated at
-  once was within the budget (D326).
+  several runs the default of one is 60 % of what no other run under way was
+  given (D432): 60 %, then 24 %, then 10 %. What the others already hold of
+  theirs is missing from the memory available, too; nobody can tell it from what
+  the program itself holds, so that all that was given is taken off, which is
+  only too careful. A run has 1 MiB at least. A budget that was asked for is
+  taken as it is and counts as given; one that was given stays until its run
+  ends, and is free for the next then. A plan counts what others were given, and
+  is given nothing. When a chunk needs more than such a share has for chunks,
+  the warning of EN-25 says too that each run should be given a `memory`. The
+  budget is what the engine plans with and not a limit that it enforces: the
+  memory resident can be more, by what the allocator of the system keeps of
+  freed blocks, by estimates that fall short (EN-24) and by what EN-23 does not
+  take off. With a budget of 1 GiB and loaded chunks a run on Linux took up to
+  1,337 MiB; in those where it was counted, what was allocated at once was
+  within the budget (D326).
 - **EN-23.** Fixed reservations are taken from the budget first: the caches
   and read-ahead of 5.2, the memory of each raster store (IO-57), and
   every open sink with its waiting pieces (EN-30, IO-66). The rest is for
@@ -7068,30 +7077,34 @@ cheap. What lasR's own front ends need was read in its sources and tried
   `ncores` would keep the first number, and a process made by `fork` would have
   a pool without threads. A panic is an error of the run (EN-20); its place is
   noted by a hook that calls the one that was there. Several runs can go on at
-  once, each with its budget; by default a run is given less by what those under
-  way were given (D405). Relative names, of sources, outputs and the files that
-  the environment names, are those of the current directory when the run starts,
-  and the process may leave it then; messages and results have them as they were
-  given. The environment is read then, once. On Windows, until P6a-4, a run that
-  is stopped while a server hangs ends at once, and can leave a thread and a
-  connection behind for each request in flight, 64 at most, for up to 30 s (5.2,
-  D177).
+  once, each with its budget; by default a run is given 60 % of what those under
+  way were not (D432, EN-22). A process that was made by `fork` while no run
+  went on has runs of its own. Relative names, of sources, outputs and the files
+  that the environment names, are those of the current directory when the run
+  starts, and the process may leave it then; messages and results have them as
+  they were given. The environment is read then, once. On Windows, until P6a-4,
+  a run that is stopped while a server hangs ends at once, and can leave a
+  thread and a connection behind for each request in flight, 64 at most, for up
+  to 30 s (5.2, D177).
 - **BN-6.** *Points of the caller.* The stages that run code of R or Python
   (`callback`, `aggregate`), and points that lie in the memory of the caller as
   input (a data frame, `xptr`), are not in version 1 (D398). Their pipelines
   hold addresses in the memory of a process and are refused by name.
 - **BN-7.** *The C interface* waits for the owner's answer to OQ-401, since it
-  needs `unsafe` where QR-15 forbids it. As proposed it is a crate of its own,
-  `lasr-capi`, a shared and a static library with a header. It has an opaque
-  handle for a run and functions to start one, to wait for an event, to ask it
-  to stop, to read the outcome, the result and the report as UTF-8 text, and to
-  free it, and functions for the version and for what BN-3 says of a pipeline
-  that is not run. An event comes as JSON text with its `kind`, and the options
-  go in as JSON text, so that neither needs a struct that a later version would
-  change. A string that it gives lives as long as the handle. No panic leaves a
+  needs `unsafe` where QR-15 forbids it. [c-interface.md](c-interface.md) has
+  its header, its rules and its tests on paper. As proposed it is a crate of its
+  own, `lasr-capi`, a shared and a static library with a header. It has an
+  opaque handle for a run and functions to start one, to wait for an event, to
+  ask it to stop, to read the outcome, the result and the report as UTF-8 text,
+  and to free it, and functions for the version and for what BN-3 says of a
+  pipeline that is not run. An event comes as JSON text with its `kind`, and the
+  options go in as JSON text, so that neither needs a struct that a later
+  version would change. A string that it gives lives as long as the handle, but
+  the text of an event only until the next is asked for. No panic leaves a
   function, and a null or a text that is not UTF-8 is an error with a message.
-  One handle is used by one thread at a time, but to stop it is allowed from any
-  thread.
+  Events are taken by one thread at a time; to stop a run and to wait for it is
+  allowed from any. A handle that comes into another process by `fork` says so,
+  and can be freed there without a wait.
 - **BN-8.** *The JSON is an interface.* The result has the shape of lasR's
   (EN-9), and never an envelope around it (D399). It does not say all that lasR
   gives in R, where a histogram has the edges of its bins and a matrix its name:
@@ -9806,6 +9819,8 @@ P6-0, the plan of phase 6 (2026-12-24):
 - The review: D405 (the default budget beside other runs) and D406 (`process`);
   what a stop leaves on Windows is said in BN-5, and OQ-121 comes back to the
   owner.
+- D432 replaces the arithmetic of D405. BN-7 has a header on paper, and says how
+  long the text of an event lives and what a handle does after a `fork`.
 - D395 to D400 answer OQ-400 and OQ-402 to OQ-406, D401 and D402 OQ-407 and
   OQ-408. OQ-401, which changes QR-15, and OQ-409 are the owner's.
 - Found by the trial: the metrics of a raster that stream take the core points

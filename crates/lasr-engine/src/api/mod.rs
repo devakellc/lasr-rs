@@ -111,6 +111,14 @@
 //! gives a process 256, often too few: a program raises that limit to some thousands
 //! (`setrlimit`, `ulimit -n`) before it runs a pipeline over many tiles.
 //!
+//! Several runs can go on at once. One without a `memory` of its own gets 60 % of what the
+//! machine has available and no other run of the process was given: the first 60 %, the
+//! second 24 %. What a run was given is free again when it ends. A program that knows how
+//! many runs it will have gives each its `memory`.
+//!
+//! A process made by `fork` while no run goes on can have runs of its own. A [`Run`] of
+//! its parent has no threads there: it is not to be used, nor dropped.
+//!
 //! # Errors
 //!
 //! What stands in the way of a run is no `Err` but its outcome, so that a front end has
