@@ -26,6 +26,9 @@
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
 //! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18).
+//!
+//! What a COPC file holds at each depth of its octree is decided in [`octree`]
+//! (IO-63 to IO-69).
 
 #![forbid(unsafe_code)]
 
@@ -44,6 +47,7 @@ pub mod mask;
 pub mod matrix;
 pub mod metric;
 mod number;
+pub mod octree;
 pub mod operand;
 pub mod pit_fill;
 pub mod plane;

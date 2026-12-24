@@ -1,0 +1,390 @@
+//! The nodes of a COPC file (IO-63 to IO-69): which point goes to which octant
+//! of an octree, so that the points down to any depth are an even sample of all.
+//!
+//! The points are records of one length, those of point formats 6 to 8 of LAS:
+//! X, Y and Z come first, as 32-bit integers, the returns at byte 14, the
+//! scanner channel at byte 15 and the GPS time at byte 22. A record is copied and
+//! never changed.
+//!
+//! # The rule
+//!
+//! Every point enters at the root. An octant above the deepest is seen from above
+//! as a square grid, and keeps one point of each cell: that whose record has the
+//! largest hash, a number that has nothing to do with its place or time. The
+//! others go on to the octants below. The deepest octants keep what reaches them.
+//! Then, from the deepest up, an octant with fewer than [`LEAST`] points gives them
+//! to its parent, if that has room for them.
+//!
+//! It is the rule of lasR's writer (`COPCwriter.cpp` and `COPChierarchy.cpp` at
+//! `4c33c16a`, GPL-3, whose grid and depth this module takes over) with memory for
+//! every point. That writer samples points as they come and closes octants
+//! when its memory is spent, so that what a file holds at a depth depends on the
+//! memory and on the order of the points. Here the points are all known
+//! first ([`Store`]) and those that memory does not hold are sampled in several
+//! passes ([`Input`]): the nodes are a function of the set of points alone, not of
+//! their order, the memory or the threads (IO-67, D370). So is the order of the
+//! points in a node ([`Tree::sort`]).
+
+mod pass;
+mod space;
+mod write;
+
+#[cfg(test)]
+mod tests;
+
+use std::cmp::Ordering;
+
+use rayon::prelude::*;
+
+pub use pass::Pass;
+pub use space::{Key, Space};
+pub use write::{Input, Nodes, Store};
+
+/// The points below which an octant gives them to its parent (IO-69).
+pub const LEAST: usize = 100;
+/// The deepest octants there are, whatever is asked for.
+pub const DEEPEST: u32 = 16;
+/// The deepest octants that the number of points alone asks for.
+const DEEPEST_ESTIMATE: u32 = 10;
+/// The bytes of a record that are read here.
+const FIELDS: usize = 30;
+
+/// What the user asks of an octree (IO-64).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// Half the cells along a side of the grid of an octant.
+    pub density: u32,
+    /// The depth of the deepest octants; chosen from the points when `None`.
+    pub max_depth: Option<u32>,
+    /// How much deeper than the chosen depth octants may lie, when that is not 0:
+    /// `None` for as deep as there are any.
+    pub max_extra_depth: Option<u32>,
+    /// The points that an octant holds at most, but for the deepest.
+    pub max_points: u32,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            density: 128,
+            max_depth: None,
+            max_extra_depth: Some(1),
+            max_points: 100_000,
+        }
+    }
+}
+
+/// An octree and how it is filled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tree {
+    space: Space,
+    record: usize,
+    /// The depth of the deepest octants.
+    deepest: u32,
+    /// The cells along a side of the grid of an octant.
+    grid: u32,
+    density: u32,
+    most: usize,
+}
+
+/// An octant and the points it holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    /// Which octant.
+    pub key: Key,
+    /// The numbers of its records, in no particular order.
+    pub points: Vec<u32>,
+}
+
+impl Tree {
+    /// The octree over `space` for `points` points in the box `bounds`, `[xmin,
+    /// ymin, zmin, xmax, ymax, zmax]`, whose records have `record` bytes. The box
+    /// serves for the depth alone, which is chosen as lasR does: each depth divides
+    /// the points by 2 along every axis that is longer than the octants above.
+    ///
+    /// # Panics
+    ///
+    /// With records too short for point format 6.
+    pub fn new(
+        space: Space,
+        bounds: [f64; 6],
+        points: u64,
+        record: usize,
+        options: &Options,
+    ) -> Self {
+        assert!(record >= FIELDS, "a record of point format 6 has 30 bytes");
+        let most = options.max_points.max(1);
+        let deepest = match options.max_depth {
+            Some(depth) => depth,
+            None => match estimate(bounds, points, u64::from(most)) {
+                0 => 0,
+                depth => options.max_extra_depth.map_or(DEEPEST, |more| {
+                    depth.min(DEEPEST_ESTIMATE).saturating_add(more)
+                }),
+            },
+        };
+        // One point of each cell has room in an octant.
+        let grid = options.density.saturating_mul(2).min(most.isqrt()).max(1);
+        Self {
+            space,
+            record,
+            deepest: deepest.min(DEEPEST),
+            grid,
+            density: options.density.max(1),
+            most: most as usize,
+        }
+    }
+
+    /// Where its octants lie.
+    pub fn space(&self) -> &Space {
+        &self.space
+    }
+
+    /// The depth of the deepest octants it may have.
+    pub fn deepest(&self) -> u32 {
+        self.deepest
+    }
+
+    /// The points that an octant above the deepest holds at most.
+    pub fn most(&self) -> usize {
+        self.most
+    }
+
+    /// The bytes of a record.
+    pub fn record(&self) -> usize {
+        self.record
+    }
+
+    /// The space between the points of the root that the file states: that of
+    /// [`Options::density`], as lasR writes it. The root is sampled up to twice as
+    /// finely.
+    pub fn spacing(&self) -> f64 {
+        2.0 * self.space.halfsize() / f64::from(self.density)
+    }
+
+    /// The corner of an octant and the size of the cells of its grid.
+    fn cells(&self, key: Key) -> ([f64; 2], f64) {
+        let low = [self.space.edge(key, 0), self.space.edge(key, 1)];
+        (low, self.space.size(key.depth) / f64::from(self.grid))
+    }
+
+    /// The cell that a point of an octant is in, of [`Self::cells`].
+    fn cell(&self, (low, size): ([f64; 2], f64), record: &[u8]) -> u32 {
+        let place = |axis: usize| {
+            let at = (self.space.coordinate(record, axis) - low[axis]) / size;
+            (at as u32).min(self.grid - 1)
+        };
+        place(1) * self.grid + place(0)
+    }
+
+    /// The octants at and below `base` for the points of `records`, all of which
+    /// lie in it, by their keys, `base` first. Small octants are in their
+    /// parents, but for `base`. In parallel on the pool of the caller.
+    ///
+    /// # Panics
+    ///
+    /// With 2³² records or more.
+    pub fn sample(&self, base: Key, records: &[u8]) -> Vec<Node> {
+        let points = u32::try_from(records.len() / self.record).expect("fewer than 2³² points");
+        if points == 0 {
+            return Vec::new();
+        }
+        let hashes: Vec<u64> = records.par_chunks_exact(self.record).map(hash).collect();
+        let all = Records {
+            tree: self,
+            bytes: records,
+            hashes: &hashes,
+        };
+        let mut nodes = all.grow(base, (0..points).collect());
+        nodes.par_sort_unstable_by_key(|node| node.key);
+        nodes
+    }
+
+    /// The most memory that [`sample`](Self::sample) takes for `points` points
+    /// beside their records.
+    pub fn sampling_memory(points: u64) -> u64 {
+        // A hash, whether the point stays, and its number in an octant and in the
+        // one below, in lists that grow.
+        points.saturating_mul(8 + 1 + 4 + 8)
+    }
+
+    /// Puts the numbers of the points of an octant in the order of the file: by
+    /// GPS time, scanner channel and return number (IO-69), then by Y, X and Z,
+    /// then by their bytes, so that one set of points has one order.
+    pub fn sort(&self, records: &[u8], points: &mut [u32]) {
+        points.sort_unstable_by(|&a, &b| order(self.at(records, a), self.at(records, b)));
+    }
+
+    /// The records of an octant in the order of the file.
+    fn sorted(&self, records: &[u8]) -> Vec<u8> {
+        let mut points: Vec<u32> = (0..(records.len() / self.record) as u32).collect();
+        self.sort(records, &mut points);
+        self.gather(records, &points)
+    }
+
+    /// The records of these numbers.
+    pub fn gather(&self, records: &[u8], points: &[u32]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(points.len() * self.record);
+        for &i in points {
+            out.extend_from_slice(self.at(records, i));
+        }
+        out
+    }
+
+    fn at<'r>(&self, records: &'r [u8], i: u32) -> &'r [u8] {
+        &records[i as usize * self.record..][..self.record]
+    }
+
+    /// Whether an octant of `child` points gives them to its parent of `parent`.
+    fn merges(&self, child: usize, parent: usize) -> bool {
+        child < LEAST && parent + child <= self.most
+    }
+}
+
+/// The depth at which octants hold at most `most` of `points` points that are
+/// spread evenly over a box.
+fn estimate(bounds: [f64; 6], mut points: u64, most: u64) -> u32 {
+    let extent: [f64; 3] = std::array::from_fn(|axis| bounds[axis + 3] - bounds[axis]);
+    let mut size = extent.into_iter().fold(0.0, f64::max);
+    let mut depth = 0;
+    while points > most {
+        for along in extent {
+            if along >= size {
+                points /= 2;
+            }
+        }
+        size /= 2.0;
+        depth += 1;
+    }
+    depth
+}
+
+/// FNV-1a over the bytes of a record, as lasR takes it.
+fn hash(record: &[u8]) -> u64 {
+    record.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Whether a point takes the cell of another. Points of one hash are told apart
+/// by their bytes; the same bytes are the same point.
+fn takes(new: (u64, &[u8]), old: (u64, &[u8])) -> bool {
+    new > old
+}
+
+/// The stored integer at a place of a record.
+fn integer(record: &[u8], at: usize) -> i32 {
+    i32::from_le_bytes([record[at], record[at + 1], record[at + 2], record[at + 3]])
+}
+
+fn order(a: &[u8], b: &[u8]) -> Ordering {
+    let time = |r: &[u8]| {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&r[22..30]);
+        f64::from_le_bytes(bytes)
+    };
+    let rest = |r: &[u8]| {
+        let (channel, number) = ((r[15] >> 4) & 3, r[14] & 0x0F);
+        (channel, number, integer(r, 4), integer(r, 0), integer(r, 8))
+    };
+    time(a)
+        .total_cmp(&time(b))
+        .then_with(|| rest(a).cmp(&rest(b)))
+        .then_with(|| a.cmp(b))
+}
+
+/// The points that [`Tree::sample`] works on.
+struct Records<'a> {
+    tree: &'a Tree,
+    bytes: &'a [u8],
+    hashes: &'a [u64],
+}
+
+impl Records<'_> {
+    /// The octants at and below `key` for these points, `key` first.
+    fn grow(&self, key: Key, points: Vec<u32>) -> Vec<Node> {
+        if key.depth >= self.tree.deepest {
+            return vec![Node { key, points }];
+        }
+        let (mut own, below) = self.split(key, &points);
+        drop(points);
+        let below: Vec<Vec<Node>> = below
+            .into_par_iter()
+            .enumerate()
+            .filter(|(_, points)| !points.is_empty())
+            .map(|(i, points)| self.grow(key.child(i as u32), points))
+            .collect();
+        let mut nodes = vec![Node {
+            key,
+            points: Vec::new(),
+        }];
+        for mut below in below {
+            if self.tree.merges(below[0].points.len(), own.len()) {
+                own.append(&mut below[0].points);
+                below.swap_remove(0);
+            }
+            nodes.append(&mut below);
+        }
+        nodes[0].points = own;
+        nodes
+    }
+
+    /// The points that an octant keeps, and those of the octants below it.
+    fn split(&self, key: Key, points: &[u32]) -> (Vec<u32>, [Vec<u32>; 8]) {
+        let tree = self.tree;
+        let stays = self.stays(key, points);
+        let middle = tree.space.middle(key);
+        let mut own = Vec::new();
+        let mut below: [Vec<u32>; 8] = Default::default();
+        for (&i, stays) in points.iter().zip(stays) {
+            if stays {
+                own.push(i);
+            } else {
+                let child = tree.space.child(middle, tree.at(self.bytes, i));
+                below[child as usize].push(i);
+            }
+        }
+        (own, below)
+    }
+
+    /// Which of the points an octant keeps.
+    fn stays(&self, key: Key, points: &[u32]) -> Vec<bool> {
+        let tree = self.tree;
+        let cells = tree.cells(key);
+        let cell = |i: u32| tree.cell(cells, tree.at(self.bytes, i));
+        let point = |i: u32| (self.hashes[i as usize], tree.at(self.bytes, i));
+        let mut stays = vec![false; points.len()];
+        let mut meet = |holder: &mut Option<usize>, at: usize| match *holder {
+            Some(old) if !takes(point(points[at]), point(points[old])) => {}
+            old => {
+                if let Some(old) = old {
+                    stays[old] = false;
+                }
+                stays[at] = true;
+                *holder = Some(at);
+            }
+        };
+        let grid = (tree.grid * tree.grid) as usize;
+        if points.len() < grid / 16 {
+            // Few points in a large grid: sorted by cell.
+            let mut placed: Vec<(u32, u32)> =
+                (0u32..).zip(points).map(|(at, &i)| (cell(i), at)).collect();
+            placed.sort_unstable();
+            for same in placed.chunk_by(|a, b| a.0 == b.0) {
+                let mut holder = None;
+                same.iter()
+                    .for_each(|&(_, at)| meet(&mut holder, at as usize));
+            }
+        } else {
+            // The place of the holder of each cell, from 1; 0 for none.
+            let mut holders = vec![0u32; grid];
+            for (at, &i) in points.iter().enumerate() {
+                let slot = &mut holders[cell(i) as usize];
+                let mut holder = slot.checked_sub(1).map(|old| old as usize);
+                meet(&mut holder, at);
+                *slot = holder.map_or(0, |at| at as u32 + 1);
+            }
+        }
+        stays
+    }
+}
