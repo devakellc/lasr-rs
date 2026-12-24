@@ -998,10 +998,8 @@ fn of_case(id: &str, chunk: f64, dir: &Dir) -> String {
 fn cells_of_lasr(case: &str, file: &str) -> Vec<f32> {
     let cells = Manifest::load().case(case).dir.join(format!("{file}.f32"));
     let cells = std::fs::read(cells).unwrap();
-    let cells = cells.chunks_exact(4);
-    cells
-        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
-        .collect()
+    let (cells, _) = cells.as_chunks();
+    cells.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
 /// From lasR's tops the crowns are those of lasR in every cell, with its numbers.
