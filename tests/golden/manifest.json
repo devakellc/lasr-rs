@@ -27466,10 +27466,11 @@
           "ids": [
             "V385"
           ],
-          "touches": "the time and the class are 0",
+          "touches": "the time, the class and the angle are 0",
           "fields": [
             "tops.geojson#attribute:gpstime",
-            "tops.geojson#attribute:Classification"
+            "tops.geojson#attribute:Classification",
+            "tops.geojson#attribute:ScanAngle"
           ]
         },
         {
