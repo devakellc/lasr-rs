@@ -868,8 +868,8 @@ of the triangulation: `method`, `window`, `default_value` and `filter` are
 errors beside `connect`. One warning for the run counts the cells that points
 beyond the buffer of their chunk could change: first those with a value, then
 those without, which are most where points are far apart. A larger `buffer` makes
-them fewer. When `focal` or `pit_fill` take the raster, the warning is for the
-last of them that is written, and names its stage.
+them fewer. When `focal` or `pit_fill` take the raster, the warning is for what
+they write, and names the stage; for each of them when several take one raster.
 
 The name of `output` says how many files there are:
 

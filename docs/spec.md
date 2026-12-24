@@ -5489,11 +5489,11 @@ own requirements, and where the table names another.
   counts first those with a value, which another could take the place of, and
   then those without, which could have one: where points are far apart most are
   of the second kind, and stay without. With a `max_edge` that the buffer does
-  not have it names a `buffer` larger than that (D359). Of a raster (ST-12) and
-  those that filters make of it (ST-21, ST-22), the last that is written has the
-  warning, which names its stage and counts its cells, one that a filter made of
-  any cell that is not sure among them: also when the raster before it has no
-  file.
+  not have it names a `buffer` larger than that (D359). Each raster (ST-12)
+  and each that filters make of one (ST-21, ST-22) that is written, and of which
+  no other that is written is made, has a warning of its own, which names its
+  stage and counts its cells, one that a filter made of any cell that is not
+  sure among them: also when the raster before it has no file.
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no

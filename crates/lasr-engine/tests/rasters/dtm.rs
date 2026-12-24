@@ -786,8 +786,10 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
                     filter,
                 ])
             };
+            // The bytes of every way are the same in one of them.
+            let ways = &FAR[..if writes_both { 2 } else { 1 }];
             let of = |catalog: &Value| {
-                in_ways(&FAR, &|dir| {
+                in_ways(ways, &|dir| {
                     String::from_utf8(text(files, catalog, &stages(dir))).unwrap()
                 })
             };
@@ -904,6 +906,70 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
         }
     }
     assert!(seen.iter().all(|&count| count > 0), "{seen:?}");
+}
+
+/// ST-11: each raster that is written, and of which no other that is written is made, has
+/// a warning of its own, with the number that it has alone.
+#[test]
+fn each_last_raster_of_a_triangulation_warns() {
+    let mut points = Vec::new();
+    for x in (0..=6000).step_by(1200) {
+        for y in (0..=6000).step_by(1200) {
+            points.push([x + y % 700, y, (x * 31 + y * 17) % 1000]);
+        }
+    }
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let files = [from.text("a.las")];
+    // The stages after the triangulation that are written, of which each takes another.
+    let warned = |written: &[&str]| -> Vec<(String, String)> {
+        let made = in_ways(&FAR[..1], &|dir| {
+            let to = |uid: &str| match written.contains(&uid) {
+                true => dir.text(&format!("{uid}.tif")),
+                false => String::new(),
+            };
+            let stages = json!([
+                {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+                {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
+                    "output": to("r")},
+                {"algoname": "focal", "size": 3, "connect": "r", "uid": "a",
+                    "output": to("a")},
+                {"algoname": "focal", "size": 9, "connect": "r", "uid": "b",
+                    "output": to("b")},
+                {"algoname": "focal", "size": 5, "connect": "b", "uid": "c",
+            "output": to("c")},
+            ]);
+            String::from_utf8(text(&files, &json!({"chunk": 20, "buffer": 2}), &stages)).unwrap()
+        });
+        let of_cells = made
+            .warnings
+            .iter()
+            .filter(|w| w.contains("did not read could"));
+        let mut all: Vec<_> = of_cells
+            .map(|w| w.split_once(": ").unwrap())
+            .map(|(stage, what)| (stage.to_string(), what.to_string()))
+            .collect();
+        all.sort();
+        all
+    };
+    let alone = |uid, stage: &str| {
+        let [one] = warned(&[uid]).try_into().unwrap();
+        assert_eq!(one.0, stage);
+        one
+    };
+    let r = alone("r", "stage 4, 'rasterize'");
+    let a = alone("a", "stage 5, 'focal'");
+    let b = alone("b", "stage 6, 'focal'");
+    let c = alone("c", "stage 7, 'focal'");
+    let numbers: BTreeSet<_> = [&r, &a, &b, &c].map(|of| of.1.clone()).into();
+    assert_eq!(numbers.len(), 4, "{numbers:?}");
+    let of = |all: &[&(String, String)]| all.iter().copied().cloned().collect::<Vec<_>>();
+    assert_eq!(warned(&["r", "a"]), of(&[&a]));
+    assert_eq!(warned(&["a", "b"]), of(&[&a, &b]));
+    assert_eq!(warned(&["r", "a", "b", "c"]), of(&[&a, &c]));
+    assert_eq!(warned(&["r", "c"]), of(&[&c]));
+    assert_eq!(warned(&["r", "b", "c"]), of(&[&c]));
+    assert_eq!(warned(&[]), []);
 }
 
 /// A circle has the cells of its mask, a rectangle its own, each chunk its file, and the

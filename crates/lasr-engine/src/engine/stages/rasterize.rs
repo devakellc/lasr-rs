@@ -43,8 +43,8 @@ pub(super) struct Rasterize<'p, 'c> {
     /// The largest edge of the triangles that count, where it says which cells have no
     /// value: above 0, and not behind stages that judge points.
     max_edge: Option<f64>,
-    /// The stage, where it is the one that says how many cells are not sure: the last
-    /// that writes a raster of those made of one of a triangulation.
+    /// The stage, where it says how many cells are not sure: it writes a raster of a
+    /// triangulation, or one made of that, and no later stage one made of its own.
     says_unsure: Option<String>,
     keep_going: bool,
     /// The memory of the store of the run.
@@ -372,12 +372,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             plan.pipeline().stages()[maker].operation(),
             Operation::RasterizeTriangulation { .. }
         );
-        let later = plan.pipeline().stages().iter().enumerate().skip(index + 1);
-        let is_last = !later.into_iter().any(|(at, stage)| {
-            let makes = stage.operation().makes_raster() && stage.output().is_some();
-            makes && plan.pipeline().maker(at) == maker
-        });
-        let says = is_of_triangles && is_last && stage.output().is_some();
+        let is_last = stage.output().is_some() && !plan.pipeline().is_written_later(index);
+        let says = is_of_triangles && is_last;
         let made = plan
             .pipeline()
             .connection(maker)
