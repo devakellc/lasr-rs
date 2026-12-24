@@ -887,10 +887,8 @@ gives the order of a run and why:
 - P2a-7b, with the last stage. `lasr plan` does not make the stages
   (`Engine::new`), since those that are not built are refused there and a plan of
   them is of use. Once all are built it should, so that it refuses what
-  `lasr run` refuses. It can then have the memory for chunks from the engine too:
-  `Settings::chunk_memory` in `prepare.rs` takes off what the I/O layer reserves
-  also when no source is remote, which `Engine::run` does not. With 2 GiB over
-  local files the plan says 1 GiB, and may warn of a chunk that fits.
+  `lasr run` refuses. It can then take off the memory that a stage needs for the
+  run (`Needs::run`) too, which the engine alone knows.
 - Later, small and rare. A log, a timings or a progress file that is a pipe holds
   the run once the pipe is full and its reader, still there, reads no more, also
   against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C

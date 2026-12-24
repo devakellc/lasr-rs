@@ -176,7 +176,18 @@ fn every_kind_of_source_has_the_plan_that_it_has_on_disk() {
             let start = "\"location\":\"";
             let moved = local.replace(start, &format!("{start}{root}"));
             let seen = &server.seen()[before..];
-            // What servers were asked for is all that differs.
+            // What differs is what servers were asked for, and the memory that the
+            // I/O layer takes from the chunks, a quarter of 4 GiB, for remote sources
+            // alone (EN-23).
+            let of_chunks = |line: &str| {
+                let (_, bytes) = line
+                    .strip_prefix("  \"memory\": ")?
+                    .split_once("\"chunks\":")?;
+                bytes.trim_end_matches("},").parse::<u64>().ok()
+            };
+            let memory = moved.lines().find_map(of_chunks).unwrap();
+            let less = format!("\"chunks\":{}}}", memory - (1 << 30));
+            let moved = moved.replace(&format!("\"chunks\":{memory}}}"), &less);
             let (requested, others): (Vec<&str>, Vec<&str>) =
                 out.lines().partition(|line| line.contains("\"requested\""));
             let none = r#"  "requested": {"bytes":0,"requests":0},"#;

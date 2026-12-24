@@ -671,7 +671,7 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
     let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
     // Thousands of chunks, with a line each in the log.
     let text = fs::read_to_string(&file).unwrap();
-    let cut = text.replacen("\"files\"", "\"chunk\": 1, \"files\"", 1);
+    let cut = text.replacen("\"files\"", "\"chunk\": 2, \"files\"", 1);
     fs::write(&file, cut).unwrap();
     let (pipe, timings) = (pipe_at(&scratch), scratch.at("timings"));
     let options = format!("\"log_file\": \"{pipe}\", \"profile_file\": \"{timings}\"");
@@ -680,7 +680,9 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
     let reader = fs::File::options().read(true).write(true).open(&pipe);
     let _reader = reader.unwrap();
     let mut child = through_shell(shell, "ulimit -S -n 64", &["run", &file, "--no-progress"]);
-    // Stuck once the timings, which follow the log, do not grow any more.
+    // Stuck once the timings, which follow the log, do not grow any more. Their
+    // heading alone is there while the run begins.
+    let heading = 200;
     let size = || fs::metadata(&timings).map_or(0, |file| file.len());
     let mut before = 0;
     loop {
@@ -688,7 +690,7 @@ fn a_second_interrupt_ends_a_run_that_is_stuck() {
         assert!(child.runs(), "{}", child.error());
         child.wait_a_little("it is not stuck");
         let now = size();
-        if now > 0 && now == before {
+        if now > heading && now == before {
             break;
         }
         before = now;

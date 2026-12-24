@@ -3828,7 +3828,9 @@ Before reading any point the planner decides what to read and how.
   chunks. What the first take is the sum of three settings, the limits of IO-11,
   IO-12 and IO-14, 1 GiB with the defaults
   (`SchedulerSettings::reserved_bytes`); with a budget of less than 2 GiB they
-  are smaller, so that they take half of it at most (`with_budget`, D222). The
+  are smaller, so that they take half of it at most (`with_budget`, D222). When
+  every source is a local file, which is read without them, they take nothing, in
+  a run and in what `lasr plan` prints. The
   points that wait for chunks of one window (IO-50) are reserved too, 256 MiB or
   an eighth of the budget. This one is an estimate and not a bound: the lists of
   the units, of which two windows take another eighth of the budget at most, and

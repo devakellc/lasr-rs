@@ -428,9 +428,9 @@ fn every_option_is_taken_and_nothing_is_written() {
     let (status, out, error) = run(&[&["plan", &file, "--json"], &options[..]].concat());
     assert_eq!((status, error.as_str()), (Some(0), ""));
     assert!(out.contains("\"threads\": 1\n"), "{out}");
-    // Half of 2 GiB is for what the I/O layer keeps, and a sixteenth for the results
-    // that wait (EN-23, EN-31).
-    let memory = r#""memory": {"budget":2147483648,"chunks":939524096}"#;
+    // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
+    // I/O layer, which local files do not use (EN-23).
+    let memory = r#""memory": {"budget":2147483648,"chunks":2013265920}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
@@ -537,7 +537,7 @@ fn a_chunk_beyond_the_budget() {
     assert_eq!(status, Some(0), "{error}");
     assert!(out.contains(r#""chunks_over_memory":1"#), "{out}");
     assert!(
-        error.starts_with("warning: 1 of 1 chunks need more memory than the 448.0 KiB"),
+        error.starts_with("warning: 1 of 1 chunks need more memory than the 960.0 KiB"),
         "{error}"
     );
     assert!(
