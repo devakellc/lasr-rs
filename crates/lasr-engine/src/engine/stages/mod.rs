@@ -4,6 +4,7 @@
 mod attributes;
 mod delete;
 mod info;
+mod matrix;
 mod rasterize;
 mod summarise;
 mod write_las;
@@ -12,7 +13,7 @@ use std::fmt;
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
-use crate::pipeline::{Operation, StageName};
+use crate::pipeline::{Operation, ProductKind, StageName};
 
 /// Why a stage refuses a run before a point is read (EN-10).
 #[derive(Debug)]
@@ -110,6 +111,12 @@ pub(super) fn made<'p, 'c: 'p>(
             } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
         }
+        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+        {
+            some(matrix::transform())
+        }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))
         }
@@ -118,5 +125,16 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::TransformWith { .. } => {
+            let refused = Refused {
+                stage: setup.name(),
+                error: "this version of lasr-rs does not run this stage yet".into(),
+            };
+            if !making.looks {
+                return Err(refused);
+            }
+            making.warnings.push(refused.to_string());
+            None
+        }
     })
 }

@@ -152,6 +152,8 @@ tools/reference/run.sh voxels            # tests/golden/voxels from lasR
 tools/reference/run.sh voxels --check    # fail if it would change
 tools/reference/run.sh geotiff           # what GDAL reads of our rasters
 tools/reference/run.sh geotiff --check   # fail if it would change
+tools/reference/run.sh heights           # tests/data/heights from Topography.las
+tools/reference/run.sh heights --check   # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image

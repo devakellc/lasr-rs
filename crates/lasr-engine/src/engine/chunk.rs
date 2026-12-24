@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use lasr_core::PointCloud;
 
-use super::contract::{Products, StageChunk, lock, name};
+use super::contract::{OfRun, Products, StageChunk, lock, name};
 use super::dynamic::{AnyStage, InChunk, Made};
 use super::telling::Telling;
 use crate::output::OutputFiles;
@@ -85,6 +85,8 @@ pub(super) fn named(error: Error, stage: impl FnOnce() -> StageName) -> Error {
     match error {
         Error::Stage(error) => Error::Stage(of(error)),
         Error::Run(error) => Error::Run(of(error)),
+        // A defect ends the run, and is easier to find with the name.
+        Error::Misused(_) => Error::Run(of(Box::new(error))),
         error => error,
     }
 }
@@ -94,6 +96,8 @@ pub(super) struct Work<'e, 'c, 's> {
     pub(super) plan: &'e ReadPlan<'c>,
     pub(super) stages: &'e [Slot<'e>],
     pub(super) files: &'e OutputFiles,
+    /// The products of the run.
+    pub(super) of_run: &'e OfRun<'e>,
     /// Takes what each chunk gives.
     pub(super) joined: &'e OrderedSink<'s, OfChunk>,
     pub(super) telling: &'e Telling<'e, 'c>,
@@ -106,6 +110,8 @@ pub(super) struct Running<'e> {
     /// The points of a loaded chunk, until its end.
     points: Option<PointCloud>,
     products: Products,
+    /// The points that were read.
+    read: u64,
     warnings: Mutex<Vec<String>>,
     counted: Vec<Counted>,
 }
@@ -153,7 +159,13 @@ impl<'e> Work<'e, '_, '_> {
         stage: usize,
         products: Option<&'a Products>,
         warnings: &'a Mutex<Vec<String>>,
+        read: u64,
     ) -> StageChunk<'a> {
+        let memory = &self.plan.descriptions()[stage].memory;
+        let area = match memory.product_per_area > 0.0 {
+            true => memory.product_per_area * self.plan.area_at(stage, running.plan()),
+            false => 0.0,
+        };
         StageChunk {
             running,
             stage,
@@ -161,8 +173,24 @@ impl<'e> Work<'e, '_, '_> {
             is_giving: true,
             outputs: self.plan.outputs(),
             files: self.files,
+            pipeline: self.plan.pipeline(),
             products,
+            of_run: self.of_run,
+            // Saturates.
+            allowed: (memory.product_per_point * read as f64 + area) as u64,
             warnings,
+        }
+    }
+
+    /// That a stage which has ended gave the product that a later one takes.
+    fn has_given(&self, stage: usize, products: &Products) -> Result<(), Error> {
+        let pipeline = self.plan.pipeline();
+        let is_missing = pipeline.is_taken(stage)
+            && !pipeline.stages()[stage].operation().links().of_run
+            && products.get(stage).is_some_and(|slot| slot.get().is_none());
+        match is_missing {
+            true => Err(Error::Misused("a stage does not give its product")),
+            false => Ok(()),
         }
     }
 
@@ -210,12 +238,13 @@ impl<'e> Work<'e, '_, '_> {
         for stage in 0..self.until(chunk) {
             let Running {
                 products,
+                read,
                 warnings,
                 counted,
                 ..
             } = &mut *running;
             let (products, warnings, counted) = (&*products, &*warnings, &mut counted[stage]);
-            let of = self.of(chunk, stage, Some(products), warnings);
+            let of = self.of(chunk, stage, Some(products), warnings, *read);
             let mut state = match &self.stages[stage] {
                 Some(stage) => Some(self.timed(of.stage, counted, || stage.begin(&of))?),
                 None => None,
@@ -235,7 +264,10 @@ impl<'e> Work<'e, '_, '_> {
             // The memory of a cloud that lost its points goes now.
             points = points.filter(|points| !points.is_empty());
             if let Some(state) = &mut state {
-                self.timed(stage, counted, || state.end(&of))?;
+                self.timed(stage, counted, || {
+                    state.end(&of)?;
+                    self.has_given(stage, products)
+                })?;
             }
             running.states.push(state);
         }
@@ -255,6 +287,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
             states: Vec::with_capacity(until),
             points: None,
             products: (0..until).map(|_| OnceLock::new()).collect(),
+            read: 0,
             warnings: Mutex::default(),
             counted: vec![Counted::default(); until],
         };
@@ -265,7 +298,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
             let state = match &self.stages[index] {
                 None => None,
                 Some(stage) => {
-                    let of = self.of(chunk, index, Some(&running.products), &running.warnings);
+                    let of = self.of(chunk, index, Some(&running.products), &running.warnings, 0);
                     let counted = &mut running.counted[index];
                     Some(self.timed(index, counted, || stage.begin(&of))?)
                 }
@@ -294,7 +327,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
             let of = StageChunk {
                 batch,
                 is_giving: false,
-                ..self.of(chunk, stage, None, &warnings)
+                ..self.of(chunk, stage, None, &warnings, 0)
             };
             let part = self.pass(&of, &mut points, counted)?;
             parts.extend(part.map(|part| (stage, part)));
@@ -322,6 +355,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
                 self.telling.read(chunk.plan().place(), read);
                 self.count_reader(running, read);
                 // To the end, when what was read for them is gone.
+                running.read = read;
                 running.points = Some(*points);
                 return Ok(());
             }
@@ -343,7 +377,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         for (stage, part) in parts {
             let state = running.states.get_mut(stage).and_then(Option::as_mut);
             let state = state.ok_or(Error::Misused("a stage gets points before it begins"))?;
-            let of = self.of(chunk, stage, Some(&running.products), &running.warnings);
+            let of = self.of(chunk, stage, Some(&running.products), &running.warnings, 0);
             let counted = &mut running.counted[stage];
             self.timed(stage, counted, || state.take(&of, part))?;
         }
@@ -358,6 +392,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         let Running {
             mut states,
             products,
+            read,
             warnings,
             mut counted,
             ..
@@ -371,13 +406,15 @@ impl<'e> Stages for Work<'e, '_, '_> {
             }
             for (stage, state) in states.iter_mut().enumerate() {
                 let Some(state) = state else { continue };
-                let of = self.of(chunk, stage, Some(&products), &warnings);
+                let of = self.of(chunk, stage, Some(&products), &warnings, read);
                 self.timed(stage, &mut counted[stage], || match is_commit {
                     true => state.commit(&of),
                     false => state.end(&of),
                 })?;
             }
         }
+        // Before the chunks that wait for the memory.
+        drop(products);
         // Else the result would list a file that is not there.
         let place = chunk.plan().place();
         let outputs = self.plan.outputs();
@@ -391,7 +428,7 @@ impl<'e> Stages for Work<'e, '_, '_> {
         // Nothing of the chunk can fail any more (D269).
         for (stage, state) in states.iter_mut().enumerate() {
             let Some(state) = state else { continue };
-            let of = self.of(chunk, stage, Some(&products), &warnings);
+            let of = self.of(chunk, stage, None, &warnings, read);
             self.timed(stage, &mut counted[stage], || state.merge(&of))?;
         }
         self.telling.stages(place, &counted);

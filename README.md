@@ -12,11 +12,12 @@ standard error and does not hide the others; the exit status is then 1.
 `lasr run` runs one of the stages that are built so far: the reader with its
 queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
-`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), and
-`summarise`, `rasterize`, `info`, `nothing` and `write_las`. A raster is a GeoTIFF,
-one for the run or one for each chunk, and an output that ends in `.vrt` is a VRT
-that shows those of the chunks as one. A pipeline with another stage is refused
-before anything is read.
+`remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), that
+move them by a matrix (`load_matrix` and `transform_with` it), and `summarise`,
+`rasterize`, `info`, `nothing` and `write_las`. A raster is a GeoTIFF, one for the
+run or one for each chunk, and an output that ends in `.vrt` is a VRT that shows
+those of the chunks as one. A pipeline with another stage is refused before
+anything is read.
 
 ```sh
 lasr info tiles/ --json

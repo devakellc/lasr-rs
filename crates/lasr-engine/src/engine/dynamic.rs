@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use lasr_core::PointCloud;
 
-use super::contract::{Execute, Needs, RunKind, StageChunk, StageRun};
+use super::contract::{Connectable, Execute, Needs, RunKind, StageChunk, StageRun};
 use crate::output::OutputFiles;
 use crate::plan;
 use crate::result::StageResult;
@@ -20,6 +20,7 @@ pub(super) trait AnyStage: Sync {
     fn told(&mut self, run: RunKind);
     fn needs(&self, threads: usize) -> Needs;
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error>;
+    fn product(&self) -> Option<&dyn Connectable>;
     fn sink(&self) -> Option<&dyn Ordered>;
     fn begin<'e>(&'e self, chunk: &StageChunk<'_>) -> Result<Box<dyn InChunk + 'e>, Error>;
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Made, Error>;
@@ -63,6 +64,10 @@ impl<S: Execute> AnyStage for S {
 
     fn prepare(&mut self, files: &OutputFiles) -> Result<(), Error> {
         Execute::prepare(self, files)
+    }
+
+    fn product(&self) -> Option<&dyn Connectable> {
+        Execute::product(self)
     }
 
     fn sink(&self) -> Option<&dyn Ordered> {

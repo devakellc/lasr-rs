@@ -1293,6 +1293,20 @@ the last column names, and add lines of their own there.
 | P3b-6 | P3a-2, P3b-3a, P3b-3b | a stage each | the list of stages |
 | P3-2 | all | | |
 
+What P3a-2 leaves to the packages that build on it, beside what the documentation
+of `lasr_engine::engine::Execute` says under "Products":
+
+- P3b-5, P3b-6. A raster is taken by `StageChunk::connected_raster`, as a
+  `lasr_core::RasterView`, whichever stage made it, and never by its type. The
+  type of each maker (P2b-3, P3a-4, P3b-6) gives one from `Connectable::raster`.
+  A triangulation has one type for all makers.
+- P3c-1b, P3c-3c. The need of a stage of cells or voxels says how large they
+  are, in `BufferNeed::cell`, and then grows behind a turn (D323). One that is a
+  radius leaves it at 0.
+- P3b-4, P3b-5. `Setup::moved` gives the matrix from the coordinates of the
+  chunks to those of the stage, and `Matrix::inverse` the way back, for the
+  places that are sure behind it (ST-11).
+
 So seven can run at once with nothing of phase 2: P3-1, P3a-1, P3b-1, P3b-3a,
 P3c-1a, P3c-3a and, once P3b-1 has its predicates, P3b-2. P3b-3b and P3c-3b follow
 them, and P3a-3 follows P2b-2. When the contract of stages is merged, P3a-2,
