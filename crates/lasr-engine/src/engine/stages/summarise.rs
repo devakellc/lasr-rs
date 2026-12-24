@@ -16,16 +16,26 @@ pub(super) struct Summary<'p> {
     stage: Summarise<'p>,
     /// Whether it has metrics, for which a chunk comes at once.
     has_metrics: bool,
+    /// How many times as large an area is where the stage is: a matrix before it may
+    /// have scaled it (D324).
+    scale: f64,
 }
 
 impl<'p> Summary<'p> {
     /// `None` for a stage that is none.
     pub(super) fn new<'c: 'p>(setup: &Setup<'p, 'c>) -> Option<Self> {
         let stage = Summarise::of(setup.stage())?;
+        let moved = setup.moved();
         Some(Self {
             has_metrics: stage.has_metrics(),
             stage,
+            scale: moved.map_or(1.0, |matrix| matrix.area()),
         })
+    }
+
+    /// The area of a chunk where the stage is.
+    fn area(&self, chunk: &plan::Chunk) -> f64 {
+        self.scale * chunk.core().area()
     }
 }
 
@@ -48,7 +58,7 @@ impl Execute for Summary<'_> {
 
     fn points(&self, chunk: &StageChunk<'_>, points: &mut Arc<PointCloud>) -> Result<Part, Error> {
         Ok(if self.has_metrics {
-            let area = chunk.plan().core().area();
+            let area = self.area(chunk.plan());
             Part::Whole(self.stage.chunk(points, area, &mut Sample::new()))
         } else {
             Part::Counts(self.stage.batch(points))
@@ -67,7 +77,7 @@ impl Execute for Summary<'_> {
         Ok(match state {
             Part::Whole(summary) => summary,
             // Also without a point (EN-46).
-            Part::Counts(counts) => self.stage.counted(counts, chunk.plan().core().area()),
+            Part::Counts(counts) => self.stage.counted(counts, self.area(chunk.plan())),
         })
     }
 
@@ -84,7 +94,7 @@ impl Execute for Summary<'_> {
         output: Option<ChunkSummary>,
     ) -> Result<(), Error> {
         // A chunk that failed has its area and its row (D192).
-        let none = || self.stage.counted(Counts::default(), chunk.core().area());
+        let none = || self.stage.counted(Counts::default(), self.area(chunk));
         sum.add(output.unwrap_or_else(none));
         Ok(())
     }

@@ -314,6 +314,8 @@ with evidence; the step is named.
 | D303 | What `load_matrix` adds to the result of a run | The bare matrix, four rows of four numbers, as lasR, so that a program that reads lasR's result reads this one. Answers OQ-289 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D309 | A need in metres where the CRS is geographic | It is converted with 111,320 m for a degree of latitude, and for longitude with that times the cosine of the latitude farthest from the equator in the box of the run, 89 degrees at most; one width serves both axes, the larger of the two. As a number of degrees 20 m would make every chunk read the whole run. Answers OQ-320 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D310 | `transform_with` a raster or a triangulation of the chunk that was made before a matrix moved the points | An error at plan time that names the three stages: the heights that come out would mean nothing. lasR takes it without a word (V357). A raster file is not concerned. Answers OQ-321 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D323 | The buffer of a stage of cells behind a matrix that turns | A need of whole cells or voxels, as those of `sampling_voxel`, `sampling_pixel`, `filter_grid` and `classify_with_ivf` are, grows by √2 where the matrices before the stage turn the points by another angle than a multiple of 90 degrees. A turn keeps distances, as D251 has it, but the buffer lies along the axes of what is read and the cells across them: `Topography.las` turned by 45 degrees in 36 chunks with cells and a buffer of 5 m had 78 cells with core points that lacked points, and none with 7.07 m. The need of a stage says whether it is one of cells. | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D324 | The area of `summarise` behind a matrix | The area of the core regions times the absolute determinant of the part of the matrices that maps x and y: a scale changes the area and the densities, a turn neither, and one that tilts gives the area as seen from above. The box around the turned region, which lasR takes, holds places that were never read (V359). | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3771,6 +3773,10 @@ Before reading any point the planner decides what to read and how.
   the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶ of the
   cell that asks for it when that is more: a point exactly at the end of the
   need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a cell.
+  A need of whole cells, or of voxels, grows by √2 where the matrices before the
+  stage turn the points by another angle than a multiple of 90 degrees (D323):
+  the buffer lies along the axes of what is read, and the cells across them. One
+  of a distance around a point does not.
   The tolerance does not count in the cells of DM-30, nor in which chunks there
   are and how they are named (DM-18, DM-19). With `independent_files`
   the buffer is 0, and the cells that chunks share may miss points.
@@ -4769,9 +4775,17 @@ the filters of cells, whose needs are in their own requirements.
     covered.
 
   All of these can be told from the chunk alone, and err only by calling a place
-  not sure. One warning for the run counts the cells and the points, each in the
-  chunk that writes or owns it, that are not sure, and names the option `buffer`
-  (D250, D252).
+  not sure. The points and the shapes have the coordinates of the stage; the
+  region of the chunk and the box of the catalog have those that were read.
+  Behind a matrix that keeps distances in x and y a shape is taken back first,
+  by the inverse of all matrices before the stage: a circle stays one of its
+  radius, a half plane stays one. The radius, and what a half plane covers, is
+  taken larger by √2 steps of the coordinates for each matrix, by which points
+  are rounded. Behind any other matrix, which D251 lets pass for a run of one
+  chunk alone, no shape stays what it is: a place is then sure when the whole
+  box of the catalog is covered, and else not. One warning for the run counts
+  the cells and the points, each in the chunk that writes or owns it, that are
+  not sure, and names the option `buffer` (D250, D252).
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no
@@ -4814,7 +4828,11 @@ the filters of cells, whose needs are in their own requirements.
   no chunk is split (EN-12), so that a run that begins with one chunk keeps it.
   A raster or a triangulation that a chunk made before the points were moved
   cannot be taken after it, for its coordinates are the old ones: an error at
-  plan time (OQ-321).
+  plan time (OQ-321). The last row of the matrix is `0 0 0 1`, or it is an
+  error at plan time, whatever `check` says (V360). Behind a matrix the area of
+  `summarise` is that of the moved points (D324), and the cells of a raster
+  count in the estimate of a chunk (EN-24) over the box around its moved core
+  region.
 - **ST-15.** `load_raster` gives the cells as the file has them, on the grid of
   the file (V298, D258), and points are looked up in that grid. DM-26 to DM-28
   know one grid for the rasters that a run makes: when the cells of the file are
@@ -5521,6 +5539,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V357 | A raster or a triangulation that was made before `transform_with` a matrix moved the points can be connected to after it, and is looked up with the new coordinates (`transformwith.cpp`; read, not run) | An error at plan time (ST-14, OQ-321) | The two have different coordinates |
+| V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
+| V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -7709,3 +7729,6 @@ P3a-2, products and connections, and points moved by a matrix (2026-12-24):
   does not declare read for them (D309).
 - New: V357; OQ-320, a need in metres over geographic coordinates; OQ-321, a
   product of the old coordinates.
+- After the review: a need of cells grows behind a turn (EN-15, D323), ST-11 says
+  how a place is sure behind a matrix, and the area of `summarise` follows the
+  points (ST-14, D324). New: V359 and V360.

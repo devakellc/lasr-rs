@@ -163,7 +163,7 @@ impl<'e> Work<'e, '_, '_> {
     ) -> StageChunk<'a> {
         let memory = &self.plan.descriptions()[stage].memory;
         let area = match memory.per_area > 0.0 {
-            true => memory.per_area * running.plan().core().area(),
+            true => memory.per_area * self.plan.area_at(stage, running.plan()),
             false => 0.0,
         };
         StageChunk {
