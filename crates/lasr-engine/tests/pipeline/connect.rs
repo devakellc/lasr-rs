@@ -107,7 +107,7 @@ fn each_of_two_connections_is_checked() {
     let name = "'region_growing': ";
     for (stages, expected) in [
         (
-            vec![raster("r"), grow(json!({"connect1": "r"}))],
+            vec![raster("a"), grow(json!({"connect1": "a"}))],
             "`connect2`, the `uid` of an earlier stage that makes trees, is missing",
         ),
         (
@@ -115,36 +115,36 @@ fn each_of_two_connections_is_checked() {
             "`connect1`, the `uid` of an earlier stage that makes a raster, is missing",
         ),
         (
-            vec![raster("r"), trees("t"), both("x", "t")],
+            vec![raster("a"), trees("t"), both("x", "t")],
             "`connect1` names 'x', and no stage has this `uid`",
         ),
         (
-            vec![raster("r"), trees("t"), both("r", "x")],
+            vec![raster("a"), trees("t"), both("a", "x")],
             "`connect2` names 'x', and no stage has this `uid`",
         ),
         (
-            vec![raster("r"), both("r", "t"), trees("t")],
+            vec![raster("a"), both("a", "t"), trees("t")],
             "`connect2` names stage 4, 'local_maximum', which comes after it",
         ),
         (
-            vec![trees("t"), both("r", "t"), raster("r")],
+            vec![trees("t"), both("a", "t"), raster("a")],
             "`connect1` names stage 4, 'rasterize', which comes after it",
         ),
         (
-            vec![raster("r"), trees("t"), both("t", "r")],
+            vec![raster("a"), trees("t"), both("t", "a")],
             "`connect1` names stage 3, 'local_maximum', which makes trees, and it takes a raster",
         ),
         (
-            vec![raster("r"), trees("t"), both("r", "r")],
+            vec![raster("a"), trees("t"), both("a", "a")],
             "`connect2` names stage 2, 'rasterize', which makes a raster, and it takes trees",
         ),
         (
             vec![
-                raster("r"),
+                raster("a"),
                 matrix("m"),
                 transform("m"),
                 trees("t"),
-                both("r", "t"),
+                both("a", "t"),
             ],
             "`connect1` names stage 2, 'rasterize', whose raster has the coordinates that the \
              points had before stage 4, 'transform_with' moved them by a matrix",
@@ -157,7 +157,7 @@ fn each_of_two_connections_is_checked() {
         );
     }
     // Two connections to one kind of stage each, in either order.
-    let connected = piped(&[trees("t"), raster("r"), both("r", "t")]);
+    let connected = piped(&[trees("t"), raster("a"), both("a", "t")]);
     let named = |key| connected.connection(3, key);
     assert_eq!(named(ConnectKey::Connect1), Some(2));
     assert_eq!(named(ConnectKey::Connect2), Some(1));
