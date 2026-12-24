@@ -277,6 +277,8 @@ pub struct Processing {
     pub is_streaming: bool,
     /// The buffer of the run (EN-15).
     pub buffer: f64,
+    /// The buffer that the user asked for, 0 for none.
+    pub asked: f64,
     /// The threads of the pool.
     pub threads: NonZeroUsize,
     /// The memory budget in bytes (EN-22).
@@ -315,8 +317,12 @@ impl LogFile {
     /// A file that cannot be written.
     pub fn create(file: &OutputPath, run: &Processing) -> Result<Self, OutputError> {
         let file = LineFile::create(file)?;
+        let raised = match run.asked > 0.0 && run.asked < run.buffer {
+            true => format!(", not the {} asked for: the stages need more", run.asked),
+            false => String::new(),
+        };
         file.add(&format!(
-            "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {:.1}\n  \
+            "File processing options:\n  Read points: {}\n  Streamable: {}\n  Buffer: {:.1}{raised}\n  \
              Threads: {}\n  Memory: {:.1} GiB\n  Chunks: {}\n\n",
             run.reads_points,
             run.is_streaming,

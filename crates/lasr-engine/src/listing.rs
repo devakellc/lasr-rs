@@ -299,7 +299,12 @@ impl<'p, 'c> Listing<'p, 'c> {
         writeln!(out, "threads      {}", settings.threads)?;
         let (budget, left) = (size(settings.memory), size(self.outlook.chunk_memory));
         writeln!(out, "memory       {budget}, of which {left} for chunks")?;
-        writeln!(out, "buffer       {}", chunks.buffer().width())?;
+        let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
+        let raised = match asked > 0.0 && asked < width {
+            true => format!(", not the {asked} asked for: the stages need more"),
+            false => String::new(),
+        };
+        writeln!(out, "buffer       {width}{raised}")?;
         writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;
         writeln!(out, "chunks       {}", chunks.len())?;
         let mut whole: BTreeMap<&str, usize> = BTreeMap::new();

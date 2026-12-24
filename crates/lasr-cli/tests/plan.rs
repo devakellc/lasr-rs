@@ -600,6 +600,41 @@ fn warnings_of_a_stage() {
     assert_eq!(report.matches("no field for").count(), 1, "{report}");
 }
 
+/// EN-15: a buffer that the user gave and that the stages need more of is said, in the
+/// plan and in the log of the run (V370); one that is as large, or none, is not.
+#[test]
+fn a_buffer_that_is_raised_is_said() {
+    let scratch = Scratch::new();
+    let log = scratch.0.join("log.txt");
+    let ipf = r#", {"algoname": "classify_with_ipf", "radius": 3, "n": 1}"#;
+    for (asked, plan, run_says) in [
+        ("0", "6", "6.0"),
+        (
+            "5",
+            "6, not the 5 asked for: the stages need more",
+            "6.0, not the 5 asked for: the stages need more",
+        ),
+        ("6", "6", "6.0"),
+        ("7.5", "7.5", "7.5"),
+    ] {
+        let mut text: serde_json::Value =
+            serde_json::from_str(&pipeline(WEST, &format!("{ipf}{ipf}"))).unwrap();
+        text["pipeline"][0]["buffer"] = serde_json::from_str(asked).unwrap();
+        text["processing"]["log_file"] = log.to_str().unwrap().into();
+        let file = scratch.write("p.json", text.to_string());
+        let (status, out, error) = run(&["plan", &file]);
+        assert_eq!(status, Some(0), "{error}");
+        assert!(out.contains(&format!("\nbuffer       {plan}\n")), "{out}");
+        let (status, _, error) = run(&["run", &file, "--no-progress"]);
+        assert_eq!(status, Some(0), "{error}");
+        let said = fs::read_to_string(&log).unwrap();
+        assert!(
+            said.contains(&format!("\n  Buffer: {run_says}\n")),
+            "{said}"
+        );
+    }
+}
+
 /// A name of no attribute is told by both commands, once, though the plan of the run
 /// has several chunks (ST-6).
 #[test]

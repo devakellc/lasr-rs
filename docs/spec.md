@@ -4071,12 +4071,14 @@ Before reading any point the planner decides what to read and how.
   remove points by their neighbours: what a stage sees must be right as far as
   it looks, and what an earlier one did there is right only when that saw its
   own neighbours too. Two `classify_with_ipf` of 3 m ask for 6 m (D339). lasR
-  takes the largest need alone (`Engine::need_buffer`). A stage that makes or
-  changes the cells of a raster counts from the cells a chunk writes, which
-  reach up to one cell beyond its core region (FX-15), and adds the need of the
-  raster it reads, when it reads one, to its own. Where that raster and earlier
-  stages that change points both have a need, the larger is added and not the
-  two: a raster made of such points holds theirs. The buffer is one number for
+  takes the largest need alone (`Engine::need_buffer`, V370). A buffer that the
+  user gave and that is raised so is said in the log and by `lasr plan`, with
+  the one that was asked for. A stage that makes or changes the cells of a
+  raster counts from the cells a chunk writes, which reach up to one cell beyond
+  its core region (FX-15), and adds the need of the raster it reads, when it
+  reads one, to its own. Where that raster and earlier stages that change points
+  both have a need, the larger is added and not the two: a raster made of such
+  points holds theirs. The buffer is one number for
   the run: every stage that sees buffer points, and `write_las` with
   `keep_buffer`, gets more of them than in lasR when the need of another stage
   is larger here (D138, D142). The region that DM-23 tests is grown by the
@@ -6652,6 +6654,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V367 | The box of the cloud that `spikefree` lays its coarse cells over is, under a query, that of the query with the buffer of 2 m around it, not that of the points or of the file: LASlib puts the rectangle that it is asked for in the header (`LASreader::inside_rectangle`, read). Without a query it is that of the file: over `Topography.las` with a `freeze_distance` of 0 the kernel of lasr-rs has 15 of 81,796 cells that are not lasR's, and 10,190 with 2 m more on each side; over the query of `spikefree_adaptive` none of 2,601 with the 2 m | The same corner, for the box of all queries, with a buffer of 20 m (D307, D330) | EN-40 |
 | V368 | The raster of a metric that is computed point by point, such as `max`, holds the points of the buffer too as soon as another stage has the points loaded, `focal` for one: in the cells of its region that reach beyond a query lie points that the query does not have. Alone the same stage has no buffer, and they are empty. Of the 5,041 cells of `max.tif` of `focal_small_cells` 8 have a value so (run in the reference image) | The file is that of the points of the core, whether a later stage takes the raster or not; what `focal` takes has the buffer (DM-30) | A raster does not depend on the stages after it |
 | V369 | `spikefree` asks one of the two triangles that share a side whether a point on that side freezes it, whichever comes first in the list of a cell of its index. When only one of them freezes, the other choice inserts the point. Of 8,100 cells of `spikefree_mixed` 2 are not lasR's for one such point, whatever the order of the points in the file, and are lasR's when the other triangle is asked; 2 more go by the order of equal heights (V323): lasR's own values change there with that of the file, 16 orders run in the reference image | The triangle that the places alone decide (AL-7) | EN-40 |
+| V370 | A buffer that the stages of a pipeline need more of than the largest of them. lasR keeps the larger of the `buffer` of the user and the largest that one stage needs (`Engine::need_buffer`, read): 50 m for `classify_with_ptd`, `triangulate` and `rasterize` with a `buffer` of 50, whose needs of 30, 20 and 1 m add up to 51. The cells of `classify_with_ptd` begin at the corner of the box of the points that the chunk holds, those of the buffer included (`ptd.cpp`, read), so that another buffer moves them all: 1,713 of 12,714 cells of lasR's own terrain model of two tiles of 80 m change between 50 and 60 m (run in the reference image) | The buffer is at least the sum of what a stage and those before it need (EN-15, D339). One that is raised is said in the log and by `lasr plan`. With 60 m the rasters of both are the same (`user_ground_dtm`), with 50 they are not: 1,586 cells differ, by up to 1.87 m | What a later stage takes from the buffer is right only when the earlier one saw its own neighbours there too |
 | V374 | `shuffle_size` of `sampling_voxel`, `sampling_pixel` and `sampling_poisson`, 10,000 when absent, shuffles pieces of so many points, so that points from the start of the file stay more often, and which stay depends on the chunk. It is also why lasR is quick there on one thread: on 45,243,335 points of a benchmark tile 9.9 s of CPU time for `sampling_poisson` at 2 m, 4.9 s for `sampling_voxel` at 2 m and 6.9 s for `sampling_pixel` at 0.5 m, and 41, 18 and 17 s with a shuffle of all | Any number above 0 is one random order of all points (FX-18, D271): 23, 11 and 10 s | The points kept do not depend on the chunk or on the order of the file |
 | V375 | `focal` and `pit_fill` take the cells of the buffer of their chunk, which lie beyond the raster of the run too and hold data behind a `focal` or a `rasterize` with a window above `res`: near the edge of the raster lasR's values go by cells that no file shows. Nine `focal` rasters of such chains that differed were lasR's when the filter got a grid that is wider by its reach (run in the reference image) | The raster is filtered as it is written, without a query (ST-10) | What a filter gives can be made again from the file of the raster that it took |
 
@@ -9289,3 +9292,7 @@ P3b-4, second part, `rasterize` with `connect` (2026-12-24):
   from a second one beside it.
 - ST-12: what the filters of cells take from a raster of a triangulation, and
   which of their cells are complete.
+
+P3-2, the preparation of the exit of phase 3 (2026-12-24):
+
+- EN-15 says that a buffer which is raised is told. New: V370.
