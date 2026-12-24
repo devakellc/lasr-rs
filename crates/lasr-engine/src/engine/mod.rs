@@ -29,10 +29,12 @@ pub use outlook::Outlook;
 pub use stages::{Found, Lookup, Own, Refused, Triangulation};
 
 use crate::output::{OutputError, OutputFiles, OutputPath};
+use crate::pipeline::ProductKind;
 use crate::platform::Signal;
 use crate::reads::ReadPlan;
 use crate::run::run;
 use crate::runner::{Error, Failure, Ordered, OrderedSink, Pool, Runner, caught, note_places};
+use crate::trees::Numbers;
 use chunk::{Slot, Work};
 use ended::{Closing, LateWarnings};
 use join::{Joined, OfRun};
@@ -254,7 +256,35 @@ impl<'p, 'c> Engine<'p, 'c> {
         runner.ended = &ended;
 
         let tell = |message: Message<'_>| telling.message(message);
+        let mut numbers: Vec<Option<Numbers>> = self.stages.iter().map(|_| None).collect();
+        // Queries overlap, and so do files that are run alone.
+        let independent = plan.pipeline().catalog().independent_files;
+        let has_queries =
+            (plan.chunks().iter().next()).is_some_and(|chunk| chunk.query().is_some());
+        let can_share = independent || has_queries;
+        for (index, stage) in self.stages.iter().enumerate() {
+            let Some(key) = stage.as_ref().and_then(|stage| stage.numbers()) else {
+                continue;
+            };
+            let from = contract::connection(plan.pipeline(), index, key);
+            match from.filter(|from| from.kind == ProductKind::Trees) {
+                Some(from) => {
+                    numbers[from.stage] = Some(Numbers::new(can_share));
+                }
+                None => {
+                    let error = Error::Misused("a stage asks for the numbers of no trees");
+                    let error = chunk::named(error, || contract::name(plan.pipeline(), index));
+                    return Some(of_run(error));
+                }
+            }
+        }
+        let held = || {
+            let all = numbers.iter().flatten();
+            all.map(Numbers::held).fold(0, u64::saturating_add)
+        };
+        runner.beside = &held;
         let run_of = OfRun {
+            numbers: &numbers,
             crs: plan.catalog().crs(),
             interrupted: settings.interrupted,
             pool: settings.pool,
@@ -287,6 +317,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 stages: &self.stages,
                 files: settings.files,
                 of_run: &products,
+                numbers: &numbers,
                 joined: &sink,
                 telling,
             };

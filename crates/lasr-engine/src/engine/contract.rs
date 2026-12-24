@@ -16,7 +16,7 @@ use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
 use crate::run::{RunningChunk, TileTimes};
 use crate::runner::{self, Error, Ordered, Pool};
-use crate::trees::Trees;
+use crate::trees::{Numbers, Trees};
 
 /// How a stage does its work in a run.
 ///
@@ -223,6 +223,14 @@ pub trait Execute: Sync {
     /// in [`take`](Self::take) and [`end`](Self::end), and it writes them in the order
     /// of the chunks (EN-30).
     fn sink(&self) -> Option<&dyn Ordered> {
+        None
+    }
+
+    /// The key by which the stage takes trees whose [`Numbers`] it writes before they are
+    /// known: the engine then has the table of them for the run, which
+    /// [`StageChunk::numbers`] and [`StageRun::numbers`] give. A stage whose features get
+    /// their numbers when their turn comes needs none.
+    fn numbers(&self) -> Option<ConnectKey> {
         None
     }
 
@@ -570,6 +578,24 @@ pub(super) type Products = Vec<OnceLock<Box<dyn Connectable>>>;
 /// The products of the run, by the places of the stages.
 pub(super) type OfRun<'p> = [Option<&'p dyn Connectable>];
 
+/// The numbers of the trees of the stages that make some, by the places of these stages:
+/// `None` where nobody [asks](Execute::numbers) for them.
+pub(super) type OfTrees = [Option<Numbers>];
+
+/// Those of the trees that a stage takes by a key.
+fn numbers<'n>(
+    pipeline: &Pipeline,
+    all: &'n OfTrees,
+    stage: usize,
+    key: ConnectKey,
+) -> Result<&'n Numbers, Error> {
+    let from = pipeline.connection(stage, key);
+    let numbers = from.and_then(|from| all.get(from)?.as_ref());
+    numbers.ok_or(Error::Misused(
+        "a stage takes the numbers of trees that it did not ask for",
+    ))
+}
+
 /// A chunk, as a stage sees it.
 #[derive(Clone, Copy)]
 pub struct StageChunk<'c> {
@@ -583,6 +609,7 @@ pub struct StageChunk<'c> {
     /// `None` where the products of the chunk are not made yet.
     pub(super) products: Option<&'c Products>,
     pub(super) of_run: &'c OfRun<'c>,
+    pub(super) numbers: &'c OfTrees,
     /// The bytes that the estimate of the chunk has for the product of the stage.
     pub(super) allowed: u64,
     /// Whether the stage may give its product: not with the points.
@@ -725,6 +752,15 @@ impl<'c> StageChunk<'c> {
         ))
     }
 
+    /// The numbers of the trees that the stage takes by this key ([`Execute::numbers`]).
+    ///
+    /// # Errors
+    ///
+    /// The stage does not say that it needs them: a defect of lasr-rs.
+    pub fn numbers(&self, key: ConnectKey) -> Result<&'c Numbers, Error> {
+        numbers(self.pipeline, self.numbers, self.stage, key)
+    }
+
     /// The product that the stage takes by a key.
     fn taken(&self, key: ConnectKey) -> Result<&'c dyn Connectable, Error> {
         let from = connection(self.pipeline, self.stage, key);
@@ -774,6 +810,7 @@ pub enum Message<'m> {
 pub struct StageRun<'r> {
     pub(super) pipeline: &'r Pipeline,
     pub(super) stage: usize,
+    pub(super) numbers: &'r OfTrees,
     /// The CRS of the first source (DM-39).
     pub(super) crs: Option<&'r Crs>,
     pub(super) interrupted: &'r (dyn Fn() -> Option<Signal> + Sync),
@@ -783,6 +820,15 @@ pub struct StageRun<'r> {
 }
 
 impl<'r> StageRun<'r> {
+    /// The numbers of the trees that the stage takes by this key ([`Execute::numbers`]).
+    ///
+    /// # Errors
+    ///
+    /// The stage does not say that it needs them: a defect of lasr-rs.
+    pub fn numbers(&self, key: ConnectKey) -> Result<&'r Numbers, Error> {
+        numbers(self.pipeline, self.numbers, self.stage, key)
+    }
+
     /// The threads that compute. [`Execute::finish`] gives them what takes long;
     /// [`Execute::join`] nothing.
     pub fn pool(&self) -> &'r Pool {

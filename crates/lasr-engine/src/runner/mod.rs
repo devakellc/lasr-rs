@@ -144,6 +144,10 @@ pub struct Runner<'a> {
     /// any case, and no warning speaks of it (EN-24). [`Chunk::learned`] has it asked
     /// again. When it panics, the estimate counts.
     pub at_most: &'a (dyn Fn(usize) -> u64 + Sync),
+    /// Asked whenever a chunk may start beside others: the bytes that the run holds for
+    /// itself by then and that no reservation knew of, since they grow with it. They are
+    /// taken off [`memory`](Self::memory) (EN-23). It must not wait.
+    pub beside: &'a (dyn Fn() -> u64 + Sync),
     /// Told of each chunk that ended, by its place, while the run goes on: that its
     /// work was done, or its error in a run that [keeps going](Self::keep_going). It
     /// is called on the thread of the chunk, and not for a chunk that was stopped,
@@ -172,6 +176,7 @@ impl<'a> Runner<'a> {
             warn: &|_| {},
             revise: &|_, known| known,
             at_most: &|_| 0,
+            beside: &|| 0,
             ended: &|_, _| {},
             look: Duration::from_millis(50),
         }
@@ -448,7 +453,8 @@ impl<'a> Runner<'a> {
                 let fits = running.is_empty() || {
                     let own = at_most(next, bytes);
                     let all = running.iter().map(|(&place, &own)| at_most(place, own));
-                    own + all.sum::<u128>() <= u128::from(self.memory)
+                    let beside = caught(self.beside).unwrap_or(0);
+                    own + all.sum::<u128>() + u128::from(beside) <= u128::from(self.memory)
                 };
                 if !fits {
                     break;
