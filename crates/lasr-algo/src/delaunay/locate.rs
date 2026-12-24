@@ -12,16 +12,22 @@ const PER_CELL: usize = 4;
 /// extent of the grid.
 const FAR: usize = 64;
 
+/// The most triangles, for each cell, through which the walks to the middles of the
+/// empty cells go.
+const WALKS: usize = 64;
+
 /// Finds the triangles that hold places: a grid over the triangulation with a
 /// triangle near each cell, from which a query walks to its place. It is made
 /// once, in one pass, takes about a byte for each triangle, and serves any number
 /// of threads, each with a [`Cursor`] of its own. It has the triangulation or
 /// borrows it.
 ///
-/// A few points far from all others cost nothing. Where most cells are empty for
-/// another reason, such as points on two lines far apart, the walks are long:
-/// places near one another are still found fast one after the other, but others
-/// can take 0.1 ms each among 20,000 points, and more among more.
+/// A few points far from all others cost nothing: a walk to a place beyond the grid goes
+/// on from the last one when that is nearer. In a gap between the points, where triangles
+/// are long and cells have none of their corners, a cell has the triangle at its middle.
+/// Finding these takes a limited work: when most points lie on the borders of gaps, such
+/// as on two lines far apart that are not along an axis, some are not found, and walks
+/// from there are long.
 #[derive(Debug)]
 pub struct Locator<D> {
     delaunay: D,
@@ -32,11 +38,14 @@ pub struct Locator<D> {
 struct Grid {
     /// Where the grid starts, and its cells for each step.
     origin: Site,
+    end: Site,
     per_step: [f64; 2],
     columns: usize,
     rows: usize,
     /// A triangle for each cell.
     starts: Vec<u32>,
+    /// Through how many the walks to them went.
+    steps: u64,
 }
 
 /// Looks up places one after the other. The next place is found faster when it
@@ -45,8 +54,11 @@ struct Grid {
 pub struct Cursor<'a> {
     delaunay: &'a Delaunay,
     grid: &'a Grid,
+    /// The last place, and the triangle where its walk ended.
+    last: Option<Site>,
     cell: usize,
     triangle: u32,
+    steps: u64,
 }
 
 /// Where a place lies in a triangulation.
@@ -81,13 +93,20 @@ impl<D: Borrow<Delaunay>> Locator<D> {
         self.delaunay.borrow()
     }
 
+    /// Through how many triangles the walks went that made it.
+    pub fn steps(&self) -> u64 {
+        self.grid.steps
+    }
+
     /// A cursor, for one thread.
     pub fn cursor(&self) -> Cursor<'_> {
         Cursor {
             delaunay: self.delaunay(),
             grid: &self.grid,
+            last: None,
             cell: usize::MAX,
             triangle: 0,
+            steps: 0,
         }
     }
 
@@ -136,10 +155,12 @@ impl Grid {
         let rows = cells / columns;
         let mut grid = Self {
             origin,
+            end,
             per_step: [columns as f64 / steps[0], rows as f64 / steps[1]],
             columns,
             rows,
             starts: vec![NONE; columns * rows],
+            steps: 0,
         };
         for (part, triangles) in delaunay.triangles.chunks(AT_ONCE).enumerate() {
             if stop() {
@@ -150,15 +171,63 @@ impl Grid {
                 grid.starts[cell] = t;
             }
         }
-        // An empty cell has the triangle of the cell before it.
-        let mut last = 0;
-        for start in &mut grid.starts {
-            if *start == NONE {
-                *start = last;
-            }
-            last = *start;
-        }
+        grid.fill(delaunay, stop)?;
         Ok(grid)
+    }
+
+    /// Gives each empty cell the triangle at its middle, or near it at the hull. The
+    /// walks to it from the cell before it and from the one above go side by side: along
+    /// a gap one of them crosses the triangles, and the other hardly any.
+    fn fill(&mut self, delaunay: &Delaunay, stop: &dyn Fn() -> bool) -> Result<(), Error> {
+        /// So many steps take some ten milliseconds.
+        const AT_ONCE: usize = 1 << 18;
+        let most = WALKS.saturating_mul(self.starts.len());
+        let mut left = most;
+        let mut asks = most;
+        for cell in 0..self.starts.len() {
+            if self.starts[cell] != NONE {
+                continue;
+            }
+            let (row, column) = (cell / self.columns, cell % self.columns);
+            let before = if column > 0 {
+                cell.checked_sub(1)
+            } else {
+                None
+            };
+            let above = cell.checked_sub(self.columns);
+            let [before, above] = [before, above].map(|c| c.map(|c| self.starts[c]));
+            let mut walks = [before.or(above).unwrap_or(0), above.or(before).unwrap_or(0)];
+            let middle = [0, 1].map(|k| {
+                let at = ([column, row][k] as f64 + 0.5) / self.per_step[k];
+                (f64::from(self.origin[k]) + at) as i32
+            });
+            let mut turn = 0;
+            while left > 0 {
+                left -= 1;
+                match look(delaunay, walks[turn], middle.into()) {
+                    Ok(_) => break,
+                    Err(beyond) => walks[turn] = beyond,
+                }
+                turn = 1 - turn;
+            }
+            self.starts[cell] = walks[turn];
+            if asks - left >= AT_ONCE {
+                asks = left;
+                if stop() {
+                    return Err(Error::Stopped);
+                }
+            }
+        }
+        self.steps = (most - left) as u64;
+        Ok(())
+    }
+
+    /// The square of the distance of a site from the grid, in steps, 0 in it.
+    fn beyond(&self, site: Site) -> f64 {
+        apart(
+            site,
+            [0, 1].map(|k| site[k].clamp(self.origin[k], self.end[k])),
+        )
     }
 
     /// The cell of a site: beyond the grid the nearest.
@@ -173,48 +242,73 @@ impl Grid {
     }
 }
 
+/// The square of a distance, in steps.
+fn apart(a: Site, b: Site) -> f64 {
+    let [x, y] = [0, 1].map(|k| f64::from(a[k]) - f64::from(b[k]));
+    x * x + y * y
+}
+
+/// Where a place lies that this triangle holds, or beyond whose side at the hull it is;
+/// otherwise the next triangle on the way to it.
+///
+/// Each step crosses a side beyond which the place lies. The planes through the lifted
+/// corners of the triangles (`plane`) get higher over the place with each step, so that no
+/// triangle comes twice.
+#[inline]
+fn look(delaunay: &Delaunay, triangle: u32, place: Place) -> Result<Position, u32> {
+    let sides = 3 * triangle;
+    let mut on = [false; 3];
+    for k in 0..3 {
+        let [a, b] = delaunay.ends(sides + k);
+        match orient_place(a, b, place) {
+            1.. => {
+                return match delaunay.beyond(sides + k) {
+                    NONE => Ok(Position(Kind::Outside(sides + k))),
+                    beyond => Err(beyond / 3),
+                };
+            }
+            0 => on[k as usize] = true,
+            _ => {}
+        }
+    }
+    Ok(Position(match on {
+        [false, false, false] => Kind::Inside(triangle),
+        [true, false, false] => Kind::Side(sides),
+        [false, true, false] => Kind::Side(sides + 1),
+        [false, false, true] => Kind::Side(sides + 2),
+        // On two sides: where the first ends and the second starts.
+        [true, true, _] => Kind::Corner(sides + 1),
+        [_, true, true] => Kind::Corner(sides + 2),
+        [true, _, true] => Kind::Corner(sides),
+    }))
+}
+
 impl Cursor<'_> {
     /// Where `place` lies. A place on a side or a corner is found to be on it,
     /// not in one of its triangles.
     pub fn find(&mut self, place: Place) -> Position {
-        let (delaunay, grid) = (self.delaunay, self.grid);
-        let cell = grid.cell(place.nearest());
-        if cell != self.cell {
-            self.cell = cell;
-            self.triangle = grid.starts[cell];
+        let site = place.nearest();
+        let cell = self.grid.cell(site);
+        // Beyond the grid the last place can be nearer than any cell.
+        let is_near = |last| apart(site, last) < self.grid.beyond(site);
+        let goes_on = cell == self.cell || self.last.is_some_and(is_near);
+        if !goes_on {
+            self.triangle = self.grid.starts[cell];
         }
-        // Each step crosses a side beyond which the place lies. The planes
-        // through the lifted corners of the triangles (`plane`) get higher over
-        // the place with each step, so that no triangle comes twice.
-        'walk: loop {
-            let sides = 3 * self.triangle;
-            let mut on = [false; 3];
-            for k in 0..3 {
-                let [a, b] = delaunay.ends(sides + k);
-                match orient_place(a, b, place) {
-                    1.. => {
-                        let beyond = delaunay.beyond(sides + k);
-                        if beyond == NONE {
-                            return Position(Kind::Outside(sides + k));
-                        }
-                        self.triangle = beyond / 3;
-                        continue 'walk;
-                    }
-                    0 => on[k as usize] = true,
-                    _ => {}
-                }
+        (self.last, self.cell) = (Some(site), cell);
+        loop {
+            self.steps += 1;
+            match look(self.delaunay, self.triangle, place) {
+                Ok(position) => return position,
+                Err(beyond) => self.triangle = beyond,
             }
-            return Position(match on {
-                [false, false, false] => Kind::Inside(self.triangle),
-                [true, false, false] => Kind::Side(sides),
-                [false, true, false] => Kind::Side(sides + 1),
-                [false, false, true] => Kind::Side(sides + 2),
-                // On two sides: where the first ends and the second starts.
-                [true, true, _] => Kind::Corner(sides + 1),
-                [_, true, true] => Kind::Corner(sides + 2),
-                [true, _, true] => Kind::Corner(sides),
-            });
         }
+    }
+
+    /// Through how many triangles the walks to all places so far went: the work, beside
+    /// which nothing grows with the number of points.
+    pub fn steps(&self) -> u64 {
+        self.steps
     }
 }
 

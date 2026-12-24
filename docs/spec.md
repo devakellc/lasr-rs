@@ -5793,6 +5793,8 @@ The stages are parts of phase 3.
   whose longest side is longer than its amount, and with 0 all, as in lasR.
 - **AL-5.** The memory is known beforehand (EN-13): 72 bytes for each point while
   the triangles are made, 60 of which stay, and at most 2 more to find places.
+  The work to find a place does not grow with the number of points, across gaps
+  between them either, but for points that lie on the borders of gaps alone.
 - **AL-6.** `lasr_algo::delaunay::incremental` takes points one after the
   other, for `classify_with_ptd` and `spikefree`. Its first two triangles make
   a square with its corners at the ends of the numbers that can be stored, on
@@ -9401,3 +9403,7 @@ P3-2, the preparation of the exit of phase 3 (2026-12-24):
 - On cut dense strips every cell of `spikefree` and of the DTM that is not lasR's
   was followed to its cause: V470, D418, and V341 and V369 say that lasR's
   rounding decides too.
+
+Rasters across gaps between the points (2026-12-24):
+
+- AL-5 says what the work to find a place goes by.

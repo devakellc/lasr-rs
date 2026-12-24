@@ -353,8 +353,27 @@ impl Incremental {
     /// As [`locate`](Incremental::locate), for a place, `None` for one that is
     /// less than a step from the border of the outer square, or beyond it.
     pub fn locate_place(&self, place: Place) -> Option<Triangle> {
+        self.locate_after(place, None)
+    }
+
+    /// The same, found faster when the place looked up before, in the triangle that is
+    /// given with it, is nearer than any vertex that the index has: along a gap between
+    /// the points, where the way from a vertex crosses many triangles.
+    pub(crate) fn locate_after(
+        &self,
+        place: Place,
+        before: Option<(Place, Triangle)>,
+    ) -> Option<Triangle> {
         let site = place.floor().filter(|&site| is_inside(site))?;
-        Some(self.beside(place, self.find(place, site)))
+        let mut from = self.start(site);
+        if let Some((last, triangle)) = before {
+            let vertex = self.site(from.0);
+            if apart(site, last.nearest()) < apart(site, vertex) {
+                // The way from any corner stays in that triangle until it is near.
+                from = (self.faces[triangle.0 as usize].corners[0], triangle.0);
+            }
+        }
+        Some(self.beside(place, self.walk(place, from)))
     }
 
     /// Whether the triangles around `site` may have changed since there were
@@ -412,20 +431,34 @@ impl Incremental {
     /// near it.
     #[inline]
     fn find(&self, target: impl Target, near: Site) -> u32 {
-        let start = self.cells.vertex(near).unwrap_or(0);
+        self.walk(target, self.start(near))
+    }
+
+    /// A vertex near a site, and a triangle at it.
+    #[inline]
+    fn start(&self, near: Site) -> (u32, u32) {
+        let vertex = self.cells.vertex(near).unwrap_or(0);
+        (vertex, self.vertices[vertex as usize].triangle)
+    }
+
+    /// The same on the way from a vertex, at which `first` is a triangle.
+    #[inline]
+    fn walk(&self, target: impl Target, (start, first): (u32, u32)) -> u32 {
         let from = self.site(start);
         if target.is_at(from) {
-            return self.vertices[start as usize].triangle;
+            return first;
         }
         // The line passes a little to the left of what lies on it, so that it
         // meets no vertex. `right` and `left` are the ends of the side by which it
         // leaves a triangle.
-        let mut triangle = self.around(start, |site| target.right_of(from, site) >= 0);
+        let mut triangle = self.around(start, first, |site| target.right_of(from, site) >= 0);
         let mut face = &self.faces[triangle as usize];
         let mut corner = Face::place(face.corners, start);
         let mut left = self.site(face.corners[(corner + 1) % 3]);
         let mut right = self.site(face.corners[(corner + 2) % 3]);
         while target.right_of(left, right) < 0 {
+            #[cfg(test)]
+            STEPS.set(STEPS.get() + 1);
             let beyond = face.beyond[corner];
             face = &self.faces[beyond as usize];
             let far = Face::place(face.beyond, triangle);
@@ -444,10 +477,11 @@ impl Incremental {
     }
 
     /// The triangle around a vertex in which a way from it begins: `is_right` says
-    /// whether the way passes to the right of a site, or through it.
+    /// whether the way passes to the right of a site, or through it. The search goes
+    /// around from `first`.
     #[inline]
-    fn around(&self, vertex: u32, is_right: impl Fn(Site) -> bool) -> u32 {
-        let mut triangle = self.vertices[vertex as usize].triangle;
+    fn around(&self, vertex: u32, first: u32, is_right: impl Fn(Site) -> bool) -> u32 {
+        let mut triangle = first;
         let face = |t: u32| {
             let face = &self.faces[t as usize];
             (face, Face::place(face.corners, vertex))
@@ -459,6 +493,8 @@ impl Incremental {
         // outer square the part of it that is inside: one of them has the way.
         if is_right(self.site(at.corners[(corner + 2) % 3])) {
             loop {
+                #[cfg(test)]
+                STEPS.set(STEPS.get() + 1);
                 triangle = at.beyond[(corner + 1) % 3];
                 (at, corner) = face(triangle);
                 if !is_right(self.site(at.corners[(corner + 2) % 3])) {
@@ -467,6 +503,8 @@ impl Incremental {
             }
         }
         while !is_right(self.site(at.corners[(corner + 1) % 3])) {
+            #[cfg(test)]
+            STEPS.set(STEPS.get() + 1);
             triangle = at.beyond[(corner + 2) % 3];
             (at, corner) = face(triangle);
         }
@@ -496,7 +534,8 @@ impl Incremental {
                 let k = Face::place(sides.map(|s| u32::from(s == 0)), 0);
                 let vertex = face.corners[k];
                 let site = self.site(vertex);
-                self.around(vertex, |to| Beside.is_right_of(site, to))
+                let first = self.vertices[vertex as usize].triangle;
+                self.around(vertex, first, |to| Beside.is_right_of(site, to))
             }
         };
         Triangle(found)
@@ -640,6 +679,19 @@ impl Incremental {
             }
         }
     }
+}
+
+/// The square of a distance, in steps.
+#[inline]
+fn apart(a: Site, b: Site) -> f64 {
+    let [x, y] = [0, 1].map(|k| f64::from(a[k]) - f64::from(b[k]));
+    x * x + y * y
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// The triangles through which the walks of this thread went.
+    pub(crate) static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether a site lies inside the outer square, and not on its border.
