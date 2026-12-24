@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures the engine beside lasR, and prints the tables of docs/benchmarks.md.
 
-    python3 tools/bench/engine.py run LOG [--parts tile tiles most memory small]
+    python3 tools/bench/engine.py run LOG [--parts tile tiles most memory fine beyond small]
         [--rounds 5] [--threads 1 4 8 16] [--data DIRECTORY] [--cpus LIST]
     python3 tools/bench/engine.py tables LOG [--all-rounds] [TABLE ...]
 
@@ -25,11 +25,16 @@ that what is compared ran at nearly the same time:
 - tile: one tile, loaded and streaming: lasR's `nothing`, the engine, the readers
   alone, and the engine with X, Y, Z and the classification alone (QR-1, QR-2);
 - tiles: four tiles, by file, by file with a buffer of 20 m, and by a grid of
-  250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads;
+  250 m with one of 10 m: the engine, and lasR for those by file, with 8 threads.
+  lasR has an index of each file for the buffer, made before anything is timed;
 - most: the grid by the most chunks that run at once and by the memory for points
   that wait (D214, OQ-193), at each number of threads;
 - memory: the peak of the process on the four tiles beside a budget of 4 GiB and
   beside what was estimated, with 1 and 16 threads (QR-7);
+- fine: squares of 20 m with a buffer of 5 m, by the budget: what does not fit in
+  the memory for points that wait is decoded again, and is counted;
+- beyond: the four tiles as one loaded chunk, by the budget: beyond it, a chunk
+  decodes one unit at a time (EN-24);
 - small: 10,000 files of 1,000 points, by file, with a buffer, and by a grid.
 
 N threads run on N CPUs, those of tools/bench/readers.sh. What disturbed a process
@@ -40,6 +45,7 @@ import argparse
 import json
 import os
 import resource
+import shutil
 import struct
 import subprocess
 import sys
@@ -56,7 +62,7 @@ TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/ex
 IMAGE = os.environ.get("LASR_IMAGE", "lasr-rs-reference:c16f7aa9")
 TILES = [f"USGS_LPC_CA_NorthCoastRanges_B23_{name}.laz"
          for name in ("502378", "502379", "503378", "503379")]
-PARTS = ("tile", "tiles", "most", "memory", "small")
+PARTS = ("tile", "tiles", "most", "memory", "fine", "beyond", "small")
 # The scale of the tiles, whose offsets are 0.
 SCALE = 0.01
 
@@ -73,7 +79,9 @@ STAGES = {
                    "output": "/nowhere/*_max.tif"} | GROUND],
 }
 # Buffer and chunk, in metres.
-CUTS = {"file": (0, 0), "buffer": (20, 0), "grid": (10, 250)}
+CUTS = {"file": (0, 0), "buffer": (20, 0), "grid": (10, 250), "fine": (5, 20), "one": (0, 100_000)}
+# Those of the part tiles.
+COARSE = ("file", "buffer", "grid")
 
 
 class Bench:
@@ -145,8 +153,16 @@ class Bench:
     def lasr(self, name: str, files: list, case: str, cut: str, threads: int, how="time", **what):
         command = ["docker", "run", "--rm", "--network", "none", "--user",
                    f"{os.getuid()}:{os.getgid()}", "-e", "HOME=/tmp"]
-        for path in (self.data, ROOT / "tools/bench"):
-            command += ["--mount", f"type=bind,src={path},dst={path},readonly"]
+        # With a buffer lasR writes an index beside each file that has none, and uses
+        # it from then on. The engine is not to find it.
+        own = self.work / "lasr"
+        own.mkdir(exist_ok=True)
+        for path in map(Path, files):
+            if not (own / path.name).exists():
+                os.link(path, own / path.name)
+        files = [own / Path(path).name for path in files]
+        command += ["--mount", f"type=bind,src={own},dst={own}"]
+        command += ["--mount", f"type=bind,src={ROOT / 'tools/bench'},dst={ROOT / 'tools/bench'},readonly"]
         command += [IMAGE, "bash", "-c",
                     '"$@"; status=$?; sed -n "s/^usage_usec/CONTAINER/p" /sys/fs/cgroup/cpu.stat; '
                     "exit $status", "lasr", "taskset", "-c", self.of_threads(threads), "Rscript",
@@ -208,7 +224,7 @@ def same_points(bench: Bench, parts: list) -> None:
     threads."""
     cases = [("tile", bench.tiles[:1], "file")] if "tile" in parts else []
     if set(parts) & {"tiles", "most", "memory"}:
-        cases += [(cut, bench.tiles, cut) for cut in CUTS]
+        cases += [(cut, bench.tiles, cut) for cut in COARSE]
     for name, files, cut in cases:
         found = {}
         for stages in ("load", "stream"):
@@ -245,7 +261,7 @@ def tile(bench: Bench, n: int) -> None:
 
 
 def tiles(bench: Bench, n: int) -> None:
-    for cut in CUTS:
+    for cut in COARSE:
         for case in ("load", "stream"):
             of = {"part": "tiles", "round": n}
             if cut != "grid":
@@ -266,9 +282,21 @@ def most(bench: Bench, n: int) -> None:
 
 def memory(bench: Bench, n: int) -> None:
     for threads in (1, 16):
-        for cut in CUTS:
+        for cut in COARSE:
             for case in ("load", "stream"):
                 bench.engine(cut, bench.tiles, case, cut, threads, part="memory", round=n)
+
+
+def fine(bench: Bench, n: int) -> None:
+    for budget in (1024, 4096, 16384):
+        bench.engine("fine", bench.tiles, "stream", "fine", 8, f"budget={budget}", part="fine",
+                     round=n, budget=budget)
+
+
+def beyond(bench: Bench, n: int) -> None:
+    for budget in (4096, 16384):
+        bench.engine("one", bench.tiles, "load", "one", 8, f"budget={budget}", part="beyond",
+                     round=n, budget=budget)
 
 
 def small_file(x: float, y: float) -> bytes:
@@ -310,15 +338,12 @@ def run(arguments) -> None:
         if not arguments.unchecked:
             same_points(bench, arguments.parts)
         for name in arguments.parts:
-            # The first round fills the caches of the system, and does not count.
             for n in range(bench.rounds):
                 globals()[name](bench, n + 1)
                 print(f"{name}: round {n + 1} of {bench.rounds}", file=sys.stderr)
         bench.write({"part": "done", "at": time.strftime("%FT%TZ", time.gmtime())})
     finally:
-        for path in bench.work.iterdir():
-            path.unlink()
-        bench.work.rmdir()
+        shutil.rmtree(bench.work)
 
 
 class Log:
@@ -333,7 +358,8 @@ class Log:
         self.runs = {}
         for e in entries:
             if "round" in e:
-                key = (e["part"], e["who"], e["case"], e["threads"], e.get("most"), e.get("shared"))
+                key = (e["part"], e["who"], e["case"], e["threads"], e.get("most"), e.get("shared"),
+                       e.get("budget"))
                 self.runs.setdefault(key, []).append(e)
 
     def disturbed(self, entry: dict) -> bool:
@@ -367,7 +393,7 @@ def of_tile(log: Log) -> None:
     rows = []
     for case in ("load", "stream"):
         def key(who, name=case):
-            return lambda t: ("tile", who, f"tile-{name}", t, None, None)
+            return lambda t: ("tile", who, f"tile-{name}", t, None, None, None)
         lasr, engine, alone, pruned = key("lasr"), key("engine"), key("readers"), key("engine", f"{case}-zc")
         for label, slow, fast, target in (
                 (f"{case}: the engine / lasR", lasr, engine, 1.0 if case == "load" else None),
@@ -383,7 +409,7 @@ def of_tile(log: Log) -> None:
           ["Pair", "Threads", "Median (range)", "Rounds that count", "Target met"], rows)
     names = {key[1:3] for key in log.runs if key[0] == "tile"}
     table("One tile, seconds", ["What", *map(str, threads)],
-          [[f"{who}, {case}", *(spread([wall(e) for e in log.runs["tile", who, case, t, None, None]
+          [[f"{who}, {case}", *(spread([wall(e) for e in log.runs["tile", who, case, t, None, None, None]
                                        if not log.disturbed(e)]) for t in threads)]
            for who, case in sorted(names)])
 
@@ -394,24 +420,29 @@ def of_runs(part: str, title: str):
         for key, runs in log.runs.items():
             if key[0] != part:
                 continue
-            _, who, case, threads, chunks, shared = key
+            _, who, case, threads, chunks, shared, budget = key
             fields = runs[0]["fields"]
             options = "" if chunks is None else f"{chunks} chunks, {shared} MiB"
+            options += "" if budget is None else f"budget of {budget} MiB"
             counted = [e for e in runs if not log.disturbed(e)]
             decoded = [float(e["fields"]["units"]) for e in counted if "units" in e["fields"]]
             rows.append([who, case, str(threads), options, spread([wall(e) for e in counted]),
                          spread(log.field(key, "cpu_s"), 1), spread(decoded, 0) if decoded else "",
+                         f"{median(looks):.0f}" if (looks := log.field(key, "looked")
+                                                   if "looked" in fields else []) else "",
                          f"{max(log.field(key, 'peak_mib'), default=0):.0f}",
                          fields.get("estimated_mib", ""), fields.get("reserved_mib", ""),
                          f"{len(counted)} of {len(runs)}"])
-        table(title, ["Who", "Case", "Threads", "Most", "Seconds", "CPU seconds", "Units decoded",
-                      "Highest peak, MiB", "Estimated for chunks", "Reserved", "Rounds that count"], rows)
+        table(title, ["Who", "Case", "Threads", "Options", "Seconds", "CPU seconds", "Units decoded",
+                      "X and Y alone", "Highest peak, MiB", "Estimated for chunks", "Reserved", "Rounds that count"], rows)
     return show
 
 
 TABLES = {"tile": of_tile, "tiles": of_runs("tiles", "Four tiles, 8 threads"),
           "most": of_runs("most", "Four tiles by a grid, by the chunks at once"),
           "memory": of_runs("memory", "The peak of the process beside a budget of 4,096 MiB"),
+          "fine": of_runs("fine", "Four tiles by squares of 20 m with 5 m of buffer, by the budget"),
+          "beyond": of_runs("beyond", "Four tiles as one loaded chunk, by the budget"),
           "small": of_runs("small", "10,000 files of 1,000 points, 8 threads")}
 
 
@@ -428,12 +459,14 @@ def main() -> None:
     one.add_argument("--unchecked", action="store_true", help="for a trial: do not compare the points")
     two = commands.add_parser("tables")
     two.add_argument("log")
-    two.add_argument("tables", nargs="*", choices=[[], *TABLES], default=[])
+    two.add_argument("tables", nargs="*", metavar="TABLE", help=", ".join(TABLES))
     two.add_argument("--all-rounds", action="store_true")
     arguments = parser.parse_args()
     if arguments.command == "run":
         run(arguments)
         return
+    if unknown := set(arguments.tables) - set(TABLES):
+        parser.error(f"no such table: {', '.join(sorted(unknown))}")
     log = Log(arguments.log, arguments.all_rounds)
     setup = log.setup
     print(f"Commit {setup['commit'][:12]}, {setup['changes']} files changed, {setup['at']}, "

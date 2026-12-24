@@ -32,18 +32,20 @@ go <- function(p, on, ...) {
 }
 
 if (what == "check") {
+  all <- function(data) nrow(data)
   sums <- function(data) {
-    core <- if ("Buffer" %in% names(data)) !data$Buffer else rep(TRUE, nrow(data))
-    list(all = nrow(data), core = sum(core), x = sum(data$X[core]),
-         y = sum(data$Y[core]), z = sum(data$Z[core]),
-         ground = sum(data$Classification[core] == 2))
+    list(core = nrow(data), x = sum(data$X), y = sum(data$Y), z = sum(data$Z),
+         ground = sum(data$Classification == 2))
   }
-  r <- go(reader() + callback(sums, expose = "xyzcB"), files, buffer = buffer,
-          chunk = chunk)
+  p <- reader() + callback(all, expose = "x") +
+    callback(sums, expose = "xyzc", drop_buffer = TRUE)
+  r <- go(p, files, buffer = buffer, chunk = chunk)
+  every <- sum(unlist(r[[1]]))
+  r <- r[[2]]
   if (!is.null(names(r))) r <- list(r)
   total <- function(name) sum(vapply(r, function(one) as.numeric(one[[name]]), 0))
   cat(sprintf("CHECK all=%.0f core=%.0f x=%.3f y=%.3f z=%.3f ground=%.0f\n",
-              total("all"), total("core"), total("x"), total("y"), total("z"),
+              every, total("core"), total("x"), total("y"), total("z"),
               total("ground")))
 } else {
   p <- reader() + switch(case,
