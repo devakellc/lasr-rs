@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 
-use lasr_engine::engine::{Ended, Engine, Needs};
+use lasr_engine::engine::{Ended, Engine, Needs, Outlook};
 use lasr_engine::result::StageResult;
 use serde_json::{Value, json};
 
@@ -366,6 +366,83 @@ fn an_outline_is_counted_in_the_memory_of_its_chunk() {
         sides > 20 && after - before >= 220 * sides as u64,
         "{sides}: {before} {after}"
     );
+}
+
+/// What an outline takes is in no estimate: a chunk that it takes beyond the memory is told
+/// with the option that makes so many sides (EN-22), and one that has room is not.
+#[test]
+fn an_outline_beyond_the_memory_is_told() {
+    let mut r = Random::new(22);
+    let dir = Dir::new();
+    // Two metres apart in the mean.
+    let points: Vec<_> = (0..2500)
+        .map(|_| [r.below(10_001), r.below(10_001), 0].map(|v| v as i32))
+        .collect();
+    let file = [write_las(&dir, "a.las", &points)];
+    let input = |max_edge: f64| {
+        let stages = json!([
+            {"algoname": "triangulate", "uid": "t", "max_edge": max_edge,
+             "use_attribute": "Z"},
+            {"algoname": "filter", "filter": "Z < 0"},
+            {"algoname": "hulls", "connect": "t", "output": dir.text("hulls.geojson")},
+            {"algoname": "filter", "filter": "Z < 0"},
+        ]);
+        Input::new(&file, &json!({}), &stages)
+    };
+    let of = |max_edge: f64, budget: u64| {
+        let input = input(max_edge);
+        let plan = input.plan();
+        let counted = Mutex::new(Vec::new());
+        let call = |name: &'static str, chunk: Option<&lasr_engine::engine::StageChunk<'_>>| {
+            if name == "end" {
+                let counted_with = chunk.unwrap().runner().counted();
+                counted.lock().unwrap().push(counted_with);
+            }
+            Ok(())
+        };
+        let files = no_files();
+        let engine = hooked(&plan, Needs::default(), &call);
+        let ended = run(engine, &pool(1), &files, |settings| {
+            settings.budget = budget;
+        });
+        is_well(&ended);
+        let [before, after] = counted.into_inner().unwrap()[..] else {
+            panic!("two stages end")
+        };
+        let memory = Outlook::new(&plan, budget, 1).unwrap().chunk_memory;
+        (before, after, memory, format!("{:?}", ended.report))
+    };
+    let told = "the outline of the triangles took chunk 0 to ";
+    let (before, after, memory, report) = of(1.5, 1 << 32);
+    assert!(after - before > 100_000, "{before} {after}");
+    assert!(!report.contains(told), "{report}");
+    assert!(after <= memory, "{after} {memory}");
+    // The budget that leaves room for the chunk and for half of its outline.
+    let small = input(1.5);
+    let plan = small.plan();
+    let left = |budget| Outlook::new(&plan, budget, 1).unwrap().chunk_memory;
+    let (mut less, mut budget) = (0_u64, 1 << 32);
+    while budget - less > 1 {
+        let middle = u64::midpoint(less, budget);
+        match left(middle) < u64::midpoint(before, after) {
+            true => less = middle,
+            false => budget = middle,
+        }
+    }
+    let (before, after, memory, report) = of(1.5, budget);
+    assert!(
+        before <= memory && memory < after,
+        "{before} {after} {memory}"
+    );
+    assert!(report.contains(told), "{report}");
+    assert!(
+        report.contains("a `max_edge` that is not much longer"),
+        "{report}"
+    );
+    // The hull of all points has few sides.
+    let (_, after, memory, report) = of(0.0, budget);
+    assert!(after <= memory, "{after} {memory}");
+    assert!(!report.contains(told), "{report}");
 }
 
 /// Without a triangle there is no feature, and no crash as in lasR (V391).

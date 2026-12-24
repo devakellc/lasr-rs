@@ -4192,7 +4192,10 @@ Before reading any point the planner decides what to read and how.
   can be more, by what the allocator of the system keeps of freed blocks, by
   estimates that fall short (EN-24), by the sides of an outline (ST-33), which
   are known only when its triangles are there, and by what EN-23 does not take
-  off.
+  off. When the sides take a chunk beyond the memory for chunks, the run says so
+  at its end, once for each stage, and names `max_edge` as what makes them many;
+  of a chunk that its estimate already told (EN-25), only when the sides alone
+  need more than that memory.
   With a budget of 1 GiB and loaded chunks a run on Linux took up to 1,337
   MiB; in those where it was counted, what was allocated at once was within the
   budget (D326).
@@ -9515,4 +9518,5 @@ P4c-3, `hulls`, and `triangulate` with an `output` (2026-12-24):
 - After the review the points say which chunk owns them (D407, which replaces
   D389 and answers OQ-347), and the warning of ST-11 counts where triangles can
   be missing.
+- EN-22: a run says when the sides of an outline took a chunk beyond the memory.
 - New: D389, D407, OQ-347.

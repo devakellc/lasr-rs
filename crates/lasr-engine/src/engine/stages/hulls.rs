@@ -12,7 +12,7 @@ use crate::output::OutputFiles;
 use crate::pipeline::ConnectKey;
 use crate::plan;
 use crate::result::StageResult;
-use crate::runner::{Error, Ordered};
+use crate::runner::{self, Bytes, Error, Ordered};
 use crate::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
 
 /// The vector file of a stage whose features have a geometry and nothing else; `None`
@@ -98,6 +98,54 @@ impl Sum {
     }
 }
 
+/// The chunks that their outlines took beyond the memory for chunks, which no estimate
+/// knows of (EN-22).
+#[derive(Default)]
+pub(super) struct Beyond {
+    count: usize,
+    first: usize,
+    /// The most that one counted with, and the memory that there was.
+    most: u64,
+    memory: u64,
+}
+
+impl Beyond {
+    /// Counts an outline of so many bytes. Gives what the chunk counts with then, if the
+    /// outline takes it beyond the memory for chunks, or is itself more than that. A chunk
+    /// that was beyond it before was told by its estimate (EN-25).
+    fn counted(runner: &runner::Chunk<'_>, outline: u64) -> Option<(u64, u64)> {
+        let (before, memory) = (runner.counted(), runner.memory());
+        runner.needs_more(outline);
+        let after = before.saturating_add(outline);
+        (after > memory && (before <= memory || outline > memory)).then_some((after, memory))
+    }
+
+    fn add(&mut self, chunk: usize, (needed, memory): (u64, u64)) {
+        if self.count == 0 {
+            self.first = chunk;
+        }
+        self.count += 1;
+        self.most = self.most.max(needed);
+        self.memory = memory;
+    }
+
+    fn warning(&self) -> Option<String> {
+        let chunks = match self.count {
+            0 => return None,
+            1 => format!("chunk {}", self.first),
+            count => format!("{count} chunks, the first of them chunk {},", self.first),
+        };
+        Some(format!(
+            "the outline of the triangles took {chunks} to {} of memory, and there were {} for \
+             chunks: the run may have exceeded the budget; a `max_edge` that is not much longer \
+             than the points are apart gives an outline of very many sides, and a longer one \
+             gives fewer",
+            Bytes(self.most),
+            Bytes(self.memory)
+        ))
+    }
+}
+
 impl Hulls {
     pub(super) fn new(
         setup: &Setup<'_, '_>,
@@ -129,8 +177,8 @@ impl Hulls {
 impl Execute for Hulls {
     type State = ();
     type Part = ();
-    type Output = (VectorsOfChunk, Unsure);
-    type Sum = Sum;
+    type Output = ((VectorsOfChunk, Unsure), Option<(u64, u64)>);
+    type Sum = (Sum, Beyond);
 
     fn needs(&self, threads: usize) -> Needs {
         // An outline is counted when its size is known.
@@ -158,47 +206,58 @@ impl Execute for Hulls {
     }
 
     fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<Self::Output, Error> {
-        let (geometry, unsure) = match self.is_connected {
-            false => (mesh::frame(chunk.plan()), Unsure::default()),
+        let (geometry, unsure, beyond) = match self.is_connected {
+            false => (mesh::frame(chunk.plan()), Unsure::default(), None),
             true => {
                 let made: &Triangulation = chunk.connected(ConnectKey::Connect)?;
                 let runner = chunk.runner();
                 runner.compute(|| {
                     let own = made.own();
-                    runner.needs_more(own.outline_bytes());
-                    (own.outline(), own.unsure())
+                    let beyond = Beyond::counted(runner, own.outline_bytes());
+                    (own.outline(), own.unsure(), beyond)
                 })?
             }
         };
         let mut state = ChunkVectors::default();
         let features = geometry.map(feature).into_iter().collect();
         self.vectors.add(chunk, &mut state, features)?;
-        Ok((self.vectors.end(chunk, state)?, unsure))
+        Ok(((self.vectors.end(chunk, state)?, unsure), beyond))
     }
 
     fn commit(&self, _: &StageChunk<'_>, output: &mut Self::Output) -> Result<(), Error> {
-        self.vectors.commit(&mut output.0)
+        self.vectors.commit(&mut output.0.0)
     }
 
     fn held(&self, output: &Self::Output) -> usize {
-        self.vectors.held(&output.0)
+        self.vectors.held(&output.0.0)
     }
 
     fn join(
         &self,
         run: &StageRun<'_>,
-        sum: &mut Sum,
-        _: &plan::Chunk,
+        (sum, all): &mut Self::Sum,
+        chunk: &plan::Chunk,
         output: Option<Self::Output>,
     ) -> Result<(), Error> {
+        let (output, beyond) = output.unzip();
+        if let Some(beyond) = beyond.flatten() {
+            all.add(chunk.place(), beyond);
+        }
         sum.join(run, &self.vectors, output)
     }
 
-    fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
+    fn finish(&self, run: &StageRun<'_>, (sum, _): &mut Self::Sum) -> Result<(), Error> {
         sum.finish(run, &self.vectors)
     }
 
-    fn result(&self, run: &StageRun<'_>, sum: Sum) -> Result<Option<StageResult>, Error> {
+    fn result(
+        &self,
+        run: &StageRun<'_>,
+        (sum, beyond): Self::Sum,
+    ) -> Result<Option<StageResult>, Error> {
+        if let Some(warning) = beyond.warning() {
+            run.warn(format_args!("{}: {warning}", run.name()));
+        }
         let files = sum.files(run, &self.vectors, self.width)?;
         let key = "hulls";
         Ok(Some(StageResult::Vectors { key, files }))
