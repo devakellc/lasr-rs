@@ -1430,6 +1430,14 @@ IO-69) and `write_cog` (IO-60).
 Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
 and the EPT forms of OQ-14.
 
+What the open questions propose, each only when the coordinator or the owner has
+taken the recommendation of its row in section 14 of the specification:
+
+| ID | Work package | Requirements | Done when |
+|---|---|---|---|
+| P5c-0, before 0.1.0 | The words that OQ-11 and OQ-31 lack | IO-16, IO-20 | The refusal of a role, of single sign-on and of a web identity token names `aws configure export-credentials`; the refusal of a tunnel for an `http` URL names the port, the `https` URL and `NO_PROXY`. Each text has a test, and none shows a value of a variable or a file |
+| P5c-1, after version 1 | Outputs on S3 (OQ-10), first those of one file for each chunk, then merged ones | EN-34 to EN-37, EN-39, IO-19 to IO-21 | A file is made in the directory for scratch files, uploaded and removed. The parts of all files of a chunk, or of the run, are there before the first upload is completed. Against the S3 server of the tests: every output is the same bytes as on the disk; a run that fails or is cancelled at any request leaves no upload open and no object that is not whole; a killed one leaves what the documents say. Begins after a read of S3 itself with real credentials (D189) |
+
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
 copy and on a copy sorted by GPS time, each with a tight memory budget.

@@ -108,6 +108,18 @@ with the credentials, the region and the endpoint that the usual `AWS_…`
 variables and files give. Of COPC and EPT, and of LAZ files where that is worth
 it, only the parts that a chunk needs are fetched.
 
+Profiles that take a role or use single sign-on, and web identity tokens, are
+not supported. The AWS command line gives keys for a profile that it can use
+itself, which `lasr` then reads from the environment until they expire:
+
+```sh
+eval "$(aws configure export-credentials --profile NAME --format env)"
+```
+
+An output is a file of this machine: to have it on S3, copy it there after the
+run. A proxy must allow a tunnel (`CONNECT`) also for `http://…`, to port 80;
+where it does not, use the `https://…` form of the URL.
+
 A source that is missing or damaged ends the run before it starts. The CRS of
 the run is that of the first source; a warning names one that differs, and
 nothing is reprojected.
