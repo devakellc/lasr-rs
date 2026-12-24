@@ -187,27 +187,34 @@ fn the_area_goes_along_with_the_points() {
 #[test]
 fn the_cells_behind_a_matrix_count_where_they_are() {
     let one = [data("synthetic/edges/tiles/west.las")];
-    let raster = json!({"algoname": "rasterize", "res": 1, "method": "max"});
+    let raster = json!([
+        {"algoname": "rasterize", "uid": "r", "res": 1, "method": "max"},
+        {"algoname": "transform_with", "connect": "r"}
+    ]);
+    let raster = raster.as_array().unwrap().as_slice();
     let memory = |matrices: &[Numbers], more: &[Value]| {
         let input = Input::new(&one, &json!({}), &stages(matrices, more));
         let plan = input.plan();
         let chunk = plan.chunks().get(0).unwrap();
         plan.units(&chunk).unwrap().estimate.memory as i64
     };
-    let cells =
-        |matrix: Numbers| memory(&[matrix], std::slice::from_ref(&raster)) - memory(&[matrix], &[]);
+    let cells = |matrix: Numbers| memory(&[matrix], raster) - memory(&[matrix], &[]);
     let mut scaled = IDENTITY;
     (scaled[0], scaled[5]) = (100.0, 100.0);
     // 100 by 100.01 m, 4 bytes a cell, and up to a byte of rounding. The box around a
     // square that is turned by 45 degrees is twice as large.
+    // The points take the same with each.
     let eighth = turns(std::f64::consts::FRAC_PI_4)[0];
+    let (still, of_points) = (100.0 * 100.01, cells(IDENTITY));
     for (matrix, area) in [
-        (IDENTITY, 100.0 * 100.01),
         (scaled, 10_000.0 * 100.0 * 100.01),
         (eighth, 200.01 * 200.01 / 2.0),
     ] {
-        let found = cells(matrix);
-        assert!((found as f64 - 4.0 * area).abs() <= 1.0, "{found} {area}");
+        let found = (cells(matrix) - of_points) as f64;
+        assert!(
+            (found - 4.0 * (area - still)).abs() <= 1.0,
+            "{found} {area}"
+        );
     }
 }
 

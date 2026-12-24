@@ -116,6 +116,20 @@ impl Patch {
         Self::new(layout, Place::Cells(cells), count)
     }
 
+    /// Whether it has each cell of this block, and no others.
+    pub(super) fn is_block(&self, of: &Block) -> bool {
+        matches!(&self.place, Place::Block(block) if block == of)
+    }
+
+    /// The values of each band, in the order of its cells.
+    pub(super) fn into_values(self) -> impl Iterator<Item = Vec<f32>> {
+        let of = |(rule, cells): (Merge, Vec<u32>)| {
+            // In the same memory.
+            cells.into_iter().map(|bits| rule.value(bits)).collect()
+        };
+        self.bands.into_iter().map(of)
+    }
+
     fn new(layout: &Layout, place: Place, cells: usize) -> Self {
         let rules = layout.bands().iter().map(|(_, merge)| *merge);
         Self {
@@ -182,6 +196,51 @@ impl Patch {
                 *to = rule.reduce(*to, from);
             }
         }
+    }
+
+    /// Merges what another patch of the same bands has into the cells that are here
+    /// too, and gives the rest, when there is some.
+    ///
+    /// # Panics
+    ///
+    /// When it is of other bands.
+    pub fn absorb(&mut self, layout: &Layout, other: &Self) -> Option<Self> {
+        assert!(self.rules().eq(other.rules()), "a patch of other bands");
+        let (mut slots, mut rest) = (Vec::new(), Vec::new());
+        for tile in other.tiles() {
+            other.any_in(tile, |cell, from| {
+                match self.slot(cell) {
+                    Some(to) => slots.push((from, to)),
+                    None => rest.push((from, cell)),
+                }
+                false
+            });
+            for ((rule, to), (_, of)) in self.bands.iter_mut().zip(&other.bands) {
+                for &(from, slot) in &slots {
+                    to[slot] = rule.reduce(to[slot], of[from]);
+                }
+            }
+            slots.clear();
+        }
+        if rest.is_empty() {
+            return None;
+        }
+        let mut left = Self::of_cells(layout, rest.iter().map(|&(_, cell)| cell).collect());
+        for &(from, cell) in &rest {
+            if let Some(to) = left.slot(cell) {
+                for ((_, to_band), (_, of)) in left.bands.iter_mut().zip(&other.bands) {
+                    to_band[to] = of[from];
+                }
+            }
+        }
+        Some(left)
+    }
+
+    /// The memory of a patch [`of_cells`](Self::of_cells) with so many cells, in
+    /// bytes.
+    pub fn bytes_of_cells(layout: &Layout, cells: u64) -> u64 {
+        let cell = size_of::<Cell>() as u64 + 4 * layout.bands().len() as u64;
+        cells.saturating_mul(cell)
     }
 
     /// The memory of a patch [`of_block`](Self::of_block), in bytes, before it is

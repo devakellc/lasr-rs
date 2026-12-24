@@ -24,7 +24,7 @@ use serde_json::Value;
 const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (101, 21);
+const LEAST: (usize, usize) = (141, 21);
 const LEAST_LARGE: (usize, usize) = (63, 8);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.

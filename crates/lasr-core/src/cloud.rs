@@ -1,6 +1,7 @@
 //! The point cloud of one chunk (4.2): one column per attribute, the flags
 //! column, and what it carries beside its columns (DM-8).
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::Error;
@@ -8,6 +9,7 @@ use crate::attribute::{Attribute, Scaling};
 use crate::column::{Column, Values, ValuesMut};
 use crate::crs::Crs;
 use crate::flags::{self, Flag};
+use crate::places::{self, SourcePlaces};
 use crate::record::Record;
 use crate::schema::{AttributeId, Schema};
 
@@ -98,6 +100,8 @@ pub struct PointCloud {
     len: usize,
     crs: Option<Crs>,
     header: Header,
+    /// Of as many points as there are.
+    places: Option<SourcePlaces>,
 }
 
 /// Mutable access to every column of a cloud at once, for the code that
@@ -124,6 +128,8 @@ pub struct Parts {
     pub crs: Option<Crs>,
     /// The header fields of the source.
     pub header: Header,
+    /// The coordinates that the sources give, when the cloud holds them.
+    pub places: Option<SourcePlaces>,
 }
 
 impl PointCloud {
@@ -135,6 +141,7 @@ impl PointCloud {
             flags: self.flags,
             crs: self.crs,
             header: self.header,
+            places: self.places,
         }
     }
 
@@ -160,6 +167,7 @@ impl PointCloud {
             len,
             crs: None,
             header: Header::default(),
+            places: None,
         }
     }
 
@@ -204,6 +212,7 @@ impl PointCloud {
             len,
             crs: None,
             header: Header::default(),
+            places: None,
         })
     }
 
@@ -224,7 +233,9 @@ impl PointCloud {
 
     /// Gives the coordinates other scales and offsets, for one who has changed what
     /// is stored for them ([`Schema::set_coordinates`]).
+    /// The [`source_places`](Self::source_places) go.
     pub fn set_coordinates(&mut self, scalings: [Scaling; 3]) {
+        self.places = None;
         self.schema.set_coordinates(scalings);
     }
 
@@ -233,17 +244,24 @@ impl PointCloud {
         &self.columns
     }
 
-    /// The values of the column of attribute `index`, mutable.
+    /// The values of the column of attribute `index`, mutable. With those of X or Y the
+    /// [`source_places`](Self::source_places) go: they would be those of other points.
     ///
     /// # Panics
     ///
     /// When `index` is not that of an attribute of the schema.
     pub fn values_mut(&mut self, index: usize) -> ValuesMut<'_> {
+        if index < 2 {
+            self.places = None;
+        }
         self.columns[index].values_mut()
     }
 
-    /// Every column and the flags column, mutable at once.
+    /// Every column and the flags column, mutable at once. The
+    /// [`source_places`](Self::source_places) go: who does not move the points, or moves
+    /// their places along, takes them before and gives them back.
     pub fn parts_mut(&mut self) -> PartsMut<'_> {
+        self.places = None;
         PartsMut {
             columns: self.columns.iter_mut().map(Column::values_mut).collect(),
             flags: &mut self.flags,
@@ -345,7 +363,9 @@ impl PointCloud {
 
     /// Replaces the flags column, and each column by what `map` makes of it,
     /// one after the other, so that no more than one column is there twice
-    /// (DM-10). The schema, the CRS and the header fields stay.
+    /// (DM-10). The schema, the CRS and the header fields stay. The
+    /// [`source_places`](Self::source_places) go, since nothing says which points
+    /// stay: who removes points takes them before and gives them back.
     ///
     /// # Errors
     ///
@@ -367,6 +387,48 @@ impl PointCloud {
             ..new
         };
         Ok(())
+    }
+
+    /// The X and Y of the points as their sources give them, when the cloud holds
+    /// them; without, those of the points are the same.
+    pub const fn source_places(&self) -> Option<&SourcePlaces> {
+        self.places.as_ref()
+    }
+
+    /// Takes them out of the cloud.
+    pub fn take_source_places(&mut self) -> Option<SourcePlaces> {
+        self.places.take()
+    }
+
+    /// Gives the cloud the X and Y that the sources give its points.
+    ///
+    /// # Panics
+    ///
+    /// When they are of another number of points.
+    pub fn set_source_places(&mut self, places: Option<SourcePlaces>) {
+        if let Some(places) = &places {
+            assert_eq!(places.len(), self.len, "the places of other points");
+        }
+        self.places = places;
+    }
+
+    /// Calls `each` with the index of these points and the X and Y that decide on
+    /// their cells (DM-29): those of the sources.
+    ///
+    /// # Panics
+    ///
+    /// When the range is beyond the cloud.
+    #[inline]
+    pub fn for_each_place(&self, points: Range<usize>, mut each: impl FnMut(usize, f64, f64)) {
+        match &self.places {
+            Some(places) => places.for_each(points, each),
+            None => {
+                let [x, y, _] = self.schema.coordinates();
+                let from = points.start;
+                let (of_x, of_y) = (&self.x()[points.clone()], &self.y()[points]);
+                places::each_of(from, of_x, of_y, [x, y], &mut each);
+            }
+        }
     }
 
     /// The CRS (4.7).
@@ -621,6 +683,36 @@ mod tests {
         cloud.flags_mut()[2] &= !flags::BUFFERED;
         assert!(!cloud.is_buffered(2));
         assert!(Flag::Withheld.is_set(cloud.flags()[2]));
+    }
+
+    #[test]
+    fn the_places_of_the_sources_go_before_those_of_the_points() {
+        let mut cloud = PointCloud::new(schema(), 2);
+        let places = |cloud: &PointCloud| {
+            let mut found = Vec::new();
+            cloud.for_each_place(1..2, |i, x, y| found.push((i, x, y)));
+            found
+        };
+        assert_eq!(places(&cloud), [(1, 500_000.0, 4_400_000.0)]);
+        let one = [Scaling::IDENTITY; 2];
+        cloud.set_source_places(Some(SourcePlaces::new(vec![3, 4], vec![5, 6], one)));
+        assert_eq!(places(&cloud), [(1, 4.0, 6.0)]);
+        // Whatever can move or reorder the points takes them away, and nothing else.
+        let kept = cloud.clone();
+        let kept = |change: &mut dyn FnMut(&mut PointCloud)| {
+            let mut cloud = kept.clone();
+            change(&mut cloud);
+            cloud.source_places().is_some()
+        };
+        assert!(!kept(&mut |c| c
+            .replace_columns(vec![0; 2], |c| c)
+            .unwrap()));
+        assert!(!kept(&mut |c| _ = c.parts_mut()));
+        assert!(!kept(&mut |c| c.set_coordinates(c.schema().coordinates())));
+        assert!(!kept(&mut |c| _ = c.values_mut(0)));
+        assert!(!kept(&mut |c| _ = c.values_mut(1)));
+        assert!(kept(&mut |c| _ = c.values_mut(2)));
+        assert!(kept(&mut |c| c.flags_mut().fill(0)));
     }
 
     #[test]

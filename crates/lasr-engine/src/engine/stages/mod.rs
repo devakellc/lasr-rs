@@ -5,6 +5,7 @@ mod attributes;
 mod delete;
 mod info;
 mod matrix;
+mod rasterize;
 mod summarise;
 mod triangulate;
 mod write_las;
@@ -103,17 +104,25 @@ pub(super) fn made<'p, 'c: 'p>(
             max_edge,
             attribute,
         } => some(triangulate::Triangulate::new(setup, *max_edge, attribute)),
-        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
-        Operation::TransformWith { .. }
-            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
-        {
-            some(matrix::transform())
+        Operation::Rasterize { .. } => {
+            let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
+            let stage = stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
         }
         Operation::WriteLas { .. } => {
             let Making {
                 files, warnings, ..
             } = making;
             some(write_las::WriteLas::new(setup, files, warnings)?)
+        }
+        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+        {
+            some(matrix::transform())
         }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))
@@ -123,7 +132,7 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
-        Operation::TransformWith { .. } | Operation::Rasterize { .. } => {
+        Operation::TransformWith { .. } => {
             let refused = Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

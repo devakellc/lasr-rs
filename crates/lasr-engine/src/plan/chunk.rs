@@ -348,6 +348,16 @@ impl Chunks {
         around.and_then(boxed).unwrap_or(self.catalog)
     }
 
+    /// The box of the catalog.
+    pub(crate) fn catalog(&self) -> &BoundingBox {
+        &self.catalog
+    }
+
+    /// Whether the chunks are those of queries.
+    pub(crate) fn by_query(&self) -> bool {
+        matches!(self.cut, Cut::Query { .. })
+    }
+
     /// The core region of the chunk of an index, before any split.
     pub(super) fn core_of(&self, index: u32) -> Core {
         let catalog = edges(&self.catalog);

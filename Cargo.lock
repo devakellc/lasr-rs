@@ -199,6 +199,7 @@ version = "0.0.0"
 dependencies = [
  "lasr-engine",
  "lexopt",
+ "miniz_oxide",
  "rustls",
  "serde_json",
 ]
@@ -219,6 +220,7 @@ dependencies = [
  "lasr-io",
  "laz",
  "libc",
+ "miniz_oxide",
  "rayon",
  "serde_json",
  "windows-sys",

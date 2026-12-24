@@ -1,0 +1,686 @@
+//! `rasterize` on the engine: the files that it writes.
+
+use std::collections::BTreeMap;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use lasr_engine::engine::{Ended, Engine, Message, Needs, StageChunk};
+use lasr_engine::output::OutputFiles;
+use lasr_engine::platform::Signal;
+use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
+use serde_json::{Value, json};
+
+use super::corpus::{self, CASES, Image, LARGE_CASES, is_as_lasr};
+use super::golden::{self, Manifest};
+use super::made::{Dir, Input, data, pool, run};
+use super::tiff::Tiff;
+
+/// How a run goes.
+#[derive(Clone, Copy, Debug)]
+pub struct Way {
+    pub threads: usize,
+    pub budget: u64,
+    pub keep_going: bool,
+}
+
+/// Of one thread and of several, with chunks that merge as they stream and at their
+/// ends, and with a store that has all it needs and one that has the least.
+pub const WAYS: [Way; 4] = [
+    Way {
+        threads: 1,
+        budget: 1 << 32,
+        keep_going: false,
+    },
+    Way {
+        threads: 2,
+        budget: 1,
+        keep_going: false,
+    },
+    Way {
+        threads: 8,
+        budget: 1 << 30,
+        keep_going: true,
+    },
+    Way {
+        threads: 3,
+        budget: 1,
+        keep_going: true,
+    },
+];
+
+/// What a raster file holds.
+pub fn image(bytes: &[u8]) -> Image {
+    let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
+    let tiff = Tiff::open(bytes.len() as u64, &read);
+    let text = tiff.text(42112);
+    let names = text.split("role=\"description\">").skip(1);
+    let names: Vec<_> = names
+        .map(|t| t[..t.find('<').unwrap()].to_owned())
+        .collect();
+    assert_eq!(names.len(), tiff.nbands, "{text}");
+    let bands = names.into_iter().enumerate();
+    Image {
+        size: [tiff.ncols as u64, tiff.nrows as u64],
+        origin: tiff.origin(),
+        bands: bands.map(|(band, name)| (name, tiff.band(band))).collect(),
+    }
+}
+
+/// How a run ended, what it warned of, and the files that it left.
+pub struct Made {
+    pub ended: Ended,
+    pub warnings: Vec<String>,
+    pub files: BTreeMap<String, Vec<u8>>,
+}
+
+impl Made {
+    pub fn well(self) -> Self {
+        assert_eq!(self.ended.message, None);
+        assert_eq!(self.ended.failed.len(), 0);
+        self
+    }
+
+    pub fn image(&self, name: &str) -> Image {
+        let names: Vec<_> = self.files.keys().collect();
+        image(self.files.get(name).unwrap_or_else(|| panic!("{names:?}")))
+    }
+
+    /// The names that each `rasterize` gives in the result.
+    pub fn results(&self, dir: &Dir) -> Vec<Vec<String>> {
+        let results = self.ended.results.iter().filter_map(|result| match result {
+            StageResult::Rasterize(names) => Some(names),
+            _ => None,
+        });
+        let before = dir.0.to_str().unwrap();
+        // Windows takes both between the two.
+        let name = |name: &String| {
+            let name = name.strip_prefix(before).unwrap();
+            name.trim_start_matches(['/', '\\']).to_owned()
+        };
+        results
+            .map(|names| names.iter().map(name).collect())
+            .collect()
+    }
+}
+
+fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
+    let names = dir.names().into_iter();
+    let files = names.filter(|name| dir.0.join(name).is_file());
+    files
+        .map(|name| (name.clone(), std::fs::read(dir.0.join(name)).unwrap()))
+        .collect()
+}
+
+pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
+    let input = Input::of(text.as_bytes());
+    let plan = input.plan();
+    let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
+    let warnings = Mutex::new(engine.warnings().to_vec());
+    let tell = |message: Message<'_>| {
+        if let Message::Warning(text) = message {
+            warnings.lock().unwrap().push(text.to_owned());
+        }
+    };
+    let interrupted = || interrupted().then_some(Signal::Interrupt);
+    let (pool, files) = (pool(way.threads), OutputFiles::new(false, None).unwrap());
+    let ended = run(engine, &pool, &files, |settings| {
+        settings.budget = way.budget;
+        settings.keep_going = way.keep_going;
+        settings.interrupted = &interrupted;
+        settings.tell = &tell;
+    });
+    Made {
+        ended,
+        warnings: warnings.into_inner().unwrap(),
+        files: files_of(dir),
+    }
+}
+
+/// The two that differ most, for the many cases of a test that has to be fast.
+pub const FAR: [Way; 2] = [WAYS[0], WAYS[3]];
+
+fn in_two_ways(text: &dyn Fn(&Dir) -> String) -> Made {
+    in_ways(&FAR, text)
+}
+
+/// The files that a document gives in each way, which are the same bytes.
+fn in_ways(ways: &[Way], text: &dyn Fn(&Dir) -> String) -> Made {
+    let mut first: Option<Made> = None;
+    for &way in ways {
+        let dir = Dir::new();
+        let made = made(&text(&dir), &dir, way, &|| false).well();
+        if let Some(first) = &first {
+            assert!(made.files == first.files, "{way:?}");
+            continue;
+        }
+        let mut listed: Vec<_> = made.results(&dir).concat();
+        listed.sort();
+        let rasters = made.files.keys().filter(|name| name.ends_with(".tif"));
+        assert!(rasters.eq(&listed), "{listed:?}");
+        first = Some(made);
+    }
+    first.unwrap()
+}
+
+/// The document of a case without the stages that this engine does not run yet.
+fn document(id: &str, dir: &Dir) -> String {
+    let text = corpus::text(id, dir.0.to_str().unwrap());
+    let mut document: Value = serde_json::from_str(&text).unwrap();
+    let stages = document["pipeline"].as_array_mut().unwrap();
+    stages.retain(|stage| stage["algoname"] != "write_las");
+    document.to_string()
+}
+
+/// The files of a case, against those that lasR wrote. Gives the cells of each band
+/// that were not compared.
+fn is_case(id: &str, ways: &[Way]) -> (Made, BTreeMap<String, Vec<usize>>) {
+    let made = in_ways(ways, &|dir| document(id, dir));
+    let case = Manifest::load().case(id);
+    let names = std::fs::read_dir(&case.dir).unwrap();
+    let names = names.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+    let mut skipped = BTreeMap::new();
+    for name in names.filter_map(|name| name.strip_suffix(".tif.json").map(str::to_owned)) {
+        let file = format!("{name}.tif");
+        let cells = is_as_lasr(&case, &file, &made.image(&file));
+        skipped.insert(file, cells);
+    }
+    let rasters = made.files.keys().filter(|name| name.ends_with(".tif"));
+    assert!(rasters.eq(skipped.keys()), "{id}: {:?}", skipped.keys());
+    (made, skipped)
+}
+
+/// The rasters that `corpus` compares with lasR's, and where a deviation names cells
+/// with those of one chunk.
+fn is_as_in_corpus(cases: &[corpus::Known], ways: &[Way]) {
+    for (id, file, skipped) in cases {
+        let (made, cells) = is_case(id, ways);
+        assert_eq!(cells[*file], *skipped, "{id}");
+        let store = corpus::Run::of(id).merged();
+        assert!(made.image(file) == Image::of(&store), "{id}");
+    }
+}
+
+#[test]
+fn the_files_of_the_cases_are_those_of_lasr() {
+    is_as_in_corpus(CASES, &FAR);
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_files_of_the_cases_are_those_of_lasr() {
+    is_as_in_corpus(LARGE_CASES, &WAYS);
+    is_as_in_corpus(CASES, &WAYS);
+}
+
+/// Cases whose rasters lasR's cells alone say.
+fn is_lasr(ids: &[&str], ways: &[Way]) {
+    for id in ids {
+        let (_, skipped) = is_case(id, ways);
+        // Ties of a mode, and moments that lasR rounds (V26, V44): lasr-algo has the
+        // tests of these values.
+        let named: usize = match *id {
+            "rasterize_metrics_sparse" => 18,
+            "rasterize_all_metrics" => 1985,
+            _ => 0,
+        };
+        assert_eq!(skipped.values().flatten().sum::<usize>(), named, "{id}");
+    }
+}
+
+#[test]
+fn filters_metrics_and_files_of_chunks_are_those_of_lasr() {
+    is_lasr(
+        &[
+            "rasterize_metrics_sparse",
+            "rasterize_extrabytes_filter",
+            "rasterize_cell_lines_per_chunk",
+            "rasterize_ept_per_chunk",
+            "crs_wkt1_compound",
+            "crs_none",
+        ],
+        &FAR,
+    );
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_filters_metrics_and_files_of_chunks_are_those_of_lasr() {
+    is_lasr(
+        &[
+            "rasterize_metrics",
+            "rasterize_all_metrics",
+            "rasterize_default_value",
+            "rasterize_streaming_metrics",
+            "rasterize_streaming_filter",
+            "rasterize_dsm",
+            "rasterize_window",
+            "rasterize_per_chunk",
+            "rasterize_per_chunk_empty",
+            "rasterize_tags",
+            "processing_nested",
+        ],
+        &WAYS,
+    );
+}
+
+/// The document of a pipeline over the two sources whose scales differ.
+fn over_scales(catalog: Value, stages: Value) -> String {
+    over(["coarse.las", "fine.las"], catalog, stages)
+}
+
+fn over(files: [&str; 2], catalog: Value, stages: Value) -> String {
+    let files = files.map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let text = super::made::text(&files, &catalog, &stages);
+    String::from_utf8(text).unwrap()
+}
+
+/// DM-29: the cell of a point is that of the X and Y of its source also after stages
+/// that take points out, in chunks that stream and in chunks that are loaded.
+#[test]
+fn the_places_of_the_sources_stay_with_the_points() {
+    for method in [json!(["count", "max"]), json!(["count", "z_mean"])] {
+        let filtered = |chunk: f64, by_stage: bool| {
+            let made = in_two_ways(&|dir| {
+                let mut stages = vec![
+                    json!({"algoname": "filter", "filter": ["gpstime >= 9"]}),
+                    json!({"algoname": "rasterize", "res": 2, "window": 2, "method": method,
+                        "output": dir.text("a.tif")}),
+                ];
+                if by_stage {
+                    stages.remove(0);
+                    stages[0]["filter"] = json!(["gpstime < 9"]);
+                }
+                over_scales(json!({"chunk": chunk}), json!(stages))
+            });
+            made.image("a.tif")
+        };
+        let of = |files, before: &[Value]| {
+            in_two_ways(&|dir| {
+                let stage = json!({"algoname": "rasterize", "res": 2, "window": 2,
+                    "method": method, "output": dir.text("a.tif")});
+                over(
+                    files,
+                    json!({"chunk": 10}),
+                    json!([before, &[stage]].concat()),
+                )
+            })
+        };
+        let all = of(["coarse.las", "fine.las"], &[]);
+        // The same points, read by nodes, and with other attributes.
+        let nodes = of(["coarse.las", "fine.copc.laz"], &[]);
+        assert!(all.files == nodes.files, "{method}");
+        let changes = [
+            json!({"algoname": "add_rgb"}),
+            json!({"algoname": "remove_attribute", "name": "Intensity"}),
+            json!({"algoname": "edit_attribute", "attribute": "UserData", "value": 1}),
+        ];
+        let changed = of(["coarse.las", "fine.las"], &changes);
+        assert!(all.files == changed.files, "{method}");
+        let chunks = filtered(10.0, false);
+        assert!(chunks == filtered(0.0, false), "{method}");
+        assert!(chunks == filtered(10.0, true), "{method}");
+        let count = |image: &Image| {
+            let cells = image.bands[0].1.iter();
+            cells.filter(|&&n| n > 0.0).sum::<f32>()
+        };
+        assert!(count(&chunks) > 0.0);
+        assert!(count(&chunks) < count(&all.image("a.tif")), "{method}");
+    }
+}
+
+/// Several tiles of cells, with the least of memory and with enough.
+#[test]
+fn a_raster_that_does_not_fit_uses_a_scratch_file() {
+    for (method, chunk) in [(json!(["max", "count"]), 7.0), (json!(["z_mean"]), 11.0)] {
+        let made = in_two_ways(&|dir| {
+            let stage = json!({"algoname": "rasterize", "res": 0.0125, "window": 0.0125,
+                "method": method, "output": dir.text("a.tif")});
+            over_scales(json!({"chunk": chunk}), json!([stage]))
+        });
+        let image = made.image("a.tif");
+        assert!(
+            image.size[0] > 2048 && image.size[1] > 512,
+            "{:?}",
+            image.size
+        );
+        assert!(image.bands[0].1.iter().any(|&v| v != -9999.0));
+        assert_eq!(made.files.len(), 1, "a scratch file is left");
+    }
+}
+
+/// Two rasters of the run and one for each chunk, in one pipeline.
+#[test]
+fn a_pipeline_can_have_several_rasters() {
+    let made = in_two_ways(&|dir| {
+        let raster = |name: &str, method: &str| {
+            json!({"algoname": "rasterize", "res": 5, "window": 5, "method": [method],
+                "output": dir.text(name)})
+        };
+        let stages = [
+            raster("a.tif", "count"),
+            raster("*_b.tif", "max"),
+            raster("c.tif", "z_mean"),
+        ];
+        over_scales(json!({"chunk": 10}), json!(stages))
+    });
+    let total = |image: Image| {
+        let cells = image.bands[0].1.iter();
+        cells.filter(|&&n| n > 0.0).sum::<f32>()
+    };
+    assert!(total(made.image("a.tif")) > 0.0);
+    assert!(made.files.keys().any(|name| name.ends_with("_b.tif")));
+    assert!(made.files.contains_key("c.tif"));
+}
+
+/// D269 and OQ-212: what a failed chunk would have given is not in the raster of the
+/// run, and a run of which nothing is known writes none.
+#[test]
+fn a_chunk_that_fails_leaves_nothing_in_the_raster() {
+    let source = std::fs::read(golden::path("tests/data/synthetic/edges/tiles/east.las")).unwrap();
+    for method in ["count", "z_mean"] {
+        for fails in [0, 1, 2] {
+            let dir = Dir::new();
+            let input = Dir::new();
+            // The last record is cut off: a chunk that fails late.
+            let names = [("w.las", fails > 1), ("e.las", fails > 0)].map(|(name, cut)| {
+                let which = if name == "w.las" { "west" } else { "east" };
+                let mut bytes = if which == "east" {
+                    source.clone()
+                } else {
+                    std::fs::read(data("synthetic/edges/tiles/west.las")).unwrap()
+                };
+                let path = input.text(name);
+                std::fs::write(&path, &bytes).unwrap();
+                if cut {
+                    bytes.truncate(bytes.len() - 5);
+                }
+                (path, bytes)
+            });
+            let output = dir.text("a.tif");
+            std::fs::write(&output, "before").unwrap();
+            let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+                "method": [method], "output": output});
+            let files: Vec<_> = names.iter().map(|(path, _)| path.clone()).collect();
+            let text = super::made::text(&files, &json!({}), &json!([stage]));
+            let made_input = Input::of(&text);
+            let plan = made_input.plan();
+            // Cut only now, so that the catalog takes them.
+            for (path, bytes) in &names {
+                std::fs::write(path, bytes).unwrap();
+            }
+            let (pool, files) = (pool(2), OutputFiles::new(false, None).unwrap());
+            let warnings = Mutex::new(Vec::new());
+            let tell = |message: Message<'_>| {
+                if let Message::Warning(text) = message {
+                    warnings.lock().unwrap().push(text.to_owned());
+                }
+            };
+            let ended = run(Engine::new(&plan).unwrap(), &pool, &files, |settings| {
+                settings.keep_going = true;
+                settings.tell = &tell;
+            });
+            assert_eq!(ended.message, None);
+            // The west chunk has a buffer for a mean, from the east tile.
+            let fails = if method == "z_mean" {
+                2 * fails.min(1)
+            } else {
+                fails
+            };
+            assert_eq!(ended.failed.len(), fails, "{method}");
+            let written = std::fs::read(&output).unwrap();
+            if fails == 2 {
+                assert_eq!(written, b"before");
+                let warnings = warnings.into_inner().unwrap();
+                let told = |w: &String| w.contains("was not written");
+                assert_eq!(
+                    warnings.iter().filter(|w| told(w)).count(),
+                    1,
+                    "{warnings:?}"
+                );
+                continue;
+            }
+            // The west tile has points 1 cm beyond the edge, and none further east.
+            let image = image(&written);
+            let [west, _, res] = image.origin;
+            let edge = plan
+                .chunks()
+                .get(1)
+                .unwrap()
+                .core()
+                .bounds()
+                .unwrap()
+                .xmin();
+            let cells = image.bands[0].1.iter().enumerate();
+            let east = cells.filter(|&(i, &value)| {
+                let col = i as u64 % image.size[0];
+                value != -9999.0 && west + res * (col as f64 - 1.0) > edge
+            });
+            assert_eq!(east.count() == 0, fails == 1, "{method}");
+        }
+    }
+}
+
+/// A signal ends the run also while the raster is written, and what had the name of
+/// the file stays.
+#[test]
+fn an_interrupted_run_leaves_no_raster() {
+    let calls = AtomicU32::new(0);
+    let of = |most: u32| {
+        let dir = Dir::new();
+        let output = dir.text("a.tif");
+        std::fs::write(&output, "before").unwrap();
+        let stage = json!({"algoname": "rasterize", "res": 0.02, "window": 0.02,
+            "method": ["max"], "output": output});
+        let text = over_scales(json!({}), json!([stage]));
+        calls.store(0, Ordering::Relaxed);
+        let stop = || calls.fetch_add(1, Ordering::Relaxed) >= most;
+        let made = made(&text, &dir, WAYS[0], &stop);
+        assert_eq!(made.files.len(), 1);
+        (made, calls.load(Ordering::Relaxed))
+    };
+    let (all, asked) = of(u32::MAX);
+    assert_ne!(all.well().files["a.tif"], b"before");
+    // The last of the calls are those of the writer, one for each tile.
+    for most in [0, asked / 2, asked.saturating_sub(3)] {
+        let (made, _) = of(most);
+        assert!(made.ended.message.is_some(), "{most} of {asked}");
+        assert_eq!(made.files["a.tif"], b"before");
+    }
+}
+
+/// D269: what a chunk that streams has merged could not be taken back, so that with
+/// `--keep-going` a chunk that fails after its last point, or as it commits, has added
+/// nothing yet.
+#[test]
+fn a_chunk_that_fails_late_leaves_nothing_in_the_raster() {
+    let raster = |fails: Option<(&'static str, usize)>, method: &str| {
+        let dir = Dir::new();
+        let stages = json!([
+            {"algoname": "rasterize", "res": 5, "window": 5, "method": [method],
+             "output": dir.text("a.tif")},
+            {"algoname": "filter", "filter": ["Z < 0"]}]);
+        let input = Input::new(&super::made::tiles(), &json!({}), &stages);
+        let plan = input.plan();
+        let call = |call: &'static str, chunk: Option<&StageChunk<'_>>| match chunk {
+            Some(chunk) if fails == Some((call, chunk.plan().place())) => {
+                Err(Error::Stage("it fails".into()))
+            }
+            _ => Ok(()),
+        };
+        let engine = super::made::hooked(&plan, Needs::default(), &call);
+        let (pool, files) = (pool(2), OutputFiles::new(false, None).unwrap());
+        let ended = run(engine, &pool, &files, |settings| settings.keep_going = true);
+        assert_eq!(ended.message, None);
+        assert_eq!(ended.failed.len(), usize::from(fails.is_some()));
+        let image = image(&std::fs::read(dir.0.join("a.tif")).unwrap());
+        // By the side of the edge between the tiles, but for the cells at it.
+        let mut sides = [0, 0];
+        for (i, &value) in image.bands[0].1.iter().enumerate() {
+            let west = image.origin[0] + 5.0 * (i as u64 % image.size[0]) as f64;
+            if value != -9999.0 && !(1095.0..=1100.0).contains(&west) {
+                sides[usize::from(west > 1100.0)] += 1;
+            }
+        }
+        sides
+    };
+    for method in ["count", "z_mean"] {
+        let [west, east] = raster(None, method);
+        assert!(west > 0 && east > 0);
+        for call in ["take", "end", "commit"] {
+            assert_eq!(
+                raster(Some((call, 0)), method),
+                [0, east],
+                "{method}, {call}"
+            );
+            assert_eq!(
+                raster(Some((call, 1)), method),
+                [west, 0],
+                "{method}, {call}"
+            );
+        }
+    }
+}
+
+/// FX-14, and bands of several attributes: a cell whose points the filter rejects all
+/// has the default in every band, one without points none; each band is that of a
+/// raster of its own.
+#[test]
+fn the_default_and_the_attribute_of_each_band() {
+    let of = |methods: &[&str], filter: &str| {
+        let made = in_two_ways(&|dir| {
+            let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+                "method": methods, "filter": [filter], "default_value": -1,
+                "output": dir.text("a.tif")});
+            let text = super::made::text(&super::made::tiles(), &json!({}), &json!([stage]));
+            String::from_utf8(text).unwrap()
+        });
+        made.image("a.tif").bands
+    };
+    let methods = ["z_mean", "gpstime_mean", "count", "z_sum"];
+    let bands = of(&methods, "Z > 110");
+    let every = of(&methods, "");
+    for (band, method) in methods.iter().enumerate() {
+        // With a mean beside it, so that a count does not stream (FX-13).
+        assert!(
+            bands[band] == of(&[method, "z_mean"], "Z > 110")[0],
+            "{method}"
+        );
+        let defaults = bands[band].1.iter().zip(&every[band].1);
+        let mut found = 0;
+        for (&value, &whole) in defaults {
+            assert_eq!(value == -9999.0, whole == -9999.0, "{method}");
+            found += usize::from(value == -1.0);
+        }
+        assert!(found > 0, "{method}");
+    }
+    assert!(bands[0].1 != bands[1].1);
+}
+
+/// IO-56: the file that describes the old raster goes with it.
+#[test]
+fn a_new_raster_takes_the_statistics_of_the_old_one_away() {
+    for name in ["a.tif", "*_b.tif"] {
+        let dir = Dir::new();
+        for old in ["a.tif", "west_b.tif", "east_b.tif", "other.tif"] {
+            std::fs::write(dir.0.join(format!("{old}.aux.xml")), "old").unwrap();
+        }
+        let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+            "method": ["max"], "output": dir.text(name)});
+        let text = super::made::text(&super::made::tiles(), &json!({}), &json!([stage]));
+        let text = String::from_utf8(text).unwrap();
+        let made = made(&text, &dir, WAYS[0], &|| false).well();
+        assert_eq!(made.warnings, [""; 0]);
+        let expected: &[&str] = if name == "a.tif" {
+            &[
+                "a.tif",
+                "east_b.tif.aux.xml",
+                "other.tif.aux.xml",
+                "west_b.tif.aux.xml",
+            ]
+        } else {
+            &[
+                "a.tif.aux.xml",
+                "east_b.tif",
+                "other.tif.aux.xml",
+                "west_b.tif",
+            ]
+        };
+        assert!(made.files.keys().eq(expected), "{:?}", made.files.keys());
+    }
+}
+
+/// EN-46 and EN-47: a chunk without points has a raster of no-data, one that was
+/// stopped has none, and a run of which every chunk was stopped has none either.
+#[test]
+fn chunks_that_are_stopped_give_no_raster() {
+    let of = |name: &str, west: f64, east: f64| {
+        let made = in_two_ways(&|dir| {
+            let stages = json!([
+                {"algoname": "stop_if", "condition": "outside_bbox", "xmin": west,
+                 "ymin": 2000, "xmax": east, "ymax": 2100},
+                {"algoname": "filter", "filter": ["Z > 0"]},
+                {"algoname": "rasterize", "res": 5, "window": 5, "method": ["max"],
+                 "output": dir.text(name)}]);
+            let text = super::made::text(&super::made::tiles(), &json!({}), &stages);
+            String::from_utf8(text).unwrap()
+        });
+        let empty = |name: &String| {
+            let image = made.image(name);
+            image.bands[0].1.iter().all(|&v| v == -9999.0)
+        };
+        let files = made.files.keys();
+        files
+            .map(|name| (name.clone(), empty(name)))
+            .collect::<Vec<_>>()
+    };
+    let empty = |name: &str| vec![(name.to_owned(), true)];
+    assert_eq!(of("*_a.tif", 1010.0, 1020.0), empty("west_a.tif"));
+    assert_eq!(of("a.tif", 1010.0, 1020.0), empty("a.tif"));
+    assert_eq!(of("*_a.tif", 0.0, 1.0), []);
+    assert_eq!(of("a.tif", 0.0, 1.0), []);
+}
+
+/// A name that GDAL would read as the text of a VRT (IO-58).
+#[cfg(unix)]
+#[test]
+fn a_vrt_whose_files_gdal_would_not_find_is_refused_before_the_run() {
+    for name in ["a<VRTDataset.vrt", "a<VRTDataset/a.vrt"] {
+        let dir = Dir::new();
+        let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+            "method": ["max"], "output": dir.text(name)});
+        let input = Input::new(&super::made::tiles(), &json!({}), &json!([stage]));
+        let refused = Engine::new(&input.plan()).err().unwrap().to_string();
+        assert!(refused.contains("needs another name"), "{refused}");
+        assert!(dir.names().is_empty());
+    }
+}
+
+/// What can be known before the run is refused before it.
+#[test]
+fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
+    for (name, res, why) in [
+        ("a.tif", 1e-7, "cells"),
+        ("*_a.tif", 1e-7, "cells"),
+        ("a.vrt", 1e-7, "cells"),
+        ("*_a.vrt", 5.0, "no tag"),
+        ("{XMIN}.VRT", 5.0, "no tag"),
+        ("a.asc", 5.0, ".tif"),
+        ("a", 5.0, ".tif"),
+    ] {
+        let dir = Dir::new();
+        let stage = json!({"algoname": "rasterize", "res": res, "window": res,
+            "method": ["max"], "output": dir.text(name)});
+        let input = Input::new(&super::made::tiles(), &json!({}), &json!([stage]));
+        // The names of files are looked at with the plan, the rest with the stages.
+        let refused = match input.try_plan() {
+            Ok(plan) => Engine::new(&plan).err().unwrap().to_string(),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            refused.contains("rasterize") && refused.contains(why),
+            "{refused}"
+        );
+        assert!(dir.names().is_empty());
+    }
+}

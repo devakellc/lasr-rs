@@ -308,10 +308,7 @@ fn plans_of_other_pipelines() {
             let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..], form].concat());
             let error = String::from_utf8(output.stderr).unwrap();
             assert_eq!(output.status.code(), Some(0), "{error}");
-            // `lasr run` refuses the stage, and a plan of it is of use.
-            assert!(error.contains("stage 3, 'rasterize': "), "{error}");
-            assert!(error.contains("does not run this stage yet"), "{error}");
-            assert_eq!(error.lines().count(), 1, "{error}");
+            assert_eq!(error, "");
             let printed = String::from_utf8(output.stdout).unwrap();
             let path = golden.join(format!("{name}.{end}"));
             if bless {
@@ -699,4 +696,24 @@ fn a_closed_standard_output() {
         assert_eq!(output.status.code(), Some(1));
         assert_eq!(output.stderr, b"");
     }
+}
+
+/// `lasr run` refuses a stage that is not built, and a plan of it is of use.
+#[test]
+fn a_stage_that_is_not_built_is_a_warning() {
+    let scratch = Scratch::new();
+    let west = data().join("synthetic/edges/tiles/west.las");
+    fs::copy(west, scratch.0.join("west.las")).unwrap();
+    let text = r#"{"pipeline": [
+        {"algoname": "build_catalog", "files": ["west.las"]},
+        {"algoname": "reader"},
+        {"algoname": "rasterize", "uid": "r", "res": 4, "method": ["max"]},
+        {"algoname": "transform_with", "connect": "r"}]}"#;
+    let file = scratch.write("pipeline.json", text);
+    let output = lasr(&scratch.0, &["plan", &file]);
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{error}");
+    assert!(error.contains("stage 4, 'transform_with': "), "{error}");
+    assert!(error.contains("does not run this stage yet"), "{error}");
+    assert_eq!(error.lines().count(), 1, "{error}");
 }

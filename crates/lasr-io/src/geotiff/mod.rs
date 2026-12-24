@@ -171,7 +171,8 @@ impl GeoTiffPlan {
     /// wait for a disk; the tiles are compressed on `pool`, at most `at_once`
     /// read and not written yet at a time. Twice the threads of the pool keep
     /// all of them at work. Neither changes a byte of the file. On a thread of
-    /// `pool` itself it works too, and holds up what else the pool does.
+    /// `pool` itself it works too, and holds up what else the pool does. `None` is
+    /// the global pool of rayon.
     ///
     /// # Errors
     ///
@@ -179,10 +180,10 @@ impl GeoTiffPlan {
     /// than the plan's, a fault of the caller. The output is then incomplete, and GDAL may read
     /// it as a raster without data all the same: it must not get the name of
     /// the raster.
-    pub fn write<W: Write + Seek>(
+    pub fn write<'p, W: Write + Seek>(
         &self,
         cells: &dyn ReadTiles,
-        pool: &ThreadPool,
+        pool: impl Into<Option<&'p ThreadPool>>,
         at_once: usize,
         out: W,
     ) -> Result<(W, GeoTiffSummary), Error> {
@@ -198,8 +199,10 @@ impl GeoTiffPlan {
             error,
         };
         let mut writer = Writer::create(&self.directory, self.tiles, out).map_err(failed)?;
-        self.compress(cells, pool, at_once.max(1), &mut |tile| writer.write(tile))
-            .map_err(failed)?;
+        self.compress(cells, pool.into(), at_once.max(1), &mut |tile| {
+            writer.write(tile)
+        })
+        .map_err(failed)?;
         writer.finish(&self.directory).map_err(failed)
     }
 
@@ -220,20 +223,24 @@ impl GeoTiffPlan {
     fn compress(
         &self,
         cells: &dyn ReadTiles,
-        pool: &ThreadPool,
+        pool: Option<&ThreadPool>,
         at_once: usize,
         write: &mut dyn FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
         // A thread of the pool that waited for the others could be the one
         // they wait for: it works for them instead.
-        let of_pool = pool.current_thread_index().is_some();
+        let of_pool = pool.map_or_else(
+            rayon::current_thread_index,
+            ThreadPool::current_thread_index,
+        );
+        let of_pool = of_pool.is_some();
         let (done, results) = mpsc::channel::<(u64, thread::Result<Box<Slot>>)>();
         let mut free: Vec<Box<Slot>> = Vec::new();
         let mut made = 0;
         // The tiles that wait for one before them; `None` for one left out.
         let mut ready: BTreeMap<u64, Option<Box<Slot>>> = BTreeMap::new();
         let (mut read, mut written) = (0, 0);
-        pool.in_place_scope(|scope| {
+        in_scope(pool, |scope| {
             while written < self.tiles {
                 // A tile left out holds nothing: its place alone is kept, for
                 // no more of them than twice the tiles held.
@@ -275,7 +282,7 @@ impl GeoTiffPlan {
                             match results.try_recv() {
                                 Ok(result) => break result,
                                 Err(_) => {
-                                    if pool.yield_now() != Some(rayon::Yield::Executed) {
+                                    if rayon::yield_now() != Some(rayon::Yield::Executed) {
                                         thread::yield_now();
                                     }
                                 }
@@ -294,6 +301,17 @@ impl GeoTiffPlan {
             }
             Ok(())
         })
+    }
+}
+
+/// Runs `body` on this thread, which gives jobs to the pool through the scope.
+fn in_scope<'scope, T>(
+    pool: Option<&ThreadPool>,
+    body: impl FnOnce(&rayon::Scope<'scope>) -> T,
+) -> T {
+    match pool {
+        Some(pool) => pool.in_place_scope(body),
+        None => rayon::in_place_scope(body),
     }
 }
 

@@ -11,10 +11,10 @@
 //! - [`Patch`] holds what a chunk, or a batch of it, gives to the cells, and
 //!   [`Store`] merges the patches in any order (DM-32, IO-57). What writes the
 //!   raster reads the store tile by tile ([`lasr_core::ReadTiles`]).
-//! - [`SourcePlaces`] keeps the coordinates that the sources give, which decide
-//!   on a cell, once the points are converted (DM-14, D136).
-//!
-//! Nothing here reads a point or evaluates a metric.
+//! - [`Cloud`] makes patches of the points of a cloud, with the metrics of a
+//!   `rasterize` (FX-13 to FX-15).
+//! - [`RasterWindow`] is what a stage gives to the later ones of a chunk that connect
+//!   to it (EN-32).
 //!
 //! The windows, the mask of a circle and the grid of a run with queries are
 //! those of lasR at `c16f7aa9` (GPL-3.0; see `THIRD_PARTY.md`):
@@ -23,13 +23,15 @@
 //! with the differences V8, V21, V161, V162 and V287.
 
 mod cells;
+mod cloud;
 mod patch;
-mod places;
 mod store;
 #[cfg(test)]
 mod tests;
+mod window;
 
-pub use cells::{Block, ChunkCells, FileCells, MergedCells, Rank};
+pub use cells::{Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
+pub use cloud::{Cloud, Metrics};
 pub use patch::{Merge, Patch};
-pub use places::SourcePlaces;
 pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store, store_memory};
+pub use window::RasterWindow;

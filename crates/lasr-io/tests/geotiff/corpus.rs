@@ -121,6 +121,7 @@ fn the_crs_of_a_raster_is_that_of_its_source() {
         let crs = las_crs(&format!("synthetic/crs/{name}.las"));
         let raster = raster(&case, file);
         let found = read(&write(&raster, crs.as_ref()), |tiff| tiff.keys());
+        let found = found.map(|bytes| lasr_core::crs::GeoKeyDirectory::parse(&bytes).unwrap());
         let code = |keys: &[u16]| {
             let found = found.as_ref()?;
             keys.iter().find_map(|&k| found.code(k)).map(u64::from)

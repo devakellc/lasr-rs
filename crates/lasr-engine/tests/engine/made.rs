@@ -11,7 +11,7 @@ use lasr_engine::engine::{Ended, Engine, Execute, Needs, Own, Settings, StageChu
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Operation, Pipeline};
 use lasr_engine::plan;
-use lasr_engine::reads::{ReadPlan, ReadSettings};
+use lasr_engine::reads::{ReadError, ReadPlan, ReadSettings};
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::{Error, Ordered, Pool};
 use lasr_io::ept::MissingUnits;
@@ -95,11 +95,15 @@ impl Input {
     }
 
     pub fn plan(&self) -> ReadPlan<'_> {
+        self.try_plan().unwrap()
+    }
+
+    pub fn try_plan(&self) -> Result<ReadPlan<'_>, ReadError> {
         let settings = ReadSettings {
             allow_missing: self.missing,
             ..ReadSettings::default()
         };
-        ReadPlan::new(&self.pipeline, &self.catalog, &self.sources, settings, &[]).unwrap()
+        ReadPlan::new(&self.pipeline, &self.catalog, &self.sources, settings, &[])
     }
 }
 

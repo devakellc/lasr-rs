@@ -370,3 +370,72 @@ fn what_a_store_takes() {
     assert_eq!(bits(2), [2, 1]);
     assert_eq!(bits(3), of([1.0, 3.0]));
 }
+
+/// A patch that takes another in, with what it gives back, is worth the two.
+#[test]
+fn a_patch_takes_another_in() {
+    let chunks = chunks(&[[0.0, 0.0, 700.0, 700.0]]);
+    let (grid, cells) = cells(&chunks);
+    let bands = RULES[..3]
+        .iter()
+        .map(|&(name, rule)| (name.to_owned(), rule));
+    let layout = Layout::new(grid, bands).unwrap();
+    let points = |salt: u64| {
+        // Around the corner of four tiles; every second cell of one is in the other.
+        let of = |i: u64| {
+            let n = seed(salt, i, 0, 0);
+            let [row, col] = [n % 40, n / 40 % 40].map(|v| 490 + v as u32);
+            (Cell { row, col }, (n / 1600 % 100) as f32 - 50.0)
+        };
+        (0..900).map(of).collect::<Vec<_>>()
+    };
+    let filled = |mut patch: Patch, points: &[(Cell, f32)]| {
+        for &(cell, value) in points {
+            if let Some(slot) = patch.slot(cell) {
+                (0..3).for_each(|band| patch.add(band, slot, value));
+            }
+        }
+        patch
+    };
+    let of_cells = |points: &[(Cell, f32)]| {
+        let patch = Patch::of_cells(&layout, points.iter().map(|&(cell, _)| cell).collect());
+        filled(patch, points)
+    };
+    let raster = |patches: &[&Patch]| {
+        let store = Store::in_memory(layout.clone());
+        for patch in patches {
+            store.merge(&cells[0], patch).unwrap();
+        }
+        let mut out = Vec::new();
+        for (band, tile) in (0..3).flat_map(|b| (0..4).map(move |t| (b, t))) {
+            let tile = Tile {
+                row: tile / 2,
+                col: tile % 2,
+            };
+            let mut values = vec![NODATA; TILE_CELLS];
+            store.read_tile(band, tile, &mut values).unwrap();
+            out.extend(values);
+        }
+        out
+    };
+    let (one, other) = (points(1), points(2));
+    let block = |side: u32| Block {
+        rows: 490..490 + side,
+        cols: 490..490 + side,
+    };
+    let inside = |points: &[(Cell, f32)], side: u32| {
+        let ends = 490 + side;
+        let points = points.iter().filter(|(c, _)| c.row < ends && c.col < ends);
+        points.copied().collect::<Vec<_>>()
+    };
+    for side in [40, 30] {
+        let first = filled(Patch::of_block(&layout, block(side)), &inside(&one, side));
+        let second = of_cells(&other);
+        let mut both = first.clone();
+        let rest = both.absorb(&layout, &second);
+        assert_eq!(rest.is_none(), side == 40);
+        let patches: Vec<_> = [&both].into_iter().chain(&rest).collect();
+        assert!(raster(&patches) == raster(&[&first, &second]), "{side}");
+        assert!(raster(&[&both]) != raster(&[&first]));
+    }
+}

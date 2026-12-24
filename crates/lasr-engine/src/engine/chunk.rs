@@ -162,8 +162,8 @@ impl<'e> Work<'e, '_, '_> {
         read: u64,
     ) -> StageChunk<'a> {
         let memory = &self.plan.descriptions()[stage].memory;
-        let area = match memory.per_area > 0.0 {
-            true => memory.per_area * self.plan.area_at(stage, running.plan()),
+        let area = match memory.product_per_area > 0.0 {
+            true => memory.product_per_area * self.plan.area_at(stage, running.plan()),
             false => 0.0,
         };
         StageChunk {
@@ -424,6 +424,12 @@ impl<'e> Stages for Work<'e, '_, '_> {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
             ));
+        }
+        // Nothing of the chunk can fail any more (D269).
+        for (stage, state) in states.iter_mut().enumerate() {
+            let Some(state) = state else { continue };
+            let of = self.of(chunk, stage, None, &warnings, read);
+            self.timed(stage, &mut counted[stage], || state.merge(&of))?;
         }
         self.telling.stages(place, &counted);
         let warnings = std::mem::take(&mut *lock(&warnings));

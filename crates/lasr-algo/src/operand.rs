@@ -70,6 +70,16 @@ impl Operand {
         })
     }
 
+    /// The values of single points of a cloud, those that [`read`](Self::read)
+    /// gives.
+    pub fn of<'c>(&self, cloud: &'c PointCloud) -> ValueOf<'c> {
+        ValueOf {
+            cloud,
+            id: cloud.schema().find(&self.name),
+            absolute: self.absolute,
+        }
+    }
+
     /// Writes the values of the points `start..start + out.len()` into
     /// `out`.
     ///
@@ -88,6 +98,38 @@ impl Operand {
             for v in out {
                 *v = v.abs();
             }
+        }
+    }
+}
+
+/// Reads the values of an operand point by point.
+#[derive(Clone, Copy, Debug)]
+pub struct ValueOf<'c> {
+    cloud: &'c PointCloud,
+    /// `None` for one that reads as 0.
+    id: Option<AttributeId>,
+    absolute: bool,
+}
+
+impl ValueOf<'_> {
+    /// The value of a point.
+    ///
+    /// # Panics
+    ///
+    /// When the cloud has no such point.
+    #[inline]
+    pub fn point(&self, point: usize) -> f64 {
+        let mut value = [0.0];
+        if let Some(id) = self.id
+            && self.cloud.read_f64(id, point, &mut value).is_err()
+        {
+            // Opaque bytes.
+            return 0.0;
+        }
+        if self.absolute {
+            value[0].abs()
+        } else {
+            value[0]
         }
     }
 }

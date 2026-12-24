@@ -71,8 +71,7 @@ pub trait ReadTiles: Sync {
 /// A raster around a chunk, whatever made it: what a stage that takes the raster of
 /// another looks values up in (EN-32), as `transform_with`, `focal` and `pit_fill` do.
 /// Its bands are counted from 0, and all have the same cells. The window of a chunk of
-/// `rasterize` is one, and so is that of a
-/// file that `load_raster` reads (EN-33).
+/// `rasterize` is one, and so is that of a file that `load_raster` reads (EN-33).
 ///
 /// Cells are counted on the grid of the whole raster, from its north-west corner, also
 /// where the window has not all of them, so that every chunk names a cell alike.
@@ -112,8 +111,8 @@ pub trait RasterView: Send + Sync {
     /// sure (ST-11, ST-13). All cells of the window of a file are complete.
     fn complete(&self) -> [Range<u32>; 2];
 
-    /// Fills `cells` with a block of a band of the raster, row by row from the north, for the
-    /// functions that work on a slice: the [`value`](Self::value) of each cell, and
+    /// Fills `cells` with a block of a band of the raster, row by row from the north, for
+    /// the functions that work on a slice: the [`value`](Self::value) of each cell, and
     /// [`NODATA`] where there is none, also beyond the window.
     ///
     /// # Panics

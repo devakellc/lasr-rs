@@ -196,6 +196,28 @@ impl OutputName {
         }
     }
 
+    /// The names of a VRT and of the raster files that it lists, one for each chunk:
+    /// `<chunk>_<stem>.tif` beside it (IO-58).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`new`](Self::new), and a name with a tag: a run has one VRT.
+    pub fn of_vrt(owner: impl ToString, text: &str) -> Result<(Self, Self), OutputError> {
+        let vrt = Self::new(owner, text)?;
+        if vrt.is_per_chunk() {
+            let reason = "a run writes one VRT, so that its name can hold no * and no tag";
+            return Err(vrt.refused(text, reason));
+        }
+        let start = text.rfind(|c| System::HERE.is_separator(c));
+        let (dir, file) = text.split_at(start.map_or(0, |at| at + 1));
+        let stem = file.rfind('.').map_or(file, |at| &file[..at]);
+        let files = Self {
+            owner: vrt.owner.clone(),
+            text: format!("{dir}*_{stem}.tif"),
+        };
+        Ok((vrt, files))
+    }
+
     /// Whether each chunk has a file of its own.
     pub fn is_per_chunk(&self) -> bool {
         next_tag(&self.text).is_some()
