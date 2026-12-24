@@ -37,7 +37,7 @@ mod records;
 mod region;
 mod stream;
 mod unpack;
-mod writer;
+pub(crate) mod writer;
 
 pub use coordinates::{Conversion, OutOfRange};
 pub use cursor::{Decoded, UnitBatch, UnitCursor};

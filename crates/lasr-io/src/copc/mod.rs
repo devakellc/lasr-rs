@@ -1,4 +1,5 @@
-//! COPC files, read by their hierarchy (5.6, IO-32 to IO-36): a LAZ 1.4 file
+//! COPC files, read by their hierarchy (5.6, IO-32 to IO-36), and written from
+//! the nodes of an octree (5.13, IO-65, IO-69, `write.rs`): a LAZ 1.4 file
 //! whose chunks are the nodes of an octree, with pages that say where each
 //! node is and how many points it holds.
 //!
@@ -22,6 +23,7 @@
 mod file;
 mod hierarchy;
 mod info;
+mod pages;
 mod write;
 
 pub use crate::las::Region;
