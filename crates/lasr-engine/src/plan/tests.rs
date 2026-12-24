@@ -937,14 +937,20 @@ fn a_query_knows_the_earlier_ones_that_it_meets() {
         rectangle([2.0, 0.0, 4.0, 10.0]),
     ];
     let chunks = of(&queries, 0.0);
-    let earlier: Vec<Earlier> = chunks.iter().map(|chunk| chunks.earlier(&chunk)).collect();
+    let earlier: Vec<Earlier> = chunks
+        .iter()
+        .map(|chunk| chunks.earlier(&chunk, |_| true))
+        .collect();
     let empty: Vec<bool> = earlier.iter().map(Earlier::is_empty).collect();
     assert_eq!(empty, [true, true, false]);
     assert!(earlier[2].own(2.0, 5.0) && !earlier[2].own(2.01, 5.0));
+    // The second, whose chunk is the first, is stopped.
+    let third = chunks.iter().find(|chunk| chunk.index() == 3).unwrap();
+    assert!(chunks.earlier(&third, |place| place != 0).is_empty());
     // With a buffer the first reads too, and owns what the header does not tell of.
     let chunks = of(&queries, 2.0);
     let third = chunks.iter().find(|chunk| chunk.index() == 2).unwrap();
-    assert!(chunks.earlier(&third).own(12.0, 5.0));
+    assert!(chunks.earlier(&third, |_| true).own(12.0, 5.0));
     // Many: a circle in each square, and one query over all.
     let circle = |i: u32| Query::Circle {
         x: f64::from(i % 5) * 2.0 + 1.0,
@@ -956,7 +962,7 @@ fn a_query_knows_the_earlier_ones_that_it_meets() {
     queries.push(circle(0));
     let chunks = of(&queries, 0.0);
     let chunk = chunks.iter().find(|chunk| chunk.index() == 25).unwrap();
-    let earlier = chunks.earlier(&chunk);
+    let earlier = chunks.earlier(&chunk, |_| true);
     for at in 0..1600 {
         let [x, y] = [at % 40, at / 40].map(|v| f64::from(v) * 0.25);
         let holds = |i| {

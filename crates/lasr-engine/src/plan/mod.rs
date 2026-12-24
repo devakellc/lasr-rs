@@ -406,9 +406,10 @@ impl Chunks {
     }
 
     /// The queries before that of a chunk which its own meets, and which made a chunk too:
-    /// what tells the core points of the chunk that one of them owns already (DM-32). None
-    /// for chunks that are not of queries.
-    pub(crate) fn earlier(&self, chunk: &Chunk) -> Earlier {
+    /// what tells the core points of the chunk that one of them owns already (DM-32).
+    /// `takes` says of the place of its chunk whether a query takes its points at all
+    /// (D424). None for chunks that are not of queries.
+    pub(crate) fn earlier(&self, chunk: &Chunk, takes: impl Fn(usize) -> bool) -> Earlier {
         let (Cut::Query { queries, boxes }, Some(query)) = (&self.cut, chunk.query()) else {
             return Earlier::default();
         };
@@ -416,9 +417,14 @@ impl Chunks {
         let meeting = boxes.all(chunk::reach_of(&query, 0.0)).into_iter();
         let earlier = meeting.map(|index| index as usize);
         let earlier = earlier.take_while(|&index| index < chunk.index());
-        let around = |index: &usize| chunk::reach_of(&queries[*index], self.buffer.width());
-        let made_one = earlier.filter(|index| self.boxes.any(around(index), |_| true));
-        Earlier::new(made_one.map(|index| queries[index]).collect())
+        // The entries are in the order of the queries, and one without a source has none.
+        let place = |index: &usize| {
+            let of = |entry: &Entry| entry.index as usize;
+            let place = self.entries.partition_point(|entry| of(entry) < *index);
+            (self.entries.get(place).map(of) == Some(*index)).then_some(place)
+        };
+        let earlier = earlier.filter(|index| place(index).is_some_and(&takes));
+        Earlier::new(earlier.map(|index| queries[index]).collect())
     }
 
     /// Whether the chunk of a query reads a source of this box.

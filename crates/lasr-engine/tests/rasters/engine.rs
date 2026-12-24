@@ -214,7 +214,7 @@ pub fn merged(chunks: &Chunks, sources: &[Source], raster: &Raster, how: &How) -
                     let mut points = read(&chunk, sources);
                     let mut cells = cells.of(&chunk).unwrap();
                     if raster.streams() && how.product {
-                        cells = cells.counted_once(chunks, &chunk);
+                        cells = cells.counted_once(chunks, &chunk, |_| true);
                     } else if raster.streams() && chunks.buffer().width() == 0.0 {
                         let mut before = chunks.iter().filter(|c| c.index() < chunk.index());
                         let earlier: Vec<Query> =

@@ -38,6 +38,7 @@ const AUX: &str = ".aux.xml";
 /// The stage.
 pub(super) struct Rasterize<'p, 'c> {
     plan: &'p ReadPlan<'c>,
+    index: usize,
     makes: Makes<'c>,
     crs: Option<Crs>,
     /// The largest edge of the triangles that count, where it says which cells have no
@@ -294,7 +295,9 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             };
             To::Run(Box::new(Merged {
                 cells,
-                neighbours: is_shared.then(|| Neighbours::new(chunks)).flatten(),
+                neighbours: is_shared
+                    .then(|| Neighbours::new(chunks, |place| plan.gets_to(place, index)))
+                    .flatten(),
                 layout,
                 file,
                 path: path.clone(),
@@ -387,6 +390,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         });
         Ok(Some(Self {
             plan,
+            index,
             makes,
             max_edge: max_edge.filter(|&max_edge| max_edge > 0.0),
             says_unsure: says.then(|| setup.name().to_string()),
@@ -409,7 +413,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             To::Run(merged) => {
                 let once = |cells: ChunkCells| match &self.makes {
                     Makes::Metrics(metrics, _) if metrics.streams() => {
-                        cells.counted_once(self.plan.chunks(), chunk)
+                        let takes = |place| self.plan.gets_to(place, self.index);
+                        cells.counted_once(self.plan.chunks(), chunk, takes)
                     }
                     _ => cells,
                 };

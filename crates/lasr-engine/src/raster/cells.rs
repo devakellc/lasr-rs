@@ -822,14 +822,20 @@ pub struct ChunkCells {
 
 impl ChunkCells {
     /// The same, for a metric that streams, where a point that several queries own counts
-    /// for the first of them alone (D403): `chunks` are those of the run. It changes
+    /// for the first of them alone (D403): `chunks` are those of the run, and `takes` says
+    /// by its place whether one gets to the raster and is not stopped (D424). It changes
     /// nothing where only one query gives a cell its value ([`query_of`](Self::query_of)).
     /// Behind a matrix, where a point no longer lies in the query that owns it, a run has
     /// one chunk (D251).
     #[must_use]
-    pub fn counted_once(mut self, chunks: &Chunks, chunk: &Chunk) -> Self {
+    pub fn counted_once(
+        mut self,
+        chunks: &Chunks,
+        chunk: &Chunk,
+        takes: impl Fn(usize) -> bool,
+    ) -> Self {
         if let Taken::Core(earlier) = &mut self.taken {
-            *earlier = chunks.earlier(chunk);
+            *earlier = chunks.earlier(chunk, takes);
         }
         self
     }

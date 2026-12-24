@@ -502,6 +502,58 @@ fn rectangles_that_meet_count_each_point_once() {
     }
 }
 
+/// D424: a query that is stopped before a raster owns none of its points and cells: what it
+/// shares with a later one is that one's, as if the first were not there. Stopped after the
+/// raster it is as if it were not stopped.
+#[test]
+fn a_query_that_is_stopped_owns_nothing() {
+    let file = data("synthetic/pdrf6/dataset.copc.laz");
+    let stop = json!({"algoname": "stop_if", "condition": "chunk_id_below", "index": 2});
+    let count = json!([
+        {"algoname": "rasterize", "res": 2, "window": 2, "method": ["count", "max"]}]);
+    let triangles = json!([
+        {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+        {"algoname": "rasterize", "res": 2, "connect": "t"}]);
+    let both: [&[f64]; 2] = [&[500_018.0, 500_022.0], &[500_037.0, 500_043.0]];
+    let last: [&[f64]; 2] = [&both[0][1..], &both[1][1..]];
+    for stages in [&count, &triangles] {
+        // The values, without their places: the grid is over all queries.
+        let of = |ends: [&[f64]; 2], stop_at: Option<usize>, way: Way| {
+            let dir = Dir::new();
+            let mut all = vec![
+                json!({"algoname": "build_catalog", "files": [file.clone()]}),
+                json!({"algoname": "reader", "xmin": ends[0], "xmax": ends[1],
+                    "ymin": vec![4_400_003.0; ends[0].len()],
+                    "ymax": vec![4_400_027.0; ends[0].len()]}),
+            ];
+            all.extend(stages.as_array().unwrap().iter().cloned());
+            all.last_mut().unwrap()["output"] = json!(dir.text("a.tif"));
+            if let Some(at) = stop_at {
+                all.insert(at.min(all.len()), stop.clone());
+            }
+            let text = json!({ "pipeline": all }).to_string();
+            let made = made(&text, &dir, way, &|| false).well();
+            let bands = made.image("a.tif").bands;
+            let values = bands.into_iter().map(|(name, values)| {
+                let held = values.into_iter().filter(|&v| v != lasr_core::NODATA);
+                let mut held: Vec<f32> = held.collect();
+                held.sort_by(f32::total_cmp);
+                (name, held)
+            });
+            values.collect::<Vec<_>>()
+        };
+        let (whole, alone) = (of(both, None, WAYS[0]), of(last, None, WAYS[0]));
+        assert!(alone[0].1.len() > 50 && whole != alone, "{stages}");
+        for way in FAR {
+            // Before the reader, and between it and the raster.
+            for at in [1, 2] {
+                assert!(of(both, Some(at), way) == alone, "{at} {stages}");
+            }
+            assert!(of(both, Some(9), way) == whole, "{stages}");
+        }
+    }
+}
+
 /// The document of a pipeline over the two sources whose scales differ.
 fn over_scales(catalog: Value, stages: Value) -> String {
     over(["coarse.las", "fine.las"], catalog, stages)
