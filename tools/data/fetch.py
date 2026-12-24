@@ -109,6 +109,14 @@ def copy_local(entry, part, from_dir):
     raise RuntimeError(f"not found in {from_dir}")
 
 
+def check_path(path):
+    """Refuse a path of the manifest that could leave the data directory, on any
+    system: one that is absolute, or has a drive, a backslash or a `..`."""
+    parts = path.split("/")
+    if any(part in ("", ".", "..") for part in parts) or "\\" in path or ":" in path:
+        sys.exit(f"the manifest has a path that is refused: {path!r}")
+
+
 def fetch(entry, root, from_dir):
     """Make <root>/<path> hold the file of `entry`. Returns a status word."""
     dest = root / entry["path"]
@@ -170,6 +178,10 @@ def main():
 
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     entries = manifest["files"] + manifest["sets"]
+    # All of them, before anything is read or written.
+    for e in entries:
+        for file in files_of(e) if "files" in e else [e]:
+            check_path(file["path"])
     groups = sorted({e["group"] for e in entries})
     if args.group:
         unknown = set(args.group) - set(groups)
