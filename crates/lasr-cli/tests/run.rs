@@ -470,18 +470,20 @@ fn streams_that_take_nothing() {
     assert_eq!(status, Some(0));
     assert!(serde_json::from_str::<Value>(&out).is_ok());
 
-    // A pipe whose reader is gone, on either stream.
+    // A pipe whose reader is gone, on either stream, before the program starts: one that
+    // goes later leaves room for the few bytes, which are then written.
     for closed in ["1", "2"] {
-        let mut child = lasr(&["run", &damaged]).spawn().unwrap();
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut command = lasr(&["run", &damaged]);
         if closed == "1" {
-            drop(child.stdout.take());
+            command.stdout(writer);
         } else {
-            drop(child.stderr.take());
+            command.stderr(writer);
         }
-        let output = Running::of(child).end();
-        let error = String::from_utf8(output.stderr).unwrap();
-        let status = if closed == "1" { 1 } else { 0 };
-        assert_eq!(output.status.code(), Some(status), "{error}");
+        let (status, _, error) = ran(&mut command);
+        let expected = if closed == "1" { 1 } else { 0 };
+        assert_eq!(status, Some(expected), "{error}");
         assert!(!error.contains("panic"), "{error}");
     }
 
