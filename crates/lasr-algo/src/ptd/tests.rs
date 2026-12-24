@@ -135,6 +135,59 @@ fn of_a_cell_the_lowest_point_counts_and_then_the_first() {
 }
 
 #[test]
+fn a_point_at_the_limit_is_not_ground() {
+    // One seed, a ring as high, and a point 1 above and beside it.
+    let columns = [vec![0, 1], vec![0, 0], vec![0, 1]];
+    let ground = |distance, angle| {
+        let p = Parameters {
+            distance,
+            angle,
+            max_iter: 1,
+            ..Parameters::default()
+        };
+        of(&columns, scales(1.0), None, &p).ground.len()
+    };
+    assert_eq!(ground(1.0, 89.0), 1);
+    assert_eq!(ground(1.0 + 1e-9, 89.0), 2);
+    assert_eq!(ground(2.0, 45.0), 1);
+    assert_eq!(ground(2.0, 45.0 + 1e-9), 2);
+}
+
+#[test]
+fn three_vertices_are_enough_for_an_outlier() {
+    let columns = [vec![0, 30, 60, 30], vec![0, 60, 0, 20], vec![0, 0, 0, 40]];
+    let p = Parameters {
+        res: 1.0,
+        buffer: 0.0,
+        max_iter: 1,
+        ..Parameters::default()
+    };
+    // The first is far from the plane of the others, which then are two.
+    assert_eq!(of(&columns, scales(1.0), None, &p).outliers, [0]);
+}
+
+#[test]
+fn the_ring_has_a_point_at_each_corner_at_least() {
+    let p = Parameters {
+        res: 500.0,
+        ..Parameters::default()
+    };
+    let corners = ring([[0.0, 0.0], [10.0, 20.0]], &p);
+    let want = [[-29.0, -29.0], [-29.0, 49.0], [39.0, -29.0], [39.0, 49.0]];
+    assert_eq!(corners.len(), 4);
+    for (at, want) in corners.iter().zip(want) {
+        assert!((0..2).all(|k| (at[k] - want[k]).abs() <= 0.5), "{at:?}");
+    }
+    let many = ring([[0.0, 0.0], [1e9, 1e9]], &p);
+    assert_eq!(many.len(), 4000);
+}
+
+#[test]
+fn passes_go_on_while_they_add_one_point_to_2000() {
+    assert!(goes_on(1, 2000) && !goes_on(1, 2001) && !goes_on(0, 1));
+}
+
+#[test]
 fn a_place_above_a_triangle_has_a_distance_and_an_angle() {
     let corners = [[0.0, 0.0, 5.0], [0.0, 4.0, 5.0], [3.0, 0.0, 5.0]];
     let (distance, angle) = above([1.0, 1.0, 6.0], corners).unwrap();

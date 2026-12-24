@@ -567,9 +567,7 @@ impl<'a> Ground<'a> {
             }
             since = start;
             let vertices = self.triangles.vertices();
-            // In the precision of lasR.
-            let part = (f64::from(vertices - start) / f64::from(vertices)) as f32;
-            if part < 0.5 / 1000.0 {
+            if !goes_on(vertices - start, vertices) {
                 break;
             }
         }
@@ -716,6 +714,13 @@ impl<'a> Ground<'a> {
         let at = self.vertices[vertex].at;
         best.is_some_and(|(_, normal, far)| (dot(normal, at) + far).abs() > OUTLIER)
     }
+}
+
+/// Whether a pass that added so many vertices, of all that there are now, is
+/// followed by another: from one to 2,000 on, in the precision of lasR.
+fn goes_on(added: u32, vertices: u32) -> bool {
+    let part = (f64::from(added) / f64::from(vertices)) as f32;
+    part >= 0.5 / 1000.0
 }
 
 /// The places of the virtual points, in lasR's order.

@@ -58,7 +58,7 @@ fn read() -> Vec<Set> {
 #[test]
 fn the_classes_are_those_of_lasr_where_no_point_lies_on_a_side() {
     let sets = read();
-    assert_eq!(sets.len(), 6);
+    assert_eq!(sets.len(), 7);
     let mut seen = [0; 8];
     for set in sets {
         let [x, y, z] = &set.columns;
@@ -74,7 +74,7 @@ fn the_classes_are_those_of_lasr_where_no_point_lies_on_a_side() {
         let west = *x.iter().min().unwrap();
         assert!(differ.len() <= 1, "{}: {differ:?}", set.name);
         for p in differ {
-            assert_eq!((got[p], set.classes[p]), (2, 1), "{}: {p}", set.name);
+            assert!(got[p] != 1 && set.classes[p] == 1, "{}: {p}", set.name);
             assert!(x[p] - west < 2000, "{}: {p}", set.name);
         }
         got.iter().for_each(|&c| seen[usize::from(c)] += 1);

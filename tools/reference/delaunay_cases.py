@@ -113,6 +113,7 @@ def ground_sets(lasr: Path):
 
     yield "terrain", "0.001 1 30 15 0.25 50", terrain(1500, 50000, 1, 100)
     yield "wide", "0.001 1.5 12 10 1 50", terrain(800, 60000, 1, 500)
+    yield "coarse", "0.001 3 80 20 6 50", terrain(900, 60000, 1, 500)
     yield "seeds", "0.001 1 30 10 0.25 0", terrain(300, 40000, 1, 100)
     yield "once", "0.001 1 30 10 0.25 1", terrain(500, 40000, 1, 100)
     yield "one", "0.01 1 30 10 0.25 50", [(1234, 5678, 9)]

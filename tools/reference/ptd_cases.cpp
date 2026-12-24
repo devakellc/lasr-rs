@@ -80,20 +80,20 @@ static void library() {
     all.emplace_back();
     for (long i = 0; i < n; i++) all.back().push_back((i * i * 7919 + i * 31) % m);
   }
-  const int n = 600, gas = n;
-  std::vector<int> keys(n, gas), places(n);
-  std::iota(places.begin(), places.end(), 0);
-  int solid = 0, candidate = 0;
-  std::sort(places.begin(), places.end(), [&](int x, int y) {
-    if (keys[x] == gas && keys[y] == gas) keys[x == candidate ? x : y] = solid++;
-    if (keys[x] == gas) candidate = x;
-    else if (keys[y] == gas) candidate = y;
-    return keys[x] < keys[y];
-  });
-  all.push_back(keys);
-  // The same with every four keys made equal.
-  for (int& key : keys) key /= 4;
-  all.push_back(keys);
+  // With every key once, and with every key four times.
+  for (int each : {1, 4}) {
+    const int n = 600, gas = n;
+    std::vector<int> keys(n, gas), places(n);
+    std::iota(places.begin(), places.end(), 0);
+    int solid = 0, candidate = 0;
+    std::sort(places.begin(), places.end(), [&](int x, int y) {
+      if (keys[x] == gas && keys[y] == gas) keys[x == candidate ? x : y] = solid++ / each;
+      if (keys[x] == gas) candidate = x;
+      else if (keys[y] == gas) candidate = y;
+      return keys[x] < keys[y];
+    });
+    all.push_back(keys);
+  }
   for (const auto& keys : all) {
     std::vector<std::pair<int, int>> sorted;
     for (size_t i = 0; i < keys.size(); i++) sorted.emplace_back(keys[i], i);
