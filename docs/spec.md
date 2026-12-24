@@ -4756,12 +4756,21 @@ The stages are parts of phase 3.
   Points at one height come in the order in which libstdc++'s `std::sort` leaves
   the candidates of all cells (D286). The result does not depend on the number
   of threads, nor on the order of the points but for those in one cell of
-  `spacing` at one height, of which the first counts. A side of the ring has at
+  `spacing` at one height, of which the first counts. Such a point can matter far
+  beyond its cell: `Topography.las` has 7 of them at a `spacing` of 1, and with
+  its points in another order 2,659 classes differ. A side of the ring has at
   most 1,000 virtual points. Without a ring (`buffer_size` 0) points beyond the
   seeds are not ground, and a `spacing` of 0 is an error, as in lasR. A point
   whose X or Y is the least or the greatest `i32` is not ground. Where no point
-  lies on a side of a triangle the classes are lasR's (V344, OQ-306). The memory
-  is known beforehand (EN-13): at most 301 bytes for each point.
+  lies on a side of a triangle the classes are lasR's (V344, D320). On points
+  that lie at regular places many do, and more ground points differ than the 1 in
+  1,000 of D320, though the ground is as good. The memory is known beforehand
+  (EN-13): at most 301 bytes for each point and for 4,000 virtual points.
+
+  For users of the stage: which ground points are taken for outliers is partly
+  chance, in lasR as here, and moves the surface through the ground points by some
+  centimetres on average and by up to some metres at single places, in no
+  direction (`docs/benchmarks.md`).
 
 ## 9. Command line
 
@@ -5405,7 +5414,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V323 | `spikefree` sorts by Z in single precision and `classify_with_ptd` by Z, both with `std::sort`, which leaves the order of equal heights open. The same points in another order in the file give another surface: 25 of 6,938 cells differ, by up to 12.6 m (the first 300,000 points of a benchmark tile, 1 m cells, `freeze_distance` 2, lasR's code compiled alone) | An order without ties (AL-7, OQ-281) | EN-40 |
 | V324 | The outer square of the incremental triangulation has its corners 10⁸ units from the middle of the box of the points | At the ends of the numbers that can be stored (AL-6, OQ-280). Slivers along the hull are missing in both, but not the same ones | Every test is on whole numbers, and the box decides nothing |
 | V343 | `classify_with_ptd` fails with "Invalid grid dimensions." when the points, or their middle moved by half of `res`, lie on one line along an axis at a whole number of units: 60 points along X at Y = 0 and `res` 5, or at Y = 0.5 (lasR's code compiled alone) | They are classified | Defect |
-| V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las` | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
+| V344 | A point that lies on a side of a triangle is measured by lasR against whichever of the two triangles its list of the cell names first, which depends on all insertions before. The outcome shifts the numbers of the vertices, which seed the random planes, and so changes outliers elsewhere: against lasr-rs 1 vertex of 25,620 of `Topography.las` differs and 540 of 1,269 outliers; the same code of lasR built with GCC 15 instead of 13 changes 85 of 103 outliers of `MixedConifer.las` and 243 of 447 of `Megaplot.las`. Where the points lie at regular places the vertices differ too, 0.8 to 2.1 in 1,000 at steps of 10 cm and 58 to 93 on a grid of 1 m, and are as near to the true ground as lasR's (`docs/benchmarks.md`) | The triangle a little to the right of the point, and by far less above it. With places made 20 times finer, so that almost no point lies on a side, and lasR's cells of V322, both give the same classes on the first two clouds, but for V335 | What was inserted before should not decide it; to follow lasR its lists would have to be kept in its order (OQ-306) |
 | V345 | With a `res` of more than twice the width of the points and their ring `classify_with_ptd` divides by 0, and the ring loses its points or gets places that are no numbers (`make_buffer`, read) | A ring of at least the four corners | Defect |
 
 A behaviour of lasR that looks like a defect and is not listed here is

@@ -59,6 +59,8 @@ use like_cpp::{Mt19937, sort};
 /// The most virtual points along a side of the ring, so that a stray point far
 /// away does not decide the memory: with a `res` of 50 m the sides have 50 km.
 const MOST_ON_SIDE: f64 = 1000.0;
+/// The points of a ring with so many on each side.
+const MOST_VIRTUAL: usize = 4 * MOST_ON_SIDE as usize;
 
 /// Outliers lie farther than this from the plane of the vertices around them, and
 /// how many of these are asked. lasR has both as numbers without a unit.
@@ -234,8 +236,7 @@ pub fn classify(
 }
 
 /// The most bytes that [`classify`] holds at once for so many points, its result
-/// included, beside those of the virtual points, of which there are at most
-/// 4,000.
+/// included.
 pub fn memory(points: u64) -> u64 {
     // Choosing the candidates, or all that comes after. Each candidate, its
     // vertex and its name stay; beside them there are the lists of the seeds, or
@@ -243,7 +244,8 @@ pub fn memory(points: u64) -> u64 {
     let choosing = points * size_of::<Entry>() as u64;
     let stay = size_of::<Candidate>() + size_of::<bool>() + size_of::<Vertex>() + 4;
     let seeds = size_of::<(Site, Vertex)>() + size_of::<[f64; 3]>() + 5 * 4 + 16;
-    choosing.max(points * (stay + seeds) as u64 + Incremental::memory(points))
+    let vertices = points + MOST_VIRTUAL as u64;
+    choosing.max(vertices * (stay + seeds) as u64 + Incremental::memory(vertices))
 }
 
 fn check(p: &Parameters) -> Result<(), Error> {
@@ -463,10 +465,12 @@ impl<'a> Ground<'a> {
             .bounds
             .map(|end| cloud.plane.site(end[0] as i32, end[1] as i32));
         let cell = parameters.spacing.max(1.0);
+        // Without room for the ring these lists would double at the end.
+        let vertices = candidates.len() + MOST_VIRTUAL;
         Self {
-            triangles: Incremental::new(cloud.plane, ends, cell, candidates.len()),
-            vertices: Vec::with_capacity(candidates.len()),
-            names: Vec::with_capacity(candidates.len()),
+            triangles: Incremental::new(cloud.plane, ends, cell, vertices),
+            vertices: Vec::with_capacity(vertices),
+            names: Vec::with_capacity(vertices),
             done: vec![false; candidates.len()],
             candidates,
             middle,
@@ -523,10 +527,17 @@ impl<'a> Ground<'a> {
         self.names.resize(count, NONE);
         for (&(_, vertex), v) in vertices.iter().zip(inserted) {
             if v != NONE {
-                self.names[v as usize] = self.vertices.len() as u32;
-                self.vertices.push(vertex);
+                self.names[v as usize] = self.add(vertex);
             }
         }
+    }
+
+    /// Keeps a vertex, and gives its number.
+    fn add(&mut self, vertex: Vertex) -> u32 {
+        let name = self.vertices.len();
+        debug_assert!(name < self.vertices.capacity(), "`memory` counts no more");
+        self.vertices.push(vertex);
+        name as u32
     }
 
     /// The index of some sites.
@@ -603,8 +614,8 @@ impl<'a> Ground<'a> {
         // Or it lies at the place of a virtual point, and stays there.
         self.done[i] = true;
         if let Insertion::New(_) = self.triangles.insert_in(triangle, site) {
-            self.names.push(self.vertices.len() as u32);
-            self.vertices.push(Vertex { at, point });
+            let name = self.add(Vertex { at, point });
+            self.names.push(name);
         }
     }
 

@@ -58,7 +58,7 @@ fn read() -> Vec<Set> {
 #[test]
 fn the_classes_are_those_of_lasr_where_no_point_lies_on_a_side() {
     let sets = read();
-    assert_eq!(sets.len(), 7);
+    assert_eq!(sets.len(), 8);
     let mut seen = [0; 8];
     for set in sets {
         let [x, y, z] = &set.columns;

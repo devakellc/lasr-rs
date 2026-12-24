@@ -344,7 +344,7 @@ and the rule are at the head of
 must be the same, but for the 8 points.
 
 `delaunay/ptd.txt` is made by the same step with lasR's `PTD`: the classes of
-4,061 generated points in seven sets, and before them random numbers and orders
+5,561 generated points in eight sets, and before them random numbers and orders
 of equal keys from the C++ library. The format is at the head of
 [ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
 `crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
