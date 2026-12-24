@@ -36,6 +36,7 @@ use lasr_io::{Error, Warning};
 
 use crate::pipeline::StageName;
 use crate::reads::ReadError;
+use crate::runner::Bytes;
 
 pub use copc::CopcMemory;
 pub use plan::{LasFile, LasMemory, LasOutputs};
@@ -153,6 +154,13 @@ pub enum WriteWarning {
         /// The index.
         index: String,
     },
+    /// A COPC file whose nodes needed more memory than there was (IO-66).
+    Memory {
+        /// The file, as a message may show it.
+        file: String,
+        /// How many bytes more.
+        more: u64,
+    },
     /// More of them than are told one by one.
     IndexesLeft {
         /// How many more.
@@ -189,6 +197,12 @@ impl fmt::Display for WriteWarning {
                 f,
                 "the spatial index {index} was there before {file} was written, and describes \
                  other points: delete it, or write it again"
+            ),
+            Self::Memory { file, more } => write!(
+                f,
+                "the nodes of {file} needed {} of memory more than there was: the run may have \
+                 exceeded the budget",
+                Bytes(*more)
             ),
             Self::IndexesLeft { count } => write!(
                 f,

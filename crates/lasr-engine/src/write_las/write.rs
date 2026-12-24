@@ -4,6 +4,7 @@ use std::io::BufWriter;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::Mask;
+use lasr_algo::octree::Check;
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_io::las::{LasWriter, Mark, Piece, Run, Written};
@@ -60,16 +61,22 @@ impl Writer {
         self,
         points: u64,
         pool: &Pool,
-        check: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<(OutputFile, Written), Error> {
-        match self {
+        check: &Check<'_, Error>,
+    ) -> Result<ReadyFile, Error> {
+        let (file, written, over) = match self {
             Self::Las(writer) => {
                 let (out, written) = writer.finish(points)?;
                 let path = out.get_ref().output().clone();
-                ready(out, &path, written)
+                let (file, written) = ready(out, &path, written)?;
+                (file, written, 0)
             }
-            Self::Copc(copc) => copc.finish(points, pool, check),
-        }
+            Self::Copc(copc) => copc.finish(points, pool, check)?,
+        };
+        Ok(ReadyFile {
+            file,
+            written,
+            over,
+        })
     }
 }
 
@@ -167,9 +174,20 @@ pub(super) fn ready(
 pub struct ReadyFile {
     file: OutputFile,
     written: Written,
+    /// The bytes by which the memory of a COPC file was too little.
+    over: u64,
 }
 
 impl ReadyFile {
+    /// That the memory was too little for a COPC file, which may have taken more
+    /// (IO-66).
+    pub fn warning(&self) -> Option<WriteWarning> {
+        (self.over > 0).then(|| WriteWarning::Memory {
+            file: printable(self.path().name()).into_owned(),
+            more: self.over,
+        })
+    }
+
     /// What it holds.
     pub fn written(&self) -> &Written {
         &self.written
@@ -289,19 +307,19 @@ impl MergedLas {
         &self,
         points: u64,
         pool: &Pool,
-        check: &dyn Fn() -> Result<(), Error>,
+        check: &Check<'_, Error>,
     ) -> Result<MergedEnd, Error> {
         let merged = self.file().take().ok_or(FINISHED)?;
-        let (file, written) = merged.writer.finish(points, pool, check)?;
+        let ready = merged.writer.finish(points, pool, check)?;
         if points == 0 && merged.failed > 0 {
-            let name = printable(file.output().name()).into_owned();
-            file.discard();
+            let name = printable(ready.path().name()).into_owned();
+            ready.file.discard();
             return Ok(MergedEnd::NotWritten(WriteWarning::NotWritten {
                 file: name,
                 failed: merged.failed,
             }));
         }
-        Ok(MergedEnd::Ready(ReadyFile { file, written }))
+        Ok(MergedEnd::Ready(ready))
     }
 }
 
@@ -618,15 +636,15 @@ impl<'c> ChunkWriter<'c> {
         let Some(writer) = self.own else {
             return Ok(none);
         };
-        let (file, written) = writer.finish(self.given, chunk.pool(), &|| chunk.check())?;
+        let ready = writer.finish(self.given, chunk.pool(), &|| chunk.check())?;
         if !self.has_core {
             // Begun with points of the buffer, before it was known (V35).
-            file.discard();
+            ready.file.discard();
             return Ok(none);
         }
         Ok(ChunkEnd {
             points: self.given,
-            file: Some(ReadyFile { file, written }),
+            file: Some(ready),
         })
     }
 }

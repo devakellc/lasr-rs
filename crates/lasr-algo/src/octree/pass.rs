@@ -77,8 +77,18 @@ impl Pass {
             };
             along(0) * along(1) * along(2)
         });
-        let cells = u64::from(tree.grid) * u64::from(tree.grid);
-        octants.sum::<u64>() * cells * (4 + 8 + tree.record as u64)
+        octants.sum::<u64>() * Self::octant(tree)
+    }
+
+    /// The memory of the octants that it has, as [`memory`](Self::memory) counts it.
+    pub(super) fn held(&self) -> u64 {
+        let octants = self.octants.iter().flatten().count() as u64;
+        octants * Self::octant(&self.tree)
+    }
+
+    /// What an octant takes with its grid and a point for each cell.
+    fn octant(tree: &Tree) -> u64 {
+        u64::from(tree.grid) * u64::from(tree.grid) * (4 + 8 + tree.record as u64)
     }
 
     /// The octree it samples.

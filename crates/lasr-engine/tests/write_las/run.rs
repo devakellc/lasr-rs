@@ -281,7 +281,10 @@ fn run_planned(
                 .finish(done.points[stage], &pool, &|| Ok(()))
                 .map_err(|e| e.to_string())?;
             let warning = match end {
-                MergedEnd::Ready(ready) => ready.commit().map_err(|e| e.to_string())?,
+                MergedEnd::Ready(ready) => {
+                    done.warnings.extend(ready.warning().map(|w| w.to_string()));
+                    ready.commit().map_err(|e| e.to_string())?
+                }
                 MergedEnd::NotWritten(warning) => Some(warning),
             };
             done.warnings.extend(warning.map(|w| w.to_string()));

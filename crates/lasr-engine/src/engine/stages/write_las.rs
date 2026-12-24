@@ -148,8 +148,8 @@ impl<'c> Execute for WriteLas<'_, 'c> {
         Needs {
             run: memory.run,
             point: memory.point,
-            chunk: memory.chunk,
             at_most: memory.at_most,
+            ..Needs::default()
         }
     }
 
@@ -208,6 +208,8 @@ impl<'c> Execute for WriteLas<'_, 'c> {
             return Ok(Written::default());
         };
         let end = writer.end(chunk.runner(), self.to(chunk), chunk.tile_times())?;
+        let warning = end.file.as_ref().and_then(ReadyFile::warning);
+        warning.into_iter().for_each(|w| chunk.warn(w));
         Ok(Written {
             points: end.points,
             file: end.file,
@@ -250,7 +252,10 @@ impl<'c> Execute for WriteLas<'_, 'c> {
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
         if let Some((merged, _)) = &self.merged {
             match merged.finish(sum.points, run.pool(), &|| run.check())? {
-                MergedEnd::Ready(file) => sum.ready = Some(file),
+                MergedEnd::Ready(file) => {
+                    file.warning().into_iter().for_each(|w| run.warn(w));
+                    sum.ready = Some(file);
+                }
                 MergedEnd::NotWritten(warning) => run.warn(warning),
             }
         }

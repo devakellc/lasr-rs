@@ -17,6 +17,7 @@ use super::run::{Dir, How, run};
 const NONE: CopcMemory = CopcMemory {
     waiting: 0,
     sampling: 0,
+    all: u64::MAX,
 };
 
 /// Two files side by side, and their names.
@@ -86,11 +87,96 @@ fn the_scratch_file_does_not_show() {
             (0, 1 << 18, 4, true),
             (1 << 17, 1 << 18, 1, false),
         ] {
-            let memory = CopcMemory { waiting, sampling };
+            let memory = CopcMemory {
+                waiting,
+                sampling,
+                ..CopcMemory::default()
+            };
             let same = written(memory, threads, keep_going) == whole;
             assert!(same, "{output}, {memory:?}, {threads}");
         }
     }
+}
+
+/// Little memory for all that comes after the last chunk changes no byte, and the run
+/// says when it was too little (IO-66).
+#[test]
+fn a_file_says_when_its_memory_was_too_little() {
+    let dir = Dir::new();
+    let document = document(&two(&dir), &dir.text("all.copc.laz"));
+    let written = |copc: CopcMemory| {
+        let how = How {
+            batch: Some(3_000),
+            change: &crowded,
+            copc,
+            ..How::default()
+        };
+        let done = run(&document, how).unwrap();
+        assert_eq!(done.error, None);
+        (dir.read("all.copc.laz"), done.warnings)
+    };
+    let (whole, none) = written(CopcMemory::default());
+    assert_eq!(none, [""; 0]);
+    let little = CopcMemory { all: 0, ..NONE };
+    for copc in [
+        little,
+        CopcMemory {
+            all: 1 << 40,
+            ..little
+        },
+    ] {
+        let (same, warnings) = written(copc);
+        assert!(same == whole);
+        let said = warnings
+            .iter()
+            .filter(|w| w.contains("exceeded the budget"));
+        assert_eq!(said.count(), usize::from(copc.all == 0), "{warnings:?}");
+    }
+}
+
+/// `bbox` holds every point up to the rounding of a coordinate, half a step; the cube
+/// holds them all then too, and its depth is that of the box (IO-68).
+#[test]
+fn a_box_holds_points_up_to_their_rounding() {
+    let dir = Dir::new();
+    let files = two(&dir);
+    // Of the headers, which hold the largest and the smallest X, then Y, then Z.
+    let mut own = [f64::INFINITY; 6];
+    own[3..].fill(f64::NEG_INFINITY);
+    for file in &files {
+        let header = std::fs::read(file).unwrap();
+        let of = |i: usize| f64::from_le_bytes(header[179 + 8 * i..][..8].try_into().unwrap());
+        for axis in 0..3 {
+            own[axis] = own[axis].min(of(2 * axis + 1));
+            own[axis + 3] = own[axis + 3].max(of(2 * axis));
+        }
+    }
+    let written = |bbox: [f64; 6]| {
+        let mut document = document(&files, &dir.text("box.copc.laz"));
+        let stage = &mut document["pipeline"][2];
+        stage["bbox"] = json!(bbox);
+        stage.as_object_mut().unwrap().remove("max_depth");
+        stage["max_points_per_chunk"] = json!(1_000);
+        let how = How {
+            batch: Some(3_000),
+            ..How::default()
+        };
+        run(&document, how).map(|done| (done.error, dir.0.join("box.copc.laz")))
+    };
+    // Steps of 0.01, each side this much within the points.
+    let within = |by: f64| std::array::from_fn(|i| own[i] + if i < 3 { by } else { -by });
+    let (error, file) = written(within(0.004)).unwrap();
+    assert_eq!(error, None);
+    check(&std::fs::read(&file).unwrap()).holds();
+    assert!(written(within(0.006)).unwrap_err().contains("bbox"));
+
+    // 800 by 100 by 100: 20,000 points are halved three times along X alone, then
+    // divided by 8, and one depth comes on top. Their own box would give 4.
+    let long = [own[0], own[1], own[2], own[0] + 800.0, own[4], own[5]];
+    let (error, file) = written(long).unwrap();
+    assert_eq!(error, None);
+    let report = check(&std::fs::read(&file).unwrap()).holds();
+    assert_eq!(report.nodes.keys().map(|key| key[0]).max(), Some(5));
 }
 
 const FULL: &str = "LASR_RS_COPC_FULL_DISK";
@@ -203,6 +289,25 @@ fn large_fixtures_benchmark_a_copc_file_is_whole() {
     assert_eq!(found, expected);
 }
 
+/// A small chunk with a COPC file of its own counts with its points, not with the most
+/// that such a file takes: many run at once.
+#[test]
+fn a_small_chunk_counts_with_its_points() {
+    let dir = Dir::new();
+    let files = two(&dir);
+    let of = |output: &str| {
+        let document = document(&files, &dir.text(output));
+        super::run::planned(&document, |_, _, outputs| {
+            let stage = outputs.stages().next().unwrap();
+            Ok(outputs.memory(stage, 8, 1 << 32))
+        })
+        .unwrap()
+    };
+    let (copc, las) = (of("o_*.copc.laz"), of("o_*.las"));
+    assert!(copc.point > las.point && copc.point < las.point + 200);
+    assert!(copc.at_most > las.at_most);
+}
+
 /// What samples and encodes the nodes of a file of the run comes after the chunks, whose
 /// memory is free by then: they keep a good part of the budget.
 #[test]
@@ -225,7 +330,6 @@ fn chunks_have_memory_beside_a_file_of_the_run() {
             let budget = gib << 30;
             let memory = outputs.memory(stage, threads, budget);
             assert!(memory.run < budget / 2, "{threads}, {gib}: {memory:?}");
-            assert_eq!(memory.chunk, 0);
         }
         Ok(())
     })

@@ -109,6 +109,15 @@ fn small() -> Options {
 struct Memory {
     held: AtomicU64,
     most: AtomicU64,
+    takes: AtomicU64,
+}
+
+/// So much for what is sampled, whatever the passes take.
+fn sampling(memory: u64) -> Sampling {
+    Sampling {
+        all: memory,
+        least: memory,
+    }
 }
 
 /// The input of `records` with this memory, and what it kept at most.
@@ -122,7 +131,9 @@ fn finish<N: Nodes<String>>(
     for some in records.chunks(1_000) {
         input.add(some.as_flattened()).unwrap();
     }
-    input.finish(tree, memory, None, nodes, &|| Ok(()))
+    let memory = sampling(memory);
+    input.finish(tree, memory, None, nodes, &|| Ok(()))?;
+    Ok(())
 }
 
 const BLOCK: usize = 7 * LEN;
@@ -150,6 +161,7 @@ impl Store for &Memory {
     }
 
     fn take(&self, list: &mut Vec<u8>, records: &mut Vec<u8>) -> Result<(), String> {
+        self.takes.fetch_add(1, Relaxed);
         records.clear();
         records.extend(list.drain(..BLOCK.min(list.len())));
         self.held.fetch_sub(records.len() as u64, Relaxed);
@@ -375,7 +387,8 @@ fn points_lie_in_their_octants() {
             ..Options::default()
         };
         let tree = tree(&records, &options);
-        for node in tree.sample(Key::ROOT, records.as_flattened()) {
+        let nodes = tree.sample(Key::ROOT, records.as_flattened(), &|| Ok::<(), ()>(()));
+        for node in nodes.unwrap() {
             let cube = tree.space().cube(node.key);
             for &i in &node.points {
                 let c = coordinates(&records[i as usize]);
@@ -480,30 +493,77 @@ fn a_guess_changes_nothing() {
 fn nothing_gives_no_node() {
     let tree = tree(&scan(10, 6), &small());
     assert!(written(&tree, &[], 0).is_empty());
-    assert!(tree.sample(Key::ROOT, &[]).is_empty());
+    let none = tree.sample(Key::ROOT, &[], &|| Ok::<(), ()>(()));
+    assert!(none.unwrap().is_empty());
 }
 
-/// The check of the caller ends the work, whatever it does then.
+/// Points that differ in no field that sorts have one order all the same.
+#[test]
+fn equal_places_are_told_apart_by_their_bytes() {
+    let records: Vec<_> = (0..200)
+        .map(|extra| record([5, 6, 7], 1, 0, 3.0, extra))
+        .collect();
+    let tree = tree(&records, &small());
+    let turned: Vec<_> = records.iter().rev().copied().collect();
+    let [a, b] = [&records, &turned].map(|records| tree.sorted(records.as_flattened()));
+    assert!(a == b);
+}
+
+/// A point on the edge between octants is in the upper one, as readers have it.
+#[test]
+fn an_edge_belongs_to_the_upper_octant() {
+    let scaling = Scaling::new(1.0, 0.0).unwrap();
+    let space = Space::around([0.0, 0.0, 0.0, 8.0, 8.0, 8.0], [scaling; 3]);
+    let middle = space.middle(Key::ROOT);
+    assert_eq!(middle, [4.0; 3]);
+    let child = |xyz| space.child(middle, &record(xyz, 1, 0, 0.0, 0));
+    assert_eq!(
+        [[4, 4, 4], [3, 4, 4], [4, 3, 4], [4, 4, 3]].map(child),
+        [7, 3, 5, 6]
+    );
+}
+
+/// Fewer than 100 points go into the octant above, when it has room for all.
+#[test]
+fn small_octants_are_those_of_fewer_than_100() {
+    let tree = tree(&scan(10, 3), &small());
+    let of = [(99, 201), (99, 202), (100, 0), (100, 200)];
+    let merges = of.map(|(child, parent)| tree.merges(child, parent));
+    assert_eq!(merges, [true, false, false, false]);
+}
+
+/// The check of the caller ends the work, whatever it does then. With a guess the
+/// points that wait go through the pass there, without one all of them. It is asked
+/// before each block that is read, so that no reading is long.
 #[test]
 fn a_stop_ends_it() {
     let records = scan(3_000, 9);
     let tree = tree(&records, &small());
-    for memory in [u64::MAX, 0] {
-        for after in 0..6 {
+    let mut whole = tree.clone();
+    whole.deepest = 0;
+    let of = [(&tree, None), (&tree, Some(&tree)), (&whole, None)];
+    let all = of.map(|of| [(of, u64::MAX), (of, 0)]);
+    for ((tree, guess), memory) in all.into_iter().flatten() {
+        let (mut after, mut ended) = (0, false);
+        while !ended {
             let calls = AtomicU64::new(0);
             let store = Memory::default();
-            let mut input = Input::new(&store, LEN, 0, None);
+            let mut input = Input::new(&store, LEN, 0, guess.cloned());
             input.add(records.as_flattened()).unwrap();
             let check = || match calls.fetch_add(1, Relaxed) {
                 n if n == after => Err("stop".into()),
                 _ => Ok(()),
             };
-            let end = input.finish(&tree, memory, None, &mut File::default(), &check);
-            if calls.load(Relaxed) > after {
-                assert_eq!((end, calls.into_inner()), (Err("stop".into()), after + 1));
-            } else {
-                assert!(memory > 0 && after > 1);
-            }
+            let before = store.takes.load(Relaxed);
+            let end = input.finish(tree, sampling(memory), None, &mut File::default(), &check);
+            let calls = calls.into_inner();
+            ended = calls <= after;
+            assert_eq!(end.is_ok(), ended, "{after}");
+            // Sorted parts of a node are read again while it is written, each to its end.
+            let parts = if tree.deepest == 0 { 3 } else { 1 };
+            let takes = store.takes.load(Relaxed) - before;
+            assert!(!ended || calls >= takes / parts, "{calls} for {takes}");
+            after += 1 + after / 4;
         }
     }
 }

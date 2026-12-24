@@ -82,6 +82,7 @@ pub(crate) use self::spill::{Extent, Space as Free};
 
 use crate::platform::Signal;
 
+pub(crate) use self::memory::Bytes;
 use self::memory::Peak;
 pub(crate) use self::pool::caught;
 use self::pool::on_pool;

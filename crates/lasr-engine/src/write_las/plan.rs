@@ -16,7 +16,7 @@ use lasr_io::{
     ByteSource, ByteSources, Catalog, Location, MAX_WARNINGS_PER_KIND, Warning, WarningKind,
 };
 
-use super::copc::{CopcFile, CopcMemory, Expected};
+use super::copc::{CopcFile, CopcMemory, Expected, LEAST_MEMORY};
 use super::{WriteError, WriteWarning};
 use crate::output::OutputPath;
 use crate::pipeline::{CopcOptions, Operation, Pipeline, Stage, StageName};
@@ -123,14 +123,14 @@ pub struct LasMemory {
     /// stage that writes, what the threads of the pool take to encode a run each,
     /// for any stage.
     pub run: u64,
-    /// For each chunk that runs: what a COPC file of its own takes (IO-66).
-    pub chunk: u64,
     /// For each point of a chunk that runs (EN-24): the point, which is gathered,
-    /// and its record, which waits for the one before it.
+    /// and its record, which waits for the one before it; and what a COPC file of the
+    /// chunk takes for it (IO-66).
     pub point: u64,
     /// The most that a chunk takes so: the points of as many runs as it encodes at
     /// once ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than
-    /// those of all points of the sources of the chunk that has the most.
+    /// those of all points of the sources of the chunk that has the most. With it the
+    /// most that a COPC file of the chunk takes.
     pub at_most: u64,
 }
 
@@ -707,29 +707,30 @@ impl<'c> LasOutputs<'c> {
             run = run.saturating_add(WAITING_MEMORY);
         }
         let runs = waiting.run.saturating_mul(threads.saturating_add(1));
-        // A COPC file of a chunk takes this whatever the points of the chunk are.
-        let mut chunk = 0;
+        let mut point = waiting.bytes;
+        let mut at_most = runs.min(waiting.most).saturating_mul(waiting.bytes);
         if let Some(copc) = &waiting.copc {
             let is_merged = self.merged.contains_key(&stage);
             let share = CopcMemory::of(budget, is_merged);
             if is_merged {
                 let most = copc.expected.map(|expected| expected.points);
-                let (coming, sampling) = copc.memory(share, most);
-                // The rest is done after the last chunk, whose memory is free then.
-                let after = sampling.saturating_add(copc.encoding_memory(threads));
+                let (coming, _) = copc.memory(share, most);
+                // The rest is done after the last chunk, whose memory is free then, with
+                // what the budget leaves.
+                let after = LEAST_MEMORY.saturating_add(copc.encoding_memory(threads));
                 run = run.saturating_add(coming);
                 run = run.saturating_add(after.saturating_sub(budget / 2));
             } else {
                 let (coming, sampling) = copc.memory(share, Some(waiting.most));
-                chunk = coming.saturating_add(sampling);
+                point = point.saturating_add(copc.point_memory());
+                at_most = at_most.saturating_add(coming).saturating_add(sampling);
                 run = run.saturating_add(copc.encoding_memory(threads));
             }
         }
         LasMemory {
             run,
-            chunk,
-            point: waiting.bytes,
-            at_most: runs.min(waiting.most).saturating_mul(waiting.bytes),
+            point,
+            at_most,
         }
     }
 }

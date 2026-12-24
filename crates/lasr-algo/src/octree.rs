@@ -38,7 +38,7 @@ use rayon::prelude::*;
 
 pub use pass::Pass;
 pub use space::{Key, Space};
-pub use write::{Input, Nodes, Store};
+pub use write::{Input, Nodes, Sampling, Store};
 
 /// The points below which an octant gives them to its parent (IO-69).
 pub const LEAST: usize = 100;
@@ -73,6 +73,12 @@ impl Default for Options {
         }
     }
 }
+
+/// Whether the work is to go on: an error ends it. Any thread may call it, often.
+pub type Check<'a, E> = dyn Fn() -> Result<(), E> + Sync + 'a;
+
+/// The points after which a [`Check`] is called again.
+const ASK: usize = 1 << 16;
 
 /// An octree and how it is filled.
 #[derive(Clone, Debug, PartialEq)]
@@ -194,25 +200,47 @@ impl Tree {
 
     /// The octants at and below `base` for the points of `records`, all of which
     /// lie in it, by their keys, `base` first. Small octants are in their
-    /// parents, but for `base`. In parallel on the pool of the caller.
+    /// parents, but for `base`. In parallel on the pool of the caller, whose threads
+    /// call `check` now and then.
+    ///
+    /// # Errors
+    ///
+    /// Those of `check`, which end the work.
     ///
     /// # Panics
     ///
     /// With 2³² records or more.
-    pub fn sample(&self, base: Key, records: &[u8]) -> Vec<Node> {
+    pub fn sample<E: Send>(
+        &self,
+        base: Key,
+        records: &[u8],
+        check: &Check<'_, E>,
+    ) -> Result<Vec<Node>, E> {
         let points = u32::try_from(records.len() / self.record).expect("fewer than 2³² points");
         if points == 0 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let hashes: Vec<u64> = records.par_chunks_exact(self.record).map(hash).collect();
+        let mut hashes = vec![0; points as usize];
+        let some = hashes.par_chunks_mut(ASK);
+        some.zip(records.par_chunks(ASK * self.record))
+            .try_for_each(|(hashes, records)| {
+                check()?;
+                let records = records.chunks_exact(self.record);
+                hashes
+                    .iter_mut()
+                    .zip(records)
+                    .for_each(|(to, r)| *to = hash(r));
+                Ok(())
+            })?;
         let all = Records {
             tree: self,
             bytes: records,
             hashes: &hashes,
+            check,
         };
-        let mut nodes = all.grow(base, (0..points).collect());
+        let mut nodes = all.grow(base, (0..points).collect())?;
         nodes.par_sort_unstable_by_key(|node| node.key);
-        nodes
+        Ok(nodes)
     }
 
     /// The most memory that [`sample`](Self::sample) takes for `points` points
@@ -317,26 +345,27 @@ fn order(a: &[u8], b: &[u8]) -> Ordering {
 }
 
 /// The points that [`Tree::sample`] works on.
-struct Records<'a> {
+struct Records<'a, E> {
     tree: &'a Tree,
     bytes: &'a [u8],
     hashes: &'a [u64],
+    check: &'a Check<'a, E>,
 }
 
-impl Records<'_> {
+impl<E: Send> Records<'_, E> {
     /// The octants at and below `key` for these points, `key` first.
-    fn grow(&self, key: Key, points: Vec<u32>) -> Vec<Node> {
+    fn grow(&self, key: Key, points: Vec<u32>) -> Result<Vec<Node>, E> {
         if key.depth >= self.tree.deepest {
-            return vec![Node { key, points }];
+            return Ok(vec![Node { key, points }]);
         }
-        let (mut own, below) = self.split(key, &points);
+        let (mut own, below) = self.split(key, &points)?;
         drop(points);
         let below: Vec<Vec<Node>> = below
             .into_par_iter()
             .enumerate()
             .filter(|(_, points)| !points.is_empty())
             .map(|(i, points)| self.grow(key.child(i as u32), points))
-            .collect();
+            .collect::<Result<_, _>>()?;
         let mut nodes = vec![Node {
             key,
             points: Vec::new(),
@@ -349,17 +378,20 @@ impl Records<'_> {
             nodes.append(&mut below);
         }
         nodes[0].points = own;
-        nodes
+        Ok(nodes)
     }
 
     /// The points that an octant keeps, and those of the octants below it.
-    fn split(&self, key: Key, points: &[u32]) -> (Vec<u32>, [Vec<u32>; 8]) {
+    fn split(&self, key: Key, points: &[u32]) -> Result<(Vec<u32>, [Vec<u32>; 8]), E> {
         let tree = self.tree;
-        let stays = self.stays(key, points);
+        let stays = self.stays(key, points)?;
         let middle = tree.space.middle(key);
         let mut own = Vec::new();
         let mut below: [Vec<u32>; 8] = Default::default();
-        for (&i, stays) in points.iter().zip(stays) {
+        for (at, (&i, stays)) in points.iter().zip(stays).enumerate() {
+            if at % ASK == 0 {
+                (self.check)()?;
+            }
             if stays {
                 own.push(i);
             } else {
@@ -367,11 +399,11 @@ impl Records<'_> {
                 below[child as usize].push(i);
             }
         }
-        (own, below)
+        Ok((own, below))
     }
 
     /// Which of the points an octant keeps.
-    fn stays(&self, key: Key, points: &[u32]) -> Vec<bool> {
+    fn stays(&self, key: Key, points: &[u32]) -> Result<Vec<bool>, E> {
         let tree = self.tree;
         let cells = tree.cells(key);
         let cell = |i: u32| tree.cell(&cells, tree.at(self.bytes, i));
@@ -402,12 +434,15 @@ impl Records<'_> {
             // The place of the holder of each cell, from 1; 0 for none.
             let mut holders = vec![0u32; grid];
             for (at, &i) in points.iter().enumerate() {
+                if at % ASK == 0 {
+                    (self.check)()?;
+                }
                 let slot = &mut holders[cell(i) as usize];
                 let mut holder = slot.checked_sub(1).map(|old| old as usize);
                 meet(&mut holder, at);
                 *slot = holder.map_or(0, |at| at as u32 + 1);
             }
         }
-        stays
+        Ok(stays)
     }
 }

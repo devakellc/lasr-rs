@@ -7,7 +7,7 @@ use std::io::BufWriter;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lasr_algo::octree::{Input, Key, Nodes, Pass, Space, Store, Tree};
+use lasr_algo::octree::{Check, Input, Key, Nodes, Pass, Sampling, Space, Store, Tree};
 use lasr_core::PointCloud;
 use lasr_core::attribute::Scaling;
 use lasr_io::copc::{CopcPlan, CopcWriter, EncodedNode, NodeEncoder, Octree, VoxelKey};
@@ -17,15 +17,18 @@ use super::WriteError;
 use super::write::{self, BUFFER};
 use crate::output::{OutputFile, OutputFiles, OutputPath, ScratchFile};
 use crate::pipeline::CopcOptions;
+use crate::platform;
 use crate::printable;
 use crate::runner::{Error, Extent, Free, Pool};
 
 /// The bytes of records that go to the scratch file, or come from it, at once.
 const BLOCK: usize = 64 << 10;
 /// The least memory for the points that wait, and for sampling them.
-const LEAST_MEMORY: u64 = 16 << 20;
+pub(super) const LEAST_MEMORY: u64 = 16 << 20;
 /// The depths that the first pass over the points samples.
 const DEPTHS: u32 = 3;
+/// The blocks that fill while a pass goes on, one for each octant below it.
+const FILLING: u64 = 8u64.pow(DEPTHS) * BLOCK as u64;
 
 /// What a COPC file is, beside what its [`CopcPlan`] says.
 #[derive(Clone, Debug)]
@@ -65,6 +68,9 @@ pub struct CopcMemory {
     pub waiting: u64,
     /// For the subtrees that are sampled together once all points have come.
     pub sampling: u64,
+    /// For the whole process then, beside what it had when the file was created: the
+    /// budget of the run. When little of it is left, `sampling` is less.
+    pub all: u64,
 }
 
 impl Default for CopcMemory {
@@ -72,6 +78,7 @@ impl Default for CopcMemory {
         Self {
             waiting: 64 << 20,
             sampling: 128 << 20,
+            all: u64::MAX,
         }
     }
 }
@@ -84,6 +91,8 @@ impl CopcMemory {
         Self {
             waiting: (budget / part).max(LEAST_MEMORY),
             sampling: (budget / part * 3).max(LEAST_MEMORY),
+            // The runner counts the files of the chunks that run at once.
+            all: if is_merged { budget } else { u64::MAX },
         }
     }
 }
@@ -144,11 +153,16 @@ impl CopcFile {
                 (self.tree(u64::MAX, bounds), bounds)
             }
         };
-        let filling = 8u64.pow(DEPTHS) * BLOCK as u64;
         let coming = (share.waiting)
             .saturating_add(Pass::memory(&tree, DEPTHS, bounds))
-            .saturating_add(filling);
+            .saturating_add(FILLING);
         (coming, share.sampling)
+    }
+
+    /// What a file takes for each point while it is one of few, all in memory: twice
+    /// what it has and what samples it, as [`memory`](Self::memory) counts them.
+    pub(super) fn point_memory(&self) -> u64 {
+        2 * (u64::from(self.plan.las().record_length()) + Tree::sampling_memory(1))
     }
 
     /// What encoding nodes takes on so many threads: for each the records of a node
@@ -215,7 +229,9 @@ pub(super) struct Copc {
     input: Input<Blocks>,
     points: u64,
     extent: Extents,
-    sampling: u64,
+    memory: CopcMemory,
+    /// What the process held when the file was created.
+    before: u64,
     /// The points of the chunk that comes, apart until it is complete: only in a
     /// run that goes on after one that failed (EN-44).
     of_chunk: Option<(List, u64, Extents)>,
@@ -240,7 +256,8 @@ impl Copc {
             input: Input::new(blocks, record, memory.waiting, file.guess()),
             points: 0,
             extent: None,
-            sampling: memory.sampling,
+            memory,
+            before: resident().unwrap_or(0),
             of_chunk: keep_going.then(Default::default),
             file: file.clone(),
         })
@@ -252,7 +269,8 @@ impl Copc {
             Some((list, points, extent)) => {
                 *points += records.points;
                 *extent = join(*extent, records.extent);
-                self.input.store().put(list, &records.bytes)
+                self.input.store().put(list, &records.bytes)?;
+                self.input.go_on(records.bytes.len() as u64)
             }
             None => {
                 self.points += records.points;
@@ -278,29 +296,49 @@ impl Copc {
     }
 
     /// Samples the points and writes the file. Not on the pool, which does the
-    /// work.
+    /// work. With the file, the bytes by which its memory was too little.
     pub(super) fn finish(
         mut self,
         points: u64,
         pool: &Pool,
-        check: &dyn Fn() -> Result<(), Error>,
-    ) -> Result<(OutputFile, Written), Error> {
+        check: &Check<'_, Error>,
+    ) -> Result<(OutputFile, Written, u64), Error> {
         let bounds = self.bounds();
         self.check_box(bounds)?;
         let tree = self.file.tree(self.points, bounds);
+        let memory = self.sampling(&tree, bounds, pool.threads().get() as u64);
         let mut nodes = File {
             plan: &self.file.plan,
             out: &mut self.out,
         };
-        self.input
-            .finish(&tree, self.sampling, pool.own(), &mut nodes, check)?;
+        let over = (self.input).finish(&tree, memory, pool.own(), &mut nodes, check)?;
         let octree = Octree {
             center: tree.space().center(),
             halfsize: tree.space().halfsize(),
             spacing: tree.spacing(),
         };
         let (out, written) = self.out.finish(&octree, points)?;
-        write::ready(out, &self.path, written)
+        let (out, written) = write::ready(out, &self.path, written)?;
+        Ok((out, written, over))
+    }
+
+    /// What there is for the passes and for sampling on so many threads: what the
+    /// process leaves of the budget, and encoding the nodes. The process holds more
+    /// than its parts say, since what the chunks gave back does not all go to the
+    /// system.
+    fn sampling(&self, tree: &Tree, bounds: [f64; 6], threads: u64) -> Sampling {
+        // Beside the first pass, which is one of those that `all` is for.
+        let beside = match resident() {
+            Some(now) => (now.saturating_sub(self.before)).saturating_sub(self.input.held()),
+            None => (self.input.store().held.load(Ordering::Relaxed)).saturating_add(FILLING),
+        };
+        let beside = beside.saturating_add(self.file.encoding_memory(threads));
+        let first = Pass::memory(tree, DEPTHS, bounds);
+        let asked = self.memory.sampling.saturating_add(first);
+        Sampling {
+            all: asked.min(self.memory.all.saturating_sub(beside)),
+            least: self.memory.sampling.min(LEAST_MEMORY),
+        }
     }
 
     /// The box of the points that came.
@@ -338,6 +376,11 @@ impl Copc {
             bounds,
         })))
     }
+}
+
+/// What the process holds in memory now, if the system tells.
+fn resident() -> Option<u64> {
+    platform::process_memory().map(|memory| memory.resident)
 }
 
 /// The nodes of a file, on their way to it.
@@ -497,5 +540,55 @@ impl Store for Blocks {
         }
         list.bytes -= records.len() as u64;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::output::{Claims, OutputName};
+
+    /// The place in the scratch file of a block that was read is used again, and so
+    /// is the memory of one that waited there.
+    #[test]
+    fn blocks_are_used_again() {
+        let output = std::env::temp_dir().join(format!("lasr-rs-blocks-{}", std::process::id()));
+        let output = OutputName::new("test", output.to_str().unwrap()).unwrap();
+        let output = Claims::new([]).unwrap().claim(&output, None).unwrap();
+        let files = OutputFiles::new(false, None).unwrap();
+        // Two blocks of whole records in memory.
+        let record = 30;
+        let full = BLOCK / record * record;
+        let blocks = Blocks::new(files.scratch(&output).unwrap(), record, 2 * full as u64);
+        for round in 0..5_u8 {
+            let mut list = List::default();
+            let mut given = Vec::new();
+            for i in 0..5 {
+                given.extend(vec![round * 5 + i; full]);
+            }
+            given.extend(vec![255; record]);
+            blocks.put(&mut list, &given).unwrap();
+            let ends = list.blocks.iter().map(|block| match block {
+                Block::Held(_) => 0,
+                Block::Written(place) => place.start() + place.length() as u64,
+            });
+            let ends: Vec<u64> = ends.collect();
+            assert_eq!(ends[..2], [0, 0], "round {round}");
+            assert_eq!(ends.iter().max(), Some(&(3 * full as u64)), "round {round}");
+            if round == 2 {
+                blocks.forget(list);
+                continue;
+            }
+            let (mut all, mut some) = (Vec::new(), Vec::new());
+            loop {
+                blocks.take(&mut list, &mut some).unwrap();
+                if some.is_empty() {
+                    break;
+                }
+                all.extend_from_slice(&some);
+            }
+            assert!(all == given && list.bytes == 0);
+        }
+        assert_eq!(blocks.held.into_inner(), 0);
     }
 }
