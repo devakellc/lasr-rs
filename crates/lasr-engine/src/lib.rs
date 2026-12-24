@@ -36,6 +36,7 @@ pub mod report;
 pub mod result;
 pub mod runner;
 pub mod summarise;
+pub mod write_las;
 
 pub use describe::Description;
 pub use info::Info;

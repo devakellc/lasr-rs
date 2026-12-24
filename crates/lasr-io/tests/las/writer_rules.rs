@@ -36,6 +36,8 @@ struct Content {
     extended_source: bool,
     single_source: bool,
     timed_sources: Vec<TimedSource>,
+    most_points: Option<u64>,
+    changed: Vec<String>,
 }
 
 impl Content {
@@ -48,6 +50,8 @@ impl Content {
             extended_source: false,
             single_source: true,
             timed_sources: Vec::new(),
+            most_points: None,
+            changed: Vec::new(),
         }
     }
 
@@ -73,6 +77,8 @@ impl Content {
                 extended_source: self.extended_source,
                 single_source: self.single_source,
                 timed_sources: &self.timed_sources,
+                most_points: self.most_points,
+                changed: &self.changed,
             },
         )
     }
@@ -120,6 +126,13 @@ fn left_out(kinds: &[WarningKind]) -> Vec<&str> {
             }
         })
         .collect()
+}
+
+/// The warnings but that of names that PDAL takes for its own, which has a test
+/// of its own.
+fn but_of_pdal(mut kinds: Vec<WarningKind>) -> Vec<WarningKind> {
+    kinds.retain(|k| !matches!(k, WarningKind::AttributesOfPdal { .. }));
+    kinds
 }
 
 const RGB: [Attribute; 3] = [canonical::R, canonical::G, canonical::B];
@@ -660,7 +673,7 @@ fn gps_times_of_two_encodings_are_refused() {
                 "Leave out those of one kind",
                 "one file per source",
                 "remove the attribute gpstime",
-                "correct the header",
+                "gps_time_type",
             ] {
                 assert!(e.contains(part), "{part}: {e}");
             }
@@ -1219,6 +1232,58 @@ fn extended_key_records_become_ordinary() {
     assert_eq!(file.records()[0].payload, keys[0].payload);
 }
 
+/// Every key directory of a source is copied, those in extended records as
+/// ordinary ones when all fit, the first still the first (IO-26).
+#[test]
+fn several_key_directories_are_all_copied() {
+    let one = key_records(&[(1024, 1), (3072, 26917)]).remove(0);
+    let two = key_records(&[(1024, 1), (3072, 32633)]).remove(0);
+    let extended = |r: &Record| {
+        let mut r = r.clone();
+        r.extended = true;
+        r
+    };
+    let written = |keys: &[Record], options: &LasOptions| -> Result<Vec<_>, Error> {
+        let content = Content::new(schema([], &[]))
+            .crs(Crs::from_las_records(keys).unwrap())
+            .records(keys.to_vec());
+        let plan = content.plan(options)?;
+        assert_eq!(plan.warnings(), []);
+        let cloud = PointCloud::new(content.schema.clone(), 1);
+        let file = open_bytes("out.las", write(&plan, &cloud)).unwrap();
+        let info = |crs: Option<Crs>| crs.unwrap().info().clone();
+        assert_eq!(info(file.crs().unwrap()), info(content.crs));
+        let mut all = file.records().to_vec();
+        all.extend_from_slice(file.extended_records().unwrap());
+        Ok(all.into_iter().map(|r| (r.payload, r.extended)).collect())
+    };
+    let of = |keys: &[(&Record, bool)]| -> Vec<(Payload, bool)> {
+        let all = keys.iter();
+        all.map(|(r, extended)| (r.payload.clone(), *extended))
+            .collect()
+    };
+    for keys in [
+        vec![one.clone(), extended(&two)],
+        vec![extended(&one), extended(&two)],
+        vec![one.clone(), two.clone()],
+    ] {
+        let found: Vec<_> = written(&keys, &version(2)).unwrap();
+        assert_eq!(found, of(&[(&one, false), (&two, false)]));
+    }
+    // One that is too long to be ordinary: all stay as they are.
+    let mut long = extended(&two);
+    let Payload::Bytes(bytes) = &two.payload else {
+        unreachable!()
+    };
+    let mut bytes = bytes.to_vec();
+    bytes.resize(70_000, 0);
+    long.payload = Payload::Bytes(bytes);
+    let keys = [extended(&long), extended(&one)];
+    let found: Vec<_> = written(&keys, &LAS).unwrap();
+    assert_eq!(found, of(&[(&long, true), (&one, true)]));
+    assert!(written(&keys, &version(2)).is_err());
+}
+
 /// The payload of an extended record that was not read is copied from its
 /// source when the file is finished; without the source the plan is refused,
 /// and a source that ends within it is an error of that source.
@@ -1414,6 +1479,204 @@ fn an_attribute_never_takes_the_values_of_another() {
     }
 }
 
+/// When a stage removes the first attribute of a name that a source gives
+/// twice, the second is read under it: the plan says so, not for a copy, nor for
+/// a name that a reader gives to no attribute of extra bytes.
+#[test]
+fn an_attribute_that_comes_back() {
+    let input = twins();
+    let opaque = input.cloud.schema().attributes()[11].clone();
+    let other = typed("bar", StorageType::U16);
+    let content = Content::new(schema([opaque.clone(), other], &[]));
+    let (file, kinds) = content.write(&LAS);
+    let names = vec!["foo".to_owned()];
+    assert_eq!(kinds, [WarningKind::AttributesReturn { names, count: 1 }]);
+    assert!(file.schema().find("foo").is_some());
+    let text = content.plan(&LAS).unwrap().warnings()[0].to_string();
+    assert!(text.contains("removed") && text.contains("'foo'"), "{text}");
+
+    let renamed = |name: &str, data_type: u8| {
+        let mut d = *opaque.descriptor().unwrap();
+        d[2] = data_type;
+        // Of opaque bytes, their number.
+        d[3] = if data_type == 0 { 2 } else { 0 };
+        d[4..36].fill(0);
+        d[4..4 + name.len()].copy_from_slice(name.as_bytes());
+        let width = NonZeroU16::new(2).unwrap();
+        Attribute::extra_bytes(format!("extrabytes_{name}"), width, Some(d), "").unwrap()
+    };
+    for (name, data_type) in [("NIR", 3), ("", 3), ("foo", 0)] {
+        let content = Content::new(schema([renamed(name, data_type)], &[]));
+        assert_eq!(content.plan(&version(2)).unwrap().warnings().len(), 1);
+    }
+    // More than are listed.
+    let many = (0..11).map(|i| renamed(&format!("n{i}"), 3));
+    let (_, kinds) = Content::new(schema(many, &[])).write(&LAS);
+    let [WarningKind::AttributesReturn { names, count: 11 }] = &kinds[..] else {
+        panic!("{kinds:?}")
+    };
+    assert_eq!(names.len(), 8);
+}
+
+/// The names that PDAL takes for its own dimensions, by what it was run on
+/// (D141): in any case, those that the format has, in LAS 1.4 alone.
+#[test]
+fn names_that_pdal_takes_for_its_own() {
+    let taken = |name: &str, format: u8, options: &LasOptions| {
+        // Under another name in the schema, as a reader gives it.
+        let attribute = typed(name, StorageType::F64).carried_as("extrabytes_0");
+        let of_format: &[Attribute] = if format == 0 {
+            &[]
+        } else {
+            &[canonical::GPS_TIME]
+        };
+        let all = of_format.iter().cloned().chain([attribute]);
+        let content = Content::new(schema(all, &[]));
+        let options = LasOptions {
+            pdrf: Some(format),
+            ..*options
+        };
+        let plan = content.plan(&options).unwrap();
+        let of_pdal = |w: &lasr_io::Warning| match &w.kind {
+            WarningKind::AttributesOfPdal { names, count: 1 } => Some(names.clone()),
+            WarningKind::ExtraBytesInOldVersion { .. } => None,
+            other => panic!("{other:?}"),
+        };
+        let found = plan.warnings().iter().find_map(of_pdal);
+        assert!(found.iter().all(|names| names == &[name.to_owned()]));
+        found.is_some()
+    };
+    for name in [
+        "x",
+        "z",
+        "Intensity",
+        "numberofreturns",
+        "class",
+        "CLASS",
+        "withheld",
+        "Overlap",
+        "user_data",
+        "PointSourceId",
+        "EdgeOfFlightLine",
+        "scandirectionflag",
+        "scanangle",
+        "ScanAngleRank",
+    ] {
+        for format in [0, 3, 6, 8] {
+            assert!(taken(name, format, &LAS), "{name} {format}");
+            assert!(taken(name, format, &LAZ), "{name} {format}");
+        }
+        assert!(!taken(name, 1, &version(2)), "{name}");
+    }
+    for (name, formats) in [
+        ("GPStime", &[1u8, 3, 6, 7, 8][..]),
+        ("Red", &[3, 7, 8]),
+        ("ScanChannel", &[6, 7, 8]),
+        ("infrared", &[8]),
+        ("time", &[]),
+        ("return_number", &[]),
+        ("psid", &[]),
+        ("r", &[]),
+        ("nir", &[]),
+        ("scan_angle", &[]),
+        ("height", &[]),
+    ] {
+        for format in [0, 1, 3, 6, 7, 8] {
+            let found = taken(name, format, &LAS);
+            assert_eq!(found, formats.contains(&format), "{name} {format}");
+        }
+    }
+    // Opaque bytes are nothing that PDAL shows.
+    let width = NonZeroU16::new(2).unwrap();
+    let mut d = [0; 192];
+    d[3] = 2;
+    d[4] = b'z';
+    let opaque = Attribute::extra_bytes("extrabytes_0", width, Some(d), "").unwrap();
+    let plan = Content::new(schema([opaque], &[])).plan(&LAS).unwrap();
+    assert_eq!(plan.warnings(), []);
+}
+
+/// A file that may receive more points than a version below 1.4 counts is LAS
+/// 1.4 when nobody says a version (D61).
+#[test]
+fn the_version_follows_the_points_that_may_come() {
+    let mut content = Content::new(schema([], &[]));
+    for (points, four) in [
+        (None, false),
+        (Some(u64::from(u32::MAX)), false),
+        (Some(1 << 32), true),
+        (Some(u64::MAX), true),
+    ] {
+        content.most_points = points;
+        let plan = content.plan(&LAS).unwrap();
+        assert_eq!(plan.version(), if four { 4 } else { 2 }, "{points:?}");
+        assert_eq!(plan.format().id(), 0);
+        assert_eq!(content.plan(&version(2)).unwrap().version(), 2);
+    }
+}
+
+/// What a writer wrote since a mark is taken back: the file is the one that
+/// never had it, but for the bytes after its end.
+#[test]
+fn runs_that_are_taken_back() {
+    let content = Content::new(schema([canonical::INTENSITY], &[]));
+    let cloud = |n: usize, value: i32| {
+        let mut cloud = PointCloud::new(content.schema.clone(), n);
+        for axis in 0..3 {
+            if let lasr_core::ValuesMut::I32(v) = cloud.values_mut(axis) {
+                v.fill(value);
+            }
+        }
+        cloud
+    };
+    for options in [LAS, LAZ] {
+        let plan = content.plan(&options).unwrap();
+        let run = |chunk, cloud: &PointCloud| {
+            let piece = Piece::new(chunk, 0);
+            plan.encode(piece, cloud, 0..cloud.len()).unwrap()
+        };
+        let new = || LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
+        let (first, lost, last) = (cloud(10, 1), cloud(3000, -900), cloud(20, 5));
+        let mut plain = new();
+        plain.write(&run(0, &first)).unwrap();
+        plain.write(&run(2, &last)).unwrap();
+        let (expected, written) = plain.finish(30).unwrap();
+        let expected = expected.into_inner();
+
+        // In the middle, then at the end, and half a cloud.
+        let mut writer = new();
+        writer.write(&run(0, &first)).unwrap();
+        let mark = writer.mark();
+        writer.write(&run(1, &lost)).unwrap();
+        writer.take_back(&mark).unwrap();
+        writer.take_back(&mark).unwrap();
+        writer.write(&run(2, &last)).unwrap();
+        let mark = writer.mark();
+        let large = cloud(RUN_POINTS + 1, 7);
+        let part = plan.encode(Piece::new(3, 0), &large, 0..RUN_POINTS);
+        writer.write(&part.unwrap()).unwrap();
+        writer.take_back(&mark).unwrap();
+        let (out, found) = writer.finish(30).unwrap();
+        assert_eq!(found, written);
+        let mut out = out.into_inner();
+        assert!(out.len() > expected.len());
+        out.truncate(found.bytes as usize);
+        assert!(out == expected, "compressed {}", options.compressed);
+
+        // A mark of a longer file, and a run without its bytes.
+        let mut writer = new();
+        assert!(writer.take_back(&mark).is_err());
+        let mut run = run(0, &first);
+        let held = run.held();
+        let bytes = run.take_bytes();
+        assert_eq!((bytes.capacity(), run.held()), (held, 0));
+        assert!(writer.write(&run).is_err());
+        run.put_bytes(bytes);
+        writer.write(&run).unwrap();
+        assert_eq!(writer.finish(10).unwrap().1.points, 10);
+    }
+}
+
 /// The descriptors of a file: type, options, name and description.
 fn descriptors(file: &LasFile) -> Vec<(u8, u8, String, String)> {
     let text = |b: &[u8]| {
@@ -1517,7 +1780,7 @@ fn a_copy_gives_attributes_their_own_names_back() {
         assert_eq!(names, read, "{made:?}");
         for options in [LAS, LAZ] {
             let (data, kinds) = input.write(&options);
-            assert_eq!(kinds, [], "{made:?}");
+            assert_eq!(but_of_pdal(kinds), [], "{made:?}");
             let again = open_bytes("copy.las", data).unwrap();
             let written = descriptors(&again);
             let expected: Vec<_> = (0..)
@@ -1546,7 +1809,7 @@ fn the_second_of_an_alias_keeps_the_bytes_of_its_description() {
         &Selection::all(),
     );
     let (out, kinds) = input.write(&LAS);
-    assert_eq!(kinds, []);
+    assert_eq!(but_of_pdal(kinds), []);
     assert_eq!(out[at..at + 192], data[at..at + 192]);
 }
 
@@ -1565,7 +1828,7 @@ fn stages_and_attributes_that_have_another_name_in_their_file() {
     let content = |all: Vec<Attribute>| Content::new(schema(all, &[])).records(records.clone());
     let names = |all: Vec<Attribute>| -> Vec<(String, String)> {
         let (file, kinds) = content(all).write(&LAS);
-        assert_eq!(kinds, []);
+        assert_eq!(but_of_pdal(kinds), []);
         descriptors(&file).into_iter().map(|d| (d.2, d.3)).collect()
     };
     let pair = |name: &str, description: &str| (name.to_owned(), description.to_owned());
