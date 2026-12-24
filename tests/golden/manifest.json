@@ -2191,12 +2191,22 @@
       "handwritten": false,
       "deviations": [],
       "files": [
-        "result.json",
+        "dtm_half_metre.tif.f32",
         "dtm_half_metre.tif.json",
-        "dtm_half_metre.tif.f32"
+        "dtm_half_metre.tif.ranges.json",
+        "result.json"
       ],
       "reference_only": [],
-      "other_outputs": []
+      "other_outputs": [],
+      "runs": 20,
+      "two_values": true,
+      "runs_why": "V296: four ground points at the corners of a rectangle, and lasR's noise chooses its diagonal anew",
+      "sha256": {
+        "dtm_half_metre.tif.f32": "4ed9837aa979a913606b93b77844f4fc5d4a729b2d95c1581906be97077c4eb7",
+        "dtm_half_metre.tif.json": "9f88932edb1247913591c989f34447baf51006202ab052e0f5a3b040a17d4fc5",
+        "dtm_half_metre.tif.ranges.json": "322ff7674899bf0d3838dc2b8a0df8ef02b45c0088926e3513c1baff038c29a4",
+        "result.json": "6f8631bd166744133113942c386ee13c3a0c1ae3bace394fc41cf3d8731fda3a"
+      }
     },
     "dtm_lattice": {
       "description": "A DTM of 4 m from points on a lattice of 10 m: the four corners of every square lie on one circle, and either diagonal is right.",
