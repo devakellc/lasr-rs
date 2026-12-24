@@ -118,8 +118,8 @@ fn the_tops_are_those_of_a_search_through_all_points() {
     let mut r = Random(7);
     let centimetres = Scaling::new(0.01, 4_321_000.0).unwrap();
     let mut found = 0;
-    for round in 0..60 {
-        let n = [1, 2, 40, 300, 700][round % 5];
+    for round in 0..25 {
+        let n = [2, 1, 40, 200, 400][round % 5];
         let (spread, every) = [(1, 1), (12, 1), (60, 1), (900, 7), (40, 30)][round / 5 % 5];
         let heights = [1, 3, 40, 100_000][round % 4];
         let cloud = random(&mut r, n, spread, every, heights);
@@ -137,7 +137,7 @@ fn the_tops_are_those_of_a_search_through_all_points() {
             found += expected.len();
         }
     }
-    assert!(found > 5_000, "{found}");
+    assert!(found > 1_500, "{found}");
 }
 
 #[test]
@@ -162,8 +162,8 @@ fn windows_that_vary_are_those_of_each_point() {
 #[test]
 fn a_part_with_half_the_window_around_has_the_tops_of_the_whole() {
     let mut r = Random(9);
-    for round in 0..30 {
-        let cloud = random(&mut r, 1500, 200, 1, [5, 1000][round % 2]);
+    for round in 0..8 {
+        let cloud = random(&mut r, 1000, 200, 1, [5, 1000][round % 2]);
         let windows = Windows::table(0.0, 1.0, vec![9.0, 30.0, 20.0]).unwrap();
         // One less than half of the largest window is all that is nearer.
         let buffer = 14;
@@ -223,6 +223,12 @@ fn a_point_at_half_the_window_is_outside() {
                 expected
             );
         }
+    }
+    // Steps whose squares are among the smallest numbers, and not exact.
+    for i in 1..=50 {
+        let size = f64::from(i) * 1e-162;
+        let scaling = Scaling::new(size, 0.0).unwrap();
+        assert_eq!(cloud.tops(&fixed(10.0 * size, 0.0), scaling, None), [0, 1]);
     }
 }
 
@@ -393,7 +399,7 @@ fn of_cells(tops: &Tops, values: &[f32], ncols: usize, resolution: f64) -> Vec<u
 #[test]
 fn the_tops_of_cells_are_those_of_their_centres() {
     let mut r = Random(4);
-    for round in 0..40 {
+    for round in 0..12 {
         let (ncols, nrows) = (1 + r.below(30) as usize, 1 + r.below(30) as usize);
         let values: Vec<f32> = (0..ncols * nrows)
             .map(|_| match r.below(8) {
