@@ -5,7 +5,8 @@
 //! feature `remote`, on by default, turns on the one of lasr-io (AR-4).
 //!
 //! [`pipeline`] holds the model of a pipeline, its constructors and the reader
-//! of lasR's JSON; [`result`] writes what a run returns.
+//! of lasR's JSON; [`plan`] cuts a run into chunks; [`result`] writes what a run
+//! returns.
 
 #![deny(unsafe_code)]
 
@@ -16,6 +17,7 @@ mod platform;
 
 pub mod info;
 pub mod pipeline;
+pub mod plan;
 mod printable;
 pub mod result;
 

@@ -1067,7 +1067,7 @@ seven parts need only what phase 1 left.
 
 | Part | Work | Waits for |
 |---|---|---|
-| P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing | |
+| P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing. Done 2026-12-24 | |
 | P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public | |
 | P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink | |
 | P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42) | |
@@ -1083,6 +1083,37 @@ seven parts need only what phase 1 left.
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
 `write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
+
+What P2a-3a leaves to the parts that build on it. Its code is
+`crates/lasr-engine/src/plan/`; `Chunks` holds the chunks and describes one,
+`Chunk`, when asked, since the lists of sources can be long.
+
+- P2a-3b. `Chunks::new` takes `Source::of` of each source of the catalog, the
+  needs of the stages as numbers (`Buffer::new`; `Buffer::NONE` with
+  `independent_files`), and gives the queries that meet no source as warnings
+  (`Chunks::missed`). `Chunk::region` is what to choose the units of a source
+  by, `None` for all of them; an outer side is the largest `f64`. An EPT dataset
+  takes the box of a disc. `Chunks::split` asks for the square of the root node
+  of a source and for its points in a rectangle, and is to be called only when
+  EN-12 allows a split: it knows neither the mode nor the stages. It asks for the
+  whole core region of a chunk first. With an estimate for a closed rectangle a
+  node on a line counts on both sides, which only makes smaller cells.
+- P2a-4b. The key of the ordered sink and the seed of a chunk are
+  `Chunk::place`, not `Chunk::index`, which can have gaps and be that of several
+  pieces (EN-30, EN-41, OQ-144).
+- P2a-4f. `Chunk::test` takes the scales and offsets of the source and gives the
+  test of its stored X and Y, before DM-14 converts them, in 2 ns a point for a
+  rectangle and 3 to 5 for a disc; `PointTest::is_all_core` says when none is
+  needed. Every source of `Chunk::sources` is to be tested, also one read for the
+  buffer only: the chunk owns its strays. `Chunks::standing` tells for a point
+  outside the declared box of its source whether any chunk owns it (DM-24); it
+  searches, and is not for every point.
+- P2a-5a and P2a-5b. `Chunk::core` can be empty, for a query that meets a source
+  only through its buffer outside the catalog box (DM-19). It has then no box,
+  and EN-34 and EN-47 do not say what `{XMIN}` or `outside_bbox` give.
+  `stop_if` tests `Chunk::index`. `Core::area` is what `summarise` adds up.
+- P2b-1. `Chunk::piece` gives the core region of the whole chunk (DM-30), and
+  `Buffer::width` is without the tolerance of EN-15.
 
 What P2a-1 leaves to the packages that build on it:
 

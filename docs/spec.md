@@ -530,7 +530,8 @@ The chunks of a run are made in one of three ways, as in lasR
 - **DM-17.** By file (default). One chunk per source, in catalog order
   (IO-43). The name is the file stem without `.copc`; for an EPT source it is
   `ept`. A source flagged `noprocess` makes no chunk and serves only as a
-  buffer for others.
+  buffer for others; the other chunks keep the index of their source, as in
+  lasR (OQ-142).
 - **DM-18.** By grid (`chunk` option greater than 0). The bounding box of the
   catalog is cut into squares of the given size, aligned as in DM-28. Squares
   are numbered row by row from the north-west corner; a square that
@@ -539,9 +540,10 @@ The chunks of a run are made in one of three ways, as in lasR
   touch, edges included, as in lasR: a file whose edge lies on that of a square
   can have points that the square owns (DM-21, `summarise_l_shape_chunks`).
   Each square is clipped to the catalog box. The name is the stem of the file
-  that contains the centre of the square, or else of the first file that
-  intersects the square grown by the buffer, followed by `_<index>`.
-  `noprocess` is ignored, as in lasR.
+  that contains the centre of the square, or lies within 10⁻⁸ of it as in lasR,
+  or else of the first file that intersects the square grown by the buffer,
+  followed by `_<index>`. `noprocess` is ignored, as in lasR. A `chunk` that
+  makes more than 1,000,000 chunks is an error (EN-42, OQ-141).
 - **DM-19.** By query (reader with circles or rectangles). One chunk per
   query, in the order given, circles first when both kinds are present. A
   query meets a source when the bounding box of the query grown by the buffer
@@ -559,8 +561,8 @@ The chunks of a run are made in one of three ways, as in lasR
   makes a chunk that holds buffer points only: its core region is empty
   when the box of the query lies outside the catalog box, and holds no
   source when it lies in a gap between sources; its area still counts in
-  `summarise` (ST-3). Names follow the rule of DM-18. Combining
-  `chunk` with queries is an error, as in lasR.
+  `summarise` (ST-3). Names follow the rule of DM-18, and `noprocess` is
+  ignored. Combining `chunk` with queries is an error, as in lasR.
 
 Ownership decides which chunk a point is a core point of.
 
@@ -629,7 +631,10 @@ Ownership decides which chunk a point is a core point of.
   in a square that no declared box touches, which is left out (DM-18), or in
   one that is a chunk but does not read its file, whose declared box does not
   touch the chunk's region. DM-23 asks for the units of such a file, and only
-  its data would say so. And in a merged raster of metrics that do not stream,
+  its data would say so. By query, a point in the shape of a query has no owner
+  either when the box of its file does not touch that of the query grown by the
+  buffer; one in no query, or of a source flagged `noprocess`, was not asked for
+  and does not count (OQ-145). And in a merged raster of metrics that do not stream,
   its cell can be one that no chunk writes (DM-30, D144). The report counts the
   points outside their box, and those of them without an owner, each point
   once: the points of a read unit are counted when the run first decodes it. A
@@ -3309,7 +3314,11 @@ Before reading any point the planner decides what to read and how.
   to the core region they come from, become chunks named `<name>_<index>`,
   numbered from north to south and then from west to east by their
   north-west corner, with the ownership of DM-21. They take the place of the
-  chunk they come from in the order of chunks. The split target is a
+  chunk they come from in the order of chunks and share its index (OQ-144). Only
+  a line of the octree strictly inside the core region cuts it. A rectangle that
+  owns points of more than one source, by their declared boxes, stays whole
+  (OQ-143). The run fails when it would have more than 1,000,000 such chunks
+  (EN-42, OQ-141). The split target is a
   number of points, a setting with a fixed default (8 million, OQ-7): it does
   not depend on the machine, so the same pipeline gives the same chunks
   everywhere. Nothing is split:
@@ -3347,7 +3356,8 @@ Before reading any point the planner decides what to read and how.
   the user's value, or by the largest need and a tolerance of 2 × 10⁻⁶ of the
   cell that asks for it when that is more: a point exactly at the end of the
   need can lie beyond it in `f64`, and `snap` (DM-29) reaches 10⁻⁶ of a cell.
-  The tolerance does not count in the cells of DM-30. With `independent_files`
+  The tolerance does not count in the cells of DM-30, nor in which chunks there
+  are and how they are named (DM-18, DM-19). With `independent_files`
   the buffer is 0, and the cells that chunks share may miss points.
 - **EN-16.** A pipeline whose stages can all stream is run in streaming mode
   (6.4). A pipeline that reads no points (only headers) reads none.
@@ -3463,7 +3473,9 @@ pub trait StreamingStage: Stage {
   the stage `filter` (`delete_points`) deletes the points that match, and
   with no condition it deletes every point. Points are also removed by the
   `sampling_*` stages and by `filter_grid`.
-- **EN-30.** An ordered sink receives pieces keyed by chunk index and, in
+- **EN-30.** An ordered sink receives pieces keyed by the place of the chunk in
+  the order of chunks, which unlike its index (DM-17, EN-12) has no gaps and is
+  that of one chunk only, and, in
   streaming mode, by the index of the batch in its chunk. The engine commits
   pieces in key order. A piece that arrives early waits in its final encoded
   form, in memory up to a limit that is part of the budget (EN-23), then in a
@@ -3514,8 +3526,8 @@ pub trait StreamingStage: Stage {
   outputs agree except in the last bits of metrics that call mathematical
   functions of the platform (`sd`, `skew`, `kurt`).
 - **EN-41.** Stages that draw random numbers (`sampling_*`) derive their seed
-  from a run seed, the chunk index and the batch index, never from time or
-  thread identity.
+  from a run seed, the place of the chunk in the order (EN-30) and the batch
+  index, never from time or thread identity.
 
 ### 6.9 Errors, cancellation and skipped chunks
 
@@ -4719,6 +4731,11 @@ they stay cheap:
 | OQ-135 | A message in JSON sent with 200 in place of a remote EPT hierarchy page, such as `{"error": "session expired"}`, with `--allow-missing`. D165 ends the run for an answer that does not start like an index page, and this one does: it begins with `{`. Options: (a) the page is left out as damaged, with a warning, and every node below it, as first built; (b) the run also ends when the answer is a whole JSON object that has members and none of them is named like a node (`D-X-Y-Z`): no writer makes such a page, damaged or not, while one that is cut, or has one bad entry among good ones, is still left out. Answered on 2026-12-23 (D171): (b) | Answered |
 | OQ-136 | A sign-in page sent with 200 in place of a whole remote LAS or LAZ file, with `--keep-going`, when the file is opened after the catalog was built, as one that a VPC describes. One in chunks, without a length or longer than the first 64 KiB asked for is a server that ignores `Range` and ends the run (IO-15); a short one with a `Content-Length` was an error of that file. Nothing is left out in silence: the error names the file, its chunk is recorded as failed and the exit status is 1 (EN-44). But the run goes on, and each later chunk may fail so, while a 401 at the same place ends it (D149). Options: (a) the chunk fails, as first built: `Error::concerns_run` is false for a file that is no LAS file; (b) the run ends when a remote file does not begin with `LASF`, by the rule of D163. Answered on 2026-12-23 (D172): (b) | Answered |
 | OQ-137 | An empty answer with status 200 to a read of a whole tile or hierarchy page of an EPT dataset. It ended the run (D163, D165) at once, and a gateway in trouble may send one where another sends 503. Options: (a) as first built: one glitch of a gateway stops a long run, with its cause named; (b) it is retried as IO-9 retries a 503, and ends the run when it lasts, at the cost of a few requests for a file that really is empty. Answered on 2026-12-23 (D176): (b) | Answered |
+| OQ-141 | The most chunks of a run (EN-42). A `chunk` in the wrong unit asks for any number of them: 0.5 m over 1 km² makes 4 million. lasR has no limit and fills the memory. Options: (a) as built: more than 1,000,000 chunks by grid, or pieces of an automatic split, is an error before anything is read, and chunks by file and by query have no limit, being as many as the user gave; (b) the same with a setting that raises it; (c) no limit, and the run ends when memory does. Recommendation: (a), which at 100 m still covers 10,000 km² | Phase 2a (P2a-3a) |
+| OQ-142 | The index of a chunk when sources flagged `noprocess` or queries that meet no source make none. DM-19 says that a query keeps its index; DM-17 said nothing. The index is what `chunk_id_below` tests (EN-47). Options: (a) as built: a chunk by file has the index of its source, with gaps, as in lasR; (b) consecutive numbers by file, which differ from lasR under `stop_if`. Recommendation: (a) | Phase 2a (P2a-3a) |
+| OQ-143 | A rectangle query over several sources, one or more of them octrees, that holds more points than the split target. EN-12 splits a rectangle "on an octree source". Options: (a) as built: it is split only when the declared box of one source alone touches the rectangle, and else processed whole, within the budget (EN-25); (b) it is cut along the octree of the first source, and the others are read for each piece by region, which for octrees that are not aligned decodes nodes several times. Recommendation: (a), and (b) if such queries turn out to be common | Phase 2a (P2a-3a) |
+| OQ-144 | What identifies a piece of a chunk that was split, where the specification speaks of the chunk index. Options: (a) as built: the pieces share the index of their chunk, so that a split renumbers nothing, and the order of outputs and the seed of `sampling_*` (EN-30, EN-41) go by the place in the order, which is unique; (b) all chunks are numbered again after a split, so that the index of a later chunk depends on the split target. Recommendation: (a) | Phase 2a (P2a-3a) |
+| OQ-145 | Points of a file with a stale header that lie in a query whose chunk does not read the file, since its declared box does not touch the query, or that made no chunk. DM-24 spoke only of chunks by grid. Options: (a) as built: such a point counts among those without an owner in the run report, when its unit is read at all; (b) only runs by grid count them. Recommendation: (a), since the user asked for the region and does not get the point | Phase 2a (P2a-3a) |
 
 ## 15. References
 
@@ -6398,3 +6415,16 @@ that its packages need were answered: OQ-53
 (D190, the box of a VPC stands, IO-47), OQ-44 (D191, an index found wrong ends
 the run, IO-48, EN-44) and OQ-15 (D192, the chunks that count in the area, ST-3,
 EN-46).
+
+P2a-3a, the chunks and the owner of a point (2026-12-24):
+
+- DM-17 says which index a chunk by file has beside sources flagged `noprocess`
+  (OQ-142), DM-18 how near the centre of a square a file must be to name it, as
+  in lasR, and DM-19 that queries ignore `noprocess` too.
+- DM-18 and EN-12 have a limit of 1,000,000 chunks (OQ-141).
+- DM-24 speaks of queries, which can lose a point as a grid can (OQ-145).
+- EN-12 says which lines cut a chunk, what a rectangle over several sources does
+  (OQ-143) and which index the pieces have (OQ-144). EN-30 and EN-41 go by the
+  place of a chunk in the order, since an index can be that of several pieces.
+- EN-15: its tolerance decides which points are kept, and not which chunks there
+  are.
