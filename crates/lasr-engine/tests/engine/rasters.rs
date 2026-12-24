@@ -345,12 +345,22 @@ fn the_tiles_of_a_packed_raster_are_kept_for_the_next_chunk() {
         let (mut found, _, ended) = looked_up(input, 4, budget);
         assert!(ended.error.is_none(), "{:?}", ended.message);
         found.sort_by(|(a, _), (b, _)| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        (found, ended.report.to_json().contains("each ran alone"))
+        (found, ended.report.to_json())
     };
-    let (of_plain, of_packed) = (sorted(&plain), sorted(&packed));
-    assert!(of_plain.0.len() > 100 && of_plain.0 == of_packed.0);
+    let ((of_plain, plain), (of_packed, packed)) = (sorted(&plain), sorted(&packed));
+    let other = of_plain.iter().zip(&of_packed).find(|(a, b)| a != b);
+    assert!(
+        of_plain.len() > 100 && of_plain.len() == of_packed.len() && other.is_none(),
+        "{} points and {}: {other:?}\n{plain}\n{packed}",
+        of_plain.len(),
+        of_packed.len()
+    );
     // With what waits taken off too, no chunk has room beside the tiles.
-    assert_eq!((of_plain.1, of_packed.1), (false, true));
+    let alone = |report: &str| report.contains("each ran alone");
+    assert!(
+        !alone(&plain) && alone(&packed),
+        "{bytes} bytes of tiles\n{plain}\n{packed}"
+    );
 }
 
 /// EN-23: all files of a run keep an eighth of the budget at most.
