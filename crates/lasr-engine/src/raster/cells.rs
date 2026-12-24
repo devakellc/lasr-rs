@@ -6,7 +6,7 @@ use std::ops::Range;
 use lasr_core::{BoundingBox, Cell, Error, Grid};
 use lasr_io::las::Region;
 
-use crate::pipeline::Query;
+use crate::pipeline::{Matrix, Query};
 use crate::plan::{Buffer, Chunk, Chunks, Core};
 
 /// How far beyond an outer edge of a raster, in cells, a point is still on it:
@@ -102,10 +102,68 @@ pub enum Rank {
     Edge,
 }
 
+/// Where a matrix has moved the points before they come to a raster (ST-14).
+///
+/// Such a raster is made in a run of one chunk alone (D251). Its grid is that over the
+/// box around the moved region, and only cells with a point of the core are written:
+/// the box holds places beside the region, where points of the buffer lie.
+#[derive(Clone, Copy, Debug)]
+pub struct Moved {
+    matrix: Matrix,
+    heights: [f64; 2],
+    rounded: f64,
+}
+
+impl Moved {
+    /// By this matrix, with the lowest and the highest Z of the points before, which
+    /// matter where it tilts them. `rounded` is how far the rounding to the steps of the
+    /// coordinates may have moved a point besides, out of the box around the others.
+    pub fn new(matrix: Matrix, heights: [f64; 2], rounded: f64) -> Self {
+        Self {
+            matrix,
+            heights,
+            rounded,
+        }
+    }
+
+    /// How far beyond an outer edge of a raster a point is still on it.
+    fn near(moved: Option<&Self>, res: f64) -> f64 {
+        let rounded = moved.map_or(0.0, |moved| moved.rounded);
+        (ON_THE_EDGE * res).max(rounded.min(0.5 * res))
+    }
+
+    /// The box around what lies in this one before.
+    fn around(&self, b: &BoundingBox) -> Result<BoundingBox, Error> {
+        let [z0, z1] = self.heights;
+        let [low, high] = self
+            .matrix
+            .bounds([b.xmin(), b.ymin(), z0], [b.xmax(), b.ymax(), z1]);
+        BoundingBox::new(low[0], low[1], high[0], high[1])
+    }
+}
+
+fn moved_by(moved: Option<&Moved>, b: &BoundingBox) -> Result<BoundingBox, Error> {
+    moved.map_or(Ok(*b), |moved| moved.around(b))
+}
+
+/// A box with `by` more on each side.
+fn grown(b: &BoundingBox, by: f64) -> Result<BoundingBox, Error> {
+    BoundingBox::new(b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by)
+}
+
 /// The cells of a merged raster.
 #[derive(Clone, Copy, Debug)]
 pub struct MergedCells {
     grid: Grid,
+    /// The box that the grid is over.
+    bounds: BoundingBox,
+    /// The same before the points were moved.
+    unmoved_bounds: BoundingBox,
+    /// That of the catalog, where it was read.
+    catalog: BoundingBox,
+    moved: Option<Moved>,
+    /// Whether the chunks are those of queries, beyond which there are points.
+    by_query: bool,
     /// `h` of FX-15; 0 without a window.
     half: f64,
     buffer: Buffer,
@@ -126,8 +184,29 @@ impl MergedCells {
         window: f64,
         independent_files: bool,
     ) -> Result<Self, Error> {
+        Self::behind(chunks, None, res, window, independent_files)
+    }
+
+    /// The same, for points that a matrix has moved.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn behind(
+        chunks: &Chunks,
+        moved: Option<Moved>,
+        res: f64,
+        window: f64,
+        independent_files: bool,
+    ) -> Result<Self, Error> {
+        let bounds = moved_by(moved.as_ref(), &chunks.raster_bounds())?;
         Ok(Self {
-            grid: Grid::aligned(&chunks.raster_bounds(), res)?,
+            grid: Grid::aligned(&bounds, res)?,
+            bounds,
+            unmoved_bounds: chunks.raster_bounds(),
+            catalog: *chunks.catalog(),
+            moved,
+            by_query: chunks.by_query(),
             half: half(res, window),
             buffer: chunks.buffer(),
             independent: independent_files,
@@ -147,10 +226,12 @@ impl MergedCells {
     pub fn of(&self, chunk: &Chunk) -> Result<ChunkCells, Error> {
         let grid = self.grid;
         let (mut parts, mut hull) = (Parts::default(), Block::default());
+        let is_moved = self.moved.is_some();
         if let Some(core) = chunk.core().bounds() {
+            let core = moved_by(self.moved.as_ref(), &core)?;
             parts = self.parts(chunk, &core)?;
             hull = parts.hull();
-            if matches!(chunk.core(), Core::Disc { .. }) {
+            if !is_moved && matches!(chunk.core(), Core::Disc { .. }) {
                 // Its points can fall in these, which it writes only where a
                 // metric streams.
                 parts.closed = Block::default();
@@ -161,13 +242,204 @@ impl MergedCells {
             grid,
             frame: grid,
             margin: 0,
+            shift: 0,
             half: self.half,
-            query: chunk.query().map(|query| region(&query)),
+            near: Moved::near(self.moved.as_ref(), grid.resolution()),
+            of_core: is_moved,
+            query: self.query(chunk),
             hull,
             parts,
             ranked: self.independent,
-            mask: Mask::of(chunk, self.buffer, &grid)?,
+            mask: match is_moved {
+                true => None,
+                false => Mask::of(chunk, self.buffer, &grid)?,
+            },
         })
+    }
+
+    /// The query of a chunk, in the coordinates that its points still have.
+    fn query(&self, chunk: &Chunk) -> Option<Region> {
+        let query = chunk.query().filter(|_| self.moved.is_none());
+        query.map(|query| region(&query))
+    }
+
+    /// The grid on which the windows of the chunks count their cells
+    /// ([`around`](Self::around)): that of the raster, or with queries one with the
+    /// buffer around it, where there are points too.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn window_grid(&self) -> Result<Grid, Error> {
+        let res = self.grid.resolution();
+        Grid::aligned_with_margin(&self.bounds, res, self.beyond()?)
+    }
+
+    /// The cells that the grid of the windows has more on each side.
+    fn beyond(&self) -> Result<u32, Error> {
+        match self.by_query {
+            true => self.margin_around(&self.unmoved_bounds),
+            false => Ok(0),
+        }
+    }
+
+    /// The cells for the buffer on each side of a region (DM-30), given by the box in
+    /// which it was read.
+    fn margin_around(&self, region: &BoundingBox) -> Result<u32, Error> {
+        let (res, width) = (self.grid.resolution(), self.buffer.width());
+        let Some(moved) = &self.moved else {
+            return Ok(margin(self.buffer, res));
+        };
+        let (inner, outer) = (moved.around(region)?, moved.around(&grown(region, width)?)?);
+        let most = [
+            inner.xmin() - outer.xmin(),
+            inner.ymin() - outer.ymin(),
+            outer.xmax() - inner.xmax(),
+            outer.ymax() - inner.ymax(),
+        ];
+        Ok((most.into_iter().fold(0.0, f64::max) / res).ceil() as u32)
+    }
+
+    /// The window of a chunk (DM-30): the cells of its aligned core region and of the
+    /// buffer around it, where later stages of the chunk look up what this one made
+    /// (EN-32), and those in which its core points fall. They hold the points of the
+    /// buffer too, and no mask blanks them.
+    ///
+    /// Its cells are counted on the [`window_grid`](Self::window_grid).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn around(&self, chunk: &Chunk) -> Result<ChunkCells, Error> {
+        let (grid, shift) = (self.window_grid()?, self.beyond()?);
+        let mut hull = Block::default();
+        if let Some(region) = chunk.core().bounds() {
+            let core = moved_by(self.moved.as_ref(), &region)?;
+            let margin = i64::from(self.margin_around(&region)?);
+            let aligned = Grid::aligned(&core, grid.resolution())?;
+            let [row, col] = origin_in(&self.grid, &aligned);
+            let ends = |first: i64, count: u32| {
+                let first = first.saturating_add(i64::from(shift));
+                [
+                    first.saturating_sub(margin),
+                    first.saturating_add(i64::from(count) - 1 + margin),
+                ]
+            };
+            hull = Block::clipped(
+                &grid,
+                ends(row, aligned.nrows()),
+                ends(col, aligned.ncols()),
+            );
+            let closed = self.closed(&core);
+            let shifted = |r: &Range<u32>| r.start + shift..r.end + shift;
+            if !closed.is_empty() {
+                hull = hull.around(&Block {
+                    rows: shifted(&closed.rows),
+                    cols: shifted(&closed.cols),
+                });
+            }
+        }
+        Ok(ChunkCells {
+            place: chunk.place(),
+            grid,
+            frame: self.grid,
+            margin: 0,
+            shift,
+            half: self.half,
+            near: Moved::near(self.moved.as_ref(), grid.resolution()),
+            of_core: false,
+            query: self.query(chunk),
+            hull: hull.clone(),
+            parts: Parts {
+                aligned: hull,
+                ..Parts::default()
+            },
+            ranked: false,
+            mask: None,
+        })
+    }
+
+    /// The part of the [window](Self::around) of a chunk whose cells have every point
+    /// that they would have in a run of one chunk. The outermost cells of the others
+    /// may lack some.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn complete(&self, chunk: &Chunk) -> Result<Block, Error> {
+        let window = self.around(chunk)?;
+        let all = window.hull.clone();
+        let Some(core) = chunk.core().bounds() else {
+            return Ok(all);
+        };
+        let known = grown(&core, self.buffer.width())?;
+        let of = &self.catalog;
+        // Beyond the box of the catalog there is no point to miss.
+        let open = [
+            known.xmin() <= of.xmin(),
+            known.ymin() <= of.ymin(),
+            known.xmax() >= of.xmax(),
+            known.ymax() >= of.ymax(),
+        ];
+        if open == [true; 4] {
+            return Ok(all);
+        }
+        if self.moved.is_some() || matches!(chunk.core(), Core::Disc { .. }) {
+            // The region is no box along the rows.
+            return Ok(Block {
+                rows: all.rows.start..all.rows.start,
+                cols: all.cols.start..all.cols.start,
+            });
+        }
+        let grid = &window.grid;
+        let res = grid.resolution();
+        // The cells between two places that the square of a window keeps away from.
+        let within = |[low, high]: [f64; 2], [open_low, open_high]: [bool; 2], of: &Range<u32>| {
+            let half = self.half / res;
+            let first = match open_low {
+                true => of.start,
+                false => (low + half - ON_THE_EDGE).ceil().max(0.0) as u32,
+            };
+            let end = match open_high {
+                true => of.end,
+                false => (high - half + ON_THE_EDGE).floor().max(0.0) as u32,
+            };
+            let first = first.clamp(of.start, of.end);
+            first..end.clamp(first, of.end)
+        };
+        let rows = [
+            (grid.ymax() - known.ymax()) / res,
+            (grid.ymax() - known.ymin()) / res,
+        ];
+        let cols = [
+            (known.xmin() - grid.xmin()) / res,
+            (known.xmax() - grid.xmin()) / res,
+        ];
+        Ok(Block {
+            rows: within(rows, [open[3], open[1]], &all.rows),
+            cols: within(cols, [open[0], open[2]], &all.cols),
+        })
+    }
+
+    /// The cells of the merged raster that DM-29 gives to the points of a closed box.
+    fn closed(&self, core: &BoundingBox) -> Block {
+        let grid = &self.grid;
+        // Rows and columns never fall towards the south and the east, so the
+        // points of the closed box are in the cells between those of its corners.
+        let corner = |x: f64, y: f64| {
+            let x = x.clamp(grid.xmin(), grid.xmax());
+            let y = y.clamp(grid.ymin(), grid.ymax());
+            grid.cell(x, y)
+        };
+        let first = corner(core.xmin(), core.ymax());
+        let last = corner(core.xmax(), core.ymin());
+        match (first, last) {
+            (Some(first), Some(last)) => Block {
+                rows: first.row..last.row + 1,
+                cols: first.col..last.col + 1,
+            },
+            _ => Block::default(),
+        }
     }
 
     /// The cells that a chunk of this core region writes (DM-30). A piece of a
@@ -180,21 +452,7 @@ impl MergedCells {
             aligned: block_of(grid, &Grid::aligned(core, grid.resolution())?),
             ..Parts::default()
         };
-        // Rows and columns never fall towards the south and the east, so the
-        // points of the closed box are in the cells between those of its corners.
-        let corner = |x: f64, y: f64| {
-            let x = x.clamp(grid.xmin(), grid.xmax());
-            let y = y.clamp(grid.ymin(), grid.ymax());
-            grid.cell(x, y)
-        };
-        let first = corner(core.xmin(), core.ymax());
-        let last = corner(core.xmax(), core.ymin());
-        if let (Some(first), Some(last)) = (first, last) {
-            parts.closed = Block {
-                rows: first.row..last.row + 1,
-                cols: first.col..last.col + 1,
-            };
-        }
+        parts.closed = self.closed(core);
         if self.half > 0.0 && !self.independent && chunk.query().is_none() {
             parts.reached = square(grid, self.half, core);
         }
@@ -205,6 +463,7 @@ impl MergedCells {
 /// The cells of rasters that are written one file per chunk (DM-33).
 #[derive(Clone, Copy, Debug)]
 pub struct FileCells {
+    moved: Option<Moved>,
     res: f64,
     half: f64,
     buffer: Buffer,
@@ -215,10 +474,24 @@ impl FileCells {
     /// buffer, that of the run ([`Chunks::buffer`]).
     pub fn new(buffer: Buffer, res: f64, window: f64) -> Self {
         Self {
+            moved: None,
             res,
             half: half(res, window),
             buffer,
         }
+    }
+
+    /// The same, for points that a matrix has moved.
+    #[must_use]
+    pub fn behind(self, moved: Option<Moved>) -> Self {
+        Self { moved, ..self }
+    }
+
+    /// The core region of a chunk, where its points are.
+    fn core(&self, chunk: &Chunk) -> Result<Option<BoundingBox>, Error> {
+        let core = chunk.core().bounds();
+        let core = core.map(|core| moved_by(self.moved.as_ref(), &core));
+        core.transpose()
     }
 
     /// The grid of the file of a chunk, its aligned core region. `None` for a
@@ -230,7 +503,7 @@ impl FileCells {
     ///
     /// Those of [`Grid::aligned`].
     pub fn grid(&self, chunk: &Chunk) -> Result<Option<Grid>, Error> {
-        let core = chunk.core().bounds();
+        let core = self.core(chunk)?;
         core.map(|core| Grid::aligned(&core, self.res)).transpose()
     }
 
@@ -243,7 +516,7 @@ impl FileCells {
     ///
     /// Those of [`Grid::aligned`].
     pub fn of(&self, chunk: &Chunk) -> Result<Option<ChunkCells>, Error> {
-        let (Some(grid), Some(core)) = (self.grid(chunk)?, chunk.core().bounds()) else {
+        let (Some(grid), Some(core)) = (self.grid(chunk)?, self.core(chunk)?) else {
             return Ok(None);
         };
         let margin = margin(self.buffer, self.res);
@@ -256,7 +529,10 @@ impl FileCells {
             grid,
             frame: Grid::aligned_with_margin(&core, self.res, margin)?,
             margin,
+            shift: 0,
             half: self.half,
+            near: Moved::near(self.moved.as_ref(), grid.resolution()),
+            of_core: self.moved.is_some(),
             query: None,
             hull: all.clone(),
             parts: Parts {
@@ -264,7 +540,10 @@ impl FileCells {
                 ..Parts::default()
             },
             ranked: false,
-            mask: Mask::of(chunk, self.buffer, &grid)?,
+            mask: match self.moved {
+                Some(_) => None,
+                None => Mask::of(chunk, self.buffer, &grid)?,
+            },
         }))
     }
 }
@@ -279,7 +558,12 @@ pub struct ChunkCells {
     /// of the chunk its window with `margin` cells more on each side.
     frame: Grid,
     margin: u32,
+    /// The rows and columns that `grid` has before those of `frame`.
+    shift: u32,
     half: f64,
+    /// How far beyond an outer edge of the raster a point is still on it.
+    near: f64,
+    of_core: bool,
     /// The query of the chunk, the whole one, for a merged raster.
     query: Option<Region>,
     /// Around every cell that it writes.
@@ -343,26 +627,27 @@ impl ChunkCells {
     pub fn cell(&self, x: f64, y: f64) -> Option<Cell> {
         let frame = &self.frame;
         let is_beside = self.query.is_some_and(|query| !query.contains(x, y));
-        let cell = if is_beside {
-            let [row, col] = frame.row_and_column(x, y);
-            let holds = |at: f64, count: u32| at >= 0.0 && at < f64::from(count);
-            if !(holds(row, frame.nrows()) && holds(col, frame.ncols())) {
-                return None;
+        let on = || {
+            let x = onto(x, frame.xmin(), frame.xmax(), self.near);
+            let y = onto(y, frame.ymin(), frame.ymax(), self.near);
+            frame.cell(x, y)
+        };
+        let [row, col] = match if is_beside { None } else { on() } {
+            Some(cell) => [i64::from(cell.row), i64::from(cell.col)],
+            None if is_beside || self.shift > 0 => {
+                // Saturates.
+                frame.row_and_column(x, y).map(|at| at as i64)
             }
-            // Whole numbers within u32.
-            let (row, col) = (row as u32, col as u32);
-            Cell { row, col }
-        } else {
-            let near = ON_THE_EDGE * frame.resolution();
-            let x = onto(x, frame.xmin(), frame.xmax(), near);
-            let y = onto(y, frame.ymin(), frame.ymax(), near);
-            frame.cell(x, y)?
+            None => return None,
         };
-        let cell = Cell {
-            row: cell.row.checked_sub(self.margin)?,
-            col: cell.col.checked_sub(self.margin)?,
+        let on_grid = |at: i64, count: u32| {
+            let at = at.saturating_add(i64::from(self.shift)) - i64::from(self.margin);
+            u32::try_from(at).ok().filter(|&at| at < count)
         };
-        (cell.row < self.grid.nrows() && cell.col < self.grid.ncols()).then_some(cell)
+        Some(Cell {
+            row: on_grid(row, self.grid.nrows())?,
+            col: on_grid(col, self.grid.ncols())?,
+        })
     }
 
     /// The cells that a point counts in with a window larger than a cell: those
@@ -373,8 +658,17 @@ impl ChunkCells {
             return Block::default();
         };
         let [rows, cols] = square_of(&self.frame, self.half, &point);
-        let without = |ends: [i64; 2]| ends.map(|v| v.saturating_sub(i64::from(self.margin)));
+        let without = |ends: [i64; 2]| {
+            let more = i64::from(self.shift) - i64::from(self.margin);
+            ends.map(|v| v.saturating_add(more))
+        };
         Block::clipped(&self.grid, without(rows), without(cols)).shared(&self.hull)
+    }
+
+    /// Whether the chunk writes only the cells that a point of its core counts in,
+    /// whatever the metric: where a matrix has moved the points ([`Moved`]).
+    pub fn of_core(&self) -> bool {
+        self.of_core
     }
 
     /// Whether points count in the cells of a window and not in one.

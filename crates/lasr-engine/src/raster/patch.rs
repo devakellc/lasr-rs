@@ -116,6 +116,20 @@ impl Patch {
         Self::new(layout, Place::Cells(cells), count)
     }
 
+    /// Whether it has each cell of this block, and no others.
+    pub(super) fn is_block(&self, of: &Block) -> bool {
+        matches!(&self.place, Place::Block(block) if block == of)
+    }
+
+    /// The values of each band, in the order of its cells.
+    pub(super) fn into_values(self) -> impl Iterator<Item = Vec<f32>> {
+        let of = |(rule, cells): (Merge, Vec<u32>)| {
+            // In the same memory.
+            cells.into_iter().map(|bits| rule.value(bits)).collect()
+        };
+        self.bands.into_iter().map(of)
+    }
+
     fn new(layout: &Layout, place: Place, cells: usize) -> Self {
         let rules = layout.bands().iter().map(|(_, merge)| *merge);
         Self {

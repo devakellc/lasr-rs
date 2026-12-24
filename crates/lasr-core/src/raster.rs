@@ -98,6 +98,13 @@ pub trait RasterView: Send + Sync {
     /// The columns that the window has.
     fn cols(&self) -> Range<u32>;
 
+    /// The rows and the columns of the window whose cells hold what those of a run of one
+    /// chunk would: of the others, at the sides of the window, another chunk may know more
+    /// points. A place whose value comes from these alone is sure (ST-11, ST-13).
+    fn complete(&self) -> [Range<u32>; 2] {
+        [self.rows(), self.cols()]
+    }
+
     /// Fills `cells` with a block of the raster, row by row from the north, for the
     /// functions that work on a slice: the [`value`](Self::value) of each cell, and
     /// [`NODATA`] where there is none, also beyond the window.

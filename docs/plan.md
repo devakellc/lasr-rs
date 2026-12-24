@@ -1215,10 +1215,10 @@ What P2b-1b leaves to the parts that build on it:
   VRT do. `OutputFile::close` sends one to the disk and closes it, so that a run
   can have more of them than a process may have open. `Outputs::at_the_end` names
   them, and `Outputs::of_chunk` does not: a chunk may end without a name for them.
-- Phase 3. A `rasterize` gives later stages nothing yet: one without an output
-  does no work. The raster window of a chunk for them (EN-32) is the patch that
-  `points` makes, with `ChunkCells::block` around it; its type is to be written
-  with the first stage that is connected to one.
+- Phase 3, done by P3a-5. A `rasterize` that a later stage takes gives it a
+  `raster::RasterWindow` for each chunk. Any stage that makes a raster from
+  points or from cells can: `MergedCells::around` has the cells, `complete` those
+  that are sure, and `RasterWindow::new` takes patches of them.
 - Every stage that makes other points of those it gets, and does not only take
   some out or change attributes, gives them their places again
   (`PointCloud::set_source_places`), or says that a `rasterize` after it uses its
