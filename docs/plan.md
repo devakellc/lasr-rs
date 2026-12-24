@@ -1399,19 +1399,18 @@ higher than the lines below: there each cell is judged by its cause (D418).
   and 8 threads (QR-3, QR-6), on a quiet machine: the times of P3-0 are not
   that measurement.
 
-What holds each line, prepared on 2026-12-24 when every stage of the phase but
-`transform_with` a raster or a triangulation was in. The phase is not met yet:
-P3-2 goes through this list again when P3b-5 is merged. `tools/bench/terrain.sh`
-measures every line but the time beside lasR, on the three clouds, and says
-which hold; its numbers are in `docs/benchmarks.md`, P3-2. "Square" is the 200
-by 200 m of the tile, "the script" is that one, and "the corpus"
+What holds each line, prepared on 2026-12-24 and gone through again that day
+with every stage of the phase in. `tools/bench/terrain.sh` measures every line
+but the time beside lasR, on the three clouds, and says which hold; its numbers
+are in `docs/benchmarks.md`, P3-2. The time waits for a quiet machine. "Square"
+is the 200 by 200 m of the tile, "the script" is that one, and "the corpus"
 `the_rasters_of_the_corpus_are_those_of_lasr` in `rasters.rs` of `lasr-cli`,
 with its large fixtures.
 
 | Line | Tests | Not held by a test |
 |---|---|---|
 | DTM | `the_cells_are_those_of_lasr` and its large fixtures in `rasters/dtm.rs` of `lasr-engine`: 2 m on `Topography.las`, whole and in chunks, 0.5 m on `MixedConifer.las`. `rasters/users.rs`: 1 m on two small tiles | `Topography.las` at 0.5 and 1 m and the square: the script |
-| Normalised heights | `points_as_lasr_wrote_them` and its large fixtures in `write_las/transform.rs`, the cases `normalize_*`. `rasters/users.rs` and `run.rs` of `lasr-cli`: `user_normalize_chm`, `user_normalize_write`, `user_csf_normalize`, `user_plots` and `user_products` | The square: the script |
+| Normalised heights | `normalised_heights_meet_the_exit` and its large fixtures: the line itself. `points_as_lasr_wrote_them` and its large fixtures, all beside it in `write_las/transform.rs`, the cases `normalize_*`. `rasters/users.rs` and `run.rs` of `lasr-cli`: `user_normalize_chm`, `user_normalize_write`, `user_csf_normalize`, `user_plots` and `user_products` | The square: the script |
 | Pit-free CHM | `golden_files_of_lasr` in `raster_filters.rs` of `lasr-algo`, the kernels on rasters of lasR. The corpus: `pit_fill_topography`, of 2 m, and `pit_fill_chm`, of 1 m on `MixedConifer.las` | 0.5 m, on `MixedConifer.las` and on the square: the script |
 | `spikefree` | `every_cell_is_that_of_lasr` in `spikefree_golden.rs`, the kernel. The corpus: `spikefree_distinct` and `spikefree_mixed` | `Topography.las` and the square whole: the script |
 | CHM of first returns | `chm_tin_first` in `rasters/dtm.rs`, 0.5 m on 60 by 60 m of `MixedConifer.las` against the range of ten runs, before and after `pit_fill`: it decides (D413) | The three clouds whole, as evidence: the script |
@@ -1431,17 +1430,16 @@ Of VF-4, for the stages of this phase that run:
 - Determinism: those rasters are the same bytes with 1, 2, 3 and 8 threads.
 
 Whole pipelines as users of lasR write them, after its README, tutorials and
-command line, are the cases `user_*` of the corpus. Of ten, `user_chm_smooth`,
-`user_dsm_dtm`, `user_dtm_ground_only` and `user_ground_dtm` run, and every cell
-of their rasters is that of lasR, and `user_denoise`, whose files are.
-`rasters/users.rs` names the five that wait for P3b-5, and fails when one of them
-runs and is not held against lasR. Four cases give a buffer: without one lasR
-reads the largest that a stage needs and lasr-rs the sum (D339, V370), so that the
-threshold of noise is another, or the first points of the ground are.
-`user_ground_dtm` needs 51 m and had 50 at first: 1,586 of 12,714 cells differed,
-by up to 1.87 m, and none with 60.
+command line, are the ten cases `user_*` of the corpus. All run, and every cell
+of their rasters and every point of their files is that of lasR, but for
+`dtm.tif` of `user_products`: lasR makes it of heights that are already
+normalised, 0 everywhere, and lasr-rs of the ground (D422, V403). Four cases
+give a buffer: without one lasR reads the largest that a stage needs and lasr-rs
+the sum (D339, V370), so that the threshold of noise is another, or the first
+points of the ground are. `user_ground_dtm` needs 51 m and had 50 at first:
+1,586 of 12,714 cells differed, by up to 1.87 m, and none with 60.
 
-The gaps, beside the stages that are not there yet:
+The gaps:
 
 - `night.sh` measures `dtm` over one tile in one chunk. No piece has a terrain
   pipeline over the four tiles, whose chunks read a buffer of their neighbours,
@@ -1449,8 +1447,9 @@ The gaps, beside the stages that are not there yet:
   verdict, though QR-3 asks for one.
 - QR-1 and QR-2 have nothing of their own in this phase; the piece `engine`
   measures them.
-- `docs/pipelines.md` has a tested pipeline from points to a terrain and a surface
-  model. Normalised points join it with P3b-5.
+
+`docs/pipelines.md` has tested pipelines from points to a terrain, a surface model
+and heights above the ground.
 
 ## 9. Phase 4: trees and vectors
 

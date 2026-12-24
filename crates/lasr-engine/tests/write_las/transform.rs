@@ -156,6 +156,81 @@ fn check(cases: &[Case]) {
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
+/// The line of the exit of phase 3 for normalised heights (`docs/plan.md`, 8), of the
+/// files that lasR wrote with heights above a triangulation: at most 1 point in 10,000
+/// differs by more than a step of the file, and none by more than 0.1 m. Gives how many
+/// points it compared.
+fn heights_meet_the_exit(cases: &[(&str, &[&str])]) -> usize {
+    let mut compared = 0;
+    for (id, names) in cases {
+        let out = Dir::new();
+        let on = On {
+            any_mode: true,
+            ..On::default()
+        };
+        let gave = on_engine(&document(id, &out), on).unwrap_or_else(|e| panic!("{id}: {e}"));
+        assert_eq!(gave.ended.message, None, "{id}");
+        for name in *names {
+            let golden = golden::path(&format!("tests/golden/{id}/{name}"));
+            let bytes = std::fs::read(&golden).unwrap();
+            // The scale of Z.
+            let step = f64::from_le_bytes(bytes[147..155].try_into().unwrap());
+            let of = |attribute: &str| {
+                [out.0.join(name), golden.clone()].map(|path| {
+                    let file = LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap();
+                    values(&file, attribute)
+                })
+            };
+            for place in ["X", "Y"] {
+                let [ours, theirs] = of(place);
+                assert!(ours == theirs, "{id} {name}: {place}");
+            }
+            let [ours, theirs] = of("Z");
+            let apart = ours.iter().zip(&theirs).map(|(a, b)| (a - b).abs());
+            let beyond = apart.clone().filter(|by| *by > 1.5 * step).count();
+            let most = apart.fold(0.0, f64::max);
+            println!("{id} {name}: {beyond} of {} by up to {most}", ours.len());
+            assert!(beyond * 10_000 <= ours.len() && most <= 0.1, "{id} {name}");
+            compared += ours.len();
+        }
+    }
+    compared
+}
+
+#[test]
+fn normalised_heights_meet_the_exit() {
+    let plots = [
+        "plot_west_0_norm.las",
+        "plot_west_1_norm.las",
+        "plot_east_2_norm.las",
+    ];
+    let compared = heights_meet_the_exit(&[
+        (
+            "user_normalize_write",
+            &["west_normalized.laz", "east_normalized.laz"],
+        ),
+        (
+            "user_csf_normalize",
+            &["west_processed.laz", "east_processed.laz"],
+        ),
+        ("user_plots", &plots),
+        ("user_products", &["west_norm.laz", "east_norm.laz"]),
+    ]);
+    assert!(compared > 10_000, "{compared}");
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_normalised_heights_meet_the_exit() {
+    data().expect("LASR_RS_DATA");
+    let compared = heights_meet_the_exit(&[
+        ("normalize_topography", &["normalized.laz"]),
+        ("normalize_max_edge", &["normalized_max_edge.laz"]),
+        ("normalize_bcts_chunks", &["strip.laz"]),
+    ]);
+    assert!(compared > 10_000, "{compared}");
+}
+
 /// V330: the stage asks for the cells that it needs, so that the heights at the edges of
 /// the chunks are the same without the buffer that lasR has to be given.
 #[test]
