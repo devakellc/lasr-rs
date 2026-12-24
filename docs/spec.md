@@ -405,6 +405,7 @@ with evidence; the step is named.
 | D413 | Which runs of lasR decide the exit line of phase 3 for canopy models of first returns, whose cells lasR does not repeat | The line stays: 999 cells in 1,000 within the range of ten runs, widened by 1 mm, and the ten are those of the golden files of `chm_tin_first`, made before there was a raster to compare. The 200 m square is evidence beside it, with 20 runs and a further one of lasR (`tools/bench/terrain.sh`). There another ten can say something else: of 1,000 draws of ten out of 160 runs, 16 left more than 1 in 1,000 cells of lasr-rs outside after `pit_fill`, and 1 a further run of lasR. A line is not widened after its result is seen | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D418 | What the exit of phase 3 says of dense strips | The lines for `spikefree` and the DTM name three clouds. They hold there, and none is changed or widened. On a strip cut from a dense tile the shares can be higher: `spikefree` differs in 5 of 32,673 cells on the first point of each height, where the line on `Topography.las` is 1 in 10,000, and in 181 of 33,000 on all points, where that of the three clouds is 1 in 200; the DTM in 6 to 8 of 20,040, where it is 1 in 5,000. There each cell is judged by its cause, and all of these have one: V296, V321, V323, V329, V341, V369, V470 or points on one circle (`docs/benchmarks.md`, P3b-3b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D424 | A query that is stopped before it reads (D403) | It owns no points: those that it shares go to the first query that is not stopped, wherever that is known before the chunk reads, as for `stop_if` (EN-47). It is asked for each raster, so that a query that is stopped after one still counts there. In a raster of a triangulation, or of a filter of cells over one, a stopped chunk leaves its cells to the others in the same way. A query that fails under `--keep-going`, or whose points a `head n` cuts off, keeps what it owns: that is known only while the run goes, the run says which chunk failed, and nothing may depend on the order of execution | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D428 | A default value and a value in one cell of a merged raster | The value wins, whichever chunk is earlier; the default stands where no chunk has a value and one has points (FX-14, DM-32). Chunks can differ so with `independent_files` and where queries overlap. Files or squares that are run together agree on the points of a cell, and there nothing is told apart: only where `head n` (FX-16) or a condition near a step (DM-16) makes them differ, the default of the earlier one stays. Before, the default of an earlier file took the place of the value of a later one. Within one chunk, `focal` and `pit_fill` take a default as a value | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -1025,11 +1026,12 @@ ymax' = round((ymax − r/2) / r) × r + r
     of every cell a chunk writes. The chunks then agree on the points of a cell
     (DM-29) and, but for the conversions named below, on its value. A value
     wins over no-data, and between two values the chunk that is earlier in
-    the order wins. With `independent_files` the chunks do not agree: a value
-    from a chunk's aligned core region wins over one from the cells of its
-    closed box
-    (DM-30), which can hold a few points of its edge only; then the earlier one
-    wins.
+    the order wins. The `default_value` (FX-14) is not one of these values: it
+    stands where no chunk has another, and points of some are in the cell, with
+    `independent_files` and with queries (D428). With `independent_files` the
+    chunks do not agree: a value from a chunk's aligned core region wins over
+    one from the cells of its closed box (DM-30), which can hold a few points of
+    its edge only; then the earlier one wins.
 
   The result does not depend on the order of execution (V8). For chunks made by
   file, by grid or by an automatic split, of sources whose points lie in their
@@ -4953,7 +4955,8 @@ added (FX-16).
   buffer they take the points of the buffer as well (DM-32, D394).
 - **FX-14.** `default_value` applies to the other metrics only, as in lasR: it
   is written in a cell that contains points of which none passes the stage
-  filter. A cell without any point holds no-data.
+  filter. A cell without any point holds no-data. In a merged raster the value of
+  any chunk wins over it (DM-32).
 - **FX-15.** A `window` larger than `res` makes each point count in every
   cell that the square of half side `h = (window − res) / 2` around it
   meets: the columns from `floor((x − h − xmin') / r)` to

@@ -861,6 +861,9 @@ A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
 
+Where files are read alone with `independent_files`, or queries overlap, a cell
+takes the value of any chunk that has one before the `default_value` of another.
+
 Where queries meet, a point counts once, for the first query that has it. When the
 chunk of that one fails under `--keep-going`, or its reader leaves the point out
 with `head`, no other query counts it. Without a buffer `max`, `min` and `count`
