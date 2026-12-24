@@ -18,7 +18,8 @@ use std::time::Duration;
 use running::Running;
 use serde_json::Value;
 
-const NOT_YET: &str = "does not run this stage yet";
+/// The engine does not run a stage yet, or no phase before the third has it.
+const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written: that none of them is lost.
 const LEAST: usize = 66;
 const LEAST_LARGE: usize = 53;
@@ -210,7 +211,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if error.contains(NOT_YET) {
+        if NOT_YET.iter().any(|text| error.contains(text)) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return false;
         }

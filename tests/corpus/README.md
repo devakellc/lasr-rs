@@ -69,10 +69,12 @@ value continuing on the next comment lines:
   them (below). The CRS of summaries and rasters is not tagged here either:
   `golden.py` derives those entries from the CRS records of the sources.
   Everything goes into `tests/golden/manifest.json`.
-- `Runs: <n>, <why>` for a case whose rasters lasR does not repeat (V296): how
-  many runs give the range of each cell that `golden.py` keeps. `run.sh run
-  --ranges` runs it so often, and only then does `golden.py` write new ranges;
-  otherwise a new run must lie within those that are committed.
+- `Runs: <n>, <why>`, or `Runs: <n>, two values, <why>`, for a case whose rasters
+  lasR does not repeat (V296): how many runs give the range of each cell that
+  `golden.py` keeps, and whether a cell must have the lowest or the highest value
+  of its range and none between. `run.sh run --ranges` runs it so often, and only
+  then does `golden.py` write new ranges; otherwise, and with `--check`, each run
+  must lie within those that are committed.
 - `Shows:` what lasR did that the specification describes otherwise or not
   at all, as observed. Every row of section 12 it cites must also be named by
   a deviation of the case, from the `Deviations:` line or derived by
@@ -109,7 +111,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-273 cases: 261 made by lasR and 12 hand-written; 261 have golden files, 12
+286 cases: 272 made by lasR and 14 hand-written; 274 have golden files, 12
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
