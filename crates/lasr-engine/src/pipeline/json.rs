@@ -11,6 +11,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use lasr_algo::quote;
+use lasr_core::attribute::canonical;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
@@ -22,7 +23,8 @@ use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
     CatalogOptions, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator, Options, Pipeline,
-    PipelineError, PipelineWarning, Query, Stage, StageName, StopCondition, UNUSED_FILTER,
+    PipelineError, PipelineWarning, Query, Stage, StageName, StopCondition, Tops, UNUSED_FILTER,
+    Windows, WindowsError,
 };
 
 /// What a document holds.
@@ -548,8 +550,15 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             class: class(object, 18)?,
         },
         "local_maximum" => Operation::LocalMaximum {
-            ws: object.required("ws", Object::number)?,
-            min_height: object.number("min_height")?.unwrap_or(2.0),
+            tops: Tops {
+                min_height: object.number("min_height")?.unwrap_or(2.0),
+                windows: windows(object)?,
+            },
+            attribute: object
+                .text("use_attribute")?
+                .unwrap_or_else(|| canonical::Z.into()),
+            record: object.boolean("record_attributes")?.unwrap_or(false),
+            store_in: (object.text("store_in_attribute")?).filter(|name| !name.is_empty()),
         },
         "region_growing" => Operation::RegionGrowing {
             th_tree: object.number("th_tree")?.unwrap_or(2.0),
@@ -569,6 +578,27 @@ fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Resul
     let count = object.integer(key)?.map(usize::try_from);
     let count = count.unwrap_or(Ok(absent));
     Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
+}
+
+/// The windows of a `local_maximum`: those of a table when it gives one, whatever `ws`
+/// says, as in lasR (FX-31).
+fn windows(object: &mut Object<'_>) -> Result<Windows, Fault> {
+    let table = object.list("ws_lut", NUMBERS, number)?;
+    let min = object.number("ws_lut_min")?.unwrap_or(0.0);
+    let step = object.number("ws_lut_step")?.unwrap_or(0.5);
+    let windows = match table.filter(|table| !table.is_empty()) {
+        Some(table) => {
+            object.number("ws")?;
+            Windows::table(min, step, table).map_err(|error| match error {
+                WindowsError::Step(_) => "`ws_lut_step` must be a number above 0",
+                WindowsError::Min(_) => "`ws_lut_min` must be a number",
+                _ => "`ws_lut` must hold numbers above 0",
+            })
+        }
+        None => Windows::fixed(object.required("ws", Object::number)?)
+            .map_err(|_| "`ws` must be a number above 0"),
+    };
+    Ok(windows?)
 }
 
 /// The `class` that a stage gives.

@@ -23,7 +23,7 @@ use std::fmt::{Display, Write as _};
 
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, ConnectKey, Document, Operation, Operator, Options, Query, Stage, StopCondition,
+    self, ConnectKey, Document, Operation, Operator, Options, Query, Stage, StopCondition, Windows,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -439,9 +439,33 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
-        Operation::LocalMaximum { ws, min_height } => {
-            assert_eq!(*ws, number("ws", 0.0));
-            assert_eq!(*min_height, number("min_height", 2.0));
+        Operation::LocalMaximum {
+            tops,
+            attribute,
+            record,
+            store_in,
+        } => {
+            let table: Vec<f64> = list(&element["ws_lut"])
+                .iter()
+                .map(|window| window.as_f64().expect("a number"))
+                .collect();
+            let windows = match table.is_empty() {
+                true => Windows::fixed(number("ws", 0.0)),
+                false => {
+                    Windows::table(number("ws_lut_min", 0.0), number("ws_lut_step", 0.5), table)
+                }
+            };
+            assert_eq!(Ok(&tops.windows), windows.as_ref());
+            assert_eq!(tops.min_height, number("min_height", 2.0));
+            let expected = element["use_attribute"].as_str().unwrap_or("Z");
+            assert_eq!(attribute, expected);
+            assert_eq!(*record, boolean("record_attributes"));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
+            let of_cells = attribute == "Z" && !record && store_in.is_none();
+            assert!(stage.connect().is_none() || (of_cells && filter.is_empty()));
         }
         Operation::RegionGrowing {
             th_tree,

@@ -663,6 +663,10 @@ fn change(stage: &Stage, schema: &Schema) -> Result<Change, lasr_algo::Attribute
         Operation::EditAttribute { attribute, .. } => {
             attributes::plan_edit(schema, attribute, stage.filter().is_empty(), all)
         }
+        Operation::LocalMaximum {
+            store_in: Some(name),
+            ..
+        } => attributes::plan_edit(schema, name, true, all),
         Operation::AddAttribute(added) => attributes::plan_add(schema, added, all),
         Operation::RemoveAttributes(names) => attributes::plan_remove(schema, names, all),
         Operation::KeepAttributes(names) => attributes::plan_keep(schema, names, all),

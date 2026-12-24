@@ -200,8 +200,9 @@ impl Neighbours {
         let Some(b) = chunk.core().bounds() else {
             return Ok(Vec::new());
         };
-        // An aligned region is no more than two cells larger on each side.
-        let by = 4.0 * merged.grid().resolution();
+        // An aligned region is no more than two cells larger on each side, and with a
+        // window a chunk writes the cells that it reaches too.
+        let by = 4.0 * merged.grid().resolution() + 2.0 * merged.half();
         let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
         let places = self.0.all(area).into_iter().map(|place| place as usize);
         let others = places.filter(|place| *place != chunk.place());
@@ -286,15 +287,24 @@ impl<'a> Writes<'a> {
         }
     }
 
+    /// Behind a matrix, whether the region touches a cell; else every one counts.
+    pub(super) fn touches(&self, cell: Cell) -> bool {
+        let Some((back, half)) = &self.back else {
+            return true;
+        };
+        let [x, y] = self.of.cells.grid().centre(cell);
+        let [x, y, _] = back.point([x, y, 0.0]);
+        self.of.away([x, y]) <= *half
+    }
+
     pub(super) fn has(&self, cell: Cell) -> bool {
         if !self.of.can(cell) {
             return false;
         }
-        let centre = self.of.cells.grid().centre(cell);
-        if let Some((back, half)) = &self.back {
-            let [x, y, _] = back.point([centre[0], centre[1], 0.0]);
-            return self.of.away([x, y]) <= *half;
+        if self.back.is_some() {
+            return self.touches(cell);
         }
+        let centre = self.of.cells.grid().centre(cell);
         let rank = self.of.rank(centre);
         let is_before = |other: &Writer| other.rank(centre) < rank && other.can(cell);
         !self.others.iter().any(is_before)

@@ -227,6 +227,12 @@ impl MergedCells {
         &self.grid
     }
 
+    /// How far the window of a point reaches beyond half a cell, `h` of FX-15; 0 without
+    /// a window.
+    pub(crate) fn half(&self) -> f64 {
+        self.half
+    }
+
     /// Those of a chunk of the run.
     ///
     /// # Errors

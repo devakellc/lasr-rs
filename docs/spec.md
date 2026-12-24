@@ -7081,7 +7081,9 @@ its stage's parameter needs (phase 3 onwards).
 | `connect`, `operator`, `fun`, `file`, `use_attribute`, `store_in_attribute` | string |
 | `size`, `max_edge`, `freeze_distance`, `height_buffer`, `distance`, `angle`, `spacing`, `class_threshold`, `cloth_resolution`, `time_step`, `res_x`, `res_y`, `res_z`, `m`, `thr_lap`, `thr_spk` | number |
 | `connect1`, `connect2` | string |
-| `ws`, `min_height`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `ws`, `ws_lut_min`, `ws_lut_step`, `min_height`, `th_tree`, `th_seed`, `th_cr`, `max_cr` | number |
+| `ws_lut` | array of numbers |
+| `record_attributes` | boolean |
 | `classify_with_ipf`: `radius` | number |
 | `class`, `n`, `k`, `rigidness`, `iterations`, `max_iter`, `shuffle_size`, `lap_size`, `med_size`, `dil_radius`, `band` | integer |
 | `bilinear`, `check`, `spatial`, `slope_smooth` | boolean |

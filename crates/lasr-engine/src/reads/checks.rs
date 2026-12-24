@@ -129,13 +129,17 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        Operation::LocalMaximum {
+            store_in: Some(name),
+            ..
+        } => attributes::plan_edit(schema, name, true, descriptors),
         _ => Ok(Change::default()),
     }
 }
 
 /// The schemas of the points before each stage, given that of the points read,
 /// which every stage can work on.
-pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
+pub(crate) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
     for (index, stage) in pipeline.stages().iter().enumerate() {
@@ -537,7 +541,9 @@ fn stages(
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
         }
-        if let Operation::Triangulate { attribute, .. } = stage.operation() {
+        if let Operation::Triangulate { attribute, .. }
+        | Operation::LocalMaximum { attribute, .. } = stage.operation()
+        {
             unread.extend(Operand::canonical(attribute).unread(&schema));
         }
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
