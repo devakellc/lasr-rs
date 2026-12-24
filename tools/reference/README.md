@@ -130,10 +130,10 @@ tools/reference/run.sh info              # compare lasr info with pdal info
 tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
-tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
-python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh heights           # tests/data/heights from Topography.las
 tools/reference/run.sh heights --check   # fail if it would change
+tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
+python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
 LASR_RS_CPUS=0 tools/reference/run.sh run   # the run pinned to one CPU
 ```

@@ -270,6 +270,94 @@ impl Case {
     }
 }
 
+/// A raster that lasR may not repeat: the cells of its first run, and the
+/// range over several runs of those that were not the same in all
+/// (tests/golden/README.md, "Cells that lasR does not repeat").
+pub struct Ranges {
+    /// The number of cells of a band.
+    pub cells: usize,
+    /// How many runs the ranges are of, 1 without a file of ranges.
+    pub runs: u64,
+    bands: Vec<RangeBand>,
+}
+
+struct RangeBand {
+    nodata: f32,
+    /// Lowest, highest, whether a run left the cell empty; the lowest is above
+    /// the highest when every run did.
+    cells: Vec<(f32, f32, bool)>,
+}
+
+impl Case {
+    /// The ranges of the raster that the case wrote as `file`, whose cells
+    /// must be kept.
+    pub fn ranges(&self, file: &str) -> Ranges {
+        let header = self.summary(file);
+        let side = |key: &str| header[key].as_u64().unwrap() as usize;
+        let (width, cells) = (side("width"), side("width") * side("height"));
+        let name = header["cells"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{file} has no cells"));
+        let first = fs::read(self.dir.join(name)).unwrap();
+        let first: Vec<f32> = first
+            .as_chunks()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect();
+        let bands = header["bands"].as_array().unwrap();
+        assert_eq!(first.len(), cells * bands.len(), "{file}");
+        let listed = self.dir.join(format!("{file}.ranges.json"));
+        let listed = listed.exists().then(|| json(&listed));
+        let bands = bands.iter().zip(first.chunks(cells)).enumerate();
+        let bands = bands.map(|(k, (band, first))| {
+            let nodata = band["nodata"].as_f64().unwrap() as f32;
+            let one = |&v: &f32| match v == nodata {
+                true => (f32::INFINITY, f32::NEG_INFINITY, true),
+                false => (v, v, false),
+            };
+            let mut range: Vec<_> = first.iter().map(one).collect();
+            for cell in listed
+                .iter()
+                .flat_map(|l| l["bands"][k]["cells"].as_array().unwrap())
+            {
+                let at = |i: usize| cell[i].as_u64().unwrap() as usize;
+                let value = |i: usize| cell[i].as_f64().unwrap() as f32;
+                range[at(0) * width + at(1)] = (value(2), value(3), at(4) > 0);
+            }
+            RangeBand {
+                nodata,
+                cells: range,
+            }
+        });
+        Ranges {
+            cells,
+            runs: listed.as_ref().map_or(1, |l| l["runs"].as_u64().unwrap()),
+            bands: bands.collect(),
+        }
+    }
+}
+
+impl Ranges {
+    /// How many cells of a band, rows from the north, lie outside the range
+    /// widened by `step` to either side, or are empty where no run left them
+    /// empty, or not where every run did.
+    pub fn outside(&self, band: usize, found: &[f32], step: f64) -> usize {
+        let band = &self.bands[band];
+        assert_eq!(found.len(), self.cells);
+        let inside = |(v, range): &(&f32, &(f32, f32, bool))| {
+            let (low, high, empty) = **range;
+            let within = f64::from(low) - step..=f64::from(high) + step;
+            match **v == band.nodata {
+                true => empty,
+                false => within.contains(&f64::from(**v)),
+            }
+        };
+        let pairs = found.iter().zip(&band.cells);
+        self.cells - pairs.filter(inside).count()
+    }
+}
+
 /// The per-attribute summary of tests/golden/README.md ("Point clouds"):
 /// sums, extremes and digests of the values in file order and sorted.
 #[derive(Clone, Debug, PartialEq)]
