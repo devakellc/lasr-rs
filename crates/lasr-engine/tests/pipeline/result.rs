@@ -262,6 +262,14 @@ fn golden_results_are_as_the_schema_says() {
         }
     }
     assert!(keys.len() >= 22, "{keys:?}");
+    let count = "/0/summary/npoints_per_class/0/1";
+    let mut results =
+        (golden().into_iter()).map(|(_, text)| serde_json::from_str::<Value>(&text).unwrap());
+    let mut result = results
+        .find(|result| result.pointer(count).is_some())
+        .unwrap();
+    *result.pointer_mut(count).unwrap() = (-1).into();
+    assert!(!schema::errors(&schema, &result).is_empty());
 }
 
 /// Takes a key away, renames it and gives it another type, each of which the schema

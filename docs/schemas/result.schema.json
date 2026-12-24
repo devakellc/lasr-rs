@@ -76,9 +76,7 @@
       "type": "array",
       "items": {
         "type": "array",
-        "items": {
-          "type": "integer"
-        },
+        "prefixItems": [{ "type": "integer" }, { "type": "integer", "minimum": 0 }],
         "minItems": 2,
         "maxItems": 2
       }
@@ -168,19 +166,22 @@
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "density": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "pulse_density": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "minimum": 0
         },
         "metrics": {
           "description": "Of each metric one value for each chunk, null where it has none. Only with metrics.",

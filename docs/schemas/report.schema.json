@@ -22,9 +22,13 @@
     "threads",
     "warnings"
   ],
+  "anyOf": [
+    { "properties": { "outcome": { "enum": ["completed", "incomplete", "interrupted"] } } },
+    { "properties": { "error": { "type": "string" } } }
+  ],
   "properties": {
     "format": {
-      "description": "The number of this form. It goes up when a key is taken away or changes its meaning.",
+      "description": "The number of the form of the report. It goes up with a break (BN-9).",
       "const": 1
     },
     "lasr_rs": {
@@ -46,7 +50,8 @@
       ]
     },
     "seconds": {
-      "type": "number"
+      "type": "number",
+      "minimum": 0
     },
     "seconds_syncing": {
       "description": "The time that the run waited for the disk to have the outputs, that of chunks side by side added up. It is in the seconds of no stage.",
@@ -95,7 +100,8 @@
           "type": "boolean"
         },
         "buffer": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "estimated": {
           "$ref": "#/$defs/volume"
@@ -118,14 +124,16 @@
         ],
         "properties": {
           "number": {
+            "description": "Its place in the pipeline, with build_catalog.",
             "type": "integer",
-            "minimum": 0
+            "minimum": 1
           },
           "stage": {
             "type": "string"
           },
           "seconds": {
-            "type": "number"
+            "type": "number",
+            "minimum": 0
           },
           "points_in": {
             "type": "integer",
@@ -446,7 +454,8 @@
           "minimum": 0
         },
         "seconds_waiting": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         }
       }
     },

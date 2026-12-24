@@ -11,7 +11,7 @@ use lasr_engine::pipeline::{CatalogOptions, Options, Pipeline, stages};
 use lasr_engine::progress::{
     ChunkEnd, Done, LogFile, Processing, ProfileFile, Progress, StageTime,
 };
-use lasr_engine::report::{MAX_LISTED, Outcome, RunReport, StageReport};
+use lasr_engine::report::{MAX_LISTED, Outcome, RunReport, StageReport, Volume};
 use lasr_io::copc::{MissingPage, MissingPages, VoxelKey};
 use lasr_io::ept::{EptKey, EptUnit, SkippedUnit, SkippedUnits};
 use lasr_io::{HostCounts, IoCounts};
@@ -237,6 +237,9 @@ fn the_report_holds_what_en_49_asks_for() {
     let mut io = IoCounts::default();
     let mut host = HostCounts::default();
     host.points.bytes = 7;
+    let points = &mut host.points;
+    (points.requests, points.retries, points.throttled) = (11, 12, 13);
+    (points.refetched, points.stopped) = (14, 15);
     host.metadata.waiting = ms(500);
     host.connections = 2;
     io.hosts.insert("host:443".into(), host.clone());
@@ -249,7 +252,12 @@ fn the_report_holds_what_en_49_asks_for() {
     report.peak_memory = Some(5);
     report.chunks = 3;
     report.buffer = 2.5;
-    report.estimated.points_decoded = Some(10);
+    report.estimated = Volume {
+        points_decoded: Some(10),
+        points_kept: Some(9),
+        bytes: Some(8),
+        chunk_memory: Some(6),
+    };
     report.stages.push(StageReport {
         stage: pipeline.stage_name(0).unwrap(),
         time: ms(250),
@@ -272,12 +280,19 @@ fn the_report_holds_what_en_49_asks_for() {
     assert_eq!(made["seconds_syncing"], 0.75);
     assert_eq!(made["new_files"]["listed"][0], "o/b.las");
     assert_eq!(made["memory"]["peak"], 5);
-    assert_eq!(made["plan"]["estimated"]["points_decoded"], 10);
+    let estimated = value!({
+        "points_decoded": 10, "points_kept": 9, "bytes": 8, "chunk_memory": 6,
+    });
+    assert_eq!(made["plan"]["estimated"], estimated);
     assert_eq!(made["plan"]["measured"]["points_decoded"], Value::Null);
     assert_eq!(made["stages"][0]["stage"], "reader");
     assert_eq!(made["stages"][0]["number"], 1);
     assert_eq!(made["stages"][0]["points_out"], 9);
-    assert_eq!(made["io"]["hosts"]["host:443"]["points"]["bytes"], 7);
+    let of_points = value!({
+        "bytes": 7, "requests": 11, "retries": 12, "throttled": 13, "refetched": 14,
+        "stopped": 15, "seconds_waiting": 0.0,
+    });
+    assert_eq!(made["io"]["hosts"]["host:443"]["points"], of_points);
     assert_eq!(made["io"]["total"]["metadata"]["seconds_waiting"], 0.5);
     // In chunk order (EN-44).
     let failed = &made["failed_chunks"];
@@ -325,6 +340,15 @@ fn the_report_holds_what_en_49_asks_for() {
         }
     }
     assert!(keys > 60, "{keys}");
+    for (at, value) in [
+        ("/outcome", value!("failed")),
+        ("/seconds", value!(-1.0)),
+        ("/stages/0/number", value!(0)),
+    ] {
+        let mut wrong = made.clone();
+        *wrong.pointer_mut(at).unwrap() = value;
+        assert!(!schema::errors(&of_report, &wrong).is_empty(), "{at}");
+    }
 
     report.outcome = Outcome::Failed(format!("no {SIGNED}"));
     assert_eq!(json(&report)["error"], "no https://...");

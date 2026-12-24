@@ -108,12 +108,18 @@ fn check(root: &Value, schema: &Value, value: &Value, at: &str, wrong: &mut Vec<
                     say(format!("none of these: {tried:#?}"));
                 }
             }
-            "items" | "properties" => {}
+            "items" | "prefixItems" | "properties" => {}
             other => panic!("the word {other}"),
         }
     }
     if let (Some(of), Value::Array(elements)) = (schema.get("items"), value) {
         for (i, element) in elements.iter().enumerate() {
+            check(root, of, element, &format!("{at}/{i}"), wrong);
+        }
+    }
+    if let (Some(Value::Array(first)), Value::Array(elements)) = (schema.get("prefixItems"), value)
+    {
+        for (i, (of, element)) in first.iter().zip(elements).enumerate() {
             check(root, of, element, &format!("{at}/{i}"), wrong);
         }
     }
