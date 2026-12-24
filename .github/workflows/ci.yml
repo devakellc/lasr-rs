@@ -2,9 +2,10 @@
 # standard runners of GitHub cost nothing: this runs for every push to a pull
 # request, drafts included, and to main, in many jobs side by side, since how
 # long it takes is what is left to save. A push ends the run of the one before
-# it. A change of documents alone runs nothing: no test reads them. Larger
-# runners are billed for public repositories too: use none. At most 60 jobs run
-# at once for the account, 5 of them on macOS.
+# it, but not on main. A change of documents alone runs nothing, unless it is of
+# the specification, whose tables two tests compare with the code. Larger runners
+# are billed for public repositories too: use none. At most 60 jobs run at once
+# for the account, 5 of them on macOS.
 # The caches of main serve every pull request; those of a pull request serve
 # itself alone. By hand, for a branch without a pull request:
 #   gh workflow run ci.yml --ref <branch>
@@ -15,9 +16,9 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md']
+    paths: &paths ['**', '!**.md', 'docs/spec.md']
   pull_request:
-    paths-ignore: ['**.md']
+    paths: *paths
   workflow_dispatch:
 
 permissions:
@@ -89,6 +90,8 @@ jobs:
       # there.
       - run: python3 fuzz/seeds.py --check
       - run: python3 fuzz/targets.py check
+      # Every part of the tests is a job below, on every system.
+      - run: python3 tools/ci/tests.py check
 
   # `cargo test --workspace`, with and without the default features, on each
   # system, in parts that run side by side: tools/ci/tests.py says which test

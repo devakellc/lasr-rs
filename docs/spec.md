@@ -279,6 +279,10 @@ with evidence; the step is named.
 | D230 | How many local files are open at once | 96, and no more than the system gave once it refused one, until no local file is held any more (IO-5). That the program raises its soft limit when it starts, option (c), is for P2a-8b, before the first file is opened: a process that uses the library keeps its limits. Answers OQ-188 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D231 | A file whose number is another when it is opened again | The run ends with an error that names the file. Some file systems, FAT among them, may give a sound file another number; once that is seen in a run, option (b), its length and both its times, takes the place of the number. Answers OQ-189 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D232 | A local file that is written to while a run reads it | Its length and its time of modification are asked of the open file after the bytes of each read, and another one ends the run: whether a change is noticed does not depend on how many files are open. It takes at most 2 µs for each read. A file that was deleted or replaced while it stayed open is read to its end, since its bytes are those of one state. Answers OQ-190 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D233 | What `--threads` says beyond the threads available | The rules of `ncores` (EN-6): 0 is every thread available, and no more than these are used, with a warning, for a user who typed the number should know. More threads than the machine has would only cost memory, since the work is computation. Answers OQ-205 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D234 | In which form `lasr plan` prints | As `lasr info`: text for a person, whose layout is not specified, and an object with `--json`, whose members EN-17 gives. The text lists 20 chunks and counts the others, the JSON has all. Answers OQ-206 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D235 | The exit status of `lasr plan` for an error that shows while the units of a chunk are listed | 2, for it is an error of planning there, although a run meets it after its start and ends with 1. With `--keep-going` 1, with the chunk named and the plan of the others printed. Answers OQ-207 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D236 | The limits of `--memory` and `--io-concurrency` | `1M` at least, for less holds no unit of a real file and is most often a number without its suffix. A budget beyond the memory of the machine is taken with a warning. 1,024 requests at most, since each has a thread. Answers OQ-208 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3623,8 +3627,11 @@ Before reading any point the planner decides what to read and how.
   `-depth` and without (IO-34). They are reported when the units of the chunk
   are listed. What a local source says is known here: a local COPC file is
   opened for `-depth`, and the hierarchy of a local EPT dataset is read (D133),
-  so that a damaged page is refused. When the run starts, and before it reads, a
-  file is made in the directory of every output, and is gone at once.
+  so that a damaged page is refused. Whether a file can be written where an
+  output goes, on a full disk or in a directory without the permission, is not
+  looked at here: only a write shows it, and `lasr plan` makes none. When a run
+  starts, and before it reads, a file is made in the directory of every output,
+  and is gone at once: this finds the directory, not the disk that fills later.
 - **EN-11.** Attribute pruning. Each stage declares the attributes it reads,
   writes, adds and removes. A backward pass over the pipeline derives the
   attributes that must be decoded: a stage that writes an attribute under a
@@ -3687,7 +3694,9 @@ Before reading any point the planner decides what to read and how.
   needs the whole hierarchy of the region before the first chunk. The hierarchy
   of a local EPT dataset is loaded whole before its first chunk, whatever the
   region (IO-39, D133). The hierarchy of a COPC file is loaded whole before its
-  first chunk, whatever the region (IO-34, D83). The plan reports these costs.
+  first chunk, whatever the region (IO-34, D83). `lasr plan` reports what was
+  asked of servers for all of this, with the headers, as requests and bytes
+  (EN-17).
 - **EN-15.** The buffer of a run is the largest of the user's value and the
   needs of the stages that cannot stream, as in lasR (`Engine::need_buffer`). A
   stage states its need from its parameters. A stage that makes or changes the
@@ -3706,7 +3715,44 @@ Before reading any point the planner decides what to read and how.
 - **EN-16.** A pipeline whose stages can all stream is run in streaming mode
   (6.4). A pipeline that reads no points (only headers) reads none.
 - **EN-17.** `lasr plan` prints the plan without executing it: chunks, buffer,
-  mode, attributes decoded, and the estimates of EN-13 in total.
+  mode, attributes decoded, and the estimates of EN-13 in total. It makes every
+  check of `lasr run` before the first point (EN-10), lists the units of every
+  chunk as a run does (EN-14), reads no point and writes no file. With `--json`
+  it writes one JSON object, with a line for each chunk and each source:
+  - `mode` (`no_points`, `streaming` or `loaded`, EN-26), `threads`, `buffer`,
+    and `memory`, with the `budget` and what is left of it for `chunks`
+    (EN-23), in bytes;
+  - `attributes`: the names `decoded`, and those `left_out` (EN-11), of the
+    sources whose headers were read, flags included; both empty when no point is
+    read;
+  - `sources`: `location`, `kind` and `point_count` of each, null when not known;
+  - `chunks`: for each its `index` and `name`; its `piece`, null when it was not
+    split (EN-12); the `bounds` of its core region, null when it is empty, and
+    its `circle`, null for a rectangle; the indices of the `sources` of its core
+    points and of the `buffer_sources` that give buffer points alone; `whole`,
+    why it was not split: `mode` (the memory does not depend on its size),
+    `stage`, `grid` (its size was given), `circle`, `sources` (it owns points of
+    several), `no_octree` or `fits`, and null for a piece; `stopped_at`, the
+    number of the `stop_if` stage that stops it (EN-46); `estimate`, with
+    `points_decoded`, `points_kept`, `bytes` read and `memory`, null when it
+    reads no point; and `error`, null unless it failed (EN-44);
+  - `kept_whole_by`: the stage for which no chunk was split, and why;
+  - `estimate`: the sums over the chunks, in which a unit counts for each chunk
+    that needs it; `bytes_once`, with each byte once; `largest_memory`,
+    of a chunk; and `chunks_over_memory`, the number of those that need more
+    than there is for chunks, of which it warns.
+    `points_kept`, here and of a chunk, is an estimate by area (EN-13): too low
+    where points are dense, and too high elsewhere, also more than the points
+    there are, since those of buffers count for each chunk. The memory of a chunk
+    in loaded mode follows from it and errs with it;
+  - `requested`: the `requests` made of servers for the plan and the `bytes` that
+    came, for headers, tables of chunks and hierarchies (EN-14); 0 for local
+    sources, whose hierarchies cost no request. A run asks for them again.
+
+  Without `--json` it prints text for a person, with the first 20 chunks. The
+  layout of the text is not specified, and what an estimate comes to can change
+  from version to version. An error found while the units are listed is refused
+  as one of plan time, with `--keep-going` it is that of its chunk (OQ-207).
 
 ### 6.4 Scheduling and memory
 
@@ -4526,7 +4572,8 @@ is an execution detail and does not change results.
 
 ```text
 lasr run <pipeline.json> [options]    execute a pipeline, print the result
-lasr plan <pipeline.json> [options]   print the plan and its estimates
+lasr plan <pipeline.json> [options] [--json]
+                                      print the plan and its estimates (EN-17)
 lasr info <source>... [--json]        print headers and a catalog (CL-4)
 lasr version
 ```
@@ -4535,9 +4582,9 @@ Options common to `run` and `plan`:
 
 | Option | Meaning |
 |---|---|
-| `--threads N` | Size of the computation pool. Default: the thread count of EN-6, which is one thread when the pipeline has no `ncores` |
-| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB |
-| `--io-concurrency N` | Ceiling of the requests in flight |
+| `--threads N` | Size of the computation pool. Default: the thread count of EN-6, which is one thread when the pipeline has no `ncores`. As there, 0 is every thread available, and no more than these are used, here with a warning (OQ-205) |
+| `--memory SIZE` | Memory budget, a number with an optional suffix `K`, `M`, `G` or `T`, powers of 1024: `16G` is 16 GiB; `1M` at least, and with a warning when it is more than the memory of the machine (OQ-208), which does not look at the limit of a control group. Default: EN-22 |
+| `--io-concurrency N` | Ceiling of the requests in flight (IO-6), 1 to 1,024 (OQ-208). Default: 64 |
 | `--temp-dir DIR` | Directory for spill and scratch files instead of beside the outputs |
 | `--allow-missing` | Skip, with a warning, the read units that a hierarchy lists and that are absent, may not be read or are damaged. Whatever leaves open whether the data is there, such as a network or a disk that fails, ends the run (IO-17) |
 | `--keep-going` | Continue after a failed chunk (EN-44) |
@@ -4546,27 +4593,37 @@ Options common to `run` and `plan`:
 | `--result FILE` | Write the result JSON to a file instead of standard output |
 | `--progress`, `--no-progress` | Override the pipeline's setting |
 
+The value of an option follows it, or is joined to it with `=`. One that starts
+with `-` must be joined, so that `--report --json` is refused and writes no file
+named `--json`. An option with a value is given once, and `--progress` not with
+`--no-progress`. The pipeline is a local file of 64 MiB at most, or a pipe, and
+not a URL. `lasr plan` checks the options that name files as `lasr run` does and
+writes none of them.
+
 - **CL-1.** Exit status: 0 on success; 1 when the run failed or, with
   `--keep-going`, when a chunk failed; 2 when the command line or the pipeline
   is invalid, which includes every refusal at plan time (EN-10); 130, 143 or 129
-  when a signal stopped the run (EN-45). For `lasr run` and `lasr plan` a source
-  that is missing or cannot be read is found when the catalog is built, at plan
-  time, and gives 2. `lasr info` has no plan: it gives 1 when a source is
-  missing or cannot be read or the inputs make no catalog, and 2 only for what
-  is wrong in the command line itself, before any source is looked at (D101). A
-  result that cannot be written whole to standard output gives 1. A standard
-  output that was closed before the program started is the null device, on which
-  Rust opens it, and what is written there is written.
+  when a signal stopped the run (EN-45), which goes before the others. While a
+  run is planned a signal ends the program at once: nothing was written. For
+  `lasr run` and `lasr plan` a source that is missing or cannot be read is found
+  when the catalog is built, at plan time, and gives 2. `lasr info` has no plan:
+  it gives 1 when a source is missing or cannot be read or the inputs make no
+  catalog, and 2 only for what is wrong in the command line itself, before any
+  source is looked at (D101). A result that cannot be written whole to standard
+  output gives 1. A standard output that was closed before the program started
+  is the null device, on which Rust opens it, and what is written there is
+  written.
 - **CL-2.** Standard output carries what the command was asked for and nothing
   else: the result JSON of `lasr run`, the plan of `lasr plan`, the JSON or the
   text of `lasr info`, the text of `lasr version` and `lasr help` (D102).
-  Progress, warnings, errors and the text of `info` stages go to standard
-  error. Characters that act on a terminal, the controls and those that change
-  the direction of text, are printed as escapes when they come from a file or
-  a name; in JSON as `\u009b`, which a parser reads as the character. An
-  argument that is refused is repeated only when it can be the name of a
-  command or an option, up to 20 letters and dashes: another may be a signed
-  URL (IO-4).
+  Progress, warnings, errors and the text of `info` stages go to standard error.
+  Characters that act on a terminal, the controls and those that change the
+  direction of text, are printed as escapes when they come from a file or a
+  name; in JSON as `\u009b`, which a parser reads as the character. A value that
+  an option cannot take, such as a number that is none, is not repeated; the
+  name of a file that cannot be written is, without what IO-4 hides. Another
+  argument that is refused is repeated only when it can be the name of a command
+  or an option, up to 20 letters and dashes: another may be a signed URL (IO-4).
 - **CL-3.** `lasr version` prints the version of the program and the lasR
   commit whose JSON and behaviour it follows, with its tag, and whether
   network access is compiled in (AR-4).
@@ -5210,7 +5267,7 @@ they stay cheap:
 | OQ-52 | A feature of a VPC whose `pc:count` is 0. IO-44 leaves a source of zero points out, "as in lasR", but lasR does so for files only (V100). A count of 0 in a VPC is a claim of its writer, which may be stale or stand for "unknown". Options: (a) as built in P1-9: left out with a warning; (b) as lasR: kept; (c) its file is opened when the catalog is built, as when `pc:count` is absent, and left out only when the header counts 0 too. Recommendation: (c): it costs one header for a rare case, and no point is lost to a wrong count Answered on 2026-12-22 (D72): (c) | Answered |
 | OQ-53 | The box of a source whose VPC declares another than the header of its file, known once the file is opened (IO-47). The box decides the chunks, the box of the catalog, the area, which sources a query or a buffer reads. lasR uses the VPC's and never compares (V107). Options: (a) as built in P1-9: the VPC's stands, with a warning; (b) the header's replaces it, with the warning: the chunks of a run then depend on whether the files were opened before planning, unless the planner always opens them, which a VPC is there to avoid; (c) the VPC's stands for a run whose chunks are planned, and the planner opens the files first when the CRS declared is geographic, where the rounding of lasR's writer matters, and uses the header's. Recommendation: (a), and (c) if VPC files in degrees are met: chunks are planned from the declared box, and DM-24 keeps the points outside it. Answered on 2026-12-24 (D190): (a) | Answered |
 | OQ-54 | The `href` of a VPC as a URI. STAC says that an `href` is a URI, so that a space is `%20` and an absolute path may be a `file://` URL; lasR writes and reads plain paths, and leaves out silently the tile of either URI form (V105). Options: (a) as built in P1-9: plain paths and the locations of IO-2; a percent-encoded name is a file that is not found, an error that names the file, and a `file://` URL is refused, an error that names the VPC, the number of the feature and the scheme, not the `href`; (b) a local `href` that is not found as written is looked for again with its percent-encoding decoded, and `file://` followed by an absolute path is that path. Recommendation: (a) until such a VPC is met: nothing is lost silently. Beside a VPC read over HTTP an `href` must become a URL, and the question is another: whether it is a name or a URL reference. lasR and PDAL's `wrench` write names as they are (`FileCollection.cpp`; `vpc.cpp` of `wrench`, read on 2026-12-22, which also joins them to the URL of the VPC as they are, so that `tile#1.las` asks for `tile`); STAC services write URLs. Options: (c) as built: a URL reference, in which what no URL can hold and `#`, a fragment meaning nothing for a point file, are encoded; only a name that holds `?`, or `%` followed by two hexadecimal digits, is read as something else than itself, and gives a file not found; (d) a name, everything encoded: a relative `href` with a query string of its own, as a signed one, no longer works; (e) a URL reference as it stands: `#` cuts the name, and another file can be read for the one listed. Recommendation: (c). Answered for a VPC read over HTTP on 2026-12-22 (D107): (c). Answered for one on disk or on S3 on 2026-12-23 (D188): (a), as built, until a VPC with such names is met | Answered |
-| OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow runs only when started by hand. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
+| OQ-55 | How a fuzz run starts from the inputs that the last run found. The nightly workflow ran only when started by hand, until 2026-12-24. Its job uploads what it found as artifacts, about 5 to 7 MB a target, kept 30 days, but an artifact of another run can only be downloaded with the permission `actions: read`, and the workflow has `contents: read` alone. Options: (a) give the job `fuzz` that permission, to read and not to write, and let it download the corpus of the last run on `main` and make it smaller (`cargo fuzz cmin`): about a minute more per target and run, nothing between runs, and a run more than 30 days after the last one starts from the seeds; (b) a cache of GitHub: no permission, no cost, but it is dropped after 7 days without use, the default, so that a run started by hand would often find none; the settings of the repository can lengthen that, for a private one with a payment method or a paid plan up to 365 days, and it shares 10 GB with the other caches, which push it out when they are full; (c) that cache and a weekly schedule: about 7 minutes of runner time per target at 300 s, 21 a week for the three targets and more with each target added; (d) the smaller corpora committed to the repository by hand: no permission and no runner time, some megabytes that grow the repository each time. Answered on 2026-12-22: (a). The job `fuzz` alone has the permission, and a run that passes leaves its corpus, made smaller, for the next one; only a run of the nightly workflow on `main` is started from (`fuzz/targets.py`) | Answered |
 | OQ-56 | The length up to which a WKT is parsed. D75 first set 65,535 bytes, what an ordinary record holds, before it was known that lasR, through GDAL, reads up to 100,000 bytes and keeps a longer WKT without its codes, as D75 does. Options: (a) 65,535 bytes; (b) 100,000 bytes: the codes are those of lasR at every length, and a hostile WKT costs about 6 MB instead of 4. No real WKT is known to lie between the two. Answered on 2026-12-22 (D75): (b) | Answered |
 | OQ-59 | A COPC file whose hierarchy is damaged. (a) An error that names the byte, as built. (b) As lasR (V115), and as decided for a damaged LAX index: a warning, and the file is read as a LAZ file through its chunk table, every point tested; only a depth limit is an error. The answer is then right, and a remote query costs the whole file. (c) As (b) for local files, an error for remote ones. A fault found only when a node is decoded (V116) comes too late for (b) unless the chunk is read again. Recommendation: (c). Answered on 2026-12-22 (D84): (c) | Answered |
 | OQ-60 | How much of a COPC hierarchy a query checks. That a node is missing from a page shows only when every page is loaded and the counts are added up (IO-34). As first built, a query loaded the pages it needed, and its answer was then short without a word, though the page that lacks the node was loaded and the points lie in its region: with each of the 149 nodes of the file of five depths left out in turn, 148 queries of the box of its points were short; lasR gives them all, PDAL does not. (a) As first built, as EN-14 and IO-33 asked. (b) Every page for local files, before the first query is answered, and the pages needed for remote ones. (c) Every page always, as lasR, for remote files too: 32 bytes a node and a request for each depth of pages at least, 32 MB for a million nodes. Listing the 149 nodes of a local file took 43 microseconds, and a million half a second (one run in the review). Recommendation: (b), which closes the gap where it costs nothing to speak of. Answered on 2026-12-22 (D83): (c) | Answered |
@@ -5317,6 +5374,10 @@ they stay cheap:
 | OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built | Open |
 | OQ-192 | A run by file with a buffer decodes the pieces of each neighbour once more, or several times, before their boxes are known: on the 4 benchmark tiles with 20 m, 402 million points are decoded for the 196 million that the tiles hold. Options: (a) as it is, and P2a-4h measures it; (b) such chunks share units too, which holds the strips in memory from the first chunk that decodes them to the last neighbour, a long way apart in a catalog of many files; (c) a first look at the X and Y of each file, for the boxes. Recommendation: (a), as built and as OQ-9 has it | Open |
 | OQ-193 | How many chunks run at once (D214: two for each thread). Measured once each on a busy machine, 8 threads, the 4 benchmark tiles streaming by a grid of 250 m with 10 m of buffer: 33.4 s with 8 chunks, 25.8 s with 16, 21.0 s with 32. More chunks at once take the points that wait for them sooner, so that fewer units are decoded again: 7,200, 6,515 and 5,387. The peak rises from 392 to 438 MiB. Options: (a) two, until P2a-4h measures it on a quiet machine, with the memory for shared points beside it; (b) four now. Recommendation: (a), as built | Open |
+| OQ-205 | What `--threads` says beyond the threads available. EN-6 caps what the pipeline asks for, in silence as lasR does, and lets the command line take precedence without saying whether it is capped. Options: (a) the rules of `ncores`: 0 is every thread available and no more than these are used, with a warning, since a user who typed the number should know, as built; (b) as many threads as asked, which only costs memory for work that is all computation. Recommendation: (a). Answered on 2026-12-24 (D233): (a) | Answered; built |
+| OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
+| OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
+| OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
 | OQ-211 | The files of `--result` and `--report` and the 100 of the `progress_file` (EN-48, D207 speaks of the files of the run). Options: (a) both are written before 100, and 100 does not come when one cannot be written, so that who waits for it finds them, or waits for the end of the process as after any error; (b) 100 comes after the outputs of the stages, and the two follow. Recommendation: (a), as built | Open |
 | OQ-212 | A chunk of a pipeline with two stages that write a file for each chunk, when the first has given its file its name and the second cannot. The chunk has failed (EN-44), the result lists none of its files, and the first file is there, whole. All stages of the chunk end before the first file gets its name, so that only the renaming itself can fail. Merged files at the end of a run are in the same place. Options: (a) so, as built; (b) the first file is removed again, but the file that it replaced is gone. Recommendation: (a) | Open |
 | OQ-213 | The bytes read from local files in the report (EN-49), beside those that the plan expected. Nobody counts them: `null` stands there unless every source is remote. Options: (a) `null`, as built; (b) `LocalFile` counts the bytes of its reads, a counter that all threads write to with every read. Recommendation: (a), and (b) if P2a-4h finds a use for the number | Open |
@@ -7156,6 +7217,19 @@ P2a-3b, read plans: what a run reads, decided before it reads points
   a sequential unit, and EN-10 which errors come later.
 - An index found wrong ends the run, as D191 says (EN-44).
 - New: OQ-176 to OQ-179, answered by D224 to D227.
+
+P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
+
+- EN-17 says what `lasr plan` does and gives the members of its JSON; `--json`
+  is in the usage of section 9 (OQ-206).
+- Section 9 says how values are given, which options exclude each other, the
+  defaults and limits of `--threads`, `--memory` and `--io-concurrency` (OQ-205,
+  OQ-208), and that the pipeline is a local file or a pipe.
+- CL-1: a signal goes before every other status, and ends the program at once
+  while a run is planned. CL-2: a value that an option cannot take is not repeated.
+- EN-10 says that no check tells whether an output can be written, and EN-14 how
+  the cost of a hierarchy is reported.
+- New: OQ-205 to OQ-208, answered by D233 to D236.
 
 P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
 
