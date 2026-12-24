@@ -260,6 +260,20 @@ fn setups_that_are_not_supported_are_named() {
             let message = refused.to_string();
             assert!(message.contains(named), "{message}");
             assert!(message.contains("AWS_NO_SIGN_REQUEST=YES"), "{message}");
+            // D415: how to come by keys, and nothing of what the file holds.
+            let command = "`aws configure export-credentials --profile NAME --format env`";
+            assert!(message.contains(command), "{message}");
+            for value in [
+                "123456789012",
+                "arn:x",
+                "arn:aws",
+                "my-sso",
+                "awsapps",
+                "/bin",
+                "FILE",
+            ] {
+                assert!(!message.contains(value), "{value}: {message}");
+            }
             assert!(fakes.asked().is_empty());
             // Keys of the environment are not touched by it.
             assert!(id(&fakes.chain(&[HOME, KEYS[0], KEYS[1]])).is_some());

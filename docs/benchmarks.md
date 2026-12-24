@@ -3180,6 +3180,31 @@ exit
 
 Then delete the access key in the console of IAM.
 
+With single sign-on or a role, and without a key made for the test, there is
+another way. It is read in the documentation of the AWS command line, version 2,
+and nobody has run it with that program. On a computer that has it and is signed
+in, this takes the place of `env -i ... bash` and of the two questions; `NAME`
+is the profile:
+
+```sh
+(
+  eval "$(aws configure export-credentials --profile NAME --format env)"
+  for name in ${!AWS_@}; do
+    case $name in
+      AWS_ACCESS_KEY_ID | AWS_SECRET_ACCESS_KEY | AWS_SESSION_TOKEN) ;;
+      *) unset "$name" ;;
+    esac
+  done
+  HOME="$(mktemp -d)" exec bash --noprofile --norc
+)
+```
+
+In the shell that this opens, `unset HISTFILE` comes first, and before read 4
+`unset AWS_SESSION_TOKEN` too. These keys reach whatever the profile does, not
+one file, and cannot be deleted: they end by themselves, after some hours at
+most. What is said above of an agent's terminal and of other programs holds for
+them all the more.
+
 Behind a proxy, `HTTPS_PROXY` is set in that shell too. The program prints the
 location, the number of bytes, their SHA-256, the region that the bucket
 reported and the counters, and no key. What to expect: 1 and 3 say

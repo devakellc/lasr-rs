@@ -17,9 +17,12 @@ use crate::error::Error;
 use crate::location::{Location, Url, is_bucket};
 use crate::warning::Warning;
 
-/// What to do instead of a setup that gives no usable credentials.
+/// What to do instead of a setup that gives no usable credentials. The command is that
+/// of the AWS command line, which prints the keys of whatever it is set up with (D415).
 pub(super) const GIVE_KEYS: &str = "give keys in AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and \
-     AWS_SESSION_TOKEN, or set AWS_NO_SIGN_REQUEST=YES to read a public bucket";
+     AWS_SESSION_TOKEN, which `aws configure export-credentials --profile NAME --format env` \
+     prints for a profile that the AWS command line can use, or set AWS_NO_SIGN_REQUEST=YES to \
+     read a public bucket";
 
 /// How shared files that cannot be used are left unread, for a run whose
 /// credentials do not come from them.

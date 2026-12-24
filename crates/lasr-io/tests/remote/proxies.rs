@@ -221,3 +221,53 @@ fn a_proxy_that_refuses_the_tunnel() {
         BTreeMap::from([(host_key(&server), 1)])
     );
 }
+
+/// D414: for an `http` address the port may be why a proxy refuses the tunnel, and the
+/// message says what helps; for an `https` one, and when the proxy asks for a password
+/// or fails for a moment, it does not. Nothing of a query, a password or the proxy shows.
+#[test]
+fn a_refused_tunnel_for_http_says_what_helps() {
+    let proxy = TestServer::start();
+    let proxy_url = format!("http://lasr:s3cret@{}", proxy.addr());
+    let client = client(&[("ALL_PROXY", proxy_url.as_str())]);
+    let read = |url: &str, target: &str, status| {
+        proxy.faults(target, [Fault::Status(status)]);
+        let error = object(&client, url).read(0..10).unwrap_err();
+        for hidden in ["s3cret", "QZXJ", &proxy.addr().to_string()] {
+            assert!(!error.to_string().contains(hidden), "{hidden}: {error}");
+        }
+        error.to_string()
+    };
+    for (url, target, port) in [
+        (
+            "http://plain.invalid/a.laz?sig=QZXJ",
+            "plain.invalid:80",
+            "port 80,",
+        ),
+        (
+            "http://plain.invalid:8080/a.laz",
+            "plain.invalid:8080",
+            "port 8080,",
+        ),
+    ] {
+        let message = read(url, target, 403);
+        for part in [
+            "refused the tunnel (403 Forbidden)",
+            port,
+            "the https address",
+            "NO_PROXY",
+        ] {
+            assert!(message.contains(part), "{part}: {message}");
+        }
+    }
+    for (url, target, status) in [
+        ("https://tls.invalid/a.laz?sig=QZXJ", "tls.invalid:443", 403),
+        ("http://plain.invalid:443/a.laz", "plain.invalid:443", 403),
+        ("http://plain.invalid/a.laz", "plain.invalid:80", 407),
+        ("http://plain.invalid/a.laz", "plain.invalid:80", 502),
+    ] {
+        let message = read(url, target, status);
+        assert!(message.contains(&status.to_string()), "{message}");
+        assert!(!message.contains("NO_PROXY"), "{message}");
+    }
+}
