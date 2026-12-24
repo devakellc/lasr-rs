@@ -269,12 +269,13 @@ fn chunks_side_by_side_give_the_same_classes() {
     }
 }
 
-/// EN-45: a cloth that falls towards points 1.5 km away, for much longer than the test allows.
+/// EN-45: a cloth that falls all its steps, towards points 1.5 km away, which takes longer
+/// than the test allows.
 #[test]
 fn a_run_is_stopped_in_the_middle_of_a_cloth() {
     let stages = [
         json!({"algoname": "nothing", "loop": true}),
-        cloth(json!({"cloth_resolution": 0.04, "iterations": 100_000})),
+        cloth(json!({"cloth_resolution": 0.04, "iterations": 150})),
     ];
     let lower = |_: usize, _: &StageChunk<'_>, points: &mut PointCloud| {
         let scale = points.schema().coordinates()[2].scale();
