@@ -20,6 +20,7 @@ use lasr_engine::runner::Error;
 use serde_json::{Value, json};
 
 use super::made::{Call, Dir, Hooked, Input, data, hooked, pool, run, tiles};
+use super::schema;
 
 /// How a call goes wrong.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -300,7 +301,9 @@ fn outputs(dir: &Dir) -> Vec<String> {
 }
 
 fn report(dir: &Dir) -> Value {
-    serde_json::from_str(&dir.read("report.json")).unwrap()
+    let report = serde_json::from_str(&dir.read("report.json")).unwrap();
+    schema::assert_valid("report", &report);
+    report
 }
 
 #[test]

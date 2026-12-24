@@ -6,6 +6,8 @@
 //! message that says so, and is left out here; it joins once the stage is there.
 
 mod running;
+#[path = "../../lasr-engine/tests/schema/mod.rs"]
+mod schema;
 #[path = "../../lasr-io/tests/golden/sha256.rs"]
 mod sha256;
 
@@ -275,10 +277,18 @@ impl Case<'_> {
             .replace("@OUT@", &within(&out));
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
-        let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
+        let report = scratch.at("report.json");
+        let options = ["--no-progress", "--report", &report];
+        let (status, printed, error) = run(&[&["run", &pipeline][..], &options].concat());
         if NOT_YET.iter().any(|text| error.contains(text)) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return None;
+        }
+        // Of one that is refused before it is planned there is none.
+        if Path::new(&report).exists() {
+            schema::assert_valid("report", &json(Path::new(&report)));
+        } else {
+            assert_ne!(status, Some(0), "{id}");
         }
         let lines: Vec<&str> = error.lines().collect();
         let once: BTreeSet<&&str> = lines.iter().collect();
@@ -287,6 +297,7 @@ impl Case<'_> {
         let golden = repository().join("tests/golden").join(id);
         if status == Some(0) {
             let found: Value = serde_json::from_str(&printed).unwrap();
+            schema::assert_valid("result", &found);
             if self.of["expect"]["outcome"] == "ok" {
                 let golden = json(&golden.join("result.json"));
                 let shown = printed.replace(&within(&out), "@OUT@").replace("\\\\", "/");

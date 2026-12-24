@@ -7,7 +7,7 @@ use lasr_engine::pipeline::Operation;
 use lasr_engine::result::{StageResult, Summary, to_json};
 use serde_json::Value;
 
-use super::{cases, load, path, read};
+use super::{cases, load, path, read, schema};
 
 /// The golden results: the name of the case and the text.
 fn golden() -> Vec<(String, String)> {
@@ -215,4 +215,68 @@ fn values_that_json_cannot_hold() {
         summary["metrics"]["a\"\n\u{e9}"].to_string(),
         "[null,null,0.10000000149011612]"
     );
+}
+
+/// The JSON pointers to the members of the objects in a result: in each of its elements,
+/// but of an array within them only in the first.
+fn members(value: &Value, at: &str, found: &mut Vec<String>) {
+    match value {
+        Value::Object(members_of) => {
+            for (key, member) in members_of {
+                let at = format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+                found.push(at.clone());
+                members(member, &at, found);
+            }
+        }
+        Value::Array(elements) => {
+            let of_all = if at.is_empty() { elements.len() } else { 1 };
+            for (i, element) in elements.iter().take(of_all).enumerate() {
+                members(element, &format!("{at}/{i}"), found);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What lasR returned for the corpus has the documented shape, and with a key taken
+/// away, renamed or of another type it has not.
+#[test]
+fn golden_results_are_as_the_schema_says() {
+    let schema = schema::schema("result");
+    let mut keys = std::collections::BTreeSet::new();
+    for (name, text) in golden() {
+        // A stage of a later phase adds its key when it is built.
+        if super::fuzz_pipeline::waits(&name) {
+            continue;
+        }
+        let result: Value = serde_json::from_str(&text).unwrap();
+        schema::assert_valid("result", &result);
+        let mut paths = Vec::new();
+        members(&result, "", &mut paths);
+        for path in paths {
+            let (parent, key) = path.rsplit_once('/').unwrap();
+            // The names of the metrics are the user's.
+            if !parent.ends_with("/metrics") && key != "metrics" && keys.insert(key.to_owned()) {
+                spoilt(&schema, &result, parent, key);
+            }
+        }
+    }
+    assert!(keys.len() >= 22, "{keys:?}");
+}
+
+/// Takes a key away, renames it and gives it another type, each of which the schema
+/// must refuse.
+fn spoilt(schema: &Value, valid: &Value, parent: &str, key: &str) {
+    for how in ["taken away", "renamed", "of another type"] {
+        let mut wrong = valid.clone();
+        let members = wrong.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+        let old = members.remove(key).unwrap();
+        match how {
+            "renamed" => drop(members.insert(format!("{key}_"), old)),
+            "of another type" => drop(members.insert(key.to_owned(), Value::Bool(false))),
+            _ => {}
+        }
+        let found = schema::errors(schema, &wrong);
+        assert!(!found.is_empty(), "{parent}/{key} {how}");
+    }
 }
