@@ -1107,6 +1107,20 @@ impl Pipeline {
         self.makers[index]
     }
 
+    /// Whether a raster made out of that of the stage at a place is written later, be it
+    /// through others: by the stage that makes it or by a `write_cog`.
+    pub(crate) fn is_written_later(&self, index: usize) -> bool {
+        let later = self.stages.iter().enumerate().skip(index + 1);
+        let mut written = later.filter(|(at, stage)| {
+            let is_written = stage.output().is_some() || self.taken_at_end(*at).is_some();
+            stage.operation().makes_raster() && is_written
+        });
+        written.any(|(at, _)| {
+            let mut before = std::iter::successors(Some(at), |&at| self.connection(at));
+            before.any(|at| at == index)
+        })
+    }
+
     /// The places of the later stages that take the product of the stage at a place.
     pub fn takers(&self, index: usize) -> impl Iterator<Item = usize> + '_ {
         let all = self.connections.iter().enumerate();

@@ -100,7 +100,8 @@ impl Made {
             StageResult::Rasterize(names)
             | StageResult::Spikefree(names)
             | StageResult::Focal(names)
-            | StageResult::PitFill(names) => Some(names),
+            | StageResult::PitFill(names)
+            | StageResult::WriteCog(names) => Some(names),
             _ => None,
         });
         let before = dir.0.to_str().unwrap();

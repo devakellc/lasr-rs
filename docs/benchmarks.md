@@ -4347,3 +4347,89 @@ third two runs of the commit with D376 on the same day, one at a time.
 
 The third row is 2 to 4 % above the one run without stages that lead, though
 nothing leads there: single runs differ by as much.
+
+## P3-2: the exit of phase 3 beside lasR
+
+`tools/bench/terrain.sh` runs each line of the exit but the time on both
+programs, lasR on one thread in the reference image, and prints this table. "The
+square" is that of P3-0, cut from the tile by `lasr run`. Run on 2026-12-24 on
+the machine of P3-0, with 034f55c0, in 4 minutes:
+
+```sh
+sg docker -c 'tools/bench/terrain.sh OUT'
+```
+
+| Line | Cloud | Cells or points | Differ | Largest | Allowed | Met |
+|---|---|---|---|---|---|---|
+| DTM of 1 m | Topography.las | 81,653 | 0, and 0 with data in one only | 6.1e-05 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | Topography.las | 326,151 | 0, and 1 with data in one only | 0.000549 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | MixedConifer.las | 8,085 | 0, and 0 with data in one only | 6.57e-06 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | MixedConifer.las | 32,270 | 1, and 0 with data in one only | 0.00635 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 1 m | The square | 40,000 | 2, and 0 with data in one only | 0.005 m | 1 in 5,000, 0.1 m | yes |
+| DTM of 0.5 m | The square | 159,995 | 5, and 0 with data in one only | 0.00513 m | 1 in 5,000, 0.1 m | yes |
+| `max`, 2 m | Topography.las | 17,182 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 2 m | Topography.las | 15,717 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, 0.5 m | MixedConifer.las | 23,156 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 0.5 m | MixedConifer.las | 23,472 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, 0.5 m | The square | 159,619 | 0, and 0 with data in one only | 0 m | none | yes |
+| `max`, `pit_fill`, 0.5 m | The square | 157,750 | 0, and 0 with data in one only | 0 m | none | yes |
+| `spikefree` | Topography.las, the first point of each height | 326,920 | 0, and 0 with data in one only | 0 m | 1 in 10,000 | yes |
+| `spikefree` | Topography.las | 326,940 | 0, and 0 with data in one only | 0 m | 1 in 200 | yes |
+| `spikefree` | MixedConifer.las | 32,375 | 31, and 0 with data in one only | 13.5 m | 1 in 200 | yes |
+| `spikefree` | The square | 160,000 | 716, and 0 with data in one only | 26.7 m | 1 in 200 | yes |
+| First returns | Topography.las | 326,914 | 15 outside; of a further run of lasR 0 | 0.0658 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | Topography.las | 323,972 | 4 outside; of a further run of lasR 0 | 0.00232 m | 1 in 1,000 (*) | yes |
+| First returns | MixedConifer.las | 32,375 | 2 outside; of a further run of lasR 0 | 0.448 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | MixedConifer.las | 31,375 | 0 outside; of a further run of lasR 0 | 0.00034 m | 1 in 1,000 (*) | yes |
+| First returns | The square | 160,000 | 11 outside; of a further run of lasR 1 | 9.67 m | 1 in 1,000 (*) | yes |
+| First returns, `pit_fill` | The square | 157,265 | 23 outside; of a further run of lasR 5 | 1.58 m | 1 in 1,000 (*) | yes |
+| `classify_with_csf` | Topography.las | 73,403 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_csf` | MixedConifer.las | 37,657 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_csf` | The square | 1,601,917 | 0; ground 0, outliers 0 |  | none | yes |
+| `classify_with_ptd` | Topography.las | 73,403 | 2; ground 542, outliers 540 |  | 1 in 1,000 | yes |
+| `classify_with_ptd` | MixedConifer.las | 37,657 | 2; ground 81, outliers 79 |  | 1 in 1,000 | yes |
+| `classify_with_ptd` | The square | 1,601,917 | 166; ground 174, outliers 8 |  | 1 in 1,000 | yes |
+
+(*) Outside the range of 20 runs of lasR, widened by 1 mm. These are evidence:
+the ten runs in the golden files of `chm_tin_first` decide that line (D413).
+
+- Normalised heights are not in the table: `transform_with` a triangulation was
+  not there yet (P3b-5).
+- `max` and `pit_fill` are two runs of lasR, the second on the file of the
+  first. In one pipeline lasR gives the points a buffer, and those on the
+  southern edge of the square, which is a line between cells, are then in no
+  cell (V21): 15 cells of `max` differ, and 106 after `pit_fill`.
+- Of `classify_with_ptd` the first number is what the exit counts, points that
+  are ground or an outlier in one only. Which of the two they are is in the
+  others (D320).
+
+### How far the ten runs decide the last line
+
+lasR ran 60 times on the square, one thread each. A range of so many of them,
+drawn 1,000 times, leaves these cells of 157,265 outside after `pit_fill`, where
+the exit allows 157: of lasr-rs, and of one more run of lasR.
+
+| Runs in the range | lasr-rs: median, 95 %, most | Over 157 | lasR: median, 95 %, most | Over 157 |
+|---|---|---|---|---|
+| 10 | 67, 125, 200 | 7 of 1,000 | 23, 82, 156 | 0 |
+| 15 | 40, 74, 124 | 0 | 4, 35, 78 | 0 |
+| 20 | 31, 52, 103 | 0 | 0, 18, 82 | 0 |
+| 30 | 23, 35, 50 | 0 | 0, 6, 22 | 0 |
+
+- lasR passes more clearly than lasr-rs. Before `pit_fill` 9 cells of 160,000
+  lie outside all 60 runs, and each has its reason: in one, 2 mm, lasR takes the
+  plane of a neighbouring triangle (V329); in eight, by up to 9.7 m, four first
+  returns lie exactly on one circle, so that both diagonals are right, and lasR
+  takes the one in every run and lasr-rs the other (QR-13).
+- That lasR does not waver there comes from its noise, which is below the last
+  bit of a Y of 4,378,500: on the same points moved to Y 0 it took both
+  diagonals in each of the eight within 20 runs, and moved to X 0 alone the same
+  one, but for one run in one cell (V296).
+- The rest is chance. In 1,021 cells lasR changes between values from run to
+  run, each about half of the time, and `pit_fill` spreads them to 5,881.
+- 100 more runs of lasR give more: with all 160, 16 of 1,000 draws of ten leave
+  more than 157 cells of lasr-rs outside, and 1 of lasR. Of 18 tens as they came
+  three did, with 162, 174 and 185, which is more than these draws expect.
+  Nothing else was different: one thread, the same points, the same raster of
+  lasr-rs, and runs that follow each other are no nearer to each other than
+  others.

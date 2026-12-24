@@ -13,6 +13,7 @@
 //!   for the cases, against those cells and the rasters of `engine`, and how a
 //!   run with rasters ends;
 //! - `dtm`: `rasterize` with `connect`, the values of a triangulation;
+//! - `users`: whole pipelines of the terrain stages, as users of lasR write them;
 //! - `vrt`: a VRT and its files, which are one output (IO-58);
 //! - `spikefree`: that stage against its kernel, in chunks against one, under queries
 //!   and behind a matrix;
@@ -46,5 +47,6 @@ mod runs;
 mod spikefree;
 #[path = "../../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
+mod users;
 mod vrt;
 mod windows;

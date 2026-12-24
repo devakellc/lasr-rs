@@ -113,6 +113,7 @@ case $step in
     geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
+    terrain) cmd="python3 tools/fixtures/terrain.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;
 esac

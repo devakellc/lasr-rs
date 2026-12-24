@@ -248,7 +248,7 @@ GeoTIFF or VRT output becomes a header, `<name>.json`, and its cells,
 | `extent` | `[xmin, ymin, xmax, ymax]` |
 | `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data, and `sha256`, of the cells of the band as in `<name>.f32` |
 | `crs` | `epsg` when GDAL finds one; `wkt` as GDAL reads it, not comparable |
-| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the three larger rasters in its `CELLS_KEPT` |
+| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the four larger rasters in its `CELLS_KEPT` |
 | `driver`, `compression`, `source` | `GTiff` or `VRT`, the compression lasR used, the file name |
 
 `<name>.f32` holds `width × height × bands` little-endian 32-bit floats: band

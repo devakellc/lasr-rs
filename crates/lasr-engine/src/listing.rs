@@ -16,7 +16,7 @@ use crate::describe::KeepsChunks;
 use crate::ending::FailedChunk;
 use crate::engine::Outlook;
 use crate::pipeline::{Operation, Query};
-use crate::plan::{Chunk, Core};
+use crate::plan::{Chunk, Core, is_raised};
 use crate::prepare::Planned;
 use crate::printable;
 use crate::printable::printable_json;
@@ -320,7 +320,12 @@ impl<'p, 'c> Listing<'p, 'c> {
                 size(ending.scratch)
             )?;
         }
-        writeln!(out, "buffer       {}", chunks.buffer().width())?;
+        let (width, asked) = (chunks.buffer().width(), reads.pipeline().catalog().buffer);
+        let raised = match is_raised(asked, width) {
+            true => format!(", not the {asked} asked for: the stages need more"),
+            false => String::new(),
+        };
+        writeln!(out, "buffer       {width}{raised}")?;
         writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;
         writeln!(out, "chunks       {}", chunks.len())?;
         let mut whole: BTreeMap<&str, usize> = BTreeMap::new();
