@@ -5121,6 +5121,7 @@ they stay cheap:
 | OQ-179 | When the points of a chunk of an octree source are held against the limit of DM-12. To know them exactly takes the hierarchy of its region, which EN-14 reads for the chunks about to run. Options: (a) of local sources while the run is planned, whenever they have more points together than the limit, which costs no request; of remote ones while the run is planned for a chunk that could reach the limit if its part of the box were four times as dense as the whole, else when its units are listed, as built; the error of a chunk found later comes after files of other chunks may have been written; (b) for every chunk of every source while the run is planned, which reads the whole hierarchy of a large remote dataset first. Recommendation: (a) | Open |
 | OQ-191 | Chunks that start together before anything is known of a source with a wrong and possible box. The first chunk that shows that the estimates fall short corrects those of the chunks that have not started; the ones that run beside it were let in by the wrong estimate, up to two for each thread, and together may exceed the budget. Options: (a) nothing: such a box is rare, and the run says in its report how many points lie outside the boxes; (b) the first chunk of each source runs alone until it has kept its points, which costs every run some time. Recommendation: (a), as built | Open |
 | OQ-192 | A run by file with a buffer decodes the pieces of each neighbour once more, or several times, before their boxes are known: on the 4 benchmark tiles with 20 m, 402 million points are decoded for the 196 million that the tiles hold. Options: (a) as it is, and P2a-4h measures it; (b) such chunks share units too, which holds the strips in memory from the first chunk that decodes them to the last neighbour, a long way apart in a catalog of many files; (c) a first look at the X and Y of each file, for the boxes. Recommendation: (a), as built and as OQ-9 has it | Open |
+| OQ-193 | How many chunks run at once (D214: two for each thread). Measured once each on a busy machine, 8 threads, the 4 benchmark tiles streaming by a grid of 250 m with 10 m of buffer: 33.4 s with 8 chunks, 25.8 s with 16, 21.0 s with 32. More chunks at once take the points that wait for them sooner, so that fewer units are decoded again: 7,200, 6,515 and 5,387. The peak rises from 392 to 438 MiB. Options: (a) two, until P2a-4h measures it on a quiet machine, with the memory for shared points beside it; (b) four now. Recommendation: (a), as built | Open |
 
 ## 15. References
 
@@ -6948,4 +6949,10 @@ P2a-4f, loaded and streaming runs (2026-12-24), in `lasr_engine::run`:
   batch does (EN-41).
 - A page of a remote EPT hierarchy that is damaged or not there is asked for once
   in a run, as other metadata is (IO-11).
-- New: OQ-191 and OQ-192.
+- D223: a run stays within its budget by what the system reports, without a setting
+  of the allocator, unless a chunk is too large for it (EN-25). The benchmark tiles
+  by a grid of 250 m, loaded, with 8 threads, took 952 MiB of 1,024, 1,536 of
+  2,048 and 1,978 of 4,096. What glibc keeps is some 300 MiB of that. With chunks
+  that do not fit, a run took 798 MiB of 512, with the warning. A test on one of
+  the tiles holds four runs to 15 %.
+- New: OQ-191 to OQ-193.

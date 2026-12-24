@@ -1233,8 +1233,8 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
   of the tests or by none.
 - P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
   each neighbour whole once more until its boxes are known (OQ-9); units are
-  decoded in reading order, not as they arrive; the replay of the remote query,
-  and the numbers of D214 on it.
+  decoded in reading order, not as they arrive; QR-4 through the engine on the
+  replay of the remote query; and the numbers of D214 (OQ-193).
 
 What P2a-1 leaves to the packages that build on it:
 
