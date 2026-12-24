@@ -71,6 +71,11 @@ impl Execute for Summary<'_> {
         })
     }
 
+    /// A histogram has an entry for each bin with points: many with a small width.
+    fn held(&self, output: &ChunkSummary) -> usize {
+        output.held().saturating_sub(1 << 10)
+    }
+
     fn join(
         &self,
         _: &StageRun<'_>,

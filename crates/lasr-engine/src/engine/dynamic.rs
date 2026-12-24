@@ -31,7 +31,8 @@ pub(super) trait InChunk {
     fn take(&mut self, chunk: &StageChunk<'_>, part: Made) -> Result<(), Error>;
     fn end(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error>;
     fn commit(&mut self, chunk: &StageChunk<'_>) -> Result<(), Error>;
-    fn output(self: Box<Self>) -> Result<Made, Error>;
+    /// Its output, and what that [holds](Execute::held).
+    fn output(self: Box<Self>) -> Result<(Made, usize), Error>;
 }
 
 /// The sum of a stage.
@@ -108,8 +109,10 @@ impl<S: Execute> InChunk for OfChunk<'_, S> {
         self.stage.commit(chunk, output)
     }
 
-    fn output(self: Box<Self>) -> Result<Made, Error> {
-        Ok(Box::new(self.output.ok_or(OUT_OF_TURN)?))
+    fn output(self: Box<Self>) -> Result<(Made, usize), Error> {
+        let output = self.output.ok_or(OUT_OF_TURN)?;
+        let held = self.stage.held(&output);
+        Ok((Box::new(output), held))
     }
 }
 

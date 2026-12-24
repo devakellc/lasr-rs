@@ -3922,6 +3922,7 @@ pub trait Execute: Sync {
         output: &mut Self::Output,
     ) -> Result<()>;
 
+    fn held(&self, output: &Self::Output) -> usize;
     fn join(
         &self,
         run: &StageRun,
@@ -3960,7 +3961,11 @@ pub trait Execute: Sync {
   that keeps going (EN-44) is taken back out of the output (D212).
 - **EN-31.** A reducer receives one partial result per chunk and combines
   them in chunk order, while the run goes on, so that it holds their sum and not
-  all of them. Partial results that are merged across
+  all of them. The results of chunks that ended wait for the first that has not.
+  Each counts with 2 KiB and with what the stage says that it holds beyond, and
+  together they have a sixteenth of the budget at most (EN-23). A chunk whose
+  result finds no room waits with it, but the first never does, as in EN-30.
+  Partial results that are merged across
   chunks (counts, histograms) are exact integers or follow EN-21.
 
 ### 6.6 Products and connections
@@ -7279,7 +7284,8 @@ P2a-5b, the engine that runs a pipeline (2026-12-24), in `lasr_engine::engine`:
 - 6.5: the contract of a stage as built, one set of calls for both modes, in
   place of `process` and the calls for streaming beside it. What a chunk without
   points, a stopped one and a failed one give a stage is in a table.
-- EN-31: the parts of the chunks are added up as they come to their turn.
+- EN-31: the parts of the chunks are added up as they come to their turn, and
+  what waits for its turn is bounded by its size.
 - EN-10: the directory of each output is tried before anything is read.
 - EN-44: a failed chunk is told as it fails. A panic of a stage in the calls of
   the run ends the run.

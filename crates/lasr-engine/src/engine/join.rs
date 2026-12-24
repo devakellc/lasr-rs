@@ -11,7 +11,8 @@ use crate::result::StageResult;
 use crate::runner::{Commit, Error, Piece, Pool};
 
 /// The most chunks whose outputs wait for one before them, and the bytes that are
-/// counted for each: a chunk that finds no room waits, as at any ordered output.
+/// counted for each beside what its outputs say that they hold: a chunk that finds no
+/// room waits, as at any ordered output.
 const WAITING_CHUNKS: u64 = 1 << 14;
 const OF_CHUNK: usize = 2 << 10;
 
@@ -24,7 +25,7 @@ impl Piece for OfChunk {
     fn put_bytes(&mut self, _: Vec<u8>) {}
 
     fn held(&self) -> usize {
-        OF_CHUNK
+        OF_CHUNK.saturating_add(self.held)
     }
 }
 

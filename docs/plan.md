@@ -1237,7 +1237,7 @@ text of `Execute` is for the author of a stage):
 - P2b-1 and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
   and `product`, EN-32). In a streaming run it is there in `end` alone. A merged
   raster is filled in `join`, in the order of the chunks, or through an ordered
-  sink.
+  sink. An output of more than 1 KiB says what it holds (`Execute::held`).
 
 What P2a-1 leaves to the packages that build on it:
 

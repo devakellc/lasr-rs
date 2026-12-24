@@ -80,7 +80,8 @@ pub trait Execute: Sync {
     type State;
     /// What is made of the points of one call of [`points`](Self::points).
     type Part: Send + 'static;
-    /// What a chunk gives to the result of the run.
+    /// What a chunk gives to the result of the run. It waits in memory for the chunks
+    /// before it: one of more than about 1 KiB says so in [`held`](Self::held).
     type Output: Send + 'static;
     /// What the outputs of the chunks are joined into.
     type Sum: Default + Send;
@@ -162,6 +163,19 @@ pub trait Execute: Sync {
     /// What the system refuses.
     fn commit(&self, _chunk: &StageChunk<'_>, _output: &mut Self::Output) -> Result<(), Error> {
         Ok(())
+    }
+
+    /// The memory that an output keeps while it waits for the chunks before it, in
+    /// bytes, beyond the first KiB or so, which is counted for every chunk. When the
+    /// outputs that wait have no room left, a chunk waits with its own, which its
+    /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
+    /// Called once, after [`commit`](Self::commit).
+    ///
+    /// The room is a sixteenth of the budget at most, and less with few chunks: large
+    /// outputs that should not hold the chunks back go through a [sink](Self::sink),
+    /// which has a spill file.
+    fn held(&self, _output: &Self::Output) -> usize {
+        0
     }
 
     /// Adds a chunk to the sum. Called for every chunk that comes to the stage, in
