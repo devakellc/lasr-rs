@@ -100,7 +100,8 @@ pub struct Runner<'a> {
     pub pool: &'a Pool,
     /// The memory for chunks: the budget less what is reserved (EN-23, see
     /// [`chunk_memory`]). The estimates of the chunks that run at once never
-    /// exceed it together, but for one that exceeds it alone (EN-25).
+    /// exceed it together, but for one that exceeds it alone (EN-25), and for what
+    /// chunks turn out to need while they run ([`Chunk::needs`]).
     pub memory: u64,
     /// The most chunks that run at once, whatever memory there is: two for
     /// each thread of the pool, so that some wait for their data while others
