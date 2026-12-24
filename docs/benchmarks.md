@@ -4197,17 +4197,22 @@ counted below.
 |---|---|---|
 | Tests | 302 | 102 |
 | Pass through lasR here | 229 | 100 |
-| Of these through `lasr run`: pass, with a run | 65 | 13 |
+| Of these through `lasr run`: pass, with a run | 64 | 13 |
 | Pass, without a run (they only build pipelines) | 37 | 76 |
 | Fail: another text of an error | 13 | 5 |
 | Fail: a stage that was not there yet | 52 | 3 |
 | Fail: R code or R data (`callback`, `aggregate`, a data frame) | 34 | 0 |
-| Fail: PCD, `write_vpc` | 12 | 1 |
+| Fail: PCD, `write_vpc` | 13 | 1 |
 | Fail: other | 16 | 2 |
 
-The pass column without a run says nothing about lasr-rs. 55 R tests fail
-through lasR here, most for want of `sf` and of functions of `terra`, so that
-the derived image of D401 has to come before the list of P6c-1.
+The passes without a run say nothing about lasr-rs, and 17 of the 37 of R ran
+lasR's own engine: the shim lets it read points back for `callback`. Warnings of
+lasr-rs are not shown by the shim; 5 of the passing tests would show one. The
+review repeated the trial with the same counts, but for one test of PCD that has
+the name of a passing one and was counted as it; a build of the same evening,
+with more of the stages of phase 3, passes 77. 55 R tests fail through lasR
+here, most for want of `sf` and of functions of `terra`, so that the derived
+image of D401 has to come before the list of P6c-1.
 
 The other 16 of R, each looked at:
 
