@@ -585,18 +585,19 @@ impl<'c> ReadPlan<'c> {
     }
 
     /// Reads the window that a chunk needs of the raster of a `load_raster` (EN-33).
-    /// It may wait for a file.
-    pub(crate) fn read_raster(
+    /// It may wait for a file, and asks `check` between two parts whether to go on.
+    pub(crate) fn read_raster<E: From<lasr_io::Error>>(
         &self,
         stage: usize,
         chunk: &Chunk,
-    ) -> Result<RasterWindow, lasr_io::Error> {
+        check: impl FnMut() -> Result<(), E>,
+    ) -> Result<RasterWindow, E> {
         let file = self.raster(stage).ok_or_else(|| lasr_io::Error::Catalog {
             reason: "a stage without a raster file reads one".into(),
         })?;
         // A chunk without a core region has none of it.
         let nowhere = [f64::INFINITY; 4];
-        file.read(self.raster_area(stage, chunk).unwrap_or(nowhere))
+        file.read(self.raster_area(stage, chunk).unwrap_or(nowhere), check)
     }
 
     /// Counts the chunks that read each source.

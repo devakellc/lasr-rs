@@ -6,7 +6,7 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use lasr_core::{AttributeId, PointCloud, ValuesMut};
+use lasr_core::{AttributeId, Cell, PointCloud, RasterView, ValuesMut};
 use lasr_engine::engine::{Engine, Execute, Own, Points, Settings, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::{self, Operation, ProductKind};
@@ -72,14 +72,28 @@ impl Execute for Keep<'_> {
     }
 }
 
-/// Puts the value of the cell that holds a point into an attribute, where the cell has
-/// one. What is asked for between the centres of cells is left out.
+/// Puts the value of the cell that holds a point into an attribute, or that of the
+/// nearest cell with a value (D250, D287). What is asked for between the centres of cells
+/// is left out.
 fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
     Points(move |chunk: &StageChunk<'_>, cloud: &mut PointCloud| {
         let window: &RasterWindow = chunk.connected()?;
         if bilinear {
             return Ok(());
         }
+        let cells = window
+            .rows()
+            .flat_map(|row| window.cols().map(move |col| Cell { row, col }));
+        let cells: Vec<_> = cells
+            .filter_map(|cell| Some((window.centre(cell), window.value(cell)?)))
+            .collect();
+        let nearest = |x: f64, y: f64| {
+            let far = |[a, b]: [f64; 2]| ((a - x).powi(2) + (b - y).powi(2), a, b);
+            let nearest = cells
+                .iter()
+                .min_by(|a, b| far(a.0).partial_cmp(&far(b.0)).unwrap());
+            nearest.unwrap().1
+        };
         let of = |name: &str| {
             let mut values = vec![0.0; cloud.len()];
             let id = cloud.schema().find(name).unwrap();
@@ -88,10 +102,8 @@ fn cell_of_each_point(name: String, bilinear: bool) -> impl Execute {
         };
         let (x, y, mut values) = (of("X"), of("Y"), of(&name));
         for ((x, y), value) in x.into_iter().zip(y).zip(&mut values) {
-            let cell = window.grid().cell(x, y);
-            if let Some(found) = cell.and_then(|cell| window.value(cell)) {
-                *value = f64::from(found);
-            }
+            let own = window.cell(x, y).and_then(|cell| window.value(cell));
+            *value = f64::from(own.unwrap_or_else(|| nearest(x, y)));
         }
         let Some(AttributeId::Column(index)) = cloud.schema().find(&name) else {
             panic!("no column {name}");

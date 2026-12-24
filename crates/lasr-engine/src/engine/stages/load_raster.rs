@@ -38,8 +38,9 @@ impl Execute for Load<'_, '_> {
             return Ok(());
         }
         // Before the stage has points: the thread of the chunk may wait for a file.
-        let window = self.plan.read_raster(self.stage, chunk.plan());
-        chunk.give(window.map_err(Error::Io)?)
+        let going_on = || chunk.runner().check();
+        let window = self.plan.read_raster(self.stage, chunk.plan(), going_on)?;
+        chunk.give(window)
     }
 
     fn points(&self, _: &StageChunk<'_>, _: &mut Arc<PointCloud>) -> Result<(), Error> {

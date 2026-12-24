@@ -141,6 +141,12 @@ pub(super) fn rasters(
 ) -> Result<(), ReadError> {
     for (index, file) in plan.rasters.iter().enumerate() {
         let Some(file) = file else { continue };
+        // Two stages may read one file.
+        for warning in file.warnings().iter().cloned().map(ReadWarning::Source) {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
         let shown = || file.location().to_string();
         let mut chunks = plan.chunks.iter();
         let mut comes_to = false;

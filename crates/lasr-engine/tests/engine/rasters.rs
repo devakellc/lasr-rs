@@ -3,7 +3,7 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
-use lasr_core::{Cell, PointCloud};
+use lasr_core::{Cell, PointCloud, RasterView};
 use lasr_engine::engine::{Ended, Engine, Own, Points, StageChunk};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::raster_file::RasterWindow;

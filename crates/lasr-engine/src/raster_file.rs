@@ -5,9 +5,9 @@ use std::fmt;
 use std::ops::Range;
 
 use lasr_core::crs::{CrsInfo, CrsKind};
-use lasr_core::{Cell, NODATA};
+use lasr_core::{Cell, NODATA, RasterView};
 use lasr_io::geotiff::{GeoTiff, Placement};
-use lasr_io::{ByteSources, Error, Location};
+use lasr_io::{ByteSources, Error, Location, Warning};
 
 use crate::pipeline::{Matrix, ProductKind};
 
@@ -21,6 +21,10 @@ const EVERYWHERE: Area = [
     f64::INFINITY,
     f64::INFINITY,
 ];
+
+/// The bytes of the cells of a window that are read before the run is asked whether to go
+/// on.
+const PART: u64 = 4 << 20;
 
 /// The points that a matrix moves out of an area and these heights, `None` when they are
 /// not known.
@@ -193,9 +197,9 @@ impl RasterFile {
     ///
     /// # Errors
     ///
-    /// Those of [`GeoTiff::open`]; a file without the band.
+    /// Those of [`GeoTiff::open_at`]; a file without the band.
     pub fn open(sources: &ByteSources, location: &Location, band: u32) -> Result<Self, Error> {
-        let file = GeoTiff::open(sources.open(location)?)?;
+        let file = GeoTiff::open_at(sources, location)?;
         file.read(band, 0..0, 0..0, &mut [])?;
         let grid = FileGrid {
             placement: file.placement(),
@@ -225,6 +229,11 @@ impl RasterFile {
         self.file.crs().map(|crs| crs.info())
     }
 
+    /// Why it has no CRS when there may be one beside it.
+    pub(crate) fn warnings(&self) -> &[Warning] {
+        self.file.warnings()
+    }
+
     /// The size of a cell, the longer side: how far beyond itself a stage needs points
     /// or cells that asks for one cell more.
     pub fn cell(&self) -> f64 {
@@ -242,12 +251,18 @@ impl RasterFile {
         self.file.memory()
     }
 
-    /// Reads the window of an area, from a thread that may wait (EN-19).
+    /// Reads the window of an area, from a thread that may wait (EN-19). `check` is
+    /// asked between two parts of it whether to go on (EN-45).
     ///
     /// # Errors
     ///
-    /// Those of [`GeoTiff::read`]; a window that the machine has no memory for.
-    pub(crate) fn read(&self, area: Area) -> Result<RasterWindow, Error> {
+    /// Those of `check` and of [`GeoTiff::read`]; a window that the machine has no
+    /// memory for.
+    pub(crate) fn read<E: From<Error>>(
+        &self,
+        area: Area,
+        mut check: impl FnMut() -> Result<(), E>,
+    ) -> Result<RasterWindow, E> {
         let [rows, cols] = self.grid.window(area);
         let mut cells = Vec::new();
         let count = rows.len().checked_mul(cols.len());
@@ -260,11 +275,17 @@ impl RasterFile {
                     rows.len(),
                     cols.len()
                 ),
-            });
+            }
+            .into());
         }
         cells.resize(count.unwrap_or(0), NODATA);
-        self.file
-            .read(self.band, rows.clone(), cols.clone(), &mut cells)?;
+        let mut rest = cells.as_mut_slice();
+        for part in parts(&rows, cols.len(), self.file.block_shape().0) {
+            check()?;
+            let (now, later) = rest.split_at_mut(part.len() * cols.len());
+            self.file.read(self.band, part, cols.clone(), now)?;
+            rest = later;
+        }
         Ok(RasterWindow {
             grid: self.grid,
             rows,
@@ -272,6 +293,21 @@ impl RasterFile {
             cells,
         })
     }
+}
+
+/// Cuts the rows of a window between strips or tiles, so that none is unpacked twice, in
+/// parts of some [`PART`] bytes, or of one row of strips or tiles where that is more.
+fn parts(rows: &Range<u32>, ncols: usize, block: u32) -> impl Iterator<Item = Range<u32>> {
+    let block = u64::from(block.max(1));
+    let of_block = block * (ncols.max(1) * size_of::<f32>()) as u64;
+    let step = block * (PART / of_block).max(1);
+    let (mut start, end) = (rows.start, rows.end);
+    std::iter::from_fn(move || {
+        let cut = (u64::from(start) / step + 1) * step;
+        let part = start..end.min(u32::try_from(cut).unwrap_or(u32::MAX));
+        start = part.end;
+        (!part.is_empty()).then_some(part)
+    })
 }
 
 /// The cells of one band of a raster file that a chunk needs: the product of
@@ -290,32 +326,43 @@ impl RasterWindow {
         &self.grid
     }
 
-    /// The rows that the window has, of those of the raster.
-    pub fn rows(&self) -> Range<u32> {
-        self.rows.clone()
+    /// The cells as the file has them, NaN included, row by row from the north, those
+    /// without data [`NODATA`].
+    pub fn cells(&self) -> &[f32] {
+        &self.cells
+    }
+}
+
+impl RasterView for RasterWindow {
+    fn cell(&self, x: f64, y: f64) -> Option<Cell> {
+        self.grid.cell(x, y)
     }
 
-    /// The columns that the window has, of those of the raster.
-    pub fn cols(&self) -> Range<u32> {
-        self.cols.clone()
-    }
-
-    /// The value of a cell. `None` for one without data, for a NaN, and beyond the
-    /// window.
-    pub fn value(&self, cell: Cell) -> Option<f32> {
+    fn value(&self, cell: Cell) -> Option<f32> {
         if !(self.rows.contains(&cell.row) && self.cols.contains(&cell.col)) {
             return None;
         }
         let row = (cell.row - self.rows.start) as usize;
         let col = (cell.col - self.cols.start) as usize;
         let value = self.cells[row * self.cols.len() + col];
+        // A NaN that the file does not name is no value either (D321).
         (value != NODATA && !value.is_nan()).then_some(value)
     }
 
-    /// The cells as the file has them, NaN included, row by row from the north, those
-    /// without data [`NODATA`].
-    pub fn cells(&self) -> &[f32] {
-        &self.cells
+    fn centre(&self, cell: Cell) -> [f64; 2] {
+        self.grid.centre(cell)
+    }
+
+    fn raster_size(&self) -> [u32; 2] {
+        [self.grid.nrows, self.grid.ncols]
+    }
+
+    fn rows(&self) -> Range<u32> {
+        self.rows.clone()
+    }
+
+    fn cols(&self) -> Range<u32> {
+        self.cols.clone()
     }
 }
 
@@ -369,6 +416,8 @@ impl fmt::Display for Shown<'_> {
 
 #[cfg(test)]
 mod tests {
+    use lasr_io::{Environment, HttpSettings};
+
     use super::*;
     use lasr_core::Crs;
 
@@ -483,6 +532,53 @@ mod tests {
         assert_eq!(
             Shown(&without(utm17)).to_string(),
             "a projected CRS without a code, in units of 1 m"
+        );
+    }
+
+    /// EN-45: a window is read in parts that no strip or tile is in two of, and the run
+    /// is asked before each.
+    #[test]
+    fn a_window_is_read_in_parts_between_strips() {
+        let of = |rows: Range<u32>, ncols, block| -> Vec<u32> {
+            let mut end = rows.start;
+            let ends = parts(&rows, ncols, block).map(|part| {
+                assert_eq!(part.start, end);
+                end = part.end;
+                end
+            });
+            ends.collect()
+        };
+        assert_eq!(of(3..3, 10, 8), [0; 0]);
+        assert_eq!(of(3..30, 10, 8), [30]);
+        // The last row of each part. With 1 MiB a row, four rows at a time, as strips of
+        // 1, 2 or 3 allow.
+        let row = 1 << 18;
+        assert_eq!(of(3..10, row, 1), [4, 8, 10]);
+        assert_eq!(of(3..10, row, 2), [4, 8, 10]);
+        assert_eq!(of(3..10, row, 3), [6, 9, 10]);
+        // One strip is never cut, and the last row that can be is no end.
+        assert_eq!(of(3..100, row, 512), [100]);
+        let last = u32::MAX;
+        assert_eq!(of(last - 1..last, row, last), [last]);
+
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/data");
+        let location = root.join("raster").join("topo_10m.tif");
+        let location = Location::parse(location.to_str().unwrap()).unwrap();
+        let file = RasterFile::open(&sources, &location, 1).unwrap();
+        let everywhere = |check: Result<(), Error>| {
+            let mut check = Some(check);
+            file.read(EVERYWHERE, || check.take().unwrap())
+        };
+        assert_eq!(everywhere(Ok(())).unwrap().cells().len(), 32 * 32);
+        let stopped = Error::Catalog {
+            reason: "stopped".into(),
+        };
+        assert!(
+            everywhere(Err(stopped))
+                .unwrap_err()
+                .to_string()
+                .contains("stopped")
         );
     }
 }

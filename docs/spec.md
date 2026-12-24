@@ -346,6 +346,7 @@ with evidence; the step is named.
 | D314 | NaN in a raster file whose no-data value is another number | The reader gives the NaN that is in the file, as lasR does. What a stage does with it is said by the stage (P3a-4). Answers OQ-297 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D315 | A valid cell of exactly -9999 in a file whose no-data value is another | It becomes no-data, as in lasR, without a message: heights and other measures do not reach it. Answers OQ-298 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D316 | A raster whose CRS is only in a file beside it | The reader takes the CRS from the `.aux.xml` that `write_raster` writes (IO-56), so that lasr-rs reads its own rasters whole: `load_raster` compares the CRS with that of the points. A world file is still refused. Answers OQ-299 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D321 | A NaN in a raster file, for a stage that takes a value of it | It is no data, whether or not the file names it: the point takes the nearest cell with a value (D250). Files that hold NaN without saying so are common, and no height is meant by it. The reader keeps it (D314). Answers OQ-322 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4192,6 +4193,8 @@ pub trait Execute: Sync {
   buffer of the run, and one more on each side. Where a matrix moved the points
   before a stage takes the raster, it is the box of the moved region, with the
   heights that the headers declare when the matrix tilts.
+  It is read in parts of some 4 MiB, or of one row of strips or tiles, and the
+  run is asked before each whether it goes on (EN-45).
 
 ### 6.7 Output files
 
@@ -5074,7 +5077,8 @@ the filters of cells, whose needs are in their own requirements.
   unit counts as metres (D253). With a geographic CRS they become degrees of
   longitude, for both axes: one is 111,320 m times the cosine of the latitude
   farthest from the equator, 89 degrees at most, in the box of the sources, or of
-  the queries where those reach less far (D309). lasR takes the bare numbers.
+  the queries where those reach less far (D309). Another angular unit, as grads,
+  counts as degrees. lasR takes the bare numbers.
   Needs that come from a parameter are in the unit of the coordinates, as the
   parameter is. Of a raster with several bands `focal` filters each,
   `transform_with` reads the first, and `pit_fill` is an error at plan time, as
@@ -5160,7 +5164,7 @@ the filters of cells, whose needs are in their own requirements.
   not square, or do not lie on multiples of their size, a stage that makes a
   raster out of it (`focal`, `pit_fill`) is an error at plan time in version 1.
   A file that meets no chunk is an error at plan time, as in lasR; a cell beyond
-  the file is no data, and so is a NaN for a stage that takes a value (OQ-322).
+  the file is no data, and so is a NaN for a stage that takes a value (D321).
   `band` is the only band read, counted from 1, and one that the file does not
   have is an error at plan time. The cell of a point is found as in DM-29, on the
   lines of the file. The CRS of the file is not converted, and one that differs
@@ -6211,7 +6215,7 @@ they stay cheap:
 | OQ-299 | A raster whose CRS or place is only in a file beside it: `.aux.xml`, which `write_raster` itself writes for a CRS without an EPSG code (IO-56), or a world file. The first is read without a CRS, the second is refused. Options: (a) as built; (b) `lasr-io` reads the CRS from the `.aux.xml`, so that lasr-rs reads its own rasters whole. Recommendation: (b) when a stage compares the CRS of a raster with that of the points, which P3a-4 decides; else (a). Answered on 2026-12-24 (D316): (b) | Answered; built |
 | OQ-320 | A fixed need in metres (D253) where the CRS is geographic: its unit is an angle, so that the 20 m of `triangulate` become a buffer of 20 degrees, which reads everything. The largest need decides, so every run over such data with one of these stages reads all points for each chunk. Options: (a) the number is taken as it is, as D253 says of a CRS without a known unit and as lasR does; (b) it is converted with the length of a degree of latitude, 111,320 m; (c) an error at plan time that names the CRS. Recommendation: (b): 20 m are 0.00018 degrees of latitude, and too few of longitude only by the cosine of the latitude, which a factor of its own can add. Until it is answered, (a). Answered on 2026-12-24 (D309): (b) | Answered; to be built by P3a-2 |
 | OQ-321 | `transform_with` a raster or a triangulation that its chunk made before a matrix moved the points. The two then have other coordinates, and the heights that come out mean nothing. lasR takes it without a word. Options: (a) an error at plan time that names the three stages; (b) as lasR; (c) a warning. A raster file is not concerned: its coordinates may be those of the moved points. Recommendation: (a), which is built until it is answered. Answered on 2026-12-24 (D310): (a) | Answered; built |
-| OQ-322 | What a stage that takes a value of a raster file does with a NaN, which the reader keeps when it is not the no-data value of the file (OQ-297). lasR gives it to the point, whose Z is then what the conversion of a NaN to an integer gives. Options: (a) a NaN is no data, as in a file that names it: the point takes the nearest cell with a value (D250); (b) as lasR; (c) an error that names the file. Recommendation: (a), which is built until it is answered: files that hold NaN without saying so are common, and no height is meant by it | Open; for the owner |
+| OQ-322 | What a stage that takes a value of a raster file does with a NaN, which the reader keeps when it is not the no-data value of the file (OQ-297). lasR gives it to the point, whose Z is then what the conversion of a NaN to an integer gives. Options: (a) a NaN is no data, as in a file that names it: the point takes the nearest cell with a value (D250); (b) as lasR; (c) an error that names the file. Recommendation: (a), which is built until it is answered: files that hold NaN without saying so are common, and no height is meant by it. Answered on 2026-12-24 (D321): (a) | Answered; built |
 
 ## 15. References
 
@@ -8287,8 +8291,8 @@ P3a-4, raster files read by window (2026-12-24):
   cell a point gets and when two CRS differ. The raster of a `load_raster` is a
   product of the chunk now, not of the run (8.3, EN-32), so that the stages that
   take a raster need not know where it comes from.
-- New: OQ-322, a NaN in a raster file; V358, coordinates that a matrix moves
-  beyond what can be stored, which a case of the corpus showed.
+- New: OQ-322, a NaN in a raster file, answered by D321; V358, coordinates that
+  a matrix moves beyond what can be stored, which a case of the corpus showed.
 
 P3-1, the corpus of phase 3 (2026-12-24):
 
