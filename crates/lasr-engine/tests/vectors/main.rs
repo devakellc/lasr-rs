@@ -483,6 +483,11 @@ fn features_that_are_lost_are_an_error() {
     assert!(ended.error.is_some());
     assert_eq!(dir.names(), [""; 0]);
 
+    // The files are there by then, whole.
+    let dir = Dir::new();
+    let ended = write(&dir, "*_t.geojson", 2, Numbers::OfRun, false, forgets);
+    assert!(ended.error.is_some());
+
     let spoils = |stage: &mut Tops| stage.spoils = true;
     for output in ["all.geojson", "*_t.geojson"] {
         for numbers in [Numbers::None, Numbers::OfRun] {

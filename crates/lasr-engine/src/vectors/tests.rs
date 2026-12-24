@@ -91,6 +91,9 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
     push_all(&sink, &each, &all.plan);
     drop(sink);
     let (named, features) = turns.take();
+    // Their end is not that of the run.
+    drop(turns);
+    files.scratch(&all.path).unwrap();
     assert_eq!((named.len(), features), (CHUNKS, 6 * CHUNKS as u64));
     for (place, named) in named.iter().enumerate() {
         assert!(named.name.ends_with(&format!("{place}.geojson")));
