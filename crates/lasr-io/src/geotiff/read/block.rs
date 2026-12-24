@@ -108,7 +108,7 @@ impl Block {
     /// to `full` bytes.
     pub(super) fn unpack(
         &mut self,
-        stored: Vec<u8>,
+        stored: &[u8],
         whole: usize,
         full: usize,
     ) -> Result<(), String> {
@@ -124,8 +124,8 @@ impl Block {
         self.bytes.resize(whole, 0);
         let filled = match self.codec {
             Codec::None => unreachable!("read as it is"),
-            Codec::Deflate => self.inflate(&stored)?,
-            Codec::Lzw => lzw(&stored, &mut self.bytes)?,
+            Codec::Deflate => self.inflate(stored)?,
+            Codec::Lzw => lzw(stored, &mut self.bytes)?,
             Codec::Zstd => self.zstd(stored, full)?,
         };
         if filled < whole {
@@ -159,7 +159,7 @@ impl Block {
         }
     }
 
-    fn zstd(&mut self, mut stored: Vec<u8>, full: usize) -> Result<usize, String> {
+    fn zstd(&mut self, stored: &[u8], full: usize) -> Result<usize, String> {
         let fault = |e: &dyn fmt::Display| format!("its ZSTD data is damaged: {e}");
         // A frame says how far back its copies reach, 128 MiB at the highest
         // level, and the decoder takes that much at once. No copy reaches
@@ -167,14 +167,16 @@ impl Block {
         let window = (full.max(1 << 10) as u64).next_power_of_two();
         // Behind the 4 bytes of the magic number, a byte whose bit 5 says that
         // the next one is not there; it holds the exponent in its highest 5 bits.
-        if let [.., flags, size] = stored.get_mut(..6).unwrap_or_default()
+        let (start, rest) = stored.split_at(stored.len().min(6));
+        let mut start = start.to_vec();
+        if let [_, _, _, _, flags, size] = &mut start[..]
             && *flags & 1 << 5 == 0
         {
             let least = ((window.trailing_zeros() - 10) << 3) as u8;
             *size = (*size).min(least);
         }
         self.zstd.set_max_window_size(window);
-        let mut from = stored.as_slice();
+        let mut from = std::io::Read::chain(&start[..], rest);
         self.zstd.reset(&mut from).map_err(|e| fault(&e))?;
         let mut filled = 0;
         loop {

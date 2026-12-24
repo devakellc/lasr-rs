@@ -121,7 +121,7 @@ fn the_seeds_stay_within_the_budgets() {
         }
         if any || has(&["tif"]) {
             let read = geotiff::read(&data, meter::peak);
-            assert!(any || read, "{name}");
+            assert!(any || read != name.contains("refused"), "{name}");
             rasters += 1;
         }
         if any || has(&["lax"]) {

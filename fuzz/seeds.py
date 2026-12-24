@@ -230,7 +230,7 @@ def rasters() -> dict:
              (33922, 12, 6, 8 + 2 + 12 * 8 + 4 + 16)],
             strip.ljust(16, b"\0") + one),
         # A tile that is not compressed, of 16 bands and 2^64 bytes: 0 in 64 bits.
-        "tile_beyond.tif": tiff(
+        "refused_tile.tif": tiff(
             [(256, 4, 1, side), (257, 4, 1, side), (258, 3, 1, 8), (277, 3, 1, 16),
              (322, 4, 1, side), (323, 4, 1, side), (324, 4, 1, 8), (325, 4, 1, 100),
              *place],

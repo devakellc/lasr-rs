@@ -3600,8 +3600,10 @@ decoded once per run even with buffers, saves little (OQ-9).
   cells and never more. A ZSTD frame that says that its copies reach farther
   back than its strip or tile is long (GDAL writes 128 MiB at the highest level)
   gets no more memory for that. A strip or tile that is not compressed is read
-  in pieces of 1 MiB, however long it is. Damage is an error that names the file
-  and the strip or tile.
+  in pieces of 1 MiB, however long it is. Of a remote file, the strips, tiles
+  and pieces that a window needs are asked for together, up to 16 MiB at a time,
+  so that IO-10 merges them and asks for the others side by side. Damage is an
+  error that names the file and the strip or tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 

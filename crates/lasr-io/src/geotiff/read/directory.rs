@@ -3,9 +3,11 @@
 use std::ops::Range;
 use std::sync::Arc;
 
+use crate::batch::{Batch, BatchRead, ReadKind};
 use crate::error::Error;
 use crate::location::Location;
 use crate::source::ByteSource;
+use crate::units::UnitBytes;
 
 /// So much of the start of a file is read at once: the directory and its values
 /// are most often there.
@@ -158,9 +160,53 @@ impl File {
         self.read_by(at, len, what, |range| self.source.read_metadata(range))
     }
 
-    /// The bytes of a strip or a tile, or some of them.
-    pub(super) fn read_block(&self, at: u64, len: u64) -> Result<Vec<u8>, Error> {
-        self.read_by(at, len, "a strip or tile", |range| self.source.read(range))
+    /// The bytes of strips and tiles, or some of them, `(place, length)` each, as
+    /// they arrive: all are asked for at once. Of those that are damaged, the error
+    /// of the first is given, whatever arrived first.
+    pub(super) fn read_blocks(
+        &self,
+        ranges: impl ExactSizeIterator<Item = (u64, u64)>,
+        mut take: impl FnMut(usize, UnitBytes) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let what = "a strip or tile";
+        if ranges.len() == 1 {
+            for (at, len) in ranges {
+                let read = self.read_by(at, len, what, |range| self.source.read(range));
+                take(0, read?.into())?;
+            }
+            return Ok(());
+        }
+        let (mut asked, mut reads) = (Vec::new(), Vec::new());
+        let mut first: Option<(usize, Error)> = None;
+        let mut failed = |i: usize, result: Result<(), Error>| {
+            if let Err(e) = result
+                && first.as_ref().is_none_or(|(at, _)| i < *at)
+            {
+                first = Some((i, e));
+            }
+        };
+        for (i, (at, len)) in ranges.enumerate() {
+            match at.checked_add(len) {
+                Some(end) if end > self.head.len() as u64 => {
+                    asked.push((i, at, len));
+                    let source = self.source.clone();
+                    reads.push(BatchRead::range(source, at..end, ReadKind::Points));
+                }
+                // In the start of the file, which is held, or nowhere.
+                _ => {
+                    let read = self.read_by(at, len, what, |_| Ok(Vec::new()));
+                    failed(i, read.and_then(|read| take(i, read.into())));
+                }
+            }
+        }
+        let mut batch = Batch::new(reads);
+        while let Some((n, read)) = batch.next_unit() {
+            let (i, at, len) = asked[n];
+            let read = read?;
+            let whole = self.whole(at, len, what, read.len());
+            failed(i, whole.and_then(|()| take(i, read)));
+        }
+        first.map_or(Ok(()), |(_, e)| Err(e))
     }
 
     fn read_by(
@@ -177,7 +223,14 @@ impl File {
             return Ok(self.head[at as usize..end as usize].to_vec());
         }
         let bytes = read(at..end)?;
-        if bytes.len() as u64 != len {
+        self.whole(at, len, what, bytes.len())?;
+        Ok(bytes)
+    }
+
+    /// Whether all `len` bytes at `at` were `read`.
+    fn whole(&self, at: u64, len: u64, what: &str, read: usize) -> Result<(), Error> {
+        if read as u64 != len {
+            let end = at.saturating_add(len);
             return Err(self.invalid(match self.source.length() {
                 Some(length) => {
                     format!("it ends at byte {length} within {what}, the bytes {at} to {end}")
@@ -185,7 +238,7 @@ impl File {
                 None => format!("it ends within {what}, the bytes {at} to {end}"),
             }));
         }
-        Ok(bytes)
+        Ok(())
     }
 
     /// A number in the byte order of the file, of at most 8 bytes.

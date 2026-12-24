@@ -15,11 +15,11 @@ fn source(bytes: Vec<u8>) -> Arc<dyn ByteSource> {
     Arc::new(MemorySource::new(Location::Local("a.tif".into()), bytes))
 }
 
-fn open(bytes: Vec<u8>) -> Result<GeoTiff, Error> {
+pub(super) fn open(bytes: Vec<u8>) -> Result<GeoTiff, Error> {
     GeoTiff::open(source(bytes))
 }
 
-fn whole(tiff: &GeoTiff, band: u32) -> Vec<f32> {
+pub(super) fn whole(tiff: &GeoTiff, band: u32) -> Vec<f32> {
     let mut cells = vec![7.0; tiff.ncols() as usize * tiff.nrows() as usize];
     tiff.read(band, 0..tiff.nrows(), 0..tiff.ncols(), &mut cells)
         .unwrap();
@@ -34,12 +34,12 @@ fn digest(cells: &[f32]) -> String {
     ))
 }
 
-fn file(name: &str) -> Vec<u8> {
+pub(super) fn file(name: &str) -> Vec<u8> {
     std::fs::read(golden::path(&format!("tests/golden/geotiff_read/{name}"))).unwrap()
 }
 
 /// The files of GDAL and what it says of them.
-fn gdal() -> Vec<(String, Value)> {
+pub(super) fn gdal() -> Vec<(String, Value)> {
     let path = golden::path("tests/golden/geotiff_read/gdal.json");
     let mut all = golden::json(&path);
     let Value::Object(files) = all["files"].take() else {
@@ -183,16 +183,16 @@ fn a_band_that_is_not_there_is_refused() {
 
 /// A file made here, tag by tag: little-endian, classic.
 #[derive(Clone)]
-struct Made {
+pub(super) struct Made {
     /// Number, type, values as bytes.
     tags: Vec<(u16, u16, Vec<u8>)>,
-    data: Vec<u8>,
+    pub(super) data: Vec<u8>,
 }
 
-fn shorts(v: &[u16]) -> Vec<u8> {
+pub(super) fn shorts(v: &[u16]) -> Vec<u8> {
     v.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
-fn longs(v: &[u32]) -> Vec<u8> {
+pub(super) fn longs(v: &[u32]) -> Vec<u8> {
     v.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 fn doubles(v: &[f64]) -> Vec<u8> {
@@ -200,11 +200,11 @@ fn doubles(v: &[f64]) -> Vec<u8> {
 }
 
 /// Where the data of a [`Made`] starts.
-const DATA: u32 = 4096;
+pub(super) const DATA: u32 = 4096;
 
 impl Made {
     /// 4 by 3 cells of a byte, in two strips.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             tags: vec![
                 (256, 3, shorts(&[4])),
@@ -221,7 +221,7 @@ impl Made {
         }
     }
 
-    fn with(mut self, id: u16, kind: u16, value: Vec<u8>) -> Self {
+    pub(super) fn with(mut self, id: u16, kind: u16, value: Vec<u8>) -> Self {
         self.tags.retain(|t| t.0 != id);
         self.tags.push((id, kind, value));
         self
@@ -243,7 +243,7 @@ impl Made {
         made
     }
 
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         let size = |kind| match kind {
             1 | 2 | 7 => 1,
             3 => 2,

@@ -4,8 +4,8 @@
 //! The property is that nothing panics, hangs or allocates out of proportion:
 //! opening holds a few bytes for each of the file, and reading a window what
 //! [`GeoTiff::memory`] says, within what the file could unpack to; that the
-//! cells lie somewhere; and that a window which lies in one that was read is
-//! read too, with the same cells. The file `.aux.xml` in which its CRS may lie
+//! cells lie somewhere; that a window which lies in one that was read is
+//! read too, with the same cells; and that a remote file gives the same. The file `.aux.xml` in which its CRS may lie
 //! has a body of its own, [`beside`].
 //!
 //! It is the body of the target `geotiff_read` of the fuzz package, and it is
@@ -57,15 +57,31 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
     if tiff.memory() > MOST {
         return false;
     }
-    let budget = Budget::new(0).with_fixed(tiff.memory() as usize + (64 << 10));
+    // The same as a remote file, whose strips and tiles are asked for together.
+    let far = GeoTiff::open(Arc::new(MemorySource::new(
+        Location::parse("https://a.example/fuzzed.tif").expect("a URL"),
+        data.to_vec(),
+    )))
+    .expect("opened before");
     let get = |band, rows: &Range<u32>, cols: &Range<u32>| {
-        let mut cells = vec![7.0f32; rows.len() * cols.len()];
-        budget
-            .run(meter, "reading a window", size, || {
-                tiff.read(band, rows.clone(), cols.clone(), &mut cells)
-                    .map_err(|e| said(&e))
-            })
-            .map(|()| cells)
+        let get = |tiff: &GeoTiff| {
+            let mut cells = vec![7.0f32; rows.len() * cols.len()];
+            Budget::new(0)
+                .with_fixed(tiff.memory() as usize + (64 << 10))
+                .run(meter, "reading a window", size, || {
+                    tiff.read(band, rows.clone(), cols.clone(), &mut cells)
+                        .map_err(|e| said(&e))
+                })
+                .map(|()| cells)
+        };
+        let (cells, together) = (get(&tiff), get(&far));
+        let bits = |c: &Vec<f32>| c.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+        // Of two that are damaged, either may be the one that is told.
+        assert_eq!(
+            cells.as_ref().map(bits).ok(),
+            together.as_ref().map(bits).ok()
+        );
+        cells
     };
     let (ncols, nrows) = (tiff.ncols(), tiff.nrows());
     let mut any = false;
