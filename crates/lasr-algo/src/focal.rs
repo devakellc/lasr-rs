@@ -64,11 +64,11 @@ impl Window {
     ///
     /// The size and both squares are rounded to `f32`, as in lasR, which
     /// decides about the cells exactly on the circle when the size of a cell
-    /// has no exact binary value (V309).
+    /// has no exact binary value (OQ-266).
     fn holds(&self, rows: usize, cols: usize) -> bool {
         let radius = f64::from(self.size as f32) / 2.0;
         let (y, x) = (rows as f64 * self.resolution, cols as f64 * self.resolution);
-        (rows == 0 && cols == 0) || (y * y + x * x) as f32 <= (radius * radius) as f32
+        (y * y + x * x) as f32 <= (radius * radius) as f32
     }
 
     /// How many cells beyond a cell its result depends on, in each direction:

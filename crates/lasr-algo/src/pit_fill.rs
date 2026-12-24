@@ -9,7 +9,7 @@
 //! the quality of a true orthomosaic of Vexcel UltraCam images created using a
 //! lidar digital surface model, Silvilaser 2008, 555-562.
 //!
-//! Every step gives the bits of the C code but for what V310 to V312 say: which
+//! Every step gives the bits of the C code but for what V310 and V312 say: which
 //! results are no data, the windows of an even size beside the south and east
 //! edges, which the C code reads beyond the raster, and sizes of 0 and below.
 
@@ -216,12 +216,11 @@ fn before(size: usize) -> usize {
 }
 
 /// The rows, or columns, of `n` whose cells get the value of a window of
-/// `size`: those whose window fits, but for the first of them and the last row
-/// or column of the raster, as in `chm_prep`.
+/// `size`: those whose window fits, but for the first of them, as in `chm_prep`.
 fn centres(size: usize, n: usize) -> Range<usize> {
     let first = before(size) + 1;
     let after = size - 1 - before(size);
-    first..n.saturating_sub(after.max(1)).max(first)
+    first..n.saturating_sub(after).max(first)
 }
 
 /// The cells of the Laplacian that are not 0: row, column and weight.
@@ -293,7 +292,7 @@ fn find(scene: &Grid<'_, f32>, parameters: &Parameters) -> Vec<bool> {
 /// in the raster, and `holes`. Never one of the last row or column.
 fn grow(holes: &Grid<'_, bool>, radius: usize) -> Vec<bool> {
     let mut grown = holes.cells.to_vec();
-    let fits = |n: usize| radius..n.saturating_sub(radius.max(1)).max(radius);
+    let fits = |n: usize| radius..n.saturating_sub(radius).max(radius);
     let (rows, cols) = (fits(holes.nrows), fits(holes.ncols));
     if radius == 0 || rows.is_empty() || cols.is_empty() {
         return grown;

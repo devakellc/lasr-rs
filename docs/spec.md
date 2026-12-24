@@ -4505,6 +4505,48 @@ is an execution detail and does not change results.
 - **ST-9.** `write_las`. Follows 5.4, 5.5 and 5.10. No file is created for a
   chunk without core points (V35).
 
+### 8.2 Filters of the cells of a raster
+
+`lasr_algo::focal` and `lasr_algo::pit_fill` are functions of one band. The
+stages that call them are parts of phase 3.
+
+- **ST-21.** `focal`. The window of a cell is every cell of the raster whose
+  centre is at most `size / 2` from its own, itself always among them, `size`
+  being in the unit of the coordinates: `(rows × res)² + (cols × res)² ≤
+  (size / 2)²`, each side rounded to `f32` as in lasR (OQ-266). lasR shrinks some
+  windows to their centre (V295). Cells without data, or that hold NaN, are left
+  out, and what lies beyond the raster is not there; a cell gets a value when
+  its window holds one, so that `focal` fills cells without data. `fun` is
+  `mean`, `sum`, `min`, `max` or `median`, the mean of the two values in the
+  middle for an even number. Sums are added in `f32`, row by row from the north
+  and each row from the west, whatever the threads (EN-21, EN-40). Of 0 and −0,
+  `min` and `max` give the one that comes first in that order, and for `median`
+  −0 is the smaller. A result that is not a number is no data. A `size` below 0
+  is an error, and one of 0 gives the raster. The need of EN-15 is
+  `Window::reach` cells: the most columns that a window goes from its centre.
+- **ST-22.** `pit_fill`. A port of `chm_prep` (St-Onge, 2008) with the parameters
+  of lasR, sizes in cells. A cell whose Laplacian over a window of `lap_size` is
+  above `thr_lap` (a cavity) or below `thr_spk` (a spike), and every cell within
+  `dil_radius` of one, gets the mean of the nearest heights to the west, east,
+  north and south that are not themselves to be filled, up to 20 cells away and
+  weighted by the inverse of the distance, and then the median of a window of
+  `med_size`. The others keep their value.
+  - Steps are computed in `f32` in lasR's order, and equal its results bit for
+    bit but for V310 and V312.
+  - A cell without data counts as −99,999 in the Laplacian. So a lone one is
+    filled, and heights beside a larger gap or the edge of the data are filled
+    from cells without data, which gives no data: the data loses a line of cells
+    there, as in lasR (OQ-264). An infinity is no data.
+  - The first cells whose window fits the raster, and the last row and column,
+    are treated apart, as in lasR. The stage therefore gives it the window of
+    DM-30, whose cells beyond the grid hold no data, as lasR does: on
+    `MixedConifer.las` its results are those of `chm_prep` with 3 cells more on
+    each side, and not those without.
+  - The need of EN-15 is `Parameters::reach` cells: half of `med_size`, 20,
+    `dil_radius`, and half of `lap_size` rounded up; 23 for the defaults, where
+    lasR takes 3 (V311).
+  - `lap_size` and `med_size` of 0 are errors (V312).
+
 ## 9. Command line
 
 ```text
@@ -5133,6 +5175,9 @@ v0.23 did not change how lasR reads EPT tiles.
 | V230 | Outputs are written under their final names from the first point, so that a run that dies leaves incomplete files under them. One whose `progress_file` cannot be opened aborts the process (`terminate`) after its first chunk, and left an output of 0 bytes (run in the reference image). The progress file is 100 once the last chunk is done, before merged files are finished (`execute.cpp`) | A temporary name until the file is complete (EN-37); a progress file that cannot be created is an error before reading, and 100 comes after the last commit (EN-48) | A file that is there is whole |
 | V231 | `add_attribute` refuses an alias only when the points have its attribute: `t` or `gps` is added to points without GPS time (run in the reference image on a file of format 0), while a condition on that name means `gpstime`, which is not there (`map_attribute`): `N` added to points without NIR and set to 5 gives 0 for `N_max`, and `N > 3` writes no point (`Example.las`, run in the reference image), so that only writing the attribute works | An alias is refused in every case (ST-5) | An alias always means its canonical attribute (DM-5); the name depends on no source |
 | V232 | An `add_rgb` that finds `G` or `B` and no `R` damages the points: after `remove_attributes` of `R`, a `summarise` counts 8 of the 100 points of `formats/las1.2_pdrf3.las` and 7 of those of `las1.4_pdrf8.las`, of `R` and `B` 3 and 3, of `R` and `G` 13 and 12. With `R` there, with the three removed, or with `add_attribute` in place of `add_rgb`, it counts 100 (run in the reference image); with `R` there it adds nothing, whatever else is missing (`PointCloud::add_attributes`, read) | The missing ones are added, and nothing else changes (ST-7) | Defect: points are lost |
+| V310 | `pit_fill` tells no data in its result by the value: what is below the lowest height of the chunk. A mean of equal heights can be a last bit below them, so that flat ground gets holes: 2 cells of 480 at 10.1 m with spikes at the default parameters, 13 with a `dil_radius` of 1, and 123 with thresholds of 0. A height made in part of the −99,999 of a cell without data stays when it is above the lowest: 3 cells of 1,600 in a raster at 2,000 m with one cell of 0 (lasR's code run in the reference image, `tests/golden/raster_filters`). And the lowest height is another in another chunk | A result is no data when a cell that it was made from has none (ST-22, OQ-265) | No holes in the ground, no heights made of no data, and the same cells however a run is cut |
+| V311 | The buffer of `pit_fill` is the largest of `lap_size`, `med_size` and `dil_radius`, in cells, while a cavity is filled from up to 20 cells away: on the `bcts` tiles by file at 1 m with the default parameters 228 cells differ from the raster filtered whole; with a buffer of 60 m none does (run in the reference image) | The sum of what the steps reach, 23 cells for the defaults (ST-22, EN-15) | A run in chunks gives the raster of one chunk |
+| V312 | `chm_prep` reads memory that is not its own, or was never written. An even `lap_size` or `med_size` of 4 or more: the cells beyond the end of the row, and beyond the raster, for the last cells whose window is taken to fit. A `med_size` of 0: the 4 bytes before an allocation of none. One below 0: the median of memory that was not initialised. Nothing checks the sizes. Each was run with these sizes in the reference image, the first two under the address sanitizer of GCC | A window that leaves the raster is left out; both sizes are 1 or more, `dil_radius` 0 or more (ST-22, OQ-267) | Defect |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5312,6 +5357,11 @@ they stay cheap:
 | OQ-206 | In which form `lasr plan` prints. EN-17 names what it prints and no form. Options: (a) as `lasr info`: text for a person, whose layout is not specified, and with `--json` an object that is, as built; the text lists 20 chunks and counts the others, the JSON has all of up to a million; (b) JSON alone, as `lasr run`. Recommendation: (a). Answered on 2026-12-24 (D234): (a) | Answered; built |
 | OQ-207 | The exit status of `lasr plan` for an error that shows only while the units of a chunk are listed, such as a page of a hierarchy that is gone; a run meets it after its start, which gives 1. Options: (a) 2, since for `lasr plan` this is plan time, and with `--keep-going` 1, with the chunk named and the plan of the others printed, as built; (b) 1 in both cases, as the run. Recommendation: (a). Answered on 2026-12-24 (D235): (a) | Answered; built |
 | OQ-208 | Limits for `--memory` and `--io-concurrency`, for which section 9 has none. Options: (a) `1M` at least, for less holds no unit of a real file and is most often a number without its suffix (`--memory 16`), and 1,024 requests at most, since each has a thread; a budget beyond the memory of the machine is taken with a warning, as built; (b) every number from 1. Recommendation: (a). Answered on 2026-12-24 (D236): (a) | Answered; built |
+| OQ-264 | The heights beside cells without data in `pit_fill`. lasR takes them for spikes, fills them from cells without data, and so removes them: a line of cells along the edge of the data and around each larger gap, 557 of 8,072 cells of `MixedConifer.las` at 1 m, and 5,655 of 23,156 at 0.5 m, where 5,971 empty ones are filled (run in the reference image). Options: (a) as lasR, as built; (b) cells without data are left out of the means, so that the heights there are changed and not lost; (c) as (b), and a Laplacian that has a cell without data around a height that is there finds nothing, so that they stay. Recommendation: (a) for version 1, since the surfaces of phase 3 that it is meant for come from a triangulation and have no gaps, and the exit of phase 3 compares them with lasR's | Phase 3 |
+| OQ-265 | Which results of `pit_fill` are no data. lasR takes what is below the lowest height of the chunk (V310). Options: (a) what was made of a cell without data, as built: it differs from lasR only where that rule fails, in 141 cells of four of the 27 cases of `tests/golden/raster_filters`, and does not depend on the chunk; (b) as lasR, whose holes in flat ground and dependence on chunks no buffer removes. Recommendation: (a) | Phase 3 |
+| OQ-266 | The cells exactly on the circle of a `focal` window. lasR squares and rounds to `f32`, which leaves out the four cells at 0.7 m of a `size` of 1.4 at 0.1 m, and takes those at 0.3 m of one of 0.6 (computed from its code, and `tests/golden/raster_filters`). Options: (a) as lasR, as built, so that every window but those of V295 is lasR's; (b) a tolerance of 10⁻⁶ of a cell, as DM-29 has, so that they always count: of 1,464 pairs of a common resolution and a `size` of an even number of its cells, the windows of 248 grow. Recommendation: (a) | Phase 3 |
+| OQ-267 | Sizes for `pit_fill` that lasR takes and that make no sense, or make it read beyond its memory (V312). Options: (a) even ones are taken, with a window that goes a cell farther to the south and east, as in lasR, and left out where it leaves the raster; 0 and less are errors, as built; (b) even ones are errors too: the result is shifted by half a cell, but a pipeline that runs in lasR stops. Recommendation: (a) | Phase 3 |
+| OQ-268 | Values of a raster that no metric of heights gives. NaN is no data in both filters; lasR's `focal` counts it, with a result that depends on its place for `median`, `min` and `max`. Options for infinities: (a) `focal` keeps them, as lasR, and a result that is not a number is no data; `pit_fill`, whose means they spoil, takes them for no data, as built (in lasR one of −∞ leaves −99,999 in the result, read in the code); (b) no data in both. Recommendation: (a) | Phase 3 |
 
 ## 15. References
 
@@ -7161,3 +7211,10 @@ P2a-8a, `lasr plan` and the command line of `lasr run` (2026-12-24):
 - EN-10 says that no check tells whether an output can be written, and EN-14 how
   the cost of a hierarchy is reported.
 - New: OQ-205 to OQ-208, answered by D233 to D236.
+
+P3b-3a, `focal` and `pit_fill` as functions of a raster (2026-12-24), in
+`lasr_algo::focal` and `lasr_algo::pit_fill`:
+
+- New: 8.2 with ST-21 and ST-22, which give their windows, their treatment of
+  cells without data, their order and their needs for EN-15; V310 to V312;
+  OQ-264 to OQ-268.

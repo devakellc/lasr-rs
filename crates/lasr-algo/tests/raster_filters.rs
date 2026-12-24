@@ -328,7 +328,14 @@ fn parameters(p: (u32, f32, f32, u32, u32)) -> Parameters {
 }
 
 fn random_parameters(random: &mut Random) -> (u32, f32, f32, u32, u32) {
-    let thresholds = [(0.1, -0.1), (0.5, -2.0), (-1.0, -2.0), (0.02, 0.01)][random.below(4)];
+    let thresholds = [
+        (0.1, -0.1),
+        (0.5, -2.0),
+        (-1.0, -2.0),
+        (0.02, 0.01),
+        (0.0, 0.0),
+        (1000.0, -1000.0),
+    ][random.below(6)];
     (
         1 + random.below(7) as u32,
         thresholds.0,
@@ -354,7 +361,7 @@ fn the_window_is_every_cell_within_half_its_size() {
         (0.3, 0.1, 1, 9),
         (0.44, 0.1, 2, 13),
         (0.6, 0.25, 1, 5),
-        // Seven cells of 0.1 are 0.7, but not in `f32` (V309).
+        // Seven cells of 0.1 are 0.7, but not in `f32` (OQ-266).
         (1.4, 0.1, 6, 145),
         (1.5, 0.1, 7, 177),
         (1e30, 1.0, u32::MAX, 0),
@@ -546,24 +553,72 @@ fn a_part_with_the_reach_around_it_gives_the_cells_of_the_whole() {
     }
     assert!(short[0] > 0);
 
-    // Every cell but those of the last row and column is a hole, and those 21
-    // cells away are not filled.
-    let raster = Made {
-        cells: (0..60 * 60).map(|_| random.unit()).collect(),
-        ncols: 60,
-        nrows: 60,
-    };
-    let p = Parameters::new(1, -1.0, -2.0, 1, 0).unwrap();
-    assert_eq!(p.reach(), 21);
-    let filter = |cells: &Cells<'_>| pit_fill(cells, &p);
-    let whole = filter(&raster.view());
-    for _ in 0..60 {
-        assert!(same_in_part(&raster, &mut random, 21, filter, &whole));
-        if !same_in_part(&raster, &mut random, 20, filter, &whole) {
-            short[1] += 1;
+    // Holes that are deeper than the search, and a margin a cell too small. In
+    // the first two every cell but those of the last row and column is a hole;
+    // in the third spikes are, and the growth covers what is between them.
+    let rough: Vec<f32> = (0..70 * 70).map(|_| random.unit()).collect();
+    let spikes: Vec<f32> = rough
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            v / 100.0
+                + if (i / 70) % 4 == 0 && (i % 70) % 4 == 0 {
+                    50.0
+                } else {
+                    0.0
+                }
+        })
+        .collect();
+    for (cells, p, reach) in [
+        (&rough, (1, -1.0, -2.0, 1, 0), 21),
+        (&rough, (1, -1.0, -2.0, 4, 0), 23),
+        (&spikes, (3, 0.1, -0.1, 1, 3), 25),
+        (&spikes, (3, 0.1, -0.1, 1, 6), 28),
+    ] {
+        let raster = Made {
+            cells: cells.clone(),
+            ncols: 70,
+            nrows: 70,
+        };
+        let p = parameters(p);
+        assert_eq!(p.reach(), reach);
+        let filter = |cells: &Cells<'_>| pit_fill(cells, &p);
+        let whole = filter(&raster.view());
+        for _ in 0..30 {
+            let margin = reach as usize;
+            assert!(
+                same_in_part(&raster, &mut random, margin, filter, &whole),
+                "{p:?}"
+            );
+            // The spikes need less than the bound.
+            let less = if p.reach() > 23 { 21 } else { margin - 1 };
+            if !same_in_part(&raster, &mut random, less, filter, &whole) {
+                short[1] += 1;
+            }
         }
+        assert!(short[1] > 0, "{p:?}");
+        short[1] = 0;
     }
-    assert!(short[1] > 0);
+}
+
+#[test]
+fn equal_zeros_and_infinities() {
+    let window = Window::new(2.0, 1.0).unwrap();
+    let of = |values: &[f32], function| {
+        let cells = Cells::new(values, values.len(), 1, NODATA).unwrap();
+        focal(&cells, &window, function)[1].to_bits()
+    };
+    for (values, first) in [([0.0, -0.0, 0.0], 0.0f32), ([-0.0, 0.0, -0.0], -0.0)] {
+        assert_eq!(of(&values, Function::Min), first.to_bits());
+        assert_eq!(of(&values, Function::Max), first.to_bits());
+        assert_eq!(of(&values, Function::Sum), 0.0f32.to_bits());
+    }
+    // The mean of the two in the middle is not a number.
+    let ends = [f32::INFINITY, NODATA, f32::NEG_INFINITY];
+    for function in [Function::Median, Function::Mean, Function::Sum] {
+        assert_eq!(of(&ends, function), NODATA.to_bits(), "{function:?}");
+    }
+    assert_eq!(of(&ends, Function::Max), f32::INFINITY.to_bits());
 }
 
 #[test]
@@ -685,7 +740,8 @@ fn golden() -> Vec<Golden> {
 #[test]
 fn golden_files_of_lasr() {
     let (mut focals, mut shrunken) = (0, 0);
-    // The cells that lasR loses or makes from no data (V310).
+    // The cells that lasR loses, those that it makes from no data (V310), and
+    // others.
     let mut deviations = Vec::new();
     for (name, raster, cases) in golden() {
         for (case, expected) in cases {
@@ -733,5 +789,17 @@ fn golden_files_of_lasr() {
         }
     }
     assert_eq!((focals, shrunken), (40, 6));
-    println!("{deviations:#?}");
+    let deviations: Vec<_> = deviations
+        .iter()
+        .map(|(what, lost, made, other)| (what.as_str(), *lost, *made, *other))
+        .collect();
+    assert_eq!(
+        deviations,
+        [
+            ("high, pit_fill 7 0.2 -0.2 1 2", 0, 3, 0),
+            ("flat, pit_fill 3 0.1 -0.1 3 0", 2, 0, 0),
+            ("flat, pit_fill 3 0.1 -0.1 3 1", 13, 0, 0),
+            ("flat, pit_fill 5 0 0 1 0", 123, 0, 0),
+        ]
+    );
 }

@@ -107,6 +107,8 @@ jobs:
       - run: tools/reference/run.sh golden --check
       # Grid alignment and cells computed by lasR's own Grid (DM-28, DM-29).
       - run: tools/reference/run.sh grid --check
+      # What lasR's own focal and pit_fill make of rasters (ST-21, ST-22).
+      - run: tools/reference/run.sh filters --check
       # The LAS fixtures as PDAL reads them (IO-22 to IO-24, DM-2 to DM-4).
       - run: tools/reference/run.sh inputs --check
       # LAZ files made by laszip and PDAL, and what laszip decompresses from

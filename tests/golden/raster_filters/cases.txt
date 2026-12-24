@@ -60,6 +60,8 @@ pit_fill 7 0.2 -0.2 1 2
 pit_fill 3 0.1 -0.1 2 0
 pit_fill 2 0.1 -0.1 3 3
 pit_fill 1 -1 -2 3 0
+pit_fill 3 1000 -1000 3 0
+pit_fill 3 0 0 3 0
 I high 40 40 -
 pit_fill 3 0.1 -0.1 3 0
 pit_fill 3 1 -1 3 0
@@ -67,3 +69,4 @@ pit_fill 7 0.2 -0.2 1 2
 I flat 24 20 -
 pit_fill 3 0.1 -0.1 3 0
 pit_fill 3 0.1 -0.1 3 1
+pit_fill 5 0 0 1 0
