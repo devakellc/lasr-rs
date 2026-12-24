@@ -45,7 +45,8 @@ pub enum ReadError {
         /// Why.
         error: lasr_core::Error,
     },
-    /// A file that would hold GPS times of two encodings (IO-27, D137).
+    /// A file that would hold GPS times of two encodings, and whose stage states
+    /// none (IO-27, D137, D140).
     GpsTimes {
         /// The stage that writes it.
         stage: StageName,
@@ -158,8 +159,9 @@ impl fmt::Display for ReadError {
                     f,
                     " would hold GPS times of two encodings, which one file cannot tell apart: \
                      {sources}. Leave out those of one kind, write one file per source, remove \
-                     the attribute gpstime, or correct the header of a file that gives the wrong \
-                     encoding"
+                     the attribute gpstime, or, where a header gives the wrong encoding, correct \
+                     it or state that of all with `gps_time_type` of `write_las`, \"week\" or \
+                     \"adjusted\""
                 )
             }
             Self::TooManyPoints { chunk, points } => write!(
