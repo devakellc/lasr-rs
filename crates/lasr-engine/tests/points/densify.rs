@@ -331,12 +331,19 @@ fn large_fixtures_a_run_is_stopped_in_the_middle() {
             })
         };
         let file = large("Topography.las");
-        let run = run_with(&file, ONE, &[stage.clone()], threads, &began, &interrupted);
+        let run = run_with(
+            &file,
+            ONE,
+            std::slice::from_ref(&stage),
+            threads,
+            &began,
+            &interrupted,
+        );
         let run = run.unwrap();
         let ended_after = told.get().expect("it ended before").elapsed();
         assert!(run.points.is_empty(), "it was not stopped");
         assert!(run.ended.message.is_some());
-        assert!(ended_after < Duration::from_secs(2), "{ended_after:?}");
+        assert!(ended_after < Duration::from_secs(1), "{ended_after:?}");
         println!("{threads} threads: {ended_after:?}");
     }
 }
@@ -359,9 +366,9 @@ fn of_lasr(id: &str, threads: usize) -> (PointCloud, Vec<u8>, String) {
     let file = files.find(|file| *file != "result").unwrap();
     let points = &case.summary(file)["points"];
     let run = engine::try_run(id, threads).unwrap_or_else(|e| panic!("{id}: {e}"));
-    let [cloud] = <[PointCloud; 1]>::try_from(run.written)
-        .ok()
-        .expect("one chunk");
+    let mut clouds = run.written;
+    assert_eq!(clouds.len(), 1, "{id}");
+    let cloud = clouds.remove(0);
     let places = written(id, &cloud);
     let attributes = points["attributes"].as_object().unwrap();
     assert!(attributes.len() > 10);

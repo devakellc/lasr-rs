@@ -3373,8 +3373,9 @@ counted:
 | 500 m | 19,063,660 | 1.9 GiB | 919 MiB |
 | 250 m | 5,890,800 | 591 MiB | 285 MiB |
 
-`lasr run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB at most
-for the tile whole, and 59 s and 2.6 GiB in chunks of 500 m, one run each.
+`lasr run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB
+at most for the tile whole, and 59 s and 2.6 GiB in chunks of 500 m, one run
+each.
 
 ## P3a-1: the spatial indexes
 
