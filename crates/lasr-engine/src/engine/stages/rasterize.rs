@@ -192,11 +192,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let mut claims = plan.claims();
                 claims.claim_beside(&owner, path, AUX)
             });
-            // Behind a matrix that tilts, regions do not say which cells they share.
-            let is_shared = match &makes {
-                Makes::Triangles(moved) => moved.is_none_or(|moved| moved.keeps_distances()),
-                Makes::Metrics(..) => false,
-            };
+            // Behind a matrix there is one chunk.
+            let is_shared = matches!(makes, Makes::Triangles(None));
             To::Run(Box::new(Merged {
                 cells,
                 neighbours: is_shared.then(|| Neighbours::new(chunks)).flatten(),

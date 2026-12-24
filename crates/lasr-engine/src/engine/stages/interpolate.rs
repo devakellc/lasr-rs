@@ -202,8 +202,8 @@ impl Writer {
 /// which chunk a cell belongs to, so that each has one that writes it: that whose core
 /// region holds its centre knows most around it.
 ///
-/// Behind a matrix the box around the region holds places far from it: of these the cells
-/// count that the region touches.
+/// Behind a matrix a raster has one chunk (D251), and the box around its region holds
+/// places far from it: of these the cells count that the region touches.
 pub(super) struct Writes<'a> {
     of: &'a Writer,
     others: &'a [Writer],
@@ -226,23 +226,101 @@ impl<'a> Writes<'a> {
         if !self.of.can(cell) {
             return false;
         }
-        let mut centre = self.of.cells.grid().centre(cell);
-        let mut most = f64::INFINITY;
+        let centre = self.of.cells.grid().centre(cell);
         if let Some((back, half)) = &self.back {
             let [x, y, _] = back.point([centre[0], centre[1], 0.0]);
-            (centre, most) = ([x, y], *half);
+            return self.of.away([x, y]) <= *half;
         }
-        let touches = |writer: &Writer| writer.away(centre) <= most;
         let rank = self.of.rank(centre);
-        let is_before =
-            |other: &Writer| other.rank(centre) < rank && touches(other) && other.can(cell);
-        touches(self.of) && !self.others.iter().any(is_before)
+        let is_before = |other: &Writer| other.rank(centre) < rank && other.can(cell);
+        !self.others.iter().any(is_before)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use lasr_core::BoundingBox;
+
     use super::*;
+    use crate::pipeline::Query;
+    use crate::plan::random::Random;
+    use crate::plan::{Buffer, Chunks, Cutting, Source};
+
+    /// However a run is cut, by files with gaps, by a grid or by queries: each cell that a
+    /// chunk can write is written by one, and where the core region of one holds its
+    /// centre, by such a one.
+    #[test]
+    fn each_cell_has_one_writer() {
+        let mut r = Random::new(8);
+        let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
+        let mut seen = [0; 4];
+        for round in 0..if cfg!(miri) { 8 } else { 400 } {
+            let area = |r: &mut Random| {
+                let [x, y, w, h] = [40.0, 40.0, 25.0, 25.0].map(|most| most * r.unit());
+                [x, y, x + w, y + h]
+            };
+            let sources = (0..1 + r.below(4)).map(|_| Source {
+                stem: "s".into(),
+                bounds: bounds(area(&mut r)),
+            });
+            let sources = sources.collect();
+            let queries: Vec<Query> = match round % 4 {
+                0 => (0..3)
+                    .map(|_| Query::Circle {
+                        x: 60.0 * r.unit(),
+                        y: 60.0 * r.unit(),
+                        radius: 15.0 * r.unit(),
+                    })
+                    .collect(),
+                1 => (0..3)
+                    .map(|_| Query::Rectangle(bounds(area(&mut r))))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let cutting = Cutting {
+                chunk: if round % 4 == 2 { 7.3 } else { 0.0 },
+                queries: &queries,
+                noprocess: None,
+                buffer: Buffer::new(2.0, []).unwrap(),
+            };
+            let Ok(chunks) = Chunks::new(sources, &cutting) else {
+                continue;
+            };
+            let res = [1.0, 2.5][round / 4 % 2];
+            let merged = MergedCells::new(&chunks, res, res, round % 8 == 7).unwrap();
+            let neighbours = Neighbours::new(&chunks);
+            let mut can = BTreeMap::new();
+            let mut writes = Vec::new();
+            for chunk in chunks.iter() {
+                let of = Writer::new(merged.of(&chunk).unwrap(), &chunk);
+                let others = neighbours.as_ref();
+                let others = others.map(|all| all.of(&chunk, &chunks, &merged).unwrap());
+                let others = others.unwrap_or_default();
+                let has = Writes::new(&of, &others, None);
+                for cell in of.cells().block().cells() {
+                    let is_inside = of.away(merged.grid().centre(cell)) == 0.0;
+                    if of.can(cell) {
+                        *can.entry((cell.row, cell.col)).or_insert(false) |= is_inside;
+                    }
+                    let is_blank = of.cells().is_blank(cell);
+                    seen[3] += usize::from(is_blank);
+                    if has.has(cell) {
+                        assert!(!is_blank, "{round}: beside the circle");
+                        writes.push(((cell.row, cell.col), is_inside));
+                    }
+                }
+            }
+            writes.sort_unstable();
+            seen[0] += usize::from(chunks.len() > 1);
+            seen[1] += writes.iter().filter(|(_, is_inside)| !is_inside).count();
+            seen[2] += writes.len();
+            assert!(writes.into_iter().eq(can), "{round}");
+        }
+        let least = if cfg!(miri) { 0 } else { 200 };
+        assert!(seen.iter().all(|&n| n > least), "{seen:?}");
+    }
 
     /// Against all blocks, on small patterns.
     #[test]
