@@ -9,7 +9,9 @@
 //! - `holds`: what holds chunks back: memory, a signal, an output;
 //! - `matrix`: points moved by a matrix, and what may follow;
 //! - `products`: what stages make for others, and the stages that connect to them;
+//! - `rasters`: the raster files that a run reads by window;
 //! - `told`: warnings and errors, where they go, how often, and without what;
+//! - `transform`: `transform_with` a raster;
 //! - `triangulate`: the triangles of the chunks, for the stages that take them;
 //! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
@@ -28,10 +30,12 @@ mod late;
 mod made;
 mod matrix;
 mod products;
+mod rasters;
 #[cfg(feature = "remote")]
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]
 mod server;
 mod told;
+mod transform;
 mod triangulate;
 mod waiting;

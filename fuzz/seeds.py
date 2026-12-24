@@ -854,6 +854,7 @@ PIPELINE = b"""\
 {"algoname": "nothing", "read": true, "stream": true, "loop": false},
 {"algoname": "rasterize", "res": 1, "window": 3.0, "method": ["max", "z_mean"],
  "default_value": -1, "output": "*.tif"},
+{"algoname": "load_raster", "file": "a.tif", "band": 2, "uid": "r"},
 {"algoname": "triangulate", "uid": "t", "max_edge": -12.5, "use_attribute": "Intensity",
  "filter": "Classification == 2"},
 {"algoname": "rasterize", "connect": "t", "res": 2.5, "output": "dtm.tif"},

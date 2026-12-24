@@ -27,6 +27,7 @@
 //! ```
 
 use lasr_core::{Attribute, BoundingBox};
+use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
@@ -315,6 +316,18 @@ pub fn stop_if_chunk_id_below(index: i32) -> Result {
     plain(Operation::StopIf(StopCondition::ChunkIdBelow(index)))
 }
 
+/// Reads the band `band`, lasR's 1, of a GeoTIFF file for a [`transform_with`]
+/// (ST-15).
+///
+/// # Errors
+///
+/// A file whose name cannot be read as one, or a band 0. The file is read once the run
+/// is planned.
+pub fn load_raster(file: &str, band: u32) -> Result {
+    let file = Location::parse(file).map_err(|e| refused("load_raster", e.to_string()))?;
+    plain(Operation::LoadRaster { file, band })
+}
+
 /// Triangulates the points that match the filter, for the stages that connect to it
 /// (ST-11). lasR's `max_edge` is 0, which keeps every triangle, its attribute `Z`. It has
 /// no output yet.
@@ -417,12 +430,16 @@ pub fn write_las(
 ///   0.9 % and 3.6 %, and read 2.9 times the points.
 /// - Large files with an octree are cut into chunks when the user gives no `chunk`; the
 ///   run then warns.
-/// - Remove noise far below the ground before, or leave it out with the filter: a single
-///   point holds the cloth up around it, and makes it start lower everywhere in its
-///   chunk.
+/// - Leave noise far below the ground out with the filter, or find it before with
+///   `classify_with_ivf` and leave out its class: a single point holds the cloth up around
+///   it, and makes it start lower everywhere in its chunk. A few some hundred metres too
+///   low can leave next to no ground, and more `iterations` do not help then.
 /// - The cloth falls 3.6 units a step at most with the default `time_step`. Where the
 ///   ground of a chunk lies far above its lowest point, it may not arrive within
-///   `iterations`, and finds no ground there; the run then warns.
+///   `iterations`, and finds no ground there; the run then warns, but may not on steep
+///   ground with few `iterations`, where the cloth is held up.
+/// - With a `time_step` below about 0.4 the cloth ends at its first step and finds next to
+///   no ground, whatever the `iterations`; the run warns.
 /// - A class above 31 cannot be written to a file of a point format below 6.
 ///
 /// # Errors

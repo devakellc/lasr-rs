@@ -36,6 +36,9 @@ pub struct Links {
     /// Whether its product is one for the whole run, there before the first chunk,
     /// and not one for each chunk.
     pub of_run: bool,
+    /// Whether its product comes from a file, and not from the points: where they were
+    /// when it was made does not matter to it.
+    pub of_file: bool,
     /// The kinds that its `connect` may name; none when it has no `connect`.
     pub takes: &'static [ProductKind],
     /// Whether it can be without `connect`, though it may have one.
@@ -45,6 +48,7 @@ pub struct Links {
 const NONE: Links = Links {
     makes: None,
     of_run: false,
+    of_file: false,
     takes: &[],
     alone: true,
 };
@@ -80,7 +84,7 @@ pub(super) const LINKS: &[(&str, Links)] = {
         (
             "load_raster",
             Links {
-                of_run: true,
+                of_file: true,
                 ..makes(Raster)
             },
         ),
@@ -88,6 +92,7 @@ pub(super) const LINKS: &[(&str, Links)] = {
             "load_matrix",
             Links {
                 of_run: true,
+                of_file: true,
                 ..makes(Matrix)
             },
         ),
@@ -186,7 +191,7 @@ pub(super) fn resolve(stages: &[Stage], first: usize) -> Result<Vec<Option<usize
                         stages[*maker].operation.links().makes == Some(ProductKind::Matrix)
                     })
                 });
-                match between.next().filter(|_| !made.of_run) {
+                match between.next().filter(|_| !made.of_file) {
                     None => Ok(Some(from)),
                     Some(moves) => refused(format!(
                         "`connect` names {}, whose {kind} has the coordinates that the points had \

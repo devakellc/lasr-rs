@@ -443,6 +443,18 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 }
             }
         }
+        "load_raster" => {
+            let file = object.required("file", Object::text)?;
+            let file = Location::parse(&file)
+                .map_err(|error| shown_message(&format!("in `file`: {error}")))?;
+            let band = object.integer("band")?.unwrap_or(1);
+            Operation::LoadRaster {
+                file,
+                // What does not fit is no band of any file.
+                band: u32::try_from(band)
+                    .map_err(|_| format!("`band` counts from 1, and is {band}"))?,
+            }
+        }
         "triangulate" => Operation::Triangulate {
             max_edge: object.required("max_edge", Object::number)?,
             attribute: object.required("use_attribute", Object::text)?,

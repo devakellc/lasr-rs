@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use rayon::prelude::*;
 
-use super::{Cloth, Error, Job, NEIGHBOURS, WORK, filled};
+use super::{Cloth, Error, Hanging, Job, NEIGHBOURS, WORK, filled};
 
 /// [`WORK`] for threads that work in bands. The tests take less, so that small
 /// clouds use them.
@@ -69,9 +69,8 @@ pub(super) struct Fallen {
     pub(super) positions: Vec<f64>,
     /// Which particles do not lie on the ground.
     pub(super) movable: Vec<bool>,
-    /// The farthest that one of those went in the last step, when that is still a
-    /// fall.
-    pub(super) falling: Option<f64>,
+    /// Why it did not arrive.
+    pub(super) hanging: Option<Hanging>,
 }
 
 /// Lets the cloth fall.
@@ -93,6 +92,9 @@ pub(super) fn run(ground: &[f64], cloth: &Cloth, job: &Job<'_>) -> Result<Fallen
     let mut last = filled(cloth, job, || cloth.start)?;
 
     let mut still = 0;
+    // Whether it ever went as far as counts: the first step goes as far as a particle
+    // falls by itself, wherever the ground is, and may already be the last.
+    let mut went = parameters.iterations == 0;
     // What a particle that nothing holds goes in a step, and the farthest of all.
     let (mut free, mut farthest) = (0.0, 0.0);
     for _ in 0..parameters.iterations {
@@ -102,6 +104,7 @@ pub(super) fn run(ground: &[f64], cloth: &Cloth, job: &Job<'_>) -> Result<Fallen
         job.check()?;
         free = free * KEPT - fall;
         farthest = movement;
+        went |= movement >= STILL;
         if movement != 0.0 && movement < STILL {
             break;
         }
@@ -121,13 +124,17 @@ pub(super) fn run(ground: &[f64], cloth: &Cloth, job: &Job<'_>) -> Result<Fallen
     let falling = Some(farthest).filter(|&farthest| falls(farthest));
     let falling = falling.map(|_| fabric.movement(&last, job));
     let falling = falling.filter(|&movement| falls(movement));
+    let hanging = match went {
+        true => falling.map(Hanging::Falling),
+        false => Some(Hanging::StepTooShort),
+    };
     drop(last);
     let positions = fabric.positions.into_iter();
     let positions = positions.map(|p| f64::from_bits(p.into_inner())).collect();
     Ok(Fallen {
         positions,
         movable: fabric.movable,
-        falling,
+        hanging,
     })
 }
 

@@ -71,7 +71,8 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix` or the triangles of a `triangulate`.
+  the matrix of a `load_matrix`, the raster of a `load_raster` or a `rasterize`,
+  or the triangles of a `triangulate`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -358,9 +359,16 @@ first, and those of class 9, water, keep it. It reads a buffer of 5 times
 
 Every chunk has a cloth of its own, which starts at its lowest point, so that a
 few classes differ when the chunks are others. Leave noise far below the ground
-out first, by the filter or with a stage for noise: one such point holds the
-cloth up. A warning says when a cloth still fell at the end of its steps, and
-ground is therefore missing.
+out by the filter, after a stage for noise has found it: one such point holds
+the cloth up around it, and a few can leave next to no ground, however many the
+steps.
+
+Two warnings say that ground is missing, each with what helps:
+
+- the cloth still fell when its `iterations` were used up: give more. On steep
+  ground with few `iterations` a cloth can be held up without this warning;
+- the cloth ended at its first step, since `time_step` is below about 0.4: give
+  a larger one. More `iterations` do not help.
 
 ```json
 {
@@ -557,6 +565,59 @@ It is in the result as four rows, without the name of the stage:
 [[[1.0, 0.0, 0.0, 100.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -5.0],
   [0.0, 0.0, 0.0, 1.0]]]
 ```
+
+### `load_raster`
+
+Gives one band of a raster file, such as a terrain model, to a later
+[`transform_with`](#transform_with), which names it in `connect`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `file` | required | A GeoTIFF: a path or a URL, as for the [sources](#the-sources) |
+| `band` | `1` | The band, counted from 1 |
+
+It needs no points and writes nothing. The raster is not held whole: each chunk
+reads the cells that its points need, so that it can be far larger than the
+memory. The cells are taken where the file has them, which need not be on
+multiples of their size. A cell without data stays one, and so is one that holds
+NaN.
+
+A file that does not meet the points, that has no such band, or that is turned
+is an error before anything is read. Nothing is converted: when the file is
+known to have another CRS than the points, a warning says so.
+
+A compressed file is unpacked in strips or tiles, which are kept for the next
+chunks. When an eighth of the memory has no room for those of a row of chunks, a
+warning names the `--memory` that has. A file in tiles needs less than one in
+strips.
+
+The first of these pipelines makes a raster, and the second loads it:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "min"],
+     "output": "heights.tif"}
+  ]
+}
+```
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: a cell that holds NaN is one without data, also when the file does
+not say so.
 
 ### `nothing`
 
@@ -856,21 +917,71 @@ gives, on two tiles without a CRS:
 
 ### `transform_with`
 
-Moves the points by the matrix of an earlier [`load_matrix`](#load_matrix).
+Gives the points heights above the ground, from the raster of an earlier
+[`rasterize`](#rasterize) or [`load_raster`](#load_raster), or moves them by the
+matrix of a [`load_matrix`](#load_matrix).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `connect` | required | The `uid` of the stage that has the matrix |
-| `operator` | `-` | Without effect on a matrix |
-| `store_in_attribute` | none | Without effect on a matrix |
-| `bilinear` | `true` | Without effect on a matrix |
+| `connect` | required | The `uid` of the stage that has the raster or the matrix |
+| `operator` | `-` | What is done with the value of the raster at a point: `-` takes it from Z, `+` adds it to Z, `=` stores it as it is |
+| `store_in_attribute` | none | The attribute that takes the result, which `=` needs; without it Z does |
+| `bilinear` | `true` | The value between the centres of the four cells around the point; with `false`, that of its own cell |
 
-The last three are for the heights of a raster or a triangulation, by which it
-does not move points yet: `lasr run` refuses that.
+The last three are without effect on a matrix. The stage needs a reader before
+it.
 
-It needs a reader before it. The new coordinates are rounded to the step of the
-file. After a matrix that tilts, or that `check` of `load_matrix` let pass, no
-stage that looks at neighbours can follow, unless the run has one chunk.
+With a raster, the attribute must be there, such as from an
+[`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
+scale is 1 takes the scale of Z, so that it holds more than whole metres. Of a
+raster with several bands the first counts. A raster that `rasterize` made before
+a matrix moved the points is an error: it lies where they were.
+
+A point beside the raster, or in a cell without data, takes the value of the
+nearest cell that has one. In a run of several chunks that cell can be beyond
+what the chunk read: a warning then counts the points whose value is not sure,
+and a larger `buffer` makes them fewer. When there is no value at all, `-` and
+`+` delete the points, with a warning, and `=` leaves them as they are.
+
+With a matrix, the new coordinates are rounded to the step of the file. After one
+that tilts, or that `check` of `load_matrix` let pass, no stage that looks at
+neighbours can follow, unless the run has one chunk.
+
+This makes a model of the ground and takes it from the heights, without writing
+the model. One chunk takes all points, as these tiles are far apart:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "rasterize", "connect": "mesh", "uid": "ground", "res": 5},
+    {"algoname": "transform_with", "connect": "ground"},
+    {"algoname": "write_las", "output": "normalized.laz"}
+  ]
+}
+```
+
+This stores the height of each point above the lowest one near it, with the
+raster that the first example of `load_raster` writes:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "buffer": 50},
+    {"algoname": "reader"},
+    {"algoname": "add_attribute", "name": "HAG", "data_type": "int",
+     "description": "Height above ground"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "transform_with", "connect": "lowest",
+     "store_in_attribute": "HAG"},
+    {"algoname": "write_las", "output": "above_ground.laz"}
+  ]
+}
+```
 
 This turns the points by 90 degrees around the origin and shifts them:
 
@@ -887,7 +998,9 @@ This turns the points by 90 degrees around the origin and shifts them:
 }
 ```
 
-Unlike lasR: coordinates are rounded, not cut off.
+Unlike lasR: a chunk reads the cells of the raster that it needs beyond its
+points, so that heights at its edge are right; what is deleted or not sure is
+told; and coordinates moved by a matrix are rounded, not cut off.
 
 ### `triangulate`
 
@@ -1071,8 +1184,8 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `transform_with` a raster or a triangulation | planned, phase 3 |
-| `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree` | planned, phase 3 |
+| `transform_with` a triangulation | planned, phase 3 |
+| `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

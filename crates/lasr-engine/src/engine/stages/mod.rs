@@ -6,10 +6,12 @@ mod cloth;
 mod delete;
 mod info;
 mod interpolate;
+mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
 mod summarise;
+mod transform;
 mod triangulate;
 mod write_las;
 
@@ -74,7 +76,6 @@ pub(super) struct Making<'c> {
     pub(super) warnings: Vec<String>,
     /// Whether the stages are made to look at the run alone: then one that is not
     /// built is a warning.
-    #[allow(dead_code, reason = "every stage of this version is built")]
     looks: bool,
 }
 
@@ -117,10 +118,16 @@ pub(super) fn made<'p, 'c: 'p>(
             stage.and_then(some)
         }
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::LoadRaster { .. } => some(load_raster::Load::new(setup)),
         Operation::TransformWith { .. }
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
         {
             some(matrix::transform())
+        }
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Raster) =>
+        {
+            transform::Transform::with_raster(setup).and_then(some)
         }
         Operation::WriteLas { .. } => {
             let Making {

@@ -15,12 +15,13 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
+use lasr_algo::lookup::PER_CELL;
 use lasr_algo::{Function, MetricSet, csf, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
 use crate::engine::Triangulation;
-use crate::pipeline::{Metrics, Operation, Pipeline, ProductKind, Stage};
+use crate::pipeline::{Metrics, Operation, Operator, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
 #[derive(Clone, Debug, PartialEq)]
@@ -348,7 +349,25 @@ impl Memory {
 }
 
 /// The descriptions of the stages of a pipeline, in order.
+///
+/// # Panics
+///
+/// When a stage takes the raster of a `load_raster`: only its file says how large the
+/// cells are ([`describe_with`]).
 pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
+    describe_with(pipeline, |_| None)
+}
+
+/// As [`describe`], for a pipeline of which `cell_of` gives the size of the cells in the
+/// file of the `load_raster` at a place.
+///
+/// # Panics
+///
+/// When it does not, for one whose raster a stage takes.
+pub fn describe_with(
+    pipeline: &Pipeline,
+    cell_of: impl Fn(usize) -> Option<f64>,
+) -> Vec<Description> {
     let all = pipeline.stages().iter().enumerate();
     let mut all: Vec<Description> = all
         .map(|(index, stage)| {
@@ -383,7 +402,16 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
                 }
-                description.buffer = cell(pipeline, maker).map(|cell| BufferNeed {
+                let cell = cell(pipeline, maker, &cell_of);
+                if let (Some(cell), Operation::TransformWith { operator, .. }) =
+                    (cell, stage.operation())
+                {
+                    // The new values beside the old, and where the nearest cell is found.
+                    description.memory.per_point += STORED;
+                    description.memory.per_area = PER_CELL / (cell * cell);
+                    description.memory.compacts = *operator != Operator::Set;
+                }
+                description.buffer = cell.map(|cell| BufferNeed {
                     cell,
                     ..BufferNeed::of(cell)
                 });
@@ -403,10 +431,11 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
 ///
 /// Every operation is named, so that one that is new and makes a raster cannot be
 /// forgotten here: whoever takes its raster would read no buffer, without an error.
-fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
+fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64>) -> Option<f64> {
     let operation = pipeline.stages()[stage].operation();
     let cell = match operation {
         Operation::Rasterize { res, .. } | Operation::RasterizeTriangulation { res } => Some(*res),
+        Operation::LoadRaster { .. } => cell_of(stage),
         // None of these makes a raster.
         Operation::Reader(_)
         | Operation::Info
@@ -451,6 +480,10 @@ const SAMPLE: f64 = 16.0;
 
 /// Where a point counts, once whatever the window, and its number among those of a cell.
 const POINT_OF_CELL: f64 = 20.0;
+
+/// The new value of a point for `transform_with`, and the place of one without a value,
+/// which goes.
+const STORED: f64 = 16.0;
 
 /// The coordinates of a point as numbers, and whether it is ground.
 const CLOTHED: f64 = 25.0;
@@ -607,6 +640,10 @@ impl Description {
                     }
                 }
             }
+            // Its window is counted by the plan, which has the file.
+            Operation::LoadRaster { .. } => {
+                d.product = Product::Raster(Files::None);
+            }
             Operation::RasterizeTriangulation { res } => {
                 // On top of that of the triangulation: a cell can lie so far beyond the
                 // core region.
@@ -639,7 +676,8 @@ impl Description {
                 // Those of a raster or a triangulation; `describe` knows of a matrix.
                 let written = store_in.as_deref().unwrap_or(canonical::Z);
                 // A point without a value keeps what it has (ST-13).
-                d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
+                let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = Names::these(coordinates.into_iter().chain([written]));
                 d.attributes.writes = set([written]);
             }
             Operation::WriteLas { keep_buffer, .. } => {

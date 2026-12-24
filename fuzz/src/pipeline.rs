@@ -53,10 +53,6 @@ pub const REFUSED: &[&str] = &[
 /// planned for phase 3; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[
     (
-        "`load_raster` (P3a-4), then `transform_with` a raster (P3b-5)",
-        &["load_raster_band", "load_raster_dtm", "load_raster_outside"],
-    ),
-    (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
             "chm_tin_first",
@@ -313,6 +309,7 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::SetCrs { .. }
             | Operation::StopIf(_)
             | Operation::Nothing { .. }
+            | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
@@ -465,6 +462,10 @@ fn check(stage: &Stage, element: &Value) {
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
+        }
+        Operation::LoadRaster { file, band } => {
+            assert_eq!(*file, Location::parse(text("file")).expect("a location"));
+            assert_eq!(f64::from(*band), number("band", 1.0));
         }
         Operation::Triangulate {
             max_edge,

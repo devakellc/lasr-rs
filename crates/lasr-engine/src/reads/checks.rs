@@ -23,8 +23,9 @@ use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
 use crate::describe::{Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
-use crate::pipeline::{Operation, Pipeline, Stage, StageName, is_coordinate};
+use crate::pipeline::{Operation, Pipeline, ProductKind, Stage, StageName, is_coordinate};
 use crate::plan::{Chunk, box_to_read};
+use crate::raster_file::{RasterFile, Shown, differ};
 use crate::summarise::Summarise;
 
 /// How many times as many points as its area says a chunk of a remote source with
@@ -106,12 +107,14 @@ pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
     })
 }
 
-/// What a stage does to the attributes of points of this schema.
+/// What the stage at a place does to the attributes of points of this schema.
 pub(crate) fn change(
-    stage: &Stage,
+    pipeline: &Pipeline,
+    index: usize,
     schema: &Schema,
     descriptors: Descriptors,
 ) -> Result<Change, lasr_algo::AttributeError> {
+    let stage = &pipeline.stages()[index];
     match stage.operation() {
         Operation::EditAttribute { attribute, .. } => {
             let every_point = stage.filter().is_empty();
@@ -129,6 +132,11 @@ pub(crate) fn change(
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
+        // A matrix moves the points and stores nothing in an attribute.
+        Operation::TransformWith { store_in, .. } if pipeline.moves_by(index).is_none() => {
+            let name = store_in.as_deref().unwrap_or(canonical::Z);
+            attributes::plan_store(schema, name, descriptors)
+        }
         _ => Ok(Change::default()),
     }
 }
@@ -138,9 +146,9 @@ pub(crate) fn change(
 pub(super) fn schemas(pipeline: &Pipeline, read: &Schema) -> Vec<Schema> {
     let mut schema = read.clone();
     let mut all = Vec::with_capacity(pipeline.stages().len());
-    for (index, stage) in pipeline.stages().iter().enumerate() {
+    for index in 0..pipeline.stages().len() {
         all.push(schema.clone());
-        if let Ok(change) = change(stage, &schema, Descriptors::AllRead) {
+        if let Ok(change) = change(pipeline, index, &schema, Descriptors::AllRead) {
             let _ = change.apply_to_schema(&mut schema);
         }
         if let Some(matrix) = pipeline.moves_by(index) {
@@ -166,6 +174,86 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
             chunks,
         }),
         _ => Ok(()),
+    }
+}
+
+/// Checks the raster files against the points: that each meets a chunk, as lasR asks, and
+/// what is known of the CRS and of the grid (ST-15).
+pub(super) fn rasters(
+    plan: &ReadPlan<'_>,
+    warnings: &mut Vec<ReadWarning>,
+) -> Result<(), ReadError> {
+    for (index, file) in plan.rasters.iter().enumerate() {
+        let Some(file) = file else { continue };
+        // Two stages may read one file.
+        for warning in file.warnings().iter().cloned().map(ReadWarning::Source) {
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
+        }
+        let shown = || file.location().to_string();
+        let mut chunks = plan.chunks.iter();
+        let mut comes_to = false;
+        let meets = chunks.any(|chunk| {
+            if plan.stopped_at(&chunk).is_some_and(|stage| stage <= index) {
+                return false;
+            }
+            comes_to = true;
+            let mut areas = plan.raster_areas(index, &chunk, 0.0);
+            areas.any(|area| file.grid().meets(area))
+        });
+        if comes_to && !meets {
+            return Err(ReadError::RasterBeside {
+                stage: name(plan.pipeline, index),
+                file: shown(),
+            });
+        }
+        let mut crs = None;
+        for taker in plan.takers(index) {
+            let makes = plan.pipeline.stages()[taker].operation().links().makes;
+            if makes == Some(ProductKind::Raster)
+                && let Some(reason) = file.grid().beside()
+            {
+                return Err(ReadError::RasterGrid {
+                    stage: name(plan.pipeline, taker),
+                    file: shown(),
+                    reason,
+                });
+            }
+            let of_points = crs_at(plan, taker);
+            let of_points = of_points.as_ref().map(Crs::info);
+            if let (Some(a), Some(b)) = (file.crs(), of_points)
+                && differ(a, b)
+            {
+                crs.get_or_insert((Shown(a).to_string(), Shown(b).to_string()));
+            }
+        }
+        if let Some((of_file, of_points)) = crs {
+            warnings.push(ReadWarning::RasterCrs {
+                stage: name(plan.pipeline, index),
+                file: shown(),
+                of_file,
+                of_points,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The CRS of the points where a stage is: that of the last `set_crs` before it, else of
+/// the first source (DM-39).
+fn crs_at(plan: &ReadPlan<'_>, stage: usize) -> Option<Crs> {
+    let before = plan.pipeline.stages()[..stage].iter().rev();
+    let set = before
+        .map(Stage::operation)
+        .find_map(|operation| match operation {
+            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
+            _ => None,
+        });
+    match set {
+        // One that cannot be read was refused.
+        Some(given) => given.ok().flatten().map(|given| given.crs),
+        None => plan.catalog.crs().cloned(),
     }
 }
 
@@ -543,7 +631,7 @@ fn stages(
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));
         warnings.extend(new.map(ReadWarning::Unread));
-        let change = change(stage, &schema, descriptors).map_err(refused)?;
+        let change = change(plan.pipeline, index, &schema, descriptors).map_err(refused)?;
         let moved = change.apply_to_schema(&mut schema);
         let moved = moved.and_then(|()| match plan.pipeline.moves_by(index) {
             Some(matrix) => matrix.schema(&mut schema),
@@ -650,7 +738,9 @@ pub(super) fn outputs(
 ) -> Result<(Outputs, Claims), ReadError> {
     let of_catalog = plan.catalog.sources().iter().map(|s| s.location());
     let given = plan.pipeline.catalog().files.iter();
-    let mut claims = Claims::new(inputs.iter().chain(given).chain(of_catalog))?;
+    let rasters = plan.rasters.iter().flatten().map(RasterFile::location);
+    let inputs = inputs.iter().chain(given).chain(of_catalog).chain(rasters);
+    let mut claims = Claims::new(inputs)?;
     let mut outputs = Outputs::default();
     for (index, stage) in plan.pipeline.stages().iter().enumerate() {
         let mut files = Vec::new();
