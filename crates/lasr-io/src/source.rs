@@ -500,20 +500,6 @@ impl ByteSources {
         1
     }
 
-    /// Counts a read unit of `source` fetched again after the cache of read
-    /// units dropped it (IO-12, IO-13): only that cache knows it did, and
-    /// it says so here when it asks for the unit again. A source that the
-    /// scheduler of these sources does not serve, a local file among them,
-    /// is not counted.
-    pub fn fetched_again(&self, source: &Arc<dyn ByteSource>) {
-        #[cfg(feature = "remote")]
-        if let Some((scheduler, object)) = crate::scheduler::scheduled(source) {
-            scheduler.refetched(&object);
-        }
-        #[cfg(not(feature = "remote"))]
-        let _ = source;
-    }
-
     /// The I/O counters of the run so far (IO-13), empty until a remote
     /// location is opened.
     pub fn counts(&self) -> IoCounts {

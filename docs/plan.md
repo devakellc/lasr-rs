@@ -449,12 +449,11 @@ What P1-9 leaves:
   `las/records.rs` and two of `las/laz.rs`. What a header takes within them is
   checked since P1-9d, and `MAX_DESCRIPTORS` of `las/extra_bytes.rs` limits
   the descriptors that are read (D166). They do not cover point data: a chunk
-  whose length a table claims is asked for whole, up to 4 GiB, a node of a COPC
-  file as long as its hierarchy claims, up to 2 GiB, checked only against the
-  length of the file and the bytes of the other nodes and pages (`Tree::claim`),
-  and a file without a usable chunk table up to the length that its server
-  gives; P2a-4, which reads batches within a budget, bounds them (EN-22). It
-  must count the units too: a table of 3.3 KB can list 10,000,000 (269 MB).
+  whose length a table claims is asked for whole, up to 4 GiB, and a file
+  without a usable chunk table up to the length that its server gives; P2a-4d
+  bounds them with `ByteSource::max_unit_bytes` (EN-42), as P2a-4c did the nodes
+  of COPC. It must count the units too: a table of 3.3 KB can list 10,000,000
+  (269 MB).
 - P2a-4 and P2a-6. An attribute whose descriptor was not read (D166) cannot be
   named. No stage runs yet, so that nothing asks for one: a condition, a metric
   or a stage that names an attribute the points do not have, of a file that
@@ -739,10 +738,9 @@ What P1-8 leaves to the packages that build on it:
   missing unit, every later `nodes` gives it, and it ends the run (D159).
   Ownership, DM-23 and DM-24 are not applied here.
 - P2a-4. `EptDataset::tiles` hands every read it is asked for to the
-  scheduler. What arrives and is not taken stays within the bound of IO-14, and
-  passes it by the tiles in flight, whose length is not known (reviewed: 1,000
-  tiles of 1 MiB with one taken stopped at 523 MB). The probe tile stays in
-  memory for as long as the dataset; no other tile is kept (IO-12). `nodes` and
+  scheduler. What arrives and is not decoded stays within the bounds of IO-14.
+  The probe tile stays in memory for as long as the dataset; the others are kept
+  by `Units` alone (IO-12, P2a-4c). `nodes` and
   `tiles` wait for the network, on a coordinator thread; `FetchedTile` goes to a
   thread that computes. A tile read by ranges can fail after some of them: the
   caller then drops their points and calls `EptTile::leave_out`, which lists the
@@ -763,33 +761,10 @@ What P1-5 part 2 leaves to the packages that build on it:
   headers with `read`, counted as point data, until it uses
   `read_metadata`. A batch reads local files on the thread that asks it,
   and waits for remote ones: coordinator threads only (EN-19).
-- P2a-4. The read-ahead of IO-14 has its mechanism: the scheduler holds back
-  requests of point data while what readers have not taken from their batches
-  passes `SchedulerSettings::max_held_bytes` (512 MiB), the gate of
-  `Core::start`; P2a-4 extends what is held to the bytes taken and not yet
-  decoded, and orders jobs by chunk, today by submission. The cache of read
-  units (IO-12) counts a unit it fetches again with
-  `ByteSources::fetched_again`. Answers are copied out of merged requests into
-  their own buffers. The cache of metadata gets its bound here
-  (D135, IO-11): 256 MiB, a setting, the longest unused dropped first and
-  fetched again when asked for, nothing of more than a quarter of it kept, and
-  counted for EN-23. The readers of EPT and COPC then give the raw bytes of a
-  page back once it is parsed, as the catalog does with `forget_metadata`, and
-  ask for nothing twice that they gave back. Until then nothing bounds the text
-  of the pages of a remote EPT dataset, and the catalog can open such a dataset
-  already (P1-9): one of 60 pages of 32 MiB kept 1,971 MB (IO-39). A whole
-  object of unknown length, as EPT tiles are first, reserves twice the mean of
-  those received from its host, and what arrives beyond a reservation counts
-  (P1-5e); those that start before anything arrived can still pass the bound, by
-  the limit of requests in flight times the maximum of a tile at most, which
-  P2a-4 counts in the budget. A real bound on what arrives: when what is held
-  and what arrived pass the setting, abort the newest requests and queue them
-  again; the mean stays, for which requests start. And while the gate is shut,
-  `Core::start` looks at every request queued, at each event and under the lock:
-  0.05 ms for 10,000 queued, 0.41 ms for 50,000, 1.4 ms for 100,000 (measured),
-  so that a run of 100,000 tiles with a slow reader would spend a minute or more
-  there (extrapolated); the order by chunk that P2a-4 brings must not scan the
-  queue.
+- P2a-4. The read-ahead of IO-14 had its mechanism here; P2a-4c built the rest:
+  the order by chunk, the bytes held until they are decoded, the bound of what
+  arrives, the caches of IO-11 and IO-12 (what it leaves is below the table of
+  the parts, section 6).
 - P2a-5. The run report prints `ByteSources::counts()`; a failed or
   interrupted run calls `ByteSources::cancel()`, after which a request
   that resolves a name or opens a TCP connection still ends within those
@@ -1070,7 +1045,7 @@ seven parts need only what phase 1 left.
 | P2a-3a | Chunks from the boxes of a catalog: by file, by grid and by query, their order, names and regions (DM-17 to DM-19, D190), the owner of a point and what is kept for the buffer, on the coordinates of the source (DM-20 to DM-23, DM-25, D136), whether any chunk owns a point (DM-24), the buffer of the run from the needs of the stages (EN-15), and the cells of an automatic split from an estimate that is given to it (EN-12). A function of boxes and numbers, which reads nothing | |
 | P2a-4a | The schema of a chunk of several sources: what is converted, what is refused before anything is written, and the conversion of a batch into it (DM-9, D174, D179, D184, D185, IO-40), with `Conversion` made public | |
 | P2a-4b | The pool, the coordinators, admission, the ordered sink with its spill, sums in the order of the chunks, the seed of a chunk, cancelling, panics, and the `platform` module: memory available and used, the limit of a control group, the interrupt signal (EN-18 to EN-25, EN-28, EN-30, EN-41, EN-43, EN-45, AR-5), with a test stage and a test sink | |
-| P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42) | |
+| P2a-4c | What the I/O layer keeps: the bound of the cache of metadata (IO-11, D135), the cache of read units (IO-12), read-ahead in the order of the chunks and a bound on what arrives (IO-14), and the setting that bounds a unit asked for whole on the word of a table, applied to the nodes of COPC (EN-42). Done 2026-12-24 | |
 | P2a-4d | A LAZ file without a usable chunk table read through a cursor, one pass with the memory of one batch (D44), the length of such a file, of a LAZ chunk and of a chunk table bounded (EN-42), and a file opened from the header that the catalog has read (the second step of D74) | |
 | P2a-5a | Output files: names and tags, collisions, temporary names, commit and removal (EN-34 to EN-39), and the types of the run report, the progress and the log files (EN-48, EN-49) | |
 | P2a-6a | The description that a stage gives of itself (6.5), from the pipeline model: attributes read, written, added and removed, buffer need, whether it streams, whether it prevents a split. What the point stages do to one point cloud, as functions of its columns: `filter`, `edit_attribute`, adding and removing attributes and RGB, `set_crs`, the counts and histograms of `summarise` and how those of the chunks are combined, and the removal of marked points (ST-3 to ST-7, DM-10, DM-37, EN-21 within a cloud, EN-29 for each stage) | |
@@ -1083,6 +1058,34 @@ seven parts need only what phase 1 left.
 P2a-7 waits for P2a-5b, and runs its cases `write_las_per_chunk_empty` and
 `write_las_buffer_only_chunk`. P2a-8 waits for P2a-6b and P2a-7. The X and Y of
 the source that a raster needs after a conversion (DM-29) are for P2b-1.
+
+What P2a-4c leaves to the parts that build on it:
+
+- P2a-3b and P2a-4f, the units. `Units::new(reads, chunks)` takes the read units
+  of a run, each once, and for each chunk the indices of those it needs, and
+  hands all remote reads over at once: 100,000 of them cost no scan. The reads
+  come from `CopcFile::reads`, from `EptDataset::read_of`, whose `None` is the
+  probe tile, and for LAZ chunks from `BatchRead::range`. `Units::chunk(i)`
+  gives the units of a chunk as they arrive, on its coordinator thread (EN-19);
+  `Units::skip(i)` says that a chunk is not read, which is needed for a chunk
+  that is left out or done by another way, else what it shares stays in memory.
+  An EPT tile goes through `EptDataset::fetched`, which leaves out what IO-17
+  lets it. The order of the chunks in `chunks` is that of the read-ahead: it is
+  the order in which they start (EN-24).
+- P2a-4f and P2a-4d, the bytes. `UnitBytes` counts as held (IO-14) until it is
+  dropped: a thread of the pool decodes from it and drops it then, and does not
+  keep it with the points. `into_vec` ends the count at once. `Batch` gives them
+  with `next_unit`, and takes a place with `Batch::at`.
+- P2a-4d, the longest unit. `ByteSource::max_unit_bytes` gives the bound of the
+  run for a source, local or remote, and `Error::UnitTooLarge` the error, which
+  names the unit: `CopcFile::nodes` shows how. It is asked before the unit is.
+- P2a-4b, the budget. The engine makes the settings of its `ByteSources` with
+  `SchedulerSettings::with_budget(budget)` and takes `reserved_bytes()` off the
+  budget first (EN-23). What a hostile server can make arrive beyond that is in
+  IO-14. The allocator keeps freed memory on top (OQ-159): P2a-4f measures it.
+- P2a-4e. `IoCounts` has `refetched`, for QR-4, and `stopped`, which the replay
+  should show as 0.
+- P2a-5a. The report gets `Counts::stopped` too.
 
 What P2a-1 leaves to the packages that build on it:
 

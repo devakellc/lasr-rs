@@ -232,3 +232,43 @@ impl fmt::Debug for UnitBytes {
             .finish()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::batch::ReadKind;
+    use crate::location::Location;
+    use crate::memory::MemorySource;
+    use crate::source::ByteSource;
+
+    /// Units that no scheduler serves are read by each chunk that needs them,
+    /// also in a build without network access; a chunk is read once, and one
+    /// that is not there has no unit.
+    #[test]
+    fn local_units_are_read_by_each_chunk() {
+        let bytes: Vec<u8> = (0..100).collect();
+        let name = Location::Local("a.laz".into());
+        let source: Arc<dyn ByteSource> = Arc::new(MemorySource::new(name, bytes.clone()));
+        let read =
+            |start: u64| BatchRead::range(Arc::clone(&source), start..start + 10, ReadKind::Points);
+        // A unit named twice by a chunk is given once.
+        let units = Units::new(
+            vec![read(0), read(10), read(20)],
+            vec![vec![1, 0, 1], vec![2, 1], vec![2]],
+        );
+        for (chunk, wanted) in [(0, vec![0, 1]), (1, vec![1, 2])] {
+            let given = units.chunk(chunk);
+            assert_eq!(given.size_hint(), (2, Some(2)));
+            let mut of_chunk = Vec::new();
+            for (index, read) in given {
+                assert_eq!(read.unwrap().into_vec(), bytes[index * 10..][..10]);
+                of_chunk.push(index);
+            }
+            assert_eq!(of_chunk, wanted);
+            assert_eq!(units.chunk(chunk).count(), 0);
+        }
+        units.skip(2);
+        assert_eq!(units.chunk(2).count() + units.chunk(3).count(), 0);
+        units.skip(9);
+    }
+}

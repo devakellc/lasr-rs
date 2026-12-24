@@ -41,6 +41,8 @@ pub(crate) struct Job<J> {
     given_up: bool,
     /// Its last attempt was stopped: the next is no retry.
     stopped: bool,
+    /// Its attempt in flight was counted as a retry.
+    retried: bool,
 }
 
 /// An attempt in flight: what the rule of the limit looks at (IO-6). The
@@ -222,6 +224,7 @@ impl<J> Core<J> {
             flight: None,
             given_up: false,
             stopped: false,
+            retried: false,
         });
         ticket
     }
@@ -294,7 +297,8 @@ impl<J> Core<J> {
         let mut job = self.ready.remove(need)?;
         let counts = self.counts(&job.host, job.kind);
         counts.waiting += now.saturating_duration_since(job.since);
-        if job.attempts > 0 && !job.stopped {
+        job.retried = job.attempts > 0 && !job.stopped;
+        if job.retried {
             counts.retries += 1;
         }
         job.stopped = false;
@@ -315,7 +319,7 @@ impl<J> Core<J> {
     /// longer in flight, and a retry that was not made is not counted.
     pub(crate) fn release(&mut self, mut job: Job<J>) -> J {
         self.land(&mut job);
-        if job.attempts > 1 {
+        if job.retried {
             self.counts(&job.host, job.kind).retries -= 1;
         }
         job.data
@@ -839,6 +843,10 @@ mod tests {
         }
         let counts = core.hosts_at(later)[&host()].points;
         assert_eq!((counts.retries, counts.stopped), (1, 3));
+        // One given back unmade takes off no retry that was not counted.
+        let job = core.start(later, |_| Gate::Start).unwrap();
+        core.release(job);
+        assert_eq!(core.hosts_at(later)[&host()].points.retries, 1);
     }
 
     /// The requests of a reader that goes are withdrawn, wherever they wait,
@@ -887,7 +895,7 @@ mod tests {
 
     /// What makes the end of an interval matter (IO-6): a request that waits
     /// for a place, also at the ceiling, where a slow link must still lower
-    /// the limit; not one held back by the bytes readers have not taken
+    /// the limit; not one held back by the bytes not decoded yet
     /// (IO-14), nor one to drop, which no place would help. The scheduler
     /// wakes at the end of such an interval, and the others change nothing.
     #[test]
