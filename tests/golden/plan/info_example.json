@@ -1,0 +1,15 @@
+{
+  "attributes": {"decoded":[],"left_out":[]},
+  "buffer": 0.0,
+  "chunks": [
+    {"bounds":[339002.88899999997,5248000.001,339015.11600000004,5248001.244],"buffer_sources":[],"circle":null,"error":null,"estimate":null,"index":0,"name":"Example","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"}
+  ],
+  "estimate": {"bytes":0,"bytes_once":0,"chunks_over_memory":0,"largest_memory":null,"points_decoded":0,"points_kept":0},
+  "kept_whole_by": null,
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "no_points",
+  "sources": [
+    {"kind":"las","location":"lasr/Example.las","point_count":30}
+  ],
+  "threads": 1
+}

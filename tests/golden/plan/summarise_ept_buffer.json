@@ -1,0 +1,30 @@
+{
+  "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","R","G","B","EdgeOfFlightline","ScanDirectionFlag","Keypoint","Overlap"]},
+  "buffer": 10.0,
+  "chunks": [
+    {"bounds":[273357.1447,5274600.0,273400.0,5274642.848],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":55167,"memory":305290,"points_decoded":11041,"points_kept":1511},"index":0,"name":"ept_0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273400.0,5274600.0,273500.0,5274642.848],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":171616,"memory":663418,"points_decoded":34347,"points_kept":3749},"index":1,"name":"ept_1","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273500.0,5274600.0,273600.0,5274642.848],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":171616,"memory":771412,"points_decoded":34347,"points_kept":6925},"index":2,"name":"ept_2","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273600.0,5274600.0,273642.8565,5274642.848],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":116449,"memory":644425,"points_decoded":23306,"points_kept":3190},"index":3,"name":"ept_3","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273357.1447,5274500.0,273400.0,5274600.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":149131,"memory":555987,"points_decoded":29847,"points_kept":3633},"index":4,"name":"ept_4","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273400.0,5274500.0,273500.0,5274600.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":366759,"memory":839098,"points_decoded":73403,"points_kept":8916},"index":5,"name":"ept_5","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273500.0,5274500.0,273600.0,5274600.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":366759,"memory":1066285,"points_decoded":73403,"points_kept":15598},"index":6,"name":"ept_6","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273600.0,5274500.0,273642.8565,5274600.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":217628,"memory":779558,"points_decoded":43556,"points_kept":7165},"index":7,"name":"ept_7","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273357.1447,5274400.0,273400.0,5274500.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":149131,"memory":624359,"points_decoded":29847,"points_kept":5644},"index":8,"name":"ept_8","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273400.0,5274400.0,273500.0,5274500.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":366759,"memory":976297,"points_decoded":73403,"points_kept":12951},"index":9,"name":"ept_9","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273500.0,5274400.0,273600.0,5274500.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":366759,"memory":1023192,"points_decoded":73403,"points_kept":14330},"index":10,"name":"ept_10","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273600.0,5274400.0,273642.8565,5274500.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":217628,"memory":752636,"points_decoded":43556,"points_kept":6373},"index":11,"name":"ept_11","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273357.1447,5274357.144,273400.0,5274400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":93964,"memory":520004,"points_decoded":18806,"points_kept":2574},"index":12,"name":"ept_12","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273400.0,5274357.144,273500.0,5274400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":195143,"memory":665678,"points_decoded":39056,"points_kept":5882},"index":13,"name":"ept_13","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273500.0,5274357.144,273600.0,5274400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":195143,"memory":678392,"points_decoded":39056,"points_kept":6256},"index":14,"name":"ept_14","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"},
+    {"bounds":[273600.0,5274357.144,273642.8565,5274400.0],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":101179,"memory":559933,"points_decoded":20250,"points_kept":2772},"index":15,"name":"ept_15","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"}
+  ],
+  "estimate": {"bytes":3300831,"bytes_once":366759,"chunks_over_memory":0,"largest_memory":1066285,"points_decoded":660627,"points_kept":107470},
+  "kept_whole_by": "stage 3, 'summarise': it returns a value for each chunk",
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "loaded",
+  "sources": [
+    {"kind":"ept","location":"lasr/ept-test-multi/ept.json","point_count":73403}
+  ],
+  "threads": 1
+}

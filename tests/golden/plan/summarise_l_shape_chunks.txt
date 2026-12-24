@@ -1,0 +1,35 @@
+mode         loaded, each chunk in memory at once
+threads      1
+memory       4.0 GiB, of which 3.0 GiB for chunks
+buffer       0
+sources      3
+chunks       4
+  whole      4: stage 3, 'summarise': it returns a value for each chunk
+attributes   X, Y, Z, Intensity, ReturnNumber, NumberOfReturns, Classification, Synthetic, Withheld
+left out     UserData, PointSourceID, ScanAngle, gpstime, EdgeOfFlightline, ScanDirectionFlag, Keypoint
+estimate
+  decoded    462 points
+  kept       196 points
+  read       12.6 KiB
+  once       5.4 KiB, what chunks share counted once
+  memory     5.2 KiB at most for a chunk, nw_0
+chunk 0, nw_0
+  x          1000.5 to 1020
+  y          2020 to 2038
+  sources    1
+  points     67, in 5.2 KiB of memory
+chunk 1, ne_1
+  x          1020 to 1038.5
+  y          2020 to 2038
+  sources    2
+  points     65, in 5.2 KiB of memory
+chunk 2, nw_2
+  x          1000.5 to 1020
+  y          2000.5 to 2020
+  sources    1
+  points     0, in 3.0 KiB of memory
+chunk 3, se_3
+  x          1020 to 1038.5
+  y          2000.5 to 2020
+  sources    3
+  points     64, in 5.1 KiB of memory

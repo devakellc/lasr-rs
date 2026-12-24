@@ -1,0 +1,15 @@
+{
+  "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","EdgeOfFlightline","ScanDirectionFlag","Keypoint","Overlap"]},
+  "buffer": 5.0,
+  "chunks": [
+    {"bounds":[500019.0,4400013.0,500025.0,4400019.0],"buffer_sources":[],"circle":[500022.0,4400016.0,3.0],"error":null,"estimate":{"bytes":90060,"memory":172024,"points_decoded":3002,"points_kept":821},"index":0,"name":"dataset_0","piece":null,"sources":[0],"stopped_at":null,"whole":"stage"}
+  ],
+  "estimate": {"bytes":90060,"bytes_once":90060,"chunks_over_memory":0,"largest_memory":172024,"points_decoded":3002,"points_kept":821},
+  "kept_whole_by": "stage 2, 'reader': it keeps the first points of each chunk",
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "loaded",
+  "sources": [
+    {"kind":"las","location":"synthetic/pdrf6/dataset.las","point_count":3002}
+  ],
+  "threads": 1
+}

@@ -1,0 +1,15 @@
+{
+  "attributes": {"decoded":["X","Y","Z","Intensity","ReturnNumber","NumberOfReturns","Classification","Synthetic","Withheld"],"left_out":["UserData","PointSourceID","ScanAngle","ScannerChannel","gpstime","EdgeOfFlightline","ScanDirectionFlag","Keypoint","Overlap"]},
+  "buffer": 0.0,
+  "chunks": [
+    {"bounds":[500016.0,4400000.02,500047.99,4400031.99],"buffer_sources":[],"circle":null,"error":null,"estimate":{"bytes":27391,"memory":150144,"points_decoded":2914,"points_kept":2914},"index":0,"name":"dataset","piece":null,"sources":[0],"stopped_at":null,"whole":"mode"}
+  ],
+  "estimate": {"bytes":27391,"bytes_once":27391,"chunks_over_memory":0,"largest_memory":150144,"points_decoded":2914,"points_kept":2914},
+  "kept_whole_by": null,
+  "memory": {"budget":4294967296,"chunks":3221225472},
+  "mode": "streaming",
+  "sources": [
+    {"kind":"copc","location":"synthetic/pdrf6/dataset.copc.laz","point_count":3002}
+  ],
+  "threads": 1
+}
