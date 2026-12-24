@@ -33,6 +33,7 @@ mod window;
 
 use std::collections::HashMap;
 use std::f64::consts::SQRT_2;
+use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -49,6 +50,7 @@ use crate::output::Claims;
 use crate::pipeline::{Matrix, Operation, Pipeline, Query, Stage, StageName, StopCondition};
 use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use crate::raster_file::{Area, RasterFile, RasterWindow, moved};
+use crate::runner::at_once;
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -86,6 +88,9 @@ pub struct ReadSettings {
     /// Whether pages of a COPC hierarchy may be missing (`--allow-missing`,
     /// IO-17). An EPT dataset was told when the catalog was built.
     pub allow_missing: bool,
+    /// The threads of the pool of the run, by which it is told how many chunks can run
+    /// side by side; `None` for one chunk after the other.
+    pub threads: Option<NonZeroUsize>,
 }
 
 /// Why a chunk is whole (EN-12).
@@ -554,12 +559,12 @@ impl<'c> ReadPlan<'c> {
         warnings
     }
 
-    /// The bytes of the strips and tiles of a raster file that chunks can use again. Of a
-    /// run by grid, those that a row of chunks meets are needed: a strip runs through all
-    /// of them, and the next row meets the last ones again. With less, they are gone
-    /// before they are asked for. Chunks by file or by query have no rows, and what they
-    /// need is told by their order ([`reuse::needed`]). Twice what the highest chunk and
-    /// the breadth of all meet is enough for chunks of two rows at once.
+    /// The bytes of the strips and tiles of a raster file that chunks can use again. What
+    /// they need is told by their order and by how many run at once ([`reuse::needed`]).
+    /// Of a run by grid, those that a row of chunks meets are needed at least: a strip runs
+    /// through all of them, and the next row meets the last ones again. With less, they
+    /// are gone before they are asked for. Twice what the highest chunk and the breadth of
+    /// all meet is enough for chunks of two rows at once.
     fn blocks(&self, stage: usize) -> Blocks {
         let Some(file) = &self.rasters[stage] else {
             return Blocks::default();
@@ -575,22 +580,25 @@ impl<'c> ReadPlan<'c> {
             count += 1;
             rows = rows.max(down.end - down.start);
             (west, east) = (west.min(across.start), east.max(across.end));
-            if !is_grid {
-                read.push(file.blocks_of(&window));
-            }
+            read.push(file.blocks_of(&window));
         }
         // One chunk reads each strip and tile once.
         if count < 2 {
             return Blocks::default();
         }
         let row = file.store_for(rows, east - west);
-        // Where they are too many to tell, a row stands for it.
-        let is_told = !is_grid && row > 0;
-        let needed = is_told.then(|| reuse::needed(&read)).flatten();
-        let least = needed.map_or(row, |blocks| {
-            // One cell is in one of them.
-            blocks.saturating_mul(file.store_for(1, 1))
-        });
+        let at_once = self
+            .settings
+            .threads
+            .map_or(1, |threads| at_once(threads).get());
+        let needed = (row > 0).then(|| reuse::needed(&read, at_once)).flatten();
+        // One cell is in one of them.
+        let needed = needed.map(|blocks| blocks.saturating_mul(file.store_for(1, 1)));
+        let least = match needed {
+            Some(needed) if !is_grid => needed,
+            // Where they are too many to tell, a row stands for it.
+            _ => row.max(needed.unwrap_or(0)),
+        };
         Blocks {
             least,
             most: row.saturating_mul(2).max(least),

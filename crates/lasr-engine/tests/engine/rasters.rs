@@ -1,6 +1,7 @@
 //! `load_raster` (EN-33, ST-15), taken by a stage of the tests.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
@@ -740,16 +741,20 @@ fn a_row_of_chunks_has_its_tiles_kept_or_the_plan_warns() {
     std::fs::write(&path, deflated(80, 0.0125, [990.0, 2110.0])).unwrap();
     let taken = json!({"algoname": "transform_with", "connect": "r"});
     let stages = json!([load(&path, 1), taken]);
-    let of = |chunk: u32, budget: u64| {
+    let planned = |chunk: u32, budget: u64, threads: usize| {
         let input = Input::new(&tiles(), &json!({"chunk": chunk}), &stages);
         let mut http = HttpSettings::default();
         http.scheduler = http.scheduler.with_budget(budget);
         let sources = ByteSources::new(http, Environment::default());
-        let settings = ReadSettings::default();
+        let settings = ReadSettings {
+            threads: NonZeroUsize::new(threads),
+            ..ReadSettings::default()
+        };
         let plan = ReadPlan::new(&input.pipeline, &input.catalog, &sources, settings, &[]).unwrap();
         let told: Vec<_> = plan.warnings().iter().map(ToString::to_string).collect();
         (plan.raster(1).unwrap().store_memory(), told)
     };
+    let of = |chunk, budget| planned(chunk, budget, 0);
     let mib = 1 << 20;
     let (large, told) = of(50, 64 << 30);
     assert_eq!(told, Vec::<String>::new());
@@ -768,6 +773,13 @@ fn a_row_of_chunks_has_its_tiles_kept_or_the_plan_warns() {
         told.ends_with(&format!("`--memory {}M` has room", enough / mib)),
         "{told}"
     );
+    // Two chunks at once for each thread: 8 are both rows of chunks.
+    let (more, told) = planned(50, 64 << 30, 4);
+    assert!(
+        more > large + large / 4 && told.is_empty(),
+        "{more} {told:?}"
+    );
+    assert_eq!(planned(50, enough, 4).1.len(), 1);
     // By file, two chunks share the tiles at their common edge alone: hardly any is
     // unpacked again, whatever is kept.
     let (kept, told) = of(0, 1 << 30);

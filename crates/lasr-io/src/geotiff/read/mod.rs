@@ -303,7 +303,8 @@ impl GeoTiff {
     /// For chunks side by side that are read one after the other, each strip or
     /// tile is unpacked once with the rows of a chunk, its buffer included, and the
     /// columns of the whole row of chunks. When several are read at once, some may
-    /// be of the next row of chunks already: twice as much is enough then.
+    /// be of the next row of chunks already: twice as much is enough then, unless more
+    /// are read at once than a row has.
     pub fn store_for(&self, rows: u32, cols: u32) -> u64 {
         if self.codec == Codec::None || rows == 0 || cols == 0 {
             return 0;
