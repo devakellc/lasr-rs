@@ -53,6 +53,16 @@ impl Cell {
         ]
     }
 
+    /// Whether it owns a place of a closed rectangle, by the rule for points
+    /// (DM-21): one that only touches its east or its south edge has none.
+    pub(super) fn owns_of(&self, [west, south, east, north]: Edges) -> bool {
+        let [from_x, above_y, before_x, to_y] = self.without_end();
+        let x = west.max(from_x);
+        let y = north.min(to_y);
+        // An outer side is infinite, and every number is before it.
+        x <= east && x < before_x && y >= south && y > above_y
+    }
+
     /// Its edges, those of what was cut on the outer sides.
     pub(super) fn within(&self, whole: Edges) -> Edges {
         std::array::from_fn(|i| self.0[i].unwrap_or(whole[i]))

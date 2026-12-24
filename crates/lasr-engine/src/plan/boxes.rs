@@ -17,7 +17,16 @@ pub(super) type Edges = [f64; 4];
 /// Whether two closed rectangles touch, edges included, as lasR tests it
 /// (`FileCollectionIndex::get_overlaps`).
 pub(super) fn touch(a: Edges, b: Edges) -> bool {
+    #[cfg(test)]
+    TESTED.with(|n| n.set(n.get() + 1));
     a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1]
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The boxes that [`touch`] has looked at in this thread, by which the tests
+    /// tell a search from a list.
+    pub(super) static TESTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// The edges of a box.

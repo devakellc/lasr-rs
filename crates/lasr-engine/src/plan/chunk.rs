@@ -57,8 +57,11 @@ impl Core {
 pub struct ChunkSource {
     /// Its place in the catalog.
     pub index: usize,
-    /// Whether the chunk owns points of it, by its declared box; else it is
-    /// read for the buffer. Of a source read for the buffer, the chunk still
+    /// Whether the chunk can own points of it that lie in its declared box, by
+    /// the rule for points: a source whose box only touches an edge that belongs
+    /// to the next chunk has none (DM-21). Else it is read for the buffer. The
+    /// first source for which this holds gives the chunk its schema and scale
+    /// (DM-9). Of a source read for the buffer, the chunk still
     /// owns the points outside the declared box that lie in its square or its
     /// query (DM-24): [`Chunk::test`] decides, not this.
     pub core: bool,
@@ -145,8 +148,10 @@ impl Chunk {
     }
 
     /// The sources it reads, in reading order (FX-16): that of a chunk by file
-    /// first, then the others in catalog order. The first gives the schema and
-    /// the scale (DM-9, DM-14).
+    /// first, then the others in catalog order. The schema and the scale are
+    /// those of the first that is not read for the buffer only
+    /// ([`ChunkSource::core`]), or of the first when there is none, unless the
+    /// run writes a merged file (DM-9, DM-14).
     pub fn sources(&self) -> &[ChunkSource] {
         &self.sources
     }
@@ -333,8 +338,10 @@ impl Chunks {
                 sources
             }
             Cut::Grid { lattice, squares } => {
-                let square = lattice.cell_of(squares[index as usize]).without_end();
-                list(grown(square, reach), &|source| touch(square, source))
+                let cell = lattice.cell_of(squares[index as usize]);
+                list(grown(cell.without_end(), reach), &|source| {
+                    cell.owns_of(source)
+                })
             }
             Cut::Query { queries, .. } => {
                 let query = &queries[index as usize];
@@ -422,6 +429,14 @@ impl Chunks {
             let within = boxed(piece.cell.within(edges(&whole)));
             chunk.core = within.map_or(Core::Empty, Core::Rectangle);
             chunk.kept = around(chunk.core);
+            // Of its own source the piece of a file owns what lies in the box and
+            // beyond; the piece of a query only what the query holds.
+            if let Some(Query::Rectangle(area)) = chunk.query {
+                for source in &mut chunk.sources {
+                    let held = shared(edges(&area), edges(&self.sources[source.index].bounds));
+                    source.core &= piece.cell.owns_of(held);
+                }
+            }
             // By file, the neighbours that the piece does not reach have none
             // of its points. A query keeps every source: it owns their points
             // outside their declared boxes, and the pieces must own them too.
