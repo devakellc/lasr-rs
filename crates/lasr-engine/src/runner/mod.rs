@@ -62,7 +62,7 @@ mod sink;
 mod spill;
 mod stop;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -745,6 +745,13 @@ impl Chunk<'_> {
     pub fn needs(&self, bytes: u64) {
         if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
             *own = bytes.max(*own);
+        }
+    }
+
+    /// It took so many bytes that no estimate knew of, beside all others.
+    pub(crate) fn needs_more(&self, bytes: u64) {
+        if let Some(own) = lock(&self.shared.running).get_mut(&self.place) {
+            *own = own.saturating_add(bytes);
         }
     }
 

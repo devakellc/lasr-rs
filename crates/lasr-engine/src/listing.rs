@@ -500,6 +500,7 @@ fn why_kept(why: KeepsChunks) -> &'static str {
     match why {
         KeepsChunks::FilePerChunk => "it writes a file for each chunk",
         KeepsChunks::ValuePerChunk => "it returns a value for each chunk",
+        KeepsChunks::Moved => "it comes after a matrix, and runs over one chunk alone",
         KeepsChunks::BufferOfChunk => "it writes the buffer of each chunk to one file",
         KeepsChunks::StopIf => "it tests the index or the box of each chunk",
         KeepsChunks::Head => "it keeps the first points of each chunk",

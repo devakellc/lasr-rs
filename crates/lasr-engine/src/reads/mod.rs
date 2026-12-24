@@ -34,7 +34,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_core::cloud::MAX_POINTS;
-use lasr_core::{BoundingBox, Schema};
+use lasr_core::{BoundingBox, Crs, CrsKind, Schema};
 use lasr_io::copc::MissingPages;
 use lasr_io::ept::EptQuery;
 use lasr_io::las::Region;
@@ -43,7 +43,7 @@ use lasr_io::{ByteSources, Catalog, ChunkSchema, ChunkSource, Location, SourceKi
 use crate::describe::{Description, Files, KeepsChunks, Product, describe};
 use crate::output::Claims;
 use crate::pipeline::{Operation, Pipeline, Query, Stage, StageName, StopCondition};
-use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split};
+use crate::plan::{Buffer, Chunk, Chunks, Cutting, Need, Source, Split, add_up};
 use share::{Density, edges};
 
 pub use attributes::Decoded;
@@ -212,6 +212,73 @@ fn queries(pipeline: &Pipeline) -> &[Query] {
     found.unwrap_or_default()
 }
 
+/// The buffer that each stage needs, with that of the stages that it reads from
+/// (EN-15, ST-10).
+/// `latitude` is that farthest from the equator, should the coordinates be angles.
+fn needs(
+    pipeline: &Pipeline,
+    crs: Option<&Crs>,
+    latitude: f64,
+    descriptions: &[Description],
+) -> Vec<Need> {
+    let by_area = queries(pipeline).is_empty();
+    // Of the CRS of the first source (DM-39), or of a `set_crs`.
+    let mut crs = crs.cloned();
+    let mut own = Vec::with_capacity(descriptions.len());
+    for (stage, description) in pipeline.stages().iter().zip(descriptions) {
+        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+            // One that cannot be read was refused.
+            let given = Crs::given(*epsg, wkt.as_deref());
+            crs = given.ok().flatten().map(|given| given.crs);
+        }
+        let factor = metres_of_unit(crs.as_ref(), latitude);
+        own.push(description.buffer.map(|need| Need {
+            distance: match by_area {
+                true => need.by_area,
+                false => need.by_query,
+            } + need.metres / factor,
+            cell: need.cell,
+        }));
+    }
+    add_up(&own, |stage| pipeline.connection(stage))
+}
+
+/// The metres in one unit of the coordinates: of a geographic CRS those of a degree of
+/// longitude at this latitude, which are fewer than those of one of latitude (D309). A
+/// CRS without a known unit counts as metres (D253).
+fn metres_of_unit(crs: Option<&Crs>, latitude: f64) -> f64 {
+    let info = crs.map(Crs::info);
+    if info.is_some_and(|info| info.horizontal_kind == Some(CrsKind::Geographic)) {
+        return 111_320.0 * latitude.abs().min(89.0).to_radians().cos();
+    }
+    let unit = info.and_then(|info| info.linear_unit.as_ref());
+    unit.map_or(1.0, |unit| unit.factor)
+}
+
+/// The Y farthest from 0 in the box of a run: of the sources, or of the queries where
+/// they reach less far.
+fn farthest_y(catalog: &Catalog, queries: &[Query]) -> f64 {
+    let of = |b: &BoundingBox| b.ymin().abs().max(b.ymax().abs());
+    let of_sources = catalog.sources().iter().map(|s| of(&s.bounds()));
+    let of_sources = of_sources.fold(0.0, f64::max);
+    let of_queries = queries.iter().map(|query| match query {
+        Query::Circle { y, radius, .. } => y.abs() + radius,
+        Query::Rectangle(bounds) => of(bounds),
+    });
+    of_queries
+        .reduce(f64::max)
+        .map_or(of_sources, |of_queries| of_queries.min(of_sources))
+}
+
+/// Whether a need in metres takes its unit from the CRS of the catalog: that of a stage
+/// before every `set_crs`.
+fn converts_by_catalog(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
+    let all = pipeline.stages().iter().zip(descriptions);
+    let mut before =
+        all.take_while(|(stage, _)| !matches!(stage.operation(), Operation::SetCrs { .. }));
+    before.any(|(_, d)| d.buffer.is_some_and(|need| need.metres > 0.0))
+}
+
 /// The depth limit of the reader (IO-35).
 fn depth(pipeline: &Pipeline) -> Option<u32> {
     let mut stages = pipeline.stages().iter();
@@ -260,6 +327,18 @@ impl<'c> ReadPlan<'c> {
         inputs: &[Location],
     ) -> Result<Self, ReadError> {
         let descriptions = describe(pipeline);
+        Self::of(pipeline, catalog, sources, settings, inputs, descriptions)
+    }
+
+    /// As [`new`](Self::new), for stages described like this.
+    fn of(
+        pipeline: &'c Pipeline,
+        catalog: &'c Catalog,
+        sources: &'c ByteSources,
+        settings: ReadSettings,
+        inputs: &[Location],
+        descriptions: Vec<Description>,
+    ) -> Result<Self, ReadError> {
         let mut warnings = Vec::new();
         checks::crs(pipeline, &mut warnings)?;
         let mut of_points = pipeline.stages().iter().zip(&descriptions);
@@ -277,15 +356,12 @@ impl<'c> ReadPlan<'c> {
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            let needs = descriptions.iter().filter_map(|d| d.buffer);
-            let needs = needs.map(|need| Need {
-                distance: if queries.is_empty() {
-                    need.by_area
-                } else {
-                    need.by_query
-                },
-                cell: need.cell,
-            });
+            // A VPC may leave the CRS to the file (DM-39).
+            if converts_by_catalog(pipeline, &descriptions) {
+                catalog.fill_those(sources, |index| index == 0)?;
+            }
+            let latitude = farthest_y(catalog, queries);
+            let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
             Buffer::new(options.buffer, needs)?
         };
         let cutting = Cutting {
@@ -324,6 +400,7 @@ impl<'c> ReadPlan<'c> {
                 let first = plan.chunks.iter().find(|chunk| plan.reads(chunk));
                 plan.of_run = first.map(|chunk| Self::first_of(&chunk));
             }
+            checks::after_matrix(&plan)?;
             checks::chunks(&plan, &mut warnings)?;
             plan.close();
         }
@@ -406,7 +483,9 @@ impl<'c> ReadPlan<'c> {
             | Operation::RemoveAttributes(_)
             | Operation::KeepAttributes(_)
             | Operation::AddRgb
-            | Operation::RemoveRgb => false,
+            | Operation::RemoveRgb
+            | Operation::LoadMatrix { .. }
+            | Operation::TransformWith { .. } => false,
         })
     }
 
@@ -873,12 +952,15 @@ impl<'c> ReadPlan<'c> {
         // is converted.
         let decoding = reads.largest_bytes as f64 + reads.largest_points as f64 * per_point;
         let schemas = checks::schemas(self.pipeline, schema.schema());
-        let mut per_area = 0.0;
+        let (mut per_area, mut products) = (0.0, 0.0);
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         for (schema, d) in schemas.iter().zip(&self.descriptions).take(stopped) {
             per_point = per_point.max(width(schema) + d.memory.for_schema(schema));
             per_area += d.memory.per_area;
+            products += d.memory.product_per_point;
         }
+        // They stay, whichever stage needs most.
+        per_point += products;
         let points = match self.mode {
             Mode::NoPoints => 0.0,
             Mode::Streaming => reads.largest_points as f64,
@@ -904,7 +986,144 @@ impl<'c> ReadPlan<'c> {
 
 #[cfg(test)]
 mod tests {
-    use super::whole_number;
+    use super::{ReadPlan, ReadSettings, needs, whole_number};
+    use crate::describe::{BufferNeed, describe};
+    use crate::pipeline;
+    use crate::runner::tests::Directory;
+    use lasr_core::Crs;
+    use lasr_io::{ByteSources, Catalog, Environment, HttpSettings};
+
+    /// EN-24: the products of all stages stay until the chunk ends, whichever stage
+    /// needs most beside the points.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads a file")]
+    fn the_products_of_a_chunk_count_in_its_estimate() {
+        let file = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/data/lasr/Example.las"
+        );
+        let text = serde_json::json!({"pipeline": [
+            {"algoname": "build_catalog", "files": [file]}, {"algoname": "reader"},
+            {"algoname": "summarise", "metrics": ["z_max"]}, {"algoname": "filter"},
+        ]});
+        let pipeline = pipeline::read(text.to_string().as_bytes())
+            .unwrap()
+            .pipeline;
+        let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+        let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+        let settings = ReadSettings::default();
+        let mut plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+        let of = |plan: &ReadPlan<'_>| {
+            let estimate = plan.units(&plan.chunks().get(0).unwrap()).unwrap().estimate;
+            (estimate.memory, estimate.reads.kept as u64)
+        };
+        let (before, points) = of(&plan);
+        plan.descriptions[1].memory.product_per_point = 100.0;
+        plan.descriptions[2].memory.product_per_point = 10.0;
+        assert!(points > 0);
+        assert_eq!(of(&plan).0, before + 110 * points);
+    }
+
+    /// D253: a fixed need is a length in metres, in the unit of the CRS where the stage
+    /// is. D309: of degrees, those of longitude at the latitude farthest from the equator.
+    #[test]
+    fn a_need_in_metres_is_converted_to_the_unit_of_the_points() {
+        let text = br#"{"pipeline":[{"algoname":"build_catalog","files":["a.las"]},
+            {"algoname":"reader"},{"algoname":"info"},{"algoname":"set_crs","epsg":2949},
+            {"algoname":"info"}]}"#;
+        let pipeline = pipeline::read(text).unwrap().pipeline;
+        let mut descriptions = describe(&pipeline);
+        for at in [1, 3] {
+            descriptions[at].buffer = Some(BufferNeed {
+                by_area: 1.0,
+                ..BufferNeed::of_metres(20.0)
+            });
+        }
+        // Geographic, at 60 degrees and beyond the pole; without a CRS; US survey feet.
+        let feet = 20.0 * 3937.0 / 1200.0;
+        let pole = 20.0 / (111_320.0 * 89.0_f64.to_radians().cos());
+        for (epsg, latitude, first) in [
+            (Some(4326), 0.0, 20.0 / 111_320.0),
+            (Some(4326), 60.0, 40.0 / 111_320.0),
+            (Some(4326), -60.0, 40.0 / 111_320.0),
+            (Some(4326), 5e6, pole),
+            (None, 60.0, 20.0),
+            (Some(2229), 60.0, feet),
+        ] {
+            let crs = epsg.map(|code| Crs::given(Some(code), None).unwrap().unwrap().crs);
+            let needs = needs(&pipeline, crs.as_ref(), latitude, &descriptions);
+            assert!(
+                (needs[1].distance - first - 1.0).abs() < 1e-9,
+                "{epsg:?} {needs:?}"
+            );
+            assert_eq!(needs[3].distance, 21.0);
+            assert_eq!(needs[2].distance, 0.0);
+        }
+    }
+
+    /// A VPC that declares no CRS has its first file opened for the unit of a need in
+    /// metres, though no chunk reads it (DM-39), and for no other need.
+    #[test]
+    #[cfg_attr(miri, ignore = "reads files")]
+    fn the_unit_of_a_vpc_is_that_of_its_first_file() {
+        let folder = Directory::new("unit-of-a-vpc");
+        let broken = folder.0.join("broken.las");
+        std::fs::write(&broken, "no LAS file").unwrap();
+        let data = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/data/synthetic");
+        let geographic = format!("{data}/crs/geotiff_geographic.las");
+        let text = std::fs::read_to_string(format!("{data}/edges/tiles.vpc")).unwrap();
+        // The buffer of a run over the second file, or its error.
+        let buffer = |first: &str, metres: f64, stages: &[&str]| {
+            let mut vpc: serde_json::Value = serde_json::from_str(&text).unwrap();
+            let files = [
+                (first.to_owned(), [150.0, 59.0, 151.0, 60.0]),
+                (format!("{data}/crs/none.las"), [20.0, 40.0, 21.0, 45.0]),
+            ];
+            for (k, (file, [x0, y0, x1, y1])) in files.into_iter().enumerate() {
+                let feature = &mut vpc["features"][k];
+                feature["assets"]["data"]["href"] = file.into();
+                feature["properties"]["proj:bbox"] = [x0, y0, 0.0, x1, y1, 1000.0].into();
+            }
+            let path = folder.0.join("two.vpc");
+            std::fs::write(&path, vpc.to_string()).unwrap();
+            let mut all = vec![
+                serde_json::json!({"algoname": "build_catalog", "files": [path]}),
+                serde_json::json!({"algoname": "reader", "xmin": [20], "ymin": [40],
+                    "xmax": [21], "ymax": [45]}),
+            ];
+            all.extend(stages.iter().map(|name| match *name {
+                "set_crs" => serde_json::json!({"algoname": "set_crs", "epsg": 2229}),
+                name => serde_json::json!({"algoname": name}),
+            }));
+            let text = serde_json::json!({ "pipeline": all }).to_string();
+            let pipeline = pipeline::read(text.as_bytes()).unwrap().pipeline;
+            let mut descriptions = describe(&pipeline);
+            let at = stages.iter().position(|name| *name == "filter").unwrap() + 1;
+            descriptions[at].buffer = Some(BufferNeed {
+                by_query: 0.5,
+                ..BufferNeed::of_metres(metres)
+            });
+            let sources = ByteSources::new(HttpSettings::default(), Environment::default());
+            let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+            let settings = ReadSettings::default();
+            let plan = ReadPlan::of(&pipeline, &catalog, &sources, settings, &[], descriptions);
+            plan.map(|plan| plan.chunks().buffer().width())
+                .map_err(|error| error.to_string())
+        };
+        let near = |found: Result<f64, String>, expected: f64| {
+            let found = found.unwrap();
+            assert!((found - expected).abs() < 1e-9, "{found} {expected}");
+        };
+        // The query ends at 45 degrees, the files at 60.
+        let degrees = 20.0 / (111_320.0 * 45.0_f64.to_radians().cos());
+        near(buffer(&geographic, 20.0, &["filter"]), 0.5 + degrees);
+        let feet = 20.0 * 3937.0 / 1200.0;
+        let broken = broken.to_str().unwrap();
+        near(buffer(broken, 20.0, &["set_crs", "filter"]), 0.5 + feet);
+        near(buffer(broken, 0.0, &["filter"]), 0.5);
+        let error = buffer(broken, 20.0, &["filter", "set_crs"]).unwrap_err();
+        assert!(error.contains("broken.las"), "{error}");
+    }
 
     #[test]
     fn what_is_no_number_is_the_largest() {

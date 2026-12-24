@@ -16,6 +16,27 @@ pub struct Need {
     pub cell: f64,
 }
 
+/// Adds to the need of each stage that of the stage whose product it takes, which
+/// `connection` gives by its place, always an earlier one: a raster of 1 m made of a
+/// triangulation needs what both need (ST-10). `None` is a stage without a need of its
+/// own.
+pub fn add_up(own: &[Option<Need>], connection: impl Fn(usize) -> Option<usize>) -> Vec<Need> {
+    let none = Need {
+        distance: 0.0,
+        cell: 0.0,
+    };
+    let mut all: Vec<Need> = Vec::with_capacity(own.len());
+    for (stage, own) in own.iter().enumerate() {
+        let from = connection(stage).and_then(|from| all.get(from)).copied();
+        let (own, from) = (own.unwrap_or(none), from.unwrap_or(none));
+        all.push(Need {
+            distance: own.distance + from.distance,
+            cell: own.cell + from.cell,
+        });
+    }
+    all
+}
+
 /// The buffer of a run (EN-15).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Buffer {
@@ -75,6 +96,30 @@ impl Buffer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn needs_add_up_along_connections() {
+        let need = |distance, cell| Need { distance, cell };
+        // 1 and 2 take from 0, 4 from 2; 3 stands alone.
+        let own = [
+            Some(need(20.0, 0.0)),
+            Some(need(1.0, 1.0)),
+            None,
+            Some(need(3.0, 0.0)),
+            Some(need(4.0, 2.0)),
+        ];
+        let from = [None, Some(0), Some(0), None, Some(2)];
+        let all = add_up(&own, |stage| from[stage]);
+        let expected = [
+            (20.0, 0.0),
+            (21.0, 1.0),
+            (20.0, 0.0),
+            (3.0, 0.0),
+            (24.0, 2.0),
+        ];
+        assert_eq!(all, expected.map(|(distance, cell)| need(distance, cell)));
+        assert_eq!(Buffer::new(0.0, all).unwrap().width(), 24.0);
+    }
 
     #[test]
     fn the_largest_need_with_its_tolerance_or_what_was_asked_for() {

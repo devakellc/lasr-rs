@@ -8,6 +8,7 @@ use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
 use lasr_core::crs::CodeDisagreement;
 use lasr_io::{Error, Warning};
 
+use crate::describe::OneChunk;
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
@@ -61,6 +62,18 @@ pub enum ReadError {
         chunk: String,
         /// The estimate of its points.
         points: f64,
+    },
+    /// A stage behind a `transform_with` a matrix that asks for a run of one chunk
+    /// (D251, ST-14), in a run of several.
+    AfterMatrix {
+        /// The stage.
+        stage: StageName,
+        /// The one that moves the points.
+        moved: StageName,
+        /// Why it asks for one chunk.
+        reason: OneChunk,
+        /// How many there are.
+        chunks: usize,
     },
     /// An output that cannot be written (EN-34, EN-35).
     Output(OutputError),
@@ -169,6 +182,25 @@ impl fmt::Display for ReadError {
                 "the chunk {chunk} would hold some {points:.0} points at once, and a chunk holds \
                  at most {MAX_POINTS}: give a `chunk` size, or smaller queries"
             ),
+            Self::AfterMatrix {
+                stage,
+                moved,
+                reason,
+                chunks,
+            } => {
+                write!(
+                    f,
+                    "{stage}: {moved} moves the points by a matrix, after which "
+                )?;
+                f.write_str(match reason {
+                    OneChunk::Raster => "a stage that makes or reads a raster",
+                    OneChunk::Buffer => {
+                        "a stage that needs a buffer, since the matrix changes distances in x \
+                         and y,"
+                    }
+                })?;
+                write!(f, " runs over one chunk alone, and this run has {chunks}")
+            }
             Self::Output(error) => error.fmt(f),
         }
     }

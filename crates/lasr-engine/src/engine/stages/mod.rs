@@ -4,13 +4,14 @@
 mod attributes;
 mod delete;
 mod info;
+mod matrix;
 mod summarise;
 
 use std::fmt;
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
-use crate::pipeline::{Operation, StageName};
+use crate::pipeline::{Operation, ProductKind, StageName};
 
 /// Why a stage refuses a run before a point is read (EN-10).
 #[derive(Debug)]
@@ -70,6 +71,12 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         Operation::Info => some(info::Info::new(setup)?),
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
+        Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::TransformWith { .. }
+            if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
+        {
+            some(matrix::transform())
+        }
         Operation::EditAttribute { attribute, value } => {
             some(attributes::edit(setup, attribute, *value))
         }
@@ -78,7 +85,9 @@ pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
-        Operation::Rasterize { .. } | Operation::WriteLas { .. } => {
+        Operation::TransformWith { .. }
+        | Operation::Rasterize { .. }
+        | Operation::WriteLas { .. } => {
             return Err(Refused {
                 stage: setup.name(),
                 error: "this version of lasr-rs does not run this stage yet".into(),

@@ -295,7 +295,10 @@ fn of_chunk(
                 match writer {
                     Some((_, Some((writer, to)))) => writer.add(chunk, *to, &cloud, times)?,
                     Some((_, None)) => {}
-                    None => chunk.compute(|| apply(stage, &mut cloud))?,
+                    None => chunk.compute(|| match pipeline.moves_by(index) {
+                        Some(matrix) => matrix.apply(&mut cloud).unwrap(),
+                        None => apply(stage, &mut cloud),
+                    })?,
                 }
             }
             Ok(())
