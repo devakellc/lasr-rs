@@ -23,6 +23,7 @@ without any tool (spec VF-1, VF-2).
 | [info.py](info.py) | Compares the golden files of `lasr info --json`, `tests/golden/info`, with `pdal info` |
 | [laz_items.cpp](laz_items.cpp) | Compresses a LAS file with LASzip's own encoder and given item versions, for `laz.py` |
 | [copc.py](copc.py) | Makes COPC files with PDAL, with lasR and by hand, damages one, and records what lasR and PDAL read from them under queries, into `tests/golden/copc` |
+| [geotiff.py](geotiff.py) | Records what GDAL reads from GeoTIFF and VRT files that lasr-rs wrote, into `tests/golden/geotiff` |
 | [written.py](written.py) | Records what lasR, PDAL and LAStools read from LAS and LAZ files that lasr-rs wrote, into `tests/golden/written` |
 | [versions.py](versions.py) | Records the versions of the tools when the image is built |
 
@@ -128,6 +129,8 @@ tools/reference/run.sh info              # compare lasr info with pdal info
 tools/reference/run.sh info --check      # the same, fail if its record changes
 tools/reference/run.sh written           # what other programs read of our files
 tools/reference/run.sh written --check   # fail if it would change
+tools/reference/run.sh geotiff           # what GDAL reads of our rasters
+tools/reference/run.sh geotiff --check   # fail if it would change
 tools/reference/run.sh fixtures          # tests/data/synthetic, PDAL, LAStools
 python3 tools/reference/check_keys.py --strict   # decision D8, no image
 tools/reference/run.sh shell             # a shell in the image
@@ -144,7 +147,7 @@ for `cells`, `tests/golden` for `golden`, `tests/golden/grid` for `grid`,
 `tests/golden/inputs` for `inputs`, `tests/golden/lax` for `lax`,
 `tests/golden/laz` for `laz`, `tests/golden/copc` for `copc`,
 `tests/golden/info` for `info`, `tests/golden/written` for `written`,
-`tests/data` for `fixtures`),
+`tests/golden/geotiff` for `geotiff`, `tests/data` for `fixtures`),
 the data directory read-only at `/data` and the runs at `/runs`.
 
 To add a case: write `tests/corpus/<id>.R`, then run `corpus`, `run <id>`,
@@ -235,6 +238,15 @@ the committed files again, and the guard on the writer is the test
 `other_programs_read_what_the_writer_wrote` of `lasr-io`, which compares its
 bytes with theirs. `cargo test -p lasr-io --test las -- --ignored write_the_written_files`
 writes them again. It needs no run of the corpus and takes about 20 seconds.
+
+`geotiff` has GDAL read the files of `tests/golden/geotiff`, which tests of
+`lasr-io` wrote (spec IO-55, IO-56, IO-58), with `GTIFF_REPORT_COMPD_CS=YES`,
+and records the cells, the names, the CRS and every message of GDAL in
+`gdal.json`. As with `written`, the image cannot check that the writer still
+makes those files: tests of `lasr-io` compare its bytes with them, and what
+GDAL read with what was written. `cargo test -p lasr-io --lib --test geotiff --
+--ignored write_the_geotiff_files` writes them again. It needs no run of the
+corpus and takes about 20 seconds.
 
 `fixtures` runs [generate.py](../fixtures/generate.py) of the synthetic
 fixtures with the PDAL and the LAStools of the image, which make the LAZ,

@@ -320,6 +320,13 @@ pub enum Error {
         /// Why.
         reason: String,
     },
+    /// A raster that cannot be written as it is asked for (IO-55, IO-58).
+    RasterNotWritten {
+        /// The file to write, as its location prints it (IO-4).
+        location: String,
+        /// Why.
+        reason: String,
+    },
     /// A value of a point that its field of a LAS or LAZ file cannot hold
     /// (IO-25, V39, V55).
     PointValue {
@@ -753,6 +760,7 @@ impl Error {
             | Self::OtherPoints { .. }
             | Self::PointRange { .. }
             | Self::LasNotWritten { .. }
+            | Self::RasterNotWritten { .. }
             | Self::PointValue { .. }
             | Self::Output { .. }
             | Self::Catalog { .. }
@@ -980,7 +988,8 @@ impl fmt::Display for Error {
             | Self::UnsupportedEpt { location, reason } => {
                 write!(f, "cannot read {location}: {reason}")
             }
-            Self::LasNotWritten { location, reason } => {
+            Self::LasNotWritten { location, reason }
+            | Self::RasterNotWritten { location, reason } => {
                 write!(f, "cannot write {location}: {reason}")
             }
             Self::PointValue {

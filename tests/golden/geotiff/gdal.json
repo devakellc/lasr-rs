@@ -1,0 +1,1355 @@
+{
+  "comment": "Written by tools/reference/geotiff.py. Do not edit.",
+  "tools": {
+    "gdal": "3.8.4"
+  },
+  "files": {
+    "big.tif": {
+      "messages": [],
+      "width": 1906688,
+      "height": 1,
+      "geotransform": [
+        0.0,
+        1.0,
+        0.0,
+        1.0,
+        0.0,
+        -1.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "a",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1,
+          "first": [
+            0,
+            1906176,
+            7
+          ],
+          "sha256": "b0e389145e400bd92b1075b7afc0458d952c293d0245ef0a04a954910a8cc944"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_aux_esri.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "PROJCS[\"WGS_1984_Web_Mercator_Auxiliary_Sphere (deprecated)\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4326\"]],PROJECTION[\"Mercator_1SP\"],PARAMETER[\"central_meridian\",0],PARAMETER[\"scale_factor\",1],PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],EXTENSION[\"PROJ4\",\"+proj=merc +a=6378137 +b=6378137 +lat_ts=0 +lon_0=0 +x_0=0 +y_0=0 +k=1 +units=m +nadgrids=@null +wktext +no_defs\"],AUTHORITY[\"ESRI\",\"102100\"]]",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_aux_geocentric.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "GEOCCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Geocentric X\",OTHER],AXIS[\"Geocentric Y\",OTHER],AXIS[\"Geocentric Z\",NORTH],AUTHORITY[\"EPSG\",\"4978\"]]",
+        "epsg": 4978,
+        "horizontal_epsg": 4978,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_aux_geographic.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "GEOGCS[\"own\",DATUM[\"own\",SPHEROID[\"own\",6378137,298]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST]]",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_aux_projected.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "PROJCS[\"USA_Contiguous_Albers_Equal_Area_Conic\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Albers_Conic_Equal_Area\"],PARAMETER[\"latitude_of_center\",37.5],PARAMETER[\"longitude_of_center\",-96],PARAMETER[\"standard_parallel_1\",29.5],PARAMETER[\"standard_parallel_2\",45.5],PARAMETER[\"false_easting\",0],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"ESRI\",\"102003\"]]",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_compound.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "COMPD_CS[\"Amersfoort / RD New + NAP height\",PROJCS[\"Amersfoort / RD New\",GEOGCS[\"Amersfoort\",DATUM[\"Amersfoort\",SPHEROID[\"Bessel 1841\",6377397.155,299.1528128,AUTHORITY[\"EPSG\",\"7004\"]],AUTHORITY[\"EPSG\",\"6289\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4289\"]],PROJECTION[\"Oblique_Stereographic\"],PARAMETER[\"latitude_of_origin\",52.1561605555556],PARAMETER[\"central_meridian\",5.38763888888889],PARAMETER[\"scale_factor\",0.9999079],PARAMETER[\"false_easting\",155000],PARAMETER[\"false_northing\",463000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"28992\"]],VERT_CS[\"NAP height\",VERT_DATUM[\"Normaal Amsterdams Peil\",2005,AUTHORITY[\"EPSG\",\"5109\"]],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5709\"]],AUTHORITY[\"EPSG\",\"7415\"]]",
+        "epsg": 7415,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_geographic.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4326\"]]",
+        "epsg": 4326,
+        "horizontal_epsg": 4326,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_keys.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]",
+        "epsg": 26917,
+        "horizontal_epsg": 26917,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_keys_custom.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "PROJCS[\"custom Transverse Mercator on NAD83\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101004,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81.5],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]]",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_keys_user.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "PROJCS[\"user-defined Transverse Mercator\",GEOGCS[\"unknown\",DATUM[\"unnamed\",SPHEROID[\"unnamed\",6378137,298.257222101004]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81.5],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH]]",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_keys_vertical.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "COMPD_CS[\"NAD83 / UTM zone 17N + NAVD88 height\",PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]],VERT_CS[\"NAVD88 height\",VERT_DATUM[\"North American Vertical Datum 1988\",2005,AUTHORITY[\"EPSG\",\"5103\"]],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5703\"]]]",
+        "epsg": null,
+        "horizontal_epsg": 26917,
+        "vertical_epsg": 5703
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_projected.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "PROJCS[\"NAD83 / UTM zone 17N\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"26917\"]]",
+        "epsg": 26917,
+        "horizontal_epsg": 26917,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "crs_root_code.tif": {
+      "messages": [],
+      "width": 2,
+      "height": 2,
+      "geotransform": [
+        500000.0,
+        10000.0,
+        0.0,
+        4420000.0,
+        0.0,
+        -10000.0
+      ],
+      "area_or_point": "Area",
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "COMPD_CS[\"Amersfoort / RD New + NAP height\",PROJCS[\"Amersfoort / RD New\",GEOGCS[\"Amersfoort\",DATUM[\"Amersfoort\",SPHEROID[\"Bessel 1841\",6377397.155,299.1528128,AUTHORITY[\"EPSG\",\"7004\"]],AUTHORITY[\"EPSG\",\"6289\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4289\"]],PROJECTION[\"Oblique_Stereographic\"],PARAMETER[\"latitude_of_origin\",52.1561605555556],PARAMETER[\"central_meridian\",5.38763888888889],PARAMETER[\"scale_factor\",0.9999079],PARAMETER[\"false_easting\",155000],PARAMETER[\"false_northing\",463000],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"28992\"]],VERT_CS[\"NAP height\",VERT_DATUM[\"Normaal Amsterdams Peil\",2005,AUTHORITY[\"EPSG\",\"5109\"]],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5709\"]],AUTHORITY[\"EPSG\",\"7415\"]]",
+        "epsg": 7415,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 4,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "6cdd35822bf9b2950cdb4dd2519a8c465bad7fdae0dc3259b4adc8e198d5ef0e"
+        }
+      ],
+      "tiles": 1
+    },
+    "huge.tif": {
+      "messages": [],
+      "width": 1,
+      "height": 1,
+      "geotransform": [
+        1000000000000000.0,
+        1.0,
+        0.0,
+        -999999999999999.0,
+        0.0,
+        -1.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "one",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      ],
+      "tiles": 1
+    },
+    "negative.tif": {
+      "messages": [],
+      "width": 1,
+      "height": 1,
+      "geotransform": [
+        -885.0,
+        0.1,
+        0.0,
+        -6289.9,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "one",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      ],
+      "tiles": 1
+    },
+    "no_data.tif": {
+      "messages": [],
+      "width": 600,
+      "height": 2,
+      "geotransform": [
+        0.0,
+        1.0,
+        0.0,
+        2.0,
+        0.0,
+        -1.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "a",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 0,
+          "first": null,
+          "sha256": "1772be4e587ebfba2e3f7e43d7a4ffa4a12841701cc8052d3435b46a27291e57"
+        },
+        {
+          "name": "b",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 0,
+          "first": null,
+          "sha256": "1772be4e587ebfba2e3f7e43d7a4ffa4a12841701cc8052d3435b46a27291e57"
+        }
+      ],
+      "tiles": 0
+    },
+    "omitted.tif": {
+      "messages": [],
+      "width": 600,
+      "height": 2,
+      "geotransform": [
+        0.0,
+        1.0,
+        0.0,
+        2.0,
+        0.0,
+        -1.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "a",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 0,
+          "first": null,
+          "sha256": "1772be4e587ebfba2e3f7e43d7a4ffa4a12841701cc8052d3435b46a27291e57"
+        },
+        {
+          "name": "b",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1,
+          "first": [
+            0,
+            599,
+            7
+          ],
+          "sha256": "6c144eb386965b5f2b27a8253b27a266a75acfcf53bd54ca533e23682d54bc05"
+        }
+      ],
+      "tiles": 1
+    },
+    "one_cell.tif": {
+      "messages": [],
+      "width": 1,
+      "height": 1,
+      "geotransform": [
+        0.0,
+        1.0,
+        0.0,
+        1.0,
+        0.0,
+        -1.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "one",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "df3f619804a92fdb4057192dc43dd748ea778adc52bc498ce80524c014b81119"
+        }
+      ],
+      "tiles": 1
+    },
+    "values.tif": {
+      "messages": [],
+      "width": 513,
+      "height": 3,
+      "geotransform": [
+        -6.0,
+        2.0,
+        0.0,
+        24.0,
+        0.0,
+        -2.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z_max",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1539,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "127c73fd7fe0d94161ae493ab137745ed4c534b7f3d3a3f50565522ffa49b1ba"
+        },
+        {
+          "name": "a<b & \"c\">",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1538,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "1b8d4077ae11b659f03af3aad20300c6cfabebe535ba95485bad3376750324df"
+        },
+        {
+          "name": " \u00e9\n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1539,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "49aa5b92b4b353202d60fcf14c9d685479ab1fb45a69cf2ba181e6e6093ad9c9"
+        },
+        {
+          "name": "",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 1539,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "5e0a4824ac0f05f4d1cca69fd4390179e1052a18007e81e9a322b5e4ea470358"
+        }
+      ],
+      "tiles": 8
+    },
+    "vrt_0.tif": {
+      "messages": [],
+      "width": 4,
+      "height": 3,
+      "geotransform": [
+        -0.5,
+        0.1,
+        0.0,
+        0.30000000000000004,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "78ea3ba8aea375deae6a8b1be0ccd138f9763f608b610108b5b4330b981bcc01"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            10
+          ],
+          "sha256": "8e2beef801615479fd3c9acd6adfe871c2cf11913082c9d752f1ab87d60cb7f5"
+        }
+      ],
+      "tiles": 2
+    },
+    "vrt_1.tif": {
+      "messages": [],
+      "width": 4,
+      "height": 3,
+      "geotransform": [
+        -0.30000000000000004,
+        0.1,
+        0.0,
+        0.2,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            1
+          ],
+          "sha256": "03242b22388812e496c85584fbf6a787cf24681c6875df73e8edd78885609ddd"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            11
+          ],
+          "sha256": "6089488f339a0a3cb35a21c6315640417c5976ebd5303fa3d29b40adbf024370"
+        }
+      ],
+      "tiles": 2
+    },
+    "vrt_2.tif": {
+      "messages": [],
+      "width": 4,
+      "height": 3,
+      "geotransform": [
+        -0.1,
+        0.1,
+        0.0,
+        0.1,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            2
+          ],
+          "sha256": "2002771a4c83e075ad2b8b640bff2e1dfaa36716b3ba78a74f98f1b7c63c1d5c"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            12
+          ],
+          "sha256": "da6cfea346eaee6bf7f9fae9291f71d40afa084d432b239c18847e263e6e4e95"
+        }
+      ],
+      "tiles": 2
+    },
+    "vrt_3.tif": {
+      "messages": [],
+      "width": 4,
+      "height": 3,
+      "geotransform": [
+        0.1,
+        0.1,
+        0.0,
+        0.0,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            3
+          ],
+          "sha256": "594dea216c726c80e6263a27ef457ebe354cf30efa545fc4d3a2feedda500b91"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            13
+          ],
+          "sha256": "0d4edec6574ab88ed6faea907cf08b8faf18a2c2144708750b0e4e70c8c5c7b1"
+        }
+      ],
+      "tiles": 2
+    },
+    "vrt_4.tif": {
+      "messages": [],
+      "width": 4,
+      "height": 3,
+      "geotransform": [
+        0.30000000000000004,
+        0.1,
+        0.0,
+        -0.1,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            4
+          ],
+          "sha256": "e778e584c0a20128c51da3dbcdc00175d6b688b781dfd3b008f8953389592660"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            14
+          ],
+          "sha256": "1bb2f5ddf7d63efd0000f8e7b36b6da11c14cb116f72b0d9ac861f61d23908a2"
+        }
+      ],
+      "tiles": 2
+    },
+    "vrt_5.tif": {
+      "messages": [],
+      "width": 4,
+      "height": 3,
+      "geotransform": [
+        0.5,
+        0.1,
+        0.0,
+        -0.20000000000000004,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            5
+          ],
+          "sha256": "bf16926c9081f8f763bf885dcda73e200cb8cc83d9da0e71aa842e0a82951907"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            512,
+            512
+          ],
+          "valid": 11,
+          "first": [
+            0,
+            0,
+            15
+          ],
+          "sha256": "0d2cb2799c5f37c4e1b61dfbcec55d569c97441109ecbcb7480191cd06946bfc"
+        }
+      ],
+      "tiles": 2
+    },
+    "vrt.vrt": {
+      "messages": [],
+      "width": 14,
+      "height": 8,
+      "geotransform": [
+        -0.5,
+        0.1,
+        0.0,
+        0.30000000000000004,
+        0.0,
+        -0.1
+      ],
+      "area_or_point": null,
+      "structure": {},
+      "crs": {
+        "wkt": "COMPD_CS[\"NAD83 / BC Albers + CGVD28 height\",PROJCS[\"NAD83 / BC Albers\",GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4269\"]],PROJECTION[\"Albers_Conic_Equal_Area\"],PARAMETER[\"latitude_of_center\",45],PARAMETER[\"longitude_of_center\",-126],PARAMETER[\"standard_parallel_1\",50],PARAMETER[\"standard_parallel_2\",58.5],PARAMETER[\"false_easting\",1000000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"3005\"]],VERT_CS[\"CGVD28 height\",VERT_DATUM[\"Canadian Geodetic Vertical Datum of 1928\",2005,AUTHORITY[\"EPSG\",\"5114\"]],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Gravity-related height\",UP],AUTHORITY[\"EPSG\",\"5713\"]]]",
+        "epsg": null,
+        "horizontal_epsg": 3005,
+        "vertical_epsg": 5713
+      },
+      "bands": [
+        {
+          "name": "z",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            14,
+            8
+          ],
+          "valid": 51,
+          "first": [
+            0,
+            0,
+            0
+          ],
+          "sha256": "69c012125aad1530550ca404983a77676359ad0f867e83b84da09e5d708a8f5d"
+        },
+        {
+          "name": "n",
+          "type": "Float32",
+          "nodata": -9999.0,
+          "block": [
+            14,
+            8
+          ],
+          "valid": 51,
+          "first": [
+            0,
+            0,
+            10
+          ],
+          "sha256": "bd78b97f1918a31d69153d63312c81b58faac29082071f180fbcd30a86f71ee0"
+        }
+      ],
+      "tiles": 0
+    },
+    "past_4_gib": {
+      "messages": [],
+      "width": 38400,
+      "height": 25600,
+      "geotransform": [
+        0.0,
+        1.0,
+        0.0,
+        25600.0,
+        0.0,
+        -1.0
+      ],
+      "area_or_point": null,
+      "structure": {
+        "COMPRESSION": "DEFLATE",
+        "INTERLEAVE": "BAND",
+        "PREDICTOR": "3"
+      },
+      "crs": {
+        "wkt": "",
+        "epsg": null,
+        "horizontal_epsg": null,
+        "vertical_epsg": null
+      },
+      "last_tile_counts_its_cells": true,
+      "bytes": 4324749439
+    }
+  }
+}

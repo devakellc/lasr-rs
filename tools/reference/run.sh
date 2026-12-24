@@ -21,6 +21,9 @@
 #   tools/reference/run.sh written [--check]  tests/golden/written: what lasR,
 #                                             PDAL and LAStools read from the
 #                                             files that lasr-rs wrote
+#   tools/reference/run.sh geotiff [--check]  tests/golden/geotiff: what GDAL
+#                                             reads from the rasters that
+#                                             lasr-rs wrote
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -31,8 +34,9 @@
 # for golden, tests/golden/grid for grid, tests/golden/inputs for inputs,
 # tests/golden/lax for lax, tests/golden/laz for laz, tests/golden/copc for
 # copc, tests/golden/info for info, tests/golden/written for written,
-# tests/data for fixtures, which replaces tests/data/synthetic); the data directory (LASR_RS_DATA, default
-# data/ in the repository) read-only at /data; the directory of runs
+# tests/golden/geotiff for geotiff, tests/data for fixtures, which replaces
+# tests/data/synthetic); the data directory (LASR_RS_DATA, default data/ in the
+# repository) read-only at /data; the directory of runs
 # (LASR_RS_RUNS, default <data directory>/reference/runs) at /runs. The
 # container runs as the calling user, so that the files it writes are theirs,
 # and is removed when it exits.
@@ -46,7 +50,7 @@ data=${LASR_RS_DATA:-$repo/data}
 runs=${LASR_RS_RUNS:-$data/reference/runs}
 
 if [ $# -lt 1 ]; then
-    sed -n '2,27p' "$0" >&2
+    sed -n '2,30p' "$0" >&2
     exit 2
 fi
 step=$1
@@ -65,6 +69,7 @@ case $step in
     copc) cmd="python3 tools/reference/copc.py"; writable=tests/golden/copc ;;
     info) cmd="python3 tools/reference/info.py"; writable=tests/golden/info ;;
     written) cmd="python3 tools/reference/written.py"; writable=tests/golden/written ;;
+    geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     shell) cmd="bash" ;;
     *) echo "unknown step: $step" >&2; exit 2 ;;

@@ -1,0 +1,410 @@
+//! Writing rasters (5.11): tiled GeoTIFF files (IO-55) with their CRS (IO-56),
+//! and the VRT that shows the files of the chunks of a run as one raster
+//! ([`VrtPlan`], IO-58).
+//!
+//! A GeoTIFF file is written in two steps:
+//!
+//! 1. [`GeoTiffPlan::new`] decides everything that does not depend on the
+//!    cells, from the grid, the names of the bands and the CRS. What cannot be
+//!    written is refused here, before a point is read (EN-10).
+//! 2. [`GeoTiffPlan::write`] takes the cells tile by tile from a [`ReadTiles`],
+//!    compresses them on the pool of the caller and writes them in order, so
+//!    that the file is the same bytes for every number of threads (EN-40).
+//!
+//! The file has the header, the directory and its tables first, then the tiles,
+//! band after band, each band row by row from the north. The tables of the
+//! tiles are known last: the output is written from its start to its end, then
+//! the tables are written over, so that it must seek ([`Seek`]).
+//!
+//! The CRS that a GeoTIFF file cannot hold goes into another beside it
+//! ([`GeoTiffPlan::aux_xml`], [`aux_xml_path`]). Who replaces a raster removes
+//! the one that the old raster left ([`remove_aux_xml`]).
+
+mod crs;
+mod directory;
+mod tile;
+mod vrt;
+mod xml;
+
+use std::collections::BTreeMap;
+use std::io::{self, Seek, SeekFrom, Write};
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::thread;
+
+use lasr_core::crs::Crs;
+use lasr_core::grid::Grid;
+use lasr_core::raster::{ReadTiles, TILE_SIZE, Tile};
+use rayon::ThreadPool;
+
+pub use self::vrt::VrtPlan;
+
+use self::directory::{Directory, Value};
+use self::tile::Slot;
+use crate::error::Error;
+use crate::location::Location;
+use crate::warning::{Warning, WarningKind};
+
+/// The most rows, columns and tiles of a raster: what GDAL counts them with.
+const MOST: u64 = i32::MAX as u64;
+/// The most bands, a 16-bit number in the file.
+const MAX_BANDS: usize = u16::MAX as usize;
+
+/// Everything about a GeoTIFF file that does not depend on its cells.
+#[derive(Clone, Debug)]
+pub struct GeoTiffPlan {
+    location: Location,
+    grid: Grid,
+    bands: Vec<String>,
+    tiles: u64,
+    directory: Directory,
+    aux_xml: Option<String>,
+    warnings: Vec<Warning>,
+}
+
+/// What was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeoTiffSummary {
+    /// The bytes of the file.
+    pub bytes: u64,
+    /// The tiles in the file.
+    pub tiles: u64,
+    /// The tiles left out, which hold only no-data (IO-57).
+    pub omitted: u64,
+}
+
+impl GeoTiffPlan {
+    /// Decides the layout and the CRS of the file at `location`, of a raster
+    /// with this grid and a band for each name.
+    ///
+    /// # Errors
+    ///
+    /// No band, or more than 65,535; more rows, columns or tiles than GDAL
+    /// counts, 2,147,483,647.
+    pub fn new<S: Into<String>>(
+        location: &Location,
+        grid: &Grid,
+        bands: impl IntoIterator<Item = S>,
+        crs: Option<&Crs>,
+    ) -> Result<Self, Error> {
+        let refused = |reason: String| refused(location, reason);
+        let bands: Vec<String> = bands.into_iter().map(Into::into).collect();
+        if bands.is_empty() || bands.len() > MAX_BANDS {
+            return Err(refused(format!(
+                "it would have {} bands, and a GeoTIFF file has 1 to {MAX_BANDS}",
+                bands.len()
+            )));
+        }
+        let (ncols, nrows) = (grid.ncols(), grid.nrows());
+        if u64::from(ncols.max(nrows)) > MOST {
+            return Err(refused(format!(
+                "it would have {ncols} columns and {nrows} rows, and GDAL reads at most {MOST} \
+                 of each: use a larger resolution"
+            )));
+        }
+        // Below 2^44 and 2^60.
+        let of_band = u64::from(grid.tile_rows()) * u64::from(grid.tile_cols());
+        let tiles = of_band * bands.len() as u64;
+        if tiles > MOST {
+            return Err(refused(format!(
+                "its {ncols} columns, {nrows} rows and {} bands make {tiles} tiles of {TILE_SIZE} \
+                 by {TILE_SIZE} cells, and GDAL reads at most {MOST}: use a larger resolution or \
+                 fewer bands",
+                bands.len()
+            )));
+        }
+        let crs = crs::projection(location, crs);
+        let directory = Directory::new(grid, &bands, tiles, crs.keys);
+        let warning = |reason| Warning {
+            location: location.clone(),
+            kind: WarningKind::CrsNotWritten { reason },
+        };
+        Ok(Self {
+            location: location.clone(),
+            grid: *grid,
+            bands,
+            tiles,
+            directory,
+            aux_xml: crs.aux_xml,
+            warnings: crs.warning.map(warning).into_iter().collect(),
+        })
+    }
+
+    /// Whether the file is a BigTIFF, which some programs other than GDAL do
+    /// not read: it is when tiles that do not compress would pass 4 GiB.
+    pub fn is_big(&self) -> bool {
+        self.directory.is_big()
+    }
+
+    /// What belongs into the file [`aux_xml_path`] beside the raster: its CRS,
+    /// when GeoTIFF keys cannot hold it and its WKT is known (IO-56). With
+    /// `None` no such file may lie there.
+    pub fn aux_xml(&self) -> Option<&str> {
+        self.aux_xml.as_deref()
+    }
+
+    /// What the file will not hold of the CRS: at most one warning.
+    pub fn warnings(&self) -> &[Warning] {
+        &self.warnings
+    }
+
+    /// The most bytes that [`write`](Self::write) holds with `at_once` tiles at
+    /// once: some 3.5 MiB for each, and 12 bytes for each tile of the raster.
+    /// What the output and the source of the cells hold is not counted.
+    pub fn memory(&self, at_once: usize) -> u64 {
+        // No more are made than there are tiles.
+        let slots = (at_once.max(1) as u64).min(self.tiles);
+        slots * Slot::BYTES + self.tiles * 12 + self.directory.len()
+    }
+
+    /// Writes the file, from the start of `out`.
+    ///
+    /// The cells are read and the file is written on this thread, which may
+    /// wait for a disk; the tiles are compressed on `pool`, at most `at_once`
+    /// read and not written yet at a time. Twice the threads of the pool keep
+    /// all of them at work. Neither changes a byte of the file. On a thread of
+    /// `pool` itself it works too, and holds up what else the pool does.
+    ///
+    /// # Errors
+    ///
+    /// Those of `cells` and of `out`, and cells of another grid or other bands
+    /// than the plan's, a fault of the caller. The output is then incomplete.
+    pub fn write<W: Write + Seek>(
+        &self,
+        cells: &dyn ReadTiles,
+        pool: &ThreadPool,
+        at_once: usize,
+        out: W,
+    ) -> Result<(W, GeoTiffSummary), Error> {
+        let names = (0..cells.band_count()).map(|i| cells.band_name(i));
+        if cells.grid() != &self.grid || !names.eq(self.bands.iter().map(String::as_str)) {
+            return Err(refused(
+                &self.location,
+                "its cells are not of the grid and the bands it was planned for".into(),
+            ));
+        }
+        let failed = |error| Error::Output {
+            location: self.location.to_string(),
+            error,
+        };
+        let mut writer = Writer::create(&self.directory, self.tiles, out).map_err(failed)?;
+        self.compress(cells, pool, at_once.max(1), &mut |tile| writer.write(tile))
+            .map_err(failed)?;
+        writer.finish(&self.directory).map_err(failed)
+    }
+
+    /// The place of a tile, counted as in the file.
+    fn place(&self, index: u64) -> (usize, Tile) {
+        let cols = u64::from(self.grid.tile_cols());
+        let of_band = cols * u64::from(self.grid.tile_rows());
+        let in_band = index % of_band;
+        let tile = Tile {
+            row: (in_band / cols) as u32,
+            col: (in_band % cols) as u32,
+        };
+        ((index / of_band) as usize, tile)
+    }
+
+    /// Gives `write` the compressed bytes of every tile, in order, without
+    /// those of a tile that is left out.
+    fn compress(
+        &self,
+        cells: &dyn ReadTiles,
+        pool: &ThreadPool,
+        at_once: usize,
+        write: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        // A thread of the pool that waited for the others could be the one
+        // they wait for: it works for them instead.
+        let of_pool = pool.current_thread_index().is_some();
+        let (done, results) = mpsc::channel::<(u64, thread::Result<Box<Slot>>)>();
+        let mut free: Vec<Box<Slot>> = Vec::new();
+        let mut made = 0;
+        // The tiles that wait for one before them; `None` for one left out.
+        let mut ready: BTreeMap<u64, Option<Box<Slot>>> = BTreeMap::new();
+        let (mut read, mut written) = (0, 0);
+        pool.in_place_scope(|scope| {
+            while written < self.tiles {
+                // A tile left out holds nothing: its place alone is kept, for
+                // no more of them than twice the tiles held.
+                let room = ready.len() < 2 * at_once;
+                let slot = if read < self.tiles && room {
+                    free.pop().or_else(|| {
+                        (made < at_once).then(|| {
+                            made += 1;
+                            Box::default()
+                        })
+                    })
+                } else {
+                    None
+                };
+                if let Some(mut slot) = slot {
+                    let index = read;
+                    read += 1;
+                    let (band, tile) = self.place(index);
+                    if cells.read_tile(band, tile, slot.cells())? {
+                        let done = done.clone();
+                        scope.spawn(move |_| {
+                            // Whoever waits for the tile must hear of a panic.
+                            let compress = AssertUnwindSafe(|| slot.compress());
+                            let result = panic::catch_unwind(compress).map(|()| slot);
+                            // Nobody listens any more after an error.
+                            let _ = done.send((index, result));
+                        });
+                    } else {
+                        free.push(slot);
+                        ready.insert(index, None);
+                    }
+                    while let Ok((index, result)) = results.try_recv() {
+                        ready.insert(index, Some(compressed(result)));
+                    }
+                } else if !ready.contains_key(&written) {
+                    // The next tile is being compressed.
+                    let (index, result) = if of_pool {
+                        loop {
+                            match results.try_recv() {
+                                Ok(result) => break result,
+                                Err(_) => {
+                                    if pool.yield_now() != Some(rayon::Yield::Executed) {
+                                        thread::yield_now();
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        results.recv().map_err(io::Error::other)?
+                    };
+                    ready.insert(index, Some(compressed(result)));
+                }
+                while let Some(tile) = ready.remove(&written) {
+                    write(tile.as_ref().map_or(&[], |slot| slot.compressed()))?;
+                    free.extend(tile);
+                    written += 1;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// The slot of a tile, or the panic that compressing it ended with.
+fn compressed(result: thread::Result<Box<Slot>>) -> Box<Slot> {
+    result.unwrap_or_else(|panic| panic::resume_unwind(panic))
+}
+
+fn refused(location: &Location, reason: String) -> Error {
+    Error::RasterNotWritten {
+        location: location.to_string(),
+        reason,
+    }
+}
+
+/// Writes the tiles after the directory, and the tables when they are known.
+struct Writer<W> {
+    out: W,
+    offsets: Vec<u64>,
+    counts: Vec<u32>,
+    /// The bytes written.
+    end: u64,
+    omitted: u64,
+}
+
+impl<W: Write + Seek> Writer<W> {
+    fn create(directory: &Directory, tiles: u64, mut out: W) -> io::Result<Self> {
+        out.seek(SeekFrom::Start(0))?;
+        directory.write(&mut out)?;
+        // At most `MOST`.
+        let tiles = usize::try_from(tiles).map_err(io::Error::other)?;
+        Ok(Self {
+            out,
+            offsets: Vec::with_capacity(tiles),
+            counts: Vec::with_capacity(tiles),
+            end: directory.len(),
+            omitted: 0,
+        })
+    }
+
+    /// The next tile; without bytes, one left out.
+    fn write(&mut self, tile: &[u8]) -> io::Result<()> {
+        if tile.is_empty() {
+            self.offsets.push(0);
+            self.counts.push(0);
+            self.omitted += 1;
+            return Ok(());
+        }
+        self.out.write_all(tile)?;
+        self.offsets.push(self.end);
+        self.counts.push(tile.len() as u32);
+        self.end += tile.len() as u64;
+        // Everything in a TIFF file starts at an even byte.
+        if !self.end.is_multiple_of(2) {
+            self.out.write_all(&[0])?;
+            self.end += 1;
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, directory: &Directory) -> io::Result<(W, GeoTiffSummary)> {
+        let out = &mut self.out;
+        let [offsets, counts] = directory.tables();
+        write_table(out, offsets, self.offsets.iter().copied())?;
+        write_table(out, counts, self.counts.iter().map(|&c| u64::from(c)))?;
+        out.seek(SeekFrom::Start(self.end))?;
+        out.flush()?;
+        let summary = GeoTiffSummary {
+            bytes: self.end,
+            tiles: self.offsets.len() as u64 - self.omitted,
+            omitted: self.omitted,
+        };
+        Ok((self.out, summary))
+    }
+}
+
+/// Writes the values of a table where the directory left room for them.
+fn write_table(
+    out: &mut (impl Write + Seek),
+    (at, of): (u64, Value),
+    values: impl Iterator<Item = u64>,
+) -> io::Result<()> {
+    out.seek(SeekFrom::Start(at))?;
+    let mut bytes = Vec::with_capacity(1 << 16);
+    for value in values {
+        // A file that is no BigTIFF ends before 4 GiB, whatever its tiles hold.
+        match of {
+            Value::Long => bytes.extend((value as u32).to_le_bytes()),
+            _ => bytes.extend(value.to_le_bytes()),
+        }
+        if bytes.len() >= 1 << 16 {
+            out.write_all(&bytes)?;
+            bytes.clear();
+        }
+    }
+    out.write_all(&bytes)
+}
+
+/// The file in which GDAL looks for what a raster file does not say of itself:
+/// `<name>.aux.xml` beside it, for `<name>` with its extension.
+pub fn aux_xml_path(raster: &Path) -> PathBuf {
+    let mut name = raster.as_os_str().to_owned();
+    name.push(".aux.xml");
+    name.into()
+}
+
+/// Removes the [`aux_xml_path`] of a raster that was replaced, and says
+/// whether there was one. It holds the CRS or the statistics of the old one,
+/// which GDAL would take for those of the new.
+///
+/// # Errors
+///
+/// The file is there and cannot be removed.
+pub fn remove_aux_xml(raster: &Path) -> io::Result<bool> {
+    match std::fs::remove_file(aux_xml_path(raster)) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests;
