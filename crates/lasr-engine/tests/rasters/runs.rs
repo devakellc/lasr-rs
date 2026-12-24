@@ -54,15 +54,18 @@ pub const WAYS: [Way; 4] = [
 pub fn image(bytes: &[u8]) -> Image {
     let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
     let tiff = Tiff::open(bytes.len() as u64, &read);
-    // A band without a name, that of a triangulation, has no text.
+    // Without names there is no such tag.
     let text = match tiff.tags.contains_key(&42112) {
         true => tiff.text(42112),
-        false => "role=\"description\"><",
+        false => "",
     };
     let names = text.split("role=\"description\">").skip(1);
-    let names: Vec<_> = names
+    let mut names: Vec<_> = names
         .map(|t| t[..t.find('<').unwrap()].to_owned())
         .collect();
+    if text.is_empty() {
+        names.resize(tiff.nbands, String::new());
+    }
     assert_eq!(names.len(), tiff.nbands, "{text}");
     let bands = names.into_iter().enumerate();
     Image {
@@ -91,10 +94,13 @@ impl Made {
         image(self.files.get(name).unwrap_or_else(|| panic!("{names:?}")))
     }
 
-    /// The names that each `rasterize` gives in the result.
+    /// The names that each stage that writes rasters gives in the result.
     pub fn results(&self, dir: &Dir) -> Vec<Vec<String>> {
         let results = self.ended.results.iter().filter_map(|result| match result {
-            StageResult::Rasterize(names) => Some(names),
+            StageResult::Rasterize(names)
+            | StageResult::Spikefree(names)
+            | StageResult::Focal(names)
+            | StageResult::PitFill(names) => Some(names),
             _ => None,
         });
         let before = dir.0.to_str().unwrap();
@@ -166,7 +172,7 @@ pub fn made_failing(
 /// The two that differ most, for the many cases of a test that has to be fast.
 pub const FAR: [Way; 2] = [WAYS[0], WAYS[3]];
 
-fn in_two_ways(text: &dyn Fn(&Dir) -> String) -> Made {
+pub fn in_two_ways(text: &dyn Fn(&Dir) -> String) -> Made {
     in_ways(&FAR, text)
 }
 
@@ -295,7 +301,7 @@ fn over_scales(catalog: Value, stages: Value) -> String {
     over(["coarse.las", "fine.las"], catalog, stages)
 }
 
-fn over(files: [&str; 2], catalog: Value, stages: Value) -> String {
+pub fn over(files: [&str; 2], catalog: Value, stages: Value) -> String {
     let files = files.map(|f| data(&format!("synthetic/edges/scales/{f}")));
     let text = super::made::text(&files, &catalog, &stages);
     String::from_utf8(text).unwrap()

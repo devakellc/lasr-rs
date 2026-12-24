@@ -143,7 +143,7 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
         let each: Vec<_> = (0..CHUNKS)
             .map(|place| Some(Arc::new(file(&format!("{place}.geojson")))))
             .collect();
-        let turns = InTurn::new(files.shared(), trees());
+        let turns = InTurn::new(files.in_turn(), trees());
         let sink = ordered(Box::new(turns.clone()), MEMORY, &files, &all.path).unwrap();
         push_all(&sink, &each, &all.plan, can_repeat);
         drop(sink);

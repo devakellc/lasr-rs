@@ -1,5 +1,7 @@
 //! What a [`Triangulation`] says of places, against one of all points.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use lasr_core::attribute::canonical;
 use lasr_core::column::ValuesMut;
 use lasr_core::{BoundingBox, Schema};
@@ -85,12 +87,18 @@ fn turn(angle: f64, by: f64) -> Matrix {
 #[test]
 #[cfg_attr(miri, ignore = "many points")]
 fn what_is_sure_is_what_all_points_say() {
-    let mut r = Random::new(77);
     let bounds = |b: [f64; 4]| BoundingBox::new(b[0], b[1], b[2], b[3]).unwrap();
     let whole = bounds([0.0, 0.0, 100.0, 100.0]);
-    let (mut sure, mut unsure, mut wrong) = ([0; 4], 0, 0);
-    let mut by_edge = 0;
-    for round in 0..240 {
+    // Places as far around one as 1.
+    let around: Vec<[f64; 2]> = (0..128_u32)
+        .map(|k| {
+            let (s, c) = (f64::from(k % 32) / 32.0 * std::f64::consts::TAU).sin_cos();
+            [c, s].map(|v| v * f64::from(1 + k / 32) / 4.0)
+        })
+        .collect();
+    let of_round = |round: usize| {
+        let mut r = Random::new(77 + round as u64);
+        let (mut sure, mut unsure, mut wrong, mut by_edge) = ([0; 4], 0, 0, 0);
         let all = points(&mut r);
         let disc = Query::Circle {
             x: r.unit() * 100.0,
@@ -140,18 +148,16 @@ fn what_is_sure_is_what_all_points_say() {
             };
             // In some rounds an earlier stage took points out near the edge of the region,
             // for what it had not read, and left others there that should be gone (D344).
-            let judged = if round % 5 == 0 { 4.0 } else { 0.0 };
+            let judged = if round.is_multiple_of(5) { 4.0 } else { 0.0 };
             // Within reach of a place of the catalog that the chunk did not read.
             let is_near = |(p, _): &([i32; 3], u16)| {
-                let is_missing = |k: u32| {
-                    let (s, c) = (f64::from(k % 32) / 32.0 * std::f64::consts::TAU).sin_cos();
-                    let away = judged * f64::from(1 + k / 32) / 4.0;
-                    let x = f64::from(p[0]) * STEP + c * away;
-                    let y = f64::from(p[1]) * STEP + s * away;
+                let is_missing = |by: &[f64; 2]| {
+                    let x = f64::from(p[0]) * STEP + by[0] * judged;
+                    let y = f64::from(p[1]) * STEP + by[1] * judged;
                     let is_there = [x, y].iter().all(|v| (0.0..=100.0).contains(v));
                     is_there && !region.contains(x, y)
                 };
-                judged > 0.0 && (0..128).any(is_missing)
+                judged > 0.0 && around.iter().any(is_missing)
             };
             let read = all.iter().copied().filter(is_in);
             let mut read: Vec<_> = read
@@ -207,7 +213,28 @@ fn what_is_sure_is_what_all_points_say() {
                 }
             }
         }
-    }
+        [sure[0], sure[1], sure[2], sure[3], unsure, wrong, by_edge]
+    };
+    let next = AtomicUsize::new(0);
+    let rounds = || {
+        let mut sum = [0; 7];
+        while let round @ 0..240 = next.fetch_add(1, Ordering::Relaxed) {
+            let of = of_round(round);
+            sum.iter_mut().zip(of).for_each(|(sum, of)| *sum += of);
+        }
+        sum
+    };
+    let sums = std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(rounds)).collect();
+        let of = threads.into_iter().map(|thread| match thread.join() {
+            Ok(sum) => sum,
+            Err(what) => std::panic::resume_unwind(what),
+        });
+        of.collect::<Vec<_>>()
+    });
+    let of = |at: usize| sums.iter().map(|sum| sum[at]).sum::<usize>();
+    let (sure, unsure, wrong, by_edge) = ([0, 1, 2, 3].map(of), of(4), of(5), of(6));
     // With a value, without one in the hull, and beyond it; and those that are not sure
     // are often wrong indeed.
     assert!(

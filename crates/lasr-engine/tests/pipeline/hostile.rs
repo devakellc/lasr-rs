@@ -114,7 +114,13 @@ fn texts_made_to_cost() {
                 )
             })
             .collect();
+        // None of them twice, which is looked for.
+        let metrics: String = (0..n / 16).map(|i| format!("\"z_above{i}\",")).collect();
+        let trees = "{\"algoname\":\"local_maximum\",\"ws\":3,\"uid\":\"t\"}";
+        let around = "\"algoname\":\"neighborhood_metrics\",\"connect\":\"t\",\"k\":1";
+        let around = format!("{{{around},\"metrics\":[{metrics}\"count\"]}}");
         [
+            (document("", &format!("{reader},{trees},{around}")), true),
             // What is not asked for.
             (with(&format!("\"x\":{deep}")), true),
             (with(&format!("\"x\":[{zeros}]")), true),
@@ -160,21 +166,74 @@ fn texts_made_to_cost() {
 /// it quotes: every key and every text of a document with all of them, and of
 /// the documents that are refused, gives way in turn to long texts whose
 /// characters are escaped, take several bytes or neither, in the shapes that
-/// the parsers behind the pipeline take apart.
+/// the parsers behind the pipeline take apart. Each stage stands behind a
+/// reader and that which it is connected to alone, so that a stage more adds
+/// its own keys and texts and does not make the others longer to read.
 #[test]
 fn every_message_is_short() {
-    let mut documents: Vec<Value> = vec![serde_json::from_slice(&sample()).unwrap()];
-    documents.extend([
+    let sample: Value = serde_json::from_slice(&sample()).unwrap();
+    let stages = sample["pipeline"].as_array().unwrap();
+    let is = |stage: &Value, name: &str| stage["algoname"] == name;
+    let reader = json!({"algoname": "reader"});
+    let with = |stages: Vec<Value>| {
+        let mut document = sample.clone();
+        document["pipeline"] = stages.into();
+        document
+    };
+    // A document, and the stage of it that changes; all of it but the stages where there
+    // is none.
+    let mut cases = vec![(with(Vec::new()), None)];
+    for stage in stages {
+        let mut before = stages
+            .iter()
+            .filter(|s| is(s, "build_catalog"))
+            .collect::<Vec<_>>();
+        before.push(&reader);
+        before.retain(|s| s["algoname"] != stage["algoname"]);
+        // What it is connected to, and what that is.
+        let mut needed = vec![stage];
+        let mut connected = Vec::new();
+        for earlier in stages.iter().rev() {
+            let is_named = |key| !earlier["uid"].is_null() && earlier["uid"] == key;
+            let keys = |s: &Value| ["connect", "connect1", "connect2"].map(|key| s[key].clone());
+            if needed.iter().any(|s| keys(s).into_iter().any(is_named)) {
+                needed.push(earlier);
+                connected.insert(0, earlier);
+            }
+        }
+        before.extend(connected);
+        let mut all: Vec<Value> = before.into_iter().cloned().collect();
+        let at = if is(stage, "build_catalog") {
+            0
+        } else {
+            all.len()
+        };
+        all.insert(at, stage.clone());
+        cases.push((with(all), Some(at)));
+    }
+    // Nothing of the sample is left out.
+    let count = |(document, stage): &(Value, Option<usize>)| match stage {
+        Some(at) => places(&document["pipeline"][at]),
+        None => places(document),
+    };
+    assert_eq!(cases.iter().map(count).sum::<usize>(), places(&sample));
+    for (document, _) in &cases[1..] {
+        assert!(exercise(document.to_string().as_bytes()), "{document}");
+    }
+    cases.extend([
         json!({"algoname": "rasterize", "method": ["max"], "res": 1, "output": "a", "connect": "b"}),
         json!({"algoname": "set_crs", "wkt": "a"}),
         json!({"algoname": "write_las", "output": "a.las", "filter": "Z > 1"}),
         json!({"algoname": "add_rgb", "filter": "Z > 1"}),
-    ].map(|stage| super::document(json!([{"algoname": "reader"}, stage]))));
+    ].map(|stage| (super::document(json!([reader, stage])), None)));
+    // The keys around the stages are read once there is something to read of.
+    let catalog = stages.iter().find(|s| is(s, "build_catalog"));
+    cases[0].0["pipeline"] = json!([catalog, reader]);
 
-    let (mut longest, mut escaped, mut refused) = (String::new(), 0, 0);
-    for unit in ["\u{202e}", "\0", "\u{10ffff}", "é", "x"] {
+    const SHAPES: usize = 17;
+    let texts: [[String; SHAPES]; _] = ["\u{202e}", "\0", "\u{10ffff}", "é", "x"].map(|unit| {
         let h = unit.repeat(700);
-        let shapes = [
+        [
             h.clone(),
             format!("{h} > 1"),
             format!("{h} < {h} < 1"),
@@ -192,30 +251,50 @@ fn every_message_is_short() {
             format!("{h}://{h}"),
             format!("s3://{h}/{h}"),
             format!("https://{h}/{h}"),
-        ];
-        for document in &documents {
-            for at in 0..places(document) {
-                for shape in &shapes {
-                    let mut changed = document.clone();
-                    put(&mut changed, &mut { at }, shape);
-                    let text = changed.to_string();
-                    let messages: Vec<String> = match lasr_engine::pipeline::read(text.as_bytes()) {
-                        Ok(read) => read.warnings.iter().map(|w| w.to_string()).collect(),
-                        Err(error) => {
-                            refused += 1;
-                            vec![error.to_string()]
-                        }
-                    };
-                    for message in messages {
-                        escaped += usize::from(message.contains("\\u{"));
-                        if message.chars().count() > longest.chars().count() {
-                            longest = message;
-                        }
+        ]
+    });
+    let texts: Vec<String> = texts
+        .iter()
+        .flatten()
+        .map(|t| json!(t).to_string())
+        .collect();
+
+    let (mut longest, mut escaped, mut refused) = (String::new(), 0, 0);
+    let mut read = 0;
+    for (document, stage) in &cases {
+        let part = stage.map_or(document, |at| &document["pipeline"][at]);
+        for at in 0..places(part) {
+            let mut changed = part.clone();
+            put(&mut changed, &mut { at }, "here");
+            if let Some(stage) = *stage {
+                let mut whole = document.clone();
+                whole["pipeline"][stage] = changed;
+                changed = whole;
+            }
+            let changed = changed.to_string();
+            let (before, after) = changed.split_once("\"here\"").unwrap();
+            // A key is compared, and no parser takes it apart: the first shape is enough.
+            let each = if after.starts_with(':') { SHAPES } else { 1 };
+            for text in texts.iter().step_by(each) {
+                read += 1;
+                let text = [before, text, after].concat();
+                let messages: Vec<String> = match lasr_engine::pipeline::read(text.as_bytes()) {
+                    Ok(read) => read.warnings.iter().map(|w| w.to_string()).collect(),
+                    Err(error) => {
+                        refused += 1;
+                        vec![error.to_string()]
+                    }
+                };
+                for message in messages {
+                    escaped += usize::from(message.contains("\\u{"));
+                    if message.chars().count() > longest.chars().count() {
+                        longest = message;
                     }
                 }
             }
         }
     }
+    println!("{read} documents, {refused} refused, {escaped} escaped");
     println!("{} characters: {longest}", longest.chars().count());
     assert!(
         longest.chars().count() <= fuzz_pipeline::MESSAGE,

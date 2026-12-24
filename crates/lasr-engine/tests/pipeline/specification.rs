@@ -32,15 +32,18 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-const OF_LATER: [&str; 19] = [
+pub(super) const OF_LATER: [&str; 23] = [
     "hulls",
+    "local_maximum",
+    "region_growing",
+    "svd",
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",
+    "focal",
     "load_matrix",
-    "local_maximum",
-    "rasterize",
-    "region_growing",
+    "pit_fill",
+    "spikefree",
     "transform_with",
     "triangulate",
     "classify_with_sor",
@@ -51,7 +54,8 @@ const OF_LATER: [&str; 19] = [
     "sampling_pixel",
     "sampling_poisson",
     "sort",
-    "svd",
+    "rasterize",
+    "neighborhood_metrics",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -71,13 +75,15 @@ pub(super) fn least(algoname: &str) -> Value {
         "sampling_poisson" => json!({"distance": 1}),
         "load_raster" => json!({"file": "a.tif"}),
         "svd" => json!({"k": 8}),
+        "neighborhood_metrics" => json!({"k": 8, "metrics": ["count"]}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
-        "transform_with" => json!({"connect": "m"}),
+        "transform_with" | "pit_fill" => json!({"connect": "m"}),
         "local_maximum" => json!({"ws": 5}),
         "region_growing" => json!({"connect1": "r", "connect2": "t"}),
         "triangulate" => json!({"max_edge": 0, "use_attribute": "Z"}),
+        "focal" => json!({"connect": "m", "size": 3}),
         _ => json!({}),
     };
     stage["algoname"] = algoname.into();
@@ -103,10 +109,21 @@ pub(super) fn with(stage: Value) -> Value {
             let (raster, trees) = (of("rasterize", "r"), of("local_maximum", "t"));
             document(json!([{"algoname": "reader"}, raster, trees, stage]))
         }
+        "neighborhood_metrics" => {
+            let (mut trees, mut stage) = (least("local_maximum"), stage);
+            trees["uid"] = "t".into();
+            stage["connect"] = "t".into();
+            document(json!([{"algoname": "reader"}, trees, stage]))
+        }
         "rasterize" if stage.get("connect").is_some() => {
             let mut triangulate = least("triangulate");
             triangulate["uid"] = "t".into();
             document(json!([{"algoname": "reader"}, triangulate, stage]))
+        }
+        "focal" | "pit_fill" => {
+            let mut raster = least("rasterize");
+            raster["uid"] = "m".into();
+            document(json!([{"algoname": "reader"}, raster, stage]))
         }
         _ => document(json!([{"algoname": "reader"}, stage])),
     }
@@ -172,18 +189,14 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 37,
-        "the stages of phase 2, fifteen of phase 3 and four of phase 4"
+        supported, 41,
+        "the stages of phase 2, eighteen of phase 3 and five of phase 4"
     );
-    assert_eq!(refused.len(), 12, "{refused:?}");
+    assert_eq!(refused.len(), 8, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "focal",
-        "neighborhood_metrics",
-        "pit_fill",
-        "spikefree",
         "write_cog",
         "write_vpc",
         "write_pcd",
@@ -200,8 +213,8 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
 fn what_the_messages_of_unsupported_stages_say() {
     let refused = |stage: Value| refusal(&with(stage));
     assert_eq!(
-        refused(json!({"algoname": "focal", "size": 0})),
-        "stage 2, 'focal' is not supported yet: it is planned for phase 3 of lasr-rs"
+        refused(json!({"algoname": "write_cog"})),
+        "stage 2, 'write_cog' is not supported yet: it is planned for phase 5 of lasr-rs"
     );
     for (key, value) in [
         ("window", json!(2)),
@@ -244,7 +257,7 @@ fn what_the_messages_of_unsupported_stages_say() {
         "stage 2, 'summarize' is not a stage of lasR"
     );
     // Before the reader that it has not, and before anything of a later one.
-    assert!(refusal(&document(json!([{"algoname": "focal"}]))).contains("phase 3"));
+    assert!(refusal(&document(json!([{"algoname": "write_cog"}]))).contains("phase 5"));
 }
 
 /// The keys of the table of appendix B, and those that every stage has, are
@@ -300,7 +313,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 .filter(|w| !matches!(*w, "outside_bbox" | "chunk_id_below" | "remove_attributes"))
                 .collect();
             keys.extend(["uid", "output", "filter"]);
-            keys.extend((stage == "transform_with").then_some("connect"));
+            keys.extend(least(stage)["connect"].is_string().then_some("connect"));
             for key in keys {
                 let mut one = least(stage);
                 if stage == "stop_if" && key.starts_with(['x', 'y']) {
@@ -324,8 +337,12 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 one["foo"] = json!({});
                 let expected = format!("stage 2, '{stage}': the key 'foo' is unknown");
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
-                let expected = expected.replace("2, 'transform", "3, 'transform");
-                let expected = expected.replace("2, 'region", "4, 'region");
+                let expected = match least(stage)["connect"].is_string() {
+                    true => expected.replace("stage 2", "stage 3"),
+                    false => expected
+                        .replace("2, 'region", "4, 'region")
+                        .replace("2, 'neighborhood", "3, 'neighborhood"),
+                };
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }

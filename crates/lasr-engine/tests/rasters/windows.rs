@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
 
 use lasr_core::{Cell, NODATA, PointCloud};
@@ -95,7 +96,9 @@ fn window(chunk: &StageChunk<'_>) -> Window {
         let centre = raster.centre(cell);
         assert_eq!(raster.cell(centre[0], centre[1]), Some(cell));
         let values = (0..raster.bands()).map(|band| raster.value(band, cell).map(f32::to_bits));
-        let is_complete = rows.contains(&cell.row) && cols.contains(&cell.col);
+        let is_complete = raster.is_complete(cell);
+        let is_in = rows.contains(&cell.row) && cols.contains(&cell.col);
+        assert!(is_complete || !is_in);
         let of = (values.collect(), is_complete);
         assert!(window.values.insert(key(centre), of).is_none());
     }
@@ -161,23 +164,52 @@ fn a_complete_cell_is_that_of_one_chunk() {
     let (w, h) = (x1 - x0, y1 - y0);
     let circle =
         json!({"algoname": "reader", "xcenter": [x], "ycenter": [y], "radius": [0.3 * w.min(h)]});
+    // Its box holds the files, and it does not.
+    let wide = json!({"algoname": "reader", "xcenter": [x], "ycenter": [y],
+        "radius": [0.51 * w.max(h)]});
     let boxes = json!({"algoname": "reader",
         "xmin": [x0 + 0.1 * w, x + 0.1 * w], "ymin": [y0 + 0.2 * h, y],
         "xmax": [x, x1 + 1.0], "ymax": [y - 0.1 * h, y1 - 0.2 * h]});
     let mut partial = 0;
-    for raster in [
-        json!({"res": 1, "method": ["max", "count"]}),
-        json!({"res": 1.5, "method": ["z_mean", "count"]}),
-        json!({"res": 1, "window": 3, "method": ["z_mean", "count", "max"]}),
+    let focal = json!({"algoname": "focal", "size": 4, "fun": "sum"});
+    let filled = json!({"algoname": "pit_fill"});
+    for (raster, filters) in [
+        (json!({"res": 1, "method": ["max", "count"]}), vec![]),
+        (json!({"res": 1.5, "method": ["z_mean", "count"]}), vec![]),
+        (
+            json!({"res": 1, "window": 3, "method": ["z_mean", "count", "max"]}),
+            vec![],
+        ),
+        (
+            json!({"res": 1, "window": 3, "method": ["z_mean", "count"]}),
+            vec![&focal],
+        ),
+        (json!({"res": 0.5, "method": "max"}), vec![&focal, &filled]),
     ] {
         let mut raster = raster;
         raster["algoname"] = json!("rasterize");
-        raster["uid"] = json!("r");
-        let raster = [raster];
+        let mut raster = vec![raster];
+        raster.extend(filters.into_iter().cloned());
+        let last = raster.len() - 1;
+        for (at, stage) in raster.iter_mut().enumerate() {
+            stage["uid"] = json!(if at == last {
+                "r".into()
+            } else {
+                format!("r{at}")
+            });
+            if at > 0 {
+                stage["connect"] = json!(format!("r{}", at - 1));
+            }
+        }
         // A query over all of it, whose window reaches beyond the raster.
         let one = windows(&json!({"buffer": 8}), &around, &raster);
         let one = one.into_values().next().unwrap();
         assert!(one.values.values().all(|(_, is_complete)| *is_complete));
+        // Without a query a raster ends with the box of the run, and a filter of its
+        // cells takes none beyond.
+        let of_box = windows(&json!({"chunk": 1e6}), &whole, &raster);
+        let of_box = of_box.into_values().next().unwrap();
+        assert!(of_box.values.values().all(|(_, is_complete)| *is_complete));
         for (catalog, reader) in [
             (json!({"chunk": 0}), &whole),
             (json!({"chunk": 7}), &whole),
@@ -185,6 +217,8 @@ fn a_complete_cell_is_that_of_one_chunk() {
             (json!({"buffer": 4}), &boxes),
             (json!({}), &boxes),
             (json!({"buffer": 4}), &circle),
+            (json!({}), &wide),
+            (json!({"independent_files": true}), &whole),
         ] {
             let mut compared = 0;
             for (name, window) in windows(&catalog, reader, &raster) {
@@ -194,12 +228,17 @@ fn a_complete_cell_is_that_of_one_chunk() {
                         continue;
                     }
                     let empty = (vec![None; values.len()], true);
+                    let one = if *reader == whole { &of_box } else { &one };
                     let expected = one.values.get(place).unwrap_or(&empty);
                     assert_eq!(values, &expected.0, "{catalog} {reader} {name} {place:?}");
                     compared += usize::from(values[0].is_some());
                 }
             }
-            assert!(compared > 10 || *reader == circle, "{catalog} {reader}");
+            // At the rim of a small circle a filter lacks the points beside the corners of
+            // its window, as `rasterize` does those of its cells (D143), and where another file is in its reach all of them.
+            let lacks = *reader == circle || catalog["independent_files"] == true;
+            let is_small = last > 0 && lacks;
+            assert!(compared > 10 || is_small, "{catalog} {reader}");
         }
     }
     assert!(partial > 100);
@@ -251,6 +290,58 @@ fn a_file_does_not_tell_whether_its_raster_is_taken() {
         };
         let taken = of(true);
         assert!(!taken.is_empty() && taken == of(false), "{name} {reader}");
+    }
+}
+
+/// A stage that takes a raster sees the same cells from both makers: those that
+/// `rasterize` made of the points of the chunk, and those that `load_raster` reads of the
+/// file that an earlier run wrote of them.
+#[test]
+fn both_makers_give_the_same_cells() {
+    let dir = Dir::new();
+    let file = dir.text("whole.tif");
+    let files = ["coarse.las", "fine.las"].map(|f| data(&format!("synthetic/edges/scales/{f}")));
+    let made = json!({"algoname": "rasterize", "uid": "r", "res": 1.5, "method": "z_mean"});
+    let mut written = made.clone();
+    written["output"] = json!(file);
+    let input = Input::new(&files, &json!({}), &json!([written]));
+    let plan = input.plan();
+    let to = OutputFiles::new(false, None).unwrap();
+    let ended = run(Engine::new(&plan).unwrap(), &pool(2), &to, |_| {});
+    assert_eq!(ended.message, None);
+
+    let loaded = json!({"algoname": "load_raster", "uid": "r", "file": file});
+    let whole = json!({"algoname": "reader"});
+    let [x0, y0, x1, y1] = bounds();
+    let (x, y, w) = (f64::midpoint(x0, x1), f64::midpoint(y0, y1), x1 - x0);
+    let boxes = json!({"algoname": "reader", "xmin": [x0, x], "ymin": [y0 + 3.0, y0 - 2.0],
+        "xmax": [x, x1 - 2.0], "ymax": [y, y1 + 2.0]});
+    let circle = json!({"algoname": "reader", "xcenter": [x], "ycenter": [y], "radius": [0.4 * w]});
+    for (catalog, reader) in [
+        (json!({}), &whole),
+        (json!({"chunk": 7}), &whole),
+        (json!({"chunk": 10, "buffer": 5.3}), &whole),
+        (json!({"independent_files": true}), &whole),
+        (json!({"buffer": 3}), &boxes),
+        (json!({"buffer": 3}), &circle),
+    ] {
+        let of_points = windows(&catalog, reader, from_ref(&made));
+        let of_file = windows(&catalog, reader, from_ref(&loaded));
+        assert!(of_points.keys().eq(of_file.keys()));
+        let mut compared = 0;
+        for (name, window) in &of_points {
+            let of_file = &of_file[name].values;
+            assert!(of_file.values().all(|(_, is_complete)| *is_complete));
+            for (place, (values, is_complete)) in &window.values {
+                if *is_complete {
+                    // The file ends with the raster of the run.
+                    let found = of_file.get(place).map_or(&[None][..], |(found, _)| found);
+                    assert_eq!(values, found, "{catalog} {reader} {name} {place:?}");
+                    compared += usize::from(values[0].is_some());
+                }
+            }
+        }
+        assert!(compared > 10, "{catalog} {reader}");
     }
 }
 

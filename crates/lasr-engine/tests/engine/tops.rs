@@ -352,6 +352,64 @@ fn the_features_are_the_trees_of_the_chunks() {
     }
 }
 
+/// The cells of a surface and those that filters make of others.
+#[test]
+fn tops_of_filtered_rasters_are_those_of_one_chunk() {
+    let (_dir, files) = file(&wood(1500, 0.01, |_| true));
+    let connected = tops(&json!({"connect": "r"}));
+    let of = |filter: Value| with(filter, &json!({"connect": "a", "uid": "r"}));
+    let triangles = json!({"algoname": "triangulate", "max_edge": 12, "use_attribute": "Z",
+        "uid": "d"});
+    let interpolated = json!({"algoname": "rasterize", "connect": "d", "res": 2, "uid": "a"});
+    let focal = json!({"algoname": "focal", "size": 6, "fun": "median"});
+    for stages in [
+        vec![json!({"algoname": "spikefree", "res": 2, "uid": "r"})],
+        vec![raster(&json!({"uid": "a", "res": 2})), of(focal.clone())],
+        vec![
+            raster(&json!({"uid": "b", "res": 2})),
+            json!({"algoname": "focal", "size": 6, "connect": "b", "uid": "a"}),
+            // Not every cell is a pit.
+            of(json!({"algoname": "pit_fill", "thr_lap": 2, "thr_spk": -2})),
+        ],
+        vec![triangles, interpolated, of(focal)],
+    ] {
+        let what = stages.last().unwrap()["algoname"].clone();
+        let count = as_in_one_chunk(&files, &[stages, vec![connected.clone()]].concat());
+        assert!(count > 50, "{what}: {count}");
+    }
+}
+
+/// A filter has values in the cells between files that no chunk's region holds, and each
+/// top there is one chunk's, though no raster is written.
+#[test]
+fn tops_between_files_are_those_of_one_chunk() {
+    let dir = Dir::new();
+    let write = |name: &str, has: &dyn Fn(f64) -> bool| {
+        std::fs::write(dir.0.join(name), wood(4000, 0.01, has)).unwrap();
+        dir.text(name)
+    };
+    let two = [
+        write("a.las", &|x| x < 70.0),
+        write("b.las", &|x| x >= 74.5),
+    ];
+    let one = [write("c.las", &|x| !(70.0..74.5).contains(&x))];
+    let stages = [
+        raster(&json!({"uid": "a"})),
+        json!({"algoname": "focal", "size": 7, "connect": "a", "uid": "r"}),
+        tops(&json!({"connect": "r", "ws": 3})),
+    ];
+    let places = |files: &[String], catalog: Value| -> Vec<[f64; 3]> {
+        let all = owned(&trees(files, &catalog, &stages, 4));
+        all.iter().map(|tree| tree.place).collect()
+    };
+    let expected = places(&one, json!({}));
+    let between = expected.iter().filter(|p| (70.5..74.0).contains(&p[0]));
+    assert!(between.count() > 3);
+    for catalog in [json!({}), json!({"chunk": 30})] {
+        assert_eq!(places(&two, catalog), expected);
+    }
+}
+
 /// Two files, each a chunk that reads its own file first: which of equal heights comes
 /// first is said by the catalog (D345). With other scales a chunk stores the points of its
 /// neighbour elsewhere, and the trees are each one chunk's all the same.

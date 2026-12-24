@@ -106,6 +106,8 @@ jobs:
       - run: tools/reference/run.sh corpus --check
       # The first point of each height of Topography.las (ST-16).
       - run: tools/reference/run.sh heights --check
+      # Two tiles of it, for the pipelines of users (user_* of the corpus).
+      - run: tools/reference/run.sh terrain --check
       - run: tools/reference/run.sh run
       - run: tools/reference/run.sh cells --check
       - run: tools/reference/run.sh golden --check
@@ -123,6 +125,8 @@ jobs:
       - run: tools/reference/run.sh csf --check
       # The points that lasR classifies as noise (FX-23, FX-24).
       - run: tools/reference/run.sh noise --check
+      # What lasR's transform_with stores with rasters that have holes (ST-13).
+      - run: tools/reference/run.sh transform_with --check
       # The shapes of neighbours that lasR's svd finds (FX-35).
       - run: tools/reference/run.sh shape --check
       # The tops that lasR finds on points and on cells (FX-30 to FX-32).

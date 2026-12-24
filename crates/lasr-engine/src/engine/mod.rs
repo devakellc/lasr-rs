@@ -313,6 +313,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 plan,
                 stages: &self.stages,
                 files: settings.files,
+                interrupted: settings.interrupted,
                 of_run: &products,
                 numbers: &numbers,
                 joined: &sink,

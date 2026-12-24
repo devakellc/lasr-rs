@@ -80,7 +80,7 @@ GOLDEN = REPO / "tests" / "golden"
 OTHER_STEPS = ("copc", "crowns", "csf", "delaunay", "geojson", "geotiff",
                "geotiff_read", "grid", "index", "info", "inputs", "lax", "laz",
                "noise", "outline", "plan", "raster_filters", "shape", "tops",
-               "voxels", "written")
+               "transform_with", "voxels", "written")
 ROOTS = {"@TESTDATA@": REPO / "tests" / "data", "@DATA@": Path("/data")}
 # Text outputs kept for reference only: a test does not compare them (their
 # required lines are given in tests/golden/README.md).
@@ -89,7 +89,8 @@ COPY_LIMIT = 100 * 1000  # LAS and LAZ files under this size are copied
 CELLS_LIMIT = 100 * 1000  # cells of larger rasters: their digest alone
 # Larger ones that tests compare cell by cell, since lasR's differ in some.
 CELLS_KEPT = ("bcts_max_1m.tif", "megaplot_circle_covering.tif", "bcts_metrics_5m.tif",
-              "crowns_megaplot.tif")
+              "crowns_megaplot.tif",
+              "dtm_half_metre.tif")
 # Stages whose classes a test compares point by point, with a tolerance.
 CLASSES_KEPT = ("classify_with_sor", "classify_with_ipf", "classify_with_ptd")
 RANGE_SHARE = 1 / 1000

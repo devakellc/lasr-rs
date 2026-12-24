@@ -24,14 +24,19 @@
 
 mod cells;
 mod cloud;
+mod complete;
+mod gaps;
 mod patch;
 mod store;
 #[cfg(test)]
 mod tests;
 mod window;
 
-pub use cells::{Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
+pub(crate) use cells::grown;
+pub use cells::{Beyond, Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
 pub use cloud::{Cloud, Metrics};
+pub use complete::Complete;
+pub use gaps::Regions;
 pub use patch::{Merge, Patch};
 pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store, store_memory};
 pub use window::RasterWindow;

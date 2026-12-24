@@ -527,6 +527,14 @@
     "@TESTDATA@/synthetic/pdrf6/ept/ept.json": {
       "size": 2699,
       "sha256": "ab948ce469017c04d5c84eed406f1634cd973f9de1911d618883f1384800ab51"
+    },
+    "@TESTDATA@/terrain/east.laz": {
+      "size": 57475,
+      "sha256": "c7cc8b0bfc21a47e55a8912b60ac271d47f9c17ad00be26cbe0d72ac5f4b1a33"
+    },
+    "@TESTDATA@/terrain/west.laz": {
+      "size": 49840,
+      "sha256": "a91ad2a391b9a77cc1f72aab78a4ce3265f2fbefbd25e6cce0b9b6701d267381"
     }
   },
   "cases": {
@@ -2524,6 +2532,28 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "dtm_half_metre": {
+      "description": "dtm() at 0.5 m, on ground under trees: the finest cells of the exit of phase 3.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "dtm_half_metre.tif.f32",
+        "dtm_half_metre.tif.json",
+        "dtm_half_metre.tif.ranges.json",
+        "result.json"
+      ],
+      "reference_only": [],
+      "other_outputs": [],
+      "runs": 20,
+      "two_values": true,
+      "runs_why": "V296: four ground points at the corners of a rectangle, and lasR's noise chooses its diagonal anew",
+      "sha256": {
+        "dtm_half_metre.tif.f32": "4ed9837aa979a913606b93b77844f4fc5d4a729b2d95c1581906be97077c4eb7",
+        "dtm_half_metre.tif.json": "9f88932edb1247913591c989f34447baf51006202ab052e0f5a3b040a17d4fc5",
+        "dtm_half_metre.tif.ranges.json": "322ff7674899bf0d3838dc2b8a0df8ef02b45c0088926e3513c1baff038c29a4",
+        "result.json": "6f8631bd166744133113942c386ee13c3a0c1ae3bace394fc41cf3d8731fda3a"
+      }
+    },
     "dtm_lattice": {
       "description": "A DTM of 4 m from points on a lattice of 10 m: the four corners of every square lie on one circle, and either diagonal is right.",
       "handwritten": false,
@@ -3101,9 +3131,60 @@
       "deviations": [
         {
           "ids": [
+            "V21",
+            "V368"
+          ],
+          "touches": "a point on the south edge that lasR loses, and points of the buffer in cells that reach beyond the query",
+          "fields": [
+            "max.tif#band:max"
+          ],
+          "cells": {
+            "max.tif#band:max": [
+              [
+                0,
+                4
+              ],
+              [
+                0,
+                6
+              ],
+              [
+                0,
+                15
+              ],
+              [
+                0,
+                28
+              ],
+              [
+                0,
+                30
+              ],
+              [
+                0,
+                56
+              ],
+              [
+                57,
+                70
+              ],
+              [
+                63,
+                70
+              ],
+              [
+                70,
+                28
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21",
             "V295"
           ],
-          "touches": "the disc of 9 cells, where lasR gives the raster back",
+          "touches": "the disc of 9 cells, where lasR gives the raster back, and the cells around that point",
           "fields": [
             "size_03.tif#band:max"
           ],
@@ -9639,6 +9720,18 @@
               ],
               [
                 69,
+                27
+              ],
+              [
+                69,
+                28
+              ],
+              [
+                69,
+                29
+              ],
+              [
+                69,
                 31
               ],
               [
@@ -9876,6 +9969,35 @@
               [
                 70,
                 66
+              ]
+            ]
+          }
+        },
+        {
+          "ids": [
+            "V21"
+          ],
+          "touches": "the cells around that point",
+          "fields": [
+            "size_05.tif#band:max"
+          ],
+          "cells": {
+            "size_05.tif#band:max": [
+              [
+                68,
+                27
+              ],
+              [
+                68,
+                28
+              ],
+              [
+                68,
+                29
+              ],
+              [
+                69,
+                30
               ]
             ]
           }
@@ -10484,6 +10606,29 @@
             "band.laz#extra_bytes",
             "band.laz#points"
           ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "band.laz#records",
+            "band.laz#header:global_encoding",
+            "band.laz#header:number_of_vlrs",
+            "band.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "band.laz#header:version",
+            "band.laz#header:header_size",
+            "band.laz#header:offset_to_point_data"
+          ]
         }
       ],
       "files": [
@@ -10497,7 +10642,42 @@
     "load_raster_dtm": {
       "description": "load_raster() of cells of 10 m on multiples of 10 m: the value of the cell of each point, and the value between the centres, in two attributes.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "the values between the centres within half a cell of the edge of the query, where lasR has no cells beyond it",
+          "fields": [
+            "loaded.laz#attribute:between",
+            "loaded.laz#extra_bytes",
+            "loaded.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "loaded.laz#records",
+            "loaded.laz#header:global_encoding",
+            "loaded.laz#header:number_of_vlrs",
+            "loaded.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "loaded.laz#header:version",
+            "loaded.laz#header:header_size",
+            "loaded.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "loaded.laz.json",
@@ -10549,6 +10729,15 @@
           "touches": "features without a number",
           "fields": [
             "metrics.geojson#ids"
+          ]
+        },
+        {
+          "ids": [
+            "V306"
+          ],
+          "touches": "the tenth neighbour of a tree with two at its distance",
+          "fields": [
+            "metrics.geojson#attribute:z_mean"
           ]
         }
       ],
@@ -10719,7 +10908,30 @@
     "normalize_raster": {
       "description": "Heights above a DTM of 2 m, interpolated between the centres of its cells.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "5 heights within 5 m of the north edge of the query, by up to 3.2 mm, and 33 cells of dtm.tif in its rows 0 to 3, columns 5 to 16, by up to 0.051 m, where lasR reads 20 m beyond the edge and lasr-rs the cells of the raster besides: with a buffer of 24 m lasR has all but one of the heights and cells, by a step of the file and 0.06 mm",
+          "fields": [
+            "normalized_raster.laz#attribute:Z",
+            "normalized_raster.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_raster.laz#records",
+            "normalized_raster.laz#header:global_encoding",
+            "normalized_raster.laz#header:number_of_vlrs",
+            "normalized_raster.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "dtm.tif.json",
@@ -10734,6 +10946,18 @@
       "description": "Heights above the lowest points of cells of 5 m, between the centres of the cells, on the four bcts tiles by file: a strip of 1.05 m across the edges between them, where the cells of the next tile count. Without the buffer of one cell lasR leaves them out (V330).",
       "handwritten": false,
       "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        },
         {
           "ids": [
             "V22"
@@ -10758,7 +10982,30 @@
     "normalize_raster_nearest": {
       "description": "Heights above the lowest point of each cell of 5 m, the value of the cell of a point as it is.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "439 heights near the edge of the query, where the nearest cell with a value lies beyond it, which lasR does not read",
+          "fields": [
+            "normalized_nearest.laz#attribute:Z",
+            "normalized_nearest.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_nearest.laz#records",
+            "normalized_nearest.laz#header:global_encoding",
+            "normalized_nearest.laz#header:number_of_vlrs",
+            "normalized_nearest.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "low.tif.json",
@@ -26006,7 +26253,17 @@
     "spikefree_adaptive": {
       "description": "spikefree() at 2 m with a freeze distance of 0, adapted to the density.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V367"
+          ],
+          "touches": "145 cells within 7 cells of the edge of the query, where lasr-rs also takes the points between 2 m and 20 m around it",
+          "fields": [
+            "adaptive.tif"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "adaptive.tif.json",
@@ -27595,6 +27852,156 @@
         "result.json",
         "scaled.las.json",
         "scaled.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_chm_smooth": {
+      "description": "A canopy model of 1 m, its pits filled, then smoothed, as in the tutorial of lasR's Python package. The buffer is given, since lasR keeps one of 3 m, too few for pit_fill (V311).",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "smooth.tif.json",
+        "smooth.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_csf_normalize": {
+      "description": "Ground found by the cloth, then heights above it, as in the tutorial of lasR's Python package, without the sampling, which is random. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "east_processed.laz.json",
+        "east_processed.laz",
+        "west_processed.laz.json",
+        "west_processed.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_denoise": {
+      "description": "The command `denoise` of lasR's script: isolated points left out of the files.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "east_clean.laz.json",
+        "east_clean.laz",
+        "west_clean.laz.json",
+        "west_clean.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_dsm_dtm": {
+      "description": "The pipeline of lasR's README: noise found and deleted, then a surface and a terrain model of 1 m, over two tiles. The buffer is given, since the classes depend on it: without one lasR takes the largest of the stages and lasr-rs their sum, and a point can change (D254).",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "dsm.tif.json",
+        "dsm.tif.f32",
+        "dtm.tif.json",
+        "dtm.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_dtm_ground_only": {
+      "description": "A terrain model as lasR's benchmark makes it: the reader keeps the ground alone.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "dtm.tif.json",
+        "dtm.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_ground_dtm": {
+      "description": "Ground found by the densification, and the terrain model of what it finds. The buffer is given, since the classes depend on it: the stages together need 51 m, which lasr-rs reads, and lasR keeps one of 50 (V370).",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "dtm.tif.json",
+        "dtm.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_normalize_chm": {
+      "description": "A canopy model before and after the heights are normalised, as in lasR's tutorial.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "after.tif.json",
+        "after.tif.f32",
+        "before.tif.json",
+        "before.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_normalize_write": {
+      "description": "The ground of each tile and its normalised points, two files for each, as in lasR's tutorial.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "east_ground.laz.json",
+        "east_ground.laz",
+        "east_normalized.laz.json",
+        "east_normalized.laz",
+        "west_ground.laz.json",
+        "west_ground.laz",
+        "west_normalized.laz.json",
+        "west_normalized.laz"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_plots": {
+      "description": "Plots of an inventory: circles of 11.28 m, each written as it is and normalised, with metrics of its heights. The second lies on both tiles.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "plot_east_2.las.json",
+        "plot_east_2.las",
+        "plot_east_2_norm.las.json",
+        "plot_east_2_norm.las",
+        "plot_west_0.las.json",
+        "plot_west_0.las",
+        "plot_west_0_norm.las.json",
+        "plot_west_0_norm.las",
+        "plot_west_1.las.json",
+        "plot_west_1.las",
+        "plot_west_1_norm.las.json",
+        "plot_west_1_norm.las"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
+    "user_products": {
+      "description": "All products in one run, as in lasR's benchmark, without the trees: normalised points, terrain and canopy model.",
+      "handwritten": false,
+      "deviations": [],
+      "files": [
+        "result.json",
+        "chm.tif.json",
+        "chm.tif.f32",
+        "dtm.tif.json",
+        "dtm.tif.f32",
+        "east_norm.laz.json",
+        "east_norm.laz",
+        "west_norm.laz.json",
+        "west_norm.laz"
       ],
       "reference_only": [],
       "other_outputs": []
