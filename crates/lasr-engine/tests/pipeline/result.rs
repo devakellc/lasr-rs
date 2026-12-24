@@ -57,6 +57,10 @@ fn typed(element: &Value) -> StageResult {
             key: "region_growing",
             files: files(),
         },
+        "neighborhood_metrics" => StageResult::Vectors {
+            key: "neighborhood_metrics",
+            files: files(),
+        },
         "summary" => {
             let pairs = |key: &str| {
                 let pairs = value[key].as_array().unwrap().iter();
@@ -156,6 +160,9 @@ fn stages_return_the_elements_of_the_golden_files() {
                 Operation::WriteLas { .. } => Some("write_las"),
                 Operation::LoadMatrix { .. } => Some("a matrix"),
                 Operation::LocalMaximum { .. } if stage.output().is_some() => Some("local_maximum"),
+                Operation::NeighborhoodMetrics { .. } if stage.output().is_some() => {
+                    Some("neighborhood_metrics")
+                }
                 Operation::RegionGrowing { .. } if stage.output().is_some() => {
                     Some("region_growing")
                 }

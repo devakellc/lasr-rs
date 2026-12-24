@@ -663,6 +663,11 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
             features: features(&object.text("features")?.unwrap_or_default())?,
             always_up: object.boolean("always_up")?.unwrap_or(false),
         },
+        "neighborhood_metrics" => Operation::NeighborhoodMetrics {
+            k: count(object, "k", 0, "neighbours from 0")?,
+            r: object.number("r")?.unwrap_or(0.0),
+            metrics: object.metrics("metrics")?.unwrap_or_default(),
+        },
         "local_maximum" => Operation::LocalMaximum {
             ws: object.required("ws", Object::number)?,
             min_height: object.number("min_height")?.unwrap_or(2.0),

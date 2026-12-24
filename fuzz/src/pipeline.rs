@@ -92,14 +92,6 @@ pub const WAITING: &[(&str, &[&str])] = &[
             "mesh_topography",
         ],
     ),
-    (
-        "`neighborhood_metrics` (P4c-5)",
-        &[
-            "neighborhood_nearest",
-            "neighborhood_none",
-            "neighborhood_sphere",
-        ],
-    ),
 ];
 
 /// Whether reading this case of the corpus gives an error.
@@ -321,7 +313,9 @@ fn check(stage: &Stage, element: &Value) {
     );
     if matches!(
         stage.operation(),
-        Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
+        Operation::RasterizeTriangulation { .. }
+            | Operation::TransformWith { .. }
+            | Operation::NeighborhoodMetrics { .. }
     ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
@@ -348,6 +342,7 @@ fn check(stage: &Stage, element: &Value) {
     let metrics = match stage.operation() {
         Operation::Summarise { metrics, .. } => Some(metrics),
         Operation::Rasterize { method, .. } => Some(method),
+        Operation::NeighborhoodMetrics { metrics, .. } => Some(metrics),
         _ => None,
     };
     if let Some(metrics) = metrics {
@@ -439,6 +434,13 @@ fn check(stage: &Stage, element: &Value) {
         } => {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
+        }
+        Operation::NeighborhoodMetrics { k, r, metrics } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            assert_eq!(metrics.names(), texts("metrics"));
+            assert!(!metrics.is_empty());
         }
         Operation::LocalMaximum { ws, min_height } => {
             assert_eq!(*ws, number("ws", 0.0));

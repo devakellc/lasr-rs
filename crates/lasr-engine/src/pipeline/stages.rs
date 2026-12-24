@@ -631,6 +631,32 @@ pub fn geometry_features(
     Stage::new(operation, owned(filter), "")
 }
 
+/// Gives the [`metrics`](Metrics) of the points around each tree (ST-36) of the stage with
+/// the identifier `connect`, a feature in the vector file `ofile`: of the `k` nearest, of
+/// those nearer than `r`, or of the nearest `k` of these; 0 stands for none.
+///
+/// `r` is the distance, in the unit of the coordinates. lasR looks as far as its square
+/// root (D288), and takes no filter.
+///
+/// # Errors
+///
+/// No metric, one that is there twice or that cannot be read, neither a `k` nor an `r`, an
+/// `r` below 0, a filter that cannot be read.
+pub fn neighborhood_metrics(
+    connect: &str,
+    metrics: &[&str],
+    k: usize,
+    r: f64,
+    filter: &[&str],
+    ofile: &str,
+) -> Result {
+    let name = "neighborhood_metrics";
+    let metrics =
+        Metrics::new(owned(metrics)).map_err(|e| refused(name, format!("`metrics`: {e}")))?;
+    let operation = Operation::NeighborhoodMetrics { k, r, metrics };
+    Ok(Stage::new(operation, owned(filter), ofile)?.with_connect(connect))
+}
+
 /// Puts the points in the order of cells of 50 m (FX-22), or does nothing; lasR's
 /// `spatial` is true.
 ///

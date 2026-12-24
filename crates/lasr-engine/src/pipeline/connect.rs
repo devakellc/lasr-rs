@@ -182,6 +182,14 @@ pub(super) const LINKS: &[(&str, Links)] = {
                 ..NONE
             },
         ),
+        (
+            "neighborhood_metrics",
+            Links {
+                takes: &[connect(&[Trees])],
+                alone: false,
+                ..NONE
+            },
+        ),
     ]
 };
 

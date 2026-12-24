@@ -32,7 +32,7 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of the phases after 2 that are read.
-const OF_LATER: [&str; 18] = [
+const OF_LATER: [&str; 19] = [
     "load_raster",
     "classify_with_csf",
     "classify_with_ptd",
@@ -51,6 +51,7 @@ const OF_LATER: [&str; 18] = [
     "sampling_poisson",
     "sort",
     "svd",
+    "neighborhood_metrics",
 ];
 
 /// The least that a stage needs, of those that are read.
@@ -70,6 +71,7 @@ pub(super) fn least(algoname: &str) -> Value {
         "sampling_poisson" => json!({"distance": 1}),
         "load_raster" => json!({"file": "a.tif"}),
         "svd" => json!({"k": 8}),
+        "neighborhood_metrics" => json!({"k": 8, "metrics": ["count"]}),
         "load_matrix" => {
             json!({"matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]})
         }
@@ -101,6 +103,12 @@ pub(super) fn with(stage: Value) -> Value {
             };
             let (raster, trees) = (of("rasterize", "r"), of("local_maximum", "t"));
             document(json!([{"algoname": "reader"}, raster, trees, stage]))
+        }
+        "neighborhood_metrics" => {
+            let (mut trees, mut stage) = (least("local_maximum"), stage);
+            trees["uid"] = "t".into();
+            stage["connect"] = "t".into();
+            document(json!([{"algoname": "reader"}, trees, stage]))
         }
         "rasterize" if stage.get("connect").is_some() => {
             let mut triangulate = least("triangulate");
@@ -171,17 +179,16 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
         }
     }
     assert_eq!(
-        supported, 36,
-        "the stages of phase 2, fifteen of phase 3 and three of phase 4"
+        supported, 37,
+        "the stages of phase 2, fifteen of phase 3 and four of phase 4"
     );
-    assert_eq!(refused.len(), 13, "{refused:?}");
+    assert_eq!(refused.len(), 12, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
         "focal",
         "hulls",
-        "neighborhood_metrics",
         "pit_fill",
         "spikefree",
         "write_cog",
@@ -335,6 +342,7 @@ fn every_key_of_appendix_b_is_read_in_its_shape() {
                 let expected = expected.replace("stage 2, 'reader'", "stage 1, 'reader'");
                 let expected = expected.replace("2, 'transform", "3, 'transform");
                 let expected = expected.replace("2, 'region", "4, 'region");
+                let expected = expected.replace("2, 'neighborhood", "3, 'neighborhood");
                 assert!(warnings(&with(one))[0].starts_with(&expected), "{stage}");
             }
         }

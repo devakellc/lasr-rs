@@ -299,6 +299,12 @@ fn construct(json: &Value) -> Stage {
                 &filter,
             )
         }
+        "neighborhood_metrics" => {
+            let (k, r) = (take("k").as_u64().unwrap(), number(take("r")));
+            let metrics = texts(take("metrics"));
+            let connect = string(take("connect"));
+            stages::neighborhood_metrics(connect, &metrics, k as usize, r, &filter, output)
+        }
         other => panic!("{other}"),
     };
     assert_eq!(keys, [""; 0], "{name}");
@@ -364,8 +370,8 @@ fn constructors_make_what_the_reader_reads() {
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
     // Every stage of phase 2 but the names that lasR's builders never write, fourteen of
-    // phase 3 and one of phase 4.
-    assert_eq!(seen.len(), 29, "{seen:?}");
+    // phase 3 and two of phase 4.
+    assert_eq!(seen.len(), 30, "{seen:?}");
 }
 
 /// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.

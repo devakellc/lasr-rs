@@ -563,6 +563,22 @@ fn values_that_are_refused() {
             "`radius` must be a number above 0",
         ),
         (
+            json!({"algoname": "neighborhood_metrics", "connect": "t", "k": 3}),
+            "`metrics` must name at least one metric",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 3, "metrics": ["count", "z_max", "count"]}),
+            "`metrics` has 'count' twice, and a feature cannot have two attributes of one name",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "metrics": "count"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 1, "metrics": "count"}),
+            "`connect`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
             json!({"algoname": "svd", "features": "n"}),
             "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
         ),

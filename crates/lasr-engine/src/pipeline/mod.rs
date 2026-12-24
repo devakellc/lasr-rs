@@ -530,6 +530,30 @@ pub enum Operation {
         /// The largest diameter of a crown.
         max_cr: f64,
     },
+    /// `neighborhood_metrics` (ST-36): the metrics of the points around each tree of the
+    /// stage that `connect` names.
+    NeighborhoodMetrics {
+        /// How many of the nearest points count; 0 for all within `r`.
+        k: usize,
+        /// How near they are, in the unit of the coordinates: the distance itself, where
+        /// lasR looks as far as its square root (D288). 0 for any distance.
+        r: f64,
+        /// The metrics, an attribute each, at least one, and none twice.
+        metrics: Metrics,
+    },
+}
+
+/// Checks the choice of neighbours of ST-35.
+fn neighbours(k: usize, r: f64) -> Result<(), String> {
+    match Near::of(k, r) {
+        Ok(Some(_)) if r.is_finite() => Ok(()),
+        Ok(None) => Err(
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, \
+                         above 0"
+                .into(),
+        ),
+        _ => Err("`r` must be a number from 0".into()),
+    }
 }
 
 /// Which point of a cell `sampling_pixel` keeps.
@@ -614,6 +638,7 @@ impl Operation {
             Self::Svd { .. } => "svd",
             Self::LocalMaximum { .. } => "local_maximum",
             Self::RegionGrowing { .. } => "region_growing",
+            Self::NeighborhoodMetrics { .. } => "neighborhood_metrics",
         }
     }
 
@@ -669,6 +694,7 @@ impl Operation {
                 | Self::ClassifyWithIpf { .. }
                 | Self::Svd { .. }
                 | Self::LocalMaximum { .. }
+                | Self::NeighborhoodMetrics { .. }
         )
     }
 
@@ -677,7 +703,10 @@ impl Operation {
         self.makes_raster()
             || matches!(
                 self,
-                Self::WriteLas { .. } | Self::LocalMaximum { .. } | Self::RegionGrowing { .. }
+                Self::WriteLas { .. }
+                    | Self::LocalMaximum { .. }
+                    | Self::RegionGrowing { .. }
+                    | Self::NeighborhoodMetrics { .. }
             )
     }
 
@@ -840,15 +869,21 @@ impl Operation {
                 }
             }
             Self::ClassifyWithIpf { radius, .. } => positive("radius", *radius),
-            Self::Svd { k, r, .. } => match Near::of(*k, *r) {
-                Ok(Some(_)) if r.is_finite() => Ok(()),
-                Ok(None) => Err(
-                    "it needs a number of neighbours in `k`, a radius in `r`, or \
-                                 both, above 0"
-                        .into(),
-                ),
-                _ => Err("`r` must be a number from 0".into()),
-            },
+            Self::Svd { k, r, .. } => neighbours(*k, *r),
+            Self::NeighborhoodMetrics { k, r, metrics } => {
+                let names = metrics.names();
+                let again = (1..names.len()).find(|&at| names[..at].contains(&names[at]));
+                if names.is_empty() {
+                    return Err("`metrics` must name at least one metric".into());
+                } else if let Some(at) = again {
+                    let name = lasr_algo::quote(&names[at]);
+                    return Err(format!(
+                        "`metrics` has '{name}' twice, and a feature cannot have two attributes \
+                         of one name"
+                    ));
+                }
+                neighbours(*k, *r)
+            }
             Self::LocalMaximum { ws, min_height } => {
                 positive("ws", *ws)?;
                 match min_height.is_finite() {

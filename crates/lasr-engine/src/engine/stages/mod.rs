@@ -10,6 +10,7 @@ mod info;
 mod interpolate;
 mod load_raster;
 mod matrix;
+mod neighborhood;
 mod noise;
 mod rasterize;
 mod shape;
@@ -20,6 +21,8 @@ mod write_las;
 use std::fmt;
 
 pub use triangulate::{Found, Lookup, Triangulation};
+
+use lasr_algo::shape::Near;
 
 use super::chunk::Slot;
 use super::contract::{Execute, Setup};
@@ -171,6 +174,19 @@ pub(super) fn made<'p, 'c: 'p>(
             features,
             always_up,
         } => shape::features(setup, *k, *r, *features, *always_up).and_then(some),
+        Operation::NeighborhoodMetrics { k, r, metrics } => {
+            // Every pipeline has one or the other.
+            let Some(near) = Near::of(*k, *r).ok().flatten() else {
+                return Ok(None);
+            };
+            let warnings = &mut making.warnings;
+            let stage = neighborhood::Neighborhood::new(setup, near, metrics, warnings);
+            let stage = stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
+        }
         Operation::TransformWith { .. }
         | Operation::LocalMaximum { .. }
         | Operation::RegionGrowing { .. } => {
