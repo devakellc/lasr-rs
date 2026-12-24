@@ -216,11 +216,11 @@ pub struct Needs {
 /// use lasr_core::PointCloud;
 /// use lasr_engine::engine::{Execute, Points, StageChunk};
 ///
-/// /// Marks every point as withheld.
-/// fn withhold() -> impl Execute {
+/// /// Marks every point as one of the buffer.
+/// fn mark() -> impl Execute {
 ///     Points(|_: &StageChunk<'_>, points: &mut PointCloud| {
 ///         let flags = points.flags_mut().iter_mut();
-///         flags.for_each(|flags| *flags |= lasr_core::flags::WITHHELD);
+///         flags.for_each(|flags| *flags |= lasr_core::flags::BUFFERED);
 ///         Ok(())
 ///     })
 /// }
