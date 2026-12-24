@@ -71,7 +71,8 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix` or the raster of a `load_raster`.
+  the matrix of a `load_matrix`, the raster of a `load_raster` or a `rasterize`,
+  or the triangles of a `triangulate`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -643,12 +644,14 @@ With any of them it needs a reader before it; with none, no point is read.
 ### `rasterize`
 
 Makes a raster: of the points in each cell it computes one value for each
-metric, such as the highest `Z`.
+metric, such as the highest `Z`; or, with `connect`, it takes the values of a
+[`triangulate`](#triangulate), such as the heights of the ground.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `res` | required | The side of a cell, in the units of the coordinates |
-| `method` | required | One [metric](#metrics) or an array of them; each is a band |
+| `method` | required without `connect` | One [metric](#metrics) or an array of them; each is a band |
+| `connect` | none | The `uid` of the `triangulate` whose values the cells take |
 | `window` | that of `res` | The side of the square around the centre of a cell whose points count for it. One larger than `res` smooths and fills gaps |
 | `default_value` | none | The value of a cell that has points, all of which the `filter` leaves out |
 | `output` | none | The file, `.tif`, `.tiff` or `.vrt` |
@@ -658,6 +661,14 @@ It needs a reader before it, and reads by itself the buffer that its cells need.
 A cell without a point is no-data. A raster of nothing but `max`, `min` and
 `count`, without a larger window, is made batch by batch in little memory;
 `default_value` has no effect on it.
+
+With `connect` the value of a cell is that of the triangle at its centre, in one
+band, and a cell whose centre is in no triangle is no-data. The points are those
+of the triangulation: `method`, `window`, `default_value` and `filter` are
+errors beside `connect`. One warning for the run counts the cells that points
+beyond the buffer of their chunk could change: first those with a value, then
+those without, which are most where points are far apart. A larger `buffer` makes
+them fewer.
 
 The name of `output` says how many files there are:
 
@@ -707,9 +718,26 @@ square of 50:
 the first, `loaded` with a buffer for the second, whose chunks are larger by the
 points around them.
 
+A model of the ground, from the triangles of its points. The points of these
+tiles are far apart, so that one chunk takes them all, and no warning comes:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "rasterize", "connect": "ground", "res": 5,
+     "output": "ground.tif"}
+  ]
+}
+```
+
 Unlike lasR: one raster for the run does not depend on how it is cut into chunks,
-where lasR loses or changes cells along the edges. Other formats of GDAL are not
-written.
+where lasR loses or changes cells along the edges; with `connect` that holds for
+all cells but those of the warning, and those in a gap between files (see
+[`triangulate`](#triangulate)). Other formats of GDAL are not written.
 
 ### `remove_attribute`
 
@@ -890,8 +918,8 @@ gives, on two tiles without a CRS:
 ### `transform_with`
 
 Gives the points heights above the ground, from the raster of an earlier
-[`load_raster`](#load_raster), or moves them by the matrix of a
-[`load_matrix`](#load_matrix).
+[`rasterize`](#rasterize) or [`load_raster`](#load_raster), or moves them by the
+matrix of a [`load_matrix`](#load_matrix).
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -905,7 +933,9 @@ it.
 
 With a raster, the attribute must be there, such as from an
 [`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
-scale is 1 takes the scale of Z, so that it holds more than whole metres.
+scale is 1 takes the scale of Z, so that it holds more than whole metres. Of a
+raster with several bands the first counts. A raster that `rasterize` made before
+a matrix moved the points is an error: it lies where they were.
 
 A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
@@ -916,6 +946,23 @@ and a larger `buffer` makes them fewer. When there is no value at all, `-` and
 With a matrix, the new coordinates are rounded to the step of the file. After one
 that tilts, or that `check` of `load_matrix` let pass, no stage that looks at
 neighbours can follow, unless the run has one chunk.
+
+This makes a model of the ground and takes it from the heights, without writing
+the model. One chunk takes all points, as these tiles are far apart:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "rasterize", "connect": "mesh", "uid": "ground", "res": 5},
+    {"algoname": "transform_with", "connect": "ground"},
+    {"algoname": "write_las", "output": "normalized.laz"}
+  ]
+}
+```
 
 This stores the height of each point above the lowest one near it, with the
 raster that the first example of `load_raster` writes:
@@ -954,6 +1001,50 @@ This turns the points by 90 degrees around the origin and shifts them:
 Unlike lasR: a chunk reads the cells of the raster that it needs beyond its
 points, so that heights at its edge are right; what is deleted or not sure is
 told; and coordinates moved by a matrix are rounded, not cut off.
+
+### `triangulate`
+
+Joins the points of a chunk to triangles (a Delaunay triangulation), between
+whose corners a later stage reads heights or another value. By itself it gives
+nothing: [`rasterize`](#rasterize) with `connect` makes a raster of it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `max_edge` | required | The longest edge that a triangle may have, in the units of the coordinates. Longer ones leave a hole. 0 for no limit |
+| `use_attribute` | required | The [attribute](#filters) whose values the triangles have, `Z` for heights |
+| `filter` | none | The points to join, such as those of the ground |
+
+It needs a reader before it, and reads by itself a buffer of 20 metres. Of
+several points at one place in x and y the highest counts. A chunk whose points
+are fewer than three, or all on one line, has no triangles.
+
+A triangle in a gap without points is as large as the gap. Where the buffer does
+not show that no other point belongs in it, another chunk could have other
+triangles there, and the stage that takes the values says so in a warning: give
+a larger `buffer`, or a `max_edge` that is less than the buffer.
+
+This makes a raster of the intensity, with holes where the points are more than
+30 units apart:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "mesh", "max_edge": 30,
+     "use_attribute": "Intensity"},
+    {"algoname": "rasterize", "connect": "mesh", "res": 5,
+     "output": "intensity.tif"}
+  ]
+}
+```
+
+A gap between files that do not touch stays no-data when each file is a chunk,
+as in lasR. A run in one chunk, such as one with a large `chunk`, can fill it
+with triangles that span it.
+
+Unlike lasR: values that points outside the buffer could change are counted in a
+warning, and nothing is made when no later stage takes the triangles.
 
 ### `write_las`
 
@@ -1093,8 +1184,8 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `rasterize` with `connect`, `transform_with` a triangulation or a raster of the same run | planned, phase 3 |
-| `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
+| `transform_with` a triangulation | planned, phase 3 |
+| `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

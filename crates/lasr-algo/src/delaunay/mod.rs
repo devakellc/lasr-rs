@@ -33,7 +33,7 @@ use std::fmt;
 use lasr_core::{BoundingBox, Scaling};
 use rayon::prelude::*;
 
-pub use locate::{Cursor, Locator, Position};
+pub use locate::{Cursor, HullSides, Locator, Position};
 
 use crate::mask::Mask;
 use crate::plane::{Plane, ScalesApart, Site, orient};
@@ -78,6 +78,8 @@ pub enum Error {
         /// How many.
         points: u64,
     },
+    /// The caller asked to stop.
+    Stopped,
 }
 
 impl fmt::Display for Error {
@@ -88,11 +90,18 @@ impl fmt::Display for Error {
                 f,
                 "{points} points are too many for a triangulation, which takes {MAX_POINTS}"
             ),
+            Self::Stopped => f.write_str("the triangulation was stopped"),
         }
     }
 }
 
 impl std::error::Error for Error {}
+
+impl From<ScalesApart> for Error {
+    fn from(error: ScalesApart) -> Self {
+        Self::ScalesApart(error)
+    }
+}
 
 /// The triangulation of the points of a cloud. Points are named by their places
 /// in the cloud, triangles by numbers from 0.
@@ -125,10 +134,15 @@ impl Delaunay {
     /// cloud with the scales `scaling`, or of those that `mask` has. `None` for
     /// fewer than three sites, and when all lie on one line.
     ///
+    /// Many points take minutes, so `stop` is asked, by any of the threads and by
+    /// several at a time, whether to give up (EN-45): about every ten milliseconds,
+    /// but only every half a second or so for each 50 million points while they are
+    /// brought in order.
+    ///
     /// # Errors
     ///
-    /// When there are more points than [`MAX_POINTS`], or X and Y have scales
-    /// that [`Plane::new`] refuses.
+    /// [`Error::Stopped`] when `stop` said so; when there are more points than
+    /// [`MAX_POINTS`], or X and Y have scales that [`Plane::new`] refuses.
     ///
     /// # Panics
     ///
@@ -137,6 +151,28 @@ impl Delaunay {
         columns: [&[i32]; 3],
         scaling: [Scaling; 3],
         mask: Option<&Mask>,
+        stop: &(dyn Fn() -> bool + Sync),
+    ) -> Result<Option<Self>, Error> {
+        Self::with_ties(columns, scaling, mask, &|_, _| Ordering::Equal, stop)
+    }
+
+    /// As [`Delaunay::new`], but of several points at one site and one height that one is
+    /// kept which `ties` puts before the others, and the first where it says that they
+    /// are equal: for an attribute that tells them apart (D336).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Delaunay::new`].
+    ///
+    /// # Panics
+    ///
+    /// As [`Delaunay::new`].
+    pub fn with_ties(
+        columns: [&[i32]; 3],
+        scaling: [Scaling; 3],
+        mask: Option<&Mask>,
+        ties: &(dyn Fn(u32, u32) -> Ordering + Sync),
+        stop: &(dyn Fn() -> bool + Sync),
     ) -> Result<Option<Self>, Error> {
         let [x, y, z] = columns;
         let same = x.len() == y.len() && x.len() == z.len();
@@ -159,41 +195,70 @@ impl Delaunay {
             None => order.extend((0..x.len() as u32).map(|p| (0, p))),
             Some(mask) => order.extend(mask.iter().map(|p| (0, p as u32))),
         }
-        let Some(centre) = centre(order.iter().map(|&(_, p)| site(p))) else {
+        let ask = || match stop() {
+            true => Err(Error::Stopped),
+            false => Ok(()),
+        };
+        let extents = order.par_chunks(AT_ONCE).map(|part| {
+            ask()?;
+            Ok::<_, Error>(Extent::of(part.iter().map(|&(_, p)| site(p))))
+        });
+        let extent = extents.try_reduce(Extent::default, |a, b| Ok(a.and(b)))?;
+        let Some(centre) = extent.centre() else {
             return Ok(None);
         };
-        for (distance, p) in &mut order {
-            let [dx, dy] = [0, 1].map(|k| u64::from(site(*p)[k].abs_diff(centre[k])));
-            // At most 2^31 each, as `centre` has it.
-            *distance = dx * dx + dy * dy;
-        }
+        order.par_chunks_mut(AT_ONCE).try_for_each(|part| {
+            ask()?;
+            for (distance, p) in part {
+                let [dx, dy] = [0, 1].map(|k| u64::from(site(*p)[k].abs_diff(centre[k])));
+                // At most 2^31 each, as `centre` has it.
+                *distance = dx * dx + dy * dy;
+            }
+            Ok::<_, Error>(())
+        })?;
         // The order of the sites among those as far, and of the points at one
         // site: no two compare as equal.
         let height = |p: u32| {
             let z = z[p as usize];
             if scaling[2].scale() < 0.0 { !z } else { z }
         };
-        order.par_sort_unstable_by(|&(d, p), &(e, q)| {
+        let compare = |&(d, p): &(u64, u32), &(e, q): &(u64, u32)| {
             d.cmp(&e)
                 .then_with(|| site(p).cmp(&site(q)))
+                .then_with(|| match height(p) == height(q) {
+                    true => ties(p, q),
+                    false => Ordering::Equal,
+                })
                 .then_with(|| at_one_site((height(p), p), (height(q), q)))
-        });
+        };
+        sort(&mut order, &compare, stop)?;
 
-        let differ = |w: &[(u64, u32)]| site(w[0].1) != site(w[1].1);
-        let kept = 1 + order.windows(2).filter(|w| differ(w)).count();
-        let mut sites = Vec::with_capacity(kept);
-        let mut points = Vec::with_capacity(kept);
-        let mut left_out = Vec::with_capacity(count - kept);
-        for (_, p) in order {
-            match (sites.last(), points.last()) {
-                (Some(&last), Some(&first)) if last == site(p) => left_out.push([p, first]),
-                _ => {
-                    sites.push(site(p));
-                    points.push(p);
+        let mut sites: Vec<Site> = Vec::with_capacity(count);
+        let mut points: Vec<u32> = Vec::with_capacity(count);
+        let mut left_out = Vec::new();
+        // The points lie all over the cloud, which their coordinates take most of the
+        // time here to come from.
+        let mut found = Vec::new();
+        for part in order.chunks(AT_ONCE) {
+            ask()?;
+            part.par_iter()
+                .map(|&(_, p)| site(p))
+                .collect_into_vec(&mut found);
+            for (&(_, p), &site) in part.iter().zip(&found) {
+                match (sites.last(), points.last()) {
+                    (Some(&last), Some(&first)) if last == site => left_out.push([p, first]),
+                    _ => {
+                        sites.push(site);
+                        points.push(p);
+                    }
                 }
             }
         }
-        let Some((triangles, hull)) = sweep::triangles(&plane, &sites, centre) else {
+        drop((order, found));
+        sites.shrink_to_fit();
+        points.shrink_to_fit();
+        left_out.shrink_to_fit();
+        let Some((triangles, hull)) = sweep::triangles(&plane, &sites, centre, stop)? else {
             return Ok(None);
         };
         Ok(Some(Self {
@@ -227,6 +292,12 @@ impl Delaunay {
     /// The plane of the points.
     pub fn plane(&self) -> &Plane {
         &self.plane
+    }
+
+    /// The sites of the points that were kept, in an order of its own: that of their
+    /// numbers once it is [renumbered](Self::renumber).
+    pub fn kept(&self) -> &[Site] {
+        &self.sites
     }
 
     /// The three points of a triangle, clockwise.
@@ -265,6 +336,31 @@ impl Delaunay {
     /// there.
     pub fn left_out(&self) -> &[[u32; 2]] {
         &self.left_out
+    }
+
+    /// Names the points by their places among those that were kept, from 0, for a
+    /// triangulation that outlives its cloud, and gives the places that they had, in
+    /// that order. Those that were left out are forgotten.
+    pub fn renumber(&mut self) -> Vec<u32> {
+        self.left_out = Vec::new();
+        let own = (0..self.points.len() as u32).collect();
+        std::mem::replace(&mut self.points, own)
+    }
+
+    /// The bytes that it holds.
+    pub fn held(&self) -> usize {
+        let Self {
+            plane: _,
+            triangles,
+            sites,
+            points,
+            hull,
+            left_out,
+        } = self;
+        triangles.capacity() * size_of::<Triangle>()
+            + sites.capacity() * size_of::<Site>()
+            + (points.capacity() + hull.capacity()) * size_of::<u32>()
+            + left_out.capacity() * size_of::<[u32; 2]>()
     }
 
     /// Whether a triangle counts under the `max_edge` of `triangulate`: with 0
@@ -369,6 +465,31 @@ impl Delaunay {
     }
 }
 
+/// So many points are sorted, or passed over, in some ten milliseconds at the most;
+/// then it is asked whether to stop.
+const AT_ONCE: usize = 1 << 17;
+
+/// Sorts, in parallel, the parts one after the other so that `stop` can be asked
+/// between them. The order is that of `compare` alone, in which no two are equal.
+fn sort<T: Send>(
+    all: &mut [T],
+    compare: &(impl Fn(&T, &T) -> Ordering + Sync),
+    stop: &(dyn Fn() -> bool + Sync),
+) -> Result<(), Error> {
+    if stop() {
+        return Err(Error::Stopped);
+    }
+    if all.len() <= AT_ONCE {
+        all.sort_unstable_by(compare);
+        return Ok(());
+    }
+    let half = all.len() / 2;
+    all.select_nth_unstable_by(half, compare);
+    let (low, high) = all.split_at_mut(half);
+    let both = rayon::join(|| sort(low, compare, stop), || sort(high, compare, stop));
+    both.0.and(both.1)
+}
+
 /// Which of two points at one site is kept, the lesser: the higher one, and of
 /// two as high the one that comes first in the cloud. Each has its height and
 /// its place in the cloud.
@@ -376,30 +497,64 @@ fn at_one_site((z, p): (i32, u32), (other_z, q): (i32, u32)) -> Ordering {
     other_z.cmp(&z).then(p.cmp(&q))
 }
 
-/// The centre of the sweep, `None` without sites: their mean, near which most of
-/// them lie even when a few are far away. It is at most 2^31 steps from each
-/// along both axes; where the mean could be farther, the middle is taken.
-fn centre(sites: impl Iterator<Item = Site>) -> Option<Site> {
-    let (mut least, mut greatest) = ([i32::MAX; 2], [i32::MIN; 2]);
-    let (mut sum, mut count) = ([0i64; 2], 0i64);
-    for site in sites {
-        count += 1;
-        for k in 0..2 {
-            least[k] = least[k].min(site[k]);
-            greatest[k] = greatest[k].max(site[k]);
-            sum[k] += i64::from(site[k]);
+/// Where sites lie, of which the parts can be taken one by one.
+#[derive(Clone, Copy)]
+struct Extent {
+    least: [i32; 2],
+    greatest: [i32; 2],
+    sum: [i64; 2],
+    count: i64,
+}
+
+impl Default for Extent {
+    fn default() -> Self {
+        Self {
+            least: [i32::MAX; 2],
+            greatest: [i32::MIN; 2],
+            sum: [0; 2],
+            count: 0,
         }
     }
-    (count > 0).then(|| {
-        [0, 1].map(|k| {
-            if greatest[k].abs_diff(least[k]) <= 1 << 31 {
-                // Between the least and the greatest.
-                sum[k].div_euclid(count) as i32
-            } else {
-                least[k].midpoint(greatest[k])
+}
+
+impl Extent {
+    fn of(sites: impl Iterator<Item = Site>) -> Self {
+        let mut all = Self::default();
+        for site in sites {
+            all.count += 1;
+            for k in 0..2 {
+                all.least[k] = all.least[k].min(site[k]);
+                all.greatest[k] = all.greatest[k].max(site[k]);
+                all.sum[k] += i64::from(site[k]);
             }
+        }
+        all
+    }
+
+    fn and(self, other: Self) -> Self {
+        Self {
+            least: [0, 1].map(|k| self.least[k].min(other.least[k])),
+            greatest: [0, 1].map(|k| self.greatest[k].max(other.greatest[k])),
+            sum: [0, 1].map(|k| self.sum[k] + other.sum[k]),
+            count: self.count + other.count,
+        }
+    }
+
+    /// The centre of the sweep, `None` without sites: their mean, near which most of
+    /// them lie even when a few are far away. It is at most 2^31 steps from each
+    /// along both axes; where the mean could be farther, the middle is taken.
+    fn centre(&self) -> Option<Site> {
+        (self.count > 0).then(|| {
+            [0, 1].map(|k| {
+                if self.greatest[k].abs_diff(self.least[k]) <= 1 << 31 {
+                    // Between the least and the greatest.
+                    self.sum[k].div_euclid(self.count) as i32
+                } else {
+                    self.least[k].midpoint(self.greatest[k])
+                }
+            })
         })
-    })
+    }
 }
 
 #[cfg(test)]

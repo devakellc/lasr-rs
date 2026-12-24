@@ -2802,6 +2802,29 @@
             "band.laz#extra_bytes",
             "band.laz#points"
           ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "band.laz#records",
+            "band.laz#header:global_encoding",
+            "band.laz#header:number_of_vlrs",
+            "band.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "band.laz#header:version",
+            "band.laz#header:header_size",
+            "band.laz#header:offset_to_point_data"
+          ]
         }
       ]
     },
@@ -2817,7 +2840,42 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "the values between the centres within half a cell of the edge of the query, where lasR has no cells beyond it",
+          "fields": [
+            "loaded.laz#attribute:between",
+            "loaded.laz#extra_bytes",
+            "loaded.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "loaded.laz#records",
+            "loaded.laz#header:global_encoding",
+            "loaded.laz#header:number_of_vlrs",
+            "loaded.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "loaded.laz#header:version",
+            "loaded.laz#header:header_size",
+            "loaded.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "load_raster_outside",
@@ -2954,7 +3012,30 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "5 heights within 5 m of the edge of the query, by up to 3.2 mm, where lasR reads 20 m beyond it and lasr-rs the cells of the raster besides",
+          "fields": [
+            "normalized_raster.laz#attribute:Z",
+            "normalized_raster.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_raster.laz#records",
+            "normalized_raster.laz#header:global_encoding",
+            "normalized_raster.laz#header:number_of_vlrs",
+            "normalized_raster.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_raster_chunks",
@@ -2968,7 +3049,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "strip.laz#records",
+            "strip.laz#header:global_encoding",
+            "strip.laz#header:number_of_vlrs",
+            "strip.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_raster_nearest",
@@ -2982,7 +3076,30 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V330"
+          ],
+          "touches": "439 heights near the edge of the query, where the nearest cell with a value lies beyond it, which lasR does not read",
+          "fields": [
+            "normalized_nearest.laz#attribute:Z",
+            "normalized_nearest.laz#points"
+          ]
+        },
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_nearest.laz#records",
+            "normalized_nearest.laz#header:global_encoding",
+            "normalized_nearest.laz#header:number_of_vlrs",
+            "normalized_nearest.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_topography",

@@ -154,7 +154,7 @@ impl Stage {
     ///
     /// A parameter that has no meaning, a filter that cannot be read, a
     /// `write_las` without output or whose output is neither `.las` nor `.laz`
-    /// (D204), or one that lasr-rs does not support.
+    /// (D204), a `triangulate` with one, or what else lasr-rs does not support.
     pub fn new(
         operation: Operation,
         filter: Vec<String>,
@@ -170,12 +170,21 @@ impl Stage {
         if !operation.takes_filter() && filter.iter().any(|text| !text.is_empty()) {
             // Ignored, the filter would not leave the points it was meant to.
             let changes = match operation.needs_points() {
-                true if !matches!(operation, Operation::Nothing { .. }) => {
+                true if !matches!(operation, Operation::Nothing { .. })
+                    && !operation.makes_raster() =>
+                {
                     ", and would change every point"
                 }
                 _ => "",
             };
             return Err(refused(format!("{UNUSED_FILTER}{changes}")));
+        }
+        if matches!(operation, Operation::Triangulate { .. }) && !output.is_empty() {
+            return Err(PipelineError::Unsupported {
+                stage: StageName::new(None, operation.algoname()),
+                form: Some("with an `output`"),
+                support: catalogue::VECTORS,
+            });
         }
         let filter = Filter::new(filter, on_reader);
         let filter = filter.map_err(|error| refused(format!("`filter`: {error}")))?;
@@ -335,6 +344,20 @@ pub enum Operation {
         /// The band, counted from 1.
         band: u32,
     },
+    /// `rasterize` with `connect` (ST-12): the values of a triangulation at the centres
+    /// of the cells.
+    RasterizeTriangulation {
+        /// The size of a cell.
+        res: f64,
+    },
+    /// `triangulate` (ST-11): makes the triangles of the points.
+    Triangulate {
+        /// Which triangles count: all for 0, for a number above 0 those whose longest
+        /// edge is shorter, and below 0 those where it is longer than its amount.
+        max_edge: f64,
+        /// The attribute whose values are interpolated in them, by its exact name.
+        attribute: String,
+    },
     /// `load_matrix` (ST-14): makes a matrix.
     LoadMatrix {
         /// The matrix.
@@ -446,7 +469,8 @@ impl Operation {
             Self::SetCrs { .. } => "set_crs",
             Self::StopIf(_) => "stop_if",
             Self::Nothing { .. } => "nothing",
-            Self::Rasterize { .. } => "rasterize",
+            Self::Rasterize { .. } | Self::RasterizeTriangulation { .. } => "rasterize",
+            Self::Triangulate { .. } => "triangulate",
             Self::LoadRaster { .. } => "load_raster",
             Self::LoadMatrix { .. } => "load_matrix",
             Self::TransformWith { .. } => "transform_with",
@@ -461,6 +485,11 @@ impl Operation {
     /// earlier ones (ST-10).
     pub fn links(&self) -> Links {
         connect::links(self.algoname())
+    }
+
+    /// Whether it makes a raster.
+    pub(crate) fn makes_raster(&self) -> bool {
+        self.links().makes == Some(ProductKind::Raster)
     }
 
     /// Whether it needs the points of a chunk, and so a reader before it
@@ -491,6 +520,7 @@ impl Operation {
                 | Self::DeletePoints
                 | Self::EditAttribute { .. }
                 | Self::Rasterize { .. }
+                | Self::Triangulate { .. }
                 | Self::WriteLas { .. }
                 | Self::ClassifyWithCsf { .. }
                 | Self::ClassifyWithSor { .. }
@@ -500,7 +530,7 @@ impl Operation {
 
     /// Whether the stage writes to its output.
     pub(crate) fn takes_output(&self) -> bool {
-        matches!(self, Self::Rasterize { .. } | Self::WriteLas { .. })
+        self.makes_raster() || matches!(self, Self::WriteLas { .. })
     }
 
     /// Checks the parameters alone.
@@ -576,6 +606,23 @@ impl Operation {
                 Ok(())
             }
             Self::LoadRaster { band: 0, .. } => Err("`band` counts from 1".into()),
+            Self::RasterizeTriangulation { res } => positive("res", *res),
+            Self::Triangulate {
+                max_edge,
+                attribute,
+            } => {
+                if !max_edge.is_finite() {
+                    Err("`max_edge` must be a number".into())
+                } else if attribute.is_empty() {
+                    Err(
+                        "`use_attribute`, the name of the attribute to interpolate, is \
+                         empty"
+                            .into(),
+                    )
+                } else {
+                    Ok(())
+                }
+            }
             Self::LoadMatrix {
                 matrix,
                 check: true,

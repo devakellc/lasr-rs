@@ -4118,3 +4118,38 @@ a row, with and without the store:
 - Deflate, LZW and ZSTD take up to 4.5 times the time of GDAL, whose decoders are
   in C. Nothing was profiled. That is seconds for 100 million cells, and no
   reason for another dependency now; P2b-4 measures a whole run.
+
+## P3b-4: `triangulate` and `rasterize` with `connect`
+
+`lasr run` and lasR (`tools/reference/lasr_run.py` in the reference image), on
+2026-12-24, on the machine of P3-0, with the pipeline of `dtm_topography`: the
+ground points (`Classification %in% 2 9`) and rasters of 1 and 0.5 m, in one
+chunk. "Square" is that of P3-0, "tile" the whole tile 502378 of 45,243,335
+points.
+
+Cells that differ by more than 1 mm or have data in one only, and the largest
+difference (exit: 1 in 5,000, and 0.1 m):
+
+| Raster | Cells with data | Differ | Largest |
+|---|---|---|---|
+| 1 m, `Topography.las` | 81,653 | 0 | 0.1 mm |
+| 0.5 m, `Topography.las` | 326,151 | 1 | 0.5 mm |
+| 1 m, `MixedConifer.las` | 8,085 | 0 | 0.01 mm |
+| 0.5 m, `MixedConifer.las` | 32,270 | 0 | 0.02 mm |
+| 1 m, square | 40,401 | 4 | 18 mm |
+| 0.5 m, square | 160,801 | 7 | 4.2 mm |
+| 1 m, tile | 1,000,000 | 81 | 44 mm |
+
+The tile, one run each, pinned to the same CPUs:
+
+| | Wall, s | CPU, s | Most memory, MiB |
+|---|---|---|---|
+| lasr-rs, 1 CPU | 88.4 | 60.3 | 2,125 |
+| lasR, 1 CPU | 109.6 | 107.9 | 5,192 |
+| lasr-rs, 8 CPUs | 51.2 | 58.6 | 2,036 |
+| lasR, 8 CPUs | 61.4 | 109.8 | 5,199 |
+
+- The machine was not quiet: 98 to 210 programs wanted its 36 CPUs, and the runs
+  shared theirs, which the wall times show and the CPU times less. This is not
+  the measurement of the exit of phase 3.
+- With 8 threads the sweep of the triangulation is still one thread's work.

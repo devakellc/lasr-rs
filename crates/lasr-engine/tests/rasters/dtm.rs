@@ -1,0 +1,791 @@
+//! `rasterize` with `connect` (ST-12): the values of a triangulation at the centres of
+//! cells, against lasR's, against one chunk and by hand.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+
+use lasr_core::{Cell, Grid, NODATA, PointCloud};
+use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun, Triangulation};
+use lasr_engine::output::OutputFiles;
+use lasr_engine::plan;
+use lasr_engine::result::StageResult;
+use lasr_engine::runner::Error;
+use serde_json::{Value, json};
+
+use super::corpus::Image;
+use super::golden::Manifest;
+use super::made::{Dir, Input, data, pool, run, text};
+use super::runs::{FAR, Made, WAYS, Way, document, files_of, in_ways, made};
+
+/// The cells of lasR's raster of a case.
+fn of_lasr(id: &str, file: &str) -> Image {
+    let case = Manifest::load().case(id);
+    let header = case.summary(file);
+    let of = |v: &Value| v.as_f64().unwrap();
+    let cells = std::fs::read(case.dir.join(header["cells"].as_str().unwrap())).unwrap();
+    let cells = cells.as_chunks().0.iter().map(|b| f32::from_le_bytes(*b));
+    let name = header["bands"][0]["name"].as_str().unwrap().to_owned();
+    Image {
+        size: ["width", "height"].map(|key| header[key].as_u64().unwrap()),
+        origin: [
+            of(&header["origin"][0]),
+            of(&header["origin"][1]),
+            of(&header["resolution"][0]),
+        ],
+        bands: vec![(name, cells.collect())],
+    }
+}
+
+/// How many cells differ by more than 1 mm or in having a value, and by how much those
+/// with two values at most.
+fn differences(a: &Image, b: &Image) -> (usize, f64) {
+    assert_eq!((a.size, a.origin), (b.size, b.origin));
+    let ([(name, a)], [(other, b)]) = (&a.bands[..], &b.bands[..]) else {
+        panic!("one band each")
+    };
+    assert_eq!(name, other);
+    let (mut count, mut most) = (0, 0.0_f64);
+    for (&a, &b) in a.iter().zip(b) {
+        let by = (f64::from(a) - f64::from(b)).abs();
+        let differ = (a == NODATA) != (b == NODATA);
+        if !differ {
+            most = most.max(by);
+        }
+        count += usize::from(differ || by > 1e-3);
+    }
+    (count, most)
+}
+
+fn has_value(image: &Image) -> usize {
+    let cells = &image.bands[0].1;
+    cells.iter().filter(|&&v| v != NODATA).count()
+}
+
+/// The tolerances of the exit of phase 3 (`tests/golden/README.md`), in every way that a
+/// run can go. In one chunk there is no warning.
+fn is_case(id: &str, ways: &[Way]) {
+    let made = in_ways(ways, &|dir| document(id, dir));
+    assert_eq!(made.warnings, Vec::<String>::new(), "{id}");
+    assert!(!made.files.is_empty());
+    for file in made.files.keys() {
+        let (found, lasr) = (made.image(file), of_lasr(id, file));
+        let (count, most) = differences(&found, &lasr);
+        println!("{id} {file}: {count} of {} by {most}", has_value(&lasr));
+        assert!(
+            count <= (has_value(&lasr) / 5000).max(1),
+            "{id} {file}: {count}"
+        );
+        assert!(most <= 0.1, "{id} {file}: {most}");
+    }
+}
+
+/// The cases whose ties lasR's noise decides, against the range of its runs.
+fn is_in_ranges(id: &str, file: &str, ways: &[Way], change: &dyn Fn(String) -> String) {
+    let made = in_ways(ways, &|dir| change(document(id, dir)));
+    let (found, ranges) = (made.image(file), Manifest::load().case(id).ranges(file));
+    let outside = ranges.outside(0, &found.bands[0].1, 1e-3);
+    println!("{id} {file}: {outside} of {} outside", ranges.cells);
+    assert!(outside <= (ranges.cells / 1000).max(1), "{id}: {outside}");
+}
+
+#[test]
+fn the_cells_are_those_of_lasr() {
+    is_case("dtm_collinear", &WAYS);
+    is_case("dtm_no_ground", &WAYS);
+    is_in_ranges("dtm_lattice", "lattice_4m.tif", &WAYS, &|text| text);
+}
+
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_the_cells_are_those_of_lasr() {
+    for id in ["dtm_topography", "dtm_max_edge", "dtm_attribute"] {
+        is_case(id, &FAR);
+    }
+    // Without the filter of cells that takes it.
+    is_in_ranges("chm_tin_first", "chm.tif", &FAR, &|text| {
+        let mut document: Value = serde_json::from_str(&text).unwrap();
+        let stages = document["pipeline"].as_array_mut().unwrap();
+        stages.retain(|stage| stage["algoname"] != "pit_fill");
+        document.to_string()
+    });
+    let made = in_ways(&FAR, &|dir| document("dtm_chunks", dir));
+    let (found, lasr) = (
+        made.image("dtm_chunks_2m.tif"),
+        of_lasr("dtm_chunks", "dtm_chunks_2m.tif"),
+    );
+    let (count, most) = differences(&found, &lasr);
+    println!("dtm_chunks: {count} of {} by {most}", has_value(&lasr));
+    assert!(
+        count <= has_value(&lasr) / 5000 && most <= 0.1,
+        "{count} {most}"
+    );
+}
+
+type Look<'t> = &'t (dyn Fn(&StageChunk<'_>) + Sync);
+
+/// Looks at what a chunk takes from an earlier stage.
+struct Taker<'t>(Look<'t>);
+
+impl Execute for Taker<'_> {
+    type State = ();
+    type Part = ();
+    type Output = ();
+    type Sum = ();
+
+    fn begin(&self, _: &StageChunk<'_>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn points(&self, _: &StageChunk<'_>, _: &mut Arc<PointCloud>) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn take(&self, _: &StageChunk<'_>, (): &mut (), (): ()) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn end(&self, chunk: &StageChunk<'_>, (): ()) -> Result<(), Error> {
+        (self.0)(chunk);
+        Ok(())
+    }
+
+    fn join(
+        &self,
+        _: &StageRun<'_>,
+        (): &mut (),
+        _: &plan::Chunk,
+        _: Option<()>,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn result(&self, _: &StageRun<'_>, (): ()) -> Result<Option<StageResult>, Error> {
+        Ok(None)
+    }
+}
+
+/// The number of cells that the warning of ST-11 counts, 0 without one. It names the
+/// option that helps, and is one for the run.
+fn counted(made: &Made) -> u64 {
+    let mut warnings = made
+        .warnings
+        .iter()
+        .filter(|w| w.contains("did not read could"));
+    let Some(warning) = warnings.next() else {
+        return 0;
+    };
+    assert!(warning.contains("`buffer`") && warnings.next().is_none());
+    let what = warning.split(';').next().unwrap();
+    // Those with a value, those without, or both.
+    let numbers = what.split(' ').filter_map(|word| word.parse::<u64>().ok());
+    numbers.sum()
+}
+
+/// A pipeline over files, with the arguments of the catalog and in `reader` those of the
+/// reader.
+fn text_of(files: &[String], arguments: &Value, stages: &Value) -> Vec<u8> {
+    let mut catalog = arguments.clone();
+    let reader = catalog.as_object_mut().unwrap().remove("reader");
+    let mut document: Value = serde_json::from_slice(&text(files, &catalog, stages)).unwrap();
+    if let Some(Value::Object(reader)) = reader {
+        let of_reader = document["pipeline"][1].as_object_mut().unwrap();
+        of_reader.extend(reader);
+    }
+    document.to_string().into_bytes()
+}
+
+/// A run over chunks against one of one chunk: every cell that differs is one of those
+/// that the triangulation of a chunk calls not sure, as many are counted, and the raster
+/// that later stages see says the same of its complete cells. Gives how many are not sure
+/// and how many differ.
+fn chunks_against_one(
+    files: &[String],
+    [catalog, one]: [&Value; 2],
+    before: &[Value],
+    filter: &str,
+    max_edge: f64,
+    res: f64,
+) -> (usize, usize) {
+    let stages = |output: &str| {
+        let made = json!([
+            {"algoname": "triangulate", "max_edge": max_edge, "use_attribute": "Z",
+                "uid": "t", "filter": [filter]},
+            {"algoname": "rasterize", "connect": "t", "res": res, "uid": "r", "output": output},
+        ]);
+        json!([before, made.as_array().unwrap()].concat())
+    };
+    let of = |catalog: &Value| {
+        let document = |dir: &Dir| text_of(files, catalog, &stages(&dir.text("a.tif")));
+        in_ways(&FAR, &|dir| String::from_utf8(document(dir)).unwrap())
+    };
+    let whole = of(one);
+    assert_eq!(counted(&whole), 0, "{:?}", whole.warnings);
+    let whole = whole.image("a.tif");
+    let [west, north, _] = whole.origin;
+    let value = |x: f64, y: f64| {
+        let [col, row] = [(x - west) / res, (north - y) / res].map(f64::floor);
+        if col < 0.0 || row < 0.0 {
+            return None;
+        }
+        let [col, row] = [col as usize, row as usize];
+        let across = whole.size[0] as usize;
+        (col < across).then(|| whole.bands[0].1.get(row * across + col).copied())?
+    };
+
+    // With a look at what the chunks have, in the same run: a stage that takes a raster
+    // can widen the buffer.
+    let dir = Dir::new();
+    let mut all = stages(&dir.text("a.tif")).as_array().unwrap().clone();
+    all.push(json!({"algoname": "transform_with", "connect": "t"}));
+    all.push(json!({"algoname": "transform_with", "connect": "r"}));
+    let input = Input::of(&text_of(files, catalog, &json!(all)));
+    let plan = input.plan();
+    // What the chunks say of each cell: whether it is sure, of the first whose core region
+    // holds the centre, or the first of all.
+    let said: Mutex<BTreeMap<[i64; 2], (bool, usize, bool)>> = Mutex::default();
+    let looked = Mutex::new([0_usize; 2]);
+    let of_triangles = |chunk: &StageChunk<'_>| {
+        let made: &Triangulation = chunk.connected().unwrap();
+        let mut lookup = made.lookup();
+        let grid = Grid::aligned(&chunk.plan().frame(), res).unwrap();
+        for row in 0..grid.nrows() {
+            for col in 0..grid.ncols() {
+                let [x, y] = grid.centre(Cell { row, col });
+                let core = chunk.plan().frame();
+                let is_in = |v: f64, low: f64, high: f64| low <= v && v <= high;
+                let is_in =
+                    is_in(x, core.xmin(), core.xmax()) && is_in(y, core.ymin(), core.ymax());
+                let is_sure = lookup.find(x, y).is_sure;
+                let of = (!is_in, chunk.plan().place(), is_sure);
+                let place = [x, y].map(|v| (v * 8.0) as i64);
+                let mut said = said.lock().unwrap();
+                let first = said.entry(place).or_insert(of);
+                *first = of.min(*first);
+            }
+        }
+    };
+    let of_raster = |chunk: &StageChunk<'_>| {
+        let raster = chunk.connected_raster().unwrap();
+        let [rows, cols] = raster.complete();
+        let mut looked = looked.lock().unwrap();
+        looked[1] += raster.rows().len() * raster.cols().len();
+        for cell in rows.flat_map(|row| cols.clone().map(move |col| Cell { row, col })) {
+            let [x, y] = raster.centre(cell);
+            looked[0] += 1;
+            let found = raster.value(0, cell).unwrap_or(NODATA);
+            // The window goes beyond the raster of a query.
+            if let Some(expected) = value(x, y) {
+                assert_eq!(found, expected, "{x} {y}");
+            }
+        }
+    };
+    let engine = Engine::with(&plan, |setup| {
+        match setup.index() - before.len().min(setup.index()) {
+            3 => Some(Own::new(Taker(&of_triangles))),
+            4 => Some(Own::new(Taker(&of_raster))),
+            _ => None,
+        }
+    });
+    let warnings = Mutex::new(Vec::new());
+    let tell = |message: Message<'_>| {
+        if let Message::Warning(text) = message {
+            warnings.lock().unwrap().push(text.to_owned());
+        }
+    };
+    let (pool, output) = (pool(3), OutputFiles::new(false, None).unwrap());
+    let ended = run(engine.unwrap(), &pool, &output, |settings| {
+        settings.tell = &tell;
+    });
+    assert_eq!(ended.message, None);
+    let chunks = Made {
+        ended,
+        warnings: warnings.into_inner().unwrap(),
+        files: files_of(&dir),
+    };
+    let unsure_of_run = counted(&chunks);
+    // The ways of a run agree among themselves in chunks too.
+    of(catalog);
+    let chunks = chunks.image("a.tif");
+    assert_eq!((whole.size, whole.origin), (chunks.size, chunks.origin));
+    let said = said.into_inner().unwrap().into_iter();
+    let unsure = said.filter(|(_, (_, _, is_sure))| !is_sure);
+    let unsure: BTreeSet<[i64; 2]> = unsure.map(|(place, _)| place).collect();
+    assert_eq!(unsure.len() as u64, unsure_of_run);
+    let [complete, of_windows] = looked.into_inner().unwrap();
+    assert!(complete > 0 && (unsure.is_empty() || complete < of_windows));
+    let mut differ = 0;
+    let cells = whole.bands[0].1.iter().zip(&chunks.bands[0].1);
+    for (at, (a, b)) in cells.enumerate() {
+        if a.to_bits() != b.to_bits() {
+            differ += 1;
+            let (row, col) = (at / whole.size[0] as usize, at % whole.size[0] as usize);
+            let x = west + (col as f64 + 0.5) * res;
+            let y = north - (row as f64 + 0.5) * res;
+            let place = [x, y].map(|v| (v * 8.0) as i64);
+            assert!(unsure.contains(&place), "{x} {y}: {a} {b}");
+        }
+    }
+    (unsure.len(), differ)
+}
+
+/// The row of the plan: with a buffer of 160 m the raster of one chunk, and with 20 a
+/// warning that has every cell that differs.
+#[test]
+#[ignore = "needs the data directory LASR_RS_DATA"]
+fn large_fixtures_chunks_say_which_cells_they_do_not_know() {
+    let dir = std::env::var("LASR_RS_DATA").unwrap();
+    let files = [format!("{dir}/lasr/Topography.las")];
+    let one = json!({});
+    // With 160 m some cells beside the points are not sure to have no value. With a
+    // `max_edge` that the buffer has, all are sure.
+    for (buffer, max_edge, expected) in [
+        (160.0, 0.0, [1, 0]),
+        (20.0, 0.0, [1, 1]),
+        (20.0, 10.0, [0, 0]),
+        (20.0, -10.0, [1, 1]),
+    ] {
+        let catalog = json!({"chunk": 100, "buffer": buffer});
+        let ground = "Classification %in% 2 9";
+        let (unsure, differ) =
+            chunks_against_one(&files, [&catalog, &one], &[], ground, max_edge, 2.0);
+        println!("buffer {buffer}, {max_edge}: {unsure} not sure, {differ} differ");
+        assert_eq!(
+            [unsure.min(1), differ.min(1)],
+            expected,
+            "{unsure} {differ}"
+        );
+    }
+}
+
+/// The same on the fixtures of the repository, by file and by grid.
+#[test]
+fn chunks_say_which_cells_they_do_not_know() {
+    let tiles = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let one = json!({"chunk": 1e6});
+    let mut all = [0, 0];
+    for catalog in [
+        json!({"buffer": 1}),
+        json!({"chunk": 20, "buffer": 2}),
+        json!({"chunk": 20, "buffer": 20}),
+        json!({"chunk": 30, "buffer": 1000}),
+    ] {
+        let max_edge = 0.0;
+        let (unsure, differ) = chunks_against_one(&tiles, [&catalog, &one], &[], "", max_edge, 1.0);
+        println!("{catalog}: {unsure} not sure, {differ} differ");
+        all = [all[0] + unsure, all[1] + differ];
+    }
+    assert!(all[0] > 0, "{all:?}");
+}
+
+/// So many points at random over 100 by 60 m, from 0 up.
+fn scattered(count: usize) -> Vec<[i32; 3]> {
+    let mut state = 11_u64;
+    let mut next = |below: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        ((state >> 33) % below) as i32
+    };
+    (0..count)
+        .map(|_| [next(10_000), next(6000), next(2000)])
+        .collect()
+}
+
+/// A hole that `max_edge` leaves in the triangles of a chunk is filled in those of all
+/// points where a point that the chunk did not read lies in the circle of its triangle.
+#[test]
+fn a_hole_is_not_sure_when_a_point_could_fill_it() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(60))).unwrap();
+    let files = [from.text("a.las")];
+    let mut all = [0; 2];
+    for max_edge in [22.0, 28.0] {
+        let (catalog, one) = (json!({"chunk": 15}), json!({}));
+        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], &[], "", max_edge, 0.5);
+        println!("{max_edge}: {unsure} not sure, {differ} differ");
+        all = [all[0] + unsure, all[1] + differ];
+    }
+    assert!(all[0] > all[1] && all[1] > 0, "{all:?}");
+}
+
+/// The chunks of queries, whose windows for later stages begin before the raster of the
+/// run, against one query over all of them.
+#[test]
+fn queries_say_which_cells_they_do_not_know() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(600))).unwrap();
+    let files = [from.text("a.las")];
+    let one = json!({"reader": {"xmin": [30.3], "ymin": [20.7], "xmax": [70.1], "ymax": [40.2]}});
+    let parts = json!({"reader": {"xmin": [30.3, 45.6], "ymin": [20.7, 20.7],
+        "xmax": [45.6, 70.1], "ymax": [40.2, 40.2]}});
+    for res in [0.5, 2.0] {
+        let (unsure, differ) = chunks_against_one(&files, [&parts, &one], &[], "", 0.0, res);
+        println!("{res}: {unsure} not sure, {differ} differ");
+    }
+}
+
+/// D344: behind stages that judge points by their neighbours a chunk is wrong near the
+/// edge of what it read, and does not call sure what these points say.
+#[test]
+fn what_judged_points_say_is_not_sure() {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&scattered(4000))).unwrap();
+    let mut all = [0; 2];
+    // The points with few others around them are gone: more where a chunk ends.
+    for radius in [2, 6] {
+        let before = [
+            json!({"algoname": "classify_with_ipf", "radius": radius, "n": radius * radius / 2,
+                "class": 18}),
+            json!({"algoname": "filter", "filter": ["Classification == 18"]}),
+        ];
+        let files = [from.text("a.las")];
+        let (catalog, one) = (json!({"chunk": 25}), json!({}));
+        let (unsure, differ) = chunks_against_one(&files, [&catalog, &one], &before, "", 0.0, 0.5);
+        println!("radius {radius}: {unsure} not sure, {differ} differ");
+        all = [all[0] + unsure, all[1] + differ];
+    }
+    assert!(all[0] > 0, "{all:?}");
+}
+
+/// A LAS 1.2 file of points in whole centimetres.
+fn las(points: &[[i32; 3]]) -> Vec<u8> {
+    let mut bytes = vec![0; 227];
+    bytes[..4].copy_from_slice(b"LASF");
+    bytes[24..26].copy_from_slice(&[1, 2]);
+    bytes[94..96].copy_from_slice(&227_u16.to_le_bytes());
+    bytes[96..100].copy_from_slice(&227_u32.to_le_bytes());
+    bytes[105..107].copy_from_slice(&20_u16.to_le_bytes());
+    bytes[107..111].copy_from_slice(&(points.len() as u32).to_le_bytes());
+    for axis in 0..3 {
+        let values = || points.iter().map(|p| f64::from(p[axis]) * 0.01);
+        let of = [
+            (131 + 8 * axis, 0.01),
+            (155 + 8 * axis, 0.0),
+            (179 + 16 * axis, values().fold(f64::NEG_INFINITY, f64::max)),
+            (187 + 16 * axis, values().fold(f64::INFINITY, f64::min)),
+        ];
+        for (at, value) in of {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    for (number, point) in (0_u16..).zip(points) {
+        point.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+        bytes.extend(number.to_le_bytes());
+        bytes.extend([0b1001, 2, 0, 0, 0, 0]);
+    }
+    bytes
+}
+
+/// The raster of some points, all in one chunk.
+fn of_points(points: &[[i32; 3]], attribute: &str, res: f64, before: &[Value]) -> Image {
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(points)).unwrap();
+    let made = in_ways(&FAR, &|dir| {
+        let mut stages = before.to_vec();
+        stages.push(json!({"algoname": "triangulate", "max_edge": 0, "uid": "t",
+            "use_attribute": attribute}));
+        stages.push(json!({"algoname": "rasterize", "connect": "t", "res": res,
+            "output": dir.text("a.tif")}));
+        let document = text(&[from.text("a.las")], &json!({}), &json!(stages));
+        String::from_utf8(document).unwrap()
+    });
+    assert_eq!(made.warnings, Vec::<String>::new());
+    made.image("a.tif")
+}
+
+/// The value of the cell that holds a place.
+fn value_at(image: &Image, x: f64, y: f64) -> f32 {
+    let [west, north, res] = image.origin;
+    let [col, row] = [(x - west) / res, (north - y) / res].map(|v| v as usize);
+    image.bands[0].1[row * image.size[0] as usize + col]
+}
+
+/// QR-13: four points on one circle are cut by the diagonal from the first by X and then
+/// Y, whatever the order of the points: here from the south-west corner.
+#[test]
+fn the_diagonal_of_four_points_on_a_circle() {
+    // A square from 0 to 3 m with 3 m in one corner. The centres are at 0.5, 1.5 and 2.5.
+    let high = |corner: usize| {
+        let mut points = [[0, 0, 0], [0, 300, 0], [300, 0, 0], [300, 300, 0]];
+        points[corner][2] = 300;
+        points
+    };
+    // From the north, by hand. With the south-west corner high, the height falls to the
+    // far sides: 3 - the larger of x and y. With the south-east one high it is x - y below
+    // the diagonal, and 0 above.
+    let expected = [
+        (0, [[0.5, 0.5, 0.5], [1.5, 1.5, 0.5], [2.5, 1.5, 0.5]]),
+        (2, [[0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 2.0]]),
+    ];
+    for (corner, expected) in expected {
+        for turned in 0..4 {
+            let mut points = high(corner);
+            points.rotate_left(turned);
+            let image = of_points(&points, "Z", 1.0, &[]);
+            assert_eq!(has_value(&image), 9);
+            for (row, values) in expected.iter().enumerate() {
+                for (col, &value) in values.iter().enumerate() {
+                    let found = value_at(&image, col as f64 + 0.5, 2.5 - row as f64);
+                    assert_eq!(found, value, "{corner} {turned} {row} {col}");
+                }
+            }
+        }
+    }
+}
+
+/// D249 and D336: at one place the highest point counts, and of equally high ones the one
+/// with the largest value.
+#[test]
+fn the_point_that_counts_of_several_at_one_place() {
+    let corners = [[0, 0, 100], [0, 300, 100], [300, 0, 100], [300, 300, 100]];
+    // In the middle, where the centre of a cell is.
+    let mut points = corners.to_vec();
+    points.extend([[150, 150, 200], [150, 150, 700], [150, 150, 400]]);
+    let image = of_points(&points, "Z", 1.0, &[]);
+    assert_eq!(value_at(&image, 1.5, 1.5), 7.0);
+    // The intensity is the number of the point.
+    let image = of_points(&points, "Intensity", 1.0, &[]);
+    assert_eq!(value_at(&image, 1.5, 1.5), 5.0);
+    points.push([150, 150, 700]);
+    let image = of_points(&points, "Intensity", 1.0, &[]);
+    assert_eq!(value_at(&image, 1.5, 1.5), 7.0);
+    points.swap(5, 7);
+    let image = of_points(&points, "Intensity", 1.0, &[]);
+    assert_eq!(value_at(&image, 1.5, 1.5), 7.0);
+}
+
+/// The value of a plane over x and y comes back at each centre, also behind a turn, whose
+/// raster lies along the new axes and has the cells that the region touches.
+#[test]
+fn a_plane_comes_back_behind_a_turn() {
+    let mut points = Vec::new();
+    for x in (0..=2000).step_by(100) {
+        for y in (0..=1000).step_by(100) {
+            points.push([x, y, 2 * x + 3 * y]);
+        }
+    }
+    let plain = of_points(&points, "Z", 1.0, &[]);
+    let plane = |x: f64, y: f64| 2.0 * x + 3.0 * y;
+    let each = |image: &Image, check: &dyn Fn(f64, f64, f32)| {
+        let [west, north, res] = image.origin;
+        for (at, &value) in image.bands[0].1.iter().enumerate() {
+            let (row, col) = (at / image.size[0] as usize, at % image.size[0] as usize);
+            check(
+                west + (col as f64 + 0.5) * res,
+                north - (row as f64 + 0.5) * res,
+                value,
+            );
+        }
+    };
+    assert_eq!(has_value(&plain), 200);
+    each(&plain, &|x, y, v| {
+        assert!(v == NODATA || (f64::from(v) - plane(x, y)).abs() < 1e-3);
+    });
+    // By 30 degrees.
+    let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
+    let matrix = [
+        c, -s, 0.0, 50.0, s, c, 0.0, 70.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let turn = [
+        json!({"algoname": "load_matrix", "matrix": matrix, "uid": "m"}),
+        json!({"algoname": "transform_with", "connect": "m"}),
+    ];
+    let turned = of_points(&points, "Z", 1.0, &turn);
+    assert!(
+        (150..=230).contains(&has_value(&turned)),
+        "{}",
+        has_value(&turned)
+    );
+    assert!(turned.size[0] > 20 && turned.size[1] > 15);
+    each(&turned, &|x, y, v| {
+        let (x, y) = (x - 50.0, y - 70.0);
+        let (x, y) = (c * x + s * y, c * y - s * x);
+        let is_in = |by: f64| (by..=20.0 - by).contains(&x) && (by..=10.0 - by).contains(&y);
+        if v == NODATA {
+            assert!(!is_in(0.02), "{x} {y}");
+        } else {
+            assert!(
+                is_in(-0.02) && (f64::from(v) - plane(x, y)).abs() < 0.1,
+                "{x} {y}"
+            );
+        }
+    });
+}
+
+/// A circle has the cells of its mask, a rectangle its own, each chunk its file, and the
+/// values are those of the whole where they are sure.
+#[test]
+fn queries_and_files_of_chunks() {
+    let mut points = Vec::new();
+    for x in (0..=6000).step_by(200) {
+        for y in (0..=6000).step_by(200) {
+            points.push([x, y, x * y / 1000]);
+        }
+    }
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let document = |reader: &Value, catalog: &Value, output: String| {
+        let mut reader = reader.clone();
+        reader["algoname"] = "reader".into();
+        let mut first = catalog.clone();
+        first["algoname"] = "build_catalog".into();
+        first["files"] = json!([from.text("a.las")]);
+        let stages = json!([
+            first,
+            reader,
+            {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
+            {"algoname": "rasterize", "connect": "t", "res": 1, "output": output},
+        ]);
+        json!({ "pipeline": stages }).to_string()
+    };
+    let of = |reader: Value, catalog: Value, output: &str| {
+        in_ways(&FAR, &|dir| document(&reader, &catalog, dir.text(output)))
+    };
+    let whole = of(json!({}), json!({}), "a.tif").image("a.tif");
+    let at = |image: &Image, x: f64, y: f64| {
+        let [west, north, res] = image.origin;
+        let (col, row) = ((x - west) / res, (north - y) / res);
+        let is_in = col >= 0.0 && row >= 0.0 && (col as u64) < image.size[0];
+        let place = row as usize * image.size[0] as usize + col as usize;
+        image.bands[0].1.get(place).copied().filter(|_| is_in)
+    };
+    let agree = |image: &Image| {
+        let [west, north, _] = image.origin;
+        let mut count = 0;
+        for (place, &value) in image.bands[0].1.iter().enumerate() {
+            let (row, col) = (
+                place / image.size[0] as usize,
+                place % image.size[0] as usize,
+            );
+            if value != NODATA {
+                let (x, y) = (west + col as f64 + 0.5, north - row as f64 - 0.5);
+                assert_eq!(at(&whole, x, y), Some(value), "{x} {y}");
+                count += 1;
+            }
+        }
+        count
+    };
+    assert_eq!(agree(&whole), 3600);
+    let circle = json!({"xcenter": [30], "ycenter": [30], "radius": [10]});
+    let made = of(circle, json!({}), "a.tif");
+    // Of the circle alone, though the buffer has more.
+    let count = agree(&made.image("a.tif"));
+    assert!((280..=346).contains(&count), "{count}");
+    assert_eq!(counted(&made), 0, "{:?}", made.warnings);
+    let area = json!({"xmin": [10], "ymin": [20], "xmax": [25], "ymax": [30]});
+    let area = of(area, json!({}), "a.tif").image("a.tif");
+    assert_eq!(agree(&area) as u64, area.size[0] * area.size[1]);
+    let made = of(json!({}), json!({"chunk": 20}), "a_*.tif");
+    assert!(made.files.len() >= 9);
+    let mut covered = 0;
+    for file in made.files.keys() {
+        covered += agree(&made.image(file));
+    }
+    assert!(covered >= 3600, "{covered}");
+    let dir = Dir::new();
+    let text = document(&json!({}), &json!({"chunk": 20}), dir.text("a.vrt"));
+    let with_vrt = self::made(&text, &dir, WAYS[2], &|| false).well();
+    assert_eq!(with_vrt.files.len(), made.files.len() + 1);
+}
+
+/// A chunk without points has no value, and does not know that there is none.
+#[test]
+fn cells_of_chunks_without_points_are_counted() {
+    let mut points = Vec::new();
+    for x in (0..=1000).step_by(100) {
+        for y in (0..=1000).step_by(100) {
+            points.extend([[x, y, 100], [x + 9000, y, 100]]);
+        }
+    }
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let of = |catalog: Value, change: Value, keep_going: bool| {
+        let dir = Dir::new();
+        let mut stage = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+            "uid": "t"});
+        stage
+            .as_object_mut()
+            .unwrap()
+            .extend(change.as_object().unwrap().clone());
+        let stages = json!([
+            stage,
+            {"algoname": "rasterize", "connect": "t", "res": 1, "output": dir.text("a.tif")},
+        ]);
+        let document = text(&[from.text("a.las")], &catalog, &stages);
+        let way = Way {
+            keep_going,
+            ..WAYS[0]
+        };
+        made(std::str::from_utf8(&document).unwrap(), &dir, way, &|| {
+            false
+        })
+        .well()
+    };
+    let whole = of(json!({}), json!({}), false);
+    assert_eq!(
+        (has_value(&whole.image("a.tif")), counted(&whole)),
+        (1000, 0)
+    );
+    for keep_going in [false, true] {
+        let chunks = of(json!({"chunk": 20, "buffer": 1}), json!({}), keep_going);
+        assert_eq!(has_value(&chunks.image("a.tif")), 200);
+        assert!(counted(&chunks) >= 800, "{:?}", chunks.warnings);
+        // No point is left at all, and no chunk knows it.
+        let filter = json!({"filter": ["Classification == 9"]});
+        let none = of(json!({"chunk": 20, "buffer": 1}), filter, keep_going);
+        let image = none.image("a.tif");
+        let cells = image.size[0] * image.size[1];
+        assert_eq!((has_value(&image), counted(&none)), (0, cells));
+    }
+}
+
+/// Each cell of a run counts once, however it is cut: here none is sure, since no chunk
+/// has a point.
+#[test]
+fn each_cell_counts_once() {
+    let mut points = Vec::new();
+    for x in (0..=6000).step_by(500) {
+        for y in (0..=4000).step_by(500) {
+            points.push([x, y, 0]);
+        }
+    }
+    let from = Dir::new();
+    std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
+    let count = |chunk: f64| {
+        let dir = Dir::new();
+        let stages = json!([
+            {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t",
+                "filter": ["Classification == 9"]},
+            {"algoname": "rasterize", "connect": "t", "res": 1.7, "output": dir.text("a.tif")},
+        ]);
+        let catalog = json!({"chunk": chunk, "buffer": 1});
+        let document = text(&[from.text("a.las")], &catalog, &stages);
+        let document = std::str::from_utf8(&document).unwrap();
+        let made = made(document, &dir, WAYS[2], &|| false).well();
+        let [cols, rows] = made.image("a.tif").size;
+        (counted(&made), cols * rows)
+    };
+    for chunk in [11.0, 17.0, 25.0] {
+        let (unsure, cells) = count(chunk);
+        assert_eq!(unsure, cells, "{chunk}");
+    }
+
+    // Behind a turn those that a rectangle of 20 by 10 m touches, and not the 420 of the
+    // box around it.
+    let (s, c) = std::f64::consts::FRAC_PI_6.sin_cos();
+    let matrix = [
+        c, -s, 0.0, 0.0, s, c, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let dir = Dir::new();
+    let document = json!({"pipeline": [
+        {"algoname": "build_catalog", "files": [from.text("a.las")]},
+        {"algoname": "reader", "xmin": [15], "ymin": [15], "xmax": [35], "ymax": [25]},
+        {"algoname": "load_matrix", "matrix": matrix, "uid": "m"},
+        {"algoname": "transform_with", "connect": "m"},
+        {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t",
+            "filter": ["Classification == 9"]},
+        {"algoname": "rasterize", "connect": "t", "res": 1, "output": dir.text("a.tif")},
+    ]});
+    let made = made(&document.to_string(), &dir, WAYS[0], &|| false).well();
+    assert!((230..300).contains(&counted(&made)), "{:?}", made.warnings);
+}

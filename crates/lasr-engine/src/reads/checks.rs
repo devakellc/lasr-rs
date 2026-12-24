@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use lasr_algo::{Change, Descriptors, UnreadOnce, attributes};
+use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
@@ -625,6 +625,9 @@ fn stages(
         if let Operation::Rasterize { method, .. } = stage.operation() {
             unread.extend(method.set().unread(&schema));
         }
+        if let Operation::Triangulate { attribute, .. } = stage.operation() {
+            unread.extend(Operand::canonical(attribute).unread(&schema));
+        }
         let unread = attributes::reads_as_0(unread, descriptors).map_err(refused)?;
         let new = unread.into_iter().filter(|unread| told.first(unread));
         warnings.extend(new.map(ReadWarning::Unread));
@@ -744,7 +747,7 @@ pub(super) fn outputs(
         let output = stage.output().filter(|_| stage.operation().takes_output());
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
-            let is_raster = matches!(stage.operation(), Operation::Rasterize { .. });
+            let is_raster = stage.operation().makes_raster();
             let is_vrt = Path::new(output)
                 .extension()
                 .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));

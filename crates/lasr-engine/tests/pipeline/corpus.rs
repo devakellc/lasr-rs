@@ -156,6 +156,11 @@ fn construct(json: &Value) -> Stage {
             let [r, s, l] = ["read", "stream", "loop"].map(|k| boolean(take(k)));
             stages::nothing(r, s, l)
         }
+        "rasterize" if json.get("connect").is_some() => {
+            assert!(filter.iter().all(|text| text.is_empty()), "{name}");
+            let (res, connect) = (number(take("res")), string(take("connect")));
+            stages::rasterize_triangulation(res, connect, output)
+        }
         "rasterize" => {
             let [res, window] = ["res", "window"].map(|k| number(take(k)));
             let default = take("default_value").as_f64().map(|v| v as f32);
@@ -171,6 +176,10 @@ fn construct(json: &Value) -> Stage {
         "load_raster" => {
             let band = take("band").as_u64().unwrap().try_into().unwrap();
             stages::load_raster(string(take("file")), band)
+        }
+        "triangulate" => {
+            let max_edge = number(take("max_edge"));
+            stages::triangulate(max_edge, &filter, string(take("use_attribute")))
         }
         "load_matrix" => {
             let matrix = numbers(take("matrix")).try_into().unwrap();
@@ -277,9 +286,9 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write, and six of
+    // Every stage of phase 2 but the names that lasR's builders never write, and seven of
     // phase 3.
-    assert_eq!(seen.len(), 21, "{seen:?}");
+    assert_eq!(seen.len(), 22, "{seen:?}");
 }
 
 /// The stages of a pipeline written by hand.

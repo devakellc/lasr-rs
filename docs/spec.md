@@ -374,13 +374,18 @@ with evidence; the step is named.
 | D327 | A VRT after chunks failed with `--keep-going` | It lists the files of the other chunks, and a warning says which are missing. When no chunk has a file, no VRT is written and an earlier one stays. Answers OQ-318 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D328 | When the files that a VRT lists get their names | Together at the end of the run, the VRT last, so that a reader never finds a VRT that shows old and new files together. For that an older VRT of the same name is taken away before the first of the files that it may list is replaced: a run that is killed among the renames, or whose rename fails, then leaves no VRT, and in the second case the error says how many files are new. Where nothing was replaced yet, the older one is put back. A run that is stopped leaves none of them, and the disk needs room for the old and the new files. Answers OQ-319 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D329 | Whether `classify_with_sor` keeps a chunk from being cut by the automatic split | It is cut like others: with chunks of any kind the threshold is that of each, and a whole EPT dataset as one chunk may not fit in memory. The split target is a fixed number of points, so the classes are the same on every machine. The text on the stage for users says that the size of the chunks takes part in the threshold. Answers OQ-313 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D331 | The outermost cells of the window of a chunk that another stage reads | They are there, as in lasR, also those that hold a part of their points alone, and the window tells which cells are complete. A value that comes from another cell is used and counts as not sure in the warning of ST-13: without it the nearest complete cell would be farther away and no surer. Answers OQ-342 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D332 | Where the cloths of `classify_with_csf` hang in a run of several chunks | As in lasR, each at the lowest point of its chunk, and D256 stands. One start and one grid for all make chunks agree with each other, but no nearer to the ground (15,510 points of `Topography.las` off the classes of the file against 14,036), and bring what a chunk alone does not have: the start hangs on the Z of every header and on every noise point of the catalog, a lower tile changes classes elsewhere, a far start uses up `iterations` and takes twice the time. The documentation gives the figures. Answers OQ-287 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D333 | A chunk that the automatic split cuts, for `classify_with_csf` and `classify_with_sor` | It is cut, and one warning for the run names the stage and says that each piece has a cloth, or a threshold, of its own; `lasr plan` gives the same. The description of a stage says that its result depends on the extent of the chunk. For `classify_with_sor` this adds the warning to D329. Answers OQ-288 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D334 | The oldest glibc that the binaries of a release for Linux run with | 2.35, by building on Ubuntu 22.04. Users of older systems, RHEL 8 and 9 among them, build from source, as the README says. A build in a container of an older system follows when somebody asks for it. Answers OQ-330 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D335 | Whether the binaries of a release are signed | They are not, and the README says what to do on macOS and Windows. A certificate costs money each year and is the owner's to buy. Answers OQ-331 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D336 | Which of several points at one place and one height counts in a triangulation of another attribute than Z | The one with the largest value of the attribute, then the first, so that no order of files decides; one whose value is no number counts after all others. Completes D249, whose first point is that of the order in which a chunk reads its files. Answers OQ-338 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and what the points have that is likely meant: the name under which an attribute of that name is carried, or the full name of a short one; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D344 | How far a chunk's points are right when earlier stages judged them by their neighbours | A place counts as sure (ST-11) only within the region shrunk by the needs of the earlier stages that change or remove points by their neighbours, the same that EN-15 adds up (D339), so that the default buffer, which has that sum in it, loses nothing. Without it, 99 of 765,781 places were sure and wrong, by up to 4.9 m, in two chunks with a buffer of 20 m behind the highest point of each cell of 5 m, and 4,134 of 734,746 with cells of 20 m | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D346 | A point whose cell a raster file has and the window of its chunk has not (EN-33) | It takes its own cell, as in lasR, which holds the whole raster. The window goes by the declared boxes, so points can be beside it when a header declares too small a box (DM-24), and when a stage changed Z before a matrix that tilts. The cells that these points are in, and those whose centres are around them, are read before the stage gets the points, in parts, and count in the chunk. The value of a neighbour (D250) is for a point beside the raster or whose cell has no data, never for one whose cell was not read | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows: the largest set that two chunks after each other share stands for it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D354 | The cells of the merged raster of a triangulation in the gaps between files | No data, as in lasR, and not counted in the warning of ST-11, whose advice of a larger `buffer` would not help (OQ-339, ST-12). A run in one chunk can fill such a gap, a run by file does not | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D359 | The buffer of a triangulation with a `max_edge` that is larger than it | The need stays 20 m, as lasR's, and does not follow `max_edge`: no value was wrong for it, and a large `max_edge` would have far more read for nothing. The warning of ST-11 names a `buffer` larger than `max_edge` as what helps. `Topography.las` in chunks of 100 m with a `max_edge` of 25: 844 cells warned of with 20 m, 17 with 26, and none that differs | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -896,7 +901,14 @@ ymax' = round((ymax − r/2) / r) × r + r
   its last row or column (`rasterize_tags`, `rasterize_per_chunk`; proposed,
   OQ-22).
 - **DM-30.** The raster window of a chunk is the aligned core region grown by
-  `ceil(buffer / r)` cells on each side. In a file written per chunk, only the
+  `ceil(buffer / r)` cells on each side. It is what later stages that connect to
+  the raster see (EN-32), with the points of the buffer in its cells also where
+  the metric streams, no cell blanked by a circle, and with queries also beyond
+  the raster of the run, where there are points too. Its outermost cells may
+  lack points that the chunk did not read: the window says which cells are
+  *complete*, those of which every point that counts in them lies in the core
+  region with the buffer, or beyond the box of the catalog (OQ-342). In a file
+  written per chunk, only the
   cells of the aligned core region are written. In a merged raster a chunk
   writes:
   - for the metrics that stream (FX-13), every cell that one of its core points
@@ -5313,11 +5325,17 @@ the filters of cells, whose needs are in their own requirements.
   of the buffer included, in x and y (QR-13). `max_edge` of 0 keeps every
   triangle, a positive one those whose longest edge is shorter, a negative one
   those whose longest edge is longer than its absolute value, as in lasR. Of
-  several points at one place one counts (OQ-249). A chunk with fewer than three
-  places, or with all of them on one line, has no triangulation; that is no
-  error, and ST-12 and ST-13 say what follows. No noise is added to the
-  coordinates (V296). `use_attribute` names what is interpolated, `Z` by
-  default. An `output` is an error until phase 4.
+  several points at one place one counts, the highest (D249), and of equally
+  high ones that with the largest value of the attribute (D336). A chunk with
+  fewer than three places, or with all of them on one line, has no
+  triangulation; that is no error, and ST-12 and ST-13 say what follows. No
+  noise is added to the coordinates (V296). `use_attribute` names what is
+  interpolated, `Z` by default; the JSON must have it and `max_edge`, as lasR's
+  builders write them. An `output` is an error until phase 4. Nothing is
+  triangulated when no stage takes it. A signal ends it while it computes
+  (EN-45): the sort, the sweep and the grid by which places are found ask for
+  one every some ten milliseconds, but for the first steps of the sort, which
+  take half a second for 20 million points.
 
   When a place is sure, for ST-12 and ST-13. A chunk knows the points of its
   region, the core with the buffer. A shape in the plane is *covered* when the
@@ -5335,26 +5353,74 @@ the filters of cells, whose needs are in their own requirements.
   - outside the hull, for the value of the nearest vertex (ST-13): when besides
     that the circle around it through this vertex is covered;
   - in a chunk without a triangulation: when the whole box of the catalog is
-    covered.
+    covered;
+  - for no value (ST-12), with a `max_edge` above 0, wherever it lies: when the
+    disc of that radius around it is covered. The corners of a triangle that
+    holds a place are no farther from it than its longest edge, so that the chunk
+    would have read those of one that counts, and would have it (AL-3). That
+    says nothing of the nearest vertex (ST-13), nor does it hold behind stages
+    that judged points by their neighbours: a point that they left by mistake,
+    farther away, can lie in the circle of such a triangle.
+
+  Earlier stages that change or remove points by their neighbours were wrong
+  near the edge of the region, for what the chunk had not read. A place counts
+  as sure only within the region shrunk by what the last of them needs, with
+  what came before it (EN-15, D339). That is in the buffer of the run, so that
+  the default buffer loses nothing by it (D344). That says nothing about classes
+  from a cloth or a densification, which can differ between chunks at any
+  distance (D256).
+
+  With `independent_files` each file is a run of its own, and everything is
+  covered. A place that no kept triangle holds, though one that `max_edge` leaves
+  out does, is sure when the circles of all triangles that hold it are covered.
 
   All of these can be told from the chunk alone, and err only by calling a place
   not sure. The points and the shapes have the coordinates of the stage; the
   region of the chunk and the box of the catalog have those that were read.
   Behind a matrix that keeps distances in x and y a shape is taken back first,
   by the inverse of all matrices before the stage: a circle stays one of its
-  radius, a half plane stays one. The radius, and what a half plane covers, is
-  taken larger by √2 steps of the coordinates for each matrix, by which points
-  are rounded. Behind any other matrix, which D251 lets pass for a run of one
-  chunk alone, no shape stays what it is: a place is then sure when the whole
-  box of the catalog is covered, and else not. One warning for the run counts
-  the cells and the points, each in the chunk that writes or owns it, that are
-  not sure, and names the option `buffer` (D250, D252).
+  radius, a half plane stays one, taken back as a line. The radius, and what a
+  half plane covers, is taken larger by √2 steps of the coordinates for each
+  matrix, by which points are rounded. A matrix that passes as one that keeps
+  distances does so within 10⁻⁶, each by itself: a circle of 5 km behind a turn
+  of 30 degrees written with six decimals is 1.75 mm larger when it is taken
+  back. The radius therefore grows by 2·10⁻⁶ of itself for each matrix as well,
+  or by what their product stretches when that is more, as a shear of Z and then
+  a tilt do, and every shape by what the tilt of all matrices together makes of
+  the largest |z| that the chunk read, of 10⁵ at the least, as the points that
+  it did not read may be higher. Behind any other matrix, which D251 lets pass
+  for a run of one chunk alone, no shape stays what it is: a place is then sure
+  when the whole box of the catalog is covered, and else not. One warning for
+  the run counts the cells and the points, each in the chunk that writes or owns
+  it, that are not sure, and names the option `buffer` (D250, D252). Of cells it
+  counts first those with a value, which another could take the place of, and
+  then those without, which could have one: where points are far apart most are
+  of the second kind, and stay without. With a `max_edge` that the buffer does
+  not have it names a `buffer` larger than that (D359).
 - **ST-12.** `rasterize` with `connect`. The value of a cell is interpolated in
   the triangle that holds its centre, in `f64`, and rounded to `f32`; a cell
   whose centre is in no triangle that is kept, or whose chunk has no
   triangulation, is no data, and counts in the warning of ST-11 when that is not
   sure. `window`, `method` and `default_value` have no meaning here and are
-  errors.
+  errors, as is a `filter`: the points are those of the triangulation.
+
+  A chunk writes cells of its aligned core region (DM-30) that the mask of a
+  circle leaves (DM-31), and in a merged raster each cell has one chunk that
+  writes it and counts it. Aligned regions overlap where an edge of a chunk lies
+  within a cell, and no point says whose the cell is: it is that of the first
+  chunk, in the order of the catalog, whose core region holds its centre, and
+  otherwise that of the first that has it. Behind a matrix that keeps distances
+  a chunk, the only one then (D251), writes the cells that its core region
+  touches once they are taken back, not all of the box around it. In files
+  written per chunk every chunk writes and counts all of its own. A cell of a
+  merged raster that lies in the region of no chunk, as in a gap between the
+  files of a run by file, is no data, as in lasR, and is not counted: no buffer
+  would change it (D354). A run in one chunk can fill such a gap, with the
+  triangles that span it, and a run by file does not.
+
+  For later stages (EN-32) the window has the value of every cell of the chunk
+  with its buffer, the mask of a circle not applied. Its complete cells (DM-30)
+  are the largest block of cells that are all sure.
 - **ST-13.** `transform_with` a raster or a triangulation. `operator` is `-`,
   `+` or `=`. The value goes to Z, or to `store_in_attribute`, which `=` needs
   and which must be an attribute of type `i32` or `f64`, as in lasR. An `i32`
@@ -5405,7 +5471,13 @@ the filters of cells, whose needs are in their own requirements.
   error at plan time, whatever `check` says (V360). Behind a matrix the area of
   `summarise` is that of the moved points (D324), and the cells of a raster
   count in the estimate of a chunk (EN-24) over the box around its moved core
-  region.
+  region. The grid of such a raster is that over the box around the moved
+  bounds of the run, whose corners take the lowest and the highest Z of the
+  sources; when these are not known and the matrix tilts, the raster is an error
+  at plan time. A cell is written when a point of the core counts in it, for the
+  box also holds places beside the region, and the cell of a point goes by its
+  new coordinates, not by those of its source (DM-29). A query of a circle has
+  no mask then.
 - **ST-15.** `load_raster` gives the cells as the file has them, on the grid of
   the file (V298, D258), and points are looked up in that grid. DM-26 to DM-28
   know one grid for the rasters that a run makes: when the cells of the file are
@@ -5481,15 +5553,21 @@ The stages are parts of phase 3.
   to 22 binary digits; scales of which one is 2²² times the other or more are an
   error (D282).
 - **AL-2.** Of several points at one place one is a corner of triangles: the
-  highest, and of these the first of the cloud (D249). The others can be asked
-  for. No triangle is flat, and points along a straight border are on the hull.
-  Fewer than three places, and places on one line, give no triangulation, which
-  is not an error. More than 715,827,882 points are one.
+  highest, and of these the first of the cloud (D249), unless the caller tells
+  them apart by a value (D336). The others can be asked for. No triangle is
+  flat, and points along a straight border are on the hull. Fewer than three
+  places, and places on one line, give no triangulation, which is not an error.
+  More than 715,827,882 points are one.
 - **AL-3.** A triangle of the points of a region is one of all points when its
   circle lies within the region: a function says so, and says no when less than
   a step of the scale is missing. The need of EN-15 does not ensure it: beside
   gaps wider than the buffer, and along the edge of what was read, triangles can
-  differ from chunk to chunk (D283); ST-11 says when a place is sure.
+  differ from chunk to chunk (D283); ST-11 says when a place is sure. The other
+  way round, a triangle of all points whose three corners are among some of them
+  is one of these alone too: its circle holds none of all points, and so none of
+  the few; and when others lie on the circle, it is one of the fan from the first
+  of all of them (AL-1), which it has as a corner, and its other two corners
+  follow one another on the circle among the few as well.
 - **AL-4.** The value at a place is that of the plane through the corners of the
   triangle that holds it. A place given by coordinates is rounded along each
   axis: to a whole step of the scale when it lies as near to one as `f64` can
@@ -6683,6 +6761,9 @@ they stay cheap:
 | OQ-330 | The oldest glibc that the binaries of a release for Linux run with. A program needs the version of the machine that links it, or a later one that its functions ask for. Options: (a) 2.35, by building on Ubuntu 22.04, the oldest image of GitHub's runners: Ubuntu 22.04, Debian 12, Fedora 36 and later, but not RHEL 8 and 9, Debian 11 or Ubuntu 20.04, whose users build from source; (b) 2.28, by building in a container of an older system, which adds an image to pin and to keep; (c) no glibc, by linking musl, whose memory allocator is slower with many threads and would have to be measured or replaced by a new dependency. Recommendation: (a) for 0.1.0, as built, and (b) once somebody asks, since clusters often run RHEL. Answered on 2026-12-24 (D334): (a) | Answered; built |
 | OQ-331 | Whether the binaries of a release are signed. They are not: a browser on macOS marks what it fetched, and the system then refuses to start it until the user allows it, and Windows warns of a program that it does not know. `curl` and `tar` do not mark. Options: (a) no signature, and the README says what to do, as built; (b) an Apple developer account and a certificate for Windows, which cost money each year and need secrets in the workflow. Recommendation: (a). Answered on 2026-12-24 (D335): (a) | Answered; built |
 | OQ-332 | A name in `remove_attribute(s)` or `keep_attributes` that is of no attribute. The names are full ones, so that `i` in the first removes nothing, and in the second drops `Intensity`, which reads as 0 from then on; lasR says nothing (V365). Options: (a) as lasR; (b) the result of lasR, with a warning that names the stage and the names; (c) an error at plan time, which stops pipelines that run in lasR, such as one that removes an attribute that only some datasets have. Recommendation: (b). Answered on 2026-12-24 (D341): (b) | Answered; built |
+| OQ-338 | Which of several points at one place and one height counts in a triangulation of another attribute than Z (ST-11). D249 takes the first, and the first is that of the order in which the chunk reads its files, its own file first: at a place that two files share, two chunks can so give different values where both call it sure. With `Z` the points do not differ. Options: (a) the first, as D249 says; (b) the one with the largest value of the attribute, then the first, which no order changes. Recommended: (b). Answered on 2026-12-24 (D336): (b) | Answered; built |
+| OQ-339 | A cell of the merged raster of a triangulation that lies in the region of no chunk (ST-12): in a run by file, the gaps between files that do not touch, of less than a cell or of kilometres. In one chunk a triangle can span the gap and give it a value. Options: (a) no data, as in lasR, not counted in the warning of ST-11, which names a `buffer` that would not help, as built; (b) no data, with a warning of its own that counts them; (c) the nearest chunk writes them, so that the raster is that of one chunk, at the price of long triangles over what was never flown. Recommended: (a). Answered on 2026-12-24 (D354): (a) | Answered; built |
+| OQ-342 | The outermost cells of the window of a chunk (DM-30). It is the aligned core region with `ceil(buffer / r)` cells on each side, as lasR's, and up to two rows or columns at a side can hold a part of their points alone: the need of a stage never reaches them, but `transform_with` a raster can take the nearest cell with a value from there (D250). Options: (a) they are there, as in lasR, and the window tells which cells are complete, so that a point whose circle leaves these counts as not sure (ST-13), as built; (b) they have no value. Recommendation: (a). Answered on 2026-12-24 (D331): (a) | Answered; built |
 
 ## 15. References
 
@@ -8950,6 +9031,32 @@ P2b-4a, what a release needs besides the measurements (2026-12-24):
   attribute (D341).
 - New: OQ-330 to OQ-332, V365.
 
+P3a-5, a raster as a product of its chunk (2026-12-24):
+
+- DM-30 says what the window of a chunk holds for later stages, and which of its
+  cells are complete; ST-14 where a raster lies behind a matrix. New: OQ-342.
+
+P3b-4, first part, `triangulate` (2026-12-24):
+
+- ST-11 says what is sure with `independent_files` and in a hole of `max_edge`,
+  which keys the JSON must have, that nothing is made that no stage takes, and
+  how it ends early. After the second look at P3a-2 it has the margins for
+  matrices that keep distances only within 10⁻⁶.
+- New: OQ-338, equal points when an attribute other than Z is interpolated,
+  answered by D336.
+
+P3b-4, second part, `rasterize` with `connect` (2026-12-24):
+
+- ST-12 says which chunk writes and counts a cell that several have, what a cell
+  between the chunks holds, what a `filter` means there, and what later stages
+  see.
+- ST-11, after the review of the first part: what is sure behind stages that
+  judge points by their neighbours (D344), for no value under a `max_edge`, and
+  behind a shear of Z and a tilt. AL-3 has the reason for the second.
+- New: OQ-339, the cells of gaps between files, answered by D354; D359.
+- What is wrong behind stages that change points comes from the sum of EN-15, not
+  from a second one beside it.
+
 P3b-5a, `transform_with` a raster (2026-12-24):
 
 - ST-13 says which attributes take a value, that a value between centres is
@@ -8962,4 +9069,9 @@ P3b-5a, `transform_with` a raster (2026-12-24):
   each as near to one cell as to another (D287). The corpus cases
   `load_raster_dtm` and `load_raster_band` name V25, V93 and, for the values
   between centres at the edge of the query, V330.
+- `normalize_raster_chunks` gives the same points with lasR's buffer of 5 and
+  without one (V330). `normalize_raster_nearest` and `normalize_raster` name V330
+  too: near the edge of the query 439 and 5 of 9,066 heights differ from lasR's.
+  With a buffer of 5 lasR has ours in the first, and with one of 24 in the second
+  but for one, by a step of the file (run in the reference image).
 - New: V400 and V401.

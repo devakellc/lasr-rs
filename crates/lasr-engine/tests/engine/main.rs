@@ -12,6 +12,7 @@
 //! - `rasters`: the raster files that a run reads by window;
 //! - `told`: warnings and errors, where they go, how often, and without what;
 //! - `transform`: `transform_with` a raster;
+//! - `triangulate`: the triangles of the chunks, for the stages that take them;
 //! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
 
@@ -36,4 +37,5 @@ mod rasters;
 mod server;
 mod told;
 mod transform;
+mod triangulate;
 mod waiting;

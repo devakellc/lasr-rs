@@ -108,9 +108,9 @@ fn a_pipeline_of_the_library_is_checked_too() {
     assert!(connected.is_taken(1) && !connected.is_taken(2));
     let refused = with(transform("n").unwrap()).unwrap_err().to_string();
     assert!(refused.contains("no stage has this `uid`"), "{refused}");
-    // `rasterize` takes a triangulation, which this version does not make.
-    let wrong = stages::rasterize(1.0, 1.0, &["max"], &[], "", None).unwrap();
-    let refused = with(wrong.with_connect("m")).unwrap_err().to_string();
+    // `rasterize` takes a triangulation.
+    let wrong = stages::rasterize_triangulation(1.0, "m", "").unwrap();
+    let refused = with(wrong).unwrap_err().to_string();
     assert!(
         refused.contains("which makes a matrix, and it takes a triangulation"),
         "{refused}"
@@ -139,6 +139,21 @@ fn what_a_connection_asks_of_the_plan() {
     assert_eq!(of_file[1].loads, Some(Loads::Connection));
     assert!(of_file[1].buffer.is_none());
     assert_eq!(of_file[2].buffer.unwrap().by_area, 7.0);
+    // The cells reach beyond the core region, on top of what the triangles need.
+    let triangulate = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+        "uid": "t"});
+    let of_triangles = |output: &str| {
+        let stage = json!({"algoname": "rasterize", "connect": "t", "res": 3, "output": output});
+        describe(&piped(&[triangulate.clone(), stage]))
+    };
+    let run = of_triangles("a.tif");
+    assert!(run[1..].iter().all(|d| d.loads == Some(Loads::Connection)));
+    assert_eq!(run[1].buffer.unwrap().metres, 20.0);
+    let need = run[2].buffer.unwrap();
+    assert_eq!((need.by_area, need.cell, need.metres), (3.0, 3.0, 0.0));
+    assert!(run[2].memory.per_area > 0.0);
+    let per_chunk = of_triangles("a_*.tif");
+    assert!(per_chunk[2].memory.per_area > run[2].memory.per_area);
     let of_matrix = describe(&piped(&[matrix("a"), transform("a")]));
     assert!(of_matrix.iter().all(|d| d.streams() && d.buffer.is_none()));
     assert_eq!(of_matrix[2].attributes.writes.len(), 3);

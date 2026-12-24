@@ -53,36 +53,9 @@ pub const REFUSED: &[&str] = &[
 /// planned for phase 3; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[
     (
-        "`triangulate`, and `rasterize` with `connect` (P3b-4); `chm_tin_first` also `pit_fill` (P3b-6)",
-        &[
-            "chm_tin_first",
-            "dtm_attribute",
-            "dtm_chunks",
-            "dtm_collinear",
-            "dtm_lattice",
-            "dtm_max_edge",
-            "dtm_no_ground",
-            "dtm_topography",
-        ],
-    ),
-    (
-        "`transform_with` a raster or a triangulation (P3b-5)",
-        &[
-            "normalize_add",
-            "normalize_attribute",
-            "normalize_bcts_chunks",
-            "normalize_collinear",
-            "normalize_max_edge",
-            "normalize_no_ground",
-            "normalize_one_point",
-            "normalize_raster",
-            "normalize_topography",
-            "normalize_two_points",
-        ],
-    ),
-    (
         "`focal`, `pit_fill` and `spikefree` (P3b-6)",
         &[
+            "chm_tin_first",
             "focal_functions",
             "focal_small_cells",
             "focal_window",
@@ -338,9 +311,13 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::Nothing { .. }
             | Operation::LoadRaster { .. }
             | Operation::LoadMatrix { .. }
+            | Operation::RasterizeTriangulation { .. }
             | Operation::TransformWith { .. }
     );
-    if matches!(stage.operation(), Operation::TransformWith { .. }) {
+    if matches!(
+        stage.operation(),
+        Operation::RasterizeTriangulation { .. } | Operation::TransformWith { .. }
+    ) {
         assert_eq!(stage.connect(), Some(text("connect")));
     } else {
         assert_eq!(stage.connect(), None);
@@ -452,6 +429,10 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
+        Operation::RasterizeTriangulation { res } => {
+            assert_eq!(*res, number("res", 0.0));
+            assert!(stage.connect().is_some());
+        }
         Operation::Rasterize {
             res,
             window,
@@ -485,6 +466,13 @@ fn check(stage: &Stage, element: &Value) {
         Operation::LoadRaster { file, band } => {
             assert_eq!(*file, Location::parse(text("file")).expect("a location"));
             assert_eq!(f64::from(*band), number("band", 1.0));
+        }
+        Operation::Triangulate {
+            max_edge,
+            attribute,
+        } => {
+            assert_eq!(Some(*max_edge), element["max_edge"].as_f64());
+            assert_eq!(attribute, text("use_attribute"));
         }
         Operation::ClassifyWithCsf { parameters, class } => {
             let expected = [
