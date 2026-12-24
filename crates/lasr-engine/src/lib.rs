@@ -12,7 +12,7 @@
 //! writes what a run returns; [`output`] names, writes and removes its files;
 //! [`progress`] and [`report`] say what it did; [`platform`] asks the operating
 //! system. For the command line, [`prepare`] makes the plan of a run from its
-//! options, and [`ending`] gives the exit status.
+//! options, [`listing`] prints it, and [`ending`] gives the exit status.
 
 #![deny(unsafe_code)]
 
@@ -24,6 +24,7 @@ pub mod platform;
 pub mod describe;
 pub mod ending;
 pub mod info;
+pub mod listing;
 pub mod output;
 pub mod pipeline;
 pub mod plan;

@@ -1,0 +1,455 @@
+//! What `lasr plan` prints (EN-17): the chunks of a run, its buffer, its mode,
+//! the attributes that it decodes and what it is estimated to take (EN-13).
+//!
+//! [`Listing::new`] goes over the chunks as the run will, some that follow each
+//! other at a time (EN-42), and keeps the estimates alone. What is printed of a
+//! chunk is made when it is printed, since there can be a million.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io::{self, Write};
+
+use lasr_core::attribute::canonical;
+use serde_json::{Value, json};
+
+use crate::describe::KeepsChunks;
+use crate::ending::FailedChunk;
+use crate::pipeline::{Operation, Query};
+use crate::plan::{Chunk, Core};
+use crate::prepare::Planned;
+use crate::printable;
+use crate::printable::printable_json;
+use crate::reads::{ChunkEstimate, Mode, ReadError, Whole, WindowLimits};
+
+/// The most chunks that the text lists. The JSON has all.
+const MAX_SHOWN: usize = 20;
+
+/// What the chunks of a run take together.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Totals {
+    /// The points decoded, those of a unit once for each chunk that reads it.
+    decoded: u64,
+    kept: f64,
+    /// The bytes read, counted so.
+    bytes: u64,
+    /// The same with each unit once: for chunks that follow each other, up to
+    /// the length of a window.
+    bytes_once: u64,
+    /// The largest memory of a chunk, with its place.
+    largest: Option<(u64, usize)>,
+    /// The chunks that need more memory than there is for chunks.
+    too_large: usize,
+}
+
+/// A plan with the estimates of its chunks. [`write_json`](Self::write_json)
+/// writes it for programs, [`write_text`](Self::write_text) for people.
+pub struct Listing<'p, 'c> {
+    planned: &'p Planned<'c>,
+    /// The memory for chunks.
+    memory: u64,
+    /// By the places of the chunks; `None` for one that is not read, or failed.
+    estimates: Vec<Option<ChunkEstimate>>,
+    failed: BTreeMap<usize, FailedChunk>,
+    totals: Totals,
+}
+
+impl<'p, 'c> Listing<'p, 'c> {
+    /// Lists what every chunk reads: opens the sources that chunks read, some at
+    /// a time, and reads the hierarchies of their regions (EN-14), but no point.
+    /// It may wait for the network. The sources are closed after it, so that a run
+    /// makes a plan of its own.
+    ///
+    /// # Errors
+    ///
+    /// The first error of a chunk that would end the run: any, unless the run
+    /// keeps going and the error is of the chunk alone (EN-44), which is then
+    /// among the [`failed`](Self::failed).
+    pub fn new(planned: &'p Planned<'c>) -> Result<Self, ReadError> {
+        let reads = &planned.reads;
+        let settings = &planned.prepared.settings;
+        let memory = settings.chunk_memory(reads);
+        let mut estimates = Vec::with_capacity(reads.chunks().len());
+        let mut failed = BTreeMap::new();
+        let mut totals = Totals::default();
+        while let Some(window) = reads.window(estimates.len(), WindowLimits::default()) {
+            for unit in &window.units {
+                totals.bytes_once = totals.bytes_once.saturating_add(unit.bytes);
+            }
+            for (place, listed) in window.places.clone().zip(window.chunks) {
+                let chunk = reads.chunks().get(place);
+                let chunk = chunk.filter(|chunk| reads.reads(chunk));
+                let Some(chunk) = chunk else {
+                    estimates.push(None);
+                    continue;
+                };
+                reads.done(&chunk);
+                match listed {
+                    Ok((_, estimate)) => {
+                        totals.add(&estimate, place, memory);
+                        estimates.push(Some(estimate));
+                    }
+                    Err(error) if !settings.keep_going || error.concerns_run() => {
+                        return Err(error);
+                    }
+                    Err(error) => {
+                        let chunk = FailedChunk {
+                            index: chunk.index(),
+                            name: chunk.name().to_owned(),
+                            error: error.to_string(),
+                        };
+                        failed.insert(place, chunk);
+                        estimates.push(None);
+                    }
+                }
+            }
+        }
+        Ok(Self {
+            planned,
+            memory,
+            estimates,
+            failed,
+            totals,
+        })
+    }
+
+    /// The chunks that cannot be run, in their order (EN-44).
+    pub fn failed(&self) -> impl Iterator<Item = &FailedChunk> {
+        self.failed.values()
+    }
+
+    /// What the user should know of the memory (EN-25).
+    pub fn warning(&self) -> Option<String> {
+        let (largest, _) = self.totals.largest?;
+        let count = self.totals.too_large;
+        if count == 0 {
+            return None;
+        }
+        let pipeline = &self.planned.prepared.pipeline;
+        // Of queries, and of files that are to stay alone, it makes none.
+        let cut = !pipeline.catalog().independent_files && !self.has_queries();
+        Some(format!(
+            "{count} of {} chunks need more memory than the {} that there are for chunks, up to \
+             {}: each would run alone and may exceed the budget{}",
+            self.estimates.len(),
+            size(self.memory),
+            size(largest),
+            if cut {
+                "; the `chunk` option makes smaller chunks"
+            } else {
+                ""
+            }
+        ))
+    }
+
+    fn has_queries(&self) -> bool {
+        let stages = self.planned.prepared.pipeline.stages();
+        let mut operations = stages.iter().map(|stage| stage.operation());
+        operations.any(|o| matches!(o, Operation::Reader(queries) if !queries.is_empty()))
+    }
+
+    /// The attributes that are decoded, and those of the sources that are not,
+    /// each once, in the order of the sources whose headers are known.
+    fn attributes(&self) -> [Vec<String>; 2] {
+        let mut found = [Vec::new(), Vec::new()];
+        if self.planned.reads.mode() == Mode::NoPoints {
+            return found;
+        }
+        let selected = &self.planned.reads.decoded().all;
+        let always = [canonical::X, canonical::Y, canonical::Z];
+        let mut seen = BTreeSet::new();
+        let sources = self.planned.catalog.sources().iter();
+        for schema in sources.filter_map(|source| source.schema()) {
+            let attributes = schema.attributes().iter().map(|a| a.name());
+            for name in attributes.chain(schema.flags().map(|flag| flag.name())) {
+                if !seen.contains(name) {
+                    seen.insert(name.to_owned());
+                    let is_read = always.contains(&name) || selected.contains(name);
+                    found[usize::from(!is_read)].push(name.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    /// The stage that keeps every chunk whole, and why.
+    fn kept_by(&self) -> Option<String> {
+        let chunks = self.planned.reads.chunks();
+        match self.planned.reads.whole(&chunks.get(0)?)? {
+            Whole::Stage(stage, why) => Some(format!("{stage}: {}", why_kept(why))),
+            _ => None,
+        }
+    }
+
+    /// Writes the plan as one JSON object (EN-17), with a line end after it: a
+    /// line for each member, source and chunk. Characters that act on a terminal
+    /// are escaped (CL-2).
+    ///
+    /// # Errors
+    ///
+    /// Those of `out`.
+    pub fn write_json(&self, out: &mut dyn Write) -> io::Result<()> {
+        let reads = &self.planned.reads;
+        let settings = &self.planned.prepared.settings;
+        let [decoded, left_out] = self.attributes();
+        writeln!(out, "{{")?;
+        let attributes = json!({ "decoded": decoded, "left_out": left_out });
+        member(out, "attributes", &attributes)?;
+        member(out, "buffer", &json!(reads.chunks().buffer().width()))?;
+        let chunks = reads.chunks().iter().map(|chunk| self.chunk(&chunk));
+        list(out, "chunks", chunks)?;
+        let totals = &self.totals;
+        let estimate = json!({
+            "points_decoded": totals.decoded,
+            "points_kept": points(totals.kept),
+            "bytes": totals.bytes,
+            "bytes_once": totals.bytes_once,
+            "largest_memory": totals.largest.map(|(bytes, _)| bytes),
+            "chunks_over_memory": totals.too_large,
+        });
+        member(out, "estimate", &estimate)?;
+        member(out, "kept_whole_by", &json!(self.kept_by()))?;
+        let memory = json!({ "budget": settings.memory, "chunks": self.memory });
+        member(out, "memory", &memory)?;
+        member(out, "mode", &json!(mode(reads.mode()).0))?;
+        let sources = self.planned.catalog.sources().iter().map(|source| {
+            json!({
+                "location": source.location().to_string(),
+                "kind": source.kind().map(|kind| kind.name()),
+                "point_count": source.point_count(),
+            })
+        });
+        list(out, "sources", sources)?;
+        writeln!(out, "  \"threads\": {}\n}}", settings.threads)
+    }
+
+    fn chunk(&self, chunk: &Chunk) -> Value {
+        let reads = &self.planned.reads;
+        let circle = match chunk.query() {
+            Some(Query::Circle { x, y, radius }) => Some([x, y, radius]),
+            _ => None,
+        };
+        let sources = |core: bool| -> Vec<usize> {
+            let of_kind = chunk.sources().iter().filter(|s| s.core == core);
+            of_kind.map(|s| s.index).collect()
+        };
+        let pipeline = &self.planned.prepared.pipeline;
+        let stopped = reads.stopped_at(chunk).and_then(|s| pipeline.stage_name(s));
+        let estimate = self.estimates[chunk.place()].map(|estimate| {
+            json!({
+                "points_decoded": estimate.reads.decoded,
+                "points_kept": points(estimate.reads.kept),
+                "bytes": estimate.reads.bytes,
+                "memory": estimate.memory,
+            })
+        });
+        json!({
+            "index": chunk.index(),
+            "piece": chunk.piece().map(|piece| piece.number),
+            "name": chunk.name(),
+            "bounds": bounds(chunk),
+            "circle": circle,
+            "sources": sources(true),
+            "buffer_sources": sources(false),
+            "whole": reads.whole(chunk).map(|whole| why_whole(&whole).0),
+            "stopped_at": stopped.and_then(|stage| stage.number),
+            "estimate": estimate,
+            "error": self.failed.get(&chunk.place()).map(|failed| &failed.error),
+        })
+    }
+
+    /// Writes the plan as text for a person, which lists some chunks and counts
+    /// the others. Its layout is not specified.
+    ///
+    /// # Errors
+    ///
+    /// Those of `out`.
+    pub fn write_text(&self, out: &mut dyn Write) -> io::Result<()> {
+        let reads = &self.planned.reads;
+        let settings = &self.planned.prepared.settings;
+        let chunks = reads.chunks();
+        writeln!(out, "mode         {}", mode(reads.mode()).1)?;
+        writeln!(out, "threads      {}", settings.threads)?;
+        let (budget, left) = (size(settings.memory), size(self.memory));
+        writeln!(out, "memory       {budget}, of which {left} for chunks")?;
+        writeln!(out, "buffer       {}", chunks.buffer().width())?;
+        writeln!(out, "sources      {}", self.planned.catalog.sources().len())?;
+        writeln!(out, "chunks       {}", chunks.len())?;
+        let mut whole: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut pieces = 0;
+        for chunk in chunks.iter() {
+            match reads.whole(&chunk) {
+                Some(why) => *whole.entry(why_whole(&why).1).or_default() += 1,
+                None => pieces += 1,
+            }
+        }
+        if pieces > 0 {
+            writeln!(out, "  pieces     {pieces}, of chunks that were split")?;
+        }
+        let kept_by = self.kept_by();
+        for (why, count) in &whole {
+            let why = kept_by.as_deref().unwrap_or(why);
+            writeln!(out, "  whole      {count}: {}", printable(why))?;
+        }
+        if !self.failed.is_empty() {
+            writeln!(out, "  failed     {}", self.failed.len())?;
+        }
+        let [decoded, left_out] = self.attributes();
+        for (label, names) in [("attributes", decoded), ("left out", left_out)] {
+            let names = if names.is_empty() {
+                "none".to_owned()
+            } else {
+                names.join(", ")
+            };
+            writeln!(out, "{label:<12} {}", printable(&names))?;
+        }
+        let totals = &self.totals;
+        writeln!(out, "estimate")?;
+        writeln!(out, "  decoded    {} points", totals.decoded)?;
+        writeln!(out, "  kept       {} points", points(totals.kept))?;
+        writeln!(out, "  read       {}", size(totals.bytes))?;
+        if totals.bytes_once != totals.bytes {
+            let once = size(totals.bytes_once);
+            writeln!(out, "  once       {once}, what chunks share counted once")?;
+        }
+        if let Some((bytes, place)) = totals.largest {
+            let name = chunks.get(place).map(|c| c.name().to_owned());
+            let name = name.unwrap_or_default();
+            let (bytes, name) = (size(bytes), printable(&name));
+            writeln!(out, "  memory     {bytes} at most for a chunk, {name}")?;
+        }
+        for chunk in chunks.iter().take(MAX_SHOWN) {
+            self.write_chunk(out, &chunk)?;
+        }
+        match chunks.len().saturating_sub(MAX_SHOWN) {
+            0 => Ok(()),
+            others => writeln!(out, "and {others} more chunks, which `--json` lists"),
+        }
+    }
+
+    fn write_chunk(&self, out: &mut dyn Write, chunk: &Chunk) -> io::Result<()> {
+        let name = printable(chunk.name());
+        writeln!(out, "chunk {}, {name}", chunk.index())?;
+        match bounds(chunk) {
+            Some([xmin, ymin, xmax, ymax]) => {
+                writeln!(out, "  x          {xmin} to {xmax}")?;
+                writeln!(out, "  y          {ymin} to {ymax}")?;
+            }
+            None => writeln!(out, "  bounds     none, points of its buffer alone")?,
+        }
+        if let Some(Query::Circle { x, y, radius }) = chunk.query() {
+            writeln!(out, "  circle     {radius} around {x} {y}")?;
+        }
+        let buffer = chunk.sources().iter().filter(|s| !s.core).count();
+        let core = chunk.sources().len() - buffer;
+        let mut sources = core.to_string();
+        if buffer > 0 {
+            // Writing to a String does not fail.
+            let _ = write!(sources, ", and {buffer} for the buffer");
+        }
+        writeln!(out, "  sources    {sources}")?;
+        let stopped = self.planned.reads.stopped_at(chunk);
+        let pipeline = &self.planned.prepared.pipeline;
+        if let Some(stage) = stopped.and_then(|stage| pipeline.stage_name(stage)) {
+            writeln!(out, "  stopped    at {stage}")?;
+        }
+        if let Some(failed) = self.failed.get(&chunk.place()) {
+            writeln!(out, "  error      {}", printable(&failed.error))
+        } else if let Some(estimate) = &self.estimates[chunk.place()] {
+            let kept = points(estimate.reads.kept);
+            let memory = size(estimate.memory);
+            writeln!(out, "  points     {kept}, in {memory} of memory")
+        } else {
+            writeln!(out, "  points     none is read")
+        }
+    }
+}
+
+impl Totals {
+    fn add(&mut self, estimate: &ChunkEstimate, place: usize, memory: u64) {
+        self.decoded = self.decoded.saturating_add(estimate.reads.decoded);
+        self.kept += estimate.reads.kept;
+        self.bytes = self.bytes.saturating_add(estimate.reads.bytes);
+        // The first of those that need as much.
+        if self.largest.is_none_or(|(most, _)| estimate.memory > most) {
+            self.largest = Some((estimate.memory, place));
+        }
+        self.too_large += usize::from(estimate.memory > memory);
+    }
+}
+
+/// A member of the object, on its line. There is always another after it.
+fn member(out: &mut dyn Write, name: &str, value: &Value) -> io::Result<()> {
+    let value = printable_json(value.to_string());
+    writeln!(out, "  \"{name}\": {value},")
+}
+
+/// A list, each entry on its line.
+fn list(out: &mut dyn Write, name: &str, entries: impl Iterator<Item = Value>) -> io::Result<()> {
+    write!(out, "  \"{name}\": [")?;
+    let mut end = "";
+    for (i, entry) in entries.enumerate() {
+        let start = if i == 0 { "" } else { "," };
+        let entry = printable_json(entry.to_string());
+        write!(out, "{start}\n    {entry}")?;
+        end = "\n  ";
+    }
+    writeln!(out, "{end}],")
+}
+
+/// `xmin, ymin, xmax, ymax` of the core region, `None` when it is empty.
+fn bounds(chunk: &Chunk) -> Option<[f64; 4]> {
+    let core = match chunk.core() {
+        Core::Empty => return None,
+        core => core.bounds()?,
+    };
+    Some([core.xmin(), core.ymin(), core.xmax(), core.ymax()])
+}
+
+/// An estimate as a number of points.
+fn points(estimate: f64) -> u64 {
+    // Saturates, and none is negative.
+    estimate.round() as u64
+}
+
+/// The name of a mode in the JSON, and what it means.
+fn mode(mode: Mode) -> (&'static str, &'static str) {
+    match mode {
+        Mode::NoPoints => ("no_points", "no point is read"),
+        Mode::Streaming => ("streaming", "streaming, in batches of points"),
+        Mode::Loaded => ("loaded", "loaded, each chunk in memory at once"),
+    }
+}
+
+/// Why a chunk is whole: its name in the JSON, and what it means.
+fn why_whole(whole: &Whole) -> (&'static str, &'static str) {
+    match whole {
+        Whole::Mode => ("mode", "the memory does not depend on their size"),
+        Whole::Stage(..) => ("stage", "a stage needs them as they are"),
+        Whole::Grid => ("grid", "the size of a chunk was given"),
+        Whole::Circle => ("circle", "circles are not split"),
+        Whole::Sources => ("sources", "they own points of several sources"),
+        Whole::NoOctree => ("no_octree", "their source has no octree"),
+        Whole::Fits => ("fits", "they are small enough"),
+    }
+}
+
+/// What of a stage keeps chunks whole.
+fn why_kept(why: KeepsChunks) -> &'static str {
+    match why {
+        KeepsChunks::FilePerChunk => "it writes a file for each chunk",
+        KeepsChunks::ValuePerChunk => "it returns a value for each chunk",
+        KeepsChunks::BufferOfChunk => "it writes the buffer of each chunk to one file",
+        KeepsChunks::StopIf => "it tests the index or the box of each chunk",
+        KeepsChunks::Head => "it keeps the first points of each chunk",
+    }
+}
+
+/// A number of bytes in the unit that suits it.
+fn size(bytes: u64) -> String {
+    for (unit, name) in [(1u64 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")] {
+        if bytes >= unit {
+            return format!("{:.1} {name}", bytes as f64 / unit as f64);
+        }
+    }
+    format!("{bytes} bytes")
+}
