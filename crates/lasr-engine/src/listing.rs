@@ -88,7 +88,10 @@ impl<'p, 'c> Listing<'p, 'c> {
                 };
                 reads.done(&chunk);
                 match listed {
-                    Ok((_, estimate)) => {
+                    Ok((_, mut estimate)) => {
+                        if settings.keep_going {
+                            estimate = estimate.gathering();
+                        }
                         totals.add(&estimate, place, memory);
                         estimates.push(Some(estimate));
                     }

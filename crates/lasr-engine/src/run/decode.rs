@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use lasr_algo::{Mask, removal};
-use lasr_core::PointCloud;
 use lasr_core::flags::BUFFERED;
+use lasr_core::{PointCloud, SourcePlaces};
 use lasr_io::SourceConversion;
 use lasr_io::las::{Selected, Selection};
 
@@ -42,6 +42,9 @@ pub(super) struct Source<'r, 'c> {
     /// The selection prepared for a file; a tile has its own.
     pub(super) selected: Option<Arc<Selected>>,
     pub(super) indexed: Option<Arc<Indexed>>,
+    /// Whether its points keep the X and Y that it gives, once they are converted
+    /// ([`ReadPlan::keeps_places`](crate::reads::ReadPlan::keeps_places)).
+    pub(super) keeps_places: bool,
     /// Whether it was read for the buffer alone and loses an attribute.
     pub(super) is_stripped: bool,
 }
@@ -330,7 +333,12 @@ impl<S> Run<'_, '_, S> {
         } else {
             0
         };
+        let places = source.keeps_places.then(|| {
+            let [x, y, _] = points.schema().coordinates();
+            SourcePlaces::new(points.x().to_vec(), points.y().to_vec(), [x, y])
+        });
         let mut points = source.conversion.convert(points)?;
+        points.set_source_places(places);
         if !self.filter.is_empty() {
             let mask = self.filter.evaluate_picked(&points);
             keep(&mut points, &mask)?;

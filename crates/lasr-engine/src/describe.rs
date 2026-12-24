@@ -219,8 +219,16 @@ pub struct Memory {
     /// Whether it removes points: the columns are then written anew, one after
     /// the other (DM-10).
     pub compacts: bool,
-    /// For each unit of area, in the square of the unit of the coordinates.
+    /// For each unit of area, in the square of the unit of the coordinates: the
+    /// raster of a chunk that has a file of its own.
     pub per_area: f64,
+    /// For each unit of area, and for each point that the chunk keeps: the cells
+    /// that a chunk holds for a merged raster until it has ended, which take the
+    /// smaller of the two. A chunk that streams holds them only in a run that keeps
+    /// going (D269).
+    pub patch_per_area: f64,
+    /// See [`patch_per_area`](Self::patch_per_area).
+    pub patch_per_point: f64,
 }
 
 impl Memory {
@@ -256,6 +264,13 @@ const POINT_OF_CELL: f64 = 8.0;
 
 /// A value of a band.
 const CELL: f64 = 4.0;
+
+/// The row and the column of a cell of a `raster::Patch` that has not all cells of
+/// a block.
+const CELL_OF_PATCH: f64 = 8.0;
+
+/// The cell of a point with the value that it gives to a metric that streams.
+const PLACED: f64 = 12.0;
 
 impl Description {
     /// That of a stage.
@@ -366,12 +381,29 @@ impl Description {
                 } else {
                     None
                 };
+                let values = CELL * method.names().len() as f64;
                 if d.loads.is_some() {
                     d.buffer = Some(buffer(*res, *window, files));
                     d.memory.per_point += POINT_OF_CELL + SAMPLE;
                     d.needs_order = sums(method.set());
+                } else {
+                    // The patch of the batch.
+                    d.memory.per_point += PLACED + CELL_OF_PATCH + values;
                 }
-                d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
+                let per_area = values / (res * res);
+                match files {
+                    // The patch of the chunk and what it is merged into.
+                    Files::PerChunk if d.loads.is_some() => d.memory.per_area = 2.0 * per_area,
+                    Files::PerChunk => d.memory.per_area = per_area,
+                    Files::Merged | Files::None => {
+                        // The cells that the square around a point meets, but for
+                        // those on a line.
+                        let met = (window.max(*res) / res + 1.0).floor();
+                        let met = if *window > *res { met * met } else { 1.0 };
+                        d.memory.patch_per_area = per_area;
+                        d.memory.patch_per_point = met * (CELL_OF_PATCH + values);
+                    }
+                }
             }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);

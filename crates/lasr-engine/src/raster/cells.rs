@@ -333,7 +333,7 @@ impl ChunkCells {
     }
 
     /// The cell that a point counts in, without a window (DM-29), by the
-    /// coordinates that its source gives ([`SourcePlaces`](super::SourcePlaces)).
+    /// coordinates that its source gives ([`PointCloud::for_each_place`]).
     /// `None` when it is outside the raster. The chunk need not write the cell.
     ///
     /// A point on the last line of the raster is in the last row or column, but

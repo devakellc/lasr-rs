@@ -20,7 +20,7 @@ use std::fmt;
 use std::io::Write;
 use std::time::Instant;
 
-pub use contract::{Execute, Message, Needs, Points, Setup, StageChunk, StageRun};
+pub use contract::{Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun};
 pub use ended::{Ended, FailedChunk};
 pub use stages::{Own, Refused};
 
@@ -40,6 +40,7 @@ use telling::Telling;
 pub struct Engine<'p, 'c> {
     plan: &'p ReadPlan<'c>,
     stages: Vec<Slot<'p>>,
+    warnings: Vec<String>,
 }
 
 impl fmt::Debug for Engine<'_, '_> {
@@ -83,7 +84,8 @@ pub struct Settings<'a> {
     pub report_file: Option<&'a OutputPath>,
     /// What the user was warned of before the run, for the report: of the pipeline,
     /// the settings, the catalog ([`Catalog::warnings`](lasr_io::Catalog::warnings))
-    /// and the plan ([`ReadPlan::warnings`]). The engine tells only what comes after.
+    /// the plan ([`ReadPlan::warnings`]) and the stages ([`Engine::warnings`]). The
+    /// engine tells only what comes after.
     pub warnings: Vec<String>,
 }
 
@@ -146,18 +148,27 @@ impl<'p, 'c> Engine<'p, 'c> {
         plan: &'p ReadPlan<'c>,
         mut own: impl FnMut(&Setup<'p, 'c>) -> Option<Own<'p>>,
     ) -> Result<Self, Refused> {
+        let mut making = stages::Making::default();
         let of = |index| {
             let setup = Setup::new(plan, index);
             match own(&setup) {
                 Some(own) => Ok(own.into_slot()),
-                None => stages::made(&setup),
+                None => stages::made(&setup, &mut making),
             }
         };
         let stages = (0..plan.pipeline().stages().len()).map(of);
         Ok(Self {
             stages: stages.collect::<Result<_, _>>()?,
+            warnings: making.warnings,
             plan,
         })
+    }
+
+    /// What the stages warn of before the run, such as what the files that they will
+    /// write cannot hold: for the caller to tell, as those of the plan, and to give
+    /// to [`Settings::warnings`].
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// Runs the chunks, ends every file of the run, and gives the results of the
@@ -203,6 +214,10 @@ impl<'p, 'c> Engine<'p, 'c> {
         for (index, stage) in self.stages.iter_mut().enumerate() {
             let Some(stage) = stage else { continue };
             let prepared = caught(|| {
+                stage.told(RunKind {
+                    budget: settings.budget,
+                    keep_going: settings.keep_going,
+                });
                 let of = stage.needs(threads);
                 stage.prepare(settings.files).map(|()| of)
             });
@@ -218,6 +233,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         }
         let mut reading = RunSettings::default().with_budget(settings.budget);
         reading.beside = needs.chunk;
+        reading.gathers = settings.keep_going;
         let mut sources = plan.catalog().sources().iter();
         let io = if sources.any(|source| source.location().is_remote()) {
             plan.sources().settings().scheduler.reserved_bytes()
@@ -238,6 +254,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         let tell = |message: Message<'_>| telling.message(message);
         let run_of = OfRun {
             crs: plan.catalog().crs(),
+            interrupted: settings.interrupted,
             pool: settings.pool,
             files: settings.files,
             tell: &tell,

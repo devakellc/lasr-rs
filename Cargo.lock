@@ -217,6 +217,7 @@ dependencies = [
  "lasr-io",
  "laz",
  "libc",
+ "miniz_oxide",
  "rayon",
  "serde_json",
  "windows-sys",

@@ -228,7 +228,10 @@ impl WindowRun {
         let others = chunks.iter().map(|_| OnceLock::new()).collect();
         let listed = places.clone().zip(chunks).zip(kept);
         let listed = listed.map(|((place, chunk), kept)| {
-            chunk.map(|(units, estimate)| {
+            chunk.map(|(units, mut estimate)| {
+                if settings.gathers {
+                    estimate = estimate.gathering();
+                }
                 let chunk = plan.chunks().get(place);
                 let sources = chunk.iter().flat_map(|chunk| chunk.sources());
                 let of_source = |(source, points): (&ChunkSource, f64)| Kept {

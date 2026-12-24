@@ -381,11 +381,22 @@ impl<'e> Stages for Work<'e, '_, '_> {
         // Else the result would list a file that is not there.
         let place = chunk.plan().place();
         let outputs = self.plan.outputs();
-        let files = || (0..states.len()).filter_map(|stage| outputs.of_chunk(stage, place));
+        let stages = 0..states.len();
+        let files = || {
+            stages
+                .clone()
+                .filter_map(|stage| outputs.of_chunk(stage, place))
+        };
         if files().any(|file| self.files.is_unnamed(file)) {
             return Err(Error::Misused(
                 "a stage neither commits nor discards the file of a chunk",
             ));
+        }
+        // Nothing of the chunk can fail any more (D269).
+        for (stage, state) in states.iter_mut().enumerate() {
+            let Some(state) = state else { continue };
+            let of = self.of(chunk, stage, Some(&products), &warnings);
+            self.timed(stage, &mut counted[stage], || state.merge(&of))?;
         }
         files().for_each(|file| self.files.settle(file));
         self.telling.stages(place, &counted);

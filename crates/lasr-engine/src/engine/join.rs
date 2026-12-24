@@ -6,6 +6,7 @@ use super::chunk::{Counted, OfChunk, Slot, named};
 use super::contract::{Message, StageRun, name};
 use super::dynamic::InRun;
 use crate::output::OutputFiles;
+use crate::platform::Signal;
 use crate::reads::ReadPlan;
 use crate::result::StageResult;
 use crate::runner::{Commit, Error, Piece, Pool};
@@ -38,6 +39,7 @@ pub(crate) fn memory(budget: u64) -> u64 {
 #[derive(Clone, Copy)]
 pub(super) struct OfRun<'e> {
     pub(super) crs: Option<&'e Crs>,
+    pub(super) interrupted: &'e (dyn Fn() -> Option<Signal> + Sync),
     pub(super) pool: &'e Pool,
     pub(super) files: &'e OutputFiles,
     pub(super) tell: &'e (dyn Fn(Message<'_>) + Sync),
@@ -69,6 +71,7 @@ impl<'e, 'c> Joined<'e, 'c> {
     fn of(&self, stage: usize) -> StageRun<'e> {
         let OfRun {
             crs,
+            interrupted,
             pool,
             files,
             tell,
@@ -77,6 +80,7 @@ impl<'e, 'c> Joined<'e, 'c> {
             pipeline: self.plan.pipeline(),
             stage,
             crs,
+            interrupted,
             pool,
             files,
             tell,

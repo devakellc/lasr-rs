@@ -10,6 +10,7 @@ use crate::describe::Description;
 use crate::output::{OutputFiles, OutputPath};
 use crate::pipeline::{self, Operation, Pipeline, StageName};
 use crate::plan;
+use crate::platform::Signal;
 use crate::reads::{Outputs, ReadPlan};
 use crate::result::StageResult;
 use crate::run::RunningChunk;
@@ -40,6 +41,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// | [`take`](Self::take) | thread of the chunk | after it | for each batch, in reading order |
 /// | [`end`](Self::end) | thread of the chunk | once | once |
 /// | [`commit`](Self::commit) | thread of the chunk | when every stage of the chunk has ended | the same |
+/// | [`merge`](Self::merge) | thread of the chunk | when every stage has committed | the same |
 ///
 /// On the pool nothing may wait (EN-19): not for a file, not for an output, and not
 /// for the pool itself but through a loop of rayon. The thread of the chunk may; what
@@ -85,6 +87,10 @@ pub trait Execute: Sync {
     type Output: Send + 'static;
     /// What the outputs of the chunks are joined into.
     type Sum: Default + Send;
+
+    /// What the run is, before anything else is asked of the stage. It comes with
+    /// [`needs`](Self::needs), and creates nothing.
+    fn told(&mut self, _run: RunKind) {}
 
     /// The memory to set aside for the stage in a run with so many threads.
     fn needs(&self, _threads: usize) -> Needs {
@@ -167,11 +173,22 @@ pub trait Execute: Sync {
         Ok(())
     }
 
+    /// Every stage of the chunk has [committed](Self::commit): nothing of the chunk can
+    /// fail any more but with the run. Adds to what chunks make together in any order,
+    /// such as the cells of a raster (D269).
+    ///
+    /// # Errors
+    ///
+    /// Any ends the run, also when it keeps going: chunks may be there in part.
+    fn merge(&self, _chunk: &StageChunk<'_>, _output: &mut Self::Output) -> Result<(), Error> {
+        Ok(())
+    }
+
     /// The memory that an output keeps while it waits for the chunks before it, in
     /// bytes, beyond the first KiB or so, which is counted for every chunk. When the
     /// outputs that wait have no room left, a chunk waits with its own, which its
     /// estimate counts ([`Needs::chunk`]), but for the first that has not ended.
-    /// Called once, after [`commit`](Self::commit).
+    /// Called once, after [`merge`](Self::merge).
     ///
     /// The room is a sixteenth of the budget: outputs that are large beside it and
     /// should not hold the chunks back go through a [sink](Self::sink), which has a
@@ -213,6 +230,15 @@ pub trait Execute: Sync {
     ///
     /// What the system refuses.
     fn result(&self, run: &StageRun<'_>, sum: Self::Sum) -> Result<Option<StageResult>, Error>;
+}
+
+/// What a stage is told of the run that is to begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunKind {
+    /// The memory of the run, in bytes (EN-22).
+    pub budget: u64,
+    /// Whether it goes on after a chunk that failed (EN-44).
+    pub keep_going: bool,
 }
 
 /// The memory that a stage has beside the points of the chunks, in bytes.
@@ -323,6 +349,33 @@ impl<'p, 'c> Setup<'p, 'c> {
     pub fn name(&self) -> StageName {
         name(self.plan.pipeline(), self.index)
     }
+
+    /// The CRS of the points where the stage is, as [`StageRun::crs`] gives it.
+    ///
+    /// # Errors
+    ///
+    /// None in a pipeline that was planned.
+    pub fn crs(&self) -> Result<Option<Crs>, lasr_core::Error> {
+        crs_at(self.plan.pipeline(), self.index, self.plan.catalog().crs())
+    }
+}
+
+/// The CRS of the points where a stage is, of which `first` is that of the first
+/// source: that of the last `set_crs` before it, when there is one.
+fn crs_at(
+    pipeline: &Pipeline,
+    stage: usize,
+    first: Option<&Crs>,
+) -> Result<Option<Crs>, lasr_core::Error> {
+    let before = pipeline.stages().iter().take(stage);
+    let set = before.rev().find_map(|stage| match stage.operation() {
+        Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
+        _ => None,
+    });
+    match set {
+        Some(given) => Ok(given?.map(|given| given.crs)),
+        None => Ok(first.cloned()),
+    }
 }
 
 pub(super) fn name(pipeline: &Pipeline, stage: usize) -> StageName {
@@ -373,6 +426,12 @@ impl<'c> StageChunk<'c> {
     /// themselves, by its place in the catalog. `None` when no points are read.
     pub fn first(&self) -> Option<usize> {
         self.running.first()
+    }
+
+    /// Whether the points hold the X and Y that their sources give, which decide on
+    /// their cells ([`PointCloud::source_places`]).
+    pub fn keeps_places(&self) -> bool {
+        self.running.keeps_places()
     }
 
     /// The seed of what is drawn at random for the points of this call of
@@ -456,6 +515,7 @@ pub struct StageRun<'r> {
     pub(super) stage: usize,
     /// The CRS of the first source (DM-39).
     pub(super) crs: Option<&'r Crs>,
+    pub(super) interrupted: &'r (dyn Fn() -> Option<Signal> + Sync),
     pub(super) pool: &'r Pool,
     pub(super) files: &'r OutputFiles,
     pub(super) tell: &'r (dyn Fn(Message<'_>) + Sync),
@@ -473,6 +533,20 @@ impl<'r> StageRun<'r> {
         self.files
     }
 
+    /// Whether the run is to stop: for work that takes long in
+    /// [`Execute::finish`], which asks now and then. No file of the run has its name
+    /// yet there; in [`Execute::result`] some have, and nobody asks.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Interrupted`], which is to be given back.
+    pub fn check(&self) -> Result<(), Error> {
+        match (self.interrupted)() {
+            Some(signal) => Err(Error::Interrupted(signal)),
+            None => Ok(()),
+        }
+    }
+
     /// The name of the stage, for messages.
     pub fn name(&self) -> StageName {
         name(self.pipeline, self.stage)
@@ -485,18 +559,7 @@ impl<'r> StageRun<'r> {
     ///
     /// None in a pipeline that was planned.
     pub fn crs(&self) -> Result<Option<Crs>, Error> {
-        let before = self.pipeline.stages().iter().take(self.stage);
-        let set = before.rev().find_map(|stage| match stage.operation() {
-            Operation::SetCrs { epsg, wkt } => Some(Crs::given(*epsg, wkt.as_deref())),
-            _ => None,
-        });
-        match set {
-            Some(given) => {
-                let given = given.map_err(|error| Error::Run(Box::new(error)))?;
-                Ok(given.map(|given| given.crs))
-            }
-            None => Ok(self.crs.cloned()),
-        }
+        crs_at(self.pipeline, self.stage, self.crs).map_err(|error| Error::Run(Box::new(error)))
     }
 
     /// Prints a text on standard error now, such as that of `info`.

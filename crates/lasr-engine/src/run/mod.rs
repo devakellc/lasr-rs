@@ -151,6 +151,7 @@ pub struct RunningChunk<'r> {
     runner: &'r runner::Chunk<'r>,
     plan: &'r plan::Chunk,
     points: Option<(Arc<Schema>, usize)>,
+    keeps_places: bool,
 }
 
 impl<'r> RunningChunk<'r> {
@@ -180,6 +181,13 @@ impl<'r> RunningChunk<'r> {
     /// read.
     pub fn first(&self) -> Option<usize> {
         self.points.as_ref().map(|&(_, first)| first)
+    }
+
+    /// Whether its points hold the X and Y that their sources give
+    /// ([`PointCloud::source_places`]): a stage puts them in cells, and a source has
+    /// another scale or offset than the chunk.
+    pub fn keeps_places(&self) -> bool {
+        self.keeps_places
     }
 
     /// The seed of what is drawn at random for a batch, by the number that
@@ -219,6 +227,9 @@ pub struct RunSettings {
     pub record_bytes: u64,
     /// The bytes that every chunk which reads needs beside its estimate (EN-24).
     pub beside: u64,
+    /// Whether a streaming chunk gathers its cells
+    /// ([`ChunkEstimate::gathered`](crate::reads::ChunkEstimate::gathered)).
+    pub gathers: bool,
 }
 
 impl Default for RunSettings {
@@ -229,6 +240,7 @@ impl Default for RunSettings {
             cursor_points: 1 << 18,
             record_bytes: 64 << 20,
             beside: 0,
+            gathers: false,
         }
     }
 }

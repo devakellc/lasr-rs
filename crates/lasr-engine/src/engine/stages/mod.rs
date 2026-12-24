@@ -2,6 +2,7 @@
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod delete;
+mod rasterize;
 mod summarise;
 
 use std::fmt;
@@ -55,14 +56,32 @@ fn some<'p>(stage: impl Execute + 'p) -> Slot<'p> {
     Some(Box::new(stage))
 }
 
+/// What the stages of a run have in common while they are made.
+#[derive(Default)]
+pub(super) struct Making {
+    /// What the user should know before the run, each thing once.
+    pub(super) warnings: Vec<String>,
+}
+
 /// Makes the stage of a run. It creates nothing.
-pub(super) fn made<'p>(setup: &Setup<'p, '_>) -> Result<Slot<'p>, Refused> {
+pub(super) fn made<'p, 'c: 'p>(
+    setup: &Setup<'p, 'c>,
+    making: &mut Making,
+) -> Result<Slot<'p>, Refused> {
     let operation = setup.stage().operation();
     Ok(match operation {
         // Done by the reading, by the plan and by `StageRun::crs`.
         Operation::Reader(_) | Operation::StopIf(_) | Operation::SetCrs { .. } => None,
         Operation::Summarise { .. } => summarise::Summary::new(setup).and_then(some),
         Operation::DeletePoints => some(delete::points(setup)),
+        Operation::Rasterize { .. } => {
+            let stage = rasterize::Rasterize::new(setup, &mut making.warnings);
+            let stage = stage.map_err(|error| Refused {
+                stage: setup.name(),
+                error,
+            })?;
+            stage.and_then(some)
+        }
         _ => {
             return Err(Refused {
                 stage: setup.name(),
