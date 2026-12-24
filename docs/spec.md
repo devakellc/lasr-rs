@@ -1320,9 +1320,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   the other, and an attempt waits for those of the answers before it: at most 16
   that brought a new tag or date, after which nothing more is asked, and for each
   attempt up to eight that brought nothing new; those that waited for them take
-  what they found. They end when nobody waits for the answer any more. So 64 reads of a file whose server
-  names every answer otherwise, and takes 0.2 s for the first bytes, waited
-  1.6 s.
+  what they found. They end when nobody waits for the answer any more. So 64
+  reads of a file whose server names every answer otherwise, and takes 0.2 s for
+  the first bytes, waited 1.6 s.
 - **IO-9.** A failed request is retried up to 5 times with exponential back-off
   and jitter when the failure is transient: connection errors, timeouts, HTTP
   408, 429, 500, 502, 503, 504, and from S3 the codes `RequestTimeout`, which
@@ -1692,7 +1692,7 @@ of tiles, 487 of the 1,592 tiles having more than one request
   | A remote LAS or LAZ file, COPC among them, that does not begin with `LASF` (D172); one that begins so and is damaged, and any local file that is no LAS file, are errors of that file | the run |
   | A local file that is not there, may not be opened, is no regular file, or has a name that the system does not take (D162) | the unit |
   | Any other error of a local file: no descriptor or memory left, a disk that fails, a time-out, a network mount or drive that went away, a file in use on Windows, a file that shrinks while it is read, a loop of symbolic links, any error met once it is open (D162) | the run |
-  | After the retries of IO-9: a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504, an answer with 200 and no byte in place of a tile or page of an EPT dataset (D176) | the run |
+  | After the retries of IO-9: servers that give different versions of the object (IO-1), a timeout, a lost connection, a name that does not resolve, a host that cannot be reached, 408, 429, 500, 502, 503, 504, an answer with 200 and no byte in place of a tile or page of an EPT dataset (D176) | the run |
   | TLS and certificates, a proxy that refuses, 407 | the run |
   | A body that is cut or does not match its length, as `Content-Length`, chunks, `Content-Range` or the length known show it, an answer that breaks HTTP or IO-15, a server that ignores `Range` | the run |
   | An object that changed while it was read: its length, or its `ETag` or `Last-Modified` and its first bytes (IO-1) | the run |

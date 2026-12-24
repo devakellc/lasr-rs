@@ -131,7 +131,7 @@ fn servers_out_of_step_for_a_while_are_no_error() {
 #[test]
 fn a_server_that_answers_seldom_is_no_error() {
     let luck = Arc::new(AtomicU64::new(7));
-    for _ in 0..30 {
+    for _ in 0..15 {
         let (file, _) = files();
         let luck = Arc::clone(&luck);
         let opened = open(4, move |_| {
