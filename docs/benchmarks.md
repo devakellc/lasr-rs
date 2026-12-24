@@ -3495,8 +3495,7 @@ CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
 - The memory that the second took was 67 MB, beside the 483 MB that are told
   beforehand, which are for points that are all candidates; with cells of 1 cm
   they nearly were, and took 315 MB. By an allocator that counts, 1,000,000 points
-  that are all vertices take 230 MB of the 302 that are told
-  (`crates/lasr-algo/tests/ptd_memory.rs`).
+  that are nearly all vertices take 230 MB of the 302 that are told.
 
 ```sh
 cargo build --release -p lasr-algo --example ptd
