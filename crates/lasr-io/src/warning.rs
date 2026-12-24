@@ -426,7 +426,8 @@ pub enum WarningKind {
         used: Option<String>,
     },
     /// Both the `ETag` and the `Last-Modified` of a remote file changed while it
-    /// was read, and its length and its first 64 KiB did not (IO-1): it may have
+    /// was read, or one of them did and its server did not say it with the first
+    /// bytes; and its length and its first 64 KiB did not (IO-1): it may have
     /// been written again, so that points of both versions were read, or its
     /// servers name one file each in their own way.
     MayBeRewritten,
@@ -1172,7 +1173,7 @@ impl fmt::Display for Warning {
             }
             WarningKind::MayBeRewritten => write!(
                 f,
-                "its ETag and its Last-Modified changed while it was read, and its length and its \
+                "its ETag or its Last-Modified changed while it was read, and its length and its \
                  first 64 KiB did not: if it was written again meanwhile, points of both versions \
                  may have been read"
             ),

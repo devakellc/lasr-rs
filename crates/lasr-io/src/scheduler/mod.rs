@@ -199,29 +199,26 @@ impl Object {
 
     /// The error of an object that another took the place of (IO-1).
     fn replaced(&self, range: Option<Range<u64>>) -> Error {
-        self.other_version(
-            range,
-            "the object changed while it was read: its ETag or Last-Modified is not that which \
-             came with its first bytes, and these are others now",
-        )
+        let cause = "the object changed while it was read: its ETag or Last-Modified is not that \
+                     which came with its first bytes, and these are others now";
+        self.other_version(range, Failure::Final, cause)
     }
 
     /// The error of an answer of a version of the object whose first bytes did
-    /// not come, though they were read again and again (IO-1).
+    /// not come, though they were read again a few times (IO-1). It may pass: the
+    /// next answer may be of a version that is known.
     fn mixed(&self, range: Option<Range<u64>>) -> Error {
-        self.other_version(
-            range,
-            "its servers give different versions of the object, by their ETag or Last-Modified, \
-             and the first bytes of the one that this answer is of could not be read: some of the \
-             servers may have an older file",
-        )
+        let cause = "its servers give different versions of the object, by their ETag or \
+                     Last-Modified, and the first bytes of the one that this answer is of did not \
+                     come: some of the servers, or a cache, may have an older file";
+        self.other_version(range, Failure::Versions, cause)
     }
 
-    fn other_version(&self, range: Option<Range<u64>>, cause: &str) -> Error {
+    fn other_version(&self, range: Option<Range<u64>>, failure: Failure, cause: &str) -> Error {
         Error::Request {
             url: Box::new(self.url.clone()),
             range,
-            failure: Failure::Final,
+            failure,
             cause: cause.to_owned(),
         }
     }
@@ -1491,7 +1488,7 @@ impl Shared {
         // thread, and the meter that bounds the call in time (D33) is kept
         // for the thread: a body handed to another thread before it is
         // complete would no longer be bounded.
-        let answer = self.send(&data.object, &data.asked, &observer)?;
+        let answer = self.send(&data.object, &data.asked, false, &observer)?;
         data.object.check_empty(&answer, &data.asked)?;
         // What comes for nobody teaches nobody: a later read has a request of
         // its own.
@@ -1504,15 +1501,20 @@ impl Shared {
         Ok(answer)
     }
 
-    /// One request of `object` as its location needs it, by the client.
+    /// One request of `object` as its location needs it, by the client; one that
+    /// is `fresh` is not to be answered with what a cache kept.
     fn send(
         &self,
         object: &Object,
         asked: &Asked,
+        fresh: bool,
         observer: &Observing<'_>,
     ) -> Result<Answer, Error> {
         let Some(s3) = &object.s3 else {
-            let options = RequestOptions::default();
+            let options = RequestOptions {
+                fresh,
+                ..RequestOptions::default()
+            };
             return (self.client).get_observed(&object.url, asked, &options, observer);
         };
         // Signed here, for each attempt and what the request asks for, a
@@ -1527,6 +1529,7 @@ impl Shared {
             let options = RequestOptions {
                 follow_redirects: false,
                 keep_refusals: true,
+                fresh,
                 headers: request.into_headers(),
                 ..RequestOptions::default()
             };
@@ -1543,14 +1546,16 @@ impl Shared {
         let seen = (object.versions).look(answer.stamp, from_start(&answer.bytes, asked));
         let seen = match seen {
             Seen::Unknown(_, failures) => {
+                let wanted = || job.data.wanted() && !job.ticket().is_given_up();
                 let read = |range| self.read_start(job, range);
-                object.versions.check(answer.stamp, failures, read)?
+                (object.versions).check(answer.stamp, failures, wanted, read)?
             }
             seen => seen,
         };
         match seen {
             Seen::Same => {}
             Seen::Other => return Err(object.replaced(asked.range())),
+            // Nobody gets the error of an answer that nobody waits for.
             Seen::Mixed | Seen::Unknown(..) => return Err(object.mixed(asked.range())),
         }
         if object.versions.take_rewritten() {
@@ -1563,8 +1568,8 @@ impl Shared {
         Ok(())
     }
 
-    /// Reads the start of the object of `job` again: a request of metadata
-    /// (IO-13). One that fails for good fails the job for good, whatever the
+    /// Reads the start of the object of `job` again, as its server has it now and
+    /// not as a cache kept it: a request of metadata (IO-13). One that fails for good fails the job for good, whatever the
     /// status is: the object was there a moment ago, so that no unit is missing
     /// for it (IO-17).
     fn read_start(&self, job: &Queued<Job>, range: Range<u64>) -> Result<(Vec<u8>, Stamp), Error> {
@@ -1585,11 +1590,13 @@ impl Shared {
             flight: None,
         };
         let asked = Asked::Range(range);
-        let read = self.send(object, &asked, &observer).and_then(|answer| {
-            let given = answer.bytes.len() as u64;
-            object.learn(Told::by(&answer), given, asked.range())?;
-            Ok((answer.bytes, answer.stamp))
-        });
+        let read = self
+            .send(object, &asked, true, &observer)
+            .and_then(|answer| {
+                let given = answer.bytes.len() as u64;
+                object.learn(Told::by(&answer), given, asked.range())?;
+                Ok((answer.bytes, answer.stamp))
+            });
         read.map_err(|error| match error {
             Error::Request {
                 url,

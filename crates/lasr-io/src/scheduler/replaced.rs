@@ -25,11 +25,11 @@ const START: usize = crate::las::HEADER_READ as usize;
 /// answer otherwise would else cost a request more for each.
 const MAX_CHANGES: u32 = 8;
 
-/// How often the start is read again for one answer without learning anything,
-/// since what comes with it is known and is not what came with the answer: of
-/// two servers behind a balancer, the other one answers half of the time. Eight
-/// that answer by chance miss the one sought so often once in 600,000 times.
-const MAX_UNDECIDED: u32 = 100;
+/// How often the start is read again for one attempt of an answer without
+/// learning anything, since what comes with it is known and is not what came with
+/// the answer, or is nothing: of two servers behind a balancer, the other one
+/// answers half of the time. Then the answer itself is asked for again.
+const MAX_UNDECIDED: u32 = 8;
 
 /// The most stamps of an object that are kept. One beyond it costs a request
 /// again.
@@ -83,10 +83,10 @@ pub(super) enum Seen {
     /// Another one.
     Other,
     /// Its servers give several versions, and the start of the one that the
-    /// answer is of did not come.
+    /// answer is of did not come. It is not remembered: they may agree later.
     Mixed,
-    /// Its start is to be read again. The number is that of the times that this
-    /// failed before.
+    /// Its start is to be read again, unless nobody waits for the answer any
+    /// more. The number is that of the times that this failed before.
     Unknown(Start, u32),
 }
 
@@ -107,12 +107,13 @@ struct State {
     /// How many tags, and how many dates, came with the same start when it was
     /// read again.
     changes: (u32, u32),
-    /// What an answer that is not known is of, once that was found.
-    end: Option<Seen>,
-    /// Whether both the tag and the date were others with the same start, and
-    /// whether that was told.
+    /// Whether another start was seen: an answer that is not known is of that.
+    is_replaced: bool,
+    /// Whether both the tag and the date were others with the same start, or
+    /// nothing came with it to compare, and whether that was told.
     rewritten: (bool, bool),
-    /// The times that the start could not be read again, and the last error.
+    /// The times that reading the start again told nothing, and the last error;
+    /// none when it was read and came from other servers.
     failures: u32,
     failure: Option<Error>,
 }
@@ -189,7 +190,8 @@ impl Versions {
     }
 
     /// Whether the object may have been written again though its start is the
-    /// same: both its tag and its date were others. It is told once.
+    /// same: both its tag and its date were others, or nothing said of which
+    /// version the start was. It is told once.
     pub(super) fn take_rewritten(&self) -> bool {
         let mut state = self.state();
         let (is_rewritten, was_told) = state.rewritten;
@@ -222,8 +224,8 @@ impl Versions {
         let Some(first) = state.first.filter(|_| !state.knows(stamp)) else {
             return Seen::Same;
         };
-        if let Some(end) = state.end {
-            return end;
+        if state.is_replaced {
+            return Seen::Other;
         }
         match from_start.and_then(|bytes| first.start.begins(bytes)) {
             Some(true) => {
@@ -231,7 +233,7 @@ impl Versions {
                 Seen::Same
             }
             Some(false) => {
-                state.end = Some(Seen::Other);
+                state.is_replaced = true;
                 Seen::Other
             }
             None => Seen::Unknown(first.start, state.failures),
@@ -241,35 +243,46 @@ impl Versions {
     /// Reads the start again with `read`, which gives its bytes and the stamp
     /// that came with them, for an answer that [`look`](Self::look) could not
     /// place, until what comes with it does not contradict the `stamp` of the
-    /// answer: the start of another version says nothing of this one. One answer
-    /// does so at a time; those that waited meanwhile take what it found, its
-    /// error too. It never gives [`Seen::Unknown`].
+    /// answer: the start of another version says nothing of this one, nor does
+    /// one that comes without a tag and a date to compare. When all that came was
+    /// like that, the answer is taken for one of the object, which may have been
+    /// written again. One answer does so at a time; those that waited meanwhile
+    /// take what it found, its error too. It gives [`Seen::Unknown`] only once
+    /// the answer is not `wanted` any more.
     pub(super) fn check(
         &self,
         stamp: Stamp,
         failures: u32,
+        wanted: impl Fn() -> bool,
         read: impl Fn(Range<u64>) -> Result<(Vec<u8>, Stamp), Error>,
     ) -> Result<Seen, Error> {
         let _one = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
         {
             let state = self.state();
-            if state.failures > failures
-                && let Some(error) = &state.failure
-                && !state.knows(stamp)
-            {
-                return Err(super::same_error(error));
+            if state.failures > failures && !state.is_replaced && !state.knows(stamp) {
+                return match &state.failure {
+                    Some(error) => Err(super::same_error(error)),
+                    None => Ok(Seen::Mixed),
+                };
             }
         }
-        let mut undecided = 0;
+        let (mut undecided, mut silent) = (0, 0);
         loop {
             // Also after each reading: what it brought may have shown that the
             // tags or the dates mean nothing.
             let start = match self.look(stamp, None) {
-                Seen::Unknown(start, _) => start,
+                Seen::Unknown(start, _) if wanted() => start,
                 seen => return Ok(seen),
             };
             if undecided == MAX_UNDECIDED {
-                self.state().end = Some(Seen::Mixed);
+                let mut state = self.state();
+                if silent == undecided {
+                    state.accept(stamp);
+                    state.rewritten.0 = true;
+                    return Ok(Seen::Same);
+                }
+                state.failures += 1;
+                state.failure = None;
                 return Ok(Seen::Mixed);
             }
             let read = read(start.range());
@@ -279,18 +292,18 @@ impl Versions {
                 state.failure = Some(super::same_error(error));
             })?;
             if start.begins(&bytes) != Some(true) {
-                state.end = Some(Seen::Other);
+                state.is_replaced = true;
                 return Ok(Seen::Other);
             }
             let (of_answer, of_start) = (state.telling(stamp), state.telling(now));
-            // A start without a tag and a date that could tell is taken for
-            // that of the answer: the server names none.
-            if !of_start.differs(of_answer) {
+            let is_silent = !of_start.compares(of_answer);
+            if !is_silent && !of_start.differs(of_answer) {
                 state.accept(stamp);
                 state.accept(now);
                 return Ok(Seen::Same);
             }
-            if !state.accept(now) {
+            silent += u32::from(is_silent);
+            if !state.accept(now) || is_silent {
                 undecided += 1;
             }
         }
@@ -315,12 +328,17 @@ mod tests {
         let reads = std::cell::Cell::new(0);
         let seen = match versions.look(answer, None) {
             Seen::Unknown(_, failures) => versions
-                .check(answer, failures, |range| {
-                    assert_eq!(range, 0..5);
-                    let (bytes, stamp) = served[reads.get().min(served.len() - 1)];
-                    reads.set(reads.get() + 1);
-                    Ok((bytes.to_vec(), stamp))
-                })
+                .check(
+                    answer,
+                    failures,
+                    || true,
+                    |range| {
+                        assert_eq!(range, 0..5);
+                        let (bytes, stamp) = served[reads.get().min(served.len() - 1)];
+                        reads.set(reads.get() + 1);
+                        Ok((bytes.to_vec(), stamp))
+                    },
+                )
                 .unwrap(),
             seen => seen,
         };
@@ -410,29 +428,86 @@ mod tests {
 
         let versions = known_by(old);
         let reads = MAX_UNDECIDED as usize;
+        // It is not remembered.
         assert_eq!(check(&versions, new, &[of_old]), (Seen::Mixed, reads));
-        assert_eq!(check(&versions, new, &[of_old]), (Seen::Mixed, 0));
+        assert_eq!(check(&versions, new, &[of_old]), (Seen::Mixed, reads));
         assert_eq!(check(&versions, old, &[of_old]), (Seen::Same, 0));
+        // Those that waited meanwhile take it.
+        let waited = versions.check(new, 0, || true, |_| unreachable!());
+        assert_eq!(waited.unwrap(), Seen::Mixed);
+        assert_eq!(check(&versions, new, &[(START, new)]), (Seen::Same, 1));
     }
 
-    /// A start that comes without a tag, or with a date alone, does not make
-    /// every other answer known.
+    /// A start that comes with nothing to compare decides nothing, unless it
+    /// never comes otherwise: then the object may have been written again.
     #[test]
-    fn a_start_without_a_tag_does_not_end_the_checks() {
-        let first = stamp("a", "Mon");
-        for (now, next) in [
-            (stamp("", ""), stamp("c", "Wed")),
-            (stamp("", "Tue"), stamp("c", "")),
-            (stamp("b", ""), stamp("", "Wed")),
-            (stamp("", "Tue"), stamp("c", "Tue")),
+    fn a_start_that_says_nothing_decides_nothing() {
+        let none = stamp("", "");
+        let reads = MAX_UNDECIDED as usize;
+        for (first, now, answer) in [
+            (stamp("a", ""), none, stamp("b", "")),
+            (stamp("a", "Mon"), none, stamp("b", "Tue")),
+            (stamp("a", "Mon"), stamp("", "Mon"), stamp("b", "")),
+            (stamp("a", "Mon"), stamp("a", ""), stamp("", "Tue")),
         ] {
             let versions = known_by(first);
-            let answer = stamp("b", "Tue");
-            assert_eq!(check(&versions, answer, &[(START, now)]), (Seen::Same, 1));
+            assert_eq!(
+                check(&versions, answer, &[(START, now)]),
+                (Seen::Same, reads)
+            );
+            assert!(versions.take_rewritten());
+            assert_eq!(check(&versions, answer, &[]), (Seen::Same, 0));
+            // The next one is looked at.
+            let next = stamp("c", "Wed");
+            let seen = check(&versions, next, &[(b"other", next)]);
+            assert_eq!(seen, (Seen::Other, 1));
+
+            let seen = |served: &[_]| {
+                let versions = known_by(first);
+                (check(&versions, answer, served), versions.take_rewritten())
+            };
+            let (silent, of_first) = ((START, now), (START, first));
+            assert_eq!(seen(&[silent, (b"other", now)]).0, (Seen::Other, 2));
+            assert_eq!(seen(&[silent, of_first]), ((Seen::Mixed, reads), false));
+            assert_eq!(seen(&[of_first, silent]), ((Seen::Mixed, reads), false));
+            assert_eq!(seen(&[silent, (START, answer)]).0, (Seen::Same, 2));
+        }
+    }
+
+    /// What is known by its tag alone, or by its date alone, does not make known
+    /// what has only the other of the two.
+    #[test]
+    fn what_has_a_tag_alone_does_not_name_a_date() {
+        let (tag, date) = (stamp("b", ""), stamp("", "Tue"));
+        for (answer, next) in [
+            (tag, stamp("", "Wed")),
+            (tag, stamp("W/b", "Wed")),
+            (date, stamp("c", "")),
+            (date, stamp("c", "Tue")),
+        ] {
+            let versions = known_by(stamp("a", "Mon"));
+            assert_eq!(check(&versions, answer, &[(START, answer)]).0, Seen::Same);
             assert_eq!(check(&versions, answer, &[]), (Seen::Same, 0));
             let seen = check(&versions, next, &[(b"other", next)]);
-            assert_eq!(seen, (Seen::Other, 1), "{now:?}, {next:?}");
+            assert_eq!(seen, (Seen::Other, 1), "{answer:?}, {next:?}");
         }
+    }
+
+    /// Nothing more is read for an answer that nobody waits for.
+    #[test]
+    fn an_answer_that_is_not_wanted_ends_the_readings() {
+        let (old, new) = (stamp("old", ""), stamp("new", ""));
+        let versions = known_by(old);
+        let reads = std::cell::Cell::new(0);
+        let read = |_: Range<u64>| {
+            reads.set(reads.get() + 1);
+            Ok((START.to_vec(), old))
+        };
+        let seen = versions.check(new, 0, || reads.get() < 3, read).unwrap();
+        assert!(matches!(seen, Seen::Unknown(_, 0)));
+        assert_eq!(reads.get(), 3);
+        // It says nothing to those that wait.
+        assert_eq!(check(&versions, new, &[(START, new)]), (Seen::Same, 1));
     }
 
     /// Only a tag and a date that both changed say that the object may have
@@ -485,8 +560,8 @@ mod tests {
                 location: String::new(),
             })
         };
-        assert!(versions.check(new, 0, fail).is_err());
-        assert!(versions.check(new, 0, |_| unreachable!()).is_err());
+        assert!(versions.check(new, 0, || true, fail).is_err());
+        assert!(versions.check(new, 0, || true, |_| unreachable!()).is_err());
         assert_eq!(check(&versions, new, &[(START, new)]), (Seen::Same, 1));
         assert_eq!(versions.look(new, None), Seen::Same);
     }

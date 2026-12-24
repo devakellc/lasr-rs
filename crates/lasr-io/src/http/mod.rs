@@ -160,6 +160,12 @@ impl Stamp {
             || holds(self.tag, other.tag) && holds(self.modified, other.modified)
     }
 
+    /// Whether both have a tag, or both a date.
+    pub(crate) fn compares(self, other: Self) -> bool {
+        self.tag.is_some() && other.tag.is_some()
+            || self.modified.is_some() && other.modified.is_some()
+    }
+
     /// Whether both have the same tag, and the same date.
     pub(crate) fn shares(self, other: Self) -> (bool, bool) {
         let same = |a: Option<u64>, b: Option<u64>| a.is_some() && a == b;
@@ -194,6 +200,10 @@ pub(crate) struct RequestOptions {
     /// Headers to send, such as those of a signature, computed for each
     /// attempt. They are not sent again after a redirect.
     pub(crate) headers: Vec<(String, String)>,
+    /// Ask a cache on the way for what its origin has now, and not for what it
+    /// kept: `Cache-Control: no-cache` (RFC 9111, section 5.2.1.4), in no
+    /// signature, and sent again after a redirect.
+    pub(crate) fresh: bool,
     /// Give an answer that refuses the request, a redirect that is not
     /// followed among them, as [`Reply::Refused`] instead of an error: S3
     /// says there why, and which region a bucket is in (IO-21).
@@ -252,6 +262,7 @@ impl fmt::Debug for RequestOptions {
             .field("follow_redirects", &self.follow_redirects)
             .field("use_proxy", &self.use_proxy)
             .field("headers", &names)
+            .field("fresh", &self.fresh)
             .field("keep_refusals", &self.keep_refusals)
             .finish()
     }
@@ -263,6 +274,7 @@ impl Default for RequestOptions {
             follow_redirects: true,
             use_proxy: true,
             headers: Vec::new(),
+            fresh: false,
             keep_refusals: false,
         }
     }
@@ -520,6 +532,9 @@ impl HttpClient {
         if let Asked::Range(range) = asked {
             let value = format!("bytes={}-{}", range.start, range.end - 1);
             request = request.header(header::RANGE, value);
+        }
+        if options.fresh {
+            request = request.header(header::CACHE_CONTROL, "no-cache");
         }
         for (name, value) in headers {
             request = request.header(name.as_str(), value.as_str());

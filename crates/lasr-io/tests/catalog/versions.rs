@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use lasr_io::las::LasFile;
 use lasr_io::{
-    Batch, BatchRead, ByteSource, ByteSources, Catalog, Error, ReadKind, Warning, WarningKind,
+    Batch, BatchRead, ByteSource, ByteSources, Catalog, Error, Location, ReadKind, Warning,
+    WarningKind,
 };
 
-use super::remote::{KEYS, locations, long_las, requests, sources};
+use super::remote::{KEYS, locations, long_las, requests, s3_sources, sources};
 use super::replaced::{is_changed, other};
-use super::test_server::TestServer;
+use super::test_server::{Fault, TestServer};
 
 const PATH: &str = "/a.las";
 /// Behind the first 64 KiB.
@@ -74,8 +75,15 @@ fn chance(luck: &AtomicU64) -> u64 {
     x ^ (x >> 31)
 }
 
+fn is_mixed(error: &Error) {
+    assert!(error.concerns_run(), "{error}");
+    let text = error.to_string();
+    assert!(text.contains("give different versions"), "{text}");
+}
+
 /// One of two servers has the new file: the points come from it, and the header
-/// is read again from the other one, for ever.
+/// is read again from the other one, for ever. Each of the six attempts reads the
+/// header eight times, and the next read starts anew.
 #[test]
 fn a_server_that_is_ahead_is_an_error() {
     let (old, new) = files();
@@ -85,12 +93,140 @@ fn a_server_that_is_ahead_is_an_error() {
     });
     for reads in 1..3 {
         let error = opened.read(FAR).unwrap_err();
-        assert!(error.concerns_run(), "{error}");
-        let text = error.to_string();
-        assert!(text.contains("give different versions"), "{text}");
-        // The header of the catalog, and 100 times again, once.
-        assert_eq!(requests(&opened.sources), (101, reads));
+        is_mixed(&error);
+        assert!(error.to_string().contains("(6 attempts)"), "{error}");
+        assert_eq!(requests(&opened.sources), (1 + reads * 48, reads * 6));
     }
+}
+
+/// Servers with the same file that come into step while it is read, and later.
+#[test]
+fn servers_out_of_step_for_a_while_are_no_error() {
+    // The header has the old tag 20 times more: the third attempt gets the new.
+    for (behind, first_is_good) in [(20, true), (48, false)] {
+        let (file, _) = files();
+        let before = Arc::clone(&file);
+        let opened = open(1, move |_| say(&before, "\"a\"", ""));
+        let left = AtomicU64::new(behind);
+        opened.server.put_by(PATH, move |first| {
+            let is_behind = first == 0
+                && (left.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1)))
+                    .is_ok();
+            say(&file, if is_behind { "\"a\"" } else { "\"b\"" }, "")
+        });
+        match opened.read(FAR) {
+            Ok(_) => assert!(first_is_good),
+            Err(error) => {
+                assert!(!first_is_good);
+                is_mixed(&error);
+            }
+        }
+        opened.read(FAR).unwrap();
+        assert_eq!(requests(&opened.sources).0, 1 + behind + 1);
+    }
+}
+
+/// One of the servers of a sound file answers seldom, with a tag of its own: the
+/// answer is asked for again, and comes from another one.
+#[test]
+fn a_server_that_answers_seldom_is_no_error() {
+    let luck = Arc::new(AtomicU64::new(7));
+    for _ in 0..30 {
+        let (file, _) = files();
+        let luck = Arc::clone(&luck);
+        let opened = open(4, move |_| {
+            let is_seldom = chance(&luck).is_multiple_of(50);
+            say(&file, if is_seldom { "\"b\"" } else { "\"a\"" }, "")
+        });
+        for i in 0..100 {
+            opened.read(FAR.start + i..FAR.end + i).unwrap();
+        }
+    }
+}
+
+/// A cache that keeps the header, before servers that have another tag for the
+/// same file since: the header is asked for past it. One that gives what it kept
+/// all the same is an error, and no other request asks to go past it.
+#[test]
+fn a_cache_is_asked_for_what_the_server_has() {
+    for honours in [true, false] {
+        let (file, _) = files();
+        let before = Arc::clone(&file);
+        let server = TestServer::start();
+        server.cache(PATH, honours);
+        server.put_by(PATH, move |_| say(&before, "\"a\"", ""));
+        let sources = sources(1);
+        let catalog = Catalog::build(&locations(&server, &[PATH.into()]), &sources).unwrap();
+        server.put_by(PATH, move |_| say(&file, "\"b\"", ""));
+        let opened = catalog.open(0, &sources).unwrap();
+        match opened.source().read(FAR) {
+            Ok(_) => assert!(honours),
+            Err(error) => {
+                assert!(!honours, "{error}");
+                is_mixed(&error);
+            }
+        }
+        let seen = server.seen();
+        assert_eq!(seen.len(), if honours { 3 } else { 1 + 6 * 9 });
+        for (i, seen) in seen.iter().enumerate() {
+            let is_header = seen.header("range") == Some("bytes=0-65535");
+            let expected = (i > 0 && is_header).then_some("no-cache");
+            assert_eq!(seen.header("cache-control"), expected);
+        }
+    }
+}
+
+/// On S3 that header is not signed: the signature names the same headers as that
+/// of any other request.
+#[test]
+fn what_is_asked_of_a_cache_is_in_no_signature() {
+    let (file, _) = files();
+    let server = TestServer::start();
+    let path = "/bucket/a.las";
+    let before = Arc::clone(&file);
+    server.put_by(path, move |_| say(&before, "\"a\"", ""));
+    let sources = s3_sources(&server);
+    let input = [Location::parse("s3://bucket/a.las").unwrap()];
+    let catalog = Catalog::build(&input, &sources).unwrap();
+    server.put_by(path, move |_| say(&file, "\"b\"", ""));
+    let opened = catalog.open(0, &sources).unwrap();
+    opened.source().read(FAR).unwrap();
+    let asked: Vec<_> = (server.seen().iter())
+        .map(|seen| {
+            let authorization = seen.header("authorization").unwrap();
+            let (_, signed) = authorization.split_once("SignedHeaders=").unwrap();
+            let signed = signed.split_once(',').unwrap().0;
+            assert!(!signed.contains("cache"), "{signed}");
+            let fresh = seen.header("cache-control").is_some();
+            (fresh, signed.to_owned())
+        })
+        .collect();
+    assert_eq!(
+        asked.iter().map(|a| a.0).collect::<Vec<_>>(),
+        [false, false, true]
+    );
+    assert!(asked.iter().all(|a| a.1 == asked[0].1));
+}
+
+/// It is sent again after a redirect, to the server that has the file.
+#[test]
+fn a_cache_behind_a_redirect_is_asked_too() {
+    let (file, _) = files();
+    let server = TestServer::start();
+    let before = Arc::clone(&file);
+    server.put_by(PATH, move |_| say(&before, "\"a\"", ""));
+    let to = server.url(PATH);
+    server.faults("/link.las", vec![Fault::Redirect(302, to); 3]);
+    let sources = sources(1);
+    let input = locations(&server, &["/link.las".into()]);
+    let catalog = Catalog::build(&input, &sources).unwrap();
+    server.put_by(PATH, move |_| say(&file, "\"b\"", ""));
+    let opened = catalog.open(0, &sources).unwrap();
+    opened.source().read(FAR).unwrap();
+    let seen = server.seen();
+    let fresh = seen.iter().map(|seen| seen.header("cache-control"));
+    let expected = [None, None, None, None, Some("no-cache"), Some("no-cache")];
+    assert!(fresh.eq(expected));
 }
 
 /// Two servers answer by chance, and one has the new file: a run ends with an
@@ -142,27 +278,42 @@ fn servers_that_agree_are_no_error() {
             opened.read(FAR.start + i..FAR.end + i).unwrap();
         }
         let (metadata, points) = requests(&opened.sources);
-        assert_eq!(points, 40);
-        assert!(metadata <= 1 + 3 * 100, "{metadata}");
+        assert!(points <= 40 + 3 * 5);
+        assert!(metadata <= 1 + 3 * 48, "{metadata}");
         assert_eq!(opened.sources.warnings(), []);
     }
 }
 
-/// The header is read again without a tag: the next tag is still looked at.
+/// The header is read again without a tag, or with the old date alone, and the
+/// answer has a tag: that says nothing, so that points which may be of another
+/// file have a warning, and the next tag is still looked at.
 #[test]
-fn a_header_without_a_tag_does_not_end_the_checks() {
-    let (old, new) = files();
-    let before = Arc::clone(&old);
-    let opened = open(1, move |_| say(&before, "\"a\"", ""));
-    opened.server.put_by(PATH, move |first| match first {
-        0 => say(&old, "", ""),
-        _ => say(&old, "\"b\"", ""),
-    });
-    opened.read(FAR).unwrap();
-    opened
-        .server
-        .put_by(PATH, move |_| say(&new, "\"new\"", "Tue"));
-    is_changed(&opened.read(FAR).unwrap_err());
+fn a_header_that_says_nothing_has_a_warning() {
+    for (first, start, now) in [
+        (("\"old\"", ""), ("", ""), ("\"new\"", "")),
+        (("\"old\"", "Mon"), ("", ""), ("\"new\"", "Tue")),
+        (("\"old\"", "Mon"), ("", "Mon"), ("\"new\"", "")),
+    ] {
+        let (old, new) = files();
+        let before = Arc::clone(&old);
+        let opened = open(1, move |_| say(&before, first.0, first.1));
+        let after = Arc::clone(&new);
+        opened.server.put_by(PATH, move |at| match at {
+            0 => say(&old, start.0, start.1),
+            _ => say(&after, now.0, now.1),
+        });
+        opened.read(FAR).unwrap();
+        opened.read(FAR).unwrap();
+        assert_eq!(requests(&opened.sources), (1 + 8, 2));
+        let kinds: Vec<_> = (opened.sources.warnings().into_iter())
+            .map(|warning| warning.kind)
+            .collect();
+        assert_eq!(kinds, [WarningKind::MayBeRewritten]);
+        opened
+            .server
+            .put_by(PATH, move |_| say(&new, "\"newer\"", "Wed"));
+        is_changed(&opened.read(FAR).unwrap_err());
+    }
 }
 
 /// A date that follows the clock: it is let go of after eight, or at once when
@@ -328,6 +479,35 @@ fn an_answer_that_nobody_waits_for_is_not_compared() {
     // It gets the place of the one that was left, so that this one is over.
     opened.read(FAR).unwrap();
     assert_eq!(requests(&opened.sources), (2, 1));
+}
+
+/// The header is not read again for points that nobody waits for any more.
+#[test]
+fn points_given_up_have_no_header_read_again() {
+    let (file, _) = files();
+    let before = Arc::clone(&file);
+    let opened = open(1, move |_| say(&before, "\"a\"", ""));
+    let gate = Arc::new(Gate::default());
+    let held = Arc::clone(&gate);
+    opened.server.put_by(PATH, move |first| {
+        if first == 0 {
+            held.pass();
+            return say(&file, "\"a\"", "");
+        }
+        // The last one, which waits for the place of the other, is known.
+        say(
+            &file,
+            if first == FAR.start { "\"b\"" } else { "\"a\"" },
+            "",
+        )
+    });
+    let source = opened.file.source();
+    let left = Batch::new([BatchRead::range(Arc::clone(source), FAR, ReadKind::Points)]);
+    gate.arrived(1);
+    drop(left);
+    gate.open();
+    opened.read(FAR.start + 1..FAR.end).unwrap();
+    assert_eq!(requests(&opened.sources), (2, 2));
 }
 
 /// A source that knows the older file and one that knows the newer ask for the

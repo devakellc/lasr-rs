@@ -471,6 +471,8 @@ fn told(source: &Arc<dyn ByteSource>, header: &Read) -> Told {
             Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,
             Reached::Answer,
         ) => How::Unfinished,
+        // The servers answered, each with its own version.
+        (Failure::Versions, _) => return Told::Answered,
         // Of this machine, or of lasr-rs.
         (
             Failure::Timeout | Failure::ConnectionLost | Failure::ConnectFailed | Failure::Empty,

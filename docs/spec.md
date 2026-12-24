@@ -1063,13 +1063,22 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   - First bytes that come with another tag than the answer has say nothing of
     it: another server behind the balancer sent them, which may have an older
     file. They are read again until they come with the tag of the answer or are
-    others. After 100 readings for one answer that brought only what was known,
-    it is a final error too, that the servers give different versions of the
-    object. Eight servers with the same file and a tag each, that answer by
-    chance, come to that for one of 600,000 files.
-  - First bytes that come without a tag and a date to compare are taken for
-    those of the answer, since the server names none. What came so is not
-    remembered, and the next tag is looked at like the first.
+    others. After eight readings that brought only what was known, the attempt
+    has failed for the moment, and the range itself is asked for again after the
+    wait of IO-9: the next answer often has a tag that is known, and servers
+    that were out of step may agree again. Only after the last attempt is it an
+    error, of the run, that the servers give different versions of the object.
+    It is not remembered for the open file. Servers with the same file and a tag
+    each did not come to that, whether one of them answers one request in 100 or
+    each has connections of its own.
+  - The first bytes are asked for again with `Cache-Control: no-cache`, which has
+    a cache on the way ask its server, and which no other request has. On S3 the
+    header is not signed. Before a cache that gives what it kept all the same, a
+    sound file whose tag changed can end the run.
+  - First bytes that come without a tag and a date that the answer has too say
+    nothing of it either. When all eight came so, the answer is taken for one of
+    the object, since the server does not tell, with the warning below. What came
+    so is not remembered, and the next tag is looked at like the first.
   - A tag that came with the same bytes is not asked about again, and answers
     that come together have the bytes read once. After eight tags for one open
     file that came with the same first bytes when they were read again, its tags
@@ -1080,7 +1089,8 @@ Version 1 carries the CRS and never transforms coordinates (D4).
   - When both the tag and the date have changed, and the first bytes and the
     length have not, the file may have been written again, and points of both
     versions may be in the result: one warning says so for the file, however
-    often it is opened. It comes also for servers behind a balancer that have
+    often it is opened. So it does when nothing said of which version the first
+    bytes were. It comes also for servers behind a balancer that have
     copies of one file with dates of their own. A tag that changes alone, or a
     date alone, gives none.
   - A weak tag (`W/"a"`) has the text of the strong one, as HTTP compares them
@@ -1309,7 +1319,8 @@ of tiles, 487 of the 1,592 tiles having more than one request
   adds as much as an attempt for them. For one open file they are made one after
   the other, and an attempt waits for those of the answers before it: at most 16
   that brought a new tag or date, after which nothing more is asked, and for each
-  answer up to 100 that brought nothing new. So 64 reads of a file whose server
+  attempt up to eight that brought nothing new; those that waited for them take
+  what they found. They end when nobody waits for the answer any more. So 64 reads of a file whose server
   names every answer otherwise, and takes 0.2 s for the first bytes, waited
   1.6 s.
 - **IO-9.** A failed request is retried up to 5 times with exponential back-off
@@ -1318,7 +1329,9 @@ of tiles, 487 of the 1,592 tiles having more than one request
   comes with 400, and `OperationAborted`, which comes with 409, whatever their
   status. So is an answer of status 200 with no byte to a read of a whole tile
   or hierarchy page of an EPT dataset, neither of which is ever empty (D176);
-  any other object may be empty, and is taken as it comes.
+  any other object may be empty, and is taken as it comes. So is an answer of
+  another version than the one that is known, when the first bytes of that one
+  did not come (IO-1); it does not lower the limit of IO-6.
   Retry k, counted from 0, waits `0.2 s × 2^k × u`, with `u` drawn
   uniformly in [0.5, 1.5], and at most 20 s. Other failures are final. The
   transient connection errors are: a name that does not resolve, a connection
@@ -6956,6 +6969,8 @@ query (2026-12-24):
   read again. After the review: first bytes that another server sent decide
   nothing, equal strong tags decide alone, the tag and the date are let go of
   apart, and a file that may have been written again gives a warning. IO-8 says
-  how long all this can take.
+  how long all this can take. After the second look: servers that do not agree
+  are a failure that may pass (IO-9), and caches are asked for what their server
+  has.
 - QR-4 has the figures measured on the reads alone, and those without a shared
   cache for chunks with buffers beside those without.
