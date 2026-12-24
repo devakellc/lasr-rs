@@ -4284,6 +4284,11 @@ for each column.
 - With the scratch file in memory the wait for it is gone, and the run is hardly
   shorter. A thread that writes the scratch file is then not enough: the first
   pass over the points has to be shared too.
+- COPC takes about three times the time of LAZ. The same third of the tile with
+  32 threads and `--memory=2G`, one run each at a load of 196 to 234, by the
+  same build: 8.9 s as one COPC file, 11.2 s as one in chunks of 100 m, 11.9 s
+  as a COPC file for each such chunk, and 3.3 s as a LAZ file for each. P5a-1c
+  is to bring this down.
 
 ## P3b-4: `triangulate` and `rasterize` with `connect`
 
