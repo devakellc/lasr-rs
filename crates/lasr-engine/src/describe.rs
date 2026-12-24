@@ -423,7 +423,7 @@ pub fn describe_with(
             if let (true, Operation::RasterizeTriangulation { res }) =
                 (pipeline.is_taken(index), stage.operation())
             {
-                description.memory.product_per_area = CELL / (res * res);
+                description.memory.product_per_area = (CELL + SURE) / (res * res);
                 description.memory.per_area += SURE / (res * res);
             }
             if let (true, Operation::Spikefree { res, .. }) =
@@ -436,8 +436,15 @@ pub fn describe_with(
             {
                 let bands = pipeline.band_count(index);
                 of_cells(&mut description, res, around, bands);
+                let maker = &pipeline.stages()[pipeline.maker(index)];
+                let is_of_triangles =
+                    matches!(maker.operation(), Operation::RasterizeTriangulation { .. });
+                let sure = if is_of_triangles { SURE } else { 0.0 };
+                if is_of_triangles {
+                    description.memory.per_area += (SURE_AROUND + SURE) / (res * res);
+                }
                 if pipeline.is_taken(index) {
-                    let values = CELL * bands as f64;
+                    let values = CELL * bands as f64 + sure;
                     description.memory.product_per_area = values / (res * res);
                 }
             }
@@ -649,6 +656,9 @@ const CELL: f64 = 4.0;
 
 /// Whether the value of a cell is sure.
 const SURE: f64 = 1.0;
+
+/// What a filter of cells needs for each cell to tell which it makes of sure ones.
+const SURE_AROUND: f64 = 4.0;
 
 /// The row and the column of a cell of a `raster::Patch` that has not all cells of
 /// a block.

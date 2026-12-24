@@ -1,0 +1,1 @@
+{"runs": 20, "two_values": true, "cells": "[row, column, lowest, highest, runs without data], rows from the north; a cell that is not listed is the same in every run", "bands": [{"name": "", "cells": [[74, 80, 0.0801553875207901, 0.08650459349155426, 0]]}]}

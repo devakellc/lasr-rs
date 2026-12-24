@@ -242,7 +242,7 @@ GeoTIFF or VRT output becomes a header, `<name>.json`, and its cells,
 | `extent` | `[xmin, ymin, xmax, ymax]` |
 | `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data, and `sha256`, of the cells of the band as in `<name>.f32` |
 | `crs` | `epsg` when GDAL finds one; `wkt` as GDAL reads it, not comparable |
-| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the three larger rasters in its `CELLS_KEPT` |
+| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the four larger rasters in its `CELLS_KEPT` |
 | `driver`, `compression`, `source` | `GTiff` or `VRT`, the compression lasR used, the file name |
 
 `<name>.f32` holds `width × height × bands` little-endian 32-bit floats: band
@@ -270,7 +270,8 @@ no run gave one. `<name>.f32` holds the first run. A raster agrees when at least
 or are empty where a run left them empty; for a cell that is not listed the range
 is its one value. With `two_values` a cell must lie within 1 mm of the lowest or
 of the highest value: in `dtm_lattice` each diagonal of a square gives one, and
-none gives what lies between.
+none gives what lies between. `dtm_half_metre` has one such cell, in a rectangle
+of four points; for the rest of it the table below holds too.
 
 Another run gives other files, so the manifest keeps the SHA-256 of each file of
 such a case. `golden.py --check` compares the files with it and the cells with

@@ -1,0 +1,81 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 50.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/terrain/west.laz",
+        "@TESTDATA@/terrain/east.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "f2a4ef7d8d0f"
+    },
+    {
+      "algoname": "reader",
+      "filter": [],
+      "output": "",
+      "uid": "296488c18a2a"
+    },
+    {
+      "algoname": "classify_with_csf",
+      "class": 2,
+      "class_threshold": 0.5,
+      "cloth_resolution": 0.5,
+      "filter": [
+        ""
+      ],
+      "iterations": 500,
+      "output": "",
+      "slope_smooth": false,
+      "time_step": 0.65,
+      "uid": "5cdfe8bbaadf"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification == 2"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "347b35817fad",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "347b35817fad",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "b0d9454bd3f5"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/*_processed.laz",
+      "uid": "9f97f0bf42b1"
+    }
+  ],
+  "processing": {
+    "buffer": 50.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
