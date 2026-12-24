@@ -1,0 +1,406 @@
+//! What each stage says of itself (6.5), against the table of 8.1 and the
+//! rules of EN-11, EN-12, FX-13 and FX-15.
+
+use lasr_core::attribute::canonical;
+use lasr_core::{Scaling, Schema};
+use lasr_engine::describe::{
+    BufferNeed, Description, Files, KeepsChunks, Loads, Names, Product, describe,
+};
+use lasr_engine::pipeline::{Operation, Stage, stages};
+use serde_json::{Value, json};
+
+use super::specification::{least, rows, specification, ticks, with};
+use super::{cases, load, read};
+
+/// The description of a stage of a document, the last one.
+fn of(stage: Value) -> Description {
+    let document = with(stage);
+    let read = read(&document).unwrap_or_else(|e| panic!("{e}: {document}"));
+    describe(&read.pipeline).pop().unwrap()
+}
+
+/// The least form of a stage, with these keys more.
+fn form(algoname: &str, more: Value) -> Description {
+    let mut stage = least(algoname);
+    for (key, value) in more.as_object().unwrap() {
+        stage[key] = value.clone();
+    }
+    of(stage)
+}
+
+fn names(names: &[&str]) -> Names {
+    Names::These(names.iter().map(|&n| n.to_owned()).collect())
+}
+
+/// Every row of the table of 8.1, in every form that it tells apart.
+#[test]
+fn the_traits_are_those_of_the_specification() {
+    let text = specification();
+    let rows = rows(&text, "### 8.1 Phase 2 stages in detail", "- **ST-1.**");
+    let mut seen = 0;
+    for row in &rows {
+        let [stages, streams, reads, buffer, result] = row[..] else {
+            panic!("{row:?}")
+        };
+        let mut algonames = ticks(stages);
+        if stages.contains("`remove_attribute(s)`") {
+            algonames.retain(|name| *name != "remove_attribute(s)");
+            algonames.extend(["remove_attribute", "remove_attributes", "keep_attributes"]);
+        }
+        for name in algonames {
+            seen += 1;
+            // Forms with whether they stream and read points.
+            let forms: Vec<(Value, bool, bool)> = match (name, streams) {
+                (_, "yes") => vec![(json!({}), true, reads == "yes")],
+                ("summarise", "without `metrics`") => vec![
+                    (json!({}), true, true),
+                    (json!({"metrics": ["count"]}), false, true),
+                ],
+                ("nothing", "when `stream` is set and `loop` is not") => {
+                    assert_eq!(reads, "when `read`, `stream` or `loop` is set");
+                    (0..8)
+                        .map(|bits| {
+                            let [read, stream, r#loop] = [1, 2, 4].map(|bit| bits & bit != 0);
+                            (
+                                json!({"read": read, "stream": stream, "loop": r#loop}),
+                                stream && !r#loop,
+                                bits != 0,
+                            )
+                        })
+                        .collect()
+                }
+                ("rasterize", "under FX-13") => vec![
+                    (json!({}), true, true),
+                    (json!({"method": ["z_mean"]}), false, true),
+                ],
+                other => panic!("{other:?}"),
+            };
+            for (more, streams, reads) in forms {
+                let found = form(name, more.clone());
+                assert_eq!(found.streams(), streams, "{name} {more}");
+                assert_eq!(found.reads_points, reads, "{name} {more}");
+                let needs = !streams && buffer == "FX-15 when it cannot stream";
+                assert!(needs || buffer == "0" || name == "rasterize");
+                assert_eq!(found.buffer.is_some(), needs, "{name} {more}");
+                // A raster that no file holds returns nothing.
+                let has_output = found.product != Product::Raster(Files::None);
+                let key = ticks(result).first().copied().filter(|_| has_output);
+                assert_eq!(found.result_key, key, "{name} {more}");
+            }
+        }
+    }
+    assert_eq!(seen, 16);
+}
+
+#[test]
+fn what_each_stage_does_to_the_attributes() {
+    let none = names(&[]);
+    let check = |stage: Description, reads: Names, writes: &[&str], adds: &[&str], removes| {
+        let a = &stage.attributes;
+        assert_eq!(a.reads, reads, "{stage:?}");
+        assert!(a.writes.iter().eq(writes), "{stage:?}");
+        assert!(a.adds.iter().map(|a| a.name()).eq(adds.iter().copied()));
+        assert_eq!(a.removes, removes, "{stage:?}");
+    };
+    let filter = json!({"filter": ["class == 2", "|angle| < 10"]});
+    let c = "Classification";
+    check(
+        form("reader", filter.clone()),
+        names(&["X", "Y", c, "ScanAngle"]),
+        &[],
+        &[],
+        none.clone(),
+    );
+    let summarised = [
+        "Z",
+        "Intensity",
+        "ReturnNumber",
+        "NumberOfReturns",
+        c,
+        "Withheld",
+        "Synthetic",
+    ];
+    check(
+        form("summarise", json!({})),
+        names(&summarised),
+        &[],
+        &[],
+        none.clone(),
+    );
+    // `count` reads nothing (DM-6).
+    let metrics =
+        json!({"filter": ["UserData > 1"], "metrics": ["gpstime_max", "u_count", "foo_count"]});
+    let mut reads = summarised.to_vec();
+    reads.extend(["UserData", "gpstime"]);
+    check(
+        form("summarise", metrics),
+        names(&reads),
+        &[],
+        &[],
+        none.clone(),
+    );
+    check(
+        form("filter", filter.clone()),
+        names(&[c, "ScanAngle"]),
+        &[],
+        &[],
+        none.clone(),
+    );
+    // Without a filter no value is kept, so that none is read.
+    let edit = "edit_attribute";
+    check(
+        form(edit, json!({})),
+        none.clone(),
+        &["Intensity"],
+        &[],
+        none.clone(),
+    );
+    check(
+        form(edit, json!({"filter": ["class == 2"]})),
+        names(&[c, "Intensity"]),
+        &["Intensity"],
+        &[],
+        none.clone(),
+    );
+    check(
+        form("add_attribute", json!({})),
+        none.clone(),
+        &[],
+        &["A"],
+        none.clone(),
+    );
+    check(
+        form("add_rgb", json!({})),
+        none.clone(),
+        &[],
+        &["R", "G", "B"],
+        none.clone(),
+    );
+    check(
+        form("remove_rgb", json!({})),
+        none.clone(),
+        &[],
+        &[],
+        names(&["R", "G", "B"]),
+    );
+    check(
+        form("remove_attribute", json!({"name": "Withheld"})),
+        none.clone(),
+        &[],
+        &[],
+        names(&["Withheld"]),
+    );
+    let kept = form("keep_attributes", json!({"keep": ["Intensity", "foo"]}));
+    for (name, removed) in [("X", false), ("Intensity", false), ("intensity", true)] {
+        assert_eq!(kept.attributes.removes.contains(name), removed, "{name}");
+    }
+    assert!(!kept.attributes.removes.is_empty());
+    let raster = json!({"method": ["i_mean", "count"], "filter": ["class == 2"]});
+    check(
+        form("rasterize", raster),
+        names(&["X", "Y", c, "Intensity"]),
+        &[],
+        &[],
+        none.clone(),
+    );
+    let written = form("write_las", filter);
+    assert!(written.attributes.reads.contains("anything"));
+    for name in ["info", "set_crs", "stop_if", "nothing"] {
+        check(form(name, json!({})), none.clone(), &[], &[], none.clone());
+    }
+}
+
+/// EN-12, and D208 for `head n`, `info` and the buffers in a merged file.
+#[test]
+fn what_prevents_the_split_of_a_chunk() {
+    let file = Some(KeepsChunks::FilePerChunk);
+    for (name, more, expected) in [
+        ("reader", json!({}), None),
+        (
+            "reader",
+            json!({"filter": ["-depth 3", "class == 2"]}),
+            None,
+        ),
+        (
+            "reader",
+            json!({"filter": ["head 5"]}),
+            Some(KeepsChunks::Head),
+        ),
+        ("info", json!({}), None),
+        ("summarise", json!({}), None),
+        (
+            "summarise",
+            json!({"metrics": ["count"]}),
+            Some(KeepsChunks::ValuePerChunk),
+        ),
+        ("stop_if", json!({}), Some(KeepsChunks::StopIf)),
+        ("nothing", json!({"read": true}), None),
+        ("filter", json!({}), None),
+        ("write_las", json!({"output": "a.las"}), None),
+        ("write_las", json!({"output": "*.las"}), file),
+        (
+            "write_las",
+            json!({"output": "a.las", "keep_buffer": true}),
+            Some(KeepsChunks::BufferOfChunk),
+        ),
+        (
+            "write_las",
+            json!({"output": "*.las", "keep_buffer": true}),
+            file,
+        ),
+        ("write_las", json!({"output": "a_{XMIN}.laz"}), file),
+        ("write_las", json!({"output": "a_{xmin}.laz"}), None),
+        ("rasterize", json!({}), None),
+        ("rasterize", json!({"output": "a.tif"}), None),
+        ("rasterize", json!({"output": "a_{CHUNKNAME}.tif"}), file),
+        ("rasterize", json!({"output": "a.VRT"}), file),
+        ("rasterize", json!({"output": "a.vrt.tif"}), None),
+    ] {
+        assert_eq!(
+            form(name, more.clone()).keeps_chunks,
+            expected,
+            "{name} {more}"
+        );
+    }
+}
+
+#[test]
+fn a_raster_streams_and_needs_a_buffer_as_fx_13_and_fx_15_say() {
+    let of = |res: f64, window: f64, method: &[&str], output: &str| {
+        let stage = stages::rasterize(res, window, method, &[], output, None).unwrap();
+        let description = Description::of(&stage);
+        (description.loads, description.buffer)
+    };
+    let streamed = ["max", "min", "count", "z_max", "z_min"];
+    for window in [2.0, 0.0, -7.0, 1.5] {
+        assert_eq!(of(2.0, window, &streamed, "a.tif"), (None, None));
+        // As in lasR, by the name: these take the default value (FX-14).
+        for method in ["Z_max", "z_count", "i_max", "p50"] {
+            let need = BufferNeed {
+                by_query: 2.0,
+                by_area: 2.0,
+                cell: 2.0,
+            };
+            assert_eq!(
+                of(2.0, window, &["max", method], "a.tif"),
+                (Some(Loads::Metrics), Some(need))
+            );
+        }
+    }
+    // h is 2.
+    let need = |by_area| BufferNeed {
+        by_query: 4.0,
+        by_area,
+        cell: 2.0,
+    };
+    for (output, by_area) in [("a.tif", 6.0), ("", 6.0), ("*.tif", 4.0), ("a.vrt", 4.0)] {
+        assert_eq!(
+            of(2.0, 6.0, &["max"], output),
+            (Some(Loads::Window), Some(need(by_area))),
+            "{output}"
+        );
+    }
+}
+
+#[test]
+fn what_depends_on_the_order_of_the_points() {
+    for (name, more, expected) in [
+        ("reader", json!({"filter": ["head 5"]}), true),
+        ("reader", json!({"filter": ["-keep_every_nth 5"]}), false),
+        ("summarise", json!({}), false),
+        (
+            "summarise",
+            json!({"metrics": ["z_p95", "i_max", "count"]}),
+            false,
+        ),
+        ("summarise", json!({"metrics": ["i_max", "z_cv"]}), true),
+        ("rasterize", json!({"method": ["max"]}), false),
+        ("rasterize", json!({"method": ["i_mean"]}), true),
+        ("write_las", json!({}), true),
+        ("filter", json!({}), false),
+    ] {
+        assert_eq!(
+            form(name, more.clone()).needs_order,
+            expected,
+            "{name} {more}"
+        );
+    }
+}
+
+#[test]
+fn the_memory_grows_with_what_a_stage_holds() {
+    let memory = |name, more| form(name, more).memory;
+    let filter = json!({"filter": ["Z > 1"]});
+    // Bytes for each point: a filter has one bit, `add_attribute` an `int`,
+    // `add_rgb` three `u16`, metrics two `f64`, a raster that cannot stream the
+    // cell and the place of the point too.
+    for (name, more, per_point, compacts) in [
+        ("reader", json!({}), 0.0, true),
+        ("reader", filter.clone(), 0.125, true),
+        ("filter", json!({}), 0.0, true),
+        ("filter", filter.clone(), 0.125, true),
+        ("info", json!({}), 0.0, false),
+        ("nothing", json!({"read": true}), 0.0, false),
+        ("set_crs", json!({}), 0.0, false),
+        ("stop_if", json!({}), 0.0, false),
+        ("edit_attribute", json!({}), 0.0, false),
+        ("edit_attribute", filter.clone(), 0.125, false),
+        ("add_attribute", json!({}), 4.0, false),
+        ("add_rgb", json!({}), 6.0, false),
+        ("remove_attribute", json!({}), 0.0, false),
+        ("remove_attributes", json!({}), 0.0, false),
+        ("keep_attributes", json!({}), 0.0, false),
+        ("remove_rgb", json!({}), 0.0, false),
+        ("summarise", json!({}), 0.0, false),
+        ("summarise", json!({"metrics": ["z_p95"]}), 16.0, false),
+        ("rasterize", json!({"method": ["max"]}), 0.0, false),
+        ("rasterize", json!({"method": ["z_mean"]}), 24.0, false),
+        ("write_las", filter.clone(), 0.125, false),
+    ] {
+        let found = memory(name, more.clone());
+        assert_eq!(
+            (found.per_point, found.compacts),
+            (per_point, compacts),
+            "{name} {more}"
+        );
+    }
+    // The widest column, and the flags twice.
+    let mut schema = Schema::new(Scaling::IDENTITY, Scaling::IDENTITY, Scaling::IDENTITY);
+    let deleted = memory("filter", filter);
+    assert_eq!(deleted.for_schema(&schema), 6.125);
+    schema.push(canonical::GPS_TIME).unwrap();
+    schema.push(canonical::INTENSITY).unwrap();
+    assert_eq!(deleted.for_schema(&schema), 10.125);
+    assert_eq!(memory("add_rgb", json!({})).for_schema(&schema), 6.0);
+    let raster = |res| memory("rasterize", json!({"res": res, "method": ["max", "min"]}));
+    assert_eq!(raster(1).per_area, 8.0);
+    assert_eq!(raster(2).per_area, 2.0);
+}
+
+/// Every stage of every pipeline of the corpus that can be read, in the
+/// order of the pipeline and under its identifier.
+#[test]
+fn the_stages_of_the_corpus_are_described() {
+    let mut stages = 0;
+    for (name, file) in cases() {
+        let Ok(document) = read(&load(&file)) else {
+            continue;
+        };
+        let pipeline = document.pipeline;
+        let described = describe(&pipeline);
+        assert_eq!(described.len(), pipeline.stages().len(), "{name}");
+        for (stage, description) in pipeline.stages().iter().zip(&described) {
+            stages += 1;
+            assert_eq!(description, &Description::of(stage), "{name}");
+            assert_eq!(description.uid.as_deref(), stage.uid());
+            assert_eq!(description.name, stage.operation().algoname());
+            // Its filter is read, whatever the stage.
+            for attribute in stage.filter().attributes() {
+                assert!(description.attributes.reads.contains(&attribute));
+            }
+        }
+    }
+    assert!(stages > 300, "{stages}");
+    let alone = Stage::new(Operation::Info, Vec::new(), "").unwrap();
+    assert_eq!(Description::of(&alone).uid, None);
+}

@@ -320,7 +320,7 @@ fn forms_that_lasr_reads() {
         pipeline(&circle(json!([1.0]), json!([2.0]), json!([3.0])))
     );
     let version =
-        |v: Value| after_reader(json!({"algoname": "write_las", "output": "a", "version": v}));
+        |v: Value| after_reader(json!({"algoname": "write_las", "output": "a.las", "version": v}));
     assert_eq!(pipeline(&version(json!(2.0))), pipeline(&version(json!(2))));
 
     // Of keys of one name the last counts.
@@ -521,23 +521,23 @@ fn values_that_are_refused() {
             "`output`, the file to write, is missing",
         ),
         (
-            json!({"algoname": "write_las", "output": "a", "version": 2.9}),
+            json!({"algoname": "write_las", "output": "a.las", "version": 2.9}),
             "`version` must be an integer, and has a fraction",
         ),
         (
-            json!({"algoname": "write_las", "output": "a", "version": 258}),
+            json!({"algoname": "write_las", "output": "a.las", "version": 258}),
             "`version` must be a minor version of LAS from 0 to 4",
         ),
         (
-            json!({"algoname": "write_las", "output": "a", "version": -1}),
+            json!({"algoname": "write_las", "output": "a.las", "version": -1}),
             "`version` must be a minor version of LAS from 0 to 4",
         ),
         (
-            json!({"algoname": "write_las", "output": "a", "pdrf": 255}),
+            json!({"algoname": "write_las", "output": "a.las", "pdrf": 255}),
             "`pdrf` must be a point format from 0 to 10",
         ),
         (
-            json!({"algoname": "write_las", "output": "a", "version": 2, "pdrf": 7}),
+            json!({"algoname": "write_las", "output": "a.las", "version": 2, "pdrf": 7}),
             "`pdrf` 7 needs a `version` of 4 or more, and `version` is 2",
         ),
     ] {
@@ -646,7 +646,7 @@ fn filters_and_metrics_are_parsed() {
             "`filter`: '-depth' is a flag of the reader",
         ),
         (
-            json!({"algoname": "write_las", "output": "a", "filter": "-keep_class 2"}),
+            json!({"algoname": "write_las", "output": "a.las", "filter": "-keep_class 2"}),
             "`filter`: '-keep_class' is a flag of the reader",
         ),
         (

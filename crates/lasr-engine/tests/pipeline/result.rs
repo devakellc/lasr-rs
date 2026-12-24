@@ -47,7 +47,7 @@ fn typed(element: &Value) -> StageResult {
         "summary" => {
             let pairs = |key: &str| {
                 let pairs = value[key].as_array().unwrap().iter();
-                let pair = |p: &Value| (u8::try_from(count(&p[0])).unwrap(), count(&p[1]));
+                let pair = |p: &Value| (p[0].as_i64().unwrap(), count(&p[1]));
                 pairs.map(pair).collect::<BTreeMap<_, _>>()
             };
             let bins = |key: &str| {

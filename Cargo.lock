@@ -183,6 +183,7 @@ name = "lasr-algo"
 version = "0.0.0"
 dependencies = [
  "lasr-core",
+ "rayon",
 ]
 
 [[package]]

@@ -216,7 +216,11 @@ impl fmt::Display for Error {
             ),
             Self::GeoKeys { reason } => write!(f, "malformed GeoTIFF key directory: {reason}"),
             Self::EpsgNotInTable { code } => {
-                write!(f, "EPSG code {code} is not in the EPSG table of lasr-rs")
+                write!(
+                    f,
+                    "EPSG code {code} is not in the EPSG table of lasr-rs, which has no vertical \
+                     CRS: give the WKT of the CRS"
+                )
             }
             Self::DescriptorWidth { width, size } => write!(
                 f,

@@ -14,6 +14,8 @@ use std::ops::Range;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
+use lasr_core::attribute::StorageType;
+
 use crate::location::{Location, Url, redact};
 
 /// An error of lasr-io. Each message names the location, the byte range and
@@ -183,6 +185,44 @@ pub enum Error {
         scale: f64,
         /// The offset it is read into.
         offset: f64,
+    },
+    /// An extra-bytes attribute of a source that does not fit that of the
+    /// first source of its chunk or of a merged file, which decides what the
+    /// points have (DM-9, D179, D184, D185): known from the headers, before a
+    /// point is read.
+    AttributeMisfit {
+        /// The source, as its location prints it (IO-4).
+        location: String,
+        /// The first source.
+        first: String,
+        /// The attribute, as the source names it.
+        attribute: String,
+        /// Why it does not fit.
+        reason: String,
+    },
+    /// A value of a built-in attribute that does not fit where the first
+    /// source of its chunk stores that attribute (DM-9).
+    AttributeValue {
+        /// The source, as its location prints it (IO-4).
+        location: String,
+        /// The attribute.
+        attribute: String,
+        /// The value, `offset + scale × stored`, as the source gives it.
+        value: f64,
+        /// How the chunk stores the attribute.
+        storage: StorageType,
+        /// With this scale.
+        scale: f64,
+        /// And this offset.
+        offset: f64,
+    },
+    /// Points given to a conversion that was made for others (DM-9): a fault
+    /// of the caller, not of the source.
+    OtherPoints {
+        /// The source of the conversion, as its location prints it (IO-4).
+        location: String,
+        /// What differs.
+        reason: String,
     },
     /// Point records asked for beyond those of a file: a fault of the
     /// caller, not of the file.
@@ -666,6 +706,9 @@ impl Error {
             | Self::InvalidEpt { .. }
             | Self::UnsupportedEpt { .. }
             | Self::Coordinate { .. }
+            | Self::AttributeMisfit { .. }
+            | Self::AttributeValue { .. }
+            | Self::OtherPoints { .. }
             | Self::PointRange { .. }
             | Self::LasNotWritten { .. }
             | Self::PointValue { .. }
@@ -827,6 +870,34 @@ impl fmt::Display for Error {
                 "cannot read {location}: the {axis} coordinate {coordinate} of a point does not \
                  fit in the 32-bit stored integers of the scale {scale} and offset {offset} it is \
                  read into"
+            ),
+            Self::AttributeMisfit {
+                location,
+                first,
+                attribute,
+                reason,
+            } => write!(
+                f,
+                "cannot read {location} together with {first}, the first source, which decides \
+                 what the points have: the attribute {attribute} {reason}; put the sources in \
+                 another order, or leave one out"
+            ),
+            Self::AttributeValue {
+                location,
+                attribute,
+                value,
+                storage,
+                scale,
+                offset,
+            } => write!(
+                f,
+                "cannot read {location}: a point has the {attribute} {value}, which does not fit \
+                 in the {storage} of scale {scale} and offset {offset} it is read into"
+            ),
+            Self::OtherPoints { location, reason } => write!(
+                f,
+                "the points given are not those that the conversion of {location} was made for: \
+                 {reason}"
             ),
             Self::PointRange {
                 location,

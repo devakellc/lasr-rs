@@ -99,6 +99,24 @@ impl Schema {
         Ok(())
     }
 
+    /// Removes the attributes and the flags whose name `keep` refuses, and
+    /// leaves the others in their order. `X`, `Y` and `Z` stay (DM-7): `keep`
+    /// is not asked for them.
+    pub fn retain(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        for flag in Flag::ALL {
+            if self.has_flag(flag) && !keep(flag.name()) {
+                self.flags &= !flag.mask();
+            }
+        }
+        let mut place = 0;
+        self.attributes.retain(|attribute| {
+            place += 1;
+            place <= 3 || keep(attribute.name())
+        });
+        let names = self.attributes.iter().enumerate();
+        self.index = names.map(|(i, a)| (a.name().to_owned(), i)).collect();
+    }
+
     /// The attributes that have a column, `X`, `Y` and `Z` first.
     pub fn attributes(&self) -> &[Attribute] {
         &self.attributes
@@ -182,6 +200,34 @@ mod tests {
         let overlap = Attribute::new("Overlap", StorageType::U8, Scaling::IDENTITY, "");
         assert_eq!(s.push(overlap), Ok(5));
         assert_eq!(s.add_flag(Flag::Overlap), Err(duplicate("Overlap")));
+    }
+
+    #[test]
+    fn retain_leaves_the_coordinates_and_the_order() {
+        let mut s = schema();
+        for i in 0..5 {
+            let a = Attribute::new(format!("a{i}"), StorageType::U8, Scaling::IDENTITY, "");
+            s.push(a).unwrap();
+        }
+        s.add_flag(Flag::Withheld).unwrap();
+        s.add_flag(Flag::Synthetic).unwrap();
+        s.retain(|name| {
+            assert!(!["X", "Y", "Z"].contains(&name));
+            ["a1", "a4", "Synthetic"].contains(&name)
+        });
+        let names: Vec<_> = s.attributes().iter().map(Attribute::name).collect();
+        assert_eq!(names, ["X", "Y", "Z", "a1", "a4"]);
+        assert!(s.flags().eq([Flag::Synthetic]));
+        assert_eq!(s.find("a4"), Some(AttributeId::Column(4)));
+        for gone in ["a0", "a2", "Withheld"] {
+            assert_eq!(s.find(gone), None, "{gone}");
+        }
+        // A name that is gone can be taken again.
+        s.add_flag(Flag::Withheld).unwrap();
+        let a0 = Attribute::new("a0", StorageType::F64, Scaling::IDENTITY, "");
+        assert_eq!(s.push(a0), Ok(5));
+        s.retain(|_| false);
+        assert_eq!(s, schema());
     }
 
     /// A schema of `n` attributes more than X, Y and Z, each found by its

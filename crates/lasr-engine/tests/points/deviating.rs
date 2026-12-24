@@ -14,10 +14,18 @@ use serde_json::Value;
 use super::golden::{self, Manifest};
 use super::pipeline::Pipeline;
 
-fn read(path: PathBuf) -> PointCloud {
+pub fn read(path: PathBuf) -> PointCloud {
     let file = LasFile::open(Arc::new(LocalFile::open(path).unwrap())).unwrap();
     let selected = file.select(&Selection::all());
     file.read(0..file.point_count(), &selected).unwrap()
+}
+
+/// Whether a name is that of an attribute of the point formats.
+pub fn is_built_in(name: &str) -> bool {
+    name == "ScannerChannel"
+        || lasr_core::alias::ALIASES
+            .iter()
+            .any(|(own, _)| *own == name)
 }
 
 /// The first 100 points of `ept-test-multi` in the order of FX-16, by depth,
@@ -40,13 +48,14 @@ fn head_on_the_tiles_of_an_ept() {
     tiles.sort();
     assert!(tiles.len() > 1);
     let pipeline = Pipeline::load("reader_head_ept").unwrap();
-    let mut head = pipeline.reader.start_head();
+    let (reader, _) = pipeline.reader();
+    let mut head = reader.start_head();
     let mut kept = Vec::new();
     let mut points = 0;
     for (key, path) in &tiles {
         let cloud = read(path.clone());
         points += cloud.len();
-        let mut mask = pipeline.reader.evaluate(&cloud, 0);
+        let mut mask = reader.evaluate(&cloud, 0);
         head.take(&mut mask);
         kept.extend(mask.iter().map(|i| (*key, i)));
     }

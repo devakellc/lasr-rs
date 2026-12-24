@@ -380,6 +380,15 @@ fn constructors_check_their_arguments() {
             stages::write_las("a.copc.laz", &[], false, None, None),
             "phase 5",
         ),
+        // LASlib would write text, or LAS bytes into `a.txt` (V226).
+        (
+            stages::write_las("a.txt", &[], false, None, None),
+            "`output` must end with",
+        ),
+        (
+            stages::write_las("o/*", &[], false, None, None),
+            "`output` must end with",
+        ),
         (
             stages::write_las("a.las", &[], false, Some(5), None),
             "`version` must be",
@@ -391,6 +400,14 @@ fn constructors_check_their_arguments() {
     ] {
         let message = made.expect_err(expected).to_string();
         assert!(message.contains(expected), "{message}, not {expected}");
+    }
+}
+
+/// The extension counts in any case, as for LASlib.
+#[test]
+fn write_las_writes_las_and_laz() {
+    for output in ["a.las", "A.LAZ", "o/*.las", "a.copc.las", ".las"] {
+        assert!(stages::write_las(output, &[], false, None, None).is_ok());
     }
 }
 

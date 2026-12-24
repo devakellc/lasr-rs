@@ -101,6 +101,16 @@ impl Location {
         !matches!(self, Self::Local(_))
     }
 
+    /// The location as a message shows it when nothing says that a file is
+    /// there: a local path may then be a URL that lost its scheme, and is given
+    /// without what could be a signature or a password (IO-4).
+    pub fn shown_if_absent(&self) -> String {
+        match self {
+            Self::Local(path) => redact(&path.to_string_lossy()),
+            other => other.to_string(),
+        }
+    }
+
     /// The location of `reference` taken from this one, as the files of an
     /// EPT dataset are found from its `ept.json` and those of a virtual point
     /// cloud from its hrefs (IO-41).
@@ -213,10 +223,9 @@ impl fmt::Display for Location {
 impl fmt::Debug for Location {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Local(path) => {
-                let shown = redact(&path.to_string_lossy());
-                f.debug_tuple("Local").field(&shown).finish()
-            }
+            Self::Local(_) => (f.debug_tuple("Local"))
+                .field(&self.shown_if_absent())
+                .finish(),
             Self::Http(url) => f.debug_tuple("Http").field(url).finish(),
             Self::S3 { bucket, key } => (f.debug_struct("S3"))
                 .field("bucket", bucket)
@@ -815,6 +824,20 @@ mod tests {
         for (text, expected) in cases {
             assert_eq!(redact(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_path_that_may_be_a_url_is_shown_without_its_secrets() {
+        for (path, shown) in [
+            ("tiles/a%40b.las", "tiles/a%40b.las"),
+            ("host/a.las?X-Amz-Signature=SECRET", "host/a.las"),
+            ("user:SECRET@host/a.las", "host/a.las"),
+        ] {
+            let location = Location::Local(PathBuf::from(path));
+            assert_eq!(location.shown_if_absent(), shown);
+        }
+        let remote = Location::parse("https://host/a.las?SECRET").unwrap();
+        assert_eq!(remote.shown_if_absent(), "https://host/a.las");
     }
 
     #[test]

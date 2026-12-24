@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use crate::Error;
+use crate::attribute::Attribute;
 use crate::column::{Column, Values, ValuesMut};
 use crate::crs::Crs;
 use crate::flags::{self, Flag};
@@ -96,7 +97,34 @@ pub struct PartsMut<'a> {
     pub flags: &'a mut [u8],
 }
 
+/// What a cloud is made of, taken out of it without a copy: for the code that
+/// makes another cloud of its columns.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parts {
+    /// The schema.
+    pub schema: Schema,
+    /// The columns, in the order of [`Schema::attributes`].
+    pub columns: Vec<Column>,
+    /// The flags column.
+    pub flags: Vec<u8>,
+    /// The CRS.
+    pub crs: Option<Crs>,
+    /// The header fields of the source.
+    pub header: Header,
+}
+
 impl PointCloud {
+    /// Takes the cloud apart, without a copy of its columns.
+    pub fn into_parts(self) -> Parts {
+        Parts {
+            schema: self.schema,
+            columns: self.columns,
+            flags: self.flags,
+            crs: self.crs,
+            header: self.header,
+        }
+    }
+
     /// A cloud of `len` points whose values are all 0, without CRS and with
     /// default header fields.
     pub fn new(schema: Schema, len: usize) -> Self {
@@ -238,6 +266,82 @@ impl PointCloud {
         self.flags[point] & flags::BUFFERED != 0
     }
 
+    /// Adds an attribute whose values are all 0.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DuplicateAttribute`] when the schema has its name; nothing is
+    /// changed then.
+    pub fn add_attribute(&mut self, attribute: Attribute) -> Result<(), Error> {
+        let storage = attribute.storage();
+        self.schema.push(attribute)?;
+        self.columns.push(Column::zeros(storage, self.len));
+        Ok(())
+    }
+
+    /// Adds a flag that no point has, whatever a source that lacks it left in
+    /// its bit.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`add_attribute`](Self::add_attribute).
+    pub fn add_flag(&mut self, flag: Flag) -> Result<(), Error> {
+        self.schema.add_flag(flag)?;
+        self.clear(flag.mask());
+        Ok(())
+    }
+
+    /// Removes the attributes and the flags whose name `keep` refuses, as
+    /// [`Schema::retain`] does. A flag that is removed is cleared, so that no
+    /// point has it (ST-6).
+    pub fn retain_attributes(&mut self, keep: impl FnMut(&str) -> bool) {
+        let mut schema = self.schema.clone();
+        schema.retain(keep);
+        let mut attributes = self.schema.attributes().iter();
+        self.columns.retain(|_| {
+            attributes
+                .next()
+                .is_some_and(|attribute| schema.find(attribute.name()).is_some())
+        });
+        let gone = self.schema.flags().filter(|&flag| !schema.has_flag(flag));
+        let gone = gone.fold(0, |bits, flag| bits | flag.mask());
+        self.schema = schema;
+        self.clear(gone);
+    }
+
+    /// Clears these bits of the flags column.
+    fn clear(&mut self, bits: u8) {
+        if bits != 0 {
+            self.flags.iter_mut().for_each(|flags| *flags &= !bits);
+        }
+    }
+
+    /// Replaces the flags column, and each column by what `map` makes of it,
+    /// one after the other, so that no more than one column is there twice
+    /// (DM-10). The schema, the CRS and the header fields stay.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`from_columns`](Self::from_columns), when a new column has
+    /// another storage type or another length than the new flags. The cloud has
+    /// no point then, nor when `map` panics.
+    pub fn replace_columns(
+        &mut self,
+        flags: Vec<u8>,
+        map: impl FnMut(Column) -> Column,
+    ) -> Result<(), Error> {
+        let empty = Self::new(self.schema.clone(), 0);
+        let old = std::mem::replace(self, empty);
+        let columns = old.columns.into_iter().map(map).collect();
+        let new = Self::from_columns(old.schema, columns, flags)?;
+        *self = Self {
+            crs: old.crs,
+            header: old.header,
+            ..new
+        };
+        Ok(())
+    }
+
     /// The CRS (4.7).
     pub const fn crs(&self) -> Option<&Crs> {
         self.crs.as_ref()
@@ -303,7 +407,7 @@ fn read_flag(bits: &[u8], flag: Flag, out: &mut [f64]) {
 mod tests {
     use super::*;
     use crate::attribute::canonical::{CLASSIFICATION, GPS_TIME, INTENSITY, SCAN_ANGLE};
-    use crate::attribute::{Attribute, Scaling, StorageType};
+    use crate::attribute::{Scaling, StorageType};
     use std::num::NonZeroU16;
 
     fn schema() -> Schema {
@@ -405,6 +509,57 @@ mod tests {
                 found: 2
             })
         );
+    }
+
+    #[test]
+    fn attributes_and_flags_are_added_and_removed_with_their_values() {
+        let mut cloud = PointCloud::new(schema(), 3);
+        let bits = Flag::Withheld.mask() | Flag::Overlap.mask() | flags::BUFFERED;
+        cloud.flags_mut().fill(bits);
+        let ValuesMut::F64(times) = cloud.values_mut(6) else {
+            panic!("gpstime")
+        };
+        times.copy_from_slice(&[1.0, 2.0, 3.0]);
+        let height = Attribute::new("Height", StorageType::F32, Scaling::IDENTITY, "");
+        cloud.add_attribute(height.clone()).unwrap();
+        let before = cloud.clone();
+        let duplicate = Err(Error::DuplicateAttribute {
+            name: "Height".into(),
+        });
+        assert_eq!(cloud.add_attribute(height), duplicate);
+        assert!(cloud.add_flag(Flag::Withheld).is_err());
+        assert_eq!(cloud, before);
+        // The bit was set by a source that does not have the flag.
+        cloud.add_flag(Flag::Overlap).unwrap();
+        assert_eq!(cloud.flags(), [Flag::Withheld.mask() | flags::BUFFERED; 3]);
+        cloud.retain_attributes(|name| ["gpstime", "Height", "Overlap"].contains(&name));
+        let names: Vec<_> = cloud
+            .schema()
+            .attributes()
+            .iter()
+            .map(|a| a.name())
+            .collect();
+        assert_eq!(names, ["X", "Y", "Z", "gpstime", "Height"]);
+        assert_eq!(cloud.columns()[3].get::<f64>().unwrap(), [1.0, 2.0, 3.0]);
+        assert_eq!(cloud.columns()[4].get::<f32>().unwrap(), [0.0; 3]);
+        assert_eq!(cloud.columns().len(), 5);
+        assert_eq!(cloud.flags(), [flags::BUFFERED; 3]);
+    }
+
+    #[test]
+    fn replacing_the_columns_keeps_what_is_beside_them() {
+        let mut cloud = PointCloud::new(schema(), 3);
+        cloud.header_mut().file_source_id = 7;
+        cloud.set_crs(Some(Crs::from_codes(Some(26917), None)));
+        let shorter = |column: Column| Column::zeros(column.storage(), 2);
+        cloud.replace_columns(vec![1, 2], shorter).unwrap();
+        assert_eq!((cloud.len(), cloud.flags()), (2, &[1, 2][..]));
+        assert_eq!(cloud.header().file_source_id, 7);
+        assert!(cloud.crs().is_some());
+        // A length that does not fit leaves a cloud without points.
+        assert!(cloud.replace_columns(vec![0; 3], |c| c).is_err());
+        assert!(cloud.is_empty() && cloud.x().is_empty());
+        assert_eq!(cloud.schema(), &schema());
     }
 
     #[test]
