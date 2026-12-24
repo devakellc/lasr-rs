@@ -28,13 +28,18 @@ impl Groups {
     /// When there are more points than a cloud may have (DM-12).
     pub fn new(len: usize, key: impl Fn(usize) -> Option<u64> + Sync) -> Self {
         let len = u32::try_from(len).expect("the points of a cloud");
+        // In a vector of just as many as there are points, which has no second one
+        // beside it: those without a key are taken out of it.
+        const NO_KEY: (u64, u32) = (0, u32::MAX);
         let mut pairs: Vec<(u64, u32)> = (0..len)
             .into_par_iter()
-            .filter_map(|point| Some((key(point as usize)?, point)))
+            .map(|point| key(point as usize).map_or(NO_KEY, |key| (key, point)))
             .collect();
+        pairs.retain(|&(_, point)| point != NO_KEY.1);
         // No two are equal: their order depends on nothing else.
         pairs.par_sort_unstable();
-        let (mut keys, mut starts) = (Vec::new(), Vec::new());
+        let groups = pairs.chunk_by(|a, b| a.0 == b.0).count();
+        let (mut keys, mut starts) = (Vec::with_capacity(groups), Vec::with_capacity(groups + 1));
         for (i, &(key, _)) in pairs.iter().enumerate() {
             if keys.last() != Some(&key) {
                 keys.push(key);
@@ -108,9 +113,8 @@ impl Groups {
     /// The most memory that groups of `points` points take while they are made,
     /// in bytes, and an estimate for [`new`](Self::new) with keys for a part.
     pub const fn bytes_to_build(points: usize) -> u64 {
-        // The pairs twice while they are gathered, or once with the result, whose
-        // keys and starts may have twice the capacity that they need.
-        points as u64 * 44
+        // The pairs, and beside them the result, at most a key for each point.
+        points as u64 * (16 + 8 + 4 + 4) + 4
     }
 }
 
