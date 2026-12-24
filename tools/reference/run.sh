@@ -44,6 +44,9 @@
 #   tools/reference/run.sh geojson [--check]  tests/golden/geojson: what GDAL
 #                                             reads from the vectors that
 #                                             lasr-rs wrote
+#   tools/reference/run.sh outline [--check]  tests/golden/outline: what GDAL
+#                                             finds of outlines of triangles
+#                                             that lasr-rs made
 #   tools/reference/run.sh fixtures [--check] tests/data/synthetic: the
 #                                             synthetic fixtures, with PDAL
 #                                             and LAStools
@@ -60,6 +63,7 @@
 # tests/golden/written for written, tests/golden/voxels for voxels,
 # tests/golden/geotiff for geotiff, tests/golden/geotiff_read for geotiff_read,
 # tests/golden/geojson for geojson,
+# tests/golden/outline for outline,
 # tests/data for fixtures, which replaces tests/data/synthetic); the data
 # directory (LASR_RS_DATA, default data/ in the repository) read-only at /data;
 # the directory of runs (LASR_RS_RUNS, default <data directory>/reference/runs)
@@ -104,6 +108,7 @@ case $step in
     geotiff) cmd="python3 tools/reference/geotiff.py"; writable=tests/golden/geotiff ;;
     geotiff_read) cmd="python3 tools/reference/geotiff_read.py"; writable=tests/golden/geotiff_read ;;
     geojson) cmd="python3 tools/reference/geojson.py"; writable=tests/golden/geojson ;;
+    outline) cmd="python3 tools/reference/outline.py"; writable=tests/golden/outline ;;
     fixtures) cmd="python3 tools/fixtures/generate.py"; writable=tests/data ;;
     heights) cmd="python3 tools/fixtures/heights.py"; writable=tests/data ;;
     shell) cmd="bash" ;;

@@ -141,6 +141,8 @@ jobs:
       - run: tools/reference/run.sh voxels --check
       # What GDAL reads from the rasters that lasr-rs wrote (IO-55, IO-56, IO-58).
       - run: tools/reference/run.sh geotiff --check
+      # Whether GDAL finds the outlines of triangles valid (FX-34).
+      - run: tools/reference/run.sh outline --check
       # GeoTIFF files that GDAL writes, and what it reads from them (IO-59).
       - run: tools/reference/run.sh geotiff_read --check
       # What GDAL reads from the vectors that lasr-rs wrote (IO-62).

@@ -7,6 +7,7 @@
 
 use std::hint::black_box;
 
+use lasr_algo::delaunay::Delaunay;
 use lasr_algo::index::{Groups, KdTree, Partition, Points};
 use lasr_algo::{ipf, sor};
 use lasr_core::Scaling;
@@ -69,6 +70,43 @@ fn the_work_takes_the_memory_that_it_says() {
         check("ipf", ipf::bytes(POINTS, POINTS), || {
             ipf::isolated(&space, 1.0, 6).unwrap()
         });
+
+        // The outline of a triangulation, for borders of every kind.
+        let columns = [&c[0][..], &c[1], &c[2]];
+        let d = Delaunay::new(columns, [Scaling::IDENTITY; 3], None);
+        let d = d.unwrap().unwrap();
+        let outline = |what: &str, is_kept: &dyn Fn(u32) -> bool| {
+            let sides = d.border(is_kept).count() as u64;
+            let before = ALLOCATOR.current_usage();
+            ALLOCATOR.reset_peak_usage();
+            drop(black_box(d.outline(is_kept)));
+            let taken = (ALLOCATOR.peak_usage() - before) as u64;
+            println!("outline, {what}: {} bytes a side of {sides}", taken / sides);
+            assert!(taken <= Delaunay::outline_bytes(sides) + SMALL, "{what}");
+        };
+        for share in 1..10 {
+            let is_kept = |t: u32| t.wrapping_mul(2_654_435_769) >> 8 < (1 << 24) / 10 * share;
+            outline("at random", &is_kept);
+        }
+        // Every triangle a part of its own; and a tree of triangles, one long ring.
+        for (what, beside) in [("alone", 0), ("a tree", 1)] {
+            let mut is_kept = vec![false; d.len()];
+            let mut next = std::collections::VecDeque::from([0]);
+            let mut is_seen = vec![false; d.len()];
+            while let Some(t) = next.pop_front() {
+                let beyond = || d.neighbours(t).into_iter().flatten();
+                let kept = beyond().filter(|&n| is_kept[n as usize]).count();
+                is_kept[t as usize] = kept == beside || t == 0;
+                if is_kept[t as usize] || beside == 0 {
+                    for n in beyond() {
+                        if !std::mem::replace(&mut is_seen[n as usize], true) {
+                            next.push_back(n);
+                        }
+                    }
+                }
+            }
+            outline(what, &|t| is_kept[t as usize]);
+        }
 
         // Few points that count, in a large cloud: the results of all are there.
         let few = 1500;
