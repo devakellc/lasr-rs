@@ -343,12 +343,35 @@ pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
     all
 }
 
-/// The size of the cells of the raster that a stage makes, when the pipeline tells it.
+/// The size of the cells of the raster that a stage makes, `None` when it makes none.
+///
+/// Every operation is named, so that one that is new and makes a raster cannot be
+/// forgotten here: whoever takes its raster would read no buffer, without an error.
 fn cell(pipeline: &Pipeline, stage: usize) -> Option<f64> {
-    match pipeline.stages()[stage].operation() {
+    let operation = pipeline.stages()[stage].operation();
+    let cell = match operation {
         Operation::Rasterize { res, .. } => Some(*res),
-        _ => None,
-    }
+        // None of these makes a raster.
+        Operation::Reader(_)
+        | Operation::Info
+        | Operation::Summarise { .. }
+        | Operation::DeletePoints
+        | Operation::EditAttribute { .. }
+        | Operation::AddAttribute(_)
+        | Operation::RemoveAttributes(_)
+        | Operation::KeepAttributes(_)
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::SetCrs { .. }
+        | Operation::StopIf(_)
+        | Operation::Nothing { .. }
+        | Operation::LoadMatrix { .. }
+        | Operation::TransformWith { .. }
+        | Operation::WriteLas { .. } => None,
+    };
+    let is_raster = operation.links().makes == Some(ProductKind::Raster);
+    assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
+    cell
 }
 
 /// A mask of the points: one bit each.

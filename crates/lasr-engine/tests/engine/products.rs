@@ -201,7 +201,7 @@ fn a_product_lives_as_long_as_its_chunk() {
     assert_eq!(input.plan().mode(), Mode::Loaded);
     let (alive, calls) = (Alive::default(), Mutex::new(Vec::new()));
     let maker = |call: &'static str, chunk: &StageChunk<'_>| {
-        if call == "begin" && chunk.plan().place() == 0 {
+        if call == "begin" {
             assert_eq!(alive.load(SeqCst), 0);
         }
         if call == "end" {
@@ -216,7 +216,8 @@ fn a_product_lives_as_long_as_its_chunk() {
         calls.lock().unwrap().push((chunk.plan().place(), call));
         Ok(())
     };
-    let ended = ran(&input, 1, None, &maker, &taker, PLENTY);
+    // Each chunk is larger than the memory of the run, so that one runs at a time.
+    let ended = ran(&input, 1, None, &maker, &taker, 1);
     assert!(ended.error.is_none(), "{:?}", ended.message);
     assert_eq!(alive.load(SeqCst), 0);
     let calls: BTreeSet<_> = calls.into_inner().unwrap().into_iter().collect();

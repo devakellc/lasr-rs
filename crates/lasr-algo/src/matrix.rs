@@ -47,7 +47,9 @@ pub enum MatrixError {
 impl fmt::Display for MatrixError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotFinite => f.write_str("a number of the matrix, or an offset that it moves, is not finite"),
+            Self::NotFinite => {
+                f.write_str("a number of the matrix, or an offset that it moves, is not finite")
+            }
             Self::LastRow => f.write_str("the last row of the matrix is not 0 0 0 1"),
             Self::NotOrthogonal => f.write_str(
                 "the matrix does not only turn and move points: it scales or shears them, which \
