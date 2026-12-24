@@ -152,6 +152,12 @@ impl GeoTiff {
     /// Reads what a file says of its raster, and none of its cells. Nothing
     /// beside it is looked at.
     ///
+    /// A strip or tile is refused only above [`ByteSource::max_unit_bytes`], 4 GiB
+    /// by default, and a [`read`](Self::read) may hold much more than one: some 9
+    /// times as much with ZSTD. Who plans a run asks [`memory`](Self::memory),
+    /// and [`band_count`](Self::band_count) for the band that it wants, before
+    /// any cell is read.
+    ///
     /// # Errors
     ///
     /// Those of the source; a file that contradicts itself
@@ -281,19 +287,29 @@ impl GeoTiff {
         fixed + Codec::most_stored(block) + block + row + self.codec.memory(block)
     }
 
-    /// The bytes of `rows` rows of a block that is not compressed. Below 2^67
-    /// for no file that was opened: `check_block`.
+    /// The bytes of `rows` rows of a block that is not compressed: below 2^63 for
+    /// a file that was opened (`check_block`), and else no less.
     fn block_bytes(&self, rows: u32) -> u64 {
         u64::from(self.blocks.width)
             .saturating_mul(u64::from(self.blocks.samples) * u64::from(self.sample.bytes()))
             .saturating_mul(u64::from(rows))
     }
 
-    /// Whether a block may be unpacked. An uncompressed one is read in pieces.
+    /// Whether a block may be unpacked. An uncompressed one is read in pieces, and
+    /// has a size at least that a file can have: every place in it is a number.
     fn check_block(&self) -> Result<(), Error> {
-        let most = self.file.max_unit_bytes().min(isize::MAX as u64);
         let bytes = self.block_bytes(self.blocks.height);
-        if self.codec == Codec::None || bytes <= most {
+        if self.codec == Codec::None {
+            if bytes <= i64::MAX as u64 {
+                return Ok(());
+            }
+            return Err(self.file.invalid(format!(
+                "each of its {} would be longer than 2^63 bytes",
+                self.blocks.name(true)
+            )));
+        }
+        let most = self.file.max_unit_bytes().min(isize::MAX as u64);
+        if bytes <= most {
             return Ok(());
         }
         Err(self.file.unsupported(format!(
@@ -638,6 +654,10 @@ fn no_data(file: &File) -> Result<Option<NoData>, Error> {
     let text = file.text(&entry, MAX_NODATA_TEXT)?;
     let text = String::from_utf8_lossy(&text);
     let text = text.trim();
+    // As GDAL takes it.
+    if text.is_empty() {
+        return Ok(None);
+    }
     NoData::parse(text).map(Some).ok_or_else(|| {
         file.invalid(format!(
             "its no-data value is '{}', which is no number",

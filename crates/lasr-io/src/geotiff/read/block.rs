@@ -285,6 +285,18 @@ fn lzw(stored: &[u8], bytes: &mut [u8]) -> Result<usize, String> {
     Ok(filled)
 }
 
+/// Whether a value is the no-data value `$b`: the same, or close to it when that
+/// is close to the largest or the lowest `f32`, which programs write with fewer
+/// digits than it has (`-3.402823e+38`). The rule is that of GDAL's mask of no
+/// data (`ARE_REAL_EQUAL`), which it uses for every no-data value. In `f32` the
+/// sum overflows, there as here: all from some 1e32 on is close then.
+macro_rules! is_no_data {
+    ($a:expr, $b:expr, $t:ident) => {{
+        let (a, b): ($t, $t) = ($a, $b);
+        a == b || b.abs() > 3e38 && (a - b).abs() < $t::from(f32::EPSILON) * (a + b).abs() * 2.0
+    }};
+}
+
 /// The type of a sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Sample {
@@ -395,9 +407,12 @@ impl Sample {
                 let none = number
                     .filter(|n| n.is_infinite() || (*n as f32).is_finite())
                     .map(|n| n as f32);
-                convert!(f32, |v: f32| Some(v) == none || nan && v.is_nan());
+                convert!(f32, |v: f32| none.is_some_and(|n| is_no_data!(v, n, f32))
+                    || nan && v.is_nan());
             }
-            Self::F64 => convert!(f64, |v: f64| Some(v) == number || nan && v.is_nan()),
+            Self::F64 => convert!(f64, |v: f64| {
+                number.is_some_and(|n| is_no_data!(v, n, f64)) || nan && v.is_nan()
+            }),
         }
     }
 }
@@ -413,7 +428,17 @@ pub(super) struct NoData {
 
 impl NoData {
     pub(super) fn parse(text: &str) -> Option<Self> {
-        let number: f64 = text.parse().ok()?;
+        let starts = |with: &[&str]| with.iter().any(|w| text.starts_with(w));
+        // As old C libraries of Windows write what is no number, and GDAL reads it.
+        let number: f64 = if starts(&["1.#QNAN", "-1.#QNAN", "1.#SNAN", "-1.#IND"]) {
+            f64::NAN
+        } else if starts(&["1.#INF"]) {
+            f64::INFINITY
+        } else if starts(&["-1.#INF"]) {
+            f64::NEG_INFINITY
+        } else {
+            text.parse().ok()?
+        };
         // Below 2^64 in size when a cell can hold it.
         let whole = text
             .parse()

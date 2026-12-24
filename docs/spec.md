@@ -3557,8 +3557,13 @@ decoded once per run even with buffers, saves little (OQ-9).
     one type for all bands. A cell becomes the nearest `f32`.
 
   A tile or strip of zero bytes, or one that is not in the file, reads as
-  no-data (V337). The no-data tag may hold a number or `nan`. Cells of that
-  value become no-data; NaN in a file with another no-data value stays NaN
+  no-data (V337). The no-data tag may hold a number or `nan`, also as old C
+  libraries of Windows write it (`1.#QNAN`, `-1.#IND`, `-1.#INF`); an empty one
+  says nothing. Cells of that value become no-data; when it is close to the
+  largest or lowest `f32`, as programs write that with fewer digits than it has
+  (`-3.402823e+38`), so do the cells that GDAL's mask of no data takes for it:
+  in `f32` all from some 1e32 on with its sign, in `f64` those within some 5e-7
+  of it, relatively. NaN in a file with another no-data value stays NaN
   (OQ-297). The cells lie where the pixel scale and the tie point say, or the
   matrix (tag 34264), as GDAL takes them; the pixel-is-point convention (key
   1025) is honoured. The cells need not be square (D258). The CRS is that of the
@@ -3587,15 +3592,16 @@ decoded once per run even with buffers, saves little (OQ-9).
   No length that a file gives is believed. A directory has at most 65,535 tags,
   the GeoTIFF keys at most 65,535 values of each kind, the text of the no-data
   value at most 256 bytes. The tables of the strips and tiles stay in the file,
-  and 4,096 entries are held at a time. A compressed strip or tile is read when
-  its cells fit in the largest unit that the memory budget allows (EN-42), when
-  the bytes in the file can unpack to as many at all, and when they are no more
-  than twice as many and 64 KiB; it unpacks to the bytes of its cells and never
-  more. A ZSTD frame that says that its copies reach farther back than its strip
-  or tile is long (GDAL writes 128 MiB at the highest level) gets no more memory
-  for that. A strip or tile that is not compressed is read in pieces of 1 MiB,
-  however long it is. Damage is an error that names the file and the strip or
-  tile.
+  and 4,096 entries are held at a time. A strip or tile that is not compressed
+  and would be longer than 2^63 bytes is refused. A compressed strip or tile is
+  read when its cells fit in the largest unit that the memory budget allows
+  (EN-42), when the bytes in the file can unpack to as many at all, and when
+  they are no more than twice as many and 64 KiB; it unpacks to the bytes of its
+  cells and never more. A ZSTD frame that says that its copies reach farther
+  back than its strip or tile is long (GDAL writes 128 MiB at the highest level)
+  gets no more memory for that. A strip or tile that is not compressed is read
+  in pieces of 1 MiB, however long it is. Damage is an error that names the file
+  and the strip or tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 
@@ -5936,6 +5942,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V337 | A strip or tile that is not in a raster file holds no-data when the file has a no-data value, and 0 when it has none (GDAL, through which `load_raster` reads: `sparse_without_no_data` of `tests/golden/geotiff_read`) | No-data in both (IO-59) | Nobody measured a 0 there: as heights, such cells would pull points to the ground at 0 |
 | V338 | `load_raster` reads every format of GDAL, and takes the CRS, the place and the mask of a raster from files beside it too (`.aux.xml`, world files, `.msk`) | GeoTIFF files alone, by what is in them; only the CRS of a local file without GeoTIFF keys comes from its `.aux.xml` (D316). What is not read is refused by name (IO-59) | No native code; what decides the cells and their place is in one file |
+| V342 | The no-data value of a raster file marks the cells that equal it as `f32` (`Raster.cpp`). A file whose text for the lowest `f32` is rounded, `-3.402823e+38`, as programs write it, gives heights of −3.4e38 | Where the value is close to the largest or lowest `f32`, the cells that GDAL's mask of no data marks (IO-59); else those that equal it | No cell of a terrain has such a height |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8220,4 +8227,4 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
 - QR-8: the target `geotiff_read` and what its calls may hold.
 - After the answers to its questions: a raster without GeoTIFF keys has the CRS
   of the `.aux.xml` beside it (IO-59, D316).
-- New: D295, V337 and V338, OQ-297 to OQ-299.
+- New: D295, V337, V338 and V342, OQ-297 to OQ-299.

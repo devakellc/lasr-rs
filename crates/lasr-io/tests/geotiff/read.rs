@@ -361,7 +361,11 @@ fn no_data_values() {
     for none in ["nan", "-inf", "3.5", "-3", "259", "1e300", "NaN"] {
         assert_eq!(text(none).unwrap(), counted(), "{none}");
     }
-    for bad in ["", "three", "3 4", "3,5"] {
+    // What is empty is none, as in GDAL.
+    for none in ["", " ", "\0 3"] {
+        assert_eq!(text(none).unwrap(), counted(), "{none:?}");
+    }
+    for bad in ["three", "3 4", "3,5", "-9999,0", "1.#IND", "1.#J"] {
         let message = text(bad).unwrap_err();
         assert!(message.contains("which is no number"), "{message}");
     }
@@ -465,6 +469,100 @@ fn files_that_lie_are_refused() {
     ] {
         let message = open(bytes).unwrap_err().to_string();
         assert!(message.contains(what), "{message}");
+    }
+}
+
+/// What GDAL 3.8 marks as no data in the mask of a band, for texts that programs
+/// write of numbers at the ends of `f32` and of what is no number.
+#[test]
+fn no_data_of_floating_point_numbers() {
+    let below = f32::from_bits(f32::MIN.to_bits() - 1);
+    let values = [
+        f32::MIN,
+        below,
+        -3.402823e38,
+        -3.4028e38,
+        -3.4e38,
+        f32::MAX,
+        f32::NEG_INFINITY,
+        f32::INFINITY,
+        f32::NAN,
+        0.0,
+        -9999.5,
+        -9999.501,
+    ];
+    // Which are no data in a file of f32, and in one of f64.
+    for (text, single, double) in [
+        ("-3.402823e+38", "NNNNN.......", "NNN........."),
+        ("-3.4028235e+38", "NNNNN.......", "NNN........."),
+        ("-3.4028234663852886e+38", "NNNNN.......", "NNN........."),
+        ("-3.4e38", "NNNNN.......", "....N......."),
+        ("3.402823e+38", ".....N......", ".....N......"),
+        ("1.#QNAN", "........N...", "........N..."),
+        ("-1.#QNAN", "........N...", "........N..."),
+        ("1.#SNAN", "........N...", "........N..."),
+        ("-1.#IND", "........N...", "........N..."),
+        ("nan", "........N...", "........N..."),
+        ("1.#INF", ".......N....", ".......N...."),
+        ("-1.#INF", "......N.....", "......N....."),
+        // Others are compared as they are, which GDAL does not: -9999.501 is
+        // no data there too.
+        ("-9999.5", "..........N.", "..........N."),
+    ] {
+        for (bits, expected) in [(32, single), (64, double)] {
+            let made = Made::new()
+                .with(258, 3, shorts(&[bits]))
+                .with(339, 3, shorts(&[3]))
+                .with(42113, 2, format!("{text}\0").into_bytes());
+            let mut made = made
+                .with(273, 4, longs(&[DATA]))
+                .with(278, 3, shorts(&[3]))
+                .with(279, 4, longs(&[u32::from(bits) / 8 * 12]));
+            made.data = match bits {
+                32 => values.iter().flat_map(|v| v.to_le_bytes()).collect(),
+                _ => doubles(&values.map(f64::from)),
+            };
+            let cells = made.cells().unwrap();
+            let marked: String = cells
+                .iter()
+                .map(|&v| if v == NODATA { 'N' } else { '.' })
+                .collect();
+            assert_eq!(marked, expected, "{text} in f{bits}");
+        }
+    }
+}
+
+/// A predictor is that of a compression, and none without one.
+#[test]
+fn a_predictor_of_nothing() {
+    for predictor in [2, 3, 9] {
+        let made = Made::new().with(317, 3, shorts(&[predictor]));
+        assert_eq!(made.cells().unwrap(), counted());
+    }
+}
+
+/// Blocks that are not compressed of 2^63 bytes, 2^64 and one more row.
+#[test]
+fn a_tile_that_no_file_holds() {
+    for (bands, high) in [
+        (8, 1 << 30),
+        (16, 1 << 30),
+        (16, (1 << 30) + 1),
+        (65535, 1 << 30),
+    ] {
+        let made = Made::new()
+            .with(256, 4, longs(&[1 << 30]))
+            .with(257, 4, longs(&[1 << 30]))
+            .with(277, 3, shorts(&[bands]))
+            .with(322, 4, longs(&[1 << 30]))
+            .with(323, 4, longs(&[high]))
+            .with(324, 4, longs(&[8]))
+            .with(325, 4, longs(&[100]));
+        let message = made.open().unwrap_err().to_string();
+        assert!(
+            message.contains("tiles would be longer than 2^63"),
+            "{message}"
+        );
     }
 }
 
