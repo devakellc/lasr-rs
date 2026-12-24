@@ -3337,7 +3337,16 @@ a neighbour, or the area of a query.
   touch the region. The boxes are in the coordinates of the file (DM-16), so
   that they serve chunks of any scale. An uncompressed file is read in pieces of
   1,000,000 records, whose boxes are kept in the same way (OQ-178), and so are
-  those of chunks that are read together (IO-29).
+  those of chunks that are read together (IO-29). LAZ stores X and Y of the
+  point formats 6 to 10 apart, and they take 40 to 47 % of the time of all
+  attributes, 67 to 71 % of that of X, Y, Z and the classification. So where
+  the chunks that a piece of an unknown box is decoded for take less than 0.4
+  of the area of the file, a job looks at X and Y first, and leaves the piece
+  when they show no point for its chunk. After four looks at a file in a row
+  that spared nothing it looks at every eighth piece alone, until one is spared
+  again. The points, the strays (DM-24) and the errors (EN-43) are the same with
+  and without a look. Of the formats 0 to 5, whose records are coded in one
+  piece, a piece of an unknown box is decoded whole.
 - **IO-50.** When several query chunks read the same plain file, the file is
   decoded once and its points are routed to those chunks. The same holds for
   every unit that chunks of a grid, of queries or of a split share, an octree node
@@ -3345,14 +3354,15 @@ a neighbour, or the area of a query.
   of the others with its own. What waits for the others is bounded, by 256 MiB or
   an eighth of the budget, and reserved (EN-23): beyond it the points of the
   chunks that come last go, and the unit is decoded again. No chunk waits for a
-  later one that may itself wait. Chunks by file do not share: each decodes its
-  neighbours for the buffer, and passes over their pieces once their boxes are
-  known (OQ-9, OQ-192).
+  later one that may itself wait. Chunks by file with a buffer share in the same
+  way: a file decodes its own pieces and gives its neighbours their strips
+  (OQ-9, OQ-192).
 - **IO-51.** The engine never writes index files next to the inputs unless
   the pipeline contains `write_lax` (section 12, V4).
 
-A later optimisation keeps the edge strips of every decoded file so that each
-file is decoded once per run even with buffers (OQ-9).
+A file is decoded once per run even with buffers as long as the edge strips of
+the running chunks fit what waits (IO-50) and its neighbours are of one window
+of the plan: 4,096 chunks, 128 sources (OQ-9).
 
 ### 5.10 Writing point clouds
 
@@ -4051,7 +4061,10 @@ pub trait StreamingStage: Stage {
   whichever chunk decodes it: when one decodes a unit for others (IO-50) and
   what the index names for it (IO-48) is sound, damage behind that is not its
   error, but that of each chunk that needs it, so that with `--keep-going`
-  (EN-44) the same chunks fail for any number of threads. Which of the later
+  (EN-44) the same chunks fail for any number of threads. A piece without an
+  index of which X and Y can be read by themselves (IO-49) is needed by the
+  chunks that these have a point for; any other, whose box is not known, by
+  every chunk that reads the file. Which of the later
   chunks completed, and left their per-chunk files (EN-39), does depend on time.
   The error is reported once, with its context. A panic in a job is reported as
   an internal error with its location, which is that of another panic only when

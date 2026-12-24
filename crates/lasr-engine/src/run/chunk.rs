@@ -255,8 +255,10 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
                 let region = other.map(|other| other.chunk.region(source.index));
                 share += region.map_or(0.0, |region| source.open.share_in(region.as_ref()));
             }
-            if share < most {
+            if share < most && self.seen.pays(source.index) {
                 seen = look();
+                let spared = seen.as_ref().is_some_and(|glance| is_beside(&glance.held));
+                self.seen.has_looked(source.index, spared);
             }
         }
         if let Some(glance) = seen.take_if(|glance| is_beside(&glance.held)) {
