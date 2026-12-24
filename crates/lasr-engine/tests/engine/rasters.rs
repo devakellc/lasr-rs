@@ -9,6 +9,7 @@ use lasr_engine::engine::{Ended, Engine, Own, Points, StageChunk};
 use lasr_engine::pipeline::Operation;
 use lasr_engine::raster_file::RasterWindow;
 use lasr_engine::reads::{Mode, ReadPlan, ReadSettings};
+use lasr_io::{ByteSources, Environment, HttpSettings};
 use serde_json::{Value, json};
 
 use super::made::{Dir, Input, data, no_files, pool, run, tiles};
@@ -140,6 +141,8 @@ fn tiff(tiles: u32, size: f64, [west, north]: [f64; 2], codec: u32, tile: &[u8])
     let offsets_at = values_at + 8 * doubles.len() as u32;
     let counts_at = offsets_at + 4 * count;
     let tile_at = counts_at + 4 * count;
+    // The number of a single tile is in the tag itself.
+    let one_or_all = |value: u32, place: u32| if count == 1 { value } else { place };
     let (short, long, double) = (3_u16, 4_u16, 12_u16);
     let tags = [
         (256_u16, long, 1, tiles * TILE),
@@ -150,8 +153,8 @@ fn tiff(tiles: u32, size: f64, [west, north]: [f64; 2], codec: u32, tile: &[u8])
         (277, short, 1, 1),
         (322, long, 1, TILE),
         (323, long, 1, TILE),
-        (324, long, count, offsets_at),
-        (325, long, count, counts_at),
+        (324, long, count, one_or_all(tile_at, offsets_at)),
+        (325, long, count, one_or_all(bytes, counts_at)),
         (339, short, 1, 3),
         (33550, double, 3, values_at),
         (33922, double, 6, values_at + 24),
@@ -275,6 +278,53 @@ fn the_tiles_of_a_packed_raster_are_kept_for_the_next_chunk() {
     assert!(of_plain.0.len() > 100 && of_plain.0 == of_packed.0);
     // With what waits taken off too, no chunk has room beside the tiles.
     assert_eq!((of_plain.1, of_packed.1), (false, true));
+}
+
+/// EN-23: all files of a run keep an eighth of the budget at most.
+#[test]
+fn what_is_kept_of_packed_rasters_has_a_limit() {
+    let folder = Dir::new();
+    let path = folder.text("packed.tif");
+    std::fs::write(&path, deflated(80, 0.05, [600.0, 2500.0])).unwrap();
+    let take = |uid: &str| json!({"algoname": "transform_with", "connect": uid});
+    let mut again = load(&path, 1);
+    again["uid"] = "s".into();
+    let stages = json!([load(&path, 1), again, take("r"), take("s")]);
+    let input = Input::new(&tiles(), &json!({"chunk": 25}), &stages);
+    for budget in [16 << 20, 64 << 20] {
+        let mut http = HttpSettings::default();
+        http.scheduler = http.scheduler.with_budget(budget);
+        let sources = ByteSources::new(http, Environment::default());
+        let settings = ReadSettings::default();
+        let plan = ReadPlan::new(&input.pipeline, &input.catalog, &sources, settings, &[]).unwrap();
+        let [a, b] = [1, 2].map(|stage| plan.raster(stage).unwrap().store_memory());
+        assert_eq!((a, b), (budget / 16, budget / 16));
+    }
+}
+
+/// EN-23: what the I/O layer takes is taken off when only a raster is remote.
+#[test]
+#[cfg(feature = "remote")]
+fn a_remote_raster_takes_what_remote_points_take() {
+    let folder = Dir::new();
+    let server = super::server::Server::start();
+    let (path, file) = (folder.text("local.tif"), tiled(1, 10.0, [500.0, 3000.0]));
+    std::fs::write(&path, &file).unwrap();
+    server.put("/remote.tif", file);
+    let alone = |path: &str| {
+        let taken = json!({"algoname": "transform_with", "connect": "r"});
+        let input = Input::new(&tiles(), &json!({}), &json!([load(path, 1), taken]));
+        // Enough for a chunk, and less than the 1 GiB of the settings of the tests.
+        let (found, _, ended) = looked_up(&input, 1, 512 << 20);
+        assert!(ended.error.is_none(), "{:?}", ended.message);
+        (
+            found.iter().filter(|(_, value)| value.is_some()).count(),
+            ended.report.to_json().contains("each ran alone"),
+        )
+    };
+    let (local, remote) = (alone(&path), alone(&server.url("/remote.tif")));
+    assert!(local.0 > 0 && local.0 == remote.0);
+    assert_eq!((local.1, remote.1), (false, true));
 }
 
 /// The plan of these stages over the tiles, or why there is none, and its warnings.
@@ -438,19 +488,21 @@ fn a_raster_that_is_read_is_no_output() {
     assert!(planned(&tiles(), json!([load(&path, 1)])).is_ok());
 }
 
-/// A strip that cannot be read fails the chunks that need it, by the name of the stage.
+/// A tile that cannot be read fails the chunks that need it, and the message names the
+/// file.
 #[test]
 fn a_damaged_raster_fails_the_chunk() {
     let folder = Dir::new();
     let path = folder.text("short.tif");
     let mut file = tiled(1, 10.0, [500.0, 3000.0]);
-    file.truncate(file.len() - 100_000);
+    file.truncate(file.len() - 250_000);
     std::fs::write(&path, file).unwrap();
     let stages = json!([load(&path, 1), {"algoname": "transform_with", "connect": "r"}]);
     let input = Input::new(&tiles(), &json!({}), &stages);
     let (_, _, ended) = looked_up(&input, 1, 1 << 32);
     let message = ended.message.unwrap();
     assert!(message.contains("short.tif"), "{message}");
+    assert!(message.contains("within a strip or tile"), "{message}");
 }
 
 /// The product is looked at cell by cell too.
