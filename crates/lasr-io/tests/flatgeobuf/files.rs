@@ -21,8 +21,8 @@ use lasr_io::Location;
 use lasr_io::flatgeobuf::{FlatGeobufPlan, FlatGeobufWriter};
 use serde_json::{Value, json};
 
-use crate::golden;
 use crate::made::{Made, TYPES, bits, coordinates, made};
+use crate::{fuzz_flatgeobuf, golden};
 
 fn point(x: f64, y: f64) -> Feature {
     Feature {
@@ -121,6 +121,7 @@ fn all() -> Vec<Made> {
 fn write(made: &Made) -> Vec<u8> {
     let location = Location::Local("a.fgb".into());
     let plan = FlatGeobufPlan::new(&location, made.layer.clone()).unwrap();
+    let plan = plan.with_numbers();
     let [out, scratch] = [(); 2].map(|()| Cursor::new(Vec::new()));
     let mut writer = FlatGeobufWriter::create(&plan, out, scratch).unwrap();
     // In two pieces.
@@ -155,6 +156,23 @@ fn the_writer_writes_the_files_that_gdal_read() {
     for made in all() {
         let held = std::fs::read(path(&format!("{}.fgb", made.name))).unwrap();
         assert!(held == write(&made), "{}", made.name);
+    }
+}
+
+/// The header, the index, each feature and every number in them stand at a
+/// multiple of what they are wide, from the start of the file, as version 3.0.1
+/// of the format asks for: the JavaScript library reads no others.
+#[test]
+fn everything_in_a_file_is_aligned() {
+    for made in all() {
+        let held = std::fs::read(path(&format!("{}.fgb", made.name))).unwrap();
+        let features = (0..).zip(made.features).map(|(id, feature)| Feature {
+            id: Some(id),
+            ..feature
+        });
+        let features: Vec<_> = features.collect();
+        // Its reader asks at every step.
+        fuzz_flatgeobuf::compare(&held, &made.layer, &features, true);
     }
 }
 
@@ -220,10 +238,11 @@ fn gdal_read_what_was_written() {
             "many" => "id_2",
             _ => "id",
         };
-        let number = (!made.features.is_empty()).then(|| json!([number, "Integer64"]));
+        // Of a file without a feature too.
+        let number = json!([number, "Integer64"]);
         assert_eq!(
             found["fields"],
-            fields.chain(number).collect::<Value>(),
+            fields.chain([number]).collect::<Value>(),
             "{name}"
         );
         assert_eq!(found["indexed"], !made.features.is_empty(), "{name}");

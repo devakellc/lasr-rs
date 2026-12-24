@@ -5,7 +5,10 @@
 //! What a table points at stands after it, so that everything is written once,
 //! from the start to the end: an offset is filled in when its target is there.
 //! Everything is aligned as if the buffer began with its size, at a multiple of
-//! 8, as `FinishSizePrefixed` of the FlatBuffers library does it.
+//! 8, as `FinishSizePrefixed` of the FlatBuffers library does it. A buffer ends at
+//! a multiple of 8 too, with zeros that its size counts, so that what stands after
+//! it in a file is aligned there: version 3.0.1 of the format asks for it, and its
+//! JavaScript library reads doubles where they stand, which works for no others.
 
 /// A field of a table; the ones that a table does not have are not written.
 #[derive(Clone, Copy, Debug)]
@@ -150,6 +153,7 @@ impl<'a> Buffer<'a> {
 
     /// Ends the buffer: its size stands before it.
     pub(super) fn end(mut self) {
+        self.align(ALIGNED, 0);
         let size = self.at() - 4;
         self.put(0, u32::try_from(size).expect("a buffer below 2 GiB"));
     }
@@ -157,3 +161,5 @@ impl<'a> Buffer<'a> {
 
 /// Where the offset of the root of a buffer stands.
 pub(super) const ROOT: usize = 4;
+/// A buffer begins and ends at a multiple of this in the file.
+pub(super) const ALIGNED: usize = 8;

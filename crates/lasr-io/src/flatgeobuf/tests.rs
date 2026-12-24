@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::io::Cursor;
 
 use lasr_core::crs::Crs;
@@ -210,6 +211,169 @@ fn a_large_feature_is_written_and_told() {
         written.push(out.into_inner());
     }
     assert!(written[0] == written[1]);
+}
+
+/// A real that is not finite is left out of its feature, as one that is missing:
+/// GeoJSON has no such number, and other readers stumble over it.
+#[test]
+fn a_real_that_is_not_finite_is_missing() {
+    let plan = plan_of(
+        GeometryType::Point,
+        vec![Field::new("a", FieldType::Real)],
+        None,
+    );
+    let of = |value: FieldValue| {
+        let feature = Feature {
+            values: vec![value],
+            ..point(1.0, 2.0)
+        };
+        plan.encode(&[feature]).unwrap().take_bytes()
+    };
+    let missing = of(FieldValue::Missing);
+    for value in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(of(FieldValue::Real(value)), missing, "{value}");
+    }
+    assert_ne!(of(FieldValue::Real(f64::MAX)), missing);
+}
+
+/// A FlatBuffer holds less than 2 GiB, whatever the feature is made of.
+#[test]
+fn a_feature_that_the_format_cannot_hold_is_refused() {
+    let plan = points();
+    let held = |of: [usize; 4]| {
+        let [positions, lines, texts, values] = of;
+        let said = plan.0.holds(positions, lines, texts, values);
+        said.map_err(|error| error.to_string())
+    };
+    let gib = 1 << 30;
+    for good in [
+        [gib / 13, 1, 0, 0],
+        [1, gib / 65, 0, 0],
+        [1, 1, 2 * gib - (2 << 20), 65_535],
+    ] {
+        held(good).unwrap();
+    }
+    for bad in [
+        [gib / 12, 1, 0, 0],
+        [1, gib / 64, 0, 0],
+        [1, 1, 2 * gib, 0],
+        [1, 1, 2 * gib - (2 << 20), 200_000],
+    ] {
+        let error = held(bad).unwrap_err();
+        assert!(error.contains("2 GiB"), "{error}");
+    }
+}
+
+/// What a batch notes of its features counts in its memory.
+#[test]
+fn a_batch_has_room_for_so_many_features() {
+    let mut batch = Batch::new(4_000);
+    let most = batch.pieces.capacity();
+    assert!((1..=4_000 / 4 / size_of::<Piece>()).contains(&most));
+    while batch.has_room(1) {
+        batch.pieces.push(Piece {
+            from: 0,
+            to: 0,
+            length: 1,
+        });
+        assert!(batch.pieces.len() <= most);
+    }
+    assert_eq!([batch.pieces.len(), batch.pieces.capacity()], [most; 2]);
+}
+
+#[test]
+fn a_file_without_a_feature_has_the_attribute_of_the_numbers() {
+    let features = points().with_numbers();
+    let has = |bytes: &[u8]| bytes.windows(3).any(|at| at == b"id\0");
+    let mut taken_back = writer(&features);
+    let start = taken_back.mark();
+    let one = features.encode(&[point(1.0, 2.0)]).unwrap();
+    taken_back.write_numbered(&one, 0).unwrap();
+    taken_back.take_back(&start).unwrap();
+    let empty = file(writer(&features), 0);
+    assert!(has(&empty) && file(taken_back, 0) == empty);
+    assert!(!has(&file(writer(&points()), 0)));
+    // One with a feature is the same either way.
+    let of = |plan: &FlatGeobufPlan| {
+        let mut writer = writer(plan);
+        let one = plan.encode(&[point(1.0, 2.0)]).unwrap();
+        writer.write_numbered(&one, 0).unwrap();
+        file(writer, 1)
+    };
+    assert!(of(&features) == of(&points()));
+}
+
+/// The end of a file, which can take a minute, asks before every part of it that
+/// takes long, and stops where it is told to.
+#[test]
+fn the_end_of_a_file_asks_whether_to_go_on() {
+    const MEMORY: usize = 40_000;
+    /// Counts the bytes that go through it since somebody asked.
+    struct Counted<'a>(Bytes, &'a Cell<usize>);
+    impl Counted<'_> {
+        fn count(&self, bytes: usize) {
+            self.1.set(self.1.get() + bytes);
+        }
+    }
+    impl Read for Counted<'_> {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.count(bytes.len());
+            self.0.read(bytes)
+        }
+    }
+    impl Write for Counted<'_> {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.count(bytes.len());
+            self.0.write(bytes)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    impl Seek for Counted<'_> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    let plan = plan_of(GeometryType::LineString, Vec::new(), None);
+    // Many small ones, and one that is copied in parts.
+    let line = |n: u32| Feature {
+        id: None,
+        geometry: Geometry::LineString((0..n).map(|i| Position::new(f64::from(i), 0.0)).collect()),
+        values: Vec::new(),
+    };
+    let mut features = vec![line(20_000)];
+    features.extend((2..3_000).map(|i| line(2 + i % 7)));
+    let features = plan.encode(&features).unwrap();
+    // Stops at the call with this number, and says how many there were.
+    let run = |last: usize| {
+        let moved = Cell::new(0);
+        let [out, scratch] = [(); 2].map(|()| Counted(Cursor::default(), &moved));
+        let mut writer = FlatGeobufWriter::create(&plan, out, scratch).unwrap();
+        writer.write(&features).unwrap();
+        moved.set(0);
+        let mut asked = 0;
+        let ended = writer.finish_asking(2_999, MEMORY, || {
+            // With what the index gathers and a reader has ahead.
+            assert!(moved.take() < MEMORY + (200 << 10));
+            asked += 1;
+            match asked == last {
+                true => Err(plan.0.failed("stopped".into())),
+                false => Ok(()),
+            }
+        });
+        assert!(moved.get() < MEMORY + (200 << 10));
+        (asked, ended.map(|_| ()).map_err(|error| error.to_string()))
+    };
+    let (asked, ended) = run(usize::MAX);
+    ended.unwrap();
+    assert!(asked > 3_000, "{asked}");
+    for last in [1, 2_999, 3_000, 3_001, asked - 1, asked] {
+        let (stopped, ended) = run(last);
+        assert_eq!(stopped, last);
+        assert!(ended.unwrap_err().contains("stopped"));
+    }
 }
 
 /// An output or a scratch file that takes so many bytes.

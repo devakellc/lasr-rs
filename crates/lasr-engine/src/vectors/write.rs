@@ -32,7 +32,8 @@ const POINT_BYTES: u64 = 512;
 pub enum Numbers {
     /// None but those that they have.
     None,
-    /// Their places among the features of the run, from 0 (ST-30). They come without one.
+    /// Their places among the features of the run, from 0 (ST-30). They come without one,
+    /// and every FlatGeobuf file has the attribute for them (D411).
     OfRun,
 }
 
@@ -66,14 +67,16 @@ struct ReadyFile {
 }
 
 impl ReadyFile {
-    /// Ends a file, which is to hold so many features, and cuts what it holds after them.
+    /// Ends a file, which is to hold so many features, and cuts what it holds after them,
+    /// unless `check` says to stop.
     fn of(
         path: &OutputPath,
         writer: Writer,
         features: u64,
         is_of_run: bool,
+        check: impl FnMut() -> Result<(), Error>,
     ) -> Result<Self, Error> {
-        let (out, written) = writer.finish(features, is_of_run)?;
+        let (out, written) = writer.finish(features, is_of_run, check)?;
         let failed = |error| {
             of_run(OutputError::File {
                 doing: "write",
@@ -284,12 +287,13 @@ impl VectorOutput {
             return Ok(None);
         };
         // What is to say of the layer is the same for every file.
-        let of_stage = Plan::new(output, &layer)?;
+        let numbered = numbers == Numbers::OfRun;
+        let of_stage = Plan::new(output, &layer, numbered)?;
         let warnings = of_stage.warnings().iter().map(ToString::to_string);
         let target = match plan.outputs().of_run(stage) {
             Some(path) => Target::Run {
                 path: path.clone(),
-                plan: Plan::new(path.name(), &layer)?,
+                plan: Plan::new(path.name(), &layer, numbered)?,
                 open: None,
             },
             None => Target::Chunks,
@@ -301,6 +305,11 @@ impl VectorOutput {
             numbers,
             target,
         }))
+    }
+
+    /// The plan of the file of a chunk.
+    fn plan_of(&self, path: &OutputPath) -> Result<Plan, lasr_io::Error> {
+        Plan::new(path.name(), &self.layer, self.numbers == Numbers::OfRun)
     }
 
     /// What other programs make of the files, once for the stage: for the setup.
@@ -395,7 +404,7 @@ impl VectorOutput {
                 };
                 let plan = match &mut state.plan {
                     Some(plan) => plan,
-                    none => none.insert(Plan::new(path.name(), &self.layer)?),
+                    none => none.insert(self.plan_of(path)?),
                 };
                 if self.numbers == Numbers::None && state.writer.is_none() {
                     state.writer = Some(plan.create(path, chunk.files())?);
@@ -455,7 +464,7 @@ impl VectorOutput {
         };
         let plan = match state.plan {
             Some(plan) => plan,
-            None => Plan::new(path.name(), &self.layer)?,
+            None => self.plan_of(path)?,
         };
         match self.numbers {
             Numbers::None => {
@@ -463,7 +472,9 @@ impl VectorOutput {
                     Some(writer) => writer,
                     None => plan.create(path, chunk.files())?,
                 };
-                of_chunk.ready = Some(ReadyFile::of(path, writer, state.given, false)?);
+                of_chunk.ready = Some(ReadyFile::of(path, writer, state.given, false, || {
+                    chunk.runner().check()
+                })?);
             }
             Numbers::OfRun => of_chunk.waiting = Some((path.clone(), plan, state.waiting)),
         }
@@ -514,10 +525,12 @@ impl VectorOutput {
             let mut writer = plan.create(&path, run.files())?;
             let mut next = first;
             for features in waiting {
+                run.check()?;
                 writer.write_numbered(&features, next)?;
                 next += features.count();
             }
-            named = Some(ReadyFile::of(&path, writer, of_chunk.features, false)?.commit()?);
+            let ready = ReadyFile::of(&path, writer, of_chunk.features, false, || run.check())?;
+            named = Some(ready.commit()?);
         }
         if let Some(named) = named {
             sum.name(run, named);
@@ -537,7 +550,9 @@ impl VectorOutput {
         };
         let (merged, _) = &**open.as_ref().ok_or(UNPREPARED)?;
         let merged = merged.file().take().ok_or(FINISHED)?;
-        let ready = ReadyFile::of(&merged.path, merged.writer, sum.features, true)?;
+        let ready = ReadyFile::of(&merged.path, merged.writer, sum.features, true, || {
+            run.check()
+        })?;
         if sum.features == 0 && merged.failed > 0 {
             run.warn(format_args!(
                 "{} was not written: no chunk gave it a feature, and {} failed; a file that \

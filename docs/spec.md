@@ -3799,7 +3799,13 @@ needs no native code (section 12, V5).
   The file is thus the same for any number of threads. Coordinates and numbers
   are the `f64` and `i64` of the feature. An attribute without a value, or a
   real that is not finite, is left out of its feature, which is null. The number
-  of a feature is the attribute `id` (D411).
+  of a feature is the attribute `id` (D411). A stage that numbers its features
+  gives it to every file, also to that of a chunk without a feature.
+
+  The header and each feature end at a multiple of 8 bytes, with zeros that their
+  sizes count, so that every number in the file stands at a multiple of what it
+  is wide, as version 3.0.1 of the format asks. GDAL reads other files too; the
+  JavaScript library, given the bytes of a file, does not.
 
   The CRS is a WKT when one is known that can be parsed and is no longer than
   GDAL reads, with the EPSG code of the whole CRS beside it when the EPSG table
@@ -3814,7 +3820,8 @@ needs no native code (section 12, V5).
   features are written. That takes 64 MiB at most, however many features there
   are, and 8 for a file of a chunk, of which several can be ended at once. The
   scratch file needs the bytes of the features and 84 for each; for points that
-  is a quarter more than the file. A feature of nearly 2 GiB or more, more than
+  is a quarter more than the file. This can take a minute, in which the run is
+  asked whether it goes on (EN-45). A feature of nearly 2 GiB or more, more than
   65,535 attributes, or names of more than 10 MiB are errors; features of more
   than 10 MiB give a warning (V462).
 

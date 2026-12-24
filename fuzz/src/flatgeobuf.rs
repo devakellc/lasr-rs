@@ -98,17 +98,18 @@ pub fn write(data: &[u8], meter: Meter) -> Option<u64> {
         .expect("as many features as were written");
     let file = out.into_inner();
     assert_eq!(file.len() as u64, written.bytes);
-    compare(&file, &layer, &expected);
+    let numbered = expected.iter().any(|feature| feature.id.is_some());
+    compare(&file, &layer, &expected, numbered);
     Some(written.features)
 }
 
-/// Compares a file with what it was made of.
-fn compare(file: &[u8], layer: &Layer, features: &[Feature]) {
+/// Compares a file with what it was made of. `numbered`: it has the attribute for
+/// the numbers of features.
+pub fn compare(file: &[u8], layer: &Layer, features: &[Feature], numbered: bool) {
     let read = Read::open(file, layer.fields().len());
     assert_eq!(read.name, layer.name());
     assert_eq!(read.geometry, layer.geometry());
     assert_eq!(read.has_z, layer.has_z());
-    let numbered = features.iter().any(|feature| feature.id.is_some());
     let fields = layer.fields();
     assert_eq!(read.columns.len(), fields.len() + usize::from(numbered));
     for (field, (name, of)) in fields.iter().zip(&read.columns) {
@@ -209,7 +210,7 @@ impl<'a> Read<'a> {
     /// Reads a file of a layer of so many attributes.
     fn open(file: &'a [u8], fields: usize) -> Self {
         assert_eq!(&file[..8], b"fgb\x03fgb\x01");
-        let header = Buffer(sized(&file[8..]));
+        let header = Buffer::at(file, 8);
         let root = header.root();
         let columns: Vec<_> = header
             .tables(root, 7)
@@ -239,7 +240,10 @@ impl<'a> Read<'a> {
             first - nodes
         });
         let levels: Vec<_> = starts.collect();
-        let (index, mut rest) = file[8 + header.0.len()..].split_at(40 * first);
+        let start = 8 + header.bytes.len();
+        assert_eq!(start % 8, 0, "the index stands at {start}");
+        let index = &file[start..start + 40 * first];
+        let start = start + index.len();
         let mut read = Self {
             name: header.text(root, 0).expect("a name"),
             envelope: header
@@ -254,11 +258,10 @@ impl<'a> Read<'a> {
             features: Vec::new(),
         };
         let mut at = 0;
-        while !rest.is_empty() {
-            let feature = Buffer(sized(rest));
-            rest = &rest[feature.0.len()..];
-            read.features.push((at, read.feature(&feature)));
-            at += feature.0.len() as u64;
+        while start + at < file.len() {
+            let feature = Buffer::at(file, start + at);
+            read.features.push((at as u64, read.feature(&feature)));
+            at += feature.bytes.len();
         }
         assert_eq!(read.features.len(), count);
         read
@@ -286,7 +289,9 @@ impl<'a> Read<'a> {
         };
         let mut values = vec![FieldValue::Missing; self.columns.len()];
         let (start, count) = of.vector(root, 1, 1).expect("attributes");
-        let mut rest = &of.0[start..start + count];
+        let (attributes, after) = of.bytes[start..].split_at(count);
+        assert!(after.len() < 8 && after.iter().all(|&byte| byte == 0));
+        let mut rest = attributes;
         let mut take = |n: usize| {
             let (taken, after) = rest.split_at_checked(n)?;
             rest = after;
@@ -394,19 +399,28 @@ fn geometry_type(of: u8) -> GeometryType {
 }
 
 /// A FlatBuffer with its size before it.
-fn sized(bytes: &[u8]) -> &[u8] {
-    let size = u32::from_le_bytes(bytes[..4].try_into().expect("a size"));
-    &bytes[..4 + size as usize]
+/// A FlatBuffer that begins with its size. Everything stands at a multiple of
+/// what it is wide, counted from the start of the file, and the buffer at a
+/// multiple of 8.
+struct Buffer<'a> {
+    bytes: &'a [u8],
+    /// Where it starts in the file.
+    start: usize,
 }
 
-/// A FlatBuffer that begins with its size. Everything stands at a multiple of
-/// what it is wide.
-struct Buffer<'a>(&'a [u8]);
+impl<'a> Buffer<'a> {
+    fn at(file: &'a [u8], start: usize) -> Self {
+        assert_eq!(start % 8, 0, "a buffer at {start}");
+        let bytes = &file[start..];
+        let size = u32::from_le_bytes(bytes[..4].try_into().expect("a size"));
+        let bytes = &bytes[..4 + size as usize];
+        Self { bytes, start }
+    }
 
-impl Buffer<'_> {
     fn wide<const N: usize>(&self, at: usize) -> [u8; N] {
-        assert_eq!(at % N, 0, "a value of {N} bytes at {at}");
-        self.0[at..at + N].try_into().expect("as many bytes")
+        let of_file = self.start + at;
+        assert_eq!(of_file % N, 0, "a value of {N} bytes at {of_file}");
+        self.bytes[at..at + N].try_into().expect("as many bytes")
     }
 
     fn short(&self, at: usize) -> u16 {
@@ -438,7 +452,7 @@ impl Buffer<'_> {
     }
 
     fn byte(&self, table: usize, i: usize) -> u8 {
-        self.field(table, i).map_or(0, |at| self.0[at])
+        self.field(table, i).map_or(0, |at| self.bytes[at])
     }
 
     fn table(&self, table: usize, i: usize) -> Option<usize> {
@@ -450,7 +464,7 @@ impl Buffer<'_> {
     fn vector(&self, table: usize, i: usize, wide: usize) -> Option<(usize, usize)> {
         let at = self.table(table, i)?;
         let count = self.int(at) as usize;
-        assert!(at + 4 + count * wide <= self.0.len());
+        assert!(at + 4 + count * wide <= self.bytes.len());
         Some((at + 4, count))
     }
 
@@ -468,7 +482,7 @@ impl Buffer<'_> {
 
     fn text(&self, table: usize, i: usize) -> Option<String> {
         let (start, count) = self.vector(table, i, 1)?;
-        assert_eq!(self.0[start + count], 0);
-        Some(String::from_utf8(self.0[start..start + count].to_vec()).expect("UTF-8"))
+        assert_eq!(self.bytes[start + count], 0);
+        Some(String::from_utf8(self.bytes[start..start + count].to_vec()).expect("UTF-8"))
     }
 }

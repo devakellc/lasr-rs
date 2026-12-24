@@ -66,13 +66,16 @@ pub(super) enum Writer {
 }
 
 impl Plan {
-    /// That of a file by its name, whose extension says the format (IO-61).
-    pub(super) fn new(name: &str, layer: &Layer) -> Result<Self, lasr_io::Error> {
+    /// That of a file by its name, whose extension says the format (IO-61). `numbered`:
+    /// its features get numbers, for which a FlatGeobuf file has an attribute (D411), one
+    /// without a feature too.
+    pub(super) fn new(name: &str, layer: &Layer, numbered: bool) -> Result<Self, lasr_io::Error> {
         let location = Location::Local(PathBuf::from(name));
         Ok(match VectorFormat::of(&location)? {
             VectorFormat::GeoJson => Self::GeoJson(GeoJsonPlan::new(&location, layer.clone())),
             VectorFormat::FlatGeobuf => {
-                Self::FlatGeobuf(FlatGeobufPlan::new(&location, layer.clone())?)
+                let plan = FlatGeobufPlan::new(&location, layer.clone())?;
+                Self::FlatGeobuf(if numbered { plan.with_numbers() } else { plan })
             }
         })
     }
@@ -179,16 +182,24 @@ impl Writer {
     }
 
     /// Ends the file, which is to hold so many features. `of_run`: it is the only one that
-    /// is ended now.
+    /// is ended now. `check` says whether to stop: the end of a FlatGeobuf file can take
+    /// long, and asks it (EN-45).
     pub(super) fn finish(
         self,
         features: u64,
         of_run: bool,
+        check: impl FnMut() -> Result<(), Error>,
     ) -> Result<(Result<OutputFile, IntoInnerError<Out>>, Written), Error> {
         let (out, written) = match self {
             Self::GeoJson(writer) => writer.finish(features)?,
-            Self::FlatGeobuf(writer) if of_run => writer.finish(features)?,
-            Self::FlatGeobuf(writer) => writer.finish_within(features, END_OF_CHUNK)?,
+            Self::FlatGeobuf(writer) => {
+                let memory = if of_run {
+                    flatgeobuf::MEMORY
+                } else {
+                    END_OF_CHUNK
+                };
+                writer.finish_asking(features, memory, check)?
+            }
         };
         // Nothing is left in it: `finish` flushed it.
         Ok((out.into_inner(), written))

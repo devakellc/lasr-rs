@@ -11,7 +11,8 @@ mod golden;
 mod made;
 
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
@@ -24,6 +25,7 @@ use lasr_engine::engine::{
 use lasr_engine::output::OutputFiles;
 use lasr_engine::pipeline::Operation;
 use lasr_engine::plan;
+use lasr_engine::platform::Signal;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::{Error, Ordered};
 use lasr_engine::vectors::{ChunkVectors, Numbers, VectorOutput, VectorSum, VectorsOfChunk};
@@ -46,6 +48,18 @@ struct Tops {
     fails: Fails,
     /// Loses what a chunk gave.
     forgets: bool,
+    /// How often each feature is given.
+    times: usize,
+    /// Notes when the end of a file begins, that of the chunk with this place or that of
+    /// the run, and how it ended.
+    stops: Option<(usize, &'static Mutex<Stopped>)>,
+}
+
+/// When a file began to end, and what that gave.
+#[derive(Default)]
+struct Stopped {
+    since: Option<Instant>,
+    gave: Option<Result<(), Error>>,
 }
 
 fn layer(has_z: bool) -> Layer {
@@ -65,6 +79,34 @@ impl Tops {
             has: |_| true,
             fails: |_| Ok(()),
             forgets: false,
+            times: 1,
+            stops: None,
+        }
+    }
+
+    /// Ends a file, by its place among those of the chunks.
+    fn ends<T>(&self, place: usize, end: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+        let Some((_, noted)) = self.stops.filter(|(of, _)| *of == place) else {
+            return end();
+        };
+        noted.lock().unwrap().since = Some(Instant::now());
+        let gave = end();
+        let mut noted = noted.lock().unwrap();
+        match gave {
+            Ok(gave) => {
+                noted.gave = Some(Ok(()));
+                Ok(gave)
+            }
+            Err(error) => {
+                // The runner takes one of its own back.
+                let same = match &error {
+                    Error::Stopped => Error::Stopped,
+                    Error::Interrupted(signal) => Error::Interrupted(*signal),
+                    other => panic!("{other:?}"),
+                };
+                noted.gave = Some(Err(same));
+                Err(error)
+            }
         }
     }
 }
@@ -112,7 +154,10 @@ impl Execute for Tops {
                 values: vec![FieldValue::Integer(place as i64)],
             }
         };
-        Ok((0..points.len()).filter(core).map(feature).collect())
+        let given = (0..points.len()).filter(core).map(feature);
+        Ok(given
+            .flat_map(|feature| vec![feature; self.times])
+            .collect())
     }
 
     fn take(
@@ -129,7 +174,11 @@ impl Execute for Tops {
         if self.forgets {
             return Ok(VectorsOfChunk::default());
         }
-        self.vectors.end(chunk, state)
+        // One whose numbers wait is written when it is joined.
+        match self.numbers {
+            Numbers::None => self.ends(chunk.plan().place(), || self.vectors.end(chunk, state)),
+            Numbers::OfRun => self.vectors.end(chunk, state),
+        }
     }
 
     fn commit(&self, _: &StageChunk<'_>, output: &mut VectorsOfChunk) -> Result<(), Error> {
@@ -153,14 +202,17 @@ impl Execute for Tops {
         &self,
         run: &StageRun<'_>,
         sum: &mut VectorSum,
-        _: &plan::Chunk,
+        chunk: &plan::Chunk,
         output: Option<VectorsOfChunk>,
     ) -> Result<(), Error> {
-        self.vectors.join(run, sum, output)
+        match self.numbers {
+            Numbers::None => self.vectors.join(run, sum, output),
+            Numbers::OfRun => self.ends(chunk.place(), || self.vectors.join(run, sum, output)),
+        }
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut VectorSum) -> Result<(), Error> {
-        self.vectors.finish(run, sum)
+        self.ends(usize::MAX, || self.vectors.finish(run, sum))
     }
 
     fn result(&self, run: &StageRun<'_>, sum: VectorSum) -> Result<Option<StageResult>, Error> {
@@ -183,6 +235,19 @@ fn write(
     keep_going: bool,
     change: fn(&mut Tops),
 ) -> Ended {
+    write_until(dir, output, threads, numbers, keep_going, change, &|| None)
+}
+
+/// [`write`], which a signal can stop.
+fn write_until(
+    dir: &Dir,
+    output: &str,
+    threads: usize,
+    numbers: Numbers,
+    keep_going: bool,
+    change: fn(&mut Tops),
+    interrupted: &(dyn Fn() -> Option<Signal> + Sync),
+) -> Ended {
     let stages = writer(dir, output);
     let files = [data("synthetic/edges/tiles")];
     let input = Input::new(&files, &json!({"chunk": 40}), &stages);
@@ -200,7 +265,10 @@ fn write(
         engine.unwrap(),
         &pool(threads),
         &files,
-        |settings: &mut Settings<'_>| settings.keep_going = keep_going,
+        |settings: &mut Settings<'_>| {
+            settings.keep_going = keep_going;
+            settings.interrupted = interrupted;
+        },
     )
 }
 
@@ -295,10 +363,65 @@ fn a_run_without_a_feature_writes_a_file_of_none() {
     assert_eq!(features(&dir.read("all.geojson")), [Value::Null; 0]);
 }
 
+/// EN-45: the end of a FlatGeobuf file, which can take a minute, stops at a signal, and
+/// leaves nothing: that of the run, and that of a chunk on its own thread or in its turn.
+#[test]
+fn a_signal_stops_the_end_of_a_flatgeobuf_file() {
+    static OF_RUN: Mutex<Stopped> = Mutex::new(EMPTY);
+    static OF_CHUNK: Mutex<Stopped> = Mutex::new(EMPTY);
+    static IN_TURN: Mutex<Stopped> = Mutex::new(EMPTY);
+    const EMPTY: Stopped = Stopped {
+        since: None,
+        gave: None,
+    };
+    let of_run: fn(&mut Tops) = |stage| {
+        stage.times = 200;
+        stage.stops = Some((usize::MAX, &OF_RUN));
+    };
+    let of_chunk: fn(&mut Tops) = |stage| {
+        stage.times = 1_000;
+        stage.stops = Some((0, &OF_CHUNK));
+    };
+    let in_turn: fn(&mut Tops) = |stage| {
+        stage.times = 1_000;
+        stage.stops = Some((0, &IN_TURN));
+    };
+    for (output, numbers, change, noted) in [
+        ("all.fgb", Numbers::OfRun, of_run, &OF_RUN),
+        ("*_t.fgb", Numbers::None, of_chunk, &OF_CHUNK),
+        ("*_t.fgb", Numbers::OfRun, in_turn, &IN_TURN),
+    ] {
+        let dir = Dir::new();
+        let signal = || {
+            let since = noted.lock().unwrap().since;
+            since.map(|_| Signal::Terminate)
+        };
+        let ended = write_until(&dir, output, 1, numbers, true, change, &signal);
+        let Stopped { since, gave } = &*noted.lock().unwrap();
+        // Not after it was whole.
+        assert!(
+            matches!(gave, Some(Err(Error::Interrupted(_) | Error::Stopped))),
+            "{output}: {gave:?}"
+        );
+        let took = since.unwrap().elapsed();
+        assert!(took < Duration::from_secs(1), "{output}: {took:?}");
+        let error = ended.error.unwrap().error;
+        assert!(
+            matches!(error, Error::Interrupted(Signal::Terminate)),
+            "{error:?}"
+        );
+        assert_eq!(dir.names(), [""; 0], "{output}");
+    }
+}
+
 /// The features that a GeoJSON file holds, written to a FlatGeobuf file without the engine.
-fn as_flatgeobuf(features: &[Value]) -> Vec<u8> {
+/// One without a feature has the attribute for numbers when its siblings have it.
+fn as_flatgeobuf(features: &[Value], numbers: Numbers) -> Vec<u8> {
     let location = Location::Local("a.fgb".into());
-    let plan = FlatGeobufPlan::new(&location, layer(true)).unwrap();
+    let mut plan = FlatGeobufPlan::new(&location, layer(true)).unwrap();
+    if numbers == Numbers::OfRun {
+        plan = plan.with_numbers();
+    }
     let features: Vec<Feature> = features
         .iter()
         .map(|feature| {
@@ -346,7 +469,7 @@ fn flatgeobuf_files_hold_what_geojson_files_hold() {
                     assert_eq!(text.strip_suffix("geojson"), binary.strip_suffix("fgb"));
                     let held = features(&std::fs::read_to_string(text).unwrap());
                     let written = std::fs::read(binary).unwrap();
-                    assert!(written == as_flatgeobuf(&held), "{binary}");
+                    assert!(written == as_flatgeobuf(&held, numbers), "{binary}");
                 }
             }
         }

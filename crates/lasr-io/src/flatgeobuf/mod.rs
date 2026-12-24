@@ -17,7 +17,8 @@
 //!
 //! The features of a FlatGeobuf file have no numbers but their places, which are those of
 //! the index. A number of a feature is therefore the value of an attribute,
-//! the last one, which is there when a feature has a number.
+//! the last one, which is there when a feature has a number, or when the plan
+//! [says](FlatGeobufPlan::with_numbers) that they get some.
 
 mod buffer;
 mod crs;
@@ -29,7 +30,7 @@ use std::sync::Arc;
 use lasr_core::grid::BoundingBox;
 use lasr_core::vector::{Feature, FieldType, FieldValue, Geometry, GeometryType, Layer, Polygon};
 
-use self::buffer::{Buffer, ROOT, Slot};
+use self::buffer::{ALIGNED, Buffer, ROOT, Slot};
 use self::index::{Bounds, Item, Sorted, Sorter, Tree, hilbert, read_bounds};
 use crate::error::Error;
 use crate::geojson::Written;
@@ -73,13 +74,15 @@ fn field_type(of: FieldType) -> u8 {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Plan {
     location: Location,
     layer: Layer,
     crs: Option<crs::Held>,
     /// The name of the attribute that holds the numbers of the features.
     number: String,
+    /// Whether that attribute is there without a feature that has a number.
+    numbered: bool,
     warnings: Vec<Warning>,
 }
 
@@ -103,6 +106,28 @@ impl Plan {
             error.kind(),
             format!("its scratch file: {error}"),
         ))
+    }
+
+    /// Checks that the format holds a feature with so many positions and lines,
+    /// bytes of text, and attributes.
+    fn holds(
+        &self,
+        positions: usize,
+        lines: usize,
+        texts: usize,
+        values: usize,
+    ) -> Result<(), Error> {
+        // A table with its vtable, its vectors and what fills them up is below
+        // 128 bytes.
+        let most = 24 * positions + 128 * (lines + 2) + texts + 10 * (values + 1);
+        if most > LARGEST_FEATURE {
+            return Err(self.failed(format!(
+                "a feature of {positions} positions has some {} MiB, and FlatGeobuf holds none of \
+                 2 GiB or more: smaller chunks make smaller features",
+                most >> 20
+            )));
+        }
+        Ok(())
     }
 
     /// What stands before the index.
@@ -196,6 +221,7 @@ impl FlatGeobufPlan {
             location: location.clone(),
             crs,
             number,
+            numbered: false,
             warnings: lost
                 .map(|reason| Warning {
                     location: location.clone(),
@@ -223,6 +249,15 @@ impl FlatGeobufPlan {
             )));
         }
         Ok(Self(Arc::new(plan)))
+    }
+
+    /// The same file, whose features get numbers: it has the attribute for them
+    /// also when it gets no feature, like the other files of its layer.
+    #[must_use]
+    pub fn with_numbers(self) -> Self {
+        let mut plan = Arc::unwrap_or_clone(self.0);
+        plan.numbered = true;
+        Self(Arc::new(plan))
     }
 
     /// The layer.
@@ -280,7 +315,7 @@ pub struct Features {
     length: usize,
     /// Of each feature its box, where the length of its attributes stands after
     /// its start, and what the file holds of it: its size, and a FlatBuffer that
-    /// ends with its attributes.
+    /// ends with its attributes and the zeros after them.
     bytes: Vec<u8>,
 }
 
@@ -322,18 +357,7 @@ impl Features {
             FieldValue::Text(text) => text.len(),
             _ => 0,
         });
-        // A table with its vtable and its vectors is below 128 bytes.
-        let most = 24 * positions
-            + 128 * (lines + 2)
-            + texts.sum::<usize>()
-            + 10 * (feature.values.len() + 1);
-        if most > LARGEST_FEATURE {
-            return Err(plan.failed(format!(
-                "a feature of {positions} positions has some {} MiB, and FlatGeobuf holds none of \
-                 2 GiB or more: smaller chunks make smaller features",
-                most >> 20
-            )));
-        }
+        plan.holds(positions, lines, texts.sum(), feature.values.len())?;
         let bounds = bounds.expect("a geometry has a position");
         self.bounds = join(self.bounds, Some(bounds));
 
@@ -374,9 +398,9 @@ impl Features {
             to.out.extend_from_slice(&number(&plan, id)?);
         }
         let count = (to.at() - first) as u32;
-        self.too_large += u64::from(to.at() > MOST_READ);
         to.end();
         let start = place + 4;
+        self.too_large += u64::from(self.bytes.len() - start > MOST_READ);
         self.bytes[start + length..][..4].copy_from_slice(&count.to_le_bytes());
         self.bytes[place..start].copy_from_slice(&(length as u32).to_le_bytes());
         Ok(())
@@ -533,7 +557,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             written: Mark {
                 at: 0,
                 features: 0,
-                numbered: false,
+                numbered: plan.numbered,
                 bounds: None,
                 too_large: 0,
             },
@@ -600,7 +624,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     }
 
     /// Writes features with their numbers: a feature ends with its attributes,
-    /// so that one more goes after it.
+    /// so that one more goes after them, in the place of the zeros.
     fn numbered(&mut self, mut bytes: &[u8], first: u64) -> Result<u64, Error> {
         const ROOM: usize = 64 << 10;
         let plan = Arc::clone(&self.plan);
@@ -613,12 +637,14 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             let (feature, rest) = rest.split_at(size);
             bytes = rest;
             let start = waiting.len() + BEFORE;
+            let attributes = read_u32(&feature[length..]);
             waiting.extend_from_slice(head);
-            waiting.extend_from_slice(feature);
+            waiting.extend_from_slice(&feature[..length + 4 + attributes as usize]);
             waiting.extend_from_slice(&number(&plan, next)?);
-            for at in [start, start + length] {
-                let more = read_u32(&waiting[at..]) + NUMBER;
-                waiting[at..at + 4].copy_from_slice(&more.to_le_bytes());
+            let size = (waiting.len() - start).next_multiple_of(ALIGNED);
+            waiting.resize(start + size, 0);
+            for (at, value) in [(0, size as u32 - 4), (length, attributes + NUMBER)] {
+                waiting[start + at..][..4].copy_from_slice(&value.to_le_bytes());
             }
             next += 1;
             if waiting.len() >= ROOM || bytes.is_empty() {
@@ -689,7 +715,23 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     /// # Errors
     ///
     /// Those of [`finish`](Self::finish).
-    pub fn finish_within(mut self, features: u64, memory: usize) -> Result<(W, Written), Error> {
+    pub fn finish_within(self, features: u64, memory: usize) -> Result<(W, Written), Error> {
+        self.finish_asking(features, memory, || Ok(()))
+    }
+
+    /// [`finish_within`](Self::finish_within) that asks whether to go on, before
+    /// it moves the next `memory` bytes at the latest, and gives back the error
+    /// that `ask` answers with. What the output then holds is no file.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`finish`](Self::finish), and of `ask`.
+    pub fn finish_asking<E: From<Error>>(
+        mut self,
+        features: u64,
+        memory: usize,
+        mut ask: impl FnMut() -> Result<(), E>,
+    ) -> Result<(W, Written), E> {
         self.is_whole()?;
         let Mark {
             at: end,
@@ -699,9 +741,12 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             too_large,
         } = self.written;
         if written != features {
-            return Err(self.plan.failed(format!(
-                "{written} features were written, and {features} were to be"
-            )));
+            return Err(self
+                .plan
+                .failed(format!(
+                    "{written} features were written, and {features} were to be"
+                ))
+                .into());
         }
         let plan = Arc::clone(&self.plan);
         let header = plan.header(features, bounds, numbered);
@@ -712,9 +757,9 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
         let mut at = header.len() as u64;
         drop(header);
         if let Some(extent) = &bounds {
-            let sorted = self.sorted(features, extent, end, memory / 2)?;
+            let sorted = self.sorted(features, extent, end, memory / 2, &mut ask)?;
             let start = at + index::size(features);
-            at = self.copy(sorted, Tree::new(features, at), start, memory / 2)?;
+            at = self.copy(sorted, Tree::new(features, at), start, memory / 2, &mut ask)?;
         }
         self.out
             .seek(SeekFrom::Start(at))
@@ -736,13 +781,14 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     }
 
     /// The features of the scratch file in the order of the index.
-    fn sorted(
+    fn sorted<E: From<Error>>(
         &mut self,
         features: u64,
         extent: &Bounds,
         end: u64,
         memory: usize,
-    ) -> Result<Sorted, Error> {
+        ask: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Sorted, E> {
         let plan = Arc::clone(&self.plan);
         let failed = |e| plan.scratch(e);
         let mut sorter = Sorter::new(features, memory, end);
@@ -754,6 +800,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             self.scratch.seek(SeekFrom::Start(at)).map_err(failed)?;
             let mut from = BufReader::with_capacity(64 << 10, &mut self.scratch);
             while at < end && !sorter.is_full() {
+                ask()?;
                 let mut head = [0; BEFORE + 4];
                 from.read_exact(&mut head).map_err(failed)?;
                 let bounds = read_bounds(&head);
@@ -768,25 +815,22 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
                 at += BEFORE as u64 + 4 + u64::from(size);
             }
         }
-        sorter.sorted(memory, &mut self.scratch).map_err(failed)
+        ask()?;
+        Ok(sorter.sorted(memory, &mut self.scratch).map_err(failed)?)
     }
 
     /// Writes the index, and the features from `start` of the file on. Returns
     /// where they end.
-    fn copy(
+    fn copy<E: From<Error>>(
         &mut self,
         mut sorted: Sorted,
         mut tree: Tree,
         start: u64,
         memory: usize,
-    ) -> Result<u64, Error> {
+        ask: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<u64, E> {
         let plan = Arc::clone(&self.plan);
-        let mut batch = Batch {
-            // A feature takes some 100 bytes and more.
-            bytes: vec![0; (memory / 4 * 3).max(1)],
-            pieces: Vec::with_capacity((memory / 4 / size_of::<Piece>()).max(1)),
-            filled: 0,
-        };
+        let mut batch = Batch::new(memory);
         let (mut at, mut offset) = (start, 0);
         loop {
             let item = sorted.next(&mut self.scratch);
@@ -797,10 +841,10 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             added.map_err(|e| plan.io(e))?;
             offset += u64::from(item.length);
             if !batch.has_room(item.length) {
-                at = self.write_batch(&mut batch, at)?;
+                at = self.write_batch(&mut batch, at, ask)?;
             }
             if !batch.has_room(item.length) {
-                at = self.write_large(&mut batch.bytes, &item, at)?;
+                at = self.write_large(&mut batch.bytes, &item, at, ask)?;
                 continue;
             }
             batch.pieces.push(Piece {
@@ -810,19 +854,25 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
             });
             batch.filled += item.length as usize;
         }
-        let at = self.write_batch(&mut batch, at)?;
+        let at = self.write_batch(&mut batch, at, ask)?;
         tree.end(&mut self.out).map_err(|e| plan.io(e))?;
         Ok(at)
     }
 
     /// Reads the features of a batch in the order in which they stand in the
     /// scratch file, and writes them at `at` in that of the index.
-    fn write_batch(&mut self, batch: &mut Batch, at: u64) -> Result<u64, Error> {
+    fn write_batch<E: From<Error>>(
+        &mut self,
+        batch: &mut Batch,
+        at: u64,
+        ask: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<u64, E> {
         let plan = &self.plan;
         batch.pieces.sort_unstable_by_key(|piece| piece.from);
         let mut near = Vec::new();
         let mut rest = &batch.pieces[..];
         while let Some(first) = rest.first() {
+            ask()?;
             // Those that lie close together are read at once.
             let mut end = first.from + first.length as u64;
             let more = rest[1..].iter().take_while(|next| {
@@ -861,7 +911,13 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
     }
 
     /// Copies a feature that is larger than `room` in parts.
-    fn write_large(&mut self, room: &mut [u8], item: &Item, at: u64) -> Result<u64, Error> {
+    fn write_large<E: From<Error>>(
+        &mut self,
+        room: &mut [u8],
+        item: &Item,
+        at: u64,
+        ask: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<u64, E> {
         let plan = &self.plan;
         let sought = self.scratch.seek(SeekFrom::Start(item.at));
         sought.map_err(|e| plan.scratch(e))?;
@@ -869,6 +925,7 @@ impl<W: Write + Seek, S: Read + Write + Seek> FlatGeobufWriter<W, S> {
         sought.map_err(|e| plan.io(e))?;
         let mut left = item.length as usize;
         while left > 0 {
+            ask()?;
             let part = left.min(room.len());
             let read = self.scratch.read_exact(&mut room[..part]);
             read.map_err(|e| plan.scratch(e))?;
@@ -896,6 +953,15 @@ struct Piece {
 }
 
 impl Batch {
+    fn new(memory: usize) -> Self {
+        Self {
+            // A feature takes some 100 bytes and more.
+            bytes: vec![0; (memory / 4 * 3).max(1)],
+            pieces: Vec::with_capacity((memory / 4 / size_of::<Piece>()).max(1)),
+            filled: 0,
+        }
+    }
+
     fn has_room(&self, length: u32) -> bool {
         self.pieces.len() < self.pieces.capacity()
             && self.bytes.len() - self.filled >= length as usize
