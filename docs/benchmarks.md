@@ -4268,8 +4268,10 @@ of `lasr` sets the number. PDAL makes the file, which holds each point once.
 
 A trial on four squares of a million points each, which lie 800 m apart, cannot
 stand for it. In one piece their DTM took 110 s of CPU, and 2.2 s without the
-raster; in four pieces 5 s with it. Across a gap the triangles are long and thin,
-and the raster of such a triangle seems to cost what its box does.
+raster; in four pieces 5 s with it. The raster has 1.9 million cells, most of
+them in the gaps, where the triangles are long and thin: the walk to the
+triangle of a cell is long there, some 0.1 ms, as `Locator` of `lasr-algo` says
+of itself.
 
 ### Small chunks, small files, and a chunk beyond the budget
 
