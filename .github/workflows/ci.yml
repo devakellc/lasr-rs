@@ -1,13 +1,23 @@
-# Continuous integration of plan 2.5, on every pull request and on pushes to
-# main. A push to a branch with an open pull request would otherwise run
-# everything twice. The toolchain comes from rust-toolchain.toml, installed by
-# the rustup of the hosted runners.
+# Continuous integration of plan 2.5. Its minutes are billed, those of macOS at
+# ten times the price of Linux, so it runs once for a pull request, when that is
+# ready to be merged: a draft runs nothing, and neither does a change of
+# documents alone, which the checks on the development machine cover. A push to
+# main runs it only for the files that the caches depend on, since pull requests
+# can restore the caches of main and not those of each other; what else is merged
+# was tested as it is before. By hand, for a branch that needs it earlier:
+#   gh workflow run ci.yml --ref <branch>
+# The toolchain comes from rust-toolchain.toml, installed by the rustup of the
+# hosted runners.
 name: CI
 
 on:
   push:
     branches: [main]
+    paths: [Cargo.lock, rust-toolchain.toml, .github/workflows/ci.yml]
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,6 +35,7 @@ env:
 jobs:
   lint:
     name: Format and lints
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -40,8 +51,11 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-${{ github.job }}-${{ matrix.part }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-${{ github.job }}-${{ matrix.part }}-
+          # The number goes up when what is built changes without the two files,
+          # as with the debug information above: a cache that is found is not
+          # saved again.
+          key: ${{ runner.os }}-${{ github.job }}-2-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-${{ github.job }}-2-
       - run: rustup toolchain install
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -63,6 +77,7 @@ jobs:
 
   fixtures:
     name: Synthetic fixtures
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -74,54 +89,28 @@ jobs:
       - run: python3 fuzz/seeds.py --check
       - run: python3 fuzz/targets.py check
 
-  # `cargo test --workspace`, with and without the default features, on each
-  # platform. The parts run side by side, since together they take a quarter of
-  # an hour and more on Windows; tools/ci/tests.py cuts its two halves in two
-  # again.
   test:
-    name: Test on ${{ matrix.name }}, ${{ matrix.part }}
+    name: Test on ${{ matrix.name }}
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: Linux x86-64
-            part: default
-            os: ubuntu-latest
-            run: cargo test --workspace
-          - name: Linux x86-64
-            part: no-default
-            os: ubuntu-latest
-            run: cargo test --workspace --no-default-features
-          - name: macOS arm64
-            part: all
-            os: macos-latest
-            run: cargo test --workspace && cargo test --workspace --no-default-features
-          - name: Windows x86-64
-            part: default-slow
-            os: windows-latest
-            run: python tools/ci/tests.py slow
-          - name: Windows x86-64
-            part: default-rest
-            os: windows-latest
-            run: python tools/ci/tests.py rest
-          - name: Windows x86-64
-            part: no-default-slow
-            os: windows-latest
-            run: python tools/ci/tests.py slow --no-default-features
-          - name: Windows x86-64
-            part: no-default-rest
-            os: windows-latest
-            run: python tools/ci/tests.py rest --no-default-features
+          - { name: Linux x86-64, os: ubuntu-latest }
+          - { name: macOS arm64, os: macos-latest }
+          - { name: Windows x86-64, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - *checkout
       - *cache
       - run: rustup toolchain install
-      - run: ${{ matrix.run }}
+      - run: cargo test --workspace
+      - run: cargo test --workspace --no-default-features
 
   linux-arm64:
     name: Check Linux arm64 without remote
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -132,6 +121,7 @@ jobs:
 
   deny:
     name: cargo deny
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
