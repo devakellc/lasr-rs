@@ -1,0 +1,97 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "4058b69d2f5b"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "f117ea99d32b"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "@OUT@/max.tif",
+      "res": 1.0,
+      "uid": "251bda0e3267",
+      "window": 1.0
+    },
+    {
+      "algoname": "focal",
+      "connect": "251bda0e3267",
+      "filter": [],
+      "fun": "mean",
+      "output": "@OUT@/mean.tif",
+      "size": 5.0,
+      "uid": "1c7342192182"
+    },
+    {
+      "algoname": "focal",
+      "connect": "251bda0e3267",
+      "filter": [],
+      "fun": "median",
+      "output": "@OUT@/median.tif",
+      "size": 5.0,
+      "uid": "d947e749eb08"
+    },
+    {
+      "algoname": "focal",
+      "connect": "251bda0e3267",
+      "filter": [],
+      "fun": "sum",
+      "output": "@OUT@/sum.tif",
+      "size": 5.0,
+      "uid": "78a046a5bff4"
+    },
+    {
+      "algoname": "focal",
+      "connect": "251bda0e3267",
+      "filter": [],
+      "fun": "min",
+      "output": "@OUT@/lowest.tif",
+      "size": 5.0,
+      "uid": "598d21135f45"
+    },
+    {
+      "algoname": "focal",
+      "connect": "251bda0e3267",
+      "filter": [],
+      "fun": "max",
+      "output": "@OUT@/highest.tif",
+      "size": 5.0,
+      "uid": "5a8ed7e5ec2a"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
