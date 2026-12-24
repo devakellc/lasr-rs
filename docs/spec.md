@@ -3928,10 +3928,10 @@ pub trait StreamingStage: Stage {
 ```
 
 - **EN-29.** A stage with a `filter` applies its operation to the points that
-  match and leaves the others untouched. Two stages use the filter
-  differently: the reader keeps the points that match and drops the others;
-  the stage `filter` (`delete_points`) deletes the points that match, and
-  with no condition it deletes every point. Points are also removed by the
+  match and leaves the others untouched. Three stages use the filter
+  differently: the reader and `filter_grid` drop the points that do not match
+  (FX-19); the stage `filter` (`delete_points`) deletes the points that match,
+  and with no condition it deletes every point. Points are also removed by the
   `sampling_*` stages and by `filter_grid`.
 - **EN-30.** An ordered sink receives pieces keyed by the place of the chunk in
   the order of chunks, which unlike its index (DM-17, EN-12) has no gaps and is
@@ -4407,8 +4407,9 @@ added (FX-16).
 
 The stages `sampling_voxel`, `sampling_pixel`, `sampling_poisson`,
 `filter_grid`, `classify_with_ivf` and `sort` work on the points that their
-filter matches; the others neither count nor change (EN-29), but for `sort`,
-which has no filter. Points that go are marked (DM-10).
+filter matches. The others do not count, and stay as they are but for
+`filter_grid`, which deletes them (EN-29). `sort` has no filter. Points that go
+are marked (DM-10).
 
 - **FX-17.** Voxels and cells lie on whole multiples of their size, from the
   origin of the coordinates and not from the box of the points, so that a point
@@ -4439,10 +4440,11 @@ which has no filter. Points that go are marked (DM-10).
   each cell, and `sampling_pixel` with `max` or `min` that with the highest or
   lowest value of `use_attribute`; of equal ones the first in the cloud, as in
   lasR. A value that is not a number is kept only where a cell has no number.
-  The points that the filter rejects stay (EN-29; lasR's `filter_grid` removes
-  them, V314, OQ-272). The buffer need is the size. The result does not depend
-  on how the run is cut, but where equal points come from two files that two
-  chunks read in another order.
+  `filter_grid` also deletes the points that its filter leaves out, as in lasR
+  (OQ-272): of the 73,403 points of `Topography.las` 2,578 remain with a filter
+  for ground, all of class 2. `sampling_pixel` keeps them. The buffer need is
+  the size. The result does not depend on how the run is cut, but where equal
+  points come from two files that two chunks read in another order.
 - **FX-20.** `sampling_poisson` looks at the points in the order of FX-18 and
   keeps each that is not nearer than `distance` to one kept before, in space:
   `(x − x')² + (y − y')² + (z − z')² < distance²` in `f64`, so that two at
@@ -4462,14 +4464,15 @@ which has no filter. Points that go are marked (DM-10).
   itself do not count, as in lasR's code; its manual speaks of the points in 27
   voxels. The buffer need is `2 × max(res_x, res_y)`: the voxels around a point
   reach up to that (lasR asks for half of it, V315).
-- **FX-22.** `sort` puts the points in the order of cells of 50 units (OQ-273),
-  row by row from the north and in each from the west, those of a cell in the
-  order of the cloud, as in lasR. It needs no buffer. It is no way to make files
-  small: with LASzip 10 million points of a benchmark tile in the order of the
-  file, which is one of tiles already, take 52.3 MB, sorted 52.7, by cells of 10
-  54.5, by time 57.5 and shuffled 139.3; and `bcts_1` 2.23, 2.29, 2.44, 2.07 and
-  6.64 MB. It is worth its time for points in no order. A COPC file written by
-  lasR has the same size whatever the order (67.3 to 67.4 MB).
+- **FX-22.** `sort` puts the points in the order of cells of 50 m, converted to
+  the unit of the CRS (V316, OQ-273), row by row from the north and in each from
+  the west, those of a cell in the order of the cloud, as in lasR. It needs no
+  buffer. It is no way to make files small: with LASzip 10 million points of a
+  benchmark tile in the order of the file, which is one of tiles already, take
+  52.3 MB, sorted 52.7, by cells of 10 54.5, by time 57.5 and shuffled 139.3;
+  and `bcts_1` 2.23, 2.29, 2.44, 2.07 and 6.64 MB. It is worth its time for
+  points in no order. A COPC file written by lasR has the same size whatever the
+  order (67.3 to 67.4 MB).
 
 ## 8. Stage catalogue
 
@@ -5269,9 +5272,8 @@ v0.23 did not change how lasR reads EPT tiles.
 | V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
 | V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both, but none, with a warning, when no chunk gives a point and one failed (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
 | V313 | A voxel is counted from the box of the points, with a plain `floor`: with sides of 0.1 m, of 400 points in steps of 0.05 m, two in each voxel, the pairs from 0.4 m on were put together otherwise (kept 8, 11, 13, 14, 16), which depends on the box. For the cells of `filter_grid` and `sampling_pixel`, a point on the outer east or south line of the box of the points falls in the cell before it: two points at x = −1.5 and −1.0 with cells of 1 m are in one cell, and in two when a third lies at −0.2 (all run in the reference image) | Whole multiples of the size, a point on a side or line always on the same side of it (FX-17) | A point is in the same voxel whatever else is read |
-| V314 | `filter_grid` removes the points that its filter rejects. The sampling stages did so too until lasR called it a bug and changed it (its NEWS) | They stay (FX-19, OQ-272) | EN-29 |
 | V315 | Chunks do not agree near their edges. `sampling_voxel` at 5 m on `Topography.las` leaves 190 voxels with several points and 202 with none in chunks of 47 m, and one point in each of the 7,864 in one chunk; `classify_with_ivf` at 2 m finds 2,340 points isolated instead of 2,297, since its buffer is one voxel | One point in each voxel with one seed for the run (FX-18, OQ-270); a buffer of two voxels, and 2,297 points (FX-21) | A chunked run equals an unchunked one |
-| V316 | The cells of `sort` have 50 times the metres of a unit as their side: 15.24 feet, not 164, for a CRS in feet; 50 degrees for a geographic one (run in the reference image) | The size is an argument of the kernel, 50 units by default (FX-22, OQ-273) | The factor goes the wrong way |
+| V316 | The cells of `sort` have 50 times the metres of a unit as their side: 15.24 feet, not 164, for a CRS in feet; 50 degrees for a geographic one (run in the reference image) | 50 m in the unit of the CRS, 164.04 feet (FX-22; OQ-273 for a geographic one) | The factor goes the wrong way |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5460,8 +5462,8 @@ they stay cheap:
 | OQ-269 | The cell of a point on the outer east or south line of the data in `filter_grid` and `sampling_pixel`. (a) As built: a cell of its own, beyond the line, whatever else is read. (b) As lasR and DM-29 have it for a raster: the last cell before the line, the line being that of the grid of the run, never that of a chunk; the stage then needs that grid, and a rule for the points beyond it (DM-24). With (a) a tile whose south edge is on a line keeps up to one point more for each column than lasR, and than the merged raster of the same size has cells there. Recommendation: (a) | Phase 3c |
 | OQ-270 | The random order of the sampling stages. The seeds: (a) one for the run, the order being made from the coordinates of the points, so that all chunks agree on a voxel they share (FX-18), and EN-41 says so for these stages; (b) as EN-41 says now, one for each chunk: a voxel across an edge then keeps no, one or several points (V315). What `shuffle_size` means: (i) as built: 0 is the order of the cloud and any other number a random order of all points; (ii) random within pieces of that many points, as in lasR, which keeps points from the start of the file more often and makes the order depend on the chunk. Its default when the key is absent is 10,000 in lasR, whose R functions write 0 for `sampling_poisson` and the largest number for the others. The coordinates are those of the source where the engine has them, since those converted (DM-14) can differ between chunks. Recommendation: (a) and (i) | Phase 3c |
 | OQ-271 | The buffer of `sampling_poisson`. Measured on `Topography.las` in chunks of 47 m at 5 m, points that differ from those of one chunk, of 3,738 kept: in a random order with one seed 889 without a buffer, 126 with one of 1 distance, 4 with 2, none with 3, 5 and 8; at 2 m, of 21,587: 1,027, 57, 3 and none. With a seed for each chunk 6,830, and some 200 points too near to another, whatever the buffer. In the order of the cloud it settles slowly or not at all: with 8 distances 4,864 points still differ at 5 m, where 4,669 are kept, and 198 are too near to another; at 2 m 248 differ, of 23,780. Options: (a) 1 distance, as in lasR; (b) 5 distances in a random order, with (a) of OQ-270, and 1 in the order of the cloud; (c) refuse the order of the cloud for a run in several chunks. Recommendation: (b), and a warning for a run in several chunks in the order of the cloud, which R's `sampling_poisson` asks for | Phase 3c |
-| OQ-272 | What `filter_grid` does with the points that its filter rejects. (a) They stay, as EN-29 says, as in the sampling stages, and as lasR's manual says of every filter. (b) They go, as in lasR at the reference commit (V314): the title of its manual page is "Select highest or lowest points", and a pipeline that filters with `Classification == 2` to get the lowest ground points gets all others as well with (a). The kernel serves both. Recommendation: (a), with a warning of the difference when the stage has a filter | Phase 3c |
-| OQ-273 | The side of the cells of `sort`: (a) 50 units of the CRS, as built; (b) 50 m in the unit of the CRS, 164.04 feet, which needs the unit from the WKT; (c) as lasR, 15.24 feet (V316). It changes the order of the points and not much else (FX-22). Recommendation: (a) | Phase 3c |
+| OQ-272 | What `filter_grid` does with the points that its filter leaves out: (a) they stay, as in the sampling stages, and as lasR's manual says of every filter; (b) they go, as in lasR at the reference commit. Settled on 2026-12-24 with the review of the plan of the terrain stages: (b), in FX-19 and EN-29 | Answered |
+| OQ-273 | The side of the cells of `sort`. Settled on 2026-12-24 with the review of the plan of the terrain stages: 50 m converted to the unit of the CRS, 164.04 feet (FX-22, V316). Left open: a geographic CRS, whose unit is an angle: (a) 50 m along the equator, 0.00045 degrees; (b) 50 degrees, as lasR, which sorts nothing; and a cloud without a CRS or with an unknown unit: (i) metres are assumed; (ii) an error. It changes the order of the points and nothing else. Recommendation: (a) and (i) | Phase 3c |
 
 ## 15. References
 
@@ -7369,4 +7371,5 @@ P3c-1a, the kernels on voxels and cells (2026-12-24):
   `sampling_pixel`, `sampling_poisson`, `filter_grid`, `classify_with_ivf` and
   `sort` do to one cloud, what decides between equal points, and which buffer
   each needs.
-- New: V313 to V316, and OQ-269 to OQ-273.
+- EN-29 names `filter_grid` among the stages that use their filter differently.
+- New: V313, V315 and V316, and OQ-269 to OQ-273, of which OQ-272 is answered.

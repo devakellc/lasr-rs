@@ -13,10 +13,12 @@ use crate::cells::{CellError, Cells, Coordinates, Lattice};
 use crate::mask::Mask;
 use crate::removal::WORK;
 
-/// The side of the cells of lasR's `sort`, in metres.
+/// The side of the cells of the stage `sort`, in metres. The caller converts it
+/// to the unit of the CRS: 164.04 for feet, where lasR takes 15.24 (FX-22).
 pub const CELL: f64 = 50.0;
 
-/// The order of all points by cells of side `size`, those of DM-28 and DM-29:
+/// The order of all points by cells of side `size`, in the unit of the
+/// coordinates ([`CELL`] is in metres), those of DM-28 and DM-29:
 /// row by row from the north, each from the west, and the points of a cell in
 /// the order of the cloud. Element `i` is the point that comes to place `i`,
 /// for [`reorder`]. Sorting twice changes nothing more.

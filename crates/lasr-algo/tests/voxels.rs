@@ -570,7 +570,8 @@ fn what_lasr_keeps() {
                     };
                     let gone =
                         sampling::grid(&coordinates, points_in, number("res"), keep).unwrap();
-                    // lasR's removes the points that its filter rejects too.
+                    // What the caller does: the points that the filter leaves
+                    // out go too (FX-19).
                     Ok(Mask::from_fn(n, |i| {
                         gone.contains(i) || !points_in.contains(i)
                     }))

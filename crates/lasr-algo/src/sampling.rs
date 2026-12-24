@@ -4,7 +4,8 @@
 //!
 //! Each function takes the points that the filter of the stage matches, and
 //! gives those that go, for [`mark_removed`](crate::removal::mark_removed).
-//! The others are neither looked at nor removed (EN-29). A result is the same
+//! The others are not looked at and not in the result: they stay with the stages
+//! `sampling_*`, and the caller of [`grid`] removes them too (FX-19). A result is the same
 //! for any number of threads (EN-40).
 //!
 //! Ported from lasR at the reference commit `c16f7aa9`, tag `v0.23` (GPL-3.0):
@@ -146,6 +147,10 @@ pub fn pixels(
 /// The points of `points` that go when each cell keeps its lowest or its
 /// highest one, of equal ones the first in the cloud: the stage `filter_grid`.
 /// It is [`pixels`] for Z.
+///
+/// The stage also deletes the points that its filter leaves out, as in lasR
+/// (FX-19). They are not in the result: the caller marks those that are not in
+/// `points` as removed as well.
 ///
 /// # Errors
 ///
