@@ -19,7 +19,7 @@ use lasr_engine::reads::{ReadPlan, ReadSettings, Reader};
 use lasr_engine::run::TileTimes;
 use lasr_engine::runner::{self, Error, Ordered, OrderedSink, Pool, Runner, Spill, WAITING_MEMORY};
 use lasr_engine::write_las::{
-    ChunkWriter, LasFile, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas,
+    ChunkWriter, CopcMemory, LasFile, LasOutput, LasOutputs, LasPiece, MergedEnd, MergedLas,
 };
 use lasr_io::{ByteSources, Catalog, Environment, HttpSettings, LocalFile, las};
 use serde_json::Value;
@@ -76,6 +76,8 @@ pub struct How<'a> {
     pub keep_going: bool,
     /// The memory for the pieces that wait, beside the file for others.
     pub waiting: u64,
+    /// That of a COPC file.
+    pub copc: CopcMemory,
     pub before: Before<'a>,
     /// The chunk and the batch before which, after `before`, the chunk waits until the
     /// runner has stopped it, which looks for a signal now and then.
@@ -92,6 +94,7 @@ impl Default for How<'_> {
             batch: None,
             keep_going: false,
             waiting: WAITING_MEMORY,
+            copc: CopcMemory::default(),
             before: &|_, _| Ok(()),
             until_stopped: None,
             change: &|cloud| cloud,
@@ -221,7 +224,9 @@ fn run_planned(
         stages.iter().map(|&s| outputs.merged(s)).collect();
     let mut merged = Vec::new();
     for file in &planned {
-        let new = |file: &&Arc<LasFile<'_>>| MergedLas::create(file, &files);
+        let new = |file: &&Arc<LasFile<'_>>| {
+            MergedLas::create_within(file, &files, how.copc, how.keep_going)
+        };
         merged.push(
             file.as_ref()
                 .map(new)
@@ -273,10 +278,13 @@ fn run_planned(
         for (stage, writer) in merged.into_iter().enumerate() {
             let Some(writer) = writer else { continue };
             let end = writer
-                .finish(done.points[stage])
+                .finish(done.points[stage], &pool, &|| Ok(()))
                 .map_err(|e| e.to_string())?;
             let warning = match end {
-                MergedEnd::Ready(ready) => ready.commit().map_err(|e| e.to_string())?,
+                MergedEnd::Ready(ready) => {
+                    done.warnings.extend(ready.warning().map(|w| w.to_string()));
+                    ready.commit().map_err(|e| e.to_string())?
+                }
                 MergedEnd::NotWritten(warning) => Some(warning),
             };
             done.warnings.extend(warning.map(|w| w.to_string()));
@@ -314,7 +322,10 @@ fn of_chunk(
             (Some((file, sink)), _) => {
                 Some((ChunkWriter::new(Arc::clone(file)), LasOutput::Run(sink)))
             }
-            (None, Some(file)) => Some((ChunkWriter::new(file), LasOutput::Chunk(files))),
+            (None, Some(file)) => {
+                let writer = ChunkWriter::within(file, how.copc);
+                Some((writer, LasOutput::Chunk(files)))
+            }
             // A chunk that does not come to the stage.
             (None, None) => None,
         };

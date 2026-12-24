@@ -42,15 +42,25 @@ impl Spill {
 
 /// The place of a piece in the file.
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Extent {
+pub(crate) struct Extent {
     start: u64,
     length: usize,
+}
+
+impl Extent {
+    pub(crate) fn start(&self) -> u64 {
+        self.start
+    }
+
+    pub(crate) fn length(&self) -> usize {
+        self.length
+    }
 }
 
 /// What of the file is in use. A place that was given back is used again, so
 /// that the file does not grow to the size of the output.
 #[derive(Debug, Default)]
-pub(super) struct Space {
+pub(crate) struct Space {
     /// The places given back below `end`, their starts and lengths: none
     /// touches another or the end.
     free: BTreeMap<u64, u64>,
@@ -60,7 +70,7 @@ pub(super) struct Space {
 impl Space {
     /// The first place of `length` bytes that is free, in a file of at most
     /// `most`.
-    pub(super) fn take(&mut self, length: usize, most: u64) -> Option<Extent> {
+    pub(crate) fn take(&mut self, length: usize, most: u64) -> Option<Extent> {
         let wanted = length as u64;
         let found = self.free.iter().find(|&(_, &held)| held >= wanted);
         let start = if let Some((&start, &held)) = found {
@@ -77,7 +87,7 @@ impl Space {
         Some(Extent { start, length })
     }
 
-    pub(super) fn give_back(&mut self, extent: &Extent) {
+    pub(crate) fn give_back(&mut self, extent: &Extent) {
         let (mut start, mut length) = (extent.start, extent.length as u64);
         if length == 0 {
             return;

@@ -333,9 +333,9 @@ pub(super) fn rasters(
             });
         }
         let mut crs = None;
-        for taker in plan.takers(index) {
-            let makes = plan.pipeline.stages()[taker].operation().links().makes;
-            if makes == Some(ProductKind::Raster)
+        for taker in plan.pipeline.takers(index) {
+            let links = plan.pipeline.stages()[taker].operation().links();
+            if (links.makes == Some(ProductKind::Raster) || links.at_end)
                 && let Some(reason) = file.grid().beside()
             {
                 return Err(ReadError::RasterGrid {
@@ -480,11 +480,15 @@ fn timed_stages(plan: &ReadPlan<'_>) -> (Vec<TimedWriter>, Option<usize>) {
             keep_buffer,
             pdrf,
             gps_time_type: None,
+            copc,
             ..
         } = stage.operation()
-            && pdrf
-                .and_then(PointFormat::new)
-                .is_none_or(PointFormat::has_gps_time)
+            // The formats of a COPC file all have times, whatever `pdrf` they are
+            // promoted from (IO-69).
+            && (copc.is_some()
+                || pdrf
+                    .and_then(PointFormat::new)
+                    .is_none_or(PointFormat::has_gps_time))
         {
             writers.push(TimedWriter {
                 stage: index,
@@ -891,7 +895,7 @@ pub(super) fn outputs(
         let output = stage.output().filter(|_| stage.operation().takes_output());
         if let Some(output) = output {
             let owner = name(plan.pipeline, index);
-            let is_raster = stage.operation().makes_raster();
+            let is_raster = !matches!(stage.operation(), Operation::WriteLas { .. });
             let is_vrt = Path::new(output)
                 .extension()
                 .is_some_and(|end| end.eq_ignore_ascii_case("vrt"));

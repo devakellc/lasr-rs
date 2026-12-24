@@ -468,7 +468,7 @@ fn every_option_is_taken_and_nothing_is_written() {
     // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
     // I/O layer, which local files do not use (EN-23). The rest is for what waits at
     // the file.
-    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920}"#;
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920,"ending":0,"scratch":0}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
@@ -720,6 +720,48 @@ fn a_run_takes_the_memory_that_its_plan_says() {
     assert!(found[1].0 > found[0].0, "{found:?}");
     assert!(found[2].1 < found[0].1, "{found:?}");
     assert!(found[3].0 > found[0].0, "{found:?}");
+}
+
+/// EN-17, EN-23: what the run takes when the chunks are gone, to write its rasters, and
+/// what they take on the disk are in the plan, and both follow the budget.
+#[test]
+fn a_plan_tells_what_the_rasters_take_at_the_end() {
+    let scratch = Scratch::new();
+    let raster = |res: f64, output: &str| {
+        format!(
+            r#", {{"algoname": "rasterize", "uid": "r", "res": {res}, "window": {res},
+            "method": ["max"], "output": "{output}"}}"#
+        )
+    };
+    let cog = r#", {"algoname": "write_cog", "connect": "r", "output": "never-made/c.tif"}"#;
+    let plan = |stages: &str, more: &[&str]| {
+        let file = scratch.write("p.json", pipeline(WEST, stages));
+        let budget = ["--memory", "100M", "--threads", "1"];
+        let (status, out, error) = run(&[&["plan", &file], &budget[..], more].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        out
+    };
+    for (stages, ends, spills) in [
+        (raster(1.0, "never-made/*_a.tif"), false, false),
+        (raster(1.0, "never-made/a.tif"), true, false),
+        (raster(1.0, "") + cog, true, false),
+        (raster(0.005, "never-made/a.tif"), true, true),
+        (raster(0.005, "") + cog, true, true),
+    ] {
+        let found: serde_json::Value = serde_json::from_str(&plan(&stages, &["--json"])).unwrap();
+        let memory = |name: &str| found["memory"][name].as_u64().unwrap();
+        assert_eq!(memory("ending") > 0, ends, "{stages}");
+        assert_eq!(memory("scratch") > 0, spills, "{stages}");
+        assert!(memory("ending") <= memory("chunks"), "{stages}");
+        let text = plan(&stages, &[]);
+        let told = |what: &str| text.contains(what);
+        assert_eq!(
+            told(" to write rasters, after the last chunk\n"),
+            ends,
+            "{text}"
+        );
+        assert_eq!(told(" on the disk at most\n"), spills, "{text}");
+    }
 }
 
 /// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,

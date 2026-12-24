@@ -1,7 +1,7 @@
 //! The files that the `write_las` stages of a run write, from what is known
 //! before it reads a point.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -9,16 +9,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use lasr_algo::{Descriptors, StageFilter};
 use lasr_core::cloud::{GpsTimeType, Header};
 use lasr_core::{Crs, Schema};
+use lasr_io::copc::CopcPlan;
 use lasr_io::las::{LasContent, LasOptions, LasPlan, TimedSource};
 use lasr_io::{
     ByteSource, ByteSources, Catalog, Location, MAX_WARNINGS_PER_KIND, Warning, WarningKind,
 };
 
+use super::copc::{CopcFile, CopcMemory, Expected, LEAST_MEMORY};
 use super::write::BUFFER;
 use super::{WriteError, WriteWarning};
 use crate::describe::replaces_gps_times;
 use crate::output::OutputPath;
-use crate::pipeline::{Operation, Pipeline, Stage, StageName};
+use crate::pipeline::{CopcOptions, Operation, Pipeline, Stage, StageName};
 use crate::plan::Chunk;
 use crate::reads::{self, ReadPlan};
 use crate::run::TileTimes;
@@ -62,6 +64,8 @@ impl Times {
 #[derive(Clone, Debug)]
 pub struct LasFile<'c> {
     pub(super) plan: LasPlan,
+    /// What it is beside a LAZ file, for a COPC file.
+    pub(super) copc: Option<CopcFile>,
     pub(super) path: OutputPath,
     /// The condition of the stage, `None` for every point.
     pub(super) filter: Option<&'c StageFilter>,
@@ -124,17 +128,18 @@ pub struct LasMemory {
     /// than the records that a chunk can give.
     pub chunk: u64,
     /// For each point of a chunk that runs (EN-24): the point, which is gathered,
-    /// and its record, which waits for the one before it.
+    /// and its record, which waits for the one before it; and what a COPC file of the
+    /// chunk takes for it (IO-66).
     pub point: u64,
     /// The most that a chunk takes so: the points of as many runs as it encodes at
     /// once ([`Chunk::batches`](crate::runner::Chunk::batches)). No more than for
     /// all points of the sources of the chunk that has the most, where the files
-    /// themselves count them.
+    /// themselves count them. With it the most that a COPC file of the chunk takes.
     pub at_most: u64,
 }
 
 /// What waits of the points of a chunk for one stage.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Waiting {
     /// The bytes of a point and of its record, and those of the record.
     bytes: u64,
@@ -143,6 +148,8 @@ struct Waiting {
     run: u64,
     /// The most points that a chunk can give.
     most: u64,
+    /// A COPC file that the stage writes.
+    copc: Option<CopcFile>,
 }
 
 /// What the files of one kind are written from.
@@ -163,6 +170,7 @@ struct Writer<'c> {
     keep_buffer: bool,
     version: Option<u8>,
     pdrf: Option<u8>,
+    copc: Option<&'c CopcOptions>,
     stated: Option<GpsTimeType>,
     filter: Option<&'c StageFilter>,
     /// The CRS of the points there.
@@ -251,6 +259,7 @@ impl<'c> LasOutputs<'c> {
                     version,
                     pdrf,
                     gps_time_type,
+                    copc,
                 } => {
                     let output = crate::output::OutputName::of_las(
                         self.name(index),
@@ -262,6 +271,7 @@ impl<'c> LasOutputs<'c> {
                         keep_buffer: *keep_buffer,
                         version: *version,
                         pdrf: *pdrf,
+                        copc: copc.as_deref(),
                         stated: *gps_time_type,
                         filter: stage.filter().of_stage().filter(|f| !f.is_empty()),
                         crs: crs.clone(),
@@ -402,7 +412,7 @@ impl<'c> LasOutputs<'c> {
                 let file = self.file(reads, writer, *kind, chunk, path);
                 let failed = file.is_err();
                 let small = file.map(|(file, schema_bytes)| {
-                    let kept = writer.is_merged.then(|| file.clone());
+                    let kept = (writer.is_merged || file.copc.is_some()).then(|| file.clone());
                     (Told::of(&file), sizes(&file, schema_bytes), kept)
                 });
                 done.push((at, small));
@@ -444,7 +454,10 @@ impl<'c> LasOutputs<'c> {
             held.record = held.record.max(record);
             held.run = held.run.max(run);
             if let Some(file) = file {
-                self.merged.insert(stage, Arc::new(file));
+                held.copc = held.copc.or_else(|| file.copc.clone());
+                if file.is_merged {
+                    self.merged.insert(stage, Arc::new(file));
+                }
             }
         }
         if stated.is_some() && !kinds.is_empty() && !timed {
@@ -489,29 +502,40 @@ impl<'c> LasOutputs<'c> {
             pdrf: writer.pdrf,
             compressed: path.name().to_ascii_lowercase().ends_with(".laz"),
         };
-        let plan = LasPlan::new(
-            &options,
-            &LasContent {
-                location: &location,
-                schema: &content.schema,
-                crs: writer.crs.as_ref(),
-                header: &content.header,
-                source: Some(Arc::clone(&content.source)),
-                extended_source: kind.extended_source,
-                single_source: kind.single_source,
-                timed_sources: &content.timed,
-                most_points: kind.many.then_some(u64::MAX),
-                changed: &writer.changed,
-            },
-        );
-        let plan = plan.map_err(|error| WriteError::Refused {
+        let las = LasContent {
+            location: &location,
+            schema: &content.schema,
+            crs: writer.crs.as_ref(),
+            header: &content.header,
+            source: Some(Arc::clone(&content.source)),
+            extended_source: kind.extended_source,
+            single_source: kind.single_source,
+            timed_sources: &content.timed,
+            most_points: kind.many.then_some(u64::MAX),
+            changed: &writer.changed,
+        };
+        let refused = |error| WriteError::Refused {
             stage: writer.name.clone(),
             error: Box::new(error),
-        })?;
+        };
+        let copc = match writer.copc {
+            Some(asked) => Some(CopcFile {
+                plan: CopcPlan::new(&options, &las).map_err(refused)?,
+                options: *asked,
+                coordinates: content.schema.coordinates(),
+                expected: self.expected(reads, writer, chunk),
+            }),
+            None => None,
+        };
+        let plan = match &copc {
+            Some(copc) => copc.plan.las().clone(),
+            None => LasPlan::new(&options, &las).map_err(refused)?,
+        };
         let columns = content.schema.attributes().iter();
         let width = columns.map(|a| a.storage().size() as u64).sum::<u64>() + 1;
         let file = LasFile {
             plan,
+            copc,
             path: path.clone(),
             filter: writer.filter,
             keep_buffer: writer.keep_buffer,
@@ -519,6 +543,47 @@ impl<'c> LasOutputs<'c> {
             times: content.times,
         };
         Ok((file, width))
+    }
+
+    /// The points of a COPC file as the headers of its sources have them, those of
+    /// the chunk or of the run: `None` when they do not say, or when a stage before it
+    /// moves points. What removes some is not looked at.
+    fn expected(
+        &self,
+        reads: &ReadPlan<'_>,
+        writer: &Writer<'_>,
+        chunk: &Chunk,
+    ) -> Option<Expected> {
+        if (0..writer.stage).any(|stage| self.pipeline.moves_by(stage).is_some()) {
+            return None;
+        }
+        let mut from = BTreeSet::new();
+        if writer.is_merged {
+            for chunk in reads.chunks().iter() {
+                if Self::reaches(reads, writer, &chunk) {
+                    from.extend(Self::receives(writer, &chunk));
+                }
+            }
+        } else {
+            from.extend(Self::receives(writer, chunk));
+        }
+        let each = from.into_iter().map(|index| {
+            let source = &self.catalog.sources()[index];
+            let (plane, [low, high]) = (source.bounds(), source.z()?);
+            Some(Expected {
+                points: source.point_count().filter(|_| source.ept().is_none())?,
+                bounds: [
+                    plane.xmin(),
+                    plane.ymin(),
+                    low,
+                    plane.xmax(),
+                    plane.ymax(),
+                    high,
+                ],
+            })
+        });
+        let all: Option<Vec<Expected>> = each.collect();
+        all?.into_iter().reduce(Expected::and)
     }
 
     /// What the files of a kind are written from, made unless it is kept.
@@ -631,8 +696,9 @@ impl<'c> LasOutputs<'c> {
         &self.warnings
     }
 
-    /// What the stage at a place takes in a run with so many threads.
-    pub fn memory(&self, stage: usize, threads: usize) -> LasMemory {
+    /// What the stage at a place takes in a run with so many threads and this
+    /// budget.
+    pub fn memory(&self, stage: usize, threads: usize, budget: u64) -> LasMemory {
         let threads = threads as u64;
         let at = self.writers.iter().position(|writer| writer.stage == stage);
         let Some((at, waiting)) = at.and_then(|at| Some((at, self.waiting.get(at)?))) else {
@@ -651,11 +717,32 @@ impl<'c> LasOutputs<'c> {
             // What of the buffer was not written to takes no memory.
             chunk = buffer.min(waiting.most.saturating_mul(waiting.record));
         }
+        let mut point = waiting.bytes;
+        let mut at_most = runs.min(waiting.most).saturating_mul(waiting.bytes);
+        if let Some(copc) = &waiting.copc {
+            let is_merged = self.merged.contains_key(&stage);
+            let share = CopcMemory::of(budget, is_merged);
+            if is_merged {
+                let most = copc.expected.map(|expected| expected.points);
+                let (coming, _) = copc.memory(share, most);
+                // The rest is done after the last chunk, whose memory is free then, with
+                // what the budget leaves.
+                let after = LEAST_MEMORY
+                    .saturating_add(copc.encoding_memory(threads, most.unwrap_or(u64::MAX)));
+                run = run.saturating_add(coming);
+                run = run.saturating_add(after.saturating_sub(budget / 2));
+            } else {
+                let (coming, sampling) = copc.memory(share, Some(waiting.most));
+                point = point.saturating_add(copc.point_memory());
+                at_most = at_most.saturating_add(coming).saturating_add(sampling);
+                run = run.saturating_add(copc.encoding_memory(threads, u64::MAX));
+            }
+        }
         LasMemory {
             run,
             chunk,
-            point: waiting.bytes,
-            at_most: runs.min(waiting.most).saturating_mul(waiting.bytes),
+            point,
+            at_most,
         }
     }
 }

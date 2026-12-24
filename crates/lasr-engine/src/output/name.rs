@@ -107,6 +107,11 @@ fn next_tag(text: &str) -> Option<(Range<usize>, Tag)> {
         })
 }
 
+/// Whether a name has a tag, and so stands for one file for each chunk.
+pub(crate) fn has_tag(text: &str) -> bool {
+    next_tag(text).is_some()
+}
+
 /// A coordinate in a name: the nearest integer, halves away from zero, as
 /// `std::llround` gives it to lasR.
 fn rounded(value: f64) -> String {
@@ -220,7 +225,7 @@ impl OutputName {
 
     /// Whether each chunk has a file of its own.
     pub fn is_per_chunk(&self) -> bool {
-        next_tag(&self.text).is_some()
+        has_tag(&self.text)
     }
 
     /// The name as it was given, but for what [`of_las`](Self::of_las) changes.

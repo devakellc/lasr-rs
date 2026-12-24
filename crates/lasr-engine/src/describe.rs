@@ -295,6 +295,10 @@ pub(crate) fn needs_one_chunk(
         let makes = pipeline.stages()[of].operation().links().makes;
         makes == Some(ProductKind::Raster)
     };
+    if links_at_end(pipeline, stage) {
+        // Whoever makes the raster asks for it.
+        return None;
+    }
     let mut before = (0..stage).filter_map(|at| Some((at, pipeline.moves_by(at)?)));
     if is_raster(stage) || pipeline.connection(stage).is_some_and(is_raster) {
         return before.next().map(|(at, _)| (at, OneChunk::Raster));
@@ -302,6 +306,13 @@ pub(crate) fn needs_one_chunk(
     all[stage].buffer?;
     let (at, _) = before.find(|(_, matrix)| !matrix.keeps_distances())?;
     Some((at, OneChunk::Buffer))
+}
+
+/// Whether a stage takes the raster of a run, which was made where the points were then.
+fn links_at_end(pipeline: &Pipeline, stage: usize) -> bool {
+    let links = |of: usize| pipeline.stages()[of].operation().links();
+    let from = pipeline.connection(stage);
+    links(stage).at_end && from.is_some_and(|from| !links(from).of_file)
 }
 
 /// What a stage has one of for each chunk, on which its result depends (D333).
@@ -404,7 +415,8 @@ pub fn describe_with(
     let mut all: Vec<Description> = all
         .map(|(index, stage)| {
             let of_chunk = |maker: usize| !pipeline.stages()[maker].operation().links().of_run;
-            let taken = pipeline.connection(index);
+            let at_end = stage.operation().links().at_end;
+            let taken = pipeline.connection(index).filter(|_| !at_end);
             let mut description = Description::of(stage);
             let is_connected =
                 taken.is_some_and(of_chunk) || (pipeline.is_taken(index) && of_chunk(index));
@@ -421,6 +433,14 @@ pub fn describe_with(
             {
                 let values = CELL * method.names().len() as f64;
                 description.memory.product_per_area = values / (res * res);
+            }
+            if let (Operation::WriteCog { .. }, Some(from)) =
+                (stage.operation(), pipeline.connection(index))
+                && pipeline.stages()[from].operation().links().of_file
+                && let Some([width, height]) = sides(pipeline, from, &cell_of)
+            {
+                // Its cells of the chunk, beside the window of the file.
+                description.memory.per_area = CELL / (width * height);
             }
             if let (true, Operation::RasterizeTriangulation { res }) =
                 (pipeline.is_taken(index), stage.operation())
@@ -448,6 +468,32 @@ pub fn describe_with(
                 if pipeline.is_taken(index) {
                     let values = CELL * bands as f64 + sure;
                     description.memory.product_per_area = values / (res * res);
+                }
+            }
+            if pipeline.taken_at_end(index).is_some() {
+                // The cells of the run are gathered whether it has a file or not.
+                let files = Files::of(stage.output(), true);
+                if let Operation::Rasterize {
+                    res,
+                    window,
+                    method,
+                    ..
+                } = stage.operation()
+                {
+                    if description.loads.is_some() {
+                        description.buffer = Some(buffer(*res, *window, Files::Merged));
+                    }
+                    gathers(&mut description.memory, *res, *window, method);
+                } else if let (Files::None, Operation::RasterizeTriangulation { res }) =
+                    (files, stage.operation())
+                {
+                    description.memory.per_area += (CELL + SURE) / (res * res);
+                } else if let (Files::PerChunk, Some(res)) =
+                    (files, cell(pipeline, index, &cell_of))
+                {
+                    // One patch for the run, and one for the file of the chunk.
+                    let values = CELL * pipeline.band_count(index) as f64;
+                    description.memory.per_area += values / (res * res);
                 }
             }
             if let (Operation::TransformWith { .. }, Some(maker)) = (stage.operation(), taken) {
@@ -618,11 +664,22 @@ fn sides(
         | Operation::ClassifyWithIvf { .. }
         | Operation::Sort { .. }
         | Operation::ClassifyWithCsf { .. }
+        | Operation::WriteCog { .. }
         | Operation::WriteLas { .. } => None,
     };
     let is_raster = operation.links().makes == Some(ProductKind::Raster);
     assert_eq!(cell.is_some(), is_raster, "{}", operation.algoname());
     cell
+}
+
+/// Counts the cells that a chunk of a `rasterize` holds for the raster of the run.
+fn gathers(memory: &mut Memory, res: f64, window: f64, method: &Metrics) {
+    let values = CELL * method.names().len() as f64;
+    // The cells that the square around a point meets, but for those on a line.
+    let met = (window.max(res) / res + 1.0).floor();
+    let met = if window > res { met * met } else { 1.0 };
+    memory.patch_per_area = values / (res * res);
+    memory.patch_per_point = met * (CELL_OF_PATCH + values);
 }
 
 /// A mask of the points: one bit each.
@@ -816,14 +873,7 @@ impl Description {
                     Files::PerChunk => d.memory.per_area = per_area,
                     // One that no stage takes does no work.
                     Files::None => {}
-                    Files::Merged => {
-                        // The cells that the square around a point meets, but for
-                        // those on a line.
-                        let met = (window.max(*res) / res + 1.0).floor();
-                        let met = if *window > *res { met * met } else { 1.0 };
-                        d.memory.patch_per_area = per_area;
-                        d.memory.patch_per_point = met * (CELL_OF_PATCH + values);
-                    }
+                    Files::Merged => gathers(&mut d.memory, *res, *window, method),
                 }
             }
             Operation::RasterizeTriangulation { res } => {
@@ -918,6 +968,10 @@ impl Description {
                 d.attributes.reads = Names::AllBut(BTreeSet::new());
                 d.needs_order = true;
                 d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
+            }
+            Operation::WriteCog { .. } => {
+                d.product = Product::Raster(files);
+                d.result_key = Some("write_cog");
             }
             Operation::SamplingVoxel { res, .. } => {
                 // A random order is made of all three.

@@ -92,11 +92,6 @@ impl Filtered {
         &self.names
     }
 
-    /// The size of the cells, that of the raster that it takes.
-    pub(super) fn res(&self) -> f64 {
-        self.res
-    }
-
     /// How far around a cell the points count for it, all the stages before included.
     pub(super) fn reach(&self) -> f64 {
         self.reach

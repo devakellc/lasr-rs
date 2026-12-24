@@ -27,16 +27,17 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
 - The stages `reader`, `summarise`, `info`, `filter`, `edit_attribute`,
   `add_attribute`, `remove_attribute`, `keep_attributes`, `add_rgb`,
   `remove_rgb`, `set_crs`, `stop_if` and `nothing`; `write_las`, which writes
-  LAS and LAZ files; `rasterize` with metrics, or with the values of
+  LAS, LAZ and COPC files; `rasterize` with metrics, or with the values of
   `triangulate`, to GeoTIFF files and virtual rasters; `filter_grid`,
   `sampling_pixel`, `sampling_poisson` and `sampling_voxel`, which thin points,
   and `sort`; `classify_with_csf` and `classify_with_ptd` for the ground;
   `classify_with_ipf`, `classify_with_ivf` and `classify_with_sor` for noise;
   `spikefree`, which makes a raster of the canopy without pits, and `focal` and
-  `pit_fill`, which work on the cells of a raster; `load_matrix`, and
-  `load_raster`, which reads GeoTIFF files; and `transform_with`, which moves
-  points by a matrix or gives them heights above a raster or a triangulation.
-  The [reference](docs/pipelines.md) describes each, with examples.
+  `pit_fill`, which work on the cells of a raster; `write_cog`, which writes a
+  raster as a Cloud Optimized GeoTIFF; `load_matrix`, and `load_raster`, which
+  reads GeoTIFF files; and `transform_with`, which moves points by a matrix or
+  gives them heights above a raster or a triangulation. The
+  [reference](docs/pipelines.md) describes each, with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 

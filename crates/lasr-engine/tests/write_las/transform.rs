@@ -1,11 +1,12 @@
 //! The cases of the corpus with `transform_with` a raster or a triangulation (ST-13),
 //! against the points that lasR wrote.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use lasr_io::LocalFile;
 use lasr_io::las::{LasFile, Selection};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::engine::{On, on_engine};
 use super::run::{Dir, data, placed};
@@ -257,4 +258,56 @@ fn large_fixtures_heights_at_edges_need_no_buffer() {
         out.read("strip.laz")
     };
     assert!(of(5.0) == of(0.0));
+}
+
+/// A triangulation that `transform_with` takes and a `spikefree`, which makes one of its
+/// own, in one pipeline: each gives what it gives alone, in chunks with buffers as well.
+#[test]
+fn heights_and_a_canopy_model_in_one_pipeline() {
+    let of = |names: &[&str], threads: usize| {
+        let out = Dir::new();
+        let mut document = document("user_products", &out);
+        let stages = document["pipeline"].as_array_mut().unwrap();
+        stages.truncate(2);
+        assert_eq!(stages[1]["algoname"], "reader");
+        let to = |name: &str| out.text(name);
+        stages.extend(names.iter().map(|name| match *name {
+            "triangulate" => json!({"algoname": "triangulate", "uid": "t", "max_edge": 0.0,
+                "use_attribute": "Z", "filter": ["Classification == 2"]}),
+            "transform_with" => json!({"algoname": "transform_with", "connect": "t",
+                "operator": "-", "store_in_attribute": ""}),
+            "spikefree" => json!({"algoname": "spikefree", "res": 1.0,
+                "freeze_distance": 1.5, "height_buffer": 0.5, "output": to("canopy.tif")}),
+            _ => json!({"algoname": "write_las", "output": to("*.las"),
+                "keep_buffer": false}),
+        }));
+        let on = On {
+            threads,
+            any_mode: true,
+            ..On::default()
+        };
+        let gave = on_engine(&document, on).unwrap();
+        assert_eq!(gave.ended.message, None);
+        let names = out.names().into_iter();
+        let files = names.map(|name| (name.clone(), out.read(&name)));
+        files.collect::<BTreeMap<_, _>>()
+    };
+    let (ground, heights) = ("triangulate", "transform_with");
+    for threads in [1, 4] {
+        let points = of(&[ground, heights, "write_las"], threads);
+        let canopy = of(&["spikefree"], threads);
+        assert!(points.len() > 1 && canopy.len() == 1);
+        let mut both = points.clone();
+        both.extend(canopy.clone());
+        for names in [
+            [ground, "spikefree", heights, "write_las"],
+            ["spikefree", ground, heights, "write_las"],
+        ] {
+            assert!(of(&names, threads) == both, "{names:?}");
+        }
+        // Behind the heights it is a model of these.
+        let normal = of(&[ground, heights, "spikefree", "write_las"], threads);
+        assert!(points.iter().all(|(name, bytes)| normal[name] == *bytes));
+        assert!(normal["canopy.tif"] != canopy["canopy.tif"]);
+    }
 }

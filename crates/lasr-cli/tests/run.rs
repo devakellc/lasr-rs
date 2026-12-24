@@ -477,6 +477,22 @@ fn a_cloth_finds_the_ground() {
     }
 }
 
+/// A COPC file of few points needs little memory, however many threads there are, and
+/// the run does not say that it had too little (IO-66).
+#[test]
+fn a_small_copc_file_has_enough_memory() {
+    let scratch = Scratch::new();
+    let output = in_json(Path::new(&scratch.at("a.copc.laz")));
+    let stages = format!(r#", {{"algoname": "write_las", "output": {output}}}"#);
+    let file = scratch.pipeline(&[&data("synthetic/pdrf6/dataset.las")], &stages);
+    let few = ["--threads", "8", "--memory", "100M"];
+    for options in [few, ["--threads", "36", "--memory", "512M"]] {
+        let (status, _, error) = run(&[&["run", &file, "--no-progress"], &options[..]].concat());
+        assert_eq!(status, Some(0), "{error}");
+        assert!(!error.contains("more than there was"), "{error}");
+    }
+}
+
 /// A run that did all: the result alone on standard output, or in its file, and
 /// the report in its own.
 #[test]

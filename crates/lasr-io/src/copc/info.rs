@@ -6,15 +6,16 @@ use std::ops::Range;
 use lasr_core::record::Record;
 
 use super::hierarchy::{ENTRY, VoxelKey};
+use super::write::Octree;
 use crate::error::Error;
 use crate::las::{LasFile, LasHeader};
 
 /// The user ID of the records of COPC.
-const USER: &str = "copc";
+pub(super) const USER: &str = "copc";
 /// The record ID of the info record.
-const INFO: u16 = 1;
+pub(super) const INFO: u16 = 1;
 /// The bytes of its payload.
-const SIZE: usize = 160;
+pub(super) const SIZE: usize = 160;
 /// The bytes of a LAS 1.4 header, which the info record follows.
 const HEADER: u16 = 375;
 
@@ -163,14 +164,34 @@ impl CopcInfo {
     /// both, and the cube of a node lies in that of its parent: the size of a
     /// node is exact, and only one product and one sum are rounded.
     pub fn cube(&self, key: VoxelKey) -> [f64; 6] {
-        let size = 2.0 * self.halfsize / f64::from(key.depth).exp2();
-        let mut cube = [0.0; 6];
-        for (axis, k) in [key.x, key.y, key.z].into_iter().enumerate() {
-            let low = self.center[axis] - self.halfsize;
-            cube[axis] = low + f64::from(k) * size;
-            cube[axis + 3] = low + (f64::from(k) + 1.0) * size;
+        cube(self.center, self.halfsize, key)
+    }
+
+    /// The info record of a file that is written: its root page is at `root`.
+    pub(super) fn made(octree: &Octree, root: Range<u64>, gps_time: [f64; 2]) -> Self {
+        Self {
+            center: octree.center,
+            halfsize: octree.halfsize,
+            spacing: octree.spacing,
+            root,
+            gps_time,
         }
-        cube
+    }
+
+    /// The payload of the info record: what [`of`](Self::of) reads, and
+    /// reserved bytes of 0.
+    pub(super) fn payload(&self) -> [u8; SIZE] {
+        let [x, y, z] = self.center;
+        let words = [x, y, z, self.halfsize, self.spacing]
+            .map(f64::to_bits)
+            .into_iter()
+            .chain([self.root.start, self.root.end - self.root.start])
+            .chain(self.gps_time.map(f64::to_bits));
+        let mut payload = [0; SIZE];
+        for (to, word) in payload.as_chunks_mut::<8>().0.iter_mut().zip(words) {
+            to.copy_from_slice(&word.to_le_bytes());
+        }
+        payload
     }
 
     /// Where the points of a node may lie in the plane, `[xmin, ymin, xmax,
@@ -190,7 +211,7 @@ impl CopcInfo {
         let last = (1u64 << key.depth) - 1;
         let mut reach = [0.0; 4];
         for (axis, k) in [key.x, key.y].into_iter().enumerate() {
-            let rounding = 8.0 * f64::EPSILON * (self.center[axis].abs() + self.halfsize);
+            let rounding = rounding(self.center[axis], self.halfsize);
             let slack = slack[axis] + rounding;
             reach[axis] = if k == 0 {
                 f64::NEG_INFINITY
@@ -207,6 +228,24 @@ impl CopcInfo {
     }
 }
 
+/// The cube of a node of the octree of this cube ([`CopcInfo::cube`]).
+pub(super) fn cube(center: [f64; 3], halfsize: f64, key: VoxelKey) -> [f64; 6] {
+    let size = 2.0 * halfsize / f64::from(key.depth).exp2();
+    let mut cube = [0.0; 6];
+    for (axis, k) in [key.x, key.y, key.z].into_iter().enumerate() {
+        let low = center[axis] - halfsize;
+        cube[axis] = low + f64::from(k) * size;
+        cube[axis + 3] = low + (f64::from(k) + 1.0) * size;
+    }
+    cube
+}
+
+/// How far the edges of a cube may be off along an axis, by the rounding of
+/// `f64`.
+pub(super) fn rounding(center: f64, halfsize: f64) -> f64 {
+    8.0 * f64::EPSILON * (center.abs() + halfsize)
+}
+
 /// How far the box `[xmin, ymin, xmax, ymax]` of a header reaches beyond the
 /// root cube along X or Y, when that is more than `step`, a stored step of
 /// each axis, and the rounding of `f64`. NaN edges reach nowhere.
@@ -214,7 +253,7 @@ pub(super) fn beyond_cube(info: &CopcInfo, bounds: [f64; 4], step: [f64; 2]) -> 
     let cube = info.cube(VoxelKey::ROOT);
     let mut most: Option<f64> = None;
     for axis in 0..2 {
-        let rounding = 8.0 * f64::EPSILON * (info.center[axis].abs() + info.halfsize);
+        let rounding = rounding(info.center[axis], info.halfsize);
         for by in [cube[axis] - bounds[axis], bounds[axis + 2] - cube[axis + 3]] {
             if by > step[axis] + rounding && most.is_none_or(|m| by > m) {
                 most = Some(by);
