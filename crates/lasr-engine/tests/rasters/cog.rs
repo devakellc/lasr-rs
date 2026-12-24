@@ -503,3 +503,33 @@ fn an_interrupted_run_leaves_no_cog() {
         assert!(made.files.is_empty(), "{most} of {asked}");
     }
 }
+
+/// The CRS is that where the raster was made, not one that a later stage gives, and that
+/// of a raster file its own.
+#[test]
+fn a_cog_has_the_crs_of_its_raster() {
+    let crs = |bytes: &[u8]| {
+        let dir = Dir::new();
+        let path = dir.0.join("cog.tif");
+        std::fs::write(&path, bytes).unwrap();
+        let file = GeoTiff::open(Arc::new(LocalFile::open(&path).unwrap())).unwrap();
+        file.crs().and_then(|crs| crs.info().horizontal)
+    };
+    let set = |epsg: u32| json!({"algoname": "set_crs", "epsg": epsg});
+    let dir = Dir::new();
+    let stages = json!([
+        set(26917),
+        raster(&dir.text("a.tif"), &["max"], 5.0),
+        set(32632),
+        cog(&dir.text("cog.tif"))
+    ]);
+    let text = document(&tiles(), &json!({}), &stages);
+    let made_first = made(&text, &dir, WAYS[0], &|| false).well();
+    assert_eq!(crs(&made_first.files["cog.tif"]), Some(26917));
+    let load = json!({"algoname": "load_raster", "file": dir.text("a.tif"), "uid": "r"});
+    let out = Dir::new();
+    let stages = json!([load, set(32632), cog(&out.text("cog.tif"))]);
+    let text = document(&tiles(), &json!({}), &stages);
+    let made = made(&text, &out, WAYS[0], &|| false).well();
+    assert_eq!(crs(&made.files["cog.tif"]), Some(26917));
+}
