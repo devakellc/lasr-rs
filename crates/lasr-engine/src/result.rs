@@ -34,10 +34,11 @@ pub struct Summary {
     pub nwithheld: u64,
     /// Those flagged synthetic.
     pub nsynthetic: u64,
-    /// The points of each return number that has some.
-    pub npoints_per_return: BTreeMap<u8, u64>,
+    /// The points of each return number that has some. A stage may have given
+    /// the attribute a type that holds more than a file does.
+    pub npoints_per_return: BTreeMap<i64, u64>,
     /// The points of each class that has some.
-    pub npoints_per_class: BTreeMap<u8, u64>,
+    pub npoints_per_class: BTreeMap<i64, u64>,
     /// The points of each bin of Z that holds some, by the index of the bin.
     pub z_histogram: BTreeMap<i64, u64>,
     /// The points of each bin of the intensity that holds some.
@@ -76,10 +77,10 @@ impl Summary {
 
     fn json(&self) -> Value {
         // Pairs, since the keys of a JSON object are strings.
-        let pairs = |counts: &BTreeMap<u8, u64>| -> Value {
+        let pairs = |counts: &BTreeMap<i64, u64>| -> Value {
             counts
                 .iter()
-                .map(|(&key, &count)| Value::from(vec![u64::from(key), count]))
+                .map(|(&key, &count)| Value::from(vec![Value::from(key), count.into()]))
                 .collect()
         };
         let bins = |counts: &BTreeMap<i64, u64>| -> Value {

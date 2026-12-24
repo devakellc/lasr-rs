@@ -5,12 +5,12 @@ use serde_json::{Value, json};
 
 use super::{document, path, read, refusal, warnings};
 
-fn specification() -> String {
+pub(super) fn specification() -> String {
     std::fs::read_to_string(path("docs/spec.md")).unwrap()
 }
 
 /// The rows of the tables between two texts, without their headers.
-fn rows<'a>(text: &'a str, start: &str, end: &str) -> Vec<Vec<&'a str>> {
+pub(super) fn rows<'a>(text: &'a str, start: &str, end: &str) -> Vec<Vec<&'a str>> {
     let from = text.find(start).unwrap_or_else(|| panic!("{start}"));
     let text = &text[from..];
     let text = &text[..text[1..].find(end).unwrap_or_else(|| panic!("{end}"))];
@@ -27,12 +27,12 @@ fn rows<'a>(text: &'a str, start: &str, end: &str) -> Vec<Vec<&'a str>> {
 }
 
 /// The texts between backticks.
-fn ticks(cell: &str) -> Vec<&str> {
+pub(super) fn ticks(cell: &str) -> Vec<&str> {
     cell.split('`').skip(1).step_by(2).collect()
 }
 
 /// The least that a stage of phase 2 needs.
-fn least(algoname: &str) -> Value {
+pub(super) fn least(algoname: &str) -> Value {
     let mut stage = match algoname {
         "build_catalog" => json!({"files": ["a.las"]}),
         "edit_attribute" => json!({"attribute": "Intensity"}),
@@ -51,7 +51,7 @@ fn least(algoname: &str) -> Value {
 }
 
 /// A pipeline that holds this stage once, after a reader unless it is one.
-fn with(stage: Value) -> Value {
+pub(super) fn with(stage: Value) -> Value {
     match stage["algoname"].as_str().unwrap() {
         "build_catalog" => json!({"pipeline": [stage, {"algoname": "reader"}]}),
         "reader" | "reader_las" => document(json!([stage])),

@@ -58,11 +58,15 @@ impl Mask {
 
     /// The points kept, in order.
     pub fn iter(&self) -> impl Iterator<Item = usize> + '_ {
-        self.words.iter().enumerate().flat_map(|(i, &word)| {
-            std::iter::successors(Some(word), |w| Some(w & w.wrapping_sub(1)))
-                .take_while(|&w| w != 0)
-                .map(move |w| i * 64 + w.trailing_zeros() as usize)
-        })
+        ones(&self.words)
+    }
+
+    /// The points kept among `start..start + len`, as numbers from `start`,
+    /// which is a multiple of 64.
+    pub(crate) fn iter_block(&self, start: usize, len: usize) -> impl Iterator<Item = usize> + '_ {
+        debug_assert!(start.is_multiple_of(64));
+        let words = &self.words[start / 64..(start + len).div_ceil(64)];
+        ones(words).take_while(move |&point| point < len)
     }
 
     /// Keeps only the points that `other` keeps too.
@@ -99,6 +103,15 @@ impl Mask {
     }
 }
 
+/// The places of the bits that are set, in order.
+fn ones(words: &[u64]) -> impl Iterator<Item = usize> + '_ {
+    words.iter().enumerate().flat_map(|(i, &word)| {
+        std::iter::successors(Some(word), |w| Some(w & w.wrapping_sub(1)))
+            .take_while(|&w| w != 0)
+            .map(move |w| i * 64 + w.trailing_zeros() as usize)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +127,13 @@ mod tests {
             let third = Mask::from_fn(len, |i| i % 3 == 0);
             assert!(third.iter().eq((0..len).step_by(3)));
             assert_eq!(third.count(), len.div_ceil(3));
+            for (start, n) in [(0, len), (64, 70), (128, 64)] {
+                let n = n.min(len.saturating_sub(start));
+                if n > 0 {
+                    let expected = (0..n).filter(|i| (start + i) % 3 == 0);
+                    assert!(third.iter_block(start, n).eq(expected), "{len} {start}");
+                }
+            }
             assert!((0..len).all(|i| third.contains(i) == (i % 3 == 0)));
             let mut sixth = third.clone();
             sixth.and(&Mask::from_fn(len, |i| i % 2 == 0));

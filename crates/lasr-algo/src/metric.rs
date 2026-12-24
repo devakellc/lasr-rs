@@ -458,6 +458,13 @@ impl MetricSet {
         unread(&self.attributes(), schema)
     }
 
+    /// Each metric for a chunk without points: 0 for a count, `None` for any
+    /// other (ST-3, D25).
+    pub fn without_points(&self) -> Vec<Option<f32>> {
+        let of = |metric: &Metric| (!metric.reads()).then_some(0.0);
+        self.metrics.iter().map(of).collect()
+    }
+
     /// Each metric for the points of a cloud that `mask` keeps, in the order
     /// of the metrics. Without point a count is 0 and any other metric
     /// `None` (ST-3). `sample` lends its memory.

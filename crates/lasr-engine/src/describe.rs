@@ -1,0 +1,448 @@
+//! What a stage says of itself before a run (6.5): the attributes it reads,
+//! writes, adds and removes, whether it can stream, the buffer it needs, and
+//! what else the planner and the scheduler go by.
+//!
+//! [`Description`] is plain data, made from a [`Stage`] alone. Nothing here
+//! looks at a file: what depends on the catalog or on the queries, such as
+//! which of two buffers a raster needs, is given as the values to choose from.
+//!
+//! The traits are those of the table of 8.1, which follow `need_points`,
+//! `is_streamable` and `need_buffer` of the stages of lasR at `c16f7aa9`
+//! (GPL-3.0, THIRD_PARTY.md), but where the specification says otherwise.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use lasr_algo::counts::COUNTED;
+use lasr_algo::{Function, MetricSet};
+use lasr_core::attribute::canonical;
+use lasr_core::{Attribute, Schema, StorageType};
+
+use crate::pipeline::{Metrics, Operation, Pipeline, Stage};
+
+/// What a stage says of itself (6.5).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Description {
+    /// Its name, the `algoname` of lasR's builders.
+    pub name: &'static str,
+    /// Its identifier, always there for a stage of a pipeline (EN-2).
+    pub uid: Option<String>,
+    /// The key of its element in the result of a run (EN-9): `None` for a
+    /// stage that returns nothing, a `rasterize` without `output` included.
+    pub result_key: Option<&'static str>,
+    /// What it makes.
+    pub product: Product,
+    /// Whether it reads points (8.1). The reader does; a pipeline of which no
+    /// other stage does needs none, and reads headers alone (EN-16).
+    pub reads_points: bool,
+    /// The attributes it reads, writes, adds and removes (EN-11).
+    pub attributes: Attributes,
+    /// Why it needs the points of a chunk in memory at once; `None` when it can
+    /// stream (EN-16, EN-27).
+    pub loads: Option<Loads>,
+    /// The buffer it needs; `None` for none (EN-15).
+    pub buffer: Option<BufferNeed>,
+    /// Whether what it makes depends on the order in which it gets the
+    /// points, be it by the last bit of a sum (EN-21), so that the points of a
+    /// chunk must come in reading order.
+    pub needs_order: bool,
+    /// Why a chunk must not be cut by the automatic split; `None` when it may
+    /// be (EN-12).
+    pub keeps_chunks: Option<KeepsChunks>,
+    /// The memory it needs beside the cloud (EN-24).
+    pub memory: Memory,
+}
+
+/// The kind of what a stage makes (6.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Product {
+    /// Nothing but what it does to the points or the metadata.
+    None,
+    /// A text for each chunk, on standard error (ST-2).
+    Text,
+    /// One value for the run, from counts and metrics (ST-3).
+    Summary,
+    /// A raster: one file for the run, or one for each chunk.
+    Raster(Files),
+    /// A file of points: one for the run, or one for each chunk.
+    Points(Files),
+}
+
+/// How the output of a stage is cut into files (EN-34).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Files {
+    /// None: the stage has no `output`.
+    None,
+    /// One for the run.
+    Merged,
+    /// One for each chunk; those of a `.vrt` are too (IO-58).
+    PerChunk,
+}
+
+impl Files {
+    /// Those that this output of this stage makes.
+    fn of(output: Option<&str>, raster: bool) -> Self {
+        /// lasR's (`StageWriter::has_name_tag`).
+        const TAGS: [&str; 8] = [
+            "*",
+            "{CHUNKNAME}",
+            "{XCENTER}",
+            "{YCENTER}",
+            "{XMIN}",
+            "{XMAX}",
+            "{YMIN}",
+            "{YMAX}",
+        ];
+        let Some(output) = output else {
+            return Self::None;
+        };
+        let extension = Path::new(output).extension();
+        let is_vrt = extension.is_some_and(|e| e.eq_ignore_ascii_case("vrt"));
+        if TAGS.iter().any(|tag| output.contains(tag)) || (raster && is_vrt) {
+            Self::PerChunk
+        } else {
+            Self::Merged
+        }
+    }
+}
+
+/// The attributes that a stage uses (EN-11), flags included, by the names of
+/// a schema: aliases are resolved where they are accepted (DM-5).
+///
+/// Going backwards from the attributes that are used after a stage, those
+/// used before it are the same, without what it removes, without what it
+/// writes, and then with what it reads. What it adds stays among them: an
+/// attribute that the points have already is not added, and keeps its values.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Attributes {
+    /// Those whose values it reads: its filter's, and those whose values of
+    /// some points it keeps where it writes the others'.
+    pub reads: Names,
+    /// Those it writes. An attribute that is written and not read here is
+    /// written for every point: its values need not be decoded, but the
+    /// points must have it (ST-4).
+    pub writes: BTreeSet<String>,
+    /// Those it adds, full of 0, to points that do not have them.
+    pub adds: Vec<Attribute>,
+    /// Those it removes, where the points have them.
+    pub removes: Names,
+}
+
+/// Names of attributes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Names {
+    /// These.
+    These(BTreeSet<String>),
+    /// Every one the points have at this place of the pipeline, but these.
+    AllBut(BTreeSet<String>),
+}
+
+impl Default for Names {
+    /// None.
+    fn default() -> Self {
+        Self::These(BTreeSet::new())
+    }
+}
+
+impl Names {
+    fn these<S: Into<String>>(names: impl IntoIterator<Item = S>) -> Self {
+        Self::These(set(names))
+    }
+
+    /// Whether an attribute of the points is among them.
+    pub fn contains(&self, name: &str) -> bool {
+        match self {
+            Self::These(names) => names.contains(name),
+            Self::AllBut(names) => !names.contains(name),
+        }
+    }
+
+    /// Whether they are none, whatever the points have.
+    pub fn is_empty(&self) -> bool {
+        matches!(self, Self::These(names) if names.is_empty())
+    }
+}
+
+fn set<S: Into<String>>(names: impl IntoIterator<Item = S>) -> BTreeSet<String> {
+    names.into_iter().map(Into::into).collect()
+}
+
+/// Why a stage cannot stream (8.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loads {
+    /// A metric of the points of a chunk or a cell needs them all (ST-3,
+    /// FX-13).
+    Metrics,
+    /// The `window` of a `rasterize` is larger than its cells (FX-13).
+    Window,
+    /// A `nothing` was not told to stream, or was told to loop.
+    Asked,
+}
+
+/// The buffer that a `rasterize` needs (FX-15), in the unit of the
+/// coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BufferNeed {
+    /// For chunks made by query.
+    pub by_query: f64,
+    /// For chunks made by file, by grid or by a split of a file: the larger
+    /// one when the raster is merged and a window reaches beyond a cell (D142).
+    pub by_area: f64,
+    /// The size of the cells, of which the tolerance of EN-15 is a part.
+    pub cell: f64,
+}
+
+/// Why a chunk must not be cut by the automatic split (EN-12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepsChunks {
+    /// It writes one file for each chunk.
+    FilePerChunk,
+    /// It returns one value for each chunk.
+    ValuePerChunk,
+    /// It writes the points of the buffer of each chunk to one file: those of
+    /// the buffers of the pieces would be written more than once.
+    BufferOfChunk,
+    /// It tests the index or the box of the chunk.
+    StopIf,
+    /// It keeps the first points of each chunk (FX-16, D208).
+    Head,
+}
+
+/// An estimate of the memory that a stage needs for a chunk beside its cloud
+/// (EN-24), in bytes. The constants are those of the first build: OQ-7 is
+/// about them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Memory {
+    /// For each point, the columns that it adds included.
+    /// [`for_schema`](Self::for_schema) adds what goes by the schema.
+    pub per_point: f64,
+    /// Whether it removes points: the columns are then written anew, one after
+    /// the other (DM-10).
+    pub compacts: bool,
+    /// For each unit of area, in the square of the unit of the coordinates.
+    pub per_area: f64,
+}
+
+impl Memory {
+    /// The bytes for each point of a cloud of this schema, that of the points
+    /// where the stage is. To compact it takes a second copy of the widest
+    /// column, and two of the flags.
+    pub fn for_schema(&self, schema: &Schema) -> f64 {
+        if !self.compacts {
+            return self.per_point;
+        }
+        let widths = schema.attributes().iter().map(|a| width(a.storage()));
+        self.per_point + FLAGS + widths.fold(0.0, f64::max)
+    }
+}
+
+/// The descriptions of the stages of a pipeline, in order.
+pub fn describe(pipeline: &Pipeline) -> Vec<Description> {
+    pipeline.stages().iter().map(Description::of).collect()
+}
+
+/// A mask of the points: one bit each.
+const MASK: f64 = 1.0 / 8.0;
+
+/// The flags of a point, as they were and as they are written anew
+/// (`lasr_algo::compact`).
+const FLAGS: f64 = 2.0;
+
+/// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
+const SAMPLE: f64 = 16.0;
+
+/// The cell of a point and its place among those of the cell.
+const POINT_OF_CELL: f64 = 8.0;
+
+/// A value of a band.
+const CELL: f64 = 4.0;
+
+impl Description {
+    /// That of a stage.
+    pub fn of(stage: &Stage) -> Self {
+        let operation = stage.operation();
+        let is_raster = matches!(operation, Operation::Rasterize { .. });
+        let files = Files::of(stage.output(), is_raster);
+        let filter = stage.filter();
+        let mut description = Self {
+            name: operation.algoname(),
+            uid: stage.uid().map(str::to_owned),
+            result_key: None,
+            product: Product::None,
+            reads_points: operation.needs_points(),
+            attributes: Attributes::default(),
+            loads: None,
+            buffer: None,
+            needs_order: false,
+            keeps_chunks: None,
+            memory: Memory::default(),
+        };
+        let d = &mut description;
+        // What the filter of the stage reads, with what the stage does.
+        let filtered = |names: &[&str]| {
+            let names = names.iter().copied().map(str::to_owned);
+            Names::These(names.chain(filter.attributes()).collect())
+        };
+        if !filter.is_empty() {
+            d.memory.per_point += MASK;
+        }
+        match operation {
+            Operation::Reader(_) => {
+                d.reads_points = true;
+                // Of its filter, or of its region.
+                d.memory.compacts = true;
+                // The owner of a point goes by X and Y (DM-23).
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y]);
+                if let Some(filter) = filter.of_reader() {
+                    d.needs_order = filter.needs_reading_order();
+                    if filter.head().is_some() {
+                        d.keeps_chunks = Some(KeepsChunks::Head);
+                    }
+                }
+            }
+            Operation::Info => {
+                // It describes the source: one text serves the pieces of a
+                // chunk (D208).
+                d.product = Product::Text;
+            }
+            Operation::Summarise { metrics, .. } => {
+                d.product = Product::Summary;
+                d.result_key = Some("summary");
+                d.attributes.reads = filtered(&COUNTED);
+                read_metrics(d, metrics);
+                if !metrics.is_empty() {
+                    d.loads = Some(Loads::Metrics);
+                    d.keeps_chunks = Some(KeepsChunks::ValuePerChunk);
+                    d.memory.per_point += SAMPLE;
+                    d.needs_order = sums(metrics.set());
+                }
+            }
+            Operation::DeletePoints => {
+                d.attributes.reads = filtered(&[]);
+                d.memory.compacts = true;
+            }
+            Operation::EditAttribute { attribute, .. } => {
+                d.attributes.writes = set([attribute]);
+                d.attributes.reads = if filter.is_empty() {
+                    Names::default()
+                } else {
+                    filtered(&[attribute])
+                };
+            }
+            Operation::AddAttribute(attribute) => {
+                d.attributes.adds = vec![(**attribute).clone()];
+            }
+            Operation::AddRgb => {
+                d.attributes.adds = vec![canonical::R, canonical::G, canonical::B];
+            }
+            Operation::RemoveAttributes(names) => d.attributes.removes = Names::these(names),
+            Operation::RemoveRgb => d.attributes.removes = Names::these(RGB),
+            Operation::KeepAttributes(names) => {
+                let coordinates = [canonical::X, canonical::Y, canonical::Z];
+                let kept = names.iter().map(String::as_str).chain(coordinates);
+                d.attributes.removes = Names::AllBut(set(kept));
+            }
+            Operation::SetCrs { .. } => {}
+            Operation::StopIf(_) => d.keeps_chunks = Some(KeepsChunks::StopIf),
+            Operation::Nothing { stream, r#loop, .. } => {
+                if !stream || *r#loop {
+                    d.loads = Some(Loads::Asked);
+                }
+            }
+            Operation::Rasterize {
+                res,
+                window,
+                method,
+                ..
+            } => {
+                d.product = Product::Raster(files);
+                d.result_key = (files != Files::None).then_some("rasterize");
+                d.attributes.reads = filtered(&[canonical::X, canonical::Y]);
+                read_metrics(d, method);
+                d.loads = if *window > *res {
+                    Some(Loads::Window)
+                } else if !method.names().iter().all(|name| streams(name)) {
+                    Some(Loads::Metrics)
+                } else {
+                    None
+                };
+                if d.loads.is_some() {
+                    d.buffer = Some(buffer(*res, *window, files));
+                    d.memory.per_point += POINT_OF_CELL + SAMPLE;
+                    d.needs_order = sums(method.set());
+                }
+                d.memory.per_area = CELL * method.names().len() as f64 / (res * res);
+            }
+            Operation::WriteLas { keep_buffer, .. } => {
+                d.product = Product::Points(files);
+                d.result_key = Some("write_las");
+                // Every attribute that is there is written.
+                d.attributes.reads = Names::AllBut(BTreeSet::new());
+                d.needs_order = true;
+                d.keeps_chunks = keep_buffer.then_some(KeepsChunks::BufferOfChunk);
+            }
+        }
+        let added = d.attributes.adds.iter();
+        d.memory.per_point += added.map(|a| width(a.storage())).sum::<f64>();
+        if files == Files::PerChunk && operation.takes_output() {
+            d.keeps_chunks = Some(KeepsChunks::FilePerChunk);
+        }
+        description
+    }
+
+    /// Whether it can stream (EN-16): a pipeline does when all its stages can.
+    pub fn streams(&self) -> bool {
+        self.loads.is_none()
+    }
+}
+
+const RGB: [&str; 3] = ["R", "G", "B"];
+
+/// Adds what these metrics read.
+fn read_metrics(description: &mut Description, metrics: &Metrics) {
+    if let Names::These(names) = &mut description.attributes.reads {
+        names.extend(metrics.set().attributes());
+    }
+}
+
+/// Whether a `rasterize` of this metric alone can stream (FX-13). It goes by
+/// the name as written, as in lasR: `Z_max` is not `z_max`, and takes the
+/// `default_value` (FX-14).
+fn streams(name: &str) -> bool {
+    matches!(name, "max" | "min" | "count" | "z_max" | "z_min")
+}
+
+/// Whether one of these is made of a sum, whose last bit depends on the
+/// order of the values (EN-21).
+fn sums(metrics: &MetricSet) -> bool {
+    metrics.metrics().iter().any(|metric| {
+        matches!(
+            metric.function(),
+            Function::Mean
+                | Function::Sd
+                | Function::Cv
+                | Function::Sum
+                | Function::Skew
+                | Function::Kurt
+        )
+    })
+}
+
+/// The need of a `rasterize` that cannot stream (FX-15).
+fn buffer(res: f64, window: f64, files: Files) -> BufferNeed {
+    let half = ((window - res) / 2.0).max(0.0);
+    let aligned = half + res;
+    BufferNeed {
+        by_query: aligned,
+        by_area: if files == Files::PerChunk {
+            aligned
+        } else {
+            half + aligned
+        },
+        cell: res,
+    }
+}
+
+fn width(storage: StorageType) -> f64 {
+    storage.size() as f64
+}

@@ -1,18 +1,16 @@
-//! Filters and metrics (section 7 of the specification) on the corpus, at the
-//! level of points: the fixtures of a case are read with the readers of
-//! `lasr-io`, the filter of its reader, the filters of its `summarise` and
-//! their metrics are parsed from the text of its pipeline and evaluated with
-//! `lasr-algo`, and the counts, the histograms and the metrics are compared
-//! with what lasR gave (`tests/golden`), honouring the deviations of the case
-//! and nothing else.
+//! The point stages (ST-1, ST-3 to ST-7), with their filters and metrics, on
+//! the corpus: the pipeline of a case is read as the product reads it, its
+//! fixtures are read with the readers of `lasr-io`, its stages do to the points
+//! what `lasr-algo` and `lasr-engine` have for them, and the summaries, or the
+//! points that a `write_las` gets, are compared with what lasR gave
+//! (`tests/golden`), honouring the deviations of the case and nothing else.
 //!
-//! No pipeline runs yet: `pipeline` holds the least of an engine that these
-//! cases need (chunks by file, by grid and by query, in one thread), and the
-//! packages that build the parts of the engine run the same cases as
-//! pipelines (plan, section 6).
+//! No engine runs yet: `pipeline` holds the least of one that these cases need
+//! (chunks by file, by circle and by a grid over one file, in one thread). It
+//! goes when the engine runs the cases (plan, section 6).
 //!
-//! - `cases`: the cases of the plan's P2a-2 row, and those that read the same
-//!   things from files of the repository;
+//! - `cases`: every case of point stages: run, refused, or named with the part
+//!   of the engine that it waits for;
 //! - `deviating`: what the specification says of the fields that a deviation
 //!   names, computed otherwise than by the product.
 

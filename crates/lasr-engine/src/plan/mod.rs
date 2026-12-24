@@ -1,0 +1,366 @@
+//! The chunks of a run: their order, names and regions, and which chunk owns a
+//! point (4.4 of the specification, EN-12, EN-15).
+//!
+//! [`Chunks::new`] makes them from the boxes of the sources, in catalog order,
+//! and nothing else: no file is read here. [`Chunks::split`] cuts those that
+//! hold too many points, by an estimate that its caller makes. A [`Chunk`]
+//! says which sources it reads and in which region, and gives the test that
+//! tells its points ([`Chunk::test`], [`PointTest`]).
+//!
+//! A chunk is described when it is asked for ([`Chunks::get`]): the list of its
+//! sources can be as long as the catalog, and there can be a million chunks.
+//! What is kept of each is a few bytes (EN-42).
+//!
+//! The rules are those of lasR (`FileCollection`), read in
+//! `src/LASRcore/FileCollection.cpp` at `c16f7aa9` (GPL-3.0; see
+//! `THIRD_PARTY.md`), with the differences V1, V13, V45 and V201.
+
+mod boxes;
+mod buffer;
+mod chunk;
+mod error;
+mod owner;
+#[cfg(test)]
+mod random;
+mod split;
+mod squares;
+
+use std::sync::OnceLock;
+
+use lasr_core::BoundingBox;
+use lasr_io::{CatalogSource, Location};
+
+use crate::pipeline::Query;
+use boxes::{Boxes, Edges, edges, grown, touch};
+use owner::Cell;
+use squares::{Lattice, Square};
+
+pub use buffer::{Buffer, Need};
+pub use chunk::{Chunk, ChunkSource, Core, Piece, box_to_read};
+pub use error::{PlanError, QueryMissed};
+pub use owner::{Place, PointTest};
+pub use split::Split;
+
+/// The most chunks that a run by grid may have, and the most pieces that the
+/// split of its chunks may make (EN-42): a chunk size given in the wrong unit
+/// would otherwise ask for more than any memory holds. Chunks by file and by
+/// query have no limit: their number is that of what the user gave.
+pub const MAX_CHUNKS: usize = 1_000_000;
+
+/// lasR looks for the file that holds the centre of a chunk within this
+/// distance.
+const CENTRE: f64 = 1e-8;
+
+/// What the chunks need to know of a source.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// The name that its chunks are given, or begin with ([`stem`]).
+    pub stem: String,
+    /// Its declared box: that of the VPC which lists it, when one does (D190),
+    /// else that of its header.
+    pub bounds: BoundingBox,
+}
+
+impl Source {
+    /// A source of a catalog.
+    pub fn of(source: &CatalogSource) -> Self {
+        Self {
+            stem: stem(source.location()),
+            bounds: source.bounds(),
+        }
+    }
+}
+
+/// The name of a file without its extension and without `.copc` before it
+/// (DM-17), as lasR takes it: `tile` for `/data/tile.copc.laz`, `ept` for the
+/// `ept.json` of a dataset. That of a remote file is taken from its path, as
+/// it is written, without the query string.
+pub fn stem(location: &Location) -> String {
+    let name = match location {
+        Location::Local(path) => {
+            let stem = path.file_stem().unwrap_or(path.as_os_str());
+            stem.to_string_lossy().into_owned()
+        }
+        // Printed without the query string (IO-4).
+        remote => {
+            let text = remote.to_string();
+            let name = text.rsplit('/').next().unwrap_or_default();
+            let end = name.rfind('.').unwrap_or(name.len());
+            name[..end].to_owned()
+        }
+    };
+    match name.strip_suffix(".copc") {
+        Some(before) if !before.is_empty() => before.to_owned(),
+        _ => name,
+    }
+}
+
+/// How the sources of a run are cut into chunks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cutting<'a> {
+    /// The size of the squares of a run by grid (DM-18), 0 for none.
+    pub chunk: f64,
+    /// The queries of the reader (DM-19), in order: circles first when there
+    /// are both kinds, as [`pipeline::read`](crate::pipeline::read) gives
+    /// them. Empty for none.
+    pub queries: &'a [Query],
+    /// Whether each source makes no chunk and serves as a buffer only (DM-17).
+    /// Its length is checked in every case; it is used by file only, as in
+    /// lasR.
+    pub noprocess: Option<&'a [bool]>,
+    /// The buffer of the run (EN-15); [`Buffer::NONE`] with
+    /// `independent_files`.
+    pub buffer: Buffer,
+}
+
+/// The chunks of a run, in order.
+#[derive(Clone, Debug)]
+pub struct Chunks {
+    sources: Vec<Source>,
+    /// The boxes of the sources.
+    boxes: Boxes,
+    /// The box of the catalog.
+    catalog: BoundingBox,
+    buffer: Buffer,
+    cut: Cut,
+    /// The chunks, in the order of DM-17 to DM-19, the pieces of one that was
+    /// split in its place.
+    entries: Vec<Entry>,
+    /// What the pieces among them own.
+    pieces: Vec<PieceOf>,
+    missed: Vec<QueryMissed>,
+}
+
+/// How the chunks were made.
+#[derive(Clone, Debug)]
+enum Cut {
+    /// By file, with the sources that make no chunk.
+    File { noprocess: Option<Vec<bool>> },
+    /// By grid, with the squares that touch a source, in order: chunk `i` is
+    /// that of square `i`.
+    Grid {
+        lattice: Lattice,
+        squares: Vec<Square>,
+    },
+    /// By query. The boxes of the queries are made when a point is first
+    /// looked for.
+    Query {
+        queries: Vec<Query>,
+        boxes: OnceLock<Boxes>,
+    },
+}
+
+/// A chunk, or a piece of one.
+#[derive(Clone, Copy, Debug)]
+struct Entry {
+    /// The index of the chunk: that of its source, square or query.
+    index: u32,
+    /// Its place in `Chunks::pieces`.
+    piece: Option<u32>,
+}
+
+/// A piece of a chunk that was split.
+#[derive(Clone, Copy, Debug)]
+struct PieceOf {
+    number: u32,
+    cell: Cell,
+}
+
+/// Whether the chunks of a run own a point ([`Chunks::standing`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Standing {
+    /// It is a core point of a chunk that reads its source: of one, or of each
+    /// query that it lies in.
+    Owned,
+    /// No chunk reads it as a core point although the run asks for it: it lies
+    /// in a square that was left out, or in a chunk that does not read its
+    /// source. Only a point outside the declared box of its source can (DM-24).
+    Lost,
+    /// The run does not ask for it: its source is `noprocess`, or it lies in
+    /// no query.
+    NotAsked,
+}
+
+impl Chunks {
+    /// The chunks of a run over these sources, in catalog order.
+    ///
+    /// # Errors
+    ///
+    /// No source; `noprocess` with another number of values than there are
+    /// sources (EN-7); `chunk` with queries (DM-19), or a `chunk` that makes no
+    /// grid over the catalog or more than [`MAX_CHUNKS`] chunks; a circle that
+    /// is no disc.
+    pub fn new(sources: Vec<Source>, cutting: &Cutting<'_>) -> Result<Self, PlanError> {
+        let count = u32::try_from(sources.len()).map_err(|_| PlanError::TooMany)?;
+        let catalog = sources.iter().map(|s| edges(&s.bounds)).reduce(|a, b| {
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
+            ]
+        });
+        let catalog = catalog.and_then(owner::boxed).ok_or(PlanError::NoSource)?;
+        if let Some(noprocess) = cutting.noprocess
+            && noprocess.len() != sources.len()
+        {
+            return Err(PlanError::Noprocess {
+                given: noprocess.len(),
+                sources: sources.len(),
+            });
+        }
+        let boxes = Boxes::new(sources.iter().map(|s| edges(&s.bounds)));
+        let whole = |index| Entry { index, piece: None };
+        let mut missed = Vec::new();
+        let (cut, entries) = if !cutting.queries.is_empty() {
+            if cutting.chunk != 0.0 {
+                return Err(PlanError::ChunkWithQueries);
+            }
+            let mut entries = Vec::new();
+            for (index, query) in (0..).zip(cutting.queries) {
+                chunk::box_of(query).ok_or(PlanError::Query { index })?;
+                let around = chunk::reach_of(query, cutting.buffer.width());
+                if boxes.any(around, |_| true) {
+                    entries.push(whole(index));
+                } else {
+                    let query = *query;
+                    missed.push(QueryMissed { index, query });
+                }
+            }
+            let queries = cutting.queries.to_vec();
+            let boxes = OnceLock::new();
+            (Cut::Query { queries, boxes }, entries)
+        } else if cutting.chunk != 0.0 {
+            let lattice = Lattice::new(&catalog, cutting.chunk)?;
+            let squares = lattice.touched(&boxes)?;
+            let entries = (0..).zip(&squares).map(|(i, _)| whole(i)).collect();
+            (Cut::Grid { lattice, squares }, entries)
+        } else {
+            let noprocess = cutting.noprocess.map(<[bool]>::to_vec);
+            let makes = |i: &u32| !noprocess.as_ref().is_some_and(|n| n[*i as usize]);
+            let entries = (0..count).filter(makes).map(whole).collect();
+            (Cut::File { noprocess }, entries)
+        };
+        Ok(Self {
+            sources,
+            boxes,
+            catalog,
+            buffer: cutting.buffer,
+            cut,
+            entries,
+            pieces: Vec::new(),
+            missed,
+        })
+    }
+
+    /// The number of chunks: 0 when every source is `noprocess` or no query
+    /// meets a source.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether there is no chunk.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The chunk at a place in the order, from 0. The place is not its index
+    /// ([`Chunk::index`]).
+    pub fn get(&self, place: usize) -> Option<Chunk> {
+        let entry = self.entries.get(place)?;
+        Some(self.describe(place, entry))
+    }
+
+    /// The chunks in order, each described when it is reached.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = Chunk> + '_ {
+        let entries = self.entries.iter().enumerate();
+        entries.map(|(place, entry)| self.describe(place, entry))
+    }
+
+    /// The sources, in catalog order.
+    pub fn sources(&self) -> &[Source] {
+        &self.sources
+    }
+
+    /// The box of the catalog.
+    pub fn bounds(&self) -> BoundingBox {
+        self.catalog
+    }
+
+    /// The buffer of the run.
+    pub fn buffer(&self) -> Buffer {
+        self.buffer
+    }
+
+    /// The queries that meet no source and make no chunk, each a warning of
+    /// the run (DM-19).
+    pub fn missed(&self) -> &[QueryMissed] {
+        &self.missed
+    }
+
+    /// Whether a chunk owns a point of a source, by the coordinates that the
+    /// source gives (DM-24). To be asked for the points outside the declared
+    /// box of the source: every other one that the run asks for is owned. A
+    /// split changes nothing in it.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such source.
+    pub fn standing(&self, source: usize, x: f64, y: f64) -> Standing {
+        let bounds = edges(&self.sources[source].bounds);
+        let reach = self.buffer.reach();
+        match &self.cut {
+            Cut::File { noprocess } => match noprocess {
+                Some(noprocess) if noprocess[source] => Standing::NotAsked,
+                _ => Standing::Owned,
+            },
+            Cut::Grid { lattice, squares } => {
+                let square = lattice.find(squares, x, y).map(|i| squares[i]);
+                let reads = square.is_some_and(|square| {
+                    touch(grown(lattice.cell_of(square).without_end(), reach), bounds)
+                });
+                if reads {
+                    Standing::Owned
+                } else {
+                    Standing::Lost
+                }
+            }
+            Cut::Query { queries, boxes } => {
+                let boxes = boxes
+                    .get_or_init(|| Boxes::new(queries.iter().map(|q| chunk::reach_of(q, 0.0))));
+                let mut asked = false;
+                let owned = boxes.any([x, y, x, y], |index| {
+                    let query = &queries[index as usize];
+                    let holds = chunk::shape_of(query).contains(x, y);
+                    asked |= holds;
+                    holds && self.query_reads(query, bounds)
+                });
+                match (owned, asked) {
+                    (true, _) => Standing::Owned,
+                    (false, true) => Standing::Lost,
+                    (false, false) => Standing::NotAsked,
+                }
+            }
+        }
+    }
+
+    /// Whether the chunk of a query reads a source of this box.
+    fn query_reads(&self, query: &Query, bounds: Edges) -> bool {
+        let around = |by| chunk::reach_of(query, by);
+        // The buffer makes the chunk, and its tolerance does not (DM-19).
+        touch(around(self.buffer.reach()), bounds)
+            && self.boxes.any(around(self.buffer.width()), |_| true)
+    }
+
+    /// The stem that names a chunk by grid or by query (DM-18): that of the
+    /// first source that holds its centre, or else of the first that touches
+    /// `around`, its box grown by the buffer.
+    fn stem_at(&self, [x, y]: [f64; 2], around: Edges) -> &str {
+        let first = self.boxes.first(grown([x, y, x, y], CENTRE));
+        let first = first.or_else(|| self.boxes.first(around));
+        first.map_or("", |i| &self.sources[i as usize].stem)
+    }
+}
+
+#[cfg(test)]
+mod tests;
