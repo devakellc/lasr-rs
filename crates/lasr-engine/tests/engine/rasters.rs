@@ -768,9 +768,15 @@ fn a_row_of_chunks_has_its_tiles_kept_or_the_plan_warns() {
         told.ends_with(&format!("`--memory {}M` has room", enough / mib)),
         "{told}"
     );
-    // By file, two chunks share the tiles at their common edge alone.
+    // By file, two chunks share the tiles at their common edge alone: hardly any is
+    // unpacked again, whatever is kept.
     let (kept, told) = of(0, 1 << 30);
     assert!(kept > 0 && told.is_empty(), "{kept} {told:?}");
-    let (_, told) = of(0, 16 * mib);
+    assert_eq!(of(0, 16 * mib).1, Vec::<String>::new());
+    // Of tiles of 128 m both files need most.
+    std::fs::write(&path, deflated(2, 0.5, [990.0, 2110.0])).unwrap();
+    let (kept, told) = of(0, 16 * mib);
+    assert!(kept > 0 && told.is_empty(), "{kept} {told:?}");
+    let (_, told) = of(0, 4 * mib);
     assert_eq!(told.len(), 1, "{told:?}");
 }

@@ -380,7 +380,7 @@ with evidence; the step is named.
 | D335 | Whether the binaries of a release are signed | They are not, and the README says what to do on macOS and Windows. A certificate costs money each year and is the owner's to buy. Answers OQ-331 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D341 | A name of no attribute in `remove_attribute(s)` or `keep_attributes` | One warning for each such stage, which names it and the names, and what the points have that is likely meant: the name under which an attribute of that name is carried, or the full name of a short one; the result stays that of lasR. A name that some source has or an earlier stage adds is no mistake, and no header is read to find out. Where descriptors were not read, the error of D210 stays. Answers OQ-332 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D346 | A point whose cell a raster file has and the window of its chunk has not (EN-33) | It takes its own cell, as in lasR, which holds the whole raster. The window goes by the declared boxes, so points can be beside it when a header declares too small a box (DM-24), and when a stage changed Z before a matrix that tilts. The cells that these points are in, and those whose centres are around them, are read before the stage gets the points, in parts, and count in the chunk. The value of a neighbour (D250) is for a point beside the raster or whose cell has no data, never for one whose cell was not read | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
-| D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows: the largest set that two chunks after each other share stands for it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D350 | The strips and tiles of a compressed raster file that a run keeps unpacked (EN-23) | What one row of chunks meets, for all files together up to an eighth of the budget, also beyond 256 MiB; with less, the strips are gone before the next chunk of the row asks for them. With 64 MiB a run took 160 s and not 5 s, and fetched 4.4 GB of a remote file of 269 MB. Where that has no room, `lasr plan` and `lasr run` warn and name the budget that would do. Chunks by file or by query have no rows, and what they need follows from their order: files down the columns of a grid need the strips of a whole column, those along its rows the strips of one file. It is as much as leaves a tenth to be unpacked again, and there is no warning when no more than that is | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -4144,11 +4144,13 @@ Before reading any point the planner decides what to read and how.
   The strips and tiles of a compressed raster of `load_raster` that are kept
   unpacked for the next chunks (IO-59) are reserved as well: those that one row
   of chunks meets, for all files of a run an eighth of the budget at most, and
-  those of a second row while all stay within 256 MiB. Of chunks by file or by
-  query, those that two chunks after each other share stand for the first row.
-  Where an eighth of the budget has no room for that, the plan warns, with the
-  budget that has (D350). A run with a remote raster takes the settings of the
-  I/O layer off like one with a remote point cloud.
+  those of a second row while all stay within 256 MiB. Chunks by file or by
+  query have no rows. Of theirs so many are kept that at most a tenth of what
+  there is would be unpacked again, told from the chunks in their order: between
+  two chunks that meet the same strip, all count that these and those between
+  them meet. Where an eighth of the budget has no room for that, the plan warns,
+  with the budget that has (D350). A run with a remote raster takes the settings
+  of the I/O layer off like one with a remote point cloud.
 - **EN-24.** Chunks are started in their order. A chunk is admitted when the sum
   of the memory estimates of the running chunks plus its own fits what EN-23
   leaves, or when no chunk is running. The estimate of a chunk is asked for when
@@ -4369,8 +4371,10 @@ pub trait Execute: Sync {
   declares too small a box (DM-24), and when a stage changed Z before a matrix
   that tilts. For a stage that looks points up, the engine then reads the cells
   that these are in, and those whose centres are around them, before the stage
-  gets the points: a point never takes the value of a neighbour because its own
-  cell was not read (D346).
+  gets the points, many strips and tiles at once: a point never takes the value
+  of a neighbour because its own cell was not read (D346). The nearest cell with
+  a value, for a point whose own has none (D250), is looked for among the cells
+  that the chunk has, and such a point is not sure (ST-13).
 
 ### 6.7 Output files
 
@@ -8912,7 +8916,7 @@ P3a-4, raster files read by window (2026-12-24):
 - EN-23 has the strips and tiles that are kept unpacked, and the I/O layer of a
   run with a remote raster.
 - After the review: D346, the cells of points beside the window (EN-33, ST-13),
-  and D350, the store of a row of chunks and its warning (EN-23).
+  and D350, the store of what chunks ask for again and its warning (EN-23).
 
 P2b-4a, what a release needs besides the measurements (2026-12-24):
 

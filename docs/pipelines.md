@@ -580,9 +580,9 @@ is an error before anything is read. Nothing is converted: when the file is
 known to have another CRS than the points, a warning says so.
 
 A compressed file is unpacked in strips or tiles, which are kept for the next
-chunks. When an eighth of the memory has no room for those of a row of chunks, a
-warning names the `--memory` that has. A file in tiles needs less than one in
-strips.
+chunks. When an eighth of the memory has no room for those that are needed again,
+a warning names the `--memory` that has. Least memory takes a file in tiles, or
+one with chunks along its rows.
 
 The first of these pipelines makes a raster, and the second loads it:
 

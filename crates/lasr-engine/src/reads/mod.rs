@@ -26,6 +26,7 @@ mod depths;
 mod error;
 mod far;
 mod pieces;
+mod reuse;
 mod share;
 mod units;
 mod window;
@@ -361,7 +362,7 @@ fn whole_number(estimate: f64) -> u64 {
 /// The bytes of the unpacked strips and tiles of a raster file that a run keeps.
 #[derive(Clone, Copy, Debug, Default)]
 struct Blocks {
-    /// With less than this, much is unpacked again for every chunk.
+    /// With less than this, much is unpacked again.
     least: u64,
     /// More than this is of no use.
     most: u64,
@@ -556,10 +557,9 @@ impl<'c> ReadPlan<'c> {
     /// The bytes of the strips and tiles of a raster file that chunks can use again. Of a
     /// run by grid, those that a row of chunks meets are needed: a strip runs through all
     /// of them, and the next row meets the last ones again. With less, they are gone
-    /// before they are asked for. Chunks by file or by query have no rows: those that two
-    /// chunks after each other share are needed, and what others would use again is not
-    /// known. Twice what the highest chunk and the breadth of all meet is enough for
-    /// chunks of two rows at once.
+    /// before they are asked for. Chunks by file or by query have no rows, and what they
+    /// need is told by their order ([`reuse::needed`]). Twice what the highest chunk and
+    /// the breadth of all meet is enough for chunks of two rows at once.
     fn blocks(&self, stage: usize) -> Blocks {
         let Some(file) = &self.rasters[stage] else {
             return Blocks::default();
@@ -568,26 +568,32 @@ impl<'c> ReadPlan<'c> {
         let areas = chunks.filter_map(|chunk| self.raster_area(stage, &chunk));
         let windows = areas.map(|area| file.grid().window(area));
         let (mut count, mut rows, mut west, mut east) = (0, 0, u32::MAX, 0);
-        let (mut shared, mut before) = (0, None);
+        let is_grid = self.pipeline.catalog().chunk > 0.0 && queries(self.pipeline).is_empty();
+        let mut read = Vec::new();
         for window in windows.filter(|window| !window[0].is_empty()) {
             let [down, across] = &window;
             count += 1;
             rows = rows.max(down.end - down.start);
             (west, east) = (west.min(across.start), east.max(across.end));
-            if let Some(before) = &before {
-                shared = shared.max(file.shared_bytes(before, &window));
+            if !is_grid {
+                read.push(file.blocks_of(&window));
             }
-            before = Some(window);
         }
         // One chunk reads each strip and tile once.
         if count < 2 {
             return Blocks::default();
         }
         let row = file.store_for(rows, east - west);
-        let is_grid = self.pipeline.catalog().chunk > 0.0 && queries(self.pipeline).is_empty();
+        // Where they are too many to tell, a row stands for it.
+        let is_told = !is_grid && row > 0;
+        let needed = is_told.then(|| reuse::needed(&read)).flatten();
+        let least = needed.map_or(row, |blocks| {
+            // One cell is in one of them.
+            blocks.saturating_mul(file.store_for(1, 1))
+        });
         Blocks {
-            least: if is_grid { row } else { shared },
-            most: row.saturating_mul(2),
+            least,
+            most: row.saturating_mul(2).max(least),
         }
     }
 
