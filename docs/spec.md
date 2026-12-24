@@ -6153,7 +6153,11 @@ vectors (DM-34, IO-61).
   - A chunk owns the tops whose point is in its core region (DM-21), and of a
     raster those whose cell it is the first to write (DM-32). So each tree is
     written once, those on an edge and those in cells beyond the box of the
-    catalog too (V383).
+    catalog too (V383). A query, and a file that is run alone
+    (`independent_files`), owns every top whose cell it writes, whatever others
+    write: only the pieces that it was cut into (EN-12) share its cells out.
+    Of a `focal` or a `pit_fill` the cells between files count too (D356), also
+    when no file has them.
   - `region_growing` has two connections. The need of a stage is added to the
     larger of the needs of the stages that it takes from (EN-15): with `ws` 5
     and `max_cr` 20 on a raster of 1 m, 20 + 2.5 + 1 and the need of the raster.
@@ -9829,6 +9833,8 @@ P4c-1, the stage `local_maximum` (2026-12-24):
 
 - ST-31 has what sources of other scales do to the tops, and that `ws_lut` wins
   over `ws`. Appendix B has the shapes of the four keys that it lacked.
+- ST-30: of a raster too, a query and a file that is run alone have all of their
+  trees, where the first of several alone had them.
 
 P4c-2, the stage `region_growing` (2026-12-24):
 

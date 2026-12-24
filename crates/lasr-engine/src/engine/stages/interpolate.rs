@@ -139,7 +139,10 @@ impl Unsure {
 }
 
 /// The chunks of a run that write one raster, by their core regions.
-pub(super) struct Neighbours(Boxes);
+pub(super) struct Neighbours {
+    cores: Boxes,
+    of_pieces: bool,
+}
 
 impl Neighbours {
     /// `None` when there is no other chunk.
@@ -154,7 +157,21 @@ impl Neighbours {
                 f64::NEG_INFINITY,
             ],
         };
-        (chunks.len() > 1).then(|| Self(Boxes::new(chunks.iter().map(core))))
+        (chunks.len() > 1).then(|| Self {
+            cores: Boxes::new(chunks.iter().map(core)),
+            of_pieces: false,
+        })
+    }
+
+    /// Those that share trees out (D408): a query and a file run alone have all of
+    /// their own, whatever others have, so that only the pieces that one was cut into
+    /// (EN-12) are among each other.
+    pub(super) fn of_trees(chunks: &plan::Chunks, independent_files: bool) -> Option<Self> {
+        let of_pieces = independent_files || chunks.get(0)?.query().is_some();
+        Some(Self {
+            of_pieces,
+            ..Self::new(chunks)?
+        })
     }
 
     /// The others whose core regions are no farther than this from that of a chunk.
@@ -168,13 +185,17 @@ impl Neighbours {
             return Ok(Vec::new());
         };
         let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
-        let places = self.0.all(area).into_iter().map(|place| place as usize);
+        let places = self.cores.all(area).into_iter().map(|place| place as usize);
         let others = places.filter(|place| *place != chunk.place());
         let of_plan = |place| {
             let chunk = chunks.get(place);
             chunk.ok_or(Error::Misused("a chunk that the plan does not have"))
         };
-        others.map(of_plan).collect()
+        let others = others.map(of_plan);
+        let counts = |other: &Result<plan::Chunk, Error>| {
+            !self.of_pieces || other.as_ref().map_or(true, |o| o.index() == chunk.index())
+        };
+        others.filter(counts).collect()
     }
 
     /// The others that may have cells of a chunk, of which each may write so many beside
