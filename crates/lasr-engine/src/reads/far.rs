@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use lasr_core::Scaling;
 use lasr_io::Catalog;
 
 use super::{ReadError, ReadPlan, checks};
@@ -80,6 +81,14 @@ impl fmt::Display for FarSource {
             ReadWith::Chunk(_) => "or run the sources apart",
         })
     }
+}
+
+/// The lowest and the highest coordinate that a scale and an offset can hold, and how
+/// far beyond them a declared one may lie.
+fn held(scaling: &Scaling) -> ([f64; 2], f64) {
+    let ends = [i32::MIN, i32::MAX].map(|end| scaling.coordinate(end));
+    let held = [ends[0].min(ends[1]), ends[0].max(ends[1])];
+    (held, SLACK + scaling.scale().abs())
 }
 
 /// Finds them, chunk by chunk.
@@ -188,11 +197,21 @@ impl<'p> Fit<'p> {
                 Some([b.ymin(), b.ymax()]),
                 source.z(),
             ];
+            // A box in which the points of the source cannot lie says nothing of them.
+            let is_possible = |own: [Scaling; 3]| {
+                own.iter().zip(boxes).all(|(own, declared)| {
+                    let (held, slack) = held(own);
+                    declared.is_none_or(|[low, high]| {
+                        low <= high && low >= held[0] - slack && high <= held[1] + slack
+                    })
+                })
+            };
+            if !source.scaling().is_some_and(is_possible) {
+                continue;
+            }
             for ((axis, to), declared) in ["X", "Y", "Z"].into_iter().zip(to).zip(boxes) {
-                let ends = [i32::MIN, i32::MAX].map(|end| to.coordinate(end));
-                let held = [ends[0].min(ends[1]), ends[0].max(ends[1])];
                 // The whole box, since an edge of it can lie beyond the points.
-                let slack = SLACK + to.scale().abs();
+                let (held, slack) = held(&to);
                 if let Some([low, high]) = declared
                     && (low > held[1] + slack || high < held[0] - slack)
                 {

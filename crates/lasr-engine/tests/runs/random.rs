@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::bytes;
 use super::engine::{Input, keep, pipeline, pool, rows};
-use super::made::{Cube, Directory, KINDS, Kind, directory, write_in_chunks};
+use super::made::{Cube, Directory, KINDS, Kind, directory, index, las, write_in_chunks};
 use super::whole;
 
 /// Numbers at random, the same for a seed.
@@ -139,9 +139,13 @@ pub fn files(r: &mut Rng, kind: Kind) -> (Vec<String>, Directory) {
     let of = |f| {
         let chunk = Some(r.one(&[30, 7, 100]));
         let path = write_in_chunks(&directory, &format!("f{f}"), &file(r), kind, CUBE, chunk);
-        if kind == Kind::Laz && r.below(3) == 0 {
+        if matches!(kind, Kind::Laz | Kind::LazWithLax) && r.below(3) == 0 {
             let bytes = without_table(std::fs::read(&path).unwrap());
             std::fs::write(&path, bytes).unwrap();
+        }
+        if kind == Kind::Las && r.below(3) == 0 {
+            let index = index(&las(std::fs::read(&path).unwrap()), CUBE);
+            std::fs::write(path.with_extension("lax"), index).unwrap();
         }
         path.to_str().unwrap().to_owned()
     };
@@ -272,7 +276,7 @@ fn check(seed: u64, cuts: usize) {
                     assert_eq!(plan.mode(), mode);
                     let expected = whole::points(&input, &plan);
                     points += expected.iter().map(Vec::len).sum::<usize>();
-                    let mut batches = None;
+                    let (mut batches, mut strays) = (None, None);
                     for pool in &pools {
                         // Boxes are learned anew.
                         let plan = input.plan();
@@ -307,6 +311,11 @@ fn check(seed: u64, cuts: usize) {
                         // The batches do not depend on the threads (EN-41).
                         let first = batches.get_or_insert_with(|| numbers.clone());
                         assert_eq!(*first, numbers, "{what}");
+                        // Nor do the strays, but for the units after `head`.
+                        if input.pipeline_head().is_none() {
+                            let first = strays.get_or_insert_with(|| run.strays.clone());
+                            assert_eq!(*first, run.strays, "{what}");
+                        }
                         // Every file is read whole by file, without `head`.
                         let is_by_file = catalog.get("chunk").is_none()
                             && reader.as_object().unwrap().len() == 1;

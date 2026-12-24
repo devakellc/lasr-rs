@@ -2,7 +2,7 @@
 //! by jobs. It runs on the coordinator of the chunk, which waits for the network
 //! and for other chunks (EN-19); what a cursor decodes it hands to the pool.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -10,6 +10,7 @@ use lasr_io::ept::{EptDataset, EptNode, FetchedTile};
 use lasr_io::las::{Decoded, Unit, UnitCursor};
 use lasr_io::{Batch, BatchRead, ChunkUnits, UnitBytes};
 
+use super::damage;
 use super::decode::Source;
 use super::shared::{Claim, Part, Turn};
 use super::window::{self, WindowRun};
@@ -26,6 +27,9 @@ pub(super) struct Item<'w> {
     pub(super) first: u64,
     pub(super) work: Work<'w>,
     pub(super) claim: Option<Arc<Claim<'w>>>,
+    /// Whether it lies behind all that the chunk needs of the unit, and is decoded
+    /// for others alone ([`damage`]).
+    pub(super) is_for_others: bool,
 }
 
 /// What there is to do for a batch.
@@ -49,8 +53,10 @@ pub(super) enum Work<'w> {
 struct Serial<'w> {
     source: usize,
     id: UnitId,
-    /// The records after which nothing is needed.
+    /// The records after which the chunk itself needs nothing.
     end: u64,
+    /// The first record of the next batch.
+    next: u64,
     claim: Option<Arc<Claim<'w>>>,
     from: From,
 }
@@ -73,10 +79,6 @@ pub(super) struct Supply<'w, 'r, 'c, S> {
     /// How many units of the source that is read came before, for an octree.
     before: (usize, u64),
     arrivals: Option<ChunkUnits>,
-    /// Units that came before their turn, by their number, and those that are not
-    /// wanted any more.
-    early: HashMap<usize, Result<UnitBytes, lasr_io::Error>>,
-    unwanted: HashSet<usize>,
     serial: Option<Serial<'w>>,
     ready: VecDeque<Item<'w>>,
 }
@@ -89,7 +91,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         sources: &'w [Option<Source<'w, 'c>>],
         units: Vec<usize>,
     ) -> Self {
-        let is_ahead = |&unit: &usize| window.number(unit, runner.place()).is_some();
+        let is_ahead = |&unit: &usize| window.number(unit).is_some();
         // Asked for even when all are local: it is what gives them up.
         let arrivals = units.iter().any(is_ahead);
         Self {
@@ -100,8 +102,6 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             units: units.into(),
             before: (usize::MAX, 0),
             arrivals: arrivals.then(|| window.arrivals(runner.place())),
-            early: HashMap::new(),
-            unwanted: HashSet::new(),
             serial: None,
             ready: VecDeque::new(),
         }
@@ -119,7 +119,14 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             }
             if let Some(serial) = self.serial.take() {
                 let (source, id) = (serial.source, serial.id);
-                match self.step(serial) {
+                let is_for_others = serial.next >= serial.end;
+                let others = serial.claim.as_ref().map(|claim| claim.others());
+                if is_for_others && others.is_none_or(|others| others.is_empty()) {
+                    // The index has no candidate after, for nobody who waits.
+                    continue;
+                }
+                let made = self.step(serial);
+                match damage::of_batch(is_for_others, made).map(Option::flatten) {
                     Ok(Some(item)) => return Ok(Some(item)),
                     Ok(None) => continue,
                     Err(Error::Stopped) => return Err(Error::Stopped),
@@ -172,6 +179,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 first,
                 work,
                 claim,
+                is_for_others: false,
             })
         };
         let place = self.runner.place();
@@ -195,6 +203,9 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         if let (Reader::Plain(plain), ReadUnit::Piece(piece)) = (open.reader(), &of.unit)
             && window::is_serial(plain.file(), piece, self.run.settings.record_bytes)
         {
+            if self.window.is_read_again(unit) {
+                lasr_io::count_refetched(plain.file().source());
+            }
             self.serial = Some(serial(source, plain, piece, id, claim, self.run.settings)?);
             return Ok(None);
         }
@@ -254,28 +265,15 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
         if self.window.is_shared(unit) {
             self.window.shared.leave(unit, place);
         }
-        if let Some(number) = self.window.number(unit, place)
-            && self.early.remove(&number).is_none()
-        {
-            self.unwanted.insert(number);
+        if let Some((number, arrivals)) = self.window.number(unit).zip(self.arrivals.as_mut()) {
+            arrivals.give_up(number);
         }
     }
 
-    /// The bytes of a unit that comes to this chunk; `None` for another.
+    /// The bytes of a unit that is fetched ahead; `None` for another.
     fn arrived(&mut self, unit: usize) -> Option<Result<UnitBytes, lasr_io::Error>> {
-        let number = self.window.number(unit, self.runner.place())?;
-        if let Some(bytes) = self.early.remove(&number) {
-            return Some(bytes);
-        }
-        for (other, bytes) in self.arrivals.as_mut()? {
-            if other == number {
-                return Some(bytes);
-            }
-            if !self.unwanted.remove(&other) {
-                self.early.insert(other, bytes);
-            }
-        }
-        None
+        let number = self.window.number(unit)?;
+        self.arrivals.as_mut()?.unit(number)
     }
 
     fn read(&self, read: BatchRead) -> Result<UnitBytes, lasr_io::Error> {
@@ -329,11 +327,13 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
     fn step(&mut self, mut serial: Serial<'w>) -> Result<Option<Item<'w>>, Error> {
         let source = self.sources.get(serial.source).and_then(Option::as_ref);
         let source = source.ok_or(Error::Misused("a unit of no source of its chunk"))?;
+        let is_for_others = serial.next >= serial.end;
         let (first, work) = match &mut serial.from {
             From::Cursor(cursor) => loop {
                 match self.runner.compute(|| cursor.decode())?? {
                     Decoded::Batch(batch) => {
                         let first = batch.records.first().map_or(0, |r| r.start);
+                        serial.next = batch.records.last().map_or(first, |r| r.end);
                         break (first, Work::Points(batch.records, batch.points));
                     }
                     Decoded::NeedsBytes => {
@@ -357,6 +357,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 }
                 let records = left.start..left.end.min(left.start.saturating_add(*size));
                 left.start = records.end;
+                serial.next = records.end;
                 let Reader::Plain(plain) = source.open.reader() else {
                     return Err(Error::Misused("records of another kind of source"));
                 };
@@ -378,10 +379,6 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
                 )
             }
         };
-        if serial.claim.is_none() && first >= serial.end {
-            // The index has no candidate after.
-            return Ok(None);
-        }
         if let Some(claim) = &serial.claim {
             claim.gives();
         }
@@ -391,6 +388,7 @@ impl<'w, 'r, 'c, S> Supply<'w, 'r, 'c, S> {
             first,
             work,
             claim: serial.claim.clone(),
+            is_for_others,
         };
         self.serial = Some(serial);
         Ok(Some(item))
@@ -405,6 +403,7 @@ impl Item<'_> {
             first: 0,
             work: Work::Failed(error),
             claim: None,
+            is_for_others: false,
         }
     }
 }
@@ -437,7 +436,9 @@ fn serial<'w>(
     Ok(Serial {
         source: source.ordinal,
         id,
+        // An index without a candidate in the file gives the chunk no unit of it.
         end: last.unwrap_or(u64::MAX),
+        next: piece.records().start,
         claim,
         from,
     })

@@ -7,7 +7,8 @@
 //! still need it, it is kept, by the bound of this cache: beyond that, the units
 //! whose next chunk comes last are dropped, but none that is being decoded. One
 //! that was dropped is asked for again when the chunk before the next that needs
-//! it starts, or that chunk itself.
+//! it starts, or that chunk itself, or, when that will likely do without, once it
+//! asks for it.
 //!
 //! The chunks of a run are read by threads of their own. What arrives comes
 //! through one channel, from which one of the threads that wait receives for
@@ -305,20 +306,20 @@ impl Store {
         }
     }
 
-    /// Starts to read `chunk`, which needs `units`, those read here alone; the
-    /// chunk after it needs `next`.
+    /// Starts to read `chunk`, which needs `units`, those read here alone. Of what
+    /// was dropped `now` is asked for again, and `next` for the chunk after it.
     pub(crate) fn open(
         self: &Arc<Self>,
         chunk: usize,
         units: BTreeSet<usize>,
-        next: &[usize],
+        now: Vec<usize>,
+        next: Vec<usize>,
     ) -> OpenChunk {
         let mut state = self.lock();
-        let of_chunk: Vec<usize> = units.iter().copied().collect();
-        self.ask_again(&mut state, chunk, &of_chunk);
-        self.ask_again(&mut state, chunk + 1, next);
+        self.ask_again(&mut state, chunk, &now);
+        self.ask_again(&mut state, chunk + 1, &next);
         let is_here = |unit: &usize| matches!(state.units[*unit].at, At::Here(..) | At::Failed(_));
-        let ready = of_chunk.into_iter().filter(is_here).collect();
+        let ready = units.iter().copied().filter(is_here).collect();
         let open = Open {
             waiting: units,
             ready,
@@ -350,46 +351,53 @@ impl Store {
     /// Gives `chunk` a unit that is here for it.
     fn give(self: &Arc<Self>, state: &mut State, chunk: usize) -> Option<Given> {
         loop {
-            let open = state.open.get_mut(&chunk)?;
-            let unit = open.ready.pop_front()?;
-            if !open.waiting.contains(&unit) {
-                continue;
+            let unit = state.open.get_mut(&chunk)?.ready.pop_front()?;
+            if let Some(given) = self.give_unit(state, chunk, unit) {
+                return Some(given);
             }
-            match &state.units[unit].at {
-                // Dropped since: asked for again, here or by another chunk.
-                At::Absent => {
-                    self.ask_again(state, chunk, &[unit]);
-                    continue;
-                }
-                At::Asked(_) => continue,
-                At::Here(..) | At::Failed(_) => {}
-            }
-            open.waiting.remove(&unit);
-            state.unneed(chunk, unit);
-            let entry = &mut state.units[unit];
-            let is_last = entry.needs.is_empty() && entry.users == 0;
-            let bytes = match &mut entry.at {
-                At::Failed(error) => return Some((unit, Err(same_error(error)))),
-                at if is_last => match std::mem::replace(at, At::Absent) {
-                    At::Here(bytes, Some(held)) => UnitBytes::in_use(bytes, held),
-                    At::Here(bytes, None) => {
-                        let kept = LastUse {
-                            bytes: bytes.len() as u64,
-                            store: Arc::clone(self),
-                        };
-                        UnitBytes::in_use(bytes, kept)
-                    }
-                    _ => continue,
-                },
-                At::Here(bytes, _) => {
-                    entry.users += 1;
-                    let store = Arc::clone(self);
-                    UnitBytes::in_use(Arc::clone(bytes), InUse { store, unit })
-                }
-                _ => continue,
-            };
-            return Some((unit, Ok(bytes)));
         }
+    }
+
+    /// Gives `chunk` this unit, when it waits for it and it is here. One that was
+    /// dropped is asked for again.
+    fn give_unit(self: &Arc<Self>, state: &mut State, chunk: usize, unit: usize) -> Option<Given> {
+        let open = state.open.get_mut(&chunk)?;
+        if !open.waiting.contains(&unit) {
+            return None;
+        }
+        match &state.units[unit].at {
+            At::Absent => {
+                self.ask_again(state, chunk, &[unit]);
+                return None;
+            }
+            At::Asked(_) => return None,
+            At::Here(..) | At::Failed(_) => {}
+        }
+        open.waiting.remove(&unit);
+        state.unneed(chunk, unit);
+        let entry = &mut state.units[unit];
+        let is_last = entry.needs.is_empty() && entry.users == 0;
+        let bytes = match &mut entry.at {
+            At::Failed(error) => return Some((unit, Err(same_error(error)))),
+            at if is_last => match std::mem::replace(at, At::Absent) {
+                At::Here(bytes, Some(held)) => UnitBytes::in_use(bytes, held),
+                At::Here(bytes, None) => {
+                    let kept = LastUse {
+                        bytes: bytes.len() as u64,
+                        store: Arc::clone(self),
+                    };
+                    UnitBytes::in_use(bytes, kept)
+                }
+                _ => return None,
+            },
+            At::Here(bytes, _) => {
+                entry.users += 1;
+                let store = Arc::clone(self);
+                UnitBytes::in_use(Arc::clone(bytes), InUse { store, unit })
+            }
+            _ => return None,
+        };
+        Some((unit, Ok(bytes)))
     }
 }
 
@@ -458,14 +466,43 @@ impl OpenChunk {
 
     /// The next unit to arrive, waited for; `None` when every one was given.
     pub(crate) fn next(&mut self) -> Option<Given> {
+        self.wait(None)
+    }
+
+    /// This unit, waited for; `None` when the chunk does not wait for it.
+    pub(crate) fn unit(&mut self, unit: usize) -> Option<Given> {
+        self.wait(Some(unit))
+    }
+
+    /// The chunk does without a unit: whether it waited for it.
+    pub(crate) fn give_up(&mut self, unit: usize) -> bool {
+        let mut state = self.store.lock();
+        let open = state.open.get_mut(&self.chunk);
+        let is_one = open.is_some_and(|open| open.waiting.remove(&unit));
+        drop(state);
+        if is_one {
+            self.store.skip([(self.chunk, unit)]);
+        }
+        is_one
+    }
+
+    fn wait(&mut self, unit: Option<usize>) -> Option<Given> {
         let store = &self.store;
         let mut state = store.lock();
         loop {
             store.receive(&mut state);
-            if let Some(given) = store.give(&mut state, self.chunk) {
-                return Some(given);
+            let given = match unit {
+                Some(unit) => store.give_unit(&mut state, self.chunk, unit),
+                None => store.give(&mut state, self.chunk),
+            };
+            if given.is_some() {
+                return given;
             }
-            let first = *state.open.get(&self.chunk)?.waiting.first()?;
+            let waiting = &state.open.get(&self.chunk)?.waiting;
+            let first = match unit {
+                Some(unit) => *waiting.get(&unit)?,
+                None => *waiting.first()?,
+            };
             if state.is_cancelled {
                 state.open.get_mut(&self.chunk)?.waiting.remove(&first);
                 let (object, asked) = store.objects[first].as_ref()?;
@@ -473,8 +510,14 @@ impl OpenChunk {
                 let error = cancelled_error(schedulers, object.url.clone(), asked.range());
                 return Some((first, Err(error)));
             }
-            if let At::Asked(Some(ticket)) = &state.units[first].at {
-                store.scheduler.hurry(ticket);
+            match &state.units[first].at {
+                At::Asked(Some(ticket)) => store.scheduler.hurry(ticket),
+                // Dropped, and spared when the chunk began.
+                At::Absent => {
+                    store.ask_again(&mut state, self.chunk, &[first]);
+                    continue;
+                }
+                _ => {}
             }
             if state.is_receiving {
                 let changed = store.changed.wait(state);

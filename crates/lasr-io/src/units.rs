@@ -65,6 +65,13 @@ impl Units {
     /// The units of the chunk `chunk`, as they arrive, each once. A chunk is
     /// read once: a second time, as one that is not there, it has no unit.
     pub fn chunk(&self, chunk: usize) -> ChunkUnits {
+        self.chunk_with(chunk, |_, _| false)
+    }
+
+    /// As [`chunk`](Self::chunk), where `is_spared` says of a chunk and a unit that
+    /// the chunk will likely do without the bytes: when they were dropped they are
+    /// fetched again only once it asks for them after all.
+    pub fn chunk_with(&self, chunk: usize, is_spared: impl Fn(usize, usize) -> bool) -> ChunkUnits {
         let mut chunks = self.chunks();
         let units = chunks.get_mut(chunk).map(std::mem::take);
         let units: BTreeSet<usize> = units.unwrap_or_default().into_iter().collect();
@@ -74,10 +81,18 @@ impl Units {
             Some(store) => {
                 let (remote, local) = units.into_iter().partition(|unit| store.reads(*unit));
                 let next = chunks.get(chunk + 1).map_or(&[][..], Vec::as_slice);
-                (local, Some(store.open(chunk, remote, next)))
+                let remote: BTreeSet<usize> = remote;
+                let wanted = |chunk: usize, units: &mut dyn Iterator<Item = usize>| {
+                    units.filter(|&unit| !is_spared(chunk, unit)).collect()
+                };
+                let now = wanted(chunk, &mut remote.iter().copied());
+                let next = wanted(chunk + 1, &mut next.iter().copied());
+                (local, Some(store.open(chunk, remote, now, next)))
             }
             None => (units, None),
         };
+        #[cfg(not(feature = "remote"))]
+        drop(is_spared);
         ChunkUnits {
             reads: Arc::clone(&self.reads),
             left,
@@ -132,6 +147,40 @@ pub struct ChunkUnits {
     local: VecDeque<usize>,
     #[cfg(feature = "remote")]
     remote: Option<crate::scheduler::OpenChunk>,
+}
+
+impl ChunkUnits {
+    /// This unit, waited for whatever others arrive; `None` when it is not one of
+    /// the chunk, or was given or given up.
+    pub fn unit(&mut self, unit: usize) -> Option<Result<UnitBytes, Error>> {
+        if let Some(at) = self.local.iter().position(|&local| local == unit) {
+            self.local.remove(at);
+            self.left -= 1;
+            return Some(self.reads[unit].read_now().map(UnitBytes::from));
+        }
+        #[cfg(feature = "remote")]
+        if let Some((_, bytes)) = self.remote.as_mut().and_then(|remote| remote.unit(unit)) {
+            self.left -= 1;
+            return Some(bytes);
+        }
+        None
+    }
+
+    /// The chunk does not need this unit after all.
+    pub fn give_up(&mut self, unit: usize) {
+        if let Some(at) = self.local.iter().position(|&local| local == unit) {
+            self.local.remove(at);
+            self.left -= 1;
+        }
+        #[cfg(feature = "remote")]
+        if self
+            .remote
+            .as_mut()
+            .is_some_and(|remote| remote.give_up(unit))
+        {
+            self.left -= 1;
+        }
+    }
 }
 
 impl Iterator for ChunkUnits {

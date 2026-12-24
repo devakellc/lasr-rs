@@ -378,6 +378,12 @@ impl<'c> LasOutputs<'c> {
             from.sort_unstable();
             let kind = self.kind(writer, first, from.into_iter());
             kinds.push((kind, chunk, path));
+        } else if writer.is_merged {
+            let file = self.pipeline.stages()[writer.stage].output();
+            told.all.push(WriteWarning::NoChunk {
+                stage: writer.name.clone(),
+                file: file.unwrap_or_default().to_owned(),
+            });
         }
 
         // Side by side, since each may read a header; in their order after that.

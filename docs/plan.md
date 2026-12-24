@@ -264,11 +264,6 @@ What P1-5 part 1 leaves to the packages that build on it:
 
 What P1-4 leaves to the packages that build on it:
 
-- P2a-7b, the GPS times of an EPT dataset (D137). It is one source whose tiles
-  are files: the reader warns of a tile whose GPS time type differs from that of
-  the probe tile (`GpsTimeTypeDiffers`, P1-8), and writing with `gpstime` from a
-  dataset where that warning came is refused as two sources are, at the latest
-  when the tile is read, since only its header says it.
 - P2a-3, GPS times (D137). A chunk by grid or by query, or one with a buffer,
   can hold points of sources of both encodings in one cloud, whose header is
   that of one source (DM-9), so that the check of the writer does not see it.
@@ -296,9 +291,6 @@ What P1-4 leaves to the packages that build on it:
   and channel). The planner of memory counts it for each thread, from the
   extra bytes of the schema; `crates/lasr-io/tests/writer_memory.rs` measures
   the most.
-- P2a-7b. The writer writes to an empty `Write + Seek`, refuses one that holds
-  bytes, and leaves names, temporary files and their removal to the engine. An
-  unfinished file counts no point.
 - P5, COPC. The chunks and the chunk table are those a COPC file needs; the
   plan drops the COPC records of a source.
 
@@ -879,10 +871,11 @@ seven parts need only what phase 1 left.
 | P2a-4e | The replay of the remote benchmark query, QR-4 on the reads alone, and a remote file replaced since the catalog read its header, told by `ETag` and `Last-Modified` (D219). Done 2026-12-24, pull request 59 | P2a-4c |
 | P2a-4g | A bound on the local files that are open at once, whatever the number that a chunk or a window reads, and the check that a file opened again is the one that was read (IO-1, IO-5). Done 2026-12-24, pull request 59 | |
 | P2a-4f | Loaded and streaming runs: units decoded once, tested, converted and handed to stages, the filter and the flags of the reader in reading order (EN-26, EN-27, EN-40, ST-1, FX-16, D122, IO-49, IO-50, QR-7), the points outside their box counted (DM-24), QR-4 through the engine, remote reads with an ordered output on a pool of one thread, and QR-1 and QR-2 held by the whole engine | Done 2026-12-24 |
+| P2a-4i | Chunks that keep points wait until the first units of their source are decoded and compared with its declared box, so that a wrong box does not take a run beyond its budget (D240, EN-13) | P2a-4h |
 | P2a-5b | The stage contract with `summarise`, `filter` and `stop_if` as its first stages, `--keep-going`, chunks that are stopped or empty, the warnings of attributes that are not there, the report filled (EN-29 in the engine, EN-31, EN-44, EN-46, EN-47, DM-6, ST-3). Done 2026-12-24 | P2a-4f, P2a-5a, P2a-6a |
 | P2a-6b | The other point stages in the engine, with `nothing` and `info`, whose lines for the depths of a COPC file ST-2 names first (VF-3) | P2a-5b |
 | P2a-7a | What `write_las` writes, before it is a stage: from the description of the stages, the catalog and the names of the outputs to one plan for each kind of file, with every refusal that needs no point (DM-38, D61, D137, D140, D174); the points of chunks gathered into runs, encoded on the pool, and written into a file for each chunk or, through the ordered sink, into one for the run (IO-25 to IO-27, IO-31, IO-52, IO-53, ST-9, EN-37 to EN-39, D212, V35). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a, P2a-6a |
-| P2a-7b | `write_las` as a stage of the engine: its cases on COPC and EPT (V2), and all others of the corpus through the engine, with their results | P2a-5b, P2a-7a |
+| P2a-7b | `write_las` as a stage of the engine: its cases on COPC and EPT (V2), and all others of the corpus through the engine, with their results; sources too far for a scale refused in the plan of every run (DM-14). Done 2026-12-24 | P2a-5b, P2a-7a |
 | P2a-8a | `lasr plan`, the options of `lasr run` with their settings and every check before the first point, and the exit status and last messages of a run from plain data (CL-1, CL-2, EN-17). Done 2026-12-24 | P2a-3b, P2a-4b, P2a-5a |
 | P2a-8b | `lasr run` runs the pipeline: result, report, progress and logs, and what follows an error or a signal (CL-1, CL-2, EN-9, EN-44, EN-45, EN-48, EN-49) | P2a-6b, P2a-7b, P2a-8a |
 
@@ -949,9 +942,8 @@ What P2a-6a leaves to the parts that build on it:
   pruned them all, but it prints the schema: it takes that of the source, not
   that of the points it gets. It prints one text for the pieces of a chunk.
 
-P2a-7b runs the cases of P2a-5b `write_las_per_chunk_empty` and
-`write_las_buffer_only_chunk`. P2a-8b waits for P2a-6b and P2a-7b. The X and Y of
-the source that a raster needs after a conversion (DM-29) are for P2b-1.
+P2a-8b waits for P2a-6b. The X and Y of the source that a raster needs after a
+conversion (DM-29) are for P2b-1.
 
 What P2a-4c leaves to the parts that build on it:
 
@@ -984,46 +976,28 @@ What P2a-4a leaves to the parts that build on it (`lasr_io::chunk_schema`):
   `ChunkSchema::first` is the source that decides, also for the header fields
   and the scale; P2a-3a and P2a-3b must not take another.
 
-What P2a-7a leaves to the parts that build on it. Its code is
-`crates/lasr-engine/src/write_las/`, and the run of
-`crates/lasr-engine/tests/write_las/run.rs` puts it together as an engine does:
+What P2a-7a and P2a-7b leave to the parts that build on them. The code is
+`crates/lasr-engine/src/write_las/`, and its stage
+`crates/lasr-engine/src/engine/stages/write_las.rs`:
 
-- P2a-7b, before the run. `LasOutputs::new` takes the pipeline, the catalog and
-  the `ReadPlan`, reads the headers it needs, not on the pool (EN-19), and gives
-  every refusal and `warnings`, each once for the run. For each stage that
-  `merged` has a file for there is a `MergedLas`; a clone of it is the same file,
-  and goes to the ordered sink, which gets `WAITING_MEMORY` and a spill file.
-  `memory` says what a stage takes for the run and for each chunk that runs
-  (EN-23, EN-24). It does not know the points of a chunk, only the most that one
-  of the run can have: up to one run of 50,000 for each thread, and one more, so
-  many threads and chunks at once set much aside.
-- P2a-7b, in a chunk. A `ChunkWriter` for each stage owns what it keeps of the
-  chunk, and gets with each call the chunk and where the points go
-  (`LasOutput`): the sink of the run, or `OutputFiles` for a file of the chunk,
-  for which `of_chunk` decides the `LasFile`, `None` for a chunk that cannot make
-  one. `add` gets every cloud, whole or batch by batch, on the thread of the
-  chunk, when the stages before have done theirs, with the buffer points, and
-  the encoding of the GPS times of its source: what D137 and D140 make of the
-  times is done inside. Every writer is ended, also that of a chunk that has no
-  point left: dropped, it loses what waits, which the merged file finds and a
-  file of the chunk does not. `end` gives the points and the file, which is
-  committed when every stage of the chunk has ended, after `Chunk::check`
-  (EN-37).
-- P2a-7b, after the run. When no error ended it, `MergedLas::finish` takes the
-  sum of the points of the chunks that did not fail, and `commit` gives the file
-  its name and a warning of a `.lax` index beside it (D206); by chunk there can
-  be as many of these as files, so the engine bounds them. The result lists the
-  files that were committed, in the order of the chunks. `finish` gives a merged
-  file without a point too, but not when chunks failed (`--keep-going`), which
-  the ordered sink tells it: then it gives a warning for the report and commits
-  nothing, so that the result lists no file (OQ-199).
-- P2a-7b, EPT. `ChunkWriter::add` must get the GPS time type of the tile of the
-  points, `None` for a tile without times: the writer then refuses a tile of
-  another type than the probe tile, in the middle of the run.
-- P2a-7b, sources too far for a scale (DM-14). `LasOutputs::new` refuses them for
-  the files it plans. A run without `write_las` whose chunks read several sources
-  finds them only while reading; `Fit` in `write_las/plan.rs` can move to
-  `reads/checks.rs` when that is wanted.
+- P2a-8b, before the run. `Engine::new` gives the refusals of the stages, those
+  of the files of `write_las` among them, reads headers for that, and creates
+  nothing: `lasr plan` has to make the engine too, to refuse what the run
+  refuses (EN-10). `Engine::warnings` are to be told by both commands, and given
+  to `Settings::warnings` for the report.
+- P2a-4h, memory. `Needs::chunk` is one number for every chunk of the run. For a
+  `write_las` it is what waits to be encoded, up to one run of 50,000 points for
+  each thread and one more, though a small chunk has fewer points: 32 threads
+  and chunks of 100 m of a benchmark tile took 10.2 s within 2 GiB, of which the
+  process took 749 MiB, and 6.8 s within 16 GiB. The bound of a chunk is known
+  when its units are listed (`run/window.rs`, `admit`), not when the stages are
+  asked. `Needs` would have to give the bytes for each point beside the most for
+  a chunk, and the engine to count the smaller of that and of the points in the
+  units of the chunk.
+- P2b-1 and P2b-2. `on_engine` in
+  `crates/lasr-engine/tests/write_las/engine.rs` runs a pipeline on the engine in
+  either mode, with a stage of the test in the place of `nothing`, which can
+  fail, wait or end the process.
 
 What P2a-3a leaves to the parts that build on it. Its code is
 `crates/lasr-engine/src/plan/`; `Chunks` holds the chunks and describes one,
@@ -1057,7 +1031,7 @@ What P2a-3a leaves to the parts that build on it. Its code is
 What P2a-5a leaves to the parts that build on it (`lasr_engine::output`,
 `progress` and `report`):
 
-- P2a-7b. One `OutputFiles` for a run, which its threads
+- P2b-1. One `OutputFiles` for a run, which its threads
   share: `create`, `OutputFile::commit` and `scratch` wait for the disk, so
   coordinators call them, not the pool. `scratch` is called for the spill file
   of each ordered output before anything is read, and later for other files.
@@ -1081,7 +1055,7 @@ What P2a-4g leaves:
   thread that reads may wait for reads of others that are in progress, once more
   than 96 files are read at the same moment. The probe `cost_of_many_files` of
   the review of P2a-3b is to be run again with both.
-- P2a-7b. The outputs are not bounded: one file for each running
+- P2a-8b. The outputs are not bounded: one file for each running
   chunk, of which there are two for each thread at most (EN-24), and each
   writer, and one spill file for each merged output. No idle local file is
   closed for an output or a connection that finds no descriptor: only the reads
@@ -1101,12 +1075,6 @@ What P2a-4e leaves to the parts that build on it:
   come from the catalog, or that read the header themselves, know what the file
   was: a file is not opened by its location alone for its points.
 
-What P2a-4b leaves to the parts that build on it. `lasr_engine::runner` runs a
-closure for each chunk; its module text says what the closure may do.
-
-- P2a-7b. A spill file is made with `Spill::new` of what `OutputFiles::scratch`
-  gives for its output, before anything is read (EN-10), so in `prepare`.
-
 What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
 
 - A chunk opens every source that it reads at the same time: one that reads more
@@ -1121,9 +1089,6 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 
 - P2b-1. The X and Y of the points before the conversion to the scale of their
   chunk are gone when a stage gets them, and a raster needs them (DM-29).
-- P2a-7b. The points have no header fields. `StageChunk::first` names the source
-  that has them, but the kind of GPS time of a tile of an EPT dataset, which can
-  differ from that of the probe tile, does not reach a stage.
 - P2a-4h. Not measured or not made faster: a run by file with a buffer decodes
   each neighbour whole once more until its boxes are known (OQ-9); units are
   decoded in reading order, not as they arrive; and the numbers of D214 (OQ-193).
@@ -1133,17 +1098,13 @@ text of `Execute` is for the author of a stage):
 
 - P2a-6b. A stage has its line in `engine/stages/mod.rs`; one that only changes
   points is a `Points`. `info` makes its text in `end` and prints it in `join`.
-- P2a-7b. A stage shares its merged file with its `OrderedSink::owning`, makes
-  both in `prepare`, and commits the file in `result`; the file of a chunk it
-  commits in `commit`. A chunk whose later stage fails to commit keeps the files
-  that earlier ones committed (OQ-212): the result does not list them.
 - P2a-8b. The command prints what `Settings::tell` gets, and the warnings from
   before the run; the engine tells the later ones, and each failed chunk as it
   fails. It writes the result and the report to their files.
 - P2b-1 and P2b-2. A raster window of a chunk is a product (`StageChunk::give`
   and `product`, EN-32). In a streaming run it is there in `end` alone. A merged
   raster is filled in `join`, in the order of the chunks, or through an ordered
-  sink.
+  sink. An output of more than 1 KiB says what it holds (`Execute::held`).
 
 What P2a-1 leaves to the packages that build on it:
 
@@ -1170,7 +1131,7 @@ What P2a-1 leaves to the packages that build on it:
   thread available (an `ncores` of 0), and `Options::threads` gives that of
   the run. `Pipeline::stage_name` gives the place of a stage in messages, as
   EN-8 counts it. An empty `noprocess` is there, and of the wrong length.
-- P2a-6b and P2a-7b. A stage returns a `StageResult`, and `result::to_json`
+- P2a-6b. A stage returns a `StageResult`, and `result::to_json`
   writes them. `Summary` holds what is counted and computes the densities;
   its metrics are one array for each name (V145, D115), which must be there
   also when no chunk counts (V148).

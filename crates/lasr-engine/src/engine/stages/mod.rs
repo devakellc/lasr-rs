@@ -1,4 +1,4 @@
-//! The stages of lasr-rs, each an [`Execute`](super::Execute). To build one: a module
+//! The stages of lasr-rs, each an [`Execute`]. To build one: a module
 //! or a [`Points`](super::Points) here, and its line in [`made`].
 
 mod delete;

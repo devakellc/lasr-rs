@@ -139,6 +139,14 @@ pub enum WriteWarning {
         /// How many more.
         count: usize,
     },
+    /// The file of the run will not be written, since no chunk comes to the stage:
+    /// `stop_if` stops each, or the query meets no source (D237).
+    NoChunk {
+        /// The stage.
+        stage: StageName,
+        /// The file, as the pipeline names it.
+        file: String,
+    },
     /// The file of the run was not written: it had no point, and chunks failed,
     /// which might have given some (EN-44, OQ-199).
     NotWritten {
@@ -167,6 +175,11 @@ impl fmt::Display for WriteWarning {
                 f,
                 "{count} more spatial indexes (`.lax`) describe other points than the files that \
                  were written beside them"
+            ),
+            Self::NoChunk { stage, file } => write!(
+                f,
+                "{stage}: {file} is not written, since no chunk comes to the stage; a file that \
+                 has the name already is left as it is"
             ),
             Self::NotWritten { file, failed } => write!(
                 f,

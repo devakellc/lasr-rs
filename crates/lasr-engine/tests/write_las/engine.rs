@@ -27,6 +27,8 @@ pub struct On<'a> {
     pub keep_going: bool,
     /// Whether the chunks are loaded, by a stage at the end that asks for it.
     pub loaded: bool,
+    /// Whether the mode of the plan is not looked at.
+    pub any_mode: bool,
     pub hook: Hook<'a>,
     /// Called when every stage is made, before the run.
     pub made: &'a dyn Fn(),
@@ -40,6 +42,7 @@ impl Default for On<'_> {
             budget: 1 << 32,
             keep_going: false,
             loaded: false,
+            any_mode: false,
             hook: &|_, _| Ok(()),
             made: &|| (),
             interrupted: &|| None,
@@ -82,7 +85,7 @@ pub fn on_engine(document: &Value, on: On<'_>) -> Result<Gave, String> {
     } else {
         Mode::Streaming
     };
-    assert_eq!(plan.mode(), expected);
+    assert!(on.any_mode || plan.mode() == expected, "{:?}", plan.mode());
     let engine = Engine::with(&plan, |setup| {
         let stage = setup.stage();
         match stage.operation() {

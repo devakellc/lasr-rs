@@ -543,3 +543,40 @@ fn indexes_beside_many_files() {
         gave.warnings
     );
 }
+
+/// A merged file to which no chunk comes is not written, whether `stop_if` stops every
+/// chunk or the query meets no source, and the run says so (D237).
+#[test]
+fn a_merged_file_to_which_no_chunk_comes() {
+    let dir = Dir::new();
+    let files = four(&dir);
+    let nowhere = json!({"xmin": -9.0, "ymin": -9.0, "xmax": -8.0, "ymax": -8.0});
+    let mut stop = nowhere.clone();
+    stop["algoname"] = json!("stop_if");
+    stop["condition"] = json!("outside_bbox");
+    let query = json!({"xcenter": [-900.0], "ycenter": [-900.0], "radius": [5.0]});
+    for (stages, query) in [(vec![stop], json!({})), (vec![], query)] {
+        for keep_going in [false, true] {
+            let out = Dir::new();
+            std::fs::write(out.0.join("a.las"), "an earlier file").unwrap();
+            let mut stages = stages.clone();
+            stages.push(json!({"algoname": "write_las", "output": out.text("a.las")}));
+            let mut document = document(&files, &json!(stages));
+            let reader = document["pipeline"][1].as_object_mut().unwrap();
+            reader.extend(query.as_object().unwrap().clone());
+            let on = On {
+                keep_going,
+                any_mode: true,
+                ..On::default()
+            };
+            let gave = whole(&document, on);
+            assert_eq!(out.read("a.las"), b"an earlier file");
+            assert_eq!(out.names(), ["a.las"]);
+            assert_eq!(gave.files.concat(), [""; 0]);
+            let told = gave.warnings.iter().filter(|w| {
+                w.contains("write_las") && w.contains("a.las") && w.contains("no chunk comes")
+            });
+            assert_eq!(told.count(), 1, "{:?}", gave.warnings);
+        }
+    }
+}

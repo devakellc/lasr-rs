@@ -569,6 +569,89 @@ fn a_source_too_far_for_the_first_scale() {
     );
 }
 
+/// A source below what the first one's scale can hold, as one beyond it.
+#[test]
+fn a_source_too_low_for_the_first_scale() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("fine.las"), placed(1e-7, [0.0; 3])).unwrap();
+    let files = ["fine.las", "far.las"].map(|n| dir.text(n));
+    for axis in 0..3 {
+        let mut offset = [0.0; 3];
+        offset[axis] = -500.0;
+        std::fs::write(&files[1], placed(0.01, offset)).unwrap();
+        let document = document(
+            &files,
+            &json!([{"algoname": "write_las", "output": "a.las"}]),
+            &dir,
+        );
+        let error = run(&document, How::default()).unwrap_err();
+        assert!(error.contains("coarser scale first"), "{error}");
+    }
+}
+
+/// A box in which the points of its own source cannot lie refuses nothing: the
+/// points are where they are.
+#[test]
+fn a_wrong_box_does_not_make_a_source_far() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("in.las"), made(50, 1, [0.0, 0.0])).unwrap();
+    let boxed = |z: Option<[f64; 2]>, offset: f64| {
+        let mut bytes = placed(0.01, [0.0, offset, 1.0]);
+        match z {
+            // The highest is before the lowest.
+            Some([low, high]) => {
+                bytes[211..219].copy_from_slice(&high.to_le_bytes());
+                bytes[219..227].copy_from_slice(&low.to_le_bytes());
+            }
+            None => bytes[179..227].fill(0),
+        }
+        bytes
+    };
+    let max = f64::MAX;
+    // The first with a scale of 0.01 around 30,000,000: 0 is not within.
+    let north = 30_000_000.0;
+    std::fs::write(dir.0.join("north.las"), placed(0.01, [0.0, north, 0.0])).unwrap();
+    for (first, wrong) in [
+        ("in.las", boxed(Some([max, -max]), 0.0)),
+        ("in.las", boxed(Some([1e9, 1e9]), 0.0)),
+        ("north.las", boxed(None, north)),
+    ] {
+        std::fs::write(dir.0.join("wrong.las"), wrong).unwrap();
+        let files = [first, "wrong.las"].map(|n| dir.text(n));
+        let stages = json!([{"algoname": "write_las", "output": "a.las"}]);
+        let done = run(&document(&files, &stages, &dir), How::default()).unwrap();
+        assert_eq!((done.error, done.points), (None, vec![100]), "{first}");
+        std::fs::remove_file(dir.0.join("a.las")).unwrap();
+    }
+}
+
+/// A chunk that reads a part of a source is not refused for the whole, whose box says
+/// nothing of the part.
+#[test]
+fn a_source_too_far_that_a_chunk_reads_in_part() {
+    let dir = Dir::new();
+    std::fs::write(dir.0.join("fine.las"), placed(1e-7, [0.0; 3])).unwrap();
+    // Its points are at Z 500 and more, and none is in the strip that is read.
+    let far = placed(0.01, [0.0, 0.0, 500.0]);
+    let cloud = open(&far);
+    let cloud = cloud.read(0..50, &cloud.select(&Selection::all())).unwrap();
+    let mut x: Vec<i32> = cloud.x().to_vec();
+    x.sort_unstable();
+    let gap = x.windows(2).max_by_key(|w| w[1] - w[0]).unwrap();
+    std::fs::write(dir.0.join("far.las"), &far).unwrap();
+    let files = ["fine.las", "far.las"].map(|n| dir.text(n));
+    let low = f64::from(gap[0]) * 0.01 + 0.005;
+    let high = f64::from(gap[1]) * 0.01 - 0.005;
+    let own = json!([{"algoname": "write_las", "output": "*_a.las"}]);
+    let mut document = document(&files, &own, &dir);
+    for (axis, [from, to]) in [("x", [low, high]), ("y", [-1.0, 101.0])] {
+        document["pipeline"][1][format!("{axis}min")] = json!([from]);
+        document["pipeline"][1][format!("{axis}max")] = json!([to]);
+    }
+    let done = run(&document, How::default()).unwrap();
+    assert_eq!(done.error, None);
+}
+
 /// As above for a run of many chunks, of which none reads the whole source, but
 /// all do together; not when some are stopped before the stage.
 #[test]
