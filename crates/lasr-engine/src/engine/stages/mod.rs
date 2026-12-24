@@ -6,6 +6,7 @@ mod cloth;
 mod delete;
 mod densify;
 mod info;
+mod load_raster;
 mod matrix;
 mod noise;
 mod rasterize;
@@ -110,6 +111,7 @@ pub(super) fn made<'p, 'c: 'p>(
             stage.and_then(some)
         }
         Operation::LoadMatrix { matrix, .. } => some(matrix::Load(*matrix)),
+        Operation::LoadRaster { .. } => some(load_raster::Load::new(setup)),
         Operation::TransformWith { .. }
             if setup.connection().map(|from| from.kind) == Some(ProductKind::Matrix) =>
         {

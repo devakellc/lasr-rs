@@ -71,7 +71,7 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  the matrix of a `load_matrix`.
+  the matrix of a `load_matrix` or the raster of a `load_raster`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
@@ -358,9 +358,18 @@ first, and those of class 9, water, keep it. It reads a buffer of 5 times
 
 Every chunk has a cloth of its own, which starts at its lowest point, so that a
 few classes differ when the chunks are others. Leave noise far below the ground
-out first, by the filter or with a stage for noise: one such point holds the
-cloth up. A warning says when a cloth still fell at the end of its steps, and
-ground is therefore missing. Points in degrees are refused: project them first.
+out by the filter, after a stage for noise has found it: one such point holds
+the cloth up around it, and a few can leave next to no ground, however many the
+steps.
+
+Two warnings say that ground is missing, each with what helps:
+
+- the cloth still fell when its `iterations` were used up: give more. On steep
+  ground with few `iterations` a cloth can be held up without this warning;
+- the cloth ended at its first step, since `time_step` is below about 0.4: give
+  a larger one. More `iterations` do not help.
+
+Points in degrees are refused: project them first.
 
 ```json
 {
@@ -602,6 +611,60 @@ It is in the result as four rows, without the name of the stage:
 [[[1.0, 0.0, 0.0, 100.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -5.0],
   [0.0, 0.0, 0.0, 1.0]]]
 ```
+
+### `load_raster`
+
+Gives one band of a raster file, such as a terrain model, to a later stage that
+names it in `connect`. No stage that takes a raster runs yet: until one does,
+this one only checks the file.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `file` | required | A GeoTIFF: a path or a URL, as for the [sources](#the-sources) |
+| `band` | `1` | The band, counted from 1 |
+
+It needs no points and writes nothing. The raster is not held whole: each chunk
+reads the cells that its points need, so that it can be far larger than the
+memory. The cells are taken where the file has them, which need not be on
+multiples of their size. A cell without data stays one, and so is one that holds
+NaN.
+
+A file that does not meet the points, that has no such band, or that is turned
+is an error before anything is read. Nothing is converted: when the file is
+known to have another CRS than the points, a warning says so.
+
+A compressed file is unpacked in strips or tiles, which are kept for the next
+chunks. When an eighth of the memory has no room for those of a row of chunks, a
+warning names the `--memory` that has. A file in tiles needs less than one in
+strips.
+
+The first of these pipelines makes a raster, and the second loads it:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "min"],
+     "output": "heights.tif"}
+  ]
+}
+```
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: a cell that holds NaN is one without data, also when the file does
+not say so.
 
 ### `nothing`
 
@@ -1046,7 +1109,7 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
-| `classify_with_ivf`, `filter_grid`, `focal`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
+| `classify_with_ivf`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

@@ -13,6 +13,7 @@ use crate::describe::{OneChunk, OnePerChunk};
 use crate::output::OutputError;
 use crate::pipeline::StageName;
 use crate::plan::{PlanError, QueryMissed};
+use crate::raster_file::BesideTheGrid;
 
 /// Why a run cannot be planned or a unit not be listed: found before a point is
 /// read (EN-10).
@@ -85,6 +86,30 @@ pub enum ReadError {
         stage: StageName,
         /// The CRS of the points where it is, in a few words.
         crs: String,
+    },
+    /// The raster file of a `load_raster` that cannot be read (IO-59).
+    RasterFile {
+        /// The stage.
+        stage: StageName,
+        /// Why.
+        error: Box<Error>,
+    },
+    /// A raster file that meets no chunk (ST-15).
+    RasterBeside {
+        /// The stage.
+        stage: StageName,
+        /// The file.
+        file: String,
+    },
+    /// A stage that makes a raster of a file whose cells are on no grid of the run
+    /// (D258).
+    RasterGrid {
+        /// The stage.
+        stage: StageName,
+        /// The file.
+        file: String,
+        /// Why.
+        reason: BesideTheGrid,
     },
     /// An output that cannot be written (EN-34, EN-35).
     Output(OutputError),
@@ -220,6 +245,25 @@ impl fmt::Display for ReadError {
                 })?;
                 write!(f, " runs over one chunk alone, and this run has {chunks}")
             }
+            Self::RasterFile { stage, error } => write!(f, "{stage}: {error}"),
+            Self::RasterBeside { stage, file } => {
+                write!(f, "{stage}: the raster {file} and the points do not meet")
+            }
+            Self::RasterGrid {
+                stage,
+                file,
+                reason,
+            } => {
+                let reason = match reason {
+                    BesideTheGrid::NotSquare => "are not square",
+                    BesideTheGrid::Shifted => "do not lie on multiples of their size",
+                };
+                write!(
+                    f,
+                    "{stage} makes a raster out of {file}, whose cells {reason}: the rasters of \
+                     a run have one grid"
+                )
+            }
             Self::Output(error) => error.fmt(f),
         }
     }
@@ -233,6 +277,7 @@ impl std::error::Error for ReadError {
             Self::Unopened(error) => Some(&**error),
             Self::Attribute { error, .. } => Some(error),
             Self::Stage { error, .. } => Some(error),
+            Self::RasterFile { error, .. } => Some(&**error),
             Self::Output(error) => Some(error),
             _ => None,
         }
@@ -286,6 +331,31 @@ pub enum ReadWarning {
         other: (Location, String),
         /// How many differ.
         count: usize,
+    },
+    /// A raster file whose CRS is not that of the points (ST-15).
+    RasterCrs {
+        /// The stage that loads it.
+        stage: StageName,
+        /// The file.
+        file: String,
+        /// Its CRS.
+        of_file: String,
+        /// That of the points.
+        of_points: String,
+    },
+    /// A compressed raster file whose strips and tiles are unpacked for many chunks each,
+    /// since the budget has no room to keep them (EN-23).
+    RasterStore {
+        /// The stage that loads it.
+        stage: StageName,
+        /// The file.
+        file: String,
+        /// The bytes of those that are used again.
+        needed: u64,
+        /// The bytes that are kept.
+        kept: u64,
+        /// The budget with room for them.
+        budget: u64,
     },
     /// Chunks were cut (EN-12) on whose extent the results of stages depend (D333).
     ChunksCut {
@@ -360,6 +430,31 @@ impl fmt::Display for ReadWarning {
                 f,
                 "{stage} takes all heights as those of the first source, {first}, in {unit}, \
                  but {count} of the sources have another unit, {other} the first with {others}"
+            ),
+            Self::RasterCrs {
+                stage,
+                file,
+                of_file,
+                of_points,
+            } => write!(
+                f,
+                "{stage}: the CRS of {file} is {of_file}, and that of the points {of_points}: \
+                 nothing is converted, and a point takes the cell at its own coordinates"
+            ),
+            Self::RasterStore {
+                stage,
+                file,
+                needed,
+                kept,
+                budget,
+            } => write!(
+                f,
+                "{stage}: strips or tiles of {file} are read and unpacked again for one chunk \
+                 after the other, which can take long: to use them again takes {} MiB, and an \
+                 eighth of the memory budget has {} MiB for them; `--memory {}M` has room",
+                needed.div_ceil(1 << 20),
+                kept >> 20,
+                budget.div_ceil(1 << 20)
             ),
             Self::ChunksCut { target, stages } => {
                 write!(

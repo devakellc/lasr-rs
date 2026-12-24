@@ -570,6 +570,25 @@ fn the_estimate_of_a_chunk_has_the_triangulation() {
     assert!(less > most / 10 * 9 && less <= most, "{less} of {most}");
 }
 
+/// A cloth and a triangulation are never there together: the larger of them counts.
+#[test]
+fn a_cloth_and_a_triangulation_count_once() {
+    let of = |spacing: f64, resolution: f64| {
+        let cloth = json!({"algoname": "classify_with_csf", "cloth_resolution": resolution,
+                           "iterations": 1});
+        let stages = [cloth, densify(json!({"spacing": spacing}))];
+        let run = run_with(&[&small()], ONE, &stages, 1, &OnceLock::new(), &|| None);
+        run.unwrap().memory
+    };
+    let (none, cloth) = (of(5000.0, 5.0), of(5000.0, 0.2));
+    let (triangulation, both) = (of(0.001, 5.0), of(0.001, 0.2));
+    assert!(
+        none < cloth && none < triangulation,
+        "{none} {cloth} {triangulation}"
+    );
+    assert_eq!(both, cloth.max(triangulation));
+}
+
 /// What the parameters tell is refused before anything is read, and what the points tell
 /// is an error of the run that names the stage.
 #[test]
