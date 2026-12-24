@@ -4347,3 +4347,135 @@ third two runs of the commit with D376 on the same day, one at a time.
 
 The third row is 2 to 4 % above the one run without stages that lead, though
 nothing leads there: single runs differ by as much.
+
+## P4-0: trees and vectors
+
+What lasR's stages of phase 4 do, `spikes/trees/run.sh` in the reference image
+on 2026-12-24, on the machine of P3-0 under load: counts only, no times.
+Results: [p4-0-lasr.log](../spikes/results/p4-0-lasr.log). Runs with more than
+one thread give other counts each time. The largest that were seen stand here.
+
+Tops of `local_maximum` on points, `min_height` 2, on `Topography.las` 800, and
+how many others there are than in one chunk on one thread, which repeats itself:
+
+| Cloud, `ws` | Tops | 8 threads | Points in another order | Chunks of 37 and 50 m |
+|---|---|---|---|---|
+| `MixedConifer.las`, 3 | 297 | 1 | 3 to 5 | 0 |
+| `MixedConifer.las`, 5 | 177 | 1 | 1 to 3 | 0 |
+| `Megaplot.las`, 3 | 3,743 | 4 | 16 to 20 | 4 to 7 twice |
+| `Megaplot.las`, 5 | 1,007 | 2 | 3 to 5 | 2 twice |
+| `Topography.las`, 3 | 7,604 | 0 | 2 to 4 | 0 |
+| `Topography.las`, 5 | 2,390 | 0 | 2 to 4 | 0 |
+| Two `bcts` tiles, 5, above 330 | 2,234 | 13 | | |
+
+Tops by the rule of lasR and by that of FX-30. The second are always among the
+first:
+
+| `ws` | 2 | 3 | 5 | 10 |
+|---|---|---|---|---|
+| `MixedConifer.las`, points | 771, 765 | 297, 294 | 177, 175 | 70, 70 |
+| `Megaplot.las`, points | 10,171, 10,120 | 3,743, 3,708 | 1,007, 1,002 | 301, 300 |
+| `Topography.las`, points | | 7,604, 7,599 | 2,390, 2,388 | |
+| `MixedConifer.las`, highest Z at 1 m | | 258, 256 | 169, 169 | 75, 75 |
+| `Megaplot.las`, highest Z at 1 m | | 2,804, 2,771 | 954, 947 | 339, 337 |
+
+Crowns of `region_growing` at 1 m, seeds of points, cells that have another tree
+than in one chunk (OQ-354). Chunks of 50 m:
+
+| Cloud, `ws`, `max_cr` | Cells | Buffer 10, lasR's | 20 | 30 | 40 | 60 |
+|---|---|---|---|---|---|---|
+| `MixedConifer.las`, 5, 20 | 6,244 | 1 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 5, 20 | 35,951 | 4 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 5, 40 | 35,977 | 4 | 0 | 0 | 0 | 0 |
+| `MixedConifer.las`, 10, 40 | 6,071 | 44 | 0 | 0 | 0 | 0 |
+| `Megaplot.las`, 10, 40 | 35,188 | 258 | 4 | 0 | 0 | 0 |
+| `Megaplot.las`, 10, 60 | 35,189 | 258 | 4 | 0 | 0 | 0 |
+
+- With 8 threads up to 33 cells of `MixedConifer.las` and 87 of `Megaplot.las`
+  have another tree, since the tops are others.
+- FX-33 in Python (`spikes/trees/i.py`), from lasR's tops of the raster, gives
+  lasR's crowns in every cell of both clouds; with both limits instead of the
+  lower one 118 of 6,236 and 975 of 35,886 cells differ. From the tops of FX-30
+  it gives the same on `MixedConifer.las`, and 205 other cells on
+  `Megaplot.las`.
+
+`svd` with `k` 10 on `MixedConifer.las`, points whose features differ from those
+of one chunk, chunks of 50 m: buffer 0 2,181 of 37,657, 1 m 323, 2 m 41, 5 m and
+more 1. That point has its tenth and eleventh neighbour equally far. The
+formulas of FX-35 in numpy give every one of the ten scalar features within 6 ×
+10⁻⁸ relative of lasR's, `f32`, and the normal and the inclination up to the
+sign, on the 37,641 points without such a tie.
+
+On `Megaplot.las` the 8 tops of the raster that have no feature lie at the edge:
+each of their crowns has cells whose centre is beyond the box of the file
+(V383). Of the 4,536 tops of a raster of the four `bcts` tiles a GeoPackage has
+4,383 by file and 4,514 in one chunk (V381).
+
+## P6-0: the tests of lasR's own front ends
+
+lasR's R tests (`tests/testthat`) and Python tests of the reference commit, run
+in the reference image through lasR itself and again through a shim that takes
+the JSON which lasR's package writes and gives it to `lasr run` of 7ff8c2a7
+(phase 2b and parts of phase 3), with 2 processors and no network
+(`spikes/bindings`, `spikes/results/p6-0-bindings.log`). The image has no
+`testthat`, `terra`, `sf` and `pytest`; small stand-ins replace the first two. A
+test that fails or is skipped through lasR itself says nothing and is not
+counted below.
+
+| | R | Python |
+|---|---|---|
+| Tests | 302 | 102 |
+| Pass through lasR here | 229 | 100 |
+| Of these through `lasr run`: pass, with a run | 64 | 13 |
+| Pass, without a run (they only build pipelines) | 37 | 76 |
+| Fail: another text of an error | 13 | 5 |
+| Fail: a stage that was not there yet | 52 | 3 |
+| Fail: R code or R data (`callback`, `aggregate`, a data frame) | 34 | 0 |
+| Fail: PCD, `write_vpc` | 13 | 1 |
+| Fail: other | 16 | 2 |
+
+The passes without a run say nothing about lasr-rs, and 17 of the 37 of R ran
+lasR's own engine: the shim lets it read points back for `callback`. Warnings of
+lasr-rs are not shown by the shim; 5 of the passing tests would show one. The
+review repeated the trial with the same counts, but for one test of PCD that has
+the name of a passing one and was counted as it; a build of the same evening,
+with more of the stages of phase 3, passes 77. 55 R tests fail through lasR
+here, most for want of `sf` and of functions of `terra`, so that the derived
+image of D401 has to come before the list of P6c-1.
+
+The other 16 of R, each looked at:
+
+- Known deviations. `classify_with_ipf`: V305, a radius of 2 here gives lasR's
+  classes of a radius of 4 to the point. The points of an EPT query: V2. Two
+  tests of a VRT against one file: V8, where a cell of two files holds the
+  lowest of both, and the VRT shows one. The means of a moving window on two
+  files: V42, through `-keep_every_nth`; without the flag every cell is equal.
+  The same file given twice (two tests): D73. `.lax` files made while reading:
+  V4.
+- Not supported by decision: `-drop_random_fraction` (two tests), Drawflow, and
+  `write_lax`, which is optional in phase 5 (two tests).
+- The bin 0 of a histogram without points is made by lasR's R code, not its
+  JSON.
+- One message, of the number of threads that decode.
+- A query with a buffer and a metric that streams (below). No row named it; D394
+  decides it as lasR has it.
+
+The other two of Python: the points of two files over one place, which lasR
+counts twice (V13), and a cell of −1, which its test calls questionable and we
+refuse.
+
+The rim of a query. `Megaplot.las`, 1 m, a buffer of 10 m; a circle of 10 m and
+a rectangle of 20 by 19 m:
+
+| Metric | Circle: cells with data, lasr-rs and lasR | Values that differ | Rectangle: cells | Values that differ |
+|---|---|---|---|---|
+| `max` | 281, 295 | 7 | 367, 376 | 11 |
+| `min` | 281, 295 | 5 | 367, 376 | 12 |
+| `count` | 281, 295 | 17 | 367, 376 | 33 |
+| `z_mean` | 295, 295 | 0 | 376, 376 | 0 |
+
+lasR takes all points that it read for every metric. DM-32 gives the metrics
+that stream the core points alone, which for files is made good by the
+neighbour; a query has none. So `max` and `z_mean` of one run are not of the
+same points there, and a buffer even takes three cells from the circle that it
+has without one (284 of `max`; the mask of DM-31).

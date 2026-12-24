@@ -1,0 +1,12 @@
+[
+  {
+    "local_maximum": [
+      "@OUT@/tops.geojson"
+    ]
+  },
+  {
+    "local_maximum": [
+      "@OUT@/tops_3.geojson"
+    ]
+  }
+]

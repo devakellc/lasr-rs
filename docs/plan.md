@@ -1403,17 +1403,120 @@ points; `rasterize` with `max` and `pit_fill` nothing (`docs/benchmarks.md`, P3-
 
 **Goal.** Individual tree detection and segmentation, and vector outputs.
 
-**First work package, P4-0.** Detail the phase.
+**Start.** The kernels and the vector file, P4a, need neither the engine nor a
+stage of phase 3. The stages wait for P4b, and that for the products of P3a-2.
+The lasR pin is checked when the first stage starts (2.2). OQ-350 to OQ-360 are
+answered by D360 to D368, D374 and D375.
 
-Work: `local_maximum` on points and on a raster, with the variable window
-table; `region_growing`; `hulls`, with a ring assembly of our own in place of
-GDAL's polygonisation; `svd` with a 3 × 3 symmetric eigen solver of our own;
-`neighborhood_metrics`; the vector model and the GeoJSON writer (DM-34, IO-61,
-IO-62); vector output of `triangulate`.
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P4-0 | This section, 7.7 and 8.6 of the specification, the tolerances of the exit | FX-30 to FX-35, ST-30 to ST-36 | lasR's behaviour behind V380 to V396 was run in the reference image or is marked as read. Done 2026-12-24 |
+| P4-1 | The corpus of phase 4, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR on one thread give alike. `golden.py` has a form for vectors, `<name>.geojson.json`: the head of the layer, and the features sorted by their coordinates (`tests/golden/README.md`). Tests that list the cases of the corpus say what each new one waits for (`WAITING` in `fuzz/src/pipeline.rs`); a package that adds a stage takes its cases out. 37 cases. `svd_*` read a rectangle with a buffer of 10 m, so that lasR has the right neighbours and the file is small enough to be kept point by point; their directions compare up to their sign. Done 2026-12-24 |
+| P4a-1 | The vector model and the GeoJSON writer | DM-34, IO-61, IO-62 | GDAL reads every file as it was meant, geometry, attributes, numbers and CRS, with each kind of geometry, with Z and without, without a feature, with text that JSON escapes, and finds each polygon valid. Every coordinate reads back as the same `f64`. Features are written in pieces with a memory that does not grow with their number. A name with another extension is refused with the list of the known ones, `.fgb` as planned for phase 5. A fuzz target gives the writer any layer, and a JSON parser reads the file |
+| P4a-2 | The kernel of tops, on points and cells | FX-30 to FX-32 | The answers are those of a search through all points, for every thread count, and the same in a cut with a buffer of half the window. On the clouds of the exit they are lasR's but for the counts named there. A row of equal heights, copies of a point, heights that are not numbers, and points at exactly half the window are tested by hand. The time on a benchmark tile with 1 and 8 threads is recorded beside lasR's |
+| P4a-3 | The kernel of crowns | FX-33 | From lasR's seeds, lasR's crowns in every cell, on `MixedConifer.las` and `Megaplot.las` at 1 m; `spikes/trees/i.py` does it in 30 lines. A cell on either limit, two seeds in a cell and a seed without data are tested by hand |
+| P4a-4 | The outline of triangles | FX-34 | The area is the sum of the triangles, exactly, on whole numbers; every polygon is valid for a check of our own and for GDAL, on random sets of kept triangles too; parts, islands, and parts and holes that touch in a point are tested by hand (V392) |
+| P4a-5 | The shape of neighbours, with the solver | FX-35 | λ and what is made of them within 10⁻⁵ relative of lasR's on `MixedConifer.las`, `k` 10, and directions up to their sign where two λ are not equally large; exact values on lines, planes and lattices; no loop without an end, whatever the numbers |
+| P4b-1 | The contract of stages: trees as a product, two connections, the numbers of a run | EN-1, EN-15, EN-32, ST-30 | See below. Test stages make and take trees; `connect1` and `connect2` to a missing, later or wrong stage are refused by name; needs add up over both; numbers are the same for 1, 2 and 8 threads and any order in which chunks end |
+| P4b-2 | Vector files in the engine | EN-30, EN-34 to EN-39, EN-46, IO-61 | One file for the run, in the order of the chunks, through the ordered sink with its spill file, or one for each chunk; committed, replaced and removed like others. A run without a feature, one that fails and one with `--keep-going` leave what the specification says. The bytes are the same for every thread count |
+| P4c-1 | The stage `local_maximum` | ST-30, ST-31 | Tops in chunks of 37, 50 and 100 m are those of one chunk with the same buffer or more, each once. Corpus cases: `tops_*` |
+| P4c-2 | The stage `region_growing` | ST-32 | Crowns in chunks of 50 and 100 m are those of one chunk on the two clouds of the exit. A merged file, one for each chunk and a VRT show the same numbers as the features. Points take the numbers by `transform_with` in one chunk, and what D387 refuses is refused by name. Corpus cases: `crowns_*` |
+| P4c-3 | `hulls`, and `triangulate` with `output` | ST-33, ST-34 | Where the triangles are sure, those of all chunks are those of one, each once, and the hulls of chunks have the area of the hull of one. A chunk of 50,001 triangles writes two features, and GDAL opens the file of a chunk of 200,000 (D375). Corpus cases: `hulls_*`, `mesh_*` |
+| P4c-4 | The stage `svd` | ST-35 | With 10 m, `k` 10 and chunks of 50 m every attribute of `MixedConifer.las` is that of one chunk (V394: lasR differs in one point, by a tie). Corpus cases: `svd_*` |
+| P4c-5 | The stage `neighborhood_metrics` | ST-36 | The features carry the numbers of the tops. Corpus cases: `neighborhood_*` |
+| P4-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
 
-**Exit.** Tree tops equal lasR's on `MixedConifer.las` and `Megaplot.las`. The
-crown raster equals lasR's. A full pipeline from the remote benchmark to tree
-tops is recorded.
+What each waits for, and where it works. Every stage also brings its section of
+`docs/pipelines.md`.
+
+| ID | Waits for | Files | Shared files |
+|---|---|---|---|
+| P4-1 | nothing | `tests/corpus`, `tests/golden`, `tools/reference/golden.py`, the lists of cases in tests and `fuzz` | the index and the count of the corpus |
+| P4a-1 | nothing | `lasr-core/src/vector`, `lasr-io/src/geojson` | the two `lib.rs`, `fuzz` |
+| P4a-2 | nothing | `lasr-algo/src/tops` | `lasr-algo/src/lib.rs` |
+| P4a-3 | nothing | `lasr-algo/src/crowns` | `lib.rs` |
+| P4a-4 | nothing | `lasr-algo/src/delaunay/outline` | a line in the head of `delaunay` |
+| P4a-5 | nothing | `lasr-algo/src/shape` | `lib.rs` |
+| P4b-1 | P3a-2 and P3b-4, merged | `lasr-engine`: `pipeline/connect`, `plan/buffer`, `engine/contract`, a new `trees` | the readers of `connect` in every stage that takes a product |
+| P4b-2 | P4a-1 | `lasr-engine/src/vectors` | the names of outputs |
+| P4c-1 | P4a-2, P4b-1, P4b-2; D345 (P3c-1b) | its stage | the list of stages |
+| P4c-2 | P4a-3, P4b-1; to test it P4c-1 | its stage, the last step of the raster store | the list of stages, `raster/store` |
+| P4c-3 | P4a-4, P4b-2, P3b-4 | its stage, a branch of `triangulate` | the list of stages |
+| P4c-4 | P3a-1, P4a-5 | its stage | the list of stages |
+| P4c-5 | P4c-1, P4c-4 for the choice of neighbours | its stage | the list of stages |
+| P4-2 | all | | |
+
+Six can start at once with nothing of phase 3 that is not merged: P4-1 and P4a-1
+to P4a-5. P4b-2 follows P4a-1, and P4c-4 needs no part of P4b. P4b-1 is the
+change that all trees wait for, and the longest way is P4b-1, P4c-1, P4c-2.
+
+What P4b-1 changes. The contract has one product for each stage and one
+connection to each, and products are rasters, triangulations or matrices:
+
+- `ProductKind` gets `Trees`, with one type for all makers as a triangulation
+  has one: the list of ST-30, a `Connectable` that counts what it holds.
+- `Links::takes` becomes a list of keys, each with the kinds that it may name:
+  `connect` for all stages that there are, `connect1` and `connect2` for
+  `region_growing`. `Setup::connection`, `StageChunk::connected` and
+  `connected_raster` take the key; `Pipeline::connections` gives all of a stage.
+- `add_up` takes the largest of the needs of all sources of a stage, and not
+  that of one.
+- The numbers of a run: a table from the key of a tree to a provisional number,
+  given under a lock at first sight by the stages that write numbers into cells;
+  and from `join` of `local_maximum`, in the order of the chunks, the number of
+  its first tree in each chunk. `finish` of `region_growing` has both, and
+  translates the cells as they are written. A piece of features gets its numbers
+  when its turn comes.
+- A table of 24 bytes a tree is held for the run and counts in the reservations
+  (EN-23), as it grows.
+- A stage can make a product and have an output, as `rasterize` does already.
+
+Corpus cases for P4-1, on one thread, `MixedConifer.las` at 1 m and `ws` 5 if
+nothing else is said; vectors to `.geojson`:
+
+- `tops_points`, `tops_megaplot`, `tops_raster` (V386), `tops_windows` (a
+  table), `tops_attribute` (`Intensity`), `tops_record` (V385), `tops_store`,
+  `tops_filter`, `tops_none` (`min_height` 1000), `tops_chunks` (V380 to V383),
+  `tops_copies` (V384).
+- `crowns_raster`, `crowns_points`, `crowns_megaplot`, `crowns_parameters`,
+  `crowns_two_in_a_cell` (V389), `crowns_chunks` and `crowns_raster_chunks`
+  (V381, V388), `crowns_files` (a file for each chunk), `crowns_label` (D387),
+  `crowns_pit_fill` (`pit_fill` before).
+- `hulls_files`, `hulls_topography`, `hulls_parts` (V392), `hulls_chunks`
+  (V393), `mesh_topography`, `mesh_chunks`, `mesh_none` (V391, a crash).
+- `svd_nearest`, `svd_sphere` (`r` 1, V305), `svd_letters`, `svd_few` (V445),
+  `svd_both` (`k` and `r`), `svd_chunks` (V394), `neighborhood_nearest`,
+  `neighborhood_sphere`, `neighborhood_none` (V395). lasR does not export the
+  builder of the last three.
+
+**Exit.** Each number is compared with lasR on one thread and in one chunk,
+since it differs from itself on more: with 8 threads by up to 4 of the 3,743
+tops of `Megaplot.las` with `ws` 3, and by up to 87 of 35,951 cells of crowns
+with `ws` 5 (`docs/benchmarks.md`, P4-0).
+
+- Tops, `min_height` 2. Each is one of lasR's, with its coordinates and height,
+  and the missing ones all have an equal height in their window (V380). Points,
+  `ws` 3 and 5: 294 of 297 and 175 of 177 on `MixedConifer.las`, 3,708 of 3,743
+  and 1,002 of 1,007 on `Megaplot.las`. Raster of the highest Z at 1 m, `ws` 5:
+  169 of 169, and 947 of 954, of which lasR writes 946 (V383).
+- Crowns at 1 m, `ws` 5, seeds of the raster, trees matched by their places:
+  equal in every cell on `MixedConifer.las`; on `Megaplot.las` all but 205 of
+  35,886, which the 7 missing tops explain: from lasR's tops the kernel gives
+  lasR's crowns.
+- In chunks of 50 and 100 m, with any thread count, the same trees with the same
+  number of features, and the same crowns by place, as in one chunk.
+- `svd` with `k` 10 on `MixedConifer.las`: within 10⁻⁵ relative, directions up
+  to their sign, but for points whose tenth and eleventh neighbour are equally
+  far (16 of 37,657). Where a λ is 0 but for rounding, as for neighbours in a
+  plane, it compares within 10⁻⁵ of λ1.
+- Full pipeline from the remote benchmark (2.3) to tree tops, recorded with
+  requests, bytes, memory and time: `triangulate` of the ground,
+  `transform_with`, `rasterize` with `max` at 1 m, `local_maximum` with `ws` 5.
+  Its needs add up to about 24.5 m, within the 30 m by which the recording can
+  be grown. With `region_growing`, 20 m more, or `pit_fill`, 23 cells, it is
+  not: those run from the network, or need a wider recording.
+- That pipeline and `local_maximum` alone take no more wall time than lasR on a
+  benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
 ## 10. Phase 5: cloud outputs
 
@@ -1441,14 +1544,65 @@ GDAL's validation script.
 
 ## 11. Phase 6: ready for bindings
 
-**Goal.** Make it cheap to put R and Python front ends on the engine.
+**Goal.** Make it cheap to put R and Python front ends on the engine. No front
+end is written, and nothing is published or proposed to lasR (OQ-409).
 
-Work: a stable library interface; the C function of BN-1; documented schemas
-of the result and report JSON. A trial in the lasR repository runs its R and
-Python test suites through this engine for the supported stages.
+**Start.** P6a-3 and P6c-1 need only the program and can start at once. The
+others work on what `lasr run` does around the engine, and start when no other
+package changes `lasr-cli/src/run.rs`. The questions are answered (D395 to
+D402), but for OQ-401, on the C interface, which changes QR-15 and is the
+owner's: P6b-1 waits for it, and P6c-2 for P6b-1. So is what a stop leaves
+behind on Windows (OQ-121), for P6a-4. The merge of phase 6 into `main` is the
+owner's to allow, too.
 
-**Exit.** The trial runs, and the list of failing tests is the list of
-unsupported stages and listed deviations, nothing else.
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P6-0 | This section, section 13 of the specification, a first trial | BN-1 to BN-9 | lasR's own tests were run through lasR and through `lasr run`, and each that fails is explained (`docs/benchmarks.md`, P6-0) |
+| P6a-1 | The library interface: `lasr_engine::api` | BN-1, BN-3, BN-4 | `lasr-cli` names nothing of `lasr-engine` but this module and `process` (D406), which a test of the workspace checks, and all of its tests pass unchanged. A pipeline comes from text too. What a run needs and what a stage makes can be asked without a run. A list of the public items is in the repository, and a test fails when it changes |
+| P6a-2 | A run inside another program | BN-4, BN-5 | In one process: two runs at once, with other numbers of threads and other budgets, give the results of each alone; two runs at once with the default budget plan with 60 % together (D405); ten one after the other leave no thread, no open file and no scratch file; the same after a stop, but on Windows while a server hangs (P6a-4); a run is stopped while a server does not answer the first request of the catalog, and at every later moment that the tests of EN-45 know; a run works after one was dropped, after a panic in a stage, and in a process made by `fork` after a run; the limit of open files, the handlers of signals and the hook of panics of the program are what they were, and nothing is printed |
+| P6a-3 | The JSON as an interface | BN-8, BN-9 | `docs/results.md` and four schemas: result, report, the options as JSON (BN-1) and the events (BN-4), of which P6a-1 and P6b-1 take the last two. Every `result.json` of the golden files that lasr-rs gives, and a report of each way that a run can end, are valid; a key that is taken away, renamed or of another type fails a test. The report has `format` |
+| P6a-4 | A stop on Windows while a server hangs (D177, OQ-121) | BN-5, EN-43 | The owner has chosen among the options of OQ-121. With (a) `docs/results.md` says what stays behind; with (b) or (c) a test on Windows stops a run while a server holds a body, and a second later no thread and no connection is left, and no test of the client loses a byte |
+| P6b-1 | The C interface: `lasr-capi` | BN-7, QR-15 | A program in C, built by the compiler of each platform, runs a pipeline, shows its events, which are valid by their schema, stops one, and gets every kind of outcome. Null, text that is not UTF-8, calls in the wrong order and a panic give errors. Its tests run under Miri where no file is read, and under the address sanitizer of the C compiler. The header is checked against the functions |
+| P6c-1 | lasR's own tests, for good | VF-2, VF-5 | A script runs them in a second image, with `testthat`, `terra` and `sf`, through lasR and through `lasr run`. A list in the repository names each test that fails and why: a stage that is not there, a deviation by its number, another text. The nightly run fails when a test is not as the list says, better or worse |
+| P6c-2 | The same through the C interface | BN-4, BN-7 | The shims call `lasr-capi`, from Python by `ctypes` and from R by a small file in C, and the list is that of P6c-1. An interrupt in R and in Python stops a run, and progress shows in both |
+| P6-1 | Exit: documentation, traceability | | The exit below is met and recorded |
+
+What each waits for, and where it works:
+
+| ID | Waits for | Files | Shared files |
+|---|---|---|---|
+| P6a-1 | The stages of phase 4, whose results the interface names | `lasr-engine/src/api`, `lasr-cli/src` | `lib.rs`, the words of `pub` in `lasr-engine` |
+| P6a-2 | P6a-1 | `api`, `runner/pool`, a new test program | `runner/error`, `prepare` |
+| P6a-3 | Nothing | `docs/results.md`, `docs/schemas`, tests | `report.rs`, a line |
+| P6a-4 | P6a-2, OQ-121 (the owner) | `lasr-io/src/remote` | `Cargo.toml` with (c) |
+| P6b-1 | P6a-2, P6a-4, OQ-401 (the owner) | `crates/lasr-capi` | the workspace, `workspace_rules.rs`, continuous integration |
+| P6c-1 | Nothing | `tools/bindings`, from `spikes/bindings` | the nightly workflow |
+| P6c-2 | P6b-1, P6c-1 | `tools/bindings` | |
+| P6-1 | all | | |
+
+The longest way is P6a-1, P6a-2, P6a-4, P6b-1, P6c-2. A stage that comes later
+adds its kind of result to `StageResult`, to the schema (P6a-3) and to the list
+of P6c-1.
+
+What P6a-1 finds in place, and what is missing:
+
+- `Prepared`, `Planned`, `Engine`, `Settings` and `Ended` are the parts, and
+  `lasr-cli/src/run.rs` puts them together in ten steps: signals, limits,
+  checks, pool, probes, run, and the files of result and report. A second caller
+  would write the same 150 lines.
+- `Prepared::read` takes the path of a file alone.
+- While a run is planned, `lasr` answers a signal by ending the process. A
+  library has to cancel the sources instead (`ByteSources::cancel`), and to come
+  back.
+- `tell` is called from the threads of the chunks, one at a time.
+- The hook of panics is set by the engine and calls the one before it; nothing
+  takes it away again.
+
+**Exit.** The nightly run of lasR's tests through the C interface passes with
+its list, and the list holds nothing but stages that are not supported,
+deviations of section 12 of the specification, other texts of errors, and gaps
+of the front end itself: what lasR's R code makes of a result, which the shim
+does not, such as the bin 0 of a histogram without points.
 
 ## 12. Traceability
 
@@ -1472,7 +1626,7 @@ exits.
 | DM-17 to DM-25 | P2a-3 |
 | DM-26, DM-28, DM-29 | P1-1 |
 | DM-27, DM-30 to DM-33 | P2b-1a |
-| DM-34 | Phase 4 |
+| DM-34 | P4a-1 |
 | DM-35, DM-36, DM-40 | P1-1 |
 | DM-37 | P2a-6 |
 | DM-38 | P2a-7 |
@@ -1494,7 +1648,7 @@ exits.
 | IO-55, IO-56, IO-58 | P2b-2 |
 | IO-57 | P2b-1a, P2b-1b |
 | IO-59 | P3a-3 |
-| IO-61, IO-62 | Phase 4 |
+| IO-61, IO-62 | P4a-1; in the engine P4b-2; `.fgb`: phase 5a |
 | EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, P3a-2 |
 | EN-10 to EN-16 | P2a-3 |
 | EN-17 | P2a-8 |
@@ -1509,6 +1663,16 @@ exits.
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
+| FX-30 to FX-32 | P4a-2 |
+| FX-33 | P4a-3 |
+| FX-34 | P4a-4 |
+| FX-35 | P4a-5 |
+| ST-30 | P4b-1 |
+| ST-31 | P4c-1 |
+| ST-32 | P4c-2 |
+| ST-33, ST-34 | P4c-3 |
+| ST-35 | P4c-4 |
+| ST-36 | P4c-5 |
 | AL-1 to AL-5 | P3b-1 |
 | ST-10, ST-14 | P3a-2 |
 | ST-11, ST-12 | P3b-4 |
@@ -1534,8 +1698,12 @@ exits.
 | VF-5 | P2b-4b |
 | VF-6 | P1-5; the replay of recorded traffic: P2a-4 |
 | VF-7 | P0-3 |
-| BN-1 | Phase 6 |
+| BN-1, BN-3 | P6a-1 |
 | BN-2 | P1-1 |
+| BN-4, BN-5 | P6a-2; a stop on Windows: P6a-4 |
+| BN-6 | None in version 1 (D398) |
+| BN-7 | P6b-1 |
+| BN-8, BN-9 | P6a-3 |
 
 ## 13. Risks
 
