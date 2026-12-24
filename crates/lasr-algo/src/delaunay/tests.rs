@@ -131,6 +131,13 @@ fn nasty() -> Vec<(&'static str, Vec<Site>)> {
                 ],
             ),
         ),
+        (
+            "most in one corner of the numbers",
+            with(
+                (0..200).map(|i| [lo + i % 20, lo + i / 20]).collect(),
+                &[[hi - 1, hi - 1], [hi - 1, 5]],
+            ),
+        ),
         ("sliver", vec![[lo, lo], [hi, hi], [0, 1], [1, 0], [0, 0]]),
         ("many at one site", r.sites(500, 5, 5)),
         (
@@ -502,6 +509,14 @@ fn circles_hold_their_corners_and_little_more() {
     let c = d.circle(0);
     assert!((c.x - 500_003.0).abs() < 1e-8 && (c.y - 5_000_004.0).abs() < 1e-8);
     assert!((5.01..5.0101).contains(&c.radius), "{c:?}");
+    // Sure in a region that has a step more on each side, and in no smaller.
+    let box_of = |short: usize| {
+        let far = |side: usize| if side == short { 5.005 } else { 5.0101 };
+        let (x, y) = (500_003.0, 5_000_004.0);
+        BoundingBox::new(x - far(0), y - far(1), x + far(2), y + far(3)).unwrap()
+    };
+    assert!(d.is_sure(0, &box_of(4)));
+    assert!((0..4).all(|short| !d.is_sure(0, &box_of(short))));
     for bits in [3, 8, 16, 31] {
         for _ in 0..3000 {
             let sites = [0; 3].map(|_| [0; 2].map(|_| (r.next() as i32) >> (32 - bits)));

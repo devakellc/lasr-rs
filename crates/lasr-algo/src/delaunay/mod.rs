@@ -211,10 +211,9 @@ impl Delaunay {
     pub fn memory(points: u64) -> u64 {
         // The triangles, two for each point, a site and a place in the cloud, and
         // three numbers for the hull while it grows; and the hash of the sweep.
-        // A hull of many points makes the hash larger, and its list, but by less
-        // than the triangles that it spares: one for each. The 16 bytes to sort
-        // by are gone when the triangles are made, and those of a point that is
-        // left out are fewer.
+        // The list of a hull of many points takes less than the triangles that it
+        // spares, one for each. The 16 bytes to sort by are gone when the
+        // triangles are made, and those of a point that is left out are fewer.
         let hash = 4 * sweep::buckets(points as usize) as u64;
         points * (48 + 12 + 12) + hash
     }
