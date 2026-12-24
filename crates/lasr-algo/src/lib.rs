@@ -26,12 +26,14 @@
 //! are in [`index`]: a k-d tree, a partition of the plane and the points of each
 //! cell (SX-1 to SX-6). The points of noise are found by [`sor`] and [`ipf`]
 //! (FX-23, FX-24), those of the ground by [`mod@csf`], a cloth simulation (ST-18).
+//! The crowns of trees grow in [`crowns`] (FX-33).
 
 #![forbid(unsafe_code)]
 
 pub mod attributes;
 pub mod cells;
 pub mod counts;
+pub mod crowns;
 pub mod csf;
 pub mod delaunay;
 mod error;

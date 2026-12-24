@@ -6370,6 +6370,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
 | V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
 | V365 | `remove_attribute(s)` and `keep_attributes` say nothing of a name that the points do not have: `i` in the first removes nothing, in the second drops `Intensity` (run in the reference image) | The same result, with a warning for each stage (ST-6, D341) | A mistyped or short name goes unnoticed, and what reads the attribute later reads 0 |
+| V440 | `region_growing` grows a crown from a seed whose cell has no data, and from one that is not in the raster, for which it looks beside the cell −1. The height of that cell counts as −9,999 in the mean, so that the limits are below every height, and the crown takes all that is above `th_tree`: on 7 by 7 cells, 42 at 9 m and 7 at 3 m, a seed of 9 m has the 42, and all 49 when its cell has no data or lies beside the raster (lasR's code run in the reference image) | Such a seed has no crown and is counted with those without one (FX-33) | Defect: a crown of what no crown can have |
+| V441 | `region_growing` takes infinite heights for heights. A cell of −∞ under a seed makes a crown of all that is above `th_tree`, and a seed of ∞ lets no cell join whose height is not above a share of the mean alone; a seed that is not a number has its one cell (lasR's code run in the reference image) | An infinite height is no data, as in `pit_fill`, and a seed whose height is not finite has no crown (FX-33) | No height of a tree; arithmetic with it says nothing |
+| V442 | `region_growing` compares the squares of two distances as `f64`, from centres that it rounds to 1/10,000 of the unit of the CRS. Whether a cell at half of `max_cr` belongs to a crown then depends on the last bits of its centre, and in degrees the centres lie up to 5 m away. On the two fixtures and 600 made rasters, with seeds in steps of 0.01 of a cell, 2 of 612,041 cells of crowns are at the limit and inside by 10⁻⁹ (lasR's code run in the reference image) | The centres as they are, and the squares compared as `f32`, as in `focal`: a cell at the limit is outside (FX-33) | The chunks of a run agree on a cell; no other of these cells differs, and none of 8,000,000 more that were made |
+| V443 | `region_growing` takes a `max_cr` below 0 for one above it, since only its square is used (`regiongrowing.cpp`, read) | An error (FX-33) | A mistyped sign would go unnoticed |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -8857,3 +8861,10 @@ P2b-4a, what a release needs besides the measurements (2026-12-24):
 - ST-6: `remove_attribute(s)` and `keep_attributes` warn of a name that is of no
   attribute (D341).
 - New: OQ-330 to OQ-332, V365.
+
+P4a-3, the kernel of crowns (2026-12-24), in `lasr_algo::crowns`:
+
+- It is FX-33 as the plan of phase 4 has it, with D363 and D366, and gives lasR's
+  crowns in every cell from lasR's seeds.
+- New: V440 to V443, what lasR does with seeds and heights without data, at the
+  limit of the distance and with a `max_cr` below 0.

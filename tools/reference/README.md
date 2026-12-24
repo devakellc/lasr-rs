@@ -18,6 +18,7 @@ without any tool (spec VF-1, VF-2).
 | [check_keys.py](check_keys.py) | Compares the keys of the corpus with the spec (decision D8) |
 | [raster_filter_cases.cpp](raster_filter_cases.cpp), [raster_filter_cases.py](raster_filter_cases.py) | Filter rasters with lasR's own `focal` and `pit_fill`, into `tests/golden/raster_filters` |
 | [grid_cases.cpp](grid_cases.cpp), [grid_cases.py](grid_cases.py) | Compute grid alignment and cells of points with lasR's own `Grid`, into `tests/golden/grid` |
+| [crown_cases.cpp](crown_cases.cpp), [crown_cases.py](crown_cases.py) | Grow the crowns of trees with lasR's own `region_growing`, into `tests/golden/crowns`, and time it |
 | [csf_cases.cpp](csf_cases.cpp), [csf_cases.py](csf_cases.py) | Run lasR's own cloth simulation on one thread, into `tests/golden/csf` |
 | [delaunay_cases.cpp](delaunay_cases.cpp), [delaunay_cases.py](delaunay_cases.py) | Triangulate points with lasR's own delaunator, into `tests/golden/delaunay` |
 | [ptd_cases.cpp](ptd_cases.cpp) | Classifies points with lasR's `PTD`, for `delaunay_cases.py`, and times it |
@@ -227,6 +228,14 @@ It needs no run of the corpus and takes some 20 seconds.
 fixtures: the nearest, those within a radius, those of circles, rectangles and
 triangles (spec SX-1 to SX-5). It needs no run of the corpus and takes some
 seconds.
+
+`crowns` compiles `crown_cases.cpp` in the same way, runs lasR's two large
+fixtures through `rasterize`, `local_maximum` and `region_growing` on one
+thread, and has the class `LASRregiongrowing` grow the crowns again from these
+heights and seeds, and from ones that the script makes (spec FX-33). It needs no
+run of the corpus and takes some 20 seconds. With `time` as its argument the
+program prints how long lasR takes for a raster that
+`crates/lasr-algo/examples/crowns.rs` writes.
 
 `csf` compiles `csf_cases.cpp` with the same compiler and flags, links it with
 the `lasR.so` of the R package of the image, and has the class `CSF` of
