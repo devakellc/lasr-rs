@@ -4093,21 +4093,21 @@ pub trait Execute: Sync {
   JSON. Point cloud and raster files are the same bytes. Across platforms the
   outputs agree except in the last bits of metrics that call mathematical
   functions of the platform (`sd`, `skew`, `kurt`).
-- **EN-41.** Stages that draw random numbers (`sampling_*`) derive their seed
+- **EN-41.** A stage that draws random numbers for a chunk derives their seed
   from a run seed, the index of the chunk, the number of the piece when the
   chunk was split (EN-12), 0 when it was not, and the batch index, never from
-  time or thread identity; but that the seed for the points of a chunk is that
-  of the stage alone, below. The place of a chunk in the order would do as well
+  time or thread identity. The place of a chunk in the order would do as well
   but for this: it moves when an earlier chunk is split, and the index does not.
   The function that makes it is a part of the result of a run (SplitMix64 over
   the four numbers) and does not change.
 
-  The sampling stages order points by a seed that all chunks share, so that they
-  agree on a voxel across an edge (D271, FX-18): `mix(mix(run) ^ n)`, `mix` being
-  a step of SplitMix64, `run` the seed of the run and `n` the place of the stage in
-  the pipeline, counted from 0 (`Order::of_stage` of `lasr-algo`). Neither the
-  chunk nor the batch is in it. Without the place, a point that one stage kept for
-  its low rank among many would have the same low rank in the next.
+  The stages `sampling_*` draw otherwise: they order points by a seed that all
+  chunks share, so that they agree on a voxel across an edge (D271, FX-18):
+  `mix(mix(run) ^ n)`, `mix` being a step of SplitMix64, `run` the seed of the
+  run and `n` the place of the stage in the pipeline, counted from 0
+  (`Order::of_stage` of `lasr-algo`). Neither the chunk nor the batch is in it.
+  Without the place, a point that one stage kept for its low rank among many
+  would have the same low rank in the next.
 
 ### 6.9 Errors, cancellation and skipped chunks
 
@@ -4510,8 +4510,8 @@ are marked (DM-10).
   `shuffle_size` points, which saves time there and not here. The buffer need is
   the size.
 
-  For the rank each coordinate is rounded to a whole number of decimal steps of a
-  hundredth of the first digit of the scale (0.0001 for scales of 0.01 and
+  For the rank each coordinate is rounded to a whole number of decimal steps of
+  a hundredth of the first digit of the scale (0.0001 for scales of 0.01 and
   0.025), and counts as the shortest decimal of that. Two chunks thus give a
   point the same rank though they convert it to other scales or offsets, where
   the `f64` differ in their last bits: with offsets of 0 and 0.03 only 28,140 of
@@ -4522,8 +4522,8 @@ are marked (DM-10).
   holds between chunks that have the same, and as a rule between those that
   differ in the offset alone; beyond 2⁵³ steps the bits of the `f64` count.
 
-  Then chunks that share a voxel keep the same point of it, and which points stay
-  does not depend on how the run is cut. It can depend on it where a conversion
+  Then chunks that share a voxel keep the same point of it, and which points
+  stay does not depend on how the run is cut. It can depend on it where a conversion
   loses something (DM-14, which warns of it): a rounded point has another rank,
   and may be in another voxel. So it can where two points at one place come from
   files that two chunks read in another order. In lasR it does in general
