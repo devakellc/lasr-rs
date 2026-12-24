@@ -747,32 +747,38 @@ mod tests {
         RasterFile::open(&sources, &Location::Local(path), 1).unwrap()
     }
 
-    /// D346: a cell that many points need is asked for once, and those of a tile
-    /// together.
-    #[test]
-    fn the_cells_beside_a_window_are_told_once() {
-        let file = tiles();
-        let window = file.read::<Error>([f64::INFINITY; 4], || Ok(())).unwrap();
+    /// So many points of these places in turn, in quarters of a cell to the east and to the
+    /// south of the north-west corner.
+    fn in_quarters(file: &RasterFile, places: &[[i32; 2]], count: usize) -> PointCloud {
         let place = file.grid().placement();
-        // A step is a quarter of a cell, from the north-west corner on.
         let of = |scale, offset| Scaling::new(scale, offset).unwrap();
         let schema = Schema::new(
             of(place.width / 4.0, place.xmin),
             of(place.height / 4.0, place.ymax),
             Scaling::IDENTITY,
         );
-        // In the lower right quarter of a cell, 1,000 times each.
-        let quarter = |row: i32, col: i32| [col * 4 + 3, -(row * 4 + 3)];
-        let points = [quarter(127, 10), quarter(5, 127), quarter(5, 11)];
-        let mut cloud = PointCloud::new(schema, 3000);
-        for axis in 0..2 {
+        let mut cloud = PointCloud::new(schema, count);
+        for (axis, sign) in [(0, 1), (1, -1)] {
             let ValuesMut::I32(values) = cloud.values_mut(axis) else {
                 unreachable!()
             };
-            let all = points.iter().cycle();
+            let all = places.iter().cycle();
             all.zip(values)
-                .for_each(|(point, value)| *value = point[axis]);
+                .for_each(|(place, value)| *value = sign * place[axis]);
         }
+        cloud
+    }
+
+    /// D346: a cell that many points need is asked for once, and those of a tile
+    /// together.
+    #[test]
+    fn the_cells_beside_a_window_are_told_once() {
+        let file = tiles();
+        let window = file.read::<Error>([f64::INFINITY; 4], || Ok(())).unwrap();
+        // In the lower right quarter of a cell, 1,000 times each.
+        let quarter = |row: i32, col: i32| [col * 4 + 3, row * 4 + 3];
+        let points = [quarter(127, 10), quarter(5, 127), quarter(5, 11)];
+        let cloud = in_quarters(&file, &points, 3000);
         let found = window.beside(&cloud).unwrap();
         let expected = [
             [5, 11],
@@ -793,6 +799,29 @@ mod tests {
         // Those of a window that has them all are none.
         let all = file.read::<Error>(EVERYWHERE, || Ok(())).unwrap();
         assert_eq!(all.beside(&cloud).unwrap(), []);
+    }
+
+    /// D346: points that are all beside the raster, by less than half a cell, are between
+    /// the centres of its outermost cells all the same.
+    #[test]
+    fn points_beside_the_raster_need_its_outermost_cells() {
+        let file = tiles();
+        let window = file.read::<Error>([f64::INFINITY; 4], || Ok(())).unwrap();
+        let of = |place: [i32; 2]| -> Vec<[u32; 2]> {
+            let cells = window.beside(&in_quarters(&file, &[place], 100)).unwrap();
+            cells.iter().map(|cell| [cell.row, cell.col]).collect()
+        };
+        // It has 130 rows and 140 columns. West, north, east and south of it, then beside
+        // a corner.
+        assert_eq!(of([-1, 23]), [[5, 0], [6, 0]]);
+        assert_eq!(of([47, -1]), [[0, 11], [0, 12]]);
+        assert_eq!(of([561, 23]), [[5, 139], [6, 139]]);
+        assert_eq!(of([47, 521]), [[129, 11], [129, 12]]);
+        assert_eq!(of([561, 521]), [[129, 139]]);
+        // By more than half a cell.
+        for place in [[-3, 23], [47, -3], [563, 23], [47, 523]] {
+            assert_eq!(of(place), [[0; 2]; 0]);
+        }
     }
 
     /// The cells of many tiles are read together, no more than so many bytes at once;
