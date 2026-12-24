@@ -1220,9 +1220,9 @@ What P2a-4f leaves to the parts that build on it. `lasr_engine::run::run` runs a
 - P2a-5b, the budget. The caller takes `SchedulerSettings::reserved_bytes`, when
   a source is remote, `RunSettings::reserved_bytes` and `WAITING_MEMORY` for
   each ordered output off the budget with `chunk_memory`, and gives the settings
-  of the run and of the sources `with_budget`. The estimates count the points,
-  not what the stages make of them. `examples/run.rs` shows it, and is what
-  P2a-4h can measure with.
+  of the run and of the sources `with_budget`. The estimates of the plan count
+  what the stages say that they need (`Description::memory`). `examples/run.rs`
+  shows it, and is what P2a-4h can measure with.
 - P2a-5b, the report. `RunOutcome::strays` gives the points outside the boxes of
   their sources, those without an owner, and those that lost an attribute though
   the plan said that the source fills the buffer alone. What was decoded is
