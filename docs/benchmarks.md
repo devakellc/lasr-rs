@@ -3769,11 +3769,13 @@ sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
 | 4 | `whole.sh`, `raster` | QR-3, QR-6 | 1 h 50 min |
 | 5 | `whole.sh`, `memory` | QR-7 | 10 min |
 | 6 | `whole.sh`, `remote` | QR-5 | 25 min |
+| 7 | `whole.sh`, `second` | OQ-6, the second host | 5 min |
+| 8 | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
 
-That is some six hours; the lengths follow from the CPU time on cut tiles and
-from the times of P0-6. The most of 4 is one thread: `PARTS="cells raster"
-tools/bench/whole.sh` with `ROUNDS=5` takes an hour and a half, but then no round
-may be disturbed.
+That is some seven and three quarter hours; the lengths follow from the CPU time
+on cut tiles, from the times of P0-6 and from the bounds of each run. The most
+of 4 is one thread: `PARTS="cells raster" tools/bench/whole.sh` with `ROUNDS=5`
+takes an hour and a half, but then no round may be disturbed.
 
 - **Before the night**, at any hour, since nothing is timed: lasR's check of the
   points of the full tiles, which was tried on cut ones alone. If it fails in the
@@ -3788,8 +3790,10 @@ may be disturbed.
   available, that among them. On disk the logs, a few MB, and 5 GB for `target`
   when nothing is built yet; the two images share 2 GB, and that of lasR's branch
   adds some 100 MB.
-- **Network**: about 5 GB from the public bucket of the USGS: five times 391 MB
-  with `lasr`, and some 570 MB with lasR (P0-6).
+- **Network**: 9.5 GB at most, but for what is asked again. From the bucket of the
+  USGS five times 391 MB with `lasr` and some 570 MB with lasR (P0-6), 4.8 GB; from
+  that of NOAA five times some 400 MB, 2 GB; and by `hosts.py` up to 1.35 GB from
+  each, of which the size of the tiles decides half.
 - The tree must have no changes, and `OUT` must not exist. What came out is in
   `OUT/engine/tables.md` and `OUT/whole/tables.md`; the logs go to
   `tools/bench/results`.
@@ -3817,9 +3821,38 @@ may be disturbed.
   `tools/bench/lasr-ept` builds the branch on top of that image, in a library of
   its own, and the log names the version and the commit that ran.
 
-### A second host (OQ-6)
+### The hosts of the scheduler (OQ-6)
 
-`whole.py run LOG --parts remote --query FILE --connections 8 16 32 64` runs
-another query at default settings and with fewer requests in flight. Which host
-is OQ-344. Of the six runs that the plan names for it, this is the first and a
-part of the second; the others have no script yet.
+The second host is that of the coastal lidar of NOAA (D337), S3 in us-east-1:
+dataset 10418, 28,363,120,672 points in EPSG:6334, and in it the square of 750 m
+around (600,000, 6,590,000), for which `lasr plan` expects 20 million points and
+370 MiB. Its page, <https://registry.opendata.aws/noaa-coastal-lidar>, read on
+2026-12-24, says that the data "are open to the public and can be used as
+desired", asks to be named where they are used or passed on unaltered, and allows
+no hint of an endorsement. It names no limit of requests. The requests are anonymous.
+
+Part 7 runs the square five times at default settings, by `lasr` alone. Part 8 is
+runs 3 to 6 of the plan's note on P2b-4, on the scheduler itself with the
+defaults of the product (`crates/lasr-io/src/scheduler/hosts.rs`), against the
+tiles of both datasets. Each run ends after 600 MB, or after its time:
+
+| Run of the note | Run | What it asks for | Its time at most |
+|---|---|---|---|
+| 3 | `long` | 150 reads of 8 KiB every 10 s for an hour, the limit written down each second; both hosts at once | 65 min |
+| 4 | `headers` | 16 KiB of each of 3,000 tiles, 1,586 of the USGS; again with the limit fixed at 32 and at 64 | 5 min each |
+| 5 | `slow` | 60 tiles and 120 headers through 256 KiB a second | 10 min |
+| 5 | `stops` | 100 tiles and 200 headers through 2 MiB a second, nothing for 8 s of each 20 | 10 min |
+| 6 | `absent` | 1,000 reads, 200 of objects that are not there | 5 min |
+
+- The links are made by a proxy on the machine that measures, since nothing else
+  can slow a public server down.
+- `long` asks in bursts: an hour of full load would be 40 GB and a load on a
+  public server for nothing. It shows whether the limit comes back after a fall,
+  and not what a host does to an hour of full load.
+- `absent` shows the limit of the scheduler, not a run with `--allow-missing`.
+- Runs 1 and 2, refusals at 8 to 64 requests in flight, are not in the night:
+  `whole.py run LOG --parts remote --connections 8 16 32 64`, with `--query FILE`
+  for another dataset, some 400 MB each.
+- The IGN of France, whose server is not S3, was left out: its terms ban an address
+  for five minutes after more than 5 downloads in 5 s, and do not say whether a
+  range request is one.

@@ -1058,11 +1058,12 @@ What P2a-4h leaves to the parts that build on it:
 What P2b-4b, the scripts of the measurements, leaves to the rest of P2b-4:
 
 - `tools/bench/night.sh` makes every measurement of record that is left, QR-1 to
-  QR-7, in some six hours on a quiet machine; `docs/benchmarks.md`, "The night of
-  the measurements", says what must be there. Nothing was measured for the record.
-- OQ-344 asks which is the second host. The runs 3 to 6 of the note on P2b-4 below
-  the table of phase 1 (an hour with the limit logged, a catalog of thousands of
-  headers, a slow link, absent objects) have no script yet.
+  QR-7 and the runs of OQ-6 but the first two, in some eight hours, of which the
+  first six need a quiet machine; `docs/benchmarks.md`, "The night of the
+  measurements", says what must be there. Nothing was measured for the record.
+- The runs 1 and 2 of the note on P2b-4 below the table of phase 1 are left out
+  of the night. A host that is not S3 is still to be found: D337 names one that
+  is.
 
 What P2a-5b leaves to the parts that build on it (`lasr_engine::engine`; the
 text of `Execute` is for the author of a stage):

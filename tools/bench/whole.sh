@@ -6,8 +6,8 @@
 #
 # TILES holds the four benchmark tiles, $LASR_RS_DATA/benchmark by default. It needs
 # the machine alone, 5 GB in /dev/shm, where the tiles are copied and the outputs
-# written, 15 GB of memory, the network for the part `remote`, which fetches about
-# 5 GB in all, and docker with two images: that of tools/reference, and that of
+# written, 15 GB of memory, the network for the parts `remote` and `second`, which fetch
+# about 5 and 2 GB, and docker with two images: that of tools/reference, and that of
 # tools/bench/lasr-ept, which has the lasR that QR-5 is held against.
 #
 # It writes OUT/whole.log, the log of tools/bench/whole.py, and OUT/tables.md. OUT
@@ -29,7 +29,7 @@ if [ -n "$(git status --porcelain)" ]; then
     echo "commit first: a measurement of record names its commit" >&2
     exit 2
 fi
-read -ra parts <<<"${PARTS:-cells raster memory remote}"
+read -ra parts <<<"${PARTS:-cells raster memory remote second}"
 for image in "${LASR_IMAGE:-lasr-rs-reference:c16f7aa9}" "${LASR_EPT_IMAGE:-lasr-rs-ept:67b1cb14}"; do
     docker image inspect "$image" >/dev/null
 done

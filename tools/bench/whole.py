@@ -29,7 +29,9 @@ The parts:
   parallel-ept-acquisition with its best strategy (QR-5). A run that fails is written
   down and the others go on, since how many complete is what is asked. Each round
   fetches 391 MB with `lasr` and some 570 with lasR. --connections 8 16 32 64 adds
-  runs of `lasr` with so many requests in flight at most (OQ-6).
+  runs of `lasr` with so many requests in flight at most (OQ-6);
+- second: a square of 750 m of a dataset of NOAA on S3 in another region, about 400 MB,
+  by `lasr` alone at default settings, as many times (OQ-6, OQ-344).
 
 A file for --query is JSON: `files`, a list of URLs; `rectangle`, xmin, ymin, xmax and
 ymax; `points`, how many the query has, or null; and `lasr`, whether lasR runs it too.
@@ -52,7 +54,7 @@ from engine import IMAGE, ROOT, Bench, spread, table, wall
 
 RELEASE = engine.TARGET.parent
 EPT_IMAGE = os.environ.get("LASR_EPT_IMAGE", "lasr-rs-ept:67b1cb14")
-PARTS = ("cells", "raster", "memory", "remote")
+PARTS = ("cells", "raster", "memory", "remote", "second")
 # The query of lasR's EPT benchmark (plan 2.3), and what it gives.
 QUERY = {
     "files": ["https://s3-us-west-2.amazonaws.com/usgs-lidar-public/"
@@ -60,6 +62,13 @@ QUERY = {
     "rectangle": [-12416511.5, 3755441.5, -12410150.5, 3761802.5],
     "points": 58_636_837,
     "lasr": True,
+}
+# NOAA Coastal Lidar Data, https://registry.opendata.aws/noaa-coastal-lidar: open to the
+# public, to be used as desired. How many points the square has was not known before.
+SECOND = {
+    "files": ["https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/entwine/geoid12b/10418/ept.json"],
+    "rectangle": [599_625, 6_589_625, 600_375, 6_590_375],
+    "points": None,
 }
 BUDGET = 4096  # MiB, of QR-7
 OVER = 1.15  # of the budget, the most that the process may take
@@ -187,17 +196,21 @@ def memory(bench: Whole, n: int) -> None:
             bench.raster(threads, "--memory", f"{BUDGET}M", written=written, part="memory", round=n)
 
 
-def remote(bench: Whole, n: int) -> None:
-    query = bench.query
+def second(bench: Whole, n: int) -> None:
+    remote(bench, n, SECOND, "second")
+
+
+def remote(bench: Whole, n: int, query=None, part="remote") -> None:
+    query = query or bench.query
     corners = zip(("xmin", "ymin", "xmax", "ymax"), query["rectangle"])
     reader = {name: [value] for name, value in corners}
     stages = [{"algoname": "summarise"}]
-    of = {"part": "remote", "round": n}
+    of = {"part": part, "round": n}
 
     def ours(case: str, *options) -> None:
         run = bench.lasr_run(case, stages, 16, *options, files=query["files"], query=reader,
                              may_fail=True, **of)
-        print(f"remote: {case}: {run['fields']['wall_s']:.1f} s, "
+        print(f"{part}: {case}: {run['fields']['wall_s']:.1f} s, "
               f"{run['fields'].get('outcome', 'no report')}", file=sys.stderr)
 
     ours("defaults")
@@ -212,7 +225,7 @@ def remote(bench: Whole, n: int) -> None:
             return fields | ({"error": done.stderr[-2000:]} if done.returncode else {})
 
         bench.process(command, 16, read=read, who="lasr", case="concurrent_files", **of)
-    for most in bench.connections:
+    for most in bench.connections if part == "remote" else ():
         ours(f"at most {most} in flight", "--io-concurrency", most)
 
 
@@ -238,7 +251,7 @@ def run(arguments) -> None:
             if name == "cells":
                 cells(bench)
                 continue
-            rounds = {"memory": 3, "remote": arguments.passes}.get(name, bench.rounds)
+            rounds = {"memory": 3, "remote": arguments.passes, "second": arguments.passes}.get(name, bench.rounds)
             for n in range(rounds):
                 globals()[name](bench, n + 1)
                 print(f"{name}: round {n + 1} of {rounds}", file=sys.stderr)
@@ -335,16 +348,21 @@ def of_memory(log: Log) -> None:
           ["Pipeline", "Threads", "MiB", "Runs", f"Below {BUDGET * OVER:,.0f}"], rows)
 
 
-def of_remote(log: Log) -> None:
-    rows, points = [], log.setup["query"]["points"]
+def of_second(log: Log) -> None:
+    of_remote(log, "second", "OQ-6: the query of the second host, run by run", None)
+
+
+def of_remote(log: Log, part="remote", title="QR-5: the remote query, run by run", points=0) -> None:
+    rows, points = [], log.setup["query"]["points"] if points == 0 else points
     for key, runs in log.runs.items():
-        if key[0] != "remote":
+        if key[0] != part:
             continue
         ours = key[1] == "lasr-rs"
         for e in runs:
             f = e["fields"]
             found = f.get("kept") if ours else f.get("npoints")
-            whole = f["status"] == 0 and found is not None and points in (None, int(found))
+            points = found if points is None and f["status"] == 0 else points
+            whole = f["status"] == 0 and found is not None and int(points) == int(found)
             row = ["lasr-rs" if ours else "lasR", key[2], str(e["round"]), "yes" if whole else "no",
                    f"{wall(e):.1f}" if "wall_s" in f else "-", f"{float(f['cpu_s']):.1f}"]
             if ours and "io" in f:
@@ -354,10 +372,10 @@ def of_remote(log: Log) -> None:
                 row += [str(asked), str(again), str(refused), f"{size / 1e6:.1f}",
                         "none" if wall(e) < ATTEMPT else "not known"]
             rows.append(row + [""] * (11 - len(row)))
-    table("QR-5: the remote query, run by run", ["Who", "Case", "Round", "Complete", "Seconds",
+    table(title, ["Who", "Case", "Round", "Complete", "Seconds",
           "CPU seconds", "Requests", "Retries", "Throttled", "MB", "Attempts beyond IO-8"], rows)
-    ours = [e for e in log.runs.get(("remote", "lasr-rs", "defaults", None, 16), [])]
-    theirs = [wall(e) for key, runs in log.runs.items() if key[:2] == ("remote", "lasr")
+    ours = [e for e in log.runs.get((part, "lasr-rs", "defaults", None, 16), [])]
+    theirs = [wall(e) for key, runs in log.runs.items() if key[:2] == (part, "lasr")
               for e in runs if e["fields"]["status"] == 0]
     done = [r for r in rows if r[0] == "lasr-rs" and r[1] == "defaults" and r[3] == "yes"]
     asked, again = (sum(int(r[i]) for r in done) for i in (6, 7))
@@ -372,7 +390,8 @@ def of_remote(log: Log) -> None:
     print()
 
 
-TABLES = {"raster": of_raster, "scaling": of_scaling, "memory": of_memory, "remote": of_remote}
+TABLES = {"raster": of_raster, "scaling": of_scaling, "memory": of_memory, "remote": of_remote,
+          "second": of_second}
 
 
 def main() -> None:
@@ -384,7 +403,7 @@ def main() -> None:
     one.add_argument("--rounds", type=int, default=7)
     one.add_argument("--passes", type=int, default=5, help="rounds of the remote query")
     one.add_argument("--threads", nargs="+", type=int, default=[1, 8, 16])
-    one.add_argument("--connections", nargs="+", type=int, default=[])
+    one.add_argument("--connections", nargs="+", type=int, default=[], help="for `remote`")
     one.add_argument("--query", help="a file that names another remote query")
     one.add_argument("--data", default=f"{os.environ.get('LASR_RS_DATA', 'data')}/benchmark")
     one.add_argument("--cpus", help="a list for taskset in place of every set, for a trial")

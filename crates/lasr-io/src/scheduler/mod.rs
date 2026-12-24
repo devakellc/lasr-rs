@@ -98,6 +98,8 @@ mod clock;
 mod compare;
 mod core;
 mod guard;
+#[cfg(test)]
+mod hosts;
 mod limit;
 mod merge;
 mod queue;
