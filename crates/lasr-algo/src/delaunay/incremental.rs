@@ -364,9 +364,46 @@ impl Incremental {
 
     /// As [`locate`](Incremental::locate), for a place, `None` for one that is
     /// less than a step from the border of the outer square, or beyond it.
+    ///
+    /// But when any of several has a corner of the outer square, it is such a one: a
+    /// place on the outline of the points is outside, on whichever side of them it lies.
     pub fn locate_place(&self, place: Place) -> Option<Triangle> {
         let site = place.floor().filter(|&site| is_inside(site))?;
-        Some(self.beside(place, self.find(place, site)))
+        let triangle = self.find(place, site);
+        let on = self.sides(place, triangle).map(|s| s == 0);
+        // Most places are on no side.
+        if on == [false; 3] {
+            return Some(Triangle(triangle));
+        }
+        let outer = self.outer_beside(on, triangle);
+        Some(outer.unwrap_or_else(|| self.beside(place, triangle)))
+    }
+
+    /// One with an outer corner of the triangles that hold what lies on the sides `on` of
+    /// `triangle`, one side or the two at a corner.
+    fn outer_beside(&self, on: [bool; 3], triangle: u32) -> Option<Triangle> {
+        let is_outer = |&t: &Triangle| self.is_outer(t);
+        let face = &self.faces[triangle as usize];
+        if on.iter().filter(|&&on| on).count() == 1 {
+            let k = Face::place(on.map(u32::from), 1);
+            return [triangle, face.beyond[k]]
+                .map(Triangle)
+                .into_iter()
+                .find(is_outer);
+        }
+        // The corner between the two sides.
+        let vertex = face.corners[Face::place(on.map(u32::from), 0)];
+        let mut t = triangle;
+        loop {
+            if is_outer(&Triangle(t)) {
+                return Some(Triangle(t));
+            }
+            let face = &self.faces[t as usize];
+            t = face.beyond[(Face::place(face.corners, vertex) + 1) % 3];
+            if t == triangle {
+                return None;
+            }
+        }
     }
 
     /// Whether the triangles around `site` may have changed since there were

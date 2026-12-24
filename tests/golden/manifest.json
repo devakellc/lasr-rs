@@ -25945,6 +25945,28 @@
       "reference_only": [],
       "other_outputs": []
     },
+    "spikefree_megaplot": {
+      "description": "spikefree() of 3 m on Megaplot.las, with the options of a test of lasR's own (test-spikefree.R). The outline of the points runs through the centres of 401 cells of the first row, and most points share their height with another.",
+      "handwritten": false,
+      "deviations": [
+        {
+          "ids": [
+            "V341"
+          ],
+          "touches": "8 of the 401 cells on the north side of the outline, to which lasR gives a value",
+          "fields": [
+            "megaplot_spikefree.tif"
+          ]
+        }
+      ],
+      "files": [
+        "result.json",
+        "megaplot_spikefree.tif.json",
+        "megaplot_spikefree.tif.f32"
+      ],
+      "reference_only": [],
+      "other_outputs": []
+    },
     "spikefree_mixed": {
       "description": "spikefree() at 1 m with its default distances. All but 236 of the 37,657 points share their height with another, and lasR leaves their order open: tests/golden/README.md gives the tolerance.",
       "handwritten": false,

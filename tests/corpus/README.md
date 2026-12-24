@@ -112,7 +112,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-297 cases: 283 made by lasR and 14 hand-written; 285 have golden files, 12
+302 cases: 288 made by lasR and 14 hand-written; 290 have golden files, 12
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
