@@ -9,8 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
 
-/// More than any of them takes on a slow machine under load.
-const LIMIT: Duration = Duration::from_secs(120);
+/// More than any of them takes on a slow machine under load: some take half a minute of
+/// one CPU in a debug build, and ten programs may share it.
+const LIMIT: Duration = Duration::from_secs(400);
 
 type Text = Arc<Mutex<Vec<u8>>>;
 

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 #[cfg(unix)]
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use running::Running;
 use serde_json::Value;
@@ -24,8 +24,8 @@ use serde_json::Value;
 const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (145, 21);
-const LEAST_LARGE: (usize, usize) = (108, 21);
+const LEAST: (usize, usize) = (153, 23);
+const LEAST_LARGE: (usize, usize) = (125, 24);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 8] = [
@@ -347,10 +347,14 @@ fn corpus(large: Option<&Path>) -> (usize, usize) {
                     let of_manifest = manifest["cases"][id]["deviations"].as_array();
                     let deviations = of_manifest.or(of["deviations"].as_array()).unwrap();
                     let case = Case { id, of, deviations };
+                    // Of a run that does not end only the first line is there.
+                    println!("{id} starts");
+                    let start = Instant::now();
                     if let Some(files) = case.runs(&text) {
                         done.fetch_add(1, Ordering::Relaxed);
                         compared.fetch_add(files, Ordering::Relaxed);
                     }
+                    println!("{id} took {:.1?}", start.elapsed());
                 }
             });
         }
@@ -959,6 +963,87 @@ fn interrupts_at_a_full_pipe(pause: Duration) -> bool {
     // As if nobody listened.
     assert_eq!(status.signal(), Some(2), "{status}");
     true
+}
+
+/// A LAS 1.2 file of so many points of format 0, spread evenly over a square and in no
+/// order, in whole centimetres.
+#[cfg(unix)]
+fn many_points(count: u32) -> Vec<u8> {
+    let mut bytes = vec![0; 227];
+    bytes[..4].copy_from_slice(b"LASF");
+    bytes[24..26].copy_from_slice(&[1, 2]);
+    bytes[94..96].copy_from_slice(&227_u16.to_le_bytes());
+    bytes[96..100].copy_from_slice(&227_u32.to_le_bytes());
+    bytes[105..107].copy_from_slice(&20_u16.to_le_bytes());
+    bytes[107..111].copy_from_slice(&count.to_le_bytes());
+    let side = 1 << 16;
+    for axis in 0..3 {
+        // Scale, offset, and the highest and the lowest coordinate.
+        let highest = f64::from(side) * 0.01;
+        for (at, value) in [(131 + 8 * axis, 0.01), (179 + 16 * axis, highest)] {
+            bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    let mut state = 1_u64;
+    for _ in 0..count {
+        for _ in 0..3 {
+            state = state.wrapping_mul(6_364_136_223_846_793_005);
+            state = state.wrapping_add(1);
+            let value = (state >> 40) as i32 % side;
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0, 0, 0b1001, 2, 0, 0, 0, 0]);
+    }
+    bytes
+}
+
+/// A signal ends a run that triangulates, long before the triangulation would be done
+/// (EN-45), and leaves no raster.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_a_run_that_triangulates() {
+    let scratch = Scratch::new();
+    let source = scratch.0.join("many.las");
+    fs::write(&source, many_points(200_000)).unwrap();
+    let raster = scratch.at("a.tif");
+    let stages = format!(
+        r#", {{"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"}},
+        {{"algoname": "rasterize", "connect": "t", "res": 100, "output": {}}}"#,
+        in_json(Path::new(&raster))
+    );
+    let file = scratch.pipeline(&[&source], &stages);
+    // Gives how long it goes on once all points are read: nearly all of that is the
+    // triangulation, the raster having few cells.
+    let runs = |signal: Option<(&str, Duration)>| {
+        let mut command = match signal {
+            Some((signal, _)) => running::heeding(signal, env!("CARGO_BIN_EXE_lasr"))?,
+            None => Command::new(env!("CARGO_BIN_EXE_lasr")),
+        };
+        set(&mut command, &["run", &file, "--threads=1"]);
+        let mut child = Running::of(command.spawn().unwrap());
+        child.says("200,000 points");
+        let start = Instant::now();
+        if let Some((signal, after)) = signal {
+            std::thread::sleep(after);
+            assert!(child.runs(), "{}", child.error());
+            child.kill(signal);
+        }
+        let status = child.status();
+        Some((status.code(), start.elapsed()))
+    };
+    let (status, whole) = runs(None).unwrap();
+    assert_eq!(status, Some(0));
+    assert!(fs::remove_file(&raster).is_ok());
+    for (signal, expected) in [("INT", 130), ("TERM", 143)] {
+        let Some((status, taken)) = runs(Some((signal, whole / 4))) else {
+            return;
+        };
+        println!("{signal}: {taken:?} of {whole:?}");
+        assert_eq!(status, Some(expected), "{signal}");
+        assert!(taken < whole / 4 * 3, "{signal}: {taken:?} of {whole:?}");
+        let names = ["many.las", "p.json"].map(String::from);
+        assert_eq!(scratch.names(), BTreeSet::from(names), "{signal}");
+    }
 }
 
 /// A program that was started to ignore Ctrl-C goes on ignoring it, and ends when

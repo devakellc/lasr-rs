@@ -144,6 +144,16 @@ impl Schema {
             .map(AttributeId::Flag)
     }
 
+    /// Gives the attribute at a place another scale and offset, as
+    /// [`set_coordinates`](Self::set_coordinates) does.
+    ///
+    /// # Panics
+    ///
+    /// When there is no such attribute.
+    pub fn set_scaling(&mut self, index: usize, scaling: Scaling) {
+        self.attributes[index].set_scaling(scaling);
+    }
+
     /// The scales and offsets of `X`, `Y` and `Z` (DM-13).
     pub fn coordinates(&self) -> [Scaling; 3] {
         [

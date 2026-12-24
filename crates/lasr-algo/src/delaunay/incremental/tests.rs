@@ -314,7 +314,7 @@ fn without_frozen_triangles_it_is_the_batch_triangulation() {
         let x: Vec<i32> = sites.iter().map(|s| s[0]).collect();
         let y: Vec<i32> = sites.iter().map(|s| s[1]).collect();
         let z = vec![0; x.len()];
-        let batch = Delaunay::new([&x, &y, &z], scaling, None).unwrap();
+        let batch = Delaunay::new([&x, &y, &z], scaling, None, &|| false).unwrap();
         let all: BTreeSet<[Site; 3]> = batch
             .iter()
             .flat_map(|b| (0..b.len() as u32).map(|t| turned(b.sites(t))))

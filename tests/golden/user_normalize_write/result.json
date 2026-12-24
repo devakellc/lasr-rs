@@ -1,0 +1,14 @@
+[
+  {
+    "write_las": [
+      "@OUT@/west_ground.laz",
+      "@OUT@/east_ground.laz"
+    ]
+  },
+  {
+    "write_las": [
+      "@OUT@/west_normalized.laz",
+      "@OUT@/east_normalized.laz"
+    ]
+  }
+]

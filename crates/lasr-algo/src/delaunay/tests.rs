@@ -41,7 +41,7 @@ fn scales(x: f64, y: f64) -> [Scaling; 3] {
 fn of_scaled(sites: &[Site], scaling: [Scaling; 3]) -> Option<Delaunay> {
     let x: Vec<i32> = sites.iter().map(|s| s[0]).collect();
     let y: Vec<i32> = sites.iter().map(|s| s[1]).collect();
-    Delaunay::new([&x, &y, &vec![0; x.len()]], scaling, None).unwrap()
+    Delaunay::new([&x, &y, &vec![0; x.len()]], scaling, None, &|| false).unwrap()
 }
 
 fn of(sites: &[Site]) -> Option<Delaunay> {
@@ -374,28 +374,32 @@ fn of_points_at_one_site_the_highest_is_kept_then_the_first() {
         points.sort_unstable();
         (d.len(), points, out)
     };
-    let d = Delaunay::new([&x, &y, &z], scaling, None).unwrap().unwrap();
+    let d = Delaunay::new([&x, &y, &z], scaling, None, &|| false)
+        .unwrap()
+        .unwrap();
     assert_eq!(
         kept(d),
         (1, [1, 2, 3], vec![[0, 2], [4, 1], [5, 2], [6, 1]])
     );
     // Heights that fall as the stored numbers grow.
     let down = Scaling::new(-0.01, 0.0).unwrap();
-    let d = Delaunay::new([&x, &y, &z], [scaling[0], scaling[1], down], None);
+    let d = Delaunay::new([&x, &y, &z], [scaling[0], scaling[1], down], None, &|| {
+        false
+    });
     assert_eq!(
         kept(d.unwrap().unwrap()),
         (1, [0, 3, 6], vec![[1, 6], [2, 0], [4, 6], [5, 0]])
     );
     // What the mask leaves out is not there.
     let mask = Mask::from_fn(7, |p| p != 2 && p != 1);
-    let d = Delaunay::new([&x, &y, &z], scaling, Some(&mask));
+    let d = Delaunay::new([&x, &y, &z], scaling, Some(&mask), &|| false);
     assert_eq!(
         kept(d.unwrap().unwrap()),
         (1, [3, 4, 5], vec![[0, 5], [6, 4]])
     );
     let mask = Mask::from_fn(7, |p| p != 3);
     assert!(
-        Delaunay::new([&x, &y, &z], scaling, Some(&mask))
+        Delaunay::new([&x, &y, &z], scaling, Some(&mask), &|| false)
             .unwrap()
             .is_none()
     );
@@ -404,7 +408,7 @@ fn of_points_at_one_site_the_highest_is_kept_then_the_first() {
 #[test]
 fn scales_that_do_not_go_together_are_an_error() {
     let none: [&[i32]; 3] = [&[], &[], &[]];
-    let error = Delaunay::new(none, scales(1.0, 1e-9), None).unwrap_err();
+    let error = Delaunay::new(none, scales(1.0, 1e-9), None, &|| false).unwrap_err();
     assert_eq!(error, Error::ScalesApart(ScalesApart { x: 1.0, y: 1e-9 }));
     let error = Error::TooManyPoints { points: 1 << 30 };
     assert_eq!(
@@ -603,7 +607,7 @@ fn places_are_found_in_every_triangle_that_holds_them() {
     let mut counts = HashMap::new();
     for (name, sites) in nasty() {
         let d = of(&sites).unwrap();
-        let locator = Locator::new(&d);
+        let locator = Locator::new(&d, &|| false).unwrap();
         let mut near = locator.cursor();
         let mut places: Vec<Place> = (0..40)
             .map(|_| sites[r.below(sites.len() as i32) as usize].into())
@@ -660,7 +664,7 @@ fn values_are_those_of_the_plane_and_of_the_kept_triangles() {
         let [x, y] = sites[p as usize];
         f64::from(3 * x - 2 * y) * 0.01
     };
-    let locator = Locator::new(&d);
+    let locator = Locator::new(&d, &|| false).unwrap();
     let mut cursor = locator.cursor();
     let mut seen = [0; 2];
     for _ in 0..1000 {
@@ -699,7 +703,7 @@ fn the_coordinates_of_a_point_give_its_value() {
     for offset in [0.0, 8_900_000.0] {
         let scaling = [scaling[0], Scaling::new(1e-4, offset).unwrap(), scaling[2]];
         let d = of_scaled(&sites, scaling).unwrap();
-        let locator = Locator::new(&d);
+        let locator = Locator::new(&d, &|| false).unwrap();
         let mut cursor = locator.cursor();
         for t in 0..d.len() as u32 {
             for (p, s) in d.points(t).into_iter().zip(d.sites(t)) {
@@ -729,7 +733,7 @@ fn the_memory_is_what_is_told_beforehand() {
         assert!(stay as u64 <= 60 * points, "{n}: {stay}");
         let hash = 4 * sweep::buckets(n) as u64;
         assert_eq!(Delaunay::memory(points), 72 * points + hash);
-        let cells = 4 * Locator::new(&d).cells() as u64;
+        let cells = 4 * Locator::new(&d, &|| false).unwrap().cells() as u64;
         let told = Locator::memory(points);
         assert!(
             cells <= told && told <= 2 * points + 4,
@@ -795,7 +799,7 @@ fn a_hole_has_no_place_on_its_sides() {
     let is_there = |&[x, y]: &Site| !((1000..=2000).contains(&x) && (2000..=2800).contains(&y));
     let sites: Vec<Site> = lattice.filter(is_there).collect();
     let d = of(&sites).unwrap();
-    let locator = Locator::new(&d);
+    let locator = Locator::new(&d, &|| false).unwrap();
     let mut cursor = locator.cursor();
     let mut is_empty = |x: i32, y: i32| {
         let position = cursor.find([100 * x, 100 * y].into());
@@ -812,4 +816,118 @@ fn a_hole_has_no_place_on_its_sides() {
         }
     }
     assert_eq!(empty, 139);
+}
+
+/// What the walk says of a place outside, and of those sides of the hull beyond which
+/// it lies, is what each side says for itself.
+#[test]
+fn a_place_is_beyond_the_sides_of_the_hull_that_see_it() {
+    let mut r = Random(11);
+    let mut seen = [0; 2];
+    for (name, sites) in nasty() {
+        let Some(d) = of(&sites) else { continue };
+        let hull: Vec<Site> = d.hull.iter().map(|&p| d.sites[p as usize]).collect();
+        let ends: Vec<_> = (0..hull.len())
+            .map(|k| [hull[k], hull[(k + 1) % hull.len()]])
+            .collect();
+        if ends.len() > 2000 {
+            continue;
+        }
+        let locator = Locator::new(&d, &|| false).unwrap();
+        let mut cursor = locator.cursor();
+        let extent = |k: usize| {
+            let of = || hull.iter().map(|s| i64::from(s[k]));
+            (of().min().unwrap(), of().max().unwrap())
+        };
+        for one_in in [1, 3, 40, 100_000] {
+            let mut is_taken: Vec<bool> = ends.iter().map(|_| r.below(one_in) == 0).collect();
+            if one_in == 40 && ends.len() < 40 {
+                is_taken[0] = true;
+            }
+            let mut each = is_taken.iter();
+            let sides = d.hull_sides(|_| *each.next().unwrap());
+            for _ in 0..60 {
+                let [x, y] = [0, 1].map(|k| {
+                    let (least, most) = extent(k);
+                    let width = most - least + 3;
+                    let at = least - width / 2 + (r.next() % (2 * width) as u64) as i64;
+                    at.clamp(i32::MIN.into(), i32::MAX.into()) as i32
+                });
+                let place = Place::from([x, y]);
+                let beyond = |&[a, b]: &[Site; 2]| crate::plane::orient_place(a, b, place) > 0;
+                let position = cursor.find(place);
+                assert_eq!(position.is_outside(), ends.iter().any(beyond), "{name}");
+                let by_all = ends
+                    .iter()
+                    .zip(&is_taken)
+                    .any(|(ends, t)| *t && beyond(ends));
+                assert_eq!(d.is_beyond(position, place, &sides), by_all, "{name}");
+                seen[usize::from(by_all)] += 1;
+            }
+        }
+    }
+    assert!(seen.iter().all(|&n| n > 500), "{seen:?}");
+}
+
+/// Beyond every number that can be stored too, where a cell can lie, one of the sides
+/// is found.
+#[test]
+fn a_place_far_away_is_outside() {
+    let (lo, hi) = (i32::MIN, i32::MAX);
+    for sites in [[[0, 0], [5, 0], [0, 5]], [[lo, lo], [hi, lo], [0, hi]]] {
+        let d = of(&sites).unwrap();
+        let locator = Locator::new(&d, &|| false).unwrap();
+        let sides = d.hull_sides(|_| true);
+        for [x, y] in [[1e300, 0.0], [-1e300, 1e300], [3e7, -3e7], [0.0, -2.2e7]] {
+            let place = d.plane().place(x, y).unwrap();
+            let position = locator.cursor().find(place);
+            assert!(position.is_outside() && d.is_beyond(position, place, &sides));
+            assert_eq!(d.holds(position, |_| true), None);
+        }
+    }
+}
+
+/// A triangulation that forgets its cloud: the same triangles, by other numbers.
+#[test]
+fn points_can_be_named_by_themselves() {
+    let sites = Random(5).sites(500, 40, 40);
+    let mut d = of(&sites).unwrap();
+    let (before, held) = (d.clone(), d.held());
+    let places = d.renumber();
+    assert!(!before.left_out().is_empty() && d.left_out().is_empty());
+    for t in 0..d.len() as u32 {
+        let points = d.points(t).map(|p| places[p as usize]);
+        assert_eq!((points, d.sites(t)), (before.points(t), before.sites(t)));
+    }
+    assert!(held > d.held() && d.held() >= 60 * places.len() - 120);
+}
+
+/// Told to stop at any of the times at which it asks, it ends with that error.
+#[test]
+fn it_can_be_stopped_wherever_it_asks() {
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    // Enough for two parts of all that is done part by part.
+    let sites = Random(3).sites(if cfg!(miri) { 300 } else { 150_000 }, 1 << 20, 1 << 20);
+    let [x, y] = [0, 1].map(|k| sites.iter().map(|s| s[k]).collect::<Vec<i32>>());
+    let z = vec![0; x.len()];
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build();
+    let pool = pool.unwrap();
+    let run = |last: usize| {
+        let asked = AtomicUsize::new(0);
+        let stop = || asked.fetch_add(1, Relaxed) >= last;
+        let made = pool.install(|| Delaunay::new([&x, &y, &z], scales(0.01, 0.01), None, &stop));
+        (made.map(|d| d.unwrap().len()), asked.into_inner())
+    };
+    let (whole, asks) = run(usize::MAX);
+    assert!(whole.is_ok());
+    assert!(asks > if cfg!(miri) { 4 } else { 60 }, "{asks}");
+    for last in (0..asks).step_by(1 + asks / 12) {
+        let (made, asked) = run(last);
+        assert_eq!(made, Err(Error::Stopped), "{last} of {asks}");
+        // The parts that are sorted side by side may ask once more each.
+        assert!(asked <= last + 8, "{asked} after {last}");
+    }
+    let d = Delaunay::new([&x, &y, &z], scales(0.01, 0.01), None, &|| false);
+    let d = d.unwrap().unwrap();
+    assert_eq!(Locator::new(&d, &|| true).unwrap_err(), Error::Stopped);
 }

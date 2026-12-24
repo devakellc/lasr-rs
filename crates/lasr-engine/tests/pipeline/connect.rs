@@ -1,7 +1,7 @@
 //! The connections of a pipeline (EN-1, ST-10): what `connect` may name, found when the
 //! document is read, and what a connection asks of the plan.
 
-use lasr_engine::describe::{Loads, describe, describe_with};
+use lasr_engine::describe::{Loads, Names, describe, describe_with};
 use lasr_engine::pipeline::{Operator, Pipeline, stages};
 use serde_json::{Value, json};
 
@@ -141,9 +141,9 @@ fn a_pipeline_of_the_library_is_checked_too() {
     assert!(connected.is_taken(1) && !connected.is_taken(2));
     let refused = with(transform("n").unwrap()).unwrap_err().to_string();
     assert!(refused.contains("no stage has this `uid`"), "{refused}");
-    // `rasterize` takes a triangulation, which this version does not make.
-    let wrong = stages::rasterize(1.0, 1.0, &["max"], &[], "", None).unwrap();
-    let refused = with(wrong.with_connect("m")).unwrap_err().to_string();
+    // `rasterize` takes a triangulation.
+    let wrong = stages::rasterize_triangulation(1.0, "m", "").unwrap();
+    let refused = with(wrong).unwrap_err().to_string();
     assert!(
         refused.contains("which makes a matrix, and it takes a triangulation"),
         "{refused}"
@@ -218,10 +218,39 @@ fn what_a_connection_asks_of_the_plan() {
     assert_eq!(of_raster[2].attributes.writes, ["Z".to_owned()].into());
     // Of a raster file the plan knows the cells, and their longer side counts.
     let file = json!({"algoname": "load_raster", "file": "a.tif", "uid": "f"});
-    let of_file = describe_with(&piped(&[file, transform("f")]), |_| Some(7.0));
+    let of_file = describe_with(&piped(&[file, transform("f")]), |_| Some([4.0, 7.0]));
     assert_eq!(of_file[1].loads, Some(Loads::Connection));
     assert!(of_file[1].buffer.is_none());
     assert_eq!(of_file[2].buffer.unwrap().by_area, 7.0);
+    // 1.5 bytes for each cell, of 4 by 7 m and of 2 by 2, and 16 for each point, of
+    // which those without a value go but with `=`.
+    assert_eq!(of_file[2].memory.taken_per_area, 1.5 / 28.0);
+    let memory = &of_raster[2].memory;
+    assert_eq!((memory.taken_per_area, memory.per_point), (1.5 / 4.0, 16.0));
+    for (operator, compacts) in [("-", true), ("+", true), ("=", false)] {
+        let mut stage = transform("a");
+        stage["operator"] = operator.into();
+        stage["store_in_attribute"] = "v".into();
+        let description = &describe(&piped(&[raster("a"), stage]))[2];
+        assert_eq!(description.memory.compacts, compacts, "{operator}");
+        let reads = ["X", "Y", "Z", "v"].map(str::to_owned);
+        assert_eq!(description.attributes.reads, Names::These(reads.into()));
+    }
+    // The cells reach beyond the core region, on top of what the triangles need.
+    let triangulate = json!({"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z",
+        "uid": "t"});
+    let of_triangles = |output: &str| {
+        let stage = json!({"algoname": "rasterize", "connect": "t", "res": 3, "output": output});
+        describe(&piped(&[triangulate.clone(), stage]))
+    };
+    let run = of_triangles("a.tif");
+    assert!(run[1..].iter().all(|d| d.loads == Some(Loads::Connection)));
+    assert_eq!(run[1].buffer.unwrap().metres, 20.0);
+    let need = run[2].buffer.unwrap();
+    assert_eq!((need.by_area, need.cell, need.metres), (3.0, 3.0, 0.0));
+    assert!(run[2].memory.per_area > 0.0);
+    let per_chunk = of_triangles("a_*.tif");
+    assert!(per_chunk[2].memory.per_area > run[2].memory.per_area);
     let of_matrix = describe(&piped(&[matrix("a"), transform("a")]));
     assert!(of_matrix.iter().all(|d| d.streams() && d.buffer.is_none()));
     assert_eq!(of_matrix[2].attributes.writes.len(), 3);

@@ -138,6 +138,8 @@
     "data/synthetic/pdrf6/ept/ept-data/2-2-0-0.laz.json",
     "data/synthetic/pdrf6/ept/ept-data/2-2-0-1.laz.json",
     "data/synthetic/pdrf6/ept/ept-data/2-2-1-0.laz.json",
+    "data/terrain/east.laz.json",
+    "data/terrain/west.laz.json",
     "large/lasr/bcts/bcts_1.laz.json",
     "large/lasr/bcts/bcts_2.laz.json",
     "large/lasr/bcts/bcts_3.laz.json",
