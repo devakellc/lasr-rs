@@ -263,9 +263,12 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let independent = plan.pipeline().catalog().independent_files;
         let of_run = || {
             let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
-            match plan.cells_beyond(cells_of) {
-                0 => Ok(cells),
-                beyond => cells.reaching(beyond, chunks),
+            // By the operation and not the number: with 0 its region is still the whole block.
+            match plan.pipeline().stages()[cells_of].operation() {
+                Operation::Focal { .. } | Operation::PitFill { .. } => {
+                    cells.reaching(plan.cells_beyond(cells_of), chunks)
+                }
+                _ => Ok(cells),
             }
         };
         let windows = match setup.is_taken() {
