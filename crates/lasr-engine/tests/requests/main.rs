@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use lasr_engine::pipeline::{self, Pipeline};
 use lasr_engine::plan::Split;
@@ -249,7 +250,7 @@ fn a_window_opens_its_files_side_by_side() {
     let settings = ReadSettings::default();
     let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
     asked(&server);
-    server.delay(std::time::Duration::from_millis(DELAY));
+    server.delay(Duration::from_millis(DELAY));
     let start = std::time::Instant::now();
     let window = plan.window(0, WindowLimits::default()).unwrap();
     println!(
@@ -262,4 +263,65 @@ fn a_window_opens_its_files_side_by_side() {
     println!("{} requests", asked.values().sum::<usize>());
     assert_eq!(asked.len(), FILES);
     assert!(server.at_once() > 4, "{}", server.at_once());
+}
+
+fn quick() -> ByteSources {
+    let mut http = HttpSettings::default();
+    http.scheduler.backoff = Duration::from_millis(1);
+    ByteSources::new(http, Environment::default())
+}
+
+/// A server that fails is asked for one chunk, and the window ends with its
+/// error; once it answers again so does the plan.
+#[test]
+fn a_window_ends_where_a_server_fails() {
+    let server = Server::start();
+    let file = bytes("tests/data/synthetic/pdrf6/dataset.copc.laz");
+    server.put("/ept/a.copc.laz", file);
+    let count = json!({"algoname": "summarise", "metrics": ["count"]});
+    let url = server.url("/ept/a.copc.laz");
+    let pipeline = pipeline(&url, &json!({"chunk": 5.0}), &json!({}), &count);
+    let sources = quick();
+    let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+    let settings = ReadSettings::default();
+    let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+    assert!(plan.chunks().len() > 10);
+    asked(&server);
+    server.fail(true);
+    let window = plan.window(0, WindowLimits::default()).unwrap();
+    assert_eq!((window.places.clone(), window.chunks.len()), (0..1, 1));
+    let error = window.chunks[0].as_ref().unwrap_err();
+    assert!(error.concerns_run(), "{error}");
+    // The attempts of one request.
+    assert_eq!(asked(&server).values().sum::<usize>(), 6);
+}
+
+/// The damage of a source is of the source: every chunk that reads it is told,
+/// and the source is asked for once.
+#[test]
+fn a_damaged_file_is_asked_for_once() {
+    let server = Server::start();
+    let file = bytes("tests/golden/copc/made/damaged/page-cycle.copc.laz");
+    server.put("/ept/a.copc.laz", file);
+    let count = json!({"algoname": "summarise", "metrics": ["count"]});
+    let url = server.url("/ept/a.copc.laz");
+    let pipeline = pipeline(&url, &json!({"chunk": 5.0}), &json!({}), &count);
+    let sources = sources();
+    let catalog = Catalog::build(&pipeline.catalog().files, &sources).unwrap();
+    let settings = ReadSettings::default();
+    let plan = ReadPlan::new(&pipeline, &catalog, &sources, settings, &[]).unwrap();
+    asked(&server);
+    let window = plan.window(0, WindowLimits::default()).unwrap();
+    assert!(plan.chunks().len() > 1);
+    assert_eq!(window.chunks.len(), plan.chunks().len());
+    let first = asked(&server).values().sum::<usize>();
+    assert!((1..=3).contains(&first), "{first}");
+    for (place, chunk) in window.chunks.iter().enumerate() {
+        let error = chunk.as_ref().unwrap_err();
+        assert!(!error.concerns_run(), "{error}");
+        let again = plan.units(&plan.chunks().get(place).unwrap()).unwrap_err();
+        assert_eq!(error.to_string(), again.to_string());
+        assert!(error.to_string().contains("the two overlap"), "{error}");
+    }
+    assert!(asked(&server).is_empty());
 }

@@ -1,6 +1,7 @@
 //! Why a run cannot be planned, and what is tolerated.
 
 use std::fmt;
+use std::sync::Arc;
 
 use lasr_algo::{AttributeError, Unread};
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
@@ -21,6 +22,10 @@ pub enum ReadError {
     /// A source that cannot be read, or that does not fit the others of a chunk
     /// (DM-9).
     Source(Error),
+    /// A source that could not be opened, which concerns that source alone
+    /// ([`Error::concerns_run`]): every chunk that reads it is told so, and it
+    /// is tried once.
+    Unopened(Arc<Error>),
     /// A depth limit, and a source without the octree that it limits (IO-35).
     DepthLimit(String),
     /// A stage that cannot do to an attribute what it is asked.
@@ -69,6 +74,7 @@ impl ReadError {
     pub fn concerns_run(&self) -> bool {
         match self {
             Self::Source(error) => error.concerns_run(),
+            Self::Unopened(error) => error.concerns_run(),
             Self::TooManyPoints { .. } => false,
             _ => true,
         }
@@ -126,6 +132,7 @@ impl fmt::Display for ReadError {
         match self {
             Self::Plan(error) => error.fmt(f),
             Self::Source(error) => error.fmt(f),
+            Self::Unopened(error) => error.fmt(f),
             Self::DepthLimit(source) => write!(
                 f,
                 "the filter `-depth` of the reader limits the depth of an octree, and {source} \
@@ -170,6 +177,7 @@ impl std::error::Error for ReadError {
         match self {
             Self::Plan(error) => Some(error),
             Self::Source(error) => Some(error),
+            Self::Unopened(error) => Some(&**error),
             Self::Attribute { error, .. } => Some(error),
             Self::Stage { error, .. } => Some(error),
             Self::Output(error) => Some(error),

@@ -1289,7 +1289,10 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
   chunks, each once, with the number of chunks that need it and the last of
   them: what `Units` of P2a-4c is told, and the order to read ahead in. An error
   while a window is listed is in the place of its chunk, and
-  `ReadError::concerns_run` says whether it ends the run.
+  `ReadError::concerns_run` says whether it ends the run: the window then ends
+  with that chunk, since each later one would wait for the server as long again.
+  A source whose own damage keeps it from being opened is tried once, and every
+  chunk that reads it gets that error (`ReadError::Unopened`).
 - P2a-4f, for each chunk. `units` gives the units of each source in reading
   order, by which `head` and `-keep_every_nth` go. `chunk_schema` gives the
   conversions; with a merged file one more can come before those of the chunk's
@@ -1301,7 +1304,10 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
   `StoredBox`, before any point is dropped, and hands it to `Plain::boxes`.
   `ReadPlan::may_hold` is asked again just before a unit is decoded, since other
   chunks may have learned where its points lie since the window was listed. A
-  read through a `.lax` file learns nothing, as it does not see every point.
+  read through a `.lax` file learns nothing, as it does not see every point,
+  unless its units are pieces of several chunks: these are decoded whole, and
+  `LasFile::check_candidates` is called with the candidates of the chunk and the
+  points of each, else an index of other points loses some without a word.
 - P2a-4f, plain files that several queries read: `ReadPlan::routed` names them,
   with their chunks. A file without a usable chunk table is one piece
   (`FilePiece::is_sequential`): its one unit, of `FilePiece::units`, goes to the
@@ -1323,6 +1329,14 @@ What P2a-3b leaves to the parts that build on it (`lasr_engine::reads`):
   0 and returns the error of its place from its closure, so that the order of
   errors is that of the runner. A window is listed while chunks of the one
   before still run, whose sources are open too.
+- P2a-4f, estimates that were wrong. A header can declare a box that is wrong
+  and possible, and then `kept` is too small until every box of the file is
+  known: 2,000,000 points in 100 by 100 m with a box of 2 by 2 km give 7,500 and
+  44 MB. A window keeps the estimates that it was listed with, for up to 4,096
+  chunks. So the estimate of a chunk is asked for again when it is admitted,
+  with `units` or from what was measured, and multiplied by the largest ratio of
+  measured to estimated points of the chunks that read the same source and have
+  ended.
 - P2a-4f, opening. `window` opens the sources of its chunks side by side, 16 at
   a time: 128 COPC files on the test server, 50 ms an answer, take 1.1 s, and
   6.6 s one after the other. It blocks for that long, not on a thread of the

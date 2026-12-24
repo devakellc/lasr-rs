@@ -208,6 +208,23 @@ mod tests {
         records.iter().map(unit).collect()
     }
 
+    /// A point on the edge of a disc, whose west end the rounding puts beside it.
+    #[test]
+    fn a_point_on_the_edge_of_a_disc_is_looked_up() {
+        let scaling = [Scaling::new(0.01, 0.0), Scaling::new(0.01, 0.0)].map(Result::unwrap);
+        let boxes = PieceBoxes::new(scaling, listed(&[0..1, 1..2]));
+        for (i, x) in [(0, 514), (1, 90_000)] {
+            let mut found = StoredBox::default();
+            found.add(&[x], &[500]);
+            boxes.learn(&(i..i + 1), found);
+        }
+        let (x, y, radius) = (20.0, 5.0, 14.86);
+        let disc = Region::Circle { x, y, radius };
+        assert!(x - radius > 5.14 && disc.contains(5.14, 5.0));
+        let held: Vec<usize> = boxes.holding(Some(&disc)).map(|(at, _)| at).collect();
+        assert_eq!(held, [0]);
+    }
+
     /// With the last box the pieces of a region are looked up, and are those that
     /// a test of each gives.
     #[test]
