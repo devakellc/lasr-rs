@@ -32,6 +32,7 @@ use crate::output::{OutputError, OutputFiles, OutputPath};
 use crate::pipeline::{self, Document, Pipeline, PipelineError};
 use crate::platform;
 use crate::reads::{ReadError, ReadPlan, ReadSettings};
+use crate::run::RunSettings;
 use crate::runner::{self, WAITING_MEMORY};
 
 /// The longest document of a pipeline that is read, in bytes (EN-42): some
@@ -156,7 +157,8 @@ impl Settings {
     }
 
     /// The memory for the chunks of a run: the budget less what the I/O layer
-    /// takes and what waits at each merged file of points (EN-23).
+    /// takes and what waits: at each merged file of points, for the results of the
+    /// stages, and of the points that chunks share (EN-23, EN-31).
     pub fn chunk_memory(&self, plan: &ReadPlan<'_>) -> u64 {
         let merged = |p: &&Product| matches!(p, Product::Points(Files::Merged));
         let products = plan.descriptions().iter().map(|d| &d.product);
@@ -164,6 +166,10 @@ impl Settings {
         let reserved = [
             self.http.scheduler.reserved_bytes(),
             sinks.saturating_mul(WAITING_MEMORY),
+            crate::engine::join::memory(self.memory),
+            RunSettings::default()
+                .with_budget(self.memory)
+                .reserved_bytes(plan),
         ];
         runner::chunk_memory(self.memory, &reserved)
     }

@@ -16,7 +16,8 @@
 //!    into runs by [`LasPlan::runs`], from its number of points alone.
 //! 3. [`LasWriter`] writes the runs, in the order of the file (EN-30), then
 //!    what comes after them, and the header last. A given sequence of clouds
-//!    thus gives the same bytes whatever the number of threads (EN-40).
+//!    thus gives the same bytes whatever the number of threads (EN-40). Runs
+//!    written since a [`Mark`] can be taken back (D212).
 //!
 //! Nothing that is held grows with the points but, for a LAZ file, 8 bytes
 //! for each chunk written. A thread that encodes a run holds its records, at
@@ -118,6 +119,14 @@ pub struct LasContent<'a> {
     /// One without does not count: its times read as 0. When the file keeps
     /// `gpstime`, they must be of one encoding, which is the file's (D137).
     pub timed_sources: &'a [TimedSource],
+    /// The most points that the file may receive, as the catalog counts those
+    /// of its sources: more than a version below 1.4 counts make the file LAS
+    /// 1.4 when the options say no version (D61). `None` when it is not known.
+    pub most_points: Option<u64>,
+    /// The attributes, by their names in the schema, whose values a stage
+    /// wrote. The descriptors of the source that are copied say no minimum,
+    /// maximum and no-data value of them any more (IO-23).
+    pub changed: &'a [String],
 }
 
 /// A source of points with GPS times, and their encoding.
@@ -311,8 +320,8 @@ impl LasPlan {
                 "its points would have GPS times of two encodings, which one file cannot tell \
                  apart. Sources with {}: {like} ({}{}); with {}: {} ({}{}). \
                  Leave out those of one kind, write one file per source, with a name that holds \
-                 '*', remove the attribute gpstime, or correct the header of a file that gives \
-                 the wrong encoding",
+                 '*', remove the attribute gpstime, or say with gps_time_type which encoding all \
+                 of them are of, if the header of a file is wrong",
                 first.encoding,
                 if like > 1 { "the first " } else { "" },
                 first.location,
@@ -401,11 +410,19 @@ impl LasPlan {
             content.single_source,
             &mut kinds,
         )?;
+        let changed: Vec<Record>;
+        let source: &[Record] = if matches!(extra, Extra::Source) && !content.changed.is_empty() {
+            changed = records::without_ranges(source, &described, content.changed);
+            &changed
+        } else {
+            source
+        };
         // Also of descriptors that were not read alone (D166).
         let describes = match &extra {
             Extra::Source => true,
             Extra::Made(records) => !records.is_empty(),
         };
+        kinds.extend(records::returned(&described));
         let (vlrs, evlrs) = records::assemble(source, extra, projection, laszip);
         if let Some(r) = evlrs.first().filter(|_| old) {
             return Err(format!(
@@ -440,8 +457,12 @@ impl LasPlan {
         if let Some(version) = options.version.filter(|_| old && describes) {
             kinds.push(WarningKind::ExtraBytesInOldVersion { version });
         }
-        let needs_14 = format.is_extended() || wkt || !evlrs.is_empty() || describes;
+        let many = content.most_points.is_some_and(|n| n > u64::from(u32::MAX));
+        let needs_14 = format.is_extended() || wkt || !evlrs.is_empty() || describes || many;
         let version = options.version.unwrap_or(if needs_14 { 4 } else { 2 });
+        if version == 4 {
+            kinds.extend(records::taken_by_pdal(&vlrs, format));
+        }
         let size = u64::from(header_size(version))
             + vlrs.iter().map(|r| 54 + r.payload.len()).sum::<u64>();
         let offset_to_point_data = u32::try_from(size).map_err(|_| {
@@ -515,6 +536,11 @@ impl LasPlan {
         self.0.codec.is_some()
     }
 
+    /// Whether the file holds the GPS times of its points.
+    pub fn keeps_gps_times(&self) -> bool {
+        self.0.keeps_times
+    }
+
     /// The bytes of a point record, before compression.
     pub fn record_length(&self) -> u16 {
         self.0.record_length
@@ -525,6 +551,29 @@ impl LasPlan {
     /// one of a kind but for the names.
     pub fn warnings(&self) -> &[Warning] {
         &self.0.warnings
+    }
+
+    /// The most points of a [`Run`] of the file: [`RUN_POINTS`], or fewer when
+    /// the records are longer than 335 bytes.
+    pub fn run_points(&self) -> usize {
+        self.0.run_points()
+    }
+
+    /// The most memory that a thread takes to encode a run, beside the cloud
+    /// (EN-23): its records, and in a LAZ file what compresses them and the
+    /// compressed bytes. More than is measured, 145 MiB for the largest record
+    /// of a LAZ file.
+    pub fn encoding_memory(&self) -> u64 {
+        let plan = &self.0;
+        let records = (plan.run_points() * usize::from(plan.record_length)) as u64;
+        if plan.codec.is_none() {
+            return records;
+        }
+        // Each layer, and the chunk made of them, in buffers that grow; the
+        // models of each extra byte, in formats 6 to 8 for each channel.
+        let extra = u64::from(plan.record_length - plan.format.size());
+        let channels = if plan.format.is_extended() { 4 } else { 1 };
+        records * 6 + extra * channels * (4 << 10) + (2 << 20)
     }
 
     /// The runs of a cloud of `points` points, in order: of [`RUN_POINTS`]
@@ -559,6 +608,23 @@ impl LasPlan {
         cloud: &PointCloud,
         points: Range<usize>,
     ) -> Result<Run, Error> {
+        self.encode_timed(piece, cloud, points, cloud.header().gps_encoding())
+    }
+
+    /// [`encode`](Self::encode) for points whose GPS times are of the encoding
+    /// `times`, whatever the header of the cloud says: a stage set them, or the
+    /// user knows better (D140). `None` when they have none.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`encode`](Self::encode).
+    pub fn encode_timed(
+        &self,
+        piece: Piece,
+        cloud: &PointCloud,
+        points: Range<usize>,
+        times: Option<GpsTimeType>,
+    ) -> Result<Run, Error> {
         let plan = &self.0;
         let failed = |reason: String| plan.failed(reason);
         if cloud.schema() != &plan.schema {
@@ -574,7 +640,7 @@ impl LasPlan {
                 plan.run_points()
             )));
         }
-        plan.check_times(cloud, points.clone())?;
+        plan.check_times(cloud, points.clone(), times)?;
         let records = plan
             .packing
             .pack(cloud, points.clone())
@@ -603,11 +669,13 @@ impl LasPlan {
             Some(codec) if !points.is_empty() => codec.compress(&records).map_err(failed)?,
             _ => records,
         };
+        let length = bytes.len();
         Ok(Run {
             plan: Arc::clone(plan),
             piece,
             range: points,
             of: cloud.len(),
+            length,
             bytes,
             stats,
         })
@@ -620,14 +688,19 @@ impl Plan {
         (RUN_BYTES / usize::from(self.record_length)).clamp(1, RUN_POINTS)
     }
 
-    /// That the GPS times of a cloud are of the encoding of the file, by the
-    /// header of the cloud, which names one source: a cloud that mixes the
+    /// That the GPS times of a cloud, of the encoding `times`, are of that of
+    /// the file. The header of a cloud names one source: a cloud that mixes the
     /// points of several is checked where it is made.
-    fn check_times(&self, cloud: &PointCloud, points: Range<usize>) -> Result<(), Error> {
+    fn check_times(
+        &self,
+        cloud: &PointCloud,
+        points: Range<usize>,
+        times: Option<GpsTimeType>,
+    ) -> Result<(), Error> {
         if !self.keeps_times {
             return Ok(());
         }
-        match (self.encoding, cloud.header().gps_encoding()) {
+        match (self.encoding, times) {
             (Some(file), Some(cloud)) if file == cloud => Ok(()),
             (Some(file), Some(cloud)) => Err(self.failed(format!(
                 "points with {cloud} were given to a file planned for {file}"
@@ -817,6 +890,8 @@ pub struct Run {
     piece: Piece,
     range: Range<usize>,
     of: usize,
+    /// The bytes, and their number, which stays when they are taken out.
+    length: usize,
     bytes: Vec<u8>,
     stats: Stats,
 }
@@ -831,6 +906,22 @@ impl Run {
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
+
+    /// Takes the bytes out, to keep them elsewhere. A writer refuses the run
+    /// until they are [back](Self::put_bytes).
+    pub fn take_bytes(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
+    }
+
+    /// Gives the bytes back that were taken out.
+    pub fn put_bytes(&mut self, bytes: Vec<u8>) {
+        self.bytes = bytes;
+    }
+
+    /// The memory that the bytes hold.
+    pub fn held(&self) -> usize {
+        self.bytes.capacity()
+    }
 }
 
 /// What a finished file holds.
@@ -841,8 +932,19 @@ pub struct Written {
     /// The bounds of the points, `[xmin, ymin, zmin, xmax, ymax, zmax]`; 0
     /// for a file without point.
     pub bounds: [f64; 6],
-    /// The bytes of the file.
+    /// The bytes of the file. The output holds more after them when runs were
+    /// [taken back](LasWriter::take_back).
     pub bytes: u64,
+}
+
+/// A place in a file that is being written, to come back to
+/// ([`LasWriter::take_back`]).
+#[derive(Clone, Debug, Default)]
+pub struct Mark {
+    at: u64,
+    stats: Stats,
+    chunks: usize,
+    last: Option<(Piece, usize, usize)>,
 }
 
 /// Writes the runs of a file to `W`, a new file or bytes in memory. It
@@ -928,6 +1030,9 @@ impl<W: Write + Seek> LasWriter<W> {
         if !Arc::ptr_eq(&run.plan, &plan) {
             return Err(plan.failed("the points were encoded for another file".into()));
         }
+        if run.bytes.len() != run.length {
+            return Err(plan.failed("the bytes of some points were not given back".into()));
+        }
         if run.of == 0 {
             return Ok(());
         }
@@ -974,6 +1079,46 @@ impl<W: Write + Seek> LasWriter<W> {
         self.put(&run.bytes).map_err(|e| plan.io(e))?;
         self.failed = false;
         self.stats.add(&run.stats);
+        Ok(())
+    }
+
+    /// Where the file ends now, before what follows the points.
+    pub fn mark(&self) -> Mark {
+        Mark {
+            at: self.at,
+            stats: self.stats.clone(),
+            chunks: self.chunks.len(),
+            last: self.last,
+        }
+    }
+
+    /// Takes the runs back that were written since `mark`, a mark of this
+    /// writer: the next one goes in their place. The output may be longer than
+    /// the file then, until the next runs fill it: after
+    /// [`finish`](Self::finish) the caller cuts it to [`Written::bytes`].
+    ///
+    /// # Errors
+    ///
+    /// A file one of whose writes failed; a mark beyond its end; the errors of
+    /// the output.
+    pub fn take_back(&mut self, mark: &Mark) -> Result<(), Error> {
+        let plan = Arc::clone(&self.plan);
+        if self.failed {
+            return Err(plan.failed("some of its points could not be written".into()));
+        }
+        if mark.at > self.at || mark.chunks > self.chunks.len() {
+            return Err(plan.failed("it is not as long as what is taken back of it".into()));
+        }
+        if mark.at < self.at {
+            self.failed = true;
+            let sought = self.out.seek(SeekFrom::Start(mark.at));
+            sought.map_err(|e| plan.io(e))?;
+            self.failed = false;
+        }
+        self.at = mark.at;
+        self.stats = mark.stats.clone();
+        self.chunks.truncate(mark.chunks);
+        self.last = mark.last;
         Ok(())
     }
 
@@ -1124,6 +1269,8 @@ mod tests {
                 extended_source: false,
                 single_source: true,
                 timed_sources: &[],
+                most_points: None,
+                changed: &[],
             };
             let plan = LasPlan::new(&options, &content).unwrap();
             // One run, encoded once and written as that of many clouds.
