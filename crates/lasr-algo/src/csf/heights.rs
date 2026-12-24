@@ -14,9 +14,7 @@
 //! and the height that a search without marks finds, are worked out once. Only a
 //! search that a mark could change goes along its path, straight to the end.
 
-use std::collections::VecDeque;
-
-use super::{Cloth, Error, Parameters, Points, filled, neighbours};
+use super::{Cloth, Error, NEIGHBOURS, Parameters, Points, filled, neighbours, reserved};
 
 /// The height of a particle without one (`MIN_INF`), and the most that counts as
 /// none. A point above 9,999,999,999 is none either.
@@ -50,13 +48,20 @@ pub(super) fn ground(
     let own = nearest(points, cloth, parameters)?;
     let mut heights = filled(cloth, parameters, || NONE)?;
     along_lines(&own, &mut heights, cloth.columns);
-    let stuck = filled(cloth, parameters, || 0)?;
+    let marks = filled(cloth, parameters, || 0)?;
+    if own.iter().all(|&own| own <= NONE) {
+        // No search has a result, and the first one sees and marks all.
+        let mut stuck = marks;
+        stuck.fill(STUCK);
+        return Ok(Ground { heights, stuck });
+    }
     let mut search = Search {
         own: &own,
-        marks: stuck,
+        marks,
         stuck: Vec::new(),
         distance: Vec::new(),
         ends: Vec::new(),
+        list: Vec::new(),
         cloth,
     };
     for (particle, height) in heights.iter_mut().enumerate() {
@@ -64,6 +69,8 @@ pub(super) fn ground(
             if search.distance.is_empty() {
                 search.distance = filled(cloth, parameters, || u32::MAX)?;
                 search.ends = filled(cloth, parameters, || 0)?;
+                // Each particle once, and the first neighbours twice.
+                search.list = reserved(cloth, parameters, NEIGHBOURS.len())?;
                 search.measure();
             }
             *height = search.from(particle);
@@ -153,6 +160,8 @@ struct Search<'a> {
     distance: Vec<u32>,
     /// The particle whose height a search finds when nothing is marked.
     ends: Vec<u32>,
+    /// What a search has seen, with room for every particle.
+    list: Vec<u32>,
     cloth: &'a Cloth,
 }
 
@@ -163,30 +172,40 @@ impl Search<'_> {
     }
 
     fn measure(&mut self) {
-        let mut queue = VecDeque::new();
+        // The particles whose neighbours are still to be told, the first and the
+        // last. Until it is its turn, the end of each is the one after it.
+        let mut queue: Option<(usize, usize)> = None;
+        let push = |queue: &mut Option<(usize, usize)>, ends: &mut [u32], particle: usize| {
+            if let Some((_, last)) = queue {
+                ends[*last] = particle as u32;
+                *last = particle;
+            } else {
+                *queue = Some((particle, particle));
+            }
+        };
         for (particle, &own) in self.own.iter().enumerate() {
             if own > NONE {
                 self.distance[particle] = 0;
                 self.ends[particle] = particle as u32;
                 // Those within the data have nobody to tell.
                 if self.neighbours(particle).any(|n| self.own[n] <= NONE) {
-                    queue.push_back(particle);
+                    push(&mut queue, &mut self.ends, particle);
                 }
             }
         }
-        while let Some(particle) = queue.pop_front() {
+        while let Some((particle, last)) = queue {
+            let after = self.ends[particle] as usize;
+            queue = (particle != last).then_some((after, last));
             let distance = self.distance[particle];
             // All that are closer have their ends.
             let closer = self
                 .neighbours(particle)
                 .find(|&n| self.distance[n] < distance);
-            if let Some(closer) = closer {
-                self.ends[particle] = self.ends[closer];
-            }
+            self.ends[particle] = closer.map_or(particle as u32, |closer| self.ends[closer]);
             for neighbour in self.neighbours(particle) {
                 if self.distance[neighbour] == u32::MAX {
                     self.distance[neighbour] = distance + 1;
-                    queue.push_back(neighbour);
+                    push(&mut queue, &mut self.ends, neighbour);
                 }
             }
         }
@@ -243,7 +262,7 @@ impl Search<'_> {
     /// widening circles meets first. Only the first step may go to a marked
     /// particle. `None` when marks block all ways of that length.
     fn straight(&mut self, particle: usize) -> Option<usize> {
-        let mut dead = Vec::new();
+        self.list.clear();
         let mut way = vec![particle];
         let found = loop {
             let Some(&at) = way.last() else {
@@ -265,29 +284,31 @@ impl Search<'_> {
             } else {
                 way.pop();
                 self.marks[at] |= DEAD;
-                dead.push(at);
+                self.list.push(at as u32);
             }
         };
-        for particle in dead {
-            self.marks[particle] &= !DEAD;
+        for &particle in &self.list {
+            self.marks[particle as usize] &= !DEAD;
         }
         found
     }
 
-    /// lasR's own search, for the rare particle whose shortest ways are blocked
-    /// and for a cloth without any height. What a search without a result has
-    /// seen stays marked, so that all such searches together see each particle
-    /// once.
+    /// lasR's own search, for the rare particle whose shortest ways are blocked.
+    /// What a search without a result has seen stays marked, so that all such
+    /// searches together see each particle once.
     fn around(&mut self, particle: usize) -> f64 {
         self.stick(particle);
         // The first ones are not marked, and can come twice.
-        let mut seen: Vec<usize> = self.neighbours(particle).collect();
+        self.list.clear();
+        self.list
+            .extend(self.neighbours(particle).map(|n| n as u32));
         let mut next = 0;
-        while let Some(&at) = seen.get(next) {
+        while let Some(&at) = self.list.get(next) {
             next += 1;
+            let at = at as usize;
             if self.own[at] > NONE {
-                for particle in seen {
-                    self.marks[particle] &= !STUCK;
+                for &particle in &self.list {
+                    self.marks[particle as usize] &= !STUCK;
                 }
                 let marks = &self.marks;
                 self.stuck.retain(|&p| marks[p] & STUCK != 0);
@@ -296,7 +317,7 @@ impl Search<'_> {
             for neighbour in self.neighbours(at) {
                 if self.marks[neighbour] & STUCK == 0 {
                     self.marks[neighbour] |= STUCK;
-                    seen.push(neighbour);
+                    self.list.push(neighbour as u32);
                 }
             }
         }

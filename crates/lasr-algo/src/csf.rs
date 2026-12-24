@@ -177,7 +177,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The bytes that [`classify`] needs at its peak for the points of `bounds`,
-/// beside the points and one byte for each of them: 25 for a particle, 30 with
+/// beside the points and one byte for each of them: 29 for a particle, 30 with
 /// `slope_smooth`. It allocates nothing, and gives `u64::MAX` for a cloth that
 /// is too large for [`classify`] or parameters that it refuses.
 pub fn memory(bounds: &BoundingBox, parameters: &Parameters) -> u64 {
@@ -194,10 +194,11 @@ pub fn memory(bounds: &BoundingBox, parameters: &Parameters) -> u64 {
 }
 
 fn bytes(particles: u64, parameters: &Parameters) -> u64 {
-    // Beside the height of the ground and that of the cloth (8 and 8): its last
-    // height (8) and whether a particle moves (1); or, with the last height gone,
-    // the marks (1 and 1), places and lists of `smoothing` (4, 4 and 4).
-    particles * if parameters.slope_smooth { 30 } else { 25 }
+    // Two heights (8 and 8), and one of these: for the search for the ground a mark
+    // (1), a distance (4), an end (4) and a list (4); in the fall the last height (8)
+    // and whether a particle moves (1); for `smoothing` the same (1), the marks (1),
+    // places and lists (4, 4 and 4).
+    particles * if parameters.slope_smooth { 30 } else { 29 }
 }
 
 /// The particles along one axis.
@@ -379,11 +380,17 @@ fn filled<T>(
     parameters: &Parameters,
     value: impl FnMut() -> T,
 ) -> Result<Vec<T>, Error> {
+    let mut values = reserved(cloth, parameters, 0)?;
+    values.resize_with(cloth.len(), value);
+    Ok(values)
+}
+
+/// Room for as many values and some more.
+fn reserved<T>(cloth: &Cloth, parameters: &Parameters, more: usize) -> Result<Vec<T>, Error> {
     let mut values = Vec::new();
     values
-        .try_reserve_exact(cloth.len())
+        .try_reserve_exact(cloth.len() + more)
         .map_err(|_| no_memory(cloth, parameters))?;
-    values.resize_with(cloth.len(), value);
     Ok(values)
 }
 

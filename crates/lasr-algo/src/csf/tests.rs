@@ -544,6 +544,8 @@ fn the_search_among_neighbours_is_that_of_lasr() {
         [13.0, 5.0, 3.0],
     ];
     compare_search(&far);
+    // Too high to count: no particle has a height.
+    compare_search(&[[0.0, 0.0, 1e10], [9.0, 6.0, 1e11]]);
     let mut random = Random(2);
     let rounds = if cfg!(debug_assertions) { 400 } else { 40_000 };
     for _ in 0..rounds {
@@ -746,9 +748,9 @@ fn the_memory_of_a_cloth() {
         ..defaults
     };
     // 2,004 by 2,004 particles for a square of 1 km.
-    assert_eq!(memory(&bounds(1000.0, 1000.0), &defaults), 25 * 2004 * 2004);
+    assert_eq!(memory(&bounds(1000.0, 1000.0), &defaults), 29 * 2004 * 2004);
     assert_eq!(memory(&bounds(1000.0, 1000.0), &smooth), 30 * 2004 * 2004);
-    assert_eq!(memory(&bounds(0.0, 1.9), &defaults), 25 * 4 * 7);
+    assert_eq!(memory(&bounds(0.0, 1.9), &defaults), 29 * 4 * 7);
     assert_eq!(memory(&bounds(1e9, 1e9), &defaults), u64::MAX);
     let refused = Parameters {
         cloth_resolution: 0.0,

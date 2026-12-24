@@ -4663,8 +4663,8 @@ points of its filter, and sets the classes is a part of phase 3.
   - Threads work on bands of 8 rows, each band 4 columns per row behind the one
     before. Two particles have a neighbour in common only within 4 rows and 4
     columns, so that the order of any two such particles is that of one thread.
-  - The memory is known before any is taken: 25 bytes for a particle, 30 with
-    `slope_smooth`, and one for each point; 100 MB for a square of 1 km at 0.5 m.
+  - The memory is known before any is taken: 29 bytes for a particle, 30 with
+    `slope_smooth`, and one for each point; 120 MB for a square of 1 km at 0.5 m.
     More than 2³¹ − 1 particles, as many as lasR can count, are an error, and so
     are a coordinate that is not finite and a `cloth_resolution` that the
     coordinates cannot tell apart (OQ-285, V327).
