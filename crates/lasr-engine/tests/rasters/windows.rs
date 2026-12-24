@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use lasr_core::{Cell, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Own, Points, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
@@ -88,7 +89,7 @@ fn cells(rows: Range<u32>, cols: Range<u32>) -> impl Iterator<Item = Cell> {
 }
 
 fn window(chunk: &StageChunk<'_>) -> Window {
-    let raster = chunk.connected_raster().unwrap();
+    let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
     let [rows, cols] = raster.complete();
     let mut window = Window::default();
     for cell in cells(raster.rows(), raster.cols()) {
@@ -277,7 +278,10 @@ fn a_file_does_not_tell_whether_its_raster_is_taken() {
             let input = Input::of(text.to_string().as_bytes());
             let to = OutputFiles::new(false, None).unwrap();
             looked(&input, &to, &|chunk| {
-                assert_eq!(chunk.connected_raster().is_ok(), is_taken);
+                assert_eq!(
+                    chunk.connected_raster(ConnectKey::Connect).is_ok(),
+                    is_taken
+                );
             });
             let names = dir.names().into_iter();
             names
@@ -380,7 +384,7 @@ fn a_raster_behind_a_matrix_is_over_the_moved_points() {
         let points = Mutex::new(Vec::new());
         let seen = Mutex::new(BTreeMap::new());
         let look = |chunk: &StageChunk<'_>| {
-            let raster = chunk.connected_raster().unwrap();
+            let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
             let mut seen = seen.lock().unwrap();
             for &(x, y, _) in points.lock().unwrap().iter() {
                 let cell = raster.cell(x, y).unwrap();

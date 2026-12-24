@@ -1460,17 +1460,120 @@ and heights above the ground.
 
 **Goal.** Individual tree detection and segmentation, and vector outputs.
 
-**First work package, P4-0.** Detail the phase.
+**Start.** The kernels and the vector file, P4a, need neither the engine nor a
+stage of phase 3. The stages wait for P4b, and that for the products of P3a-2.
+The lasR pin is checked when the first stage starts (2.2). OQ-350 to OQ-360 are
+answered by D360 to D368, D374 and D375.
 
-Work: `local_maximum` on points and on a raster, with the variable window
-table; `region_growing`; `hulls`, with a ring assembly of our own in place of
-GDAL's polygonisation; `svd` with a 3 × 3 symmetric eigen solver of our own;
-`neighborhood_metrics`; the vector model and the GeoJSON writer (DM-34, IO-61,
-IO-62); vector output of `triangulate`.
+| ID | Work | Covers | Done when |
+|---|---|---|---|
+| P4-0 | This section, 7.7 and 8.6 of the specification, the tolerances of the exit | FX-30 to FX-35, ST-30 to ST-36 | lasR's behaviour behind V380 to V396 was run in the reference image or is marked as read. Done 2026-12-24 |
+| P4-1 | The corpus of phase 4, made with the reference image | VF-2 | The cases of the list below exist with golden files that two runs of lasR on one thread give alike. `golden.py` has a form for vectors, `<name>.geojson.json`: the head of the layer, and the features sorted by their coordinates (`tests/golden/README.md`). Tests that list the cases of the corpus say what each new one waits for (`WAITING` in `fuzz/src/pipeline.rs`); a package that adds a stage takes its cases out. 37 cases. `svd_*` read a rectangle with a buffer of 10 m, so that lasR has the right neighbours and the file is small enough to be kept point by point; their directions compare up to their sign. Done 2026-12-24 |
+| P4a-1 | The vector model and the GeoJSON writer | DM-34, IO-61, IO-62 | GDAL reads every file as it was meant, geometry, attributes, numbers and CRS, with each kind of geometry, with Z and without, without a feature, with text that JSON escapes, and finds each polygon valid. Every coordinate reads back as the same `f64`. Features are written in pieces with a memory that does not grow with their number. A name with another extension is refused with the list of the known ones, `.fgb` as planned for phase 5. A fuzz target gives the writer any layer, and a JSON parser reads the file |
+| P4a-2 | The kernel of tops, on points and cells | FX-30 to FX-32 | The answers are those of a search through all points, for every thread count, and the same in a cut with a buffer of half the window. On the clouds of the exit they are lasR's but for the counts named there. A row of equal heights, copies of a point, heights that are not numbers, and points at exactly half the window are tested by hand. The time on a benchmark tile with 1 and 8 threads is recorded beside lasR's |
+| P4a-3 | The kernel of crowns | FX-33 | From lasR's seeds, lasR's crowns in every cell, on `MixedConifer.las` and `Megaplot.las` at 1 m; `spikes/trees/i.py` does it in 30 lines. A cell on either limit, two seeds in a cell and a seed without data are tested by hand |
+| P4a-4 | The outline of triangles | FX-34 | The area is the sum of the triangles, exactly, on whole numbers; every polygon is valid for a check of our own and for GDAL, on random sets of kept triangles too; parts, islands, and parts and holes that touch in a point are tested by hand (V392) |
+| P4a-5 | The shape of neighbours, with the solver | FX-35 | λ and what is made of them within 10⁻⁵ relative of lasR's on `MixedConifer.las`, `k` 10, and directions up to their sign where two λ are not equally large; exact values on lines, planes and lattices; no loop without an end, whatever the numbers |
+| P4b-1 | The contract of stages: trees as a product, two connections, the numbers of a run | EN-1, EN-15, EN-32, ST-30 | See below. Test stages make and take trees; `connect1` and `connect2` to a missing, later or wrong stage are refused by name; needs add up over both; numbers are the same for 1, 2 and 8 threads and any order in which chunks end |
+| P4b-2 | Vector files in the engine | EN-30, EN-34 to EN-39, EN-46, IO-61 | One file for the run, in the order of the chunks, through the ordered sink with its spill file, or one for each chunk; committed, replaced and removed like others. A run without a feature, one that fails and one with `--keep-going` leave what the specification says. The bytes are the same for every thread count |
+| P4c-1 | The stage `local_maximum` | ST-30, ST-31 | Tops in chunks of 37, 50 and 100 m are those of one chunk with the same buffer or more, each once. Corpus cases: `tops_*` |
+| P4c-2 | The stage `region_growing` | ST-32 | Crowns in chunks of 50 and 100 m are those of one chunk on the two clouds of the exit. A merged file, one for each chunk and a VRT show the same numbers as the features. Points take the numbers by `transform_with` in one chunk, and what D387 refuses is refused by name. Corpus cases: `crowns_*` |
+| P4c-3 | `hulls`, and `triangulate` with `output` | ST-33, ST-34 | Where the triangles are sure, those of all chunks are those of one, each once, and the hulls of chunks have the area of the hull of one. A chunk of 50,001 triangles writes two features, and GDAL opens the file of a chunk of 200,000 (D375). Corpus cases: `hulls_*`, `mesh_*`. Built on the branch `p4c-3-hulls`: GDAL 3.8.4 read 5 features of a chunk of 200,968 triangles, tried by hand. Of `hulls_parts` the sides are lasR's, in `hulls_chunks` the area is that of one chunk, and `hulls_topography` and `mesh_topography` are lasR's |
+| P4c-4 | The stage `svd` | ST-35 | With 10 m, `k` 10 and chunks of 50 m every attribute of `MixedConifer.las` is that of one chunk (V394: lasR differs in one point, by a tie). Corpus cases: `svd_*` |
+| P4c-5 | The stage `neighborhood_metrics` | ST-36 | The features carry the numbers of the tops. Corpus cases: `neighborhood_*` |
+| P4-2 | Exit: conformance, benchmarks, documentation | QR-3, VF-4 | The exit below is met and recorded |
 
-**Exit.** Tree tops equal lasR's on `MixedConifer.las` and `Megaplot.las`. The
-crown raster equals lasR's. A full pipeline from the remote benchmark to tree
-tops is recorded.
+What each waits for, and where it works. Every stage also brings its section of
+`docs/pipelines.md`.
+
+| ID | Waits for | Files | Shared files |
+|---|---|---|---|
+| P4-1 | nothing | `tests/corpus`, `tests/golden`, `tools/reference/golden.py`, the lists of cases in tests and `fuzz` | the index and the count of the corpus |
+| P4a-1 | nothing | `lasr-core/src/vector`, `lasr-io/src/geojson` | the two `lib.rs`, `fuzz` |
+| P4a-2 | nothing | `lasr-algo/src/tops` | `lasr-algo/src/lib.rs` |
+| P4a-3 | nothing | `lasr-algo/src/crowns` | `lib.rs` |
+| P4a-4 | nothing | `lasr-algo/src/delaunay/outline` | a line in the head of `delaunay` |
+| P4a-5 | nothing | `lasr-algo/src/shape` | `lib.rs` |
+| P4b-1 | P3a-2 and P3b-4, merged | `lasr-engine`: `pipeline/connect`, `plan/buffer`, `engine/contract`, a new `trees` | the readers of `connect` in every stage that takes a product |
+| P4b-2 | P4a-1 | `lasr-engine/src/vectors` | the names of outputs |
+| P4c-1 | P4a-2, P4b-1, P4b-2; D345 (P3c-1b) | its stage | the list of stages |
+| P4c-2 | P4a-3, P4b-1; to test it P4c-1 | its stage, the last step of the raster store | the list of stages, `raster/store` |
+| P4c-3 | P4a-4, P4b-2, P3b-4 | its stage, a branch of `triangulate` | the list of stages |
+| P4c-4 | P3a-1, P4a-5 | its stage | the list of stages |
+| P4c-5 | P4c-1, P4c-4 for the choice of neighbours | its stage | the list of stages |
+| P4-2 | all | | |
+
+Six can start at once with nothing of phase 3 that is not merged: P4-1 and P4a-1
+to P4a-5. P4b-2 follows P4a-1, and P4c-4 needs no part of P4b. P4b-1 is the
+change that all trees wait for, and the longest way is P4b-1, P4c-1, P4c-2.
+
+What P4b-1 changes. The contract has one product for each stage and one
+connection to each, and products are rasters, triangulations or matrices:
+
+- `ProductKind` gets `Trees`, with one type for all makers as a triangulation
+  has one: the list of ST-30, a `Connectable` that counts what it holds.
+- `Links::takes` becomes a list of keys, each with the kinds that it may name:
+  `connect` for all stages that there are, `connect1` and `connect2` for
+  `region_growing`. `Setup::connection`, `StageChunk::connected` and
+  `connected_raster` take the key; `Pipeline::connections` gives all of a stage.
+- `add_up` takes the largest of the needs of all sources of a stage, and not
+  that of one.
+- The numbers of a run: a table from the key of a tree to a provisional number,
+  given under a lock at first sight by the stages that write numbers into cells;
+  and from `join` of `local_maximum`, in the order of the chunks, the number of
+  its first tree in each chunk. `finish` of `region_growing` has both, and
+  translates the cells as they are written. A piece of features gets its numbers
+  when its turn comes.
+- A table of 24 bytes a tree is held for the run and counts in the reservations
+  (EN-23), as it grows.
+- A stage can make a product and have an output, as `rasterize` does already.
+
+Corpus cases for P4-1, on one thread, `MixedConifer.las` at 1 m and `ws` 5 if
+nothing else is said; vectors to `.geojson`:
+
+- `tops_points`, `tops_megaplot`, `tops_raster` (V386), `tops_windows` (a
+  table), `tops_attribute` (`Intensity`), `tops_record` (V385), `tops_store`,
+  `tops_filter`, `tops_none` (`min_height` 1000), `tops_chunks` (V380 to V383),
+  `tops_copies` (V384).
+- `crowns_raster`, `crowns_points`, `crowns_megaplot`, `crowns_parameters`,
+  `crowns_two_in_a_cell` (V389), `crowns_chunks` and `crowns_raster_chunks`
+  (V381, V388), `crowns_files` (a file for each chunk), `crowns_label` (D387),
+  `crowns_pit_fill` (`pit_fill` before).
+- `hulls_files`, `hulls_topography`, `hulls_parts` (V392), `hulls_chunks`
+  (V393), `mesh_topography`, `mesh_chunks`, `mesh_none` (V391, a crash).
+- `svd_nearest`, `svd_sphere` (`r` 1, V305), `svd_letters`, `svd_few` (V445),
+  `svd_both` (`k` and `r`), `svd_chunks` (V394), `neighborhood_nearest`,
+  `neighborhood_sphere`, `neighborhood_none` (V395). lasR does not export the
+  builder of the last three.
+
+**Exit.** Each number is compared with lasR on one thread and in one chunk,
+since it differs from itself on more: with 8 threads by up to 4 of the 3,743
+tops of `Megaplot.las` with `ws` 3, and by up to 87 of 35,951 cells of crowns
+with `ws` 5 (`docs/benchmarks.md`, P4-0).
+
+- Tops, `min_height` 2. Each is one of lasR's, with its coordinates and height,
+  and the missing ones all have an equal height in their window (V380). Points,
+  `ws` 3 and 5: 294 of 297 and 175 of 177 on `MixedConifer.las`, 3,708 of 3,743
+  and 1,002 of 1,007 on `Megaplot.las`. Raster of the highest Z at 1 m, `ws` 5:
+  169 of 169, and 947 of 954, of which lasR writes 946 (V383).
+- Crowns at 1 m, `ws` 5, seeds of the raster, trees matched by their places:
+  equal in every cell on `MixedConifer.las`; on `Megaplot.las` all but 205 of
+  35,886, which the 7 missing tops explain: from lasR's tops the kernel gives
+  lasR's crowns.
+- In chunks of 50 and 100 m, with any thread count, the same trees with the same
+  number of features, and the same crowns by place, as in one chunk.
+- `svd` with `k` 10 on `MixedConifer.las`: within 10⁻⁵ relative, directions up
+  to their sign, but for points whose tenth and eleventh neighbour are equally
+  far (16 of 37,657). Where a λ is 0 but for rounding, as for neighbours in a
+  plane, it compares within 10⁻⁵ of λ1.
+- Full pipeline from the remote benchmark (2.3) to tree tops, recorded with
+  requests, bytes, memory and time: `triangulate` of the ground,
+  `transform_with`, `rasterize` with `max` at 1 m, `local_maximum` with `ws` 5.
+  Its needs add up to about 24.5 m, within the 30 m by which the recording can
+  be grown. With `region_growing`, 20 m more, or `pit_fill`, 23 cells, it is
+  not: those run from the network, or need a wider recording.
+- That pipeline and `local_maximum` alone take no more wall time than lasR on a
+  benchmark tile, with 1 and 8 threads (QR-3, QR-6), on a quiet machine.
 
 ## 10. Phase 5: cloud outputs
 
@@ -1478,14 +1581,20 @@ tops is recorded.
 
 **First work package, P5-0.** Detail the phase. Answer OQ-4 (FlatGeobuf)
 and OQ-10 (writing to S3); OQ-3, the EPSG table, was answered by D19 and is
-built in P1-1. Write the list of structural assertions of IO-65.
+built in P1-1. The list of structural assertions of IO-65 is in section 10a.
 
 Part 5a needs only phase 2b and can run beside phases 3 and 4 when a second
 stream of work and review is available: the COPC writer (IO-54, IO-63 to
-IO-69) and `write_cog` (IO-60).
+IO-69) and `write_cog` (IO-60; P5a-2, built).
 
 Part 5b needs the vector model of phase 4: FlatGeobuf; optionally `write_lax`
 and the EPT forms of OQ-14.
+
+Left for later, when it is asked for:
+
+| Work | Needs | Specification |
+|---|---|---|
+| `write_cog` of the crowns of `region_growing` (D435): the final numbers of the trees in the raster that it takes when the run ends, and overviews by `nearest` or `mode` alone | P4c-2, P5a-2 | IO-60, ST-32 |
 
 The COPC writer is tested as the lasR experiments taught (IO-67): on the
 benchmark tile, whose points are sorted from north to south, on a shuffled
@@ -1495,6 +1604,92 @@ tile; about 250 s and 740 MB for the four tiles merged.
 
 **Exit.** Written COPC files meet IO-65 and IO-67. Written COG files pass
 GDAL's validation script.
+
+### 10a. The COPC writer (P5a-1)
+
+Two halves are built at the same time against the types of
+`lasr-io`'s `copc::write` (`CopcPlan`, `NodeEncoder`, `EncodedNode`,
+`CopcWriter`, `Octree`): P5a-1b writes the file of given nodes, P5a-1 makes the
+nodes and the stage.
+
+| Part | What | Tested by |
+|---|---|---|
+| Kernel (`lasr-algo`, `octree`) | From point records in memory to nodes: the octree from the bounds and the number of the points (IO-68), the depth, the sampling of each octant above the deepest on its plane grid by the largest hash of the record (IO-67), small nodes into their parent and the order in a node (IO-69). The same nodes when an octant is sampled in one pass over points that come in batches, for more points than memory holds. No I/O (AR-2) | Every point once, in the octant that holds it; each rule against a slow and plain one; one pass and in memory give the same nodes; the nodes do not depend on the number of threads; IO-67 on tiles as they are, sorted by GPS time and shuffled |
+| Spill (`lasr-engine`) | The records that wait for the end of the input, in blocks: in memory up to a share of the budget, then in a scratch file beside the output whose blocks are used again (IO-66). A subtree that memory does not hold is cut into its octants three depths below, through the same file | The same bytes with room for all points and with the least; the most memory and disk held; a full disk; no file left after an error or a stop |
+| File (P5a-1b, `lasr-io`) | Header, records, info record, one chunk per node, chunk table, hierarchy pages, 32-bit limits (IO-65, IO-69) | The assertions below, on files of its own and of the stage; PDAL, `copc-reader` and our reader give back every point |
+| Stage (`write_las` to `.copc.laz`) | The keys of IO-64 and their checks with the pipeline, names, one file for the run or one for each chunk, memory in the needs of the stage (EN-22), warnings, `lasr plan`, the documents | Runs of pipelines: merged and per chunk, empty, changed points, `bbox`, a stop and an error at each step; the same bytes for 1 and more threads |
+
+**P5a-1c, the input of the octree on more than one thread**, follows as a
+package of its own once these are merged. One thread takes all points of a file
+through the first pass and into the scratch file. With 8 threads that was 24 to
+45 % of the wall time, while sampling and encoding use every thread
+(`docs/benchmarks.md`, "P5a-1: where the time of a COPC file goes", at a busy
+machine). With the scratch file in memory the wait for the disk went away and
+the input still took 24 and 30 %, so that a thread for writing is one half of
+the package and the first pass, shared by octants, the other.
+
+- It touches errors and stops, which have to reach the thread that takes the
+  points; the count of the memory (IO-66), for blocks that wait to be written; and
+  the order in which octants get their points, which must not show (D370, D373).
+- It ends when, on a quiet machine with 8 threads, the time that one thread takes
+  for the input is at most a quarter of the wall time, and the file is the same
+  for every number of threads.
+
+The structural assertions of IO-65, which the checker of P5a-1b makes of any
+file, from its bytes and not through our reader:
+
+1. The file is LAS 1.4 with a header of 375 bytes, point format 6, 7 or 8 with
+   the compression bit and legacy counts of 0. The global encoding has the bit of
+   WKT and beside it at most those of the GPS time, which the checker reports, and
+   of synthetic return numbers; there is no place of waveforms.
+2. The first variable-length record begins at byte 375, is `copc` 1 and holds
+   160 bytes, the last 88 of them 0; there is no second one, and one extended
+   record `copc` 1000, the hierarchy, and no ordinary one. The reserved field of
+   each is 0.
+3. The LASzip record has the layered compressor, no options, chunks of variable
+   size, no special records, and the items of the point format with its extra
+   bytes and nothing after them.
+4. The cube has a finite centre and a finite half side above 0, and holds the
+   bounds of the header; the spacing is finite and above 0.
+5. The root page, as every page that a pointer names, lies in the hierarchy
+   record and is a whole number of entries, 1 to 4,096.
+6. A key is valid for its depth and has one entry that is no pointer; every node
+   but the root has the entry of its parent.
+7. A pointer leads to a page of the record that holds the entry of its own key
+   and nothing outside its subtree; pages do not overlap, and with the record
+   header they fill the record.
+8. An entry with points names one chunk of the chunk table, by place, size and
+   number of points, and each chunk is named once; an entry without points has
+   place and size 0. The chunk table has the version 0. Only a chunk that its
+   entry and the table give alike is decoded.
+9. The variable-length records end where the point data begins; the chunks
+   follow one another from there to the chunk table, which ends where the
+   extended records begin, and these end with the file.
+10. The points of the entries add up to the count of the header, and so do its
+    counts by return.
+11. Each chunk decodes to its number of points; each point lies in the cube of
+    its node, sides included, but for the rounding of `f64`.
+12. The bounds of the header are those of the points, to the bit, and the
+    smallest and largest GPS time of the info record those of all points, a time
+    of 0 too (D392), or 0 when there is no point.
+13. The points of a node are in increasing order of GPS time, channel and return
+    number (IO-69).
+14. The entries of a page are in increasing order of depth, X, Y and Z.
+15. The side of the cube is 64, 128, 256 or 512 times the spacing (IO-64).
+
+The last three are of our files; COPC does not ask for them. The checker is
+`crates/lasr-io/tests/copc_check`, which tests of other crates take in with
+`#[path]`. It is held itself against files of others: those of PDAL in formats 7
+and 8 and with extra bytes meet every assertion but 15, its largest all but 13
+to 15, one that it wrote in another scale breaks 11, 12, 14 and 15, that of lasR
+breaks 3 (V424) and 14, and each of the damaged files of `tests/golden/copc`
+breaks what was damaged. Of a file of our own every byte outside the points is
+changed, and the file is cut at every length: each is a fault but where nothing
+in the file says otherwise, and none ends the checker.
+
+The nodes have the density of those of lasR's writer when it has memory for all
+points; IO-63 says what differs. The time and the memory of the whole tile
+against lasR's baselines are left to the comparison with lasR.
 
 ## 11. Phase 6: ready for bindings
 
@@ -1529,7 +1724,7 @@ exits.
 | DM-17 to DM-25 | P2a-3 |
 | DM-26, DM-28, DM-29 | P1-1 |
 | DM-27, DM-30 to DM-33 | P2b-1a |
-| DM-34 | Phase 4 |
+| DM-34 | P4a-1 |
 | DM-35, DM-36, DM-40 | P1-1 |
 | DM-37 | P2a-6 |
 | DM-38 | P2a-7 |
@@ -1551,7 +1746,7 @@ exits.
 | IO-55, IO-56, IO-58 | P2b-2 |
 | IO-57 | P2b-1a, P2b-1b |
 | IO-59 | P3a-3 |
-| IO-61, IO-62 | Phase 4 |
+| IO-61, IO-62 | P4a-1; in the engine P4b-2; `.fgb`: phase 5a |
 | EN-1 to EN-9, EN-50 | P2a-1; the connections of EN-1 with the first stage that has one, P3a-2 |
 | EN-10 to EN-16 | P2a-3 |
 | EN-17 | P2a-8 |
@@ -1566,6 +1761,16 @@ exits.
 | ST-1 to ST-7 | P2a-6 |
 | ST-8 | P2b-3 |
 | ST-9 | P2a-7 |
+| FX-30 to FX-32 | P4a-2 |
+| FX-33 | P4a-3 |
+| FX-34 | P4a-4 |
+| FX-35 | P4a-5 |
+| ST-30 | P4b-1 |
+| ST-31 | P4c-1 |
+| ST-32 | P4c-2 |
+| ST-33, ST-34 | P4c-3 |
+| ST-35 | P4c-4 |
+| ST-36 | P4c-5 |
 | AL-1 to AL-5 | P3b-1 |
 | ST-10, ST-14 | P3a-2 |
 | ST-11, ST-12 | P3b-4 |

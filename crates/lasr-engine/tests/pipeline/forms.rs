@@ -4,7 +4,7 @@
 use std::num::NonZeroUsize;
 
 use lasr_core::cloud::GpsTimeType;
-use lasr_engine::pipeline::{self, Operation, Pipeline, Stage};
+use lasr_engine::pipeline::{self, CopcOptions, Operation, Pipeline, Stage};
 use lasr_io::Location;
 use serde_json::{Value, json};
 
@@ -563,12 +563,73 @@ fn values_that_are_refused() {
             "`radius` must be a number above 0",
         ),
         (
+            json!({"algoname": "neighborhood_metrics", "connect": "t", "k": 3}),
+            "`metrics` must name at least one metric",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 3, "metrics": ["count", "z_max", "count"]}),
+            "`metrics` has 'count' twice, and a feature cannot have two attributes of one name",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "metrics": "count"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "neighborhood_metrics", "k": 1, "metrics": "count"}),
+            "`connect`, the `uid` of an earlier stage that makes trees, is missing",
+        ),
+        (
+            json!({"algoname": "svd", "features": "n"}),
+            "it needs a number of neighbours in `k`, a radius in `r`, or both, above 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": -1}),
+            "`k` must be a number of neighbours from 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": 8, "r": -1}),
+            "`r` must be a number from 0",
+        ),
+        (
+            json!({"algoname": "svd", "k": 8, "features": "nA"}),
+            "`features` must hold letters of `CEapslocein`, or `*` for all: no feature has the \
+             letter 'A'",
+        ),
+        (
             json!({"algoname": "classify_with_ipf", "n": -1}),
             "`n` must be a number of points from 0",
         ),
         (
             json!({"algoname": "classify_with_ipf", "class": 256}),
             "`class` must be a class from 0 to 255",
+        ),
+        (
+            json!({"algoname": "local_maximum"}),
+            "the key `ws` is missing",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws_lut": []}),
+            "the key `ws` is missing",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws": 0}),
+            "`ws` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws_lut": [2, -1]}),
+            "`ws_lut` must hold numbers above 0",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws_lut": [2], "ws_lut_step": 0}),
+            "`ws_lut_step` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws": 5, "use_attribute": ""}),
+            "`use_attribute`, the name of the attribute that is the highest at a top, is empty",
+        ),
+        (
+            json!({"algoname": "local_maximum", "ws": 5, "store_in_attribute": "Z"}),
+            "editing the coordinates of points is not allowed",
         ),
         (
             json!({"algoname": "edit_attribute", "value": 1}),
@@ -1115,5 +1176,64 @@ fn messages_quote_no_secret() {
     assert_eq!(
         message,
         format!("stage 2, '{expected}' is not a stage of lasR")
+    );
+}
+
+/// What a COPC file is (IO-64): the keys count for a `.copc.laz` output alone.
+#[test]
+fn the_keys_of_copc_files() {
+    let with = |output: &str, keys: Value| {
+        let mut stage = json!({"algoname": "write_las", "output": output});
+        let keys = keys.as_object().unwrap().clone();
+        stage.as_object_mut().unwrap().extend(keys);
+        after_reader(stage)
+    };
+    let options = |keys: Value| {
+        let made = pipeline(&with("a.copc.laz", keys));
+        match made.stages()[1].operation() {
+            Operation::WriteLas { copc, .. } => **copc.as_ref().unwrap(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let defaults = CopcOptions::default();
+    let octree = defaults.octree;
+    assert_eq!((octree.density, octree.max_points), (128, 100_000));
+    assert_eq!((octree.max_depth, octree.max_extra_depth), (None, Some(1)));
+    assert_eq!(options(json!({})), defaults);
+    // What lasR writes for what its user did not give.
+    let unset = json!({"max_depth": -1, "max_points_per_chunk": -1, "version": 4});
+    assert_eq!(options(unset), defaults);
+
+    let given = options(json!({
+        "density": 256, "max_depth": 0, "max_extra_depth": -1, "max_points_per_chunk": 5000,
+        "bbox": [0, 1, 2, 3, 4, 5], "experimental_writer": true,
+    }));
+    let octree = given.octree;
+    assert_eq!((octree.density, octree.max_points), (256, 5000));
+    assert_eq!((octree.max_depth, octree.max_extra_depth), (Some(0), None));
+    assert_eq!(given.bbox, Some([0.0, 1.0, 2.0, 3.0, 4.0, 5.0]));
+
+    for (key, value) in [
+        ("density", json!(100)),
+        ("density", json!(-1)),
+        ("density", json!("normal")),
+        ("max_depth", json!(17)),
+        ("max_depth", json!(-2)),
+        ("max_extra_depth", json!(17)),
+        ("max_points_per_chunk", json!(99)),
+        ("max_points_per_chunk", json!(2_147_483_648_u32)),
+        ("bbox", json!([0, 1, 2, 3, 4])),
+        ("bbox", json!([0, 1, 2, 3, 0, 5])),
+        ("version", json!(2)),
+    ] {
+        let message = refusal(&with("a.copc.laz", json!({ (key): value })));
+        assert!(message.contains(&format!("`{key}`")), "{message}");
+    }
+
+    let of_laz = with("a.laz", json!({"density": 7}));
+    let told = warnings(&of_laz);
+    assert!(
+        told.len() == 1 && told[0].contains("the key 'density' is unknown"),
+        "{told:?}"
     );
 }

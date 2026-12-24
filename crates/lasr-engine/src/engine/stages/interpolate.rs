@@ -145,7 +145,10 @@ impl Unsure {
 }
 
 /// The chunks of a run that write one raster, by their core regions.
-pub(super) struct Neighbours(Boxes);
+pub(super) struct Neighbours {
+    cores: Boxes,
+    of_pieces: bool,
+}
 
 impl Neighbours {
     /// Those of the places that `writes` says: a chunk that is stopped leaves its cells to
@@ -161,7 +164,49 @@ impl Neighbours {
                 f64::NEG_INFINITY,
             ],
         };
-        (chunks.len() > 1).then(|| Self(Boxes::new(chunks.iter().map(core))))
+        (chunks.len() > 1).then(|| Self {
+            cores: Boxes::new(chunks.iter().map(core)),
+            of_pieces: false,
+        })
+    }
+
+    /// Those that share trees out (D408): a query and a file run alone have all of
+    /// their own, whatever others have, so that only the pieces that one was cut into
+    /// (EN-12) are among each other.
+    pub(super) fn of_trees(
+        chunks: &plan::Chunks,
+        independent_files: bool,
+        writes: impl Fn(usize) -> bool,
+    ) -> Option<Self> {
+        let of_pieces = independent_files || chunks.get(0)?.query().is_some();
+        Some(Self {
+            of_pieces,
+            ..Self::new(chunks, writes)?
+        })
+    }
+
+    /// The others whose core regions are no farther than this from that of a chunk.
+    pub(super) fn around(
+        &self,
+        chunk: &plan::Chunk,
+        chunks: &plan::Chunks,
+        by: f64,
+    ) -> Result<Vec<plan::Chunk>, Error> {
+        let Some(b) = chunk.core().bounds() else {
+            return Ok(Vec::new());
+        };
+        let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
+        let places = self.cores.all(area).into_iter().map(|place| place as usize);
+        let others = places.filter(|place| *place != chunk.place());
+        let of_plan = |place| {
+            let chunk = chunks.get(place);
+            chunk.ok_or(Error::Misused("a chunk that the plan does not have"))
+        };
+        let others = others.map(of_plan);
+        let counts = |other: &Result<plan::Chunk, Error>| {
+            !self.of_pieces || other.as_ref().map_or(true, |o| o.index() == chunk.index())
+        };
+        others.filter(counts).collect()
     }
 
     /// The others that may have cells of a chunk, of which each may write so many beside
@@ -173,23 +218,17 @@ impl Neighbours {
         merged: &MergedCells,
         beside: Option<u32>,
     ) -> Result<Vec<Writer>, Error> {
-        let Some(b) = chunk.core().bounds() else {
-            return Ok(Vec::new());
-        };
-        // An aligned region is no more than two cells larger on each side.
+        // An aligned region is no more than two cells larger on each side, and with a
+        // window a chunk writes the cells that it reaches too.
         let cells = 4.0 + 2.0 * f64::from(beside.unwrap_or_default());
-        let by = cells * merged.grid().resolution();
-        let area = [b.xmin() - by, b.ymin() - by, b.xmax() + by, b.ymax() + by];
-        let places = self.0.all(area).into_iter().map(|place| place as usize);
-        let others = places.filter(|place| *place != chunk.place());
-        let writer = |place| {
-            let chunk = chunks.get(place);
-            let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
+        let by = cells * merged.grid().resolution() + 2.0 * merged.half();
+        let others = self.around(chunk, chunks, by)?;
+        let writer = |chunk: plan::Chunk| {
             let cells = merged.of(&chunk);
             let cells = cells.map_err(|error| Error::Stage(Box::new(error)))?;
             Ok(Writer::new(cells, &chunk, beside.is_some()))
         };
-        others.map(writer).collect()
+        others.into_iter().map(writer).collect()
     }
 }
 
@@ -290,18 +329,27 @@ impl<'a> Writes<'a> {
         }
     }
 
+    /// Behind a matrix, whether the region touches a cell; else every one counts.
+    pub(super) fn touches(&self, cell: Cell) -> bool {
+        let Some((back, half)) = &self.back else {
+            return true;
+        };
+        let [x, y] = self.of.cells.grid().centre(cell);
+        let [x, y, _] = back.point([x, y, 0.0]);
+        self.of.away([x, y]) <= *half
+    }
+
     pub(super) fn share(&self, cell: Cell) -> Share {
         if !self.of.can(cell) {
             return Share::Nothing;
         }
-        let centre = self.of.cells.grid().centre(cell);
-        if let Some((back, half)) = &self.back {
-            let [x, y, _] = back.point([centre[0], centre[1], 0.0]);
-            return match self.of.away([x, y]) <= *half {
+        if self.back.is_some() {
+            return match self.touches(cell) {
                 true => Share::Writes,
                 false => Share::Nothing,
             };
         }
+        let centre = self.of.cells.grid().centre(cell);
         let is_before = |other: &Writer| other.is_before(self.of, centre) && other.can(cell);
         match self.others.iter().any(is_before) {
             true => Share::IfSure,

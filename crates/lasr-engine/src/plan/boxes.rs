@@ -113,8 +113,18 @@ impl Boxes {
         ControlFlow::Continue(())
     }
 
+    /// Calls `found` with the number of each box that touches the rectangle, in no order,
+    /// until it breaks.
+    pub(crate) fn each(
+        &self,
+        area: Edges,
+        mut found: impl FnMut(u32) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        self.visit(area, &mut |_| false, &mut found)
+    }
+
     /// Whether a box touches the rectangle and `wanted` holds for its number.
-    pub(super) fn any(&self, area: Edges, mut wanted: impl FnMut(u32) -> bool) -> bool {
+    pub(crate) fn any(&self, area: Edges, mut wanted: impl FnMut(u32) -> bool) -> bool {
         let mut found = |number| match wanted(number) {
             true => ControlFlow::Break(()),
             false => ControlFlow::Continue(()),
@@ -123,7 +133,7 @@ impl Boxes {
     }
 
     /// The lowest number of the boxes that touch the rectangle.
-    pub(super) fn first(&self, area: Edges) -> Option<u32> {
+    pub(crate) fn first(&self, area: Edges) -> Option<u32> {
         let best = std::cell::Cell::new(None);
         let mut found = |number| {
             best.set(Some(number));

@@ -4,22 +4,97 @@ use std::io::BufWriter;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use lasr_algo::Mask;
+use lasr_algo::octree::Check;
 use lasr_core::PointCloud;
 use lasr_core::flags::{BUFFERED, REMOVED};
 use lasr_io::las::{LasWriter, Mark, Piece, Run, Written};
 
+use super::copc::{Copc, CopcMemory, Records};
 use super::gather::{self, Held};
 use super::plan::LasFile;
 use super::{WriteError, WriteWarning};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
 use crate::printable;
 use crate::run::TileTimes;
-use crate::runner::{self, Chunk, Commit, Error, OrderedSink};
+use crate::runner::{self, Chunk, Commit, Error, OrderedSink, Pool};
 
 /// The bytes that a file gathers before it gives them to the system.
 pub(super) const BUFFER: usize = 1 << 20;
 
-type Writer = LasWriter<BufWriter<OutputFile>>;
+type LasOut = LasWriter<BufWriter<OutputFile>>;
+
+/// What writes a file.
+#[derive(Debug)]
+enum Writer {
+    /// LAS or LAZ, run after run.
+    Las(Box<LasOut>),
+    /// COPC, once all points have come.
+    Copc(Box<Copc>),
+}
+
+impl Writer {
+    fn create(
+        file: &LasFile<'_>,
+        files: &OutputFiles,
+        memory: CopcMemory,
+        keep_going: bool,
+    ) -> Result<Self, Error> {
+        if let Some(copc) = &file.copc {
+            let copc = Copc::create(copc, &file.path, files, memory, keep_going)?;
+            return Ok(Self::Copc(Box::new(copc)));
+        }
+        let out = files.create(&file.path).map_err(of_run)?;
+        let out = BufWriter::with_capacity(BUFFER, out);
+        Ok(Self::Las(Box::new(LasWriter::create(&file.plan, out)?)))
+    }
+
+    fn write(&mut self, points: &Encoded) -> Result<(), Error> {
+        match (self, points) {
+            (Self::Las(writer), Encoded::Run(run)) => Ok(writer.write(run)?),
+            (Self::Copc(copc), Encoded::Records(records)) => copc.add(records),
+            _ => Err(Error::Misused("points were encoded for another file")),
+        }
+    }
+
+    /// Writes the end and the header of a file, and cuts what it holds after them.
+    fn finish(
+        self,
+        points: u64,
+        pool: &Pool,
+        check: &Check<'_, Error>,
+    ) -> Result<ReadyFile, Error> {
+        let (file, written, over) = match self {
+            Self::Las(writer) => {
+                let (out, written) = writer.finish(points)?;
+                let path = out.get_ref().output().clone();
+                let (file, written) = ready(out, &path, written)?;
+                (file, written, 0)
+            }
+            Self::Copc(copc) => copc.finish(points, pool, check)?,
+        };
+        Ok(ReadyFile {
+            file,
+            written,
+            over,
+        })
+    }
+}
+
+/// Points as a file takes them.
+#[derive(Debug)]
+enum Encoded {
+    Run(Run),
+    Records(Records),
+}
+
+impl Encoded {
+    fn points(&self) -> u64 {
+        match self {
+            Self::Run(run) => run.points(),
+            Self::Records(records) => records.points(),
+        }
+    }
+}
 
 /// What the ordered output of the one file of a run takes.
 #[derive(Debug)]
@@ -30,7 +105,7 @@ enum Part {
     /// A chunk has points for the file, and will say when it gave the last.
     Begins,
     /// Points, encoded.
-    Points(Box<Run>),
+    Points(Box<Encoded>),
     /// The chunk gave all.
     Ends,
 }
@@ -38,41 +113,45 @@ enum Part {
 impl runner::Piece for LasPiece {
     fn take_bytes(&mut self) -> Vec<u8> {
         match &mut self.0 {
-            Part::Points(run) => run.take_bytes(),
+            Part::Points(points) => match &mut **points {
+                Encoded::Run(run) => run.take_bytes(),
+                Encoded::Records(records) => std::mem::take(&mut records.bytes),
+            },
             Part::Begins | Part::Ends => Vec::new(),
         }
     }
 
     fn put_bytes(&mut self, bytes: Vec<u8>) {
-        if let Part::Points(run) = &mut self.0 {
-            run.put_bytes(bytes);
+        if let Part::Points(points) = &mut self.0 {
+            match &mut **points {
+                Encoded::Run(run) => run.put_bytes(bytes),
+                Encoded::Records(records) => records.bytes = bytes,
+            }
         }
     }
 
     fn held(&self) -> usize {
         match &self.0 {
-            Part::Points(run) => run.held(),
+            Part::Points(points) => match &**points {
+                Encoded::Run(run) => run.held(),
+                Encoded::Records(records) => records.bytes.capacity(),
+            },
             Part::Begins | Part::Ends => 0,
         }
     }
 }
 
 /// An error of the files of a run, which no other chunk would do without.
-fn of_run(error: OutputError) -> Error {
+pub(super) fn of_run(error: OutputError) -> Error {
     Error::Run(Box::new(error))
 }
 
-fn create(file: &LasFile<'_>, files: &OutputFiles) -> Result<Writer, Error> {
-    let out = files.create(&file.path).map_err(of_run)?;
-    Ok(LasWriter::create(
-        &file.plan,
-        BufWriter::with_capacity(BUFFER, out),
-    )?)
-}
-
-/// Writes the end and the header of a file, and cuts what it holds after them.
-fn finish(writer: Writer, points: u64) -> Result<(OutputFile, Written), Error> {
-    let (out, written) = writer.finish(points)?;
+/// The file of a writer that finished, cut to what it is to hold.
+pub(super) fn ready(
+    out: BufWriter<OutputFile>,
+    path: &OutputPath,
+    written: Written,
+) -> Result<(OutputFile, Written), Error> {
     let failed = |path: &OutputPath, error| {
         of_run(OutputError::File {
             doing: "write",
@@ -80,13 +159,12 @@ fn finish(writer: Writer, points: u64) -> Result<(OutputFile, Written), Error> {
             error,
         })
     };
-    let path = out.get_ref().output().clone();
     // Nothing is left in it: `finish` flushed it.
     let mut out = out
         .into_inner()
-        .map_err(|error| failed(&path, error.into_error()))?;
+        .map_err(|error| failed(path, error.into_error()))?;
     out.cut(written.bytes)
-        .map_err(|error| failed(&path, error))?;
+        .map_err(|error| failed(path, error))?;
     Ok((out, written))
 }
 
@@ -96,9 +174,20 @@ fn finish(writer: Writer, points: u64) -> Result<(OutputFile, Written), Error> {
 pub struct ReadyFile {
     file: OutputFile,
     written: Written,
+    /// The bytes by which the memory of a COPC file was too little.
+    over: u64,
 }
 
 impl ReadyFile {
+    /// That the memory was too little for a COPC file, which may have taken more
+    /// (IO-66).
+    pub fn warning(&self) -> Option<WriteWarning> {
+        (self.over > 0).then(|| WriteWarning::Memory {
+            file: printable(self.path().name()).into_owned(),
+            more: self.over,
+        })
+    }
+
     /// What it holds.
     pub fn written(&self) -> &Written {
         &self.written
@@ -172,13 +261,29 @@ impl MergedLas {
     /// Those of [`OutputFiles::create`], and of the disk; a file that is of a
     /// chunk: [`Error::Misused`].
     pub fn create(file: &LasFile<'_>, files: &OutputFiles) -> Result<Self, Error> {
+        Self::create_within(file, files, CopcMemory::default(), true)
+    }
+
+    /// [`create`](Self::create) in a run that gives a COPC file this memory, and
+    /// that ends with the first chunk that fails unless it is to `keep_going`: what
+    /// such a file took of a chunk cannot be taken out of it otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`create`](Self::create).
+    pub fn create_within(
+        file: &LasFile<'_>,
+        files: &OutputFiles,
+        memory: CopcMemory,
+        keep_going: bool,
+    ) -> Result<Self, Error> {
         if !file.is_merged {
             return Err(Error::Misused("the file of a chunk is written by the run"));
         }
         Ok(Self(Arc::new(Mutex::new(Some(Merged {
             failed: 0,
             is_open: false,
-            writer: create(file, files)?,
+            writer: Writer::create(file, files, memory, keep_going)?,
             mark: None,
         })))))
     }
@@ -190,24 +295,31 @@ impl MergedLas {
 
     /// Ends the file after the run. `points` is the sum of
     /// [`ChunkEnd::points`] over the chunks that did not fail: a file that holds
-    /// others is a defect of lasr-rs that is found here (IO-31).
+    /// others is a defect of lasr-rs that is found here (IO-31). A COPC file is
+    /// made here, on `pool`, unless `check` says that the run is to stop. Not for a
+    /// thread of the pool.
     ///
     /// # Errors
     ///
-    /// Those of [`LasWriter::finish`]; a file that was finished:
-    /// [`Error::Misused`].
-    pub fn finish(&self, points: u64) -> Result<MergedEnd, Error> {
+    /// Those of [`LasWriter::finish`] and of `check`; points outside of the `bbox`
+    /// of a COPC file; a file that was finished: [`Error::Misused`].
+    pub fn finish(
+        &self,
+        points: u64,
+        pool: &Pool,
+        check: &Check<'_, Error>,
+    ) -> Result<MergedEnd, Error> {
         let merged = self.file().take().ok_or(FINISHED)?;
-        let (file, written) = finish(merged.writer, points)?;
+        let ready = merged.writer.finish(points, pool, check)?;
         if points == 0 && merged.failed > 0 {
-            let name = printable(file.output().name()).into_owned();
-            file.discard();
+            let name = printable(ready.path().name()).into_owned();
+            ready.file.discard();
             return Ok(MergedEnd::NotWritten(WriteWarning::NotWritten {
                 file: name,
                 failed: merged.failed,
             }));
         }
-        Ok(MergedEnd::Ready(ReadyFile { file, written }))
+        Ok(MergedEnd::Ready(ready))
     }
 }
 
@@ -228,10 +340,10 @@ impl Commit<LasPiece> for MergedLas {
             }
             Part::Points(run) => run,
         };
-        if file.mark.is_none() {
-            file.mark = Some(file.writer.mark());
+        if let (Writer::Las(writer), None) = (&file.writer, &file.mark) {
+            file.mark = Some(writer.mark());
         }
-        Ok(file.writer.write(&run)?)
+        file.writer.write(&run)
     }
 
     fn end_chunk(&mut self, _chunk: usize, complete: bool) -> Result<(), Error> {
@@ -241,9 +353,10 @@ impl Commit<LasPiece> for MergedLas {
         if std::mem::take(&mut file.is_open) && complete {
             return Err(Error::Misused("a chunk did not end its part of a file"));
         }
-        match file.mark.take() {
-            Some(mark) if !complete => Ok(file.writer.take_back(&mark)?),
-            _ => Ok(()),
+        match (&mut file.writer, file.mark.take()) {
+            (Writer::Las(writer), Some(mark)) if !complete => Ok(writer.take_back(&mark)?),
+            (Writer::Las(_), _) => Ok(()),
+            (Writer::Copc(copc), _) => copc.end_chunk(complete),
         }
     }
 }
@@ -284,7 +397,9 @@ pub struct ChunkEnd {
 pub struct ChunkWriter<'c> {
     file: Arc<LasFile<'c>>,
     /// The file of the chunk, made with its first run.
-    own: Option<Box<Writer>>,
+    own: Option<Writer>,
+    /// That of a COPC file of the chunk.
+    memory: CopcMemory,
     /// The points that wait to be encoded.
     held: Held,
     /// The points that are to be written, counted when they come.
@@ -302,8 +417,14 @@ pub struct ChunkWriter<'c> {
 impl<'c> ChunkWriter<'c> {
     /// Begins with a chunk. Nothing is created yet.
     pub fn new(file: Arc<LasFile<'c>>) -> Self {
+        Self::within(file, CopcMemory::default())
+    }
+
+    /// [`new`](Self::new) with this memory for a COPC file of the chunk.
+    pub fn within(file: Arc<LasFile<'c>>, memory: CopcMemory) -> Self {
         Self {
             file,
+            memory,
             own: None,
             held: Held::default(),
             given: 0,
@@ -418,8 +539,13 @@ impl<'c> ChunkWriter<'c> {
             || Ok(runs.next()),
             |number, run| {
                 let points = gather::cloud(&run).map_err(damaged)?;
+                if let Some(copc) = &file.copc {
+                    let records = copc.plan.records(&points, 0..points.len(), times)?;
+                    return Ok(Encoded::Records(Records::of(&points, records)));
+                }
                 let piece = Piece::new(place, first + number as u64);
-                Ok(plan.encode_timed(piece, &points, 0..points.len(), times)?)
+                let run = plan.encode_timed(piece, &points, 0..points.len(), times)?;
+                Ok(Encoded::Run(run))
             },
             |_, run| {
                 self.written += run.points();
@@ -428,9 +554,9 @@ impl<'c> ChunkWriter<'c> {
                     LasOutput::Chunk(files) => {
                         let writer = match &mut self.own {
                             Some(writer) => writer,
-                            own => own.insert(Box::new(create(file, files)?)),
+                            own => own.insert(Writer::create(file, files, self.memory, false)?),
                         };
-                        Ok(writer.write(&run)?)
+                        writer.write(&run)
                     }
                 }
             },
@@ -510,15 +636,15 @@ impl<'c> ChunkWriter<'c> {
         let Some(writer) = self.own else {
             return Ok(none);
         };
-        let (file, written) = finish(*writer, self.given)?;
+        let ready = writer.finish(self.given, chunk.pool(), &|| chunk.check())?;
         if !self.has_core {
             // Begun with points of the buffer, before it was known (V35).
-            file.discard();
+            ready.file.discard();
             return Ok(none);
         }
         Ok(ChunkEnd {
             points: self.given,
-            file: Some(ReadyFile { file, written }),
+            file: Some(ready),
         })
     }
 }

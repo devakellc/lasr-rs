@@ -1,0 +1,8 @@
+{
+"type":"FeatureCollection",
+"name":"layer",
+"crs":{"type":"name","properties":{"name":"urn:ogc:def:crs:EPSG::32617"}},
+"features":[
+{"type":"Feature","id":0,"properties":{},"geometry":{"type":"LineString","coordinates":[[481260.12,3812921.34],[481260.22,3812921.1399999997],[481260.12,3812921.34]]}}
+]
+}

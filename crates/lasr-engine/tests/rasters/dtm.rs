@@ -8,6 +8,7 @@ use lasr_algo::pit_fill::Parameters;
 use lasr_core::{Cell, Grid, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Message, Own, StageChunk, StageRun, Triangulation};
 use lasr_engine::output::OutputFiles;
+use lasr_engine::pipeline::ConnectKey;
 use lasr_engine::plan;
 use lasr_engine::result::StageResult;
 use lasr_engine::runner::Error;
@@ -296,7 +297,7 @@ fn chunks_against_one(
     let said: Mutex<BTreeMap<[i64; 2], (bool, usize, bool)>> = Mutex::default();
     let looked = Mutex::new([0_usize; 2]);
     let of_triangles = |chunk: &StageChunk<'_>| {
-        let made: &Triangulation = chunk.connected().unwrap();
+        let made: &Triangulation = chunk.connected(ConnectKey::Connect).unwrap();
         let mut lookup = made.lookup();
         let grid = Grid::aligned(&chunk.plan().frame(), res).unwrap();
         for row in 0..grid.nrows() {
@@ -316,7 +317,7 @@ fn chunks_against_one(
         }
     };
     let of_raster = |chunk: &StageChunk<'_>| {
-        let raster = chunk.connected_raster().unwrap();
+        let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
         let [rows, cols] = raster.complete();
         let mut looked = looked.lock().unwrap();
         looked[1] += raster.rows().len() * raster.cols().len();
@@ -871,7 +872,7 @@ fn a_filter_of_a_triangulation_has_what_the_raster_has() {
             let said: Mutex<BTreeMap<[i64; 2], (u64, usize, bool)>> = Mutex::default();
             let looked = Mutex::new([0_usize; 2]);
             let look = |chunk: &StageChunk<'_>| {
-                let raster = chunk.connected_raster().unwrap();
+                let raster = chunk.connected_raster(ConnectKey::Connect).unwrap();
                 let [rows, cols] = [raster.rows(), raster.cols()];
                 let mut looked = looked.lock().unwrap();
                 looked[1] += rows.len() * cols.len();
@@ -1036,14 +1037,15 @@ fn each_last_raster_of_a_triangulation_warns() {
     let from = Dir::new();
     std::fs::write(from.0.join("a.las"), las(&points)).unwrap();
     let files = [from.text("a.las")];
-    // The stages after the triangulation that are written, of which each takes another.
+    // The stages after the triangulation that are written, of which each takes another. A
+    // `write_cog` writes one of them as it is, and its maker has the word.
     let warned = |written: &[&str]| -> Vec<(String, String)> {
         let made = in_ways(&FAR[..1], &|dir| {
             let to = |uid: &str| match written.contains(&uid) {
                 true => dir.text(&format!("{uid}.tif")),
                 false => String::new(),
             };
-            let stages = json!([
+            let mut stages = json!([
                 {"algoname": "triangulate", "max_edge": 0, "use_attribute": "Z", "uid": "t"},
                 {"algoname": "rasterize", "connect": "t", "res": 1, "uid": "r",
                     "output": to("r")},
@@ -1054,6 +1056,11 @@ fn each_last_raster_of_a_triangulation_warns() {
                 {"algoname": "focal", "size": 5, "connect": "b", "uid": "c",
             "output": to("c")},
             ]);
+            for uid in written.iter().filter_map(|of| of.strip_prefix("cog of ")) {
+                let output = dir.text(&format!("{uid}_cog.tif"));
+                let cog = json!({"algoname": "write_cog", "connect": uid, "output": output});
+                stages.as_array_mut().unwrap().push(cog);
+            }
             String::from_utf8(text(&files, &json!({"chunk": 20, "buffer": 2}), &stages)).unwrap()
         });
         let of_cells = made
@@ -1067,7 +1074,7 @@ fn each_last_raster_of_a_triangulation_warns() {
         all.sort();
         all
     };
-    let written: [&[&str]; 10] = [
+    let written: [&[&str]; 14] = [
         &["r"],
         &["a"],
         &["b"],
@@ -1078,9 +1085,13 @@ fn each_last_raster_of_a_triangulation_warns() {
         &["r", "c"],
         &["r", "b", "c"],
         &[],
+        &["cog of r"],
+        &["r", "cog of r"],
+        &["r", "cog of c"],
+        &["cog of a", "b"],
     ];
     let [r, a, b, c, rest @ ..] = &at_once(&written, |of| warned(of))[..] else {
-        panic!("ten of them")
+        panic!("fourteen of them")
     };
     let stages = [r, a, b, c].map(|of| of.iter().map(|w| w.0.as_str()).collect::<Vec<_>>());
     let names = ["4, 'rasterize'", "5, 'focal'", "6, 'focal'", "7, 'focal'"];
@@ -1090,7 +1101,18 @@ fn each_last_raster_of_a_triangulation_warns() {
     let both = |b: &[(String, String)]| [&a[..], b].concat();
     assert_eq!(
         rest,
-        [a.clone(), both(b), both(c), c.clone(), c.clone(), vec![]]
+        [
+            a.clone(),
+            both(b),
+            both(c),
+            c.clone(),
+            c.clone(),
+            vec![],
+            r.clone(),
+            r.clone(),
+            c.clone(),
+            both(b)
+        ]
     );
 }
 

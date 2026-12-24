@@ -72,7 +72,7 @@ fn a_panic() -> Result<(), Error> {
 #[test]
 fn a_run_that_fails_leaves_no_merged_file() {
     for breaks in [an_error, a_panic] {
-        for output in ["all.las", "all.laz"] {
+        for output in ["all.las", "all.laz", "all.copc.laz"] {
             let (dir, done) = broken(output, How::default(), breaks);
             assert!(done.error.is_some());
             assert_eq!(left(&dir), [""; 0]);
@@ -111,7 +111,7 @@ fn a_run_that_keeps_going_writes_the_other_chunks() {
         ..How::default()
     };
     for breaks in [an_error, a_panic] {
-        for output in ["all.las", "all.laz"] {
+        for output in ["all.las", "all.laz", "all.copc.laz"] {
             let (dir, done) = broken(output, how, breaks);
             assert_eq!(done.error, None);
             assert_eq!(done.failed.len(), 1);
@@ -148,7 +148,7 @@ fn a_merged_file_without_points_after_failures() {
         (one, "PointSourceID == 1", 1, true),
         (one, "PointSourceID == 2", 1, false),
     ] {
-        for output in ["all.las", "all.laz"] {
+        for output in ["all.las", "all.laz", "all.copc.laz"] {
             let dir = Dir::new();
             let mut document = four(&dir, output);
             document["pipeline"][2]["filter"] = json!([filter]);
@@ -171,7 +171,9 @@ fn a_merged_file_without_points_after_failures() {
                     format!("was not written: no chunk gave it a point, and {failed} failed");
                 assert!(done.warnings[0].contains(&told), "{:?}", done.warnings);
             } else {
-                assert_eq!(records(&found).len(), 5_000);
+                if !output.ends_with(".copc.laz") {
+                    assert_eq!(records(&found).len(), 5_000);
+                }
                 assert_eq!(done.warnings, [""; 0]);
             }
         }
@@ -189,7 +191,7 @@ fn a_failed_chunk_that_had_written_much_is_taken_back() {
         std::fs::write(&name, made(n as usize, n, at)).unwrap();
         name
     });
-    for output in ["all.las", "all.laz"] {
+    for output in ["all.las", "all.laz", "all.copc.laz"] {
         let document = |files: Value| {
             json!({"pipeline": [
                 {"algoname": "build_catalog", "files": files},

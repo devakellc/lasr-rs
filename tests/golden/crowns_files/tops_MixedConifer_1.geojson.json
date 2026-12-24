@@ -1,0 +1,31 @@
+{
+ "source": "tops_MixedConifer_1.geojson",
+ "name": "layer",
+ "crs": {
+  "type": "name",
+  "properties": {
+   "name": "urn:ogc:def:crs:EPSG::26912"
+  }
+ },
+ "geometries": [
+  "Point"
+ ],
+ "attributes": {},
+ "count": 6,
+ "ids_in_file_order": [
+  11,
+  12,
+  14,
+  16,
+  19,
+  23
+ ],
+ "features": [
+  {"id":11,"properties":{},"geometry":{"type":"Point","coordinates":[481320.29000000004,3813002.69,26.9]}},
+  {"id":19,"properties":{},"geometry":{"type":"Point","coordinates":[481323.42,3813007.2800000003,25.77]}},
+  {"id":12,"properties":{},"geometry":{"type":"Point","coordinates":[481328.10000000003,3813000.45,26.5]}},
+  {"id":16,"properties":{},"geometry":{"type":"Point","coordinates":[481336.07,3813010.88,22.96]}},
+  {"id":23,"properties":{},"geometry":{"type":"Point","coordinates":[481340.96,3813004.6,22.94]}},
+  {"id":14,"properties":{},"geometry":{"type":"Point","coordinates":[481349.85000000003,3813010.7,23.0]}}
+ ]
+}

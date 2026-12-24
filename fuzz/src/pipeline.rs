@@ -25,7 +25,8 @@ use lasr_algo::focal::Function;
 use lasr_algo::pit_fill::Parameters;
 use lasr_core::cloud::GpsTimeType;
 use lasr_engine::pipeline::{
-    self, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage, StopCondition,
+    self, ConnectKey, Document, Extreme, Operation, Operator, Options, PixelMethod, Query, Stage,
+    StopCondition, Windows,
 };
 use lasr_io::Location;
 use serde_json::Value;
@@ -50,9 +51,9 @@ pub const REFUSED: &[&str] = &[
     "summarise_metrics_name_tail",
 ];
 
-/// The cases of the terrain phase, by the stages that they wait for and the
-/// packages of `docs/plan.md` that bring them. Reading one says that a stage is
-/// planned for phase 3; a package that adds a stage takes its cases out.
+/// The cases of the stages that are not here yet, by the stages that they wait for and
+/// the packages of `docs/plan.md` that bring them. Reading one says that a stage is
+/// planned; a package that adds a stage takes its cases out.
 pub const WAITING: &[(&str, &[&str])] = &[];
 
 /// Whether reading this case of the corpus gives an error.
@@ -267,11 +268,14 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::Nothing { .. }
             | Operation::Sort { .. }
             | Operation::LoadRaster { .. }
+            | Operation::WriteCog { .. }
             | Operation::LoadMatrix { .. }
             | Operation::RasterizeTriangulation { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
             | Operation::TransformWith { .. }
+            | Operation::Hulls
+            | Operation::RegionGrowing { .. }
     );
     if matches!(
         stage.operation(),
@@ -279,8 +283,19 @@ fn check(stage: &Stage, element: &Value) {
             | Operation::TransformWith { .. }
             | Operation::Focal { .. }
             | Operation::PitFill { .. }
+            | Operation::NeighborhoodMetrics { .. }
+            | Operation::WriteCog { .. }
     ) {
         assert_eq!(stage.connect(), Some(text("connect")));
+    } else if matches!(stage.operation(), Operation::RegionGrowing { .. }) {
+        assert_eq!(stage.names(ConnectKey::Connect1), Some(text("connect1")));
+        assert_eq!(stage.names(ConnectKey::Connect2), Some(text("connect2")));
+    } else if matches!(
+        stage.operation(),
+        Operation::LocalMaximum { .. } | Operation::Hulls
+    ) {
+        let named = element["connect"].as_str().filter(|uid| !uid.is_empty());
+        assert_eq!(stage.connect(), named);
     } else {
         assert_eq!(stage.connect(), None);
     }
@@ -299,6 +314,7 @@ fn check(stage: &Stage, element: &Value) {
     let metrics = match stage.operation() {
         Operation::Summarise { metrics, .. } => Some(metrics),
         Operation::Rasterize { method, .. } => Some(method),
+        Operation::NeighborhoodMetrics { metrics, .. } => Some(metrics),
         _ => None,
     };
     if let Some(metrics) = metrics {
@@ -391,6 +407,52 @@ fn check(stage: &Stage, element: &Value) {
             let expected = ["read", "stream", "loop"].map(boolean);
             assert_eq!([*read, *stream, *r#loop], expected);
         }
+        Operation::NeighborhoodMetrics { k, r, metrics } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            assert_eq!(metrics.names(), texts("metrics"));
+            assert!(!metrics.is_empty());
+        }
+        Operation::LocalMaximum {
+            tops,
+            attribute,
+            record,
+            store_in,
+        } => {
+            let table: Vec<f64> = list(&element["ws_lut"])
+                .iter()
+                .map(|window| window.as_f64().expect("a number"))
+                .collect();
+            let windows = match table.is_empty() {
+                true => Windows::fixed(number("ws", 0.0)),
+                false => {
+                    Windows::table(number("ws_lut_min", 0.0), number("ws_lut_step", 0.5), table)
+                }
+            };
+            assert_eq!(Ok(&tops.windows), windows.as_ref());
+            assert_eq!(tops.min_height, number("min_height", 2.0));
+            let expected = element["use_attribute"].as_str().unwrap_or("Z");
+            assert_eq!(attribute, expected);
+            assert_eq!(*record, boolean("record_attributes"));
+            assert_eq!(
+                store_in.as_deref().unwrap_or_default(),
+                text("store_in_attribute")
+            );
+            let of_cells = attribute == "Z" && !record && store_in.is_none();
+            assert!(stage.connect().is_none() || (of_cells && filter.is_empty()));
+        }
+        Operation::RegionGrowing {
+            th_tree,
+            th_seed,
+            th_cr,
+            max_cr,
+        } => {
+            assert_eq!(*th_tree, number("th_tree", 2.0));
+            assert_eq!(*th_seed, number("th_seed", 0.45));
+            assert_eq!(*th_cr, number("th_cr", 0.55));
+            assert_eq!(*max_cr, number("max_cr", 20.0));
+        }
         Operation::RasterizeTriangulation { res } => {
             assert_eq!(*res, number("res", 0.0));
             assert!(stage.connect().is_some());
@@ -437,6 +499,7 @@ fn check(stage: &Stage, element: &Value) {
             version,
             pdrf,
             gps_time_type,
+            copc,
         } => {
             assert_eq!(*keep_buffer, boolean("keep_buffer"));
             let expected = match element["gps_time_type"].as_str() {
@@ -446,6 +509,24 @@ fn check(stage: &Stage, element: &Value) {
                 Some(other) => panic!("no encoding: {other:?}"),
             };
             assert_eq!(*gps_time_type, expected);
+            let output = element["output"].as_str().unwrap_or_default();
+            let is_copc = output.to_ascii_lowercase().ends_with(".copc.laz");
+            assert_eq!(copc.is_some(), is_copc);
+            if let Some(copc) = copc {
+                // -1 is no value.
+                let whole = |key: &str, default: Option<u32>| match element[key].as_f64() {
+                    None => default,
+                    Some(v) => Some(v).filter(|v| *v != -1.0).map(|v| v as u32),
+                };
+                let octree = copc.octree;
+                assert_eq!(Some(octree.density), whole("density", Some(128)));
+                assert_eq!(octree.max_depth, whole("max_depth", None));
+                assert_eq!(octree.max_extra_depth, whole("max_extra_depth", Some(1)));
+                let most = whole("max_points_per_chunk", None).unwrap_or(100_000);
+                assert_eq!(octree.max_points, most);
+                assert!(octree.max_depth.is_none_or(|depth| depth <= 16));
+                assert!(*version != Some(3) && most >= 100);
+            }
             for (key, found) in [("version", version), ("pdrf", pdrf)] {
                 assert_eq!(found.map(f64::from), element[key].as_f64(), "{key}");
             }
@@ -506,6 +587,10 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*file, Location::parse(text("file")).expect("a location"));
             assert_eq!(f64::from(*band), number("band", 1.0));
         }
+        Operation::WriteCog { resampling } => {
+            let expected = element["resampling"].as_str().unwrap_or("bilinear");
+            assert!(resampling.name().eq_ignore_ascii_case(expected));
+        }
         Operation::ClassifyWithCsf { parameters, class } => {
             let expected = [
                 ("class_threshold", 0.5),
@@ -538,6 +623,37 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*radius, number("radius", 1.0));
             assert_eq!(*n as f64, number("n", 0.0));
             assert_eq!(f64::from(*class), number("class", 18.0));
+        }
+        Operation::Svd {
+            k,
+            r,
+            features,
+            always_up,
+        } => {
+            assert_eq!(*k as f64, number("k", 0.0));
+            assert_eq!(*r, number("r", 0.0));
+            assert!(*k > 0 || *r > 0.0);
+            let letters = text("features");
+            let has = |letter| letters.contains([letter, '*']);
+            for (letter, first, count) in [
+                ('C', "coeff00", 9),
+                ('E', "lambda1", 3),
+                ('a', "anisotropy", 1),
+                ('p', "planarity", 1),
+                ('s', "sphericity", 1),
+                ('l', "linearity", 1),
+                ('o', "omnivariance", 1),
+                ('c', "curvature", 1),
+                ('e', "eigensum", 1),
+                ('i', "inclination", 1),
+                ('n', "normalX", 3),
+            ] {
+                let of = &first[..first.len() - usize::from(count > 1)];
+                let of = if letter == 'C' { "coeff" } else { of };
+                let found = features.names().filter(|name| name.starts_with(of)).count();
+                assert_eq!(found, if has(letter) { count } else { 0 }, "{first}");
+            }
+            assert_eq!(*always_up, boolean("always_up"));
         }
         Operation::LoadMatrix { matrix, check } => {
             let rows = matrix.rows();
@@ -579,7 +695,11 @@ fn check(stage: &Stage, element: &Value) {
             assert_eq!(*ring, expected.map(|v| f64::from(v as f32)));
             assert_eq!(f64::from(*class), number("class", 2.0));
         }
-        Operation::Info | Operation::DeletePoints | Operation::AddRgb | Operation::RemoveRgb => {}
+        Operation::Info
+        | Operation::DeletePoints
+        | Operation::AddRgb
+        | Operation::RemoveRgb
+        | Operation::Hulls => {}
         other => panic!("an operation that is not compared: {other:?}"),
     }
 }

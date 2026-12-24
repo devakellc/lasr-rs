@@ -33,7 +33,7 @@ pub fn by_cells(coordinates: &Coordinates, size: f64) -> Result<Vec<u32>, CellEr
 }
 
 /// Puts the points of a cloud into an order, as [`by_cells`] gives it: all its
-/// columns, its flags and the places that its sources give. Beside the cloud it needs the memory of one column at a
+/// columns, its flags, the places that its sources give and the owners. Beside the cloud it needs the memory of one column at a
 /// time. Indexes built on the cloud no longer hold (DM-10).
 ///
 /// # Errors
@@ -57,6 +57,7 @@ pub fn reorder(cloud: &mut PointCloud, order: &[u32]) -> Result<(), Error> {
     if let Some(places) = &mut places {
         places.reorder(order);
     }
+    let owners = cloud.take_owners().map(|owners| gather(&owners, order));
     cloud.replace_columns(flags, |column| match column.values() {
         Values::U8(v) => gather(v, order).into(),
         Values::I8(v) => gather(v, order).into(),
@@ -71,6 +72,7 @@ pub fn reorder(cloud: &mut PointCloud, order: &[u32]) -> Result<(), Error> {
         Values::Bytes { width, data } => gather_bytes(width, data, order),
     })?;
     cloud.set_source_places(places);
+    cloud.set_owners(owners);
     Ok(())
 }
 

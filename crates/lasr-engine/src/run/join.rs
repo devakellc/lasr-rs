@@ -1,7 +1,7 @@
 //! The points of the units of a loaded chunk as one cloud, in their order
 //! (EN-26).
 
-use lasr_core::{Column, Error, PointCloud, Schema, SourcePlaces};
+use lasr_core::{Column, Error, Owner, PointCloud, Schema, SourcePlaces};
 use rayon::prelude::*;
 
 /// The points from which on the parts that wait are put behind the others: some 20 MiB.
@@ -26,6 +26,7 @@ struct Growing {
     columns: Vec<Column>,
     flags: Vec<u8>,
     places: Option<SourcePlaces>,
+    owners: Option<Vec<Owner>>,
 }
 
 impl Joined {
@@ -68,6 +69,7 @@ impl Joined {
                     columns: first.columns,
                     flags: first.flags,
                     places: first.places,
+                    owners: first.owners,
                 });
                 // Memory that is asked for and not written takes none.
                 all.columns.iter_mut().for_each(|c| c.reserve(room));
@@ -75,12 +77,15 @@ impl Joined {
                 if let Some(places) = &mut all.places {
                     places.reserve(room);
                 }
+                if let Some(owners) = &mut all.owners {
+                    let _ = owners.try_reserve_exact(room);
+                }
                 all
             }
         };
         // Of each column its parts.
         let mut of_columns: Vec<Vec<Column>> = all.columns.iter().map(|_| Vec::new()).collect();
-        let (mut flags, mut places) = (Vec::new(), Vec::new());
+        let (mut flags, mut places, mut owners) = (Vec::new(), Vec::new(), Vec::new());
         for part in parts {
             let part = part.into_parts();
             for (parts, column) in of_columns.iter_mut().zip(part.columns) {
@@ -88,6 +93,7 @@ impl Joined {
             }
             flags.push(part.flags);
             places.push(part.places);
+            owners.push(part.owners);
         }
         let columns = all.columns.par_iter_mut().zip(of_columns);
         columns.for_each(|(column, parts)| {
@@ -104,6 +110,12 @@ impl Joined {
             match (&mut all.places, part) {
                 (Some(places), Some(part)) => places.append(&part),
                 (places, _) => *places = None,
+            }
+        }
+        for part in owners {
+            match (&mut all.owners, part) {
+                (Some(owners), Some(part)) => owners.extend_from_slice(&part),
+                (owners, _) => *owners = None,
             }
         }
     }
@@ -126,8 +138,12 @@ impl Joined {
         if let Some(places) = &mut all.places {
             places.shrink_to_fit();
         }
+        if let Some(owners) = &mut all.owners {
+            owners.shrink_to_fit();
+        }
         let mut cloud = PointCloud::from_columns(all.schema, all.columns, all.flags)?;
         cloud.set_source_places(all.places);
+        cloud.set_owners(all.owners);
         Ok(Some(cloud))
     }
 }
@@ -135,7 +151,7 @@ impl Joined {
 #[cfg(test)]
 mod tests {
     use lasr_core::attribute::canonical;
-    use lasr_core::{Scaling, flags};
+    use lasr_core::{Scaling, Whose, flags};
 
     use super::*;
 
@@ -156,6 +172,9 @@ mod tests {
         let marks = small(2).iter().map(|v| v * flags::BUFFERED).collect();
         let mut cloud = PointCloud::from_columns(schema, columns, marks).unwrap();
         cloud.set_source_places(Some(SourcePlaces::new(of(4), of(5), [one; 2])));
+        let whose = [Whose::Nobody, Whose::Later, Whose::Own, Whose::Earlier];
+        let owners = numbers.map(|v| Owner::new(whose[v % 4], whose[v / 4 % 4]));
+        cloud.set_owners(Some(owners.collect()));
         cloud
     }
 

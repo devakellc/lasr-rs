@@ -8,7 +8,8 @@
 //! `crates/lasr-io/tests/s3/hostile.rs`; for virtual point clouds,
 //! `crates/lasr-io/tests/catalog/hostile.rs`; for the CRS,
 //! `crates/lasr-core/tests/crs_hostile.rs`; for GeoTIFF files,
-//! `crates/lasr-io/tests/geotiff/hostile.rs`; for filters and metrics,
+//! `crates/lasr-io/tests/geotiff/hostile.rs`; for the writer of GeoJSON files,
+//! `crates/lasr-io/tests/geojson/hostile.rs`; for filters and metrics,
 //! `crates/lasr-algo/tests/hostile.rs`; for the JSON of
 //! pipelines, `crates/lasr-engine/tests/pipeline/hostile.rs`).
 //!
@@ -36,6 +37,7 @@ pub mod copc;
 pub mod crs;
 pub mod ept;
 pub mod filter;
+pub mod geojson;
 pub mod geotiff;
 pub mod headers;
 pub mod las;

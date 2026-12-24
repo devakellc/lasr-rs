@@ -384,6 +384,33 @@ pub fn plan_add(
     }
 }
 
+/// The change of a stage that gives points attributes with values of its own: it adds
+/// those that are not there, as an `add_attribute` does (ST-5), and writes over the
+/// others, for the points that it is about.
+///
+/// # Errors
+///
+/// Those of [`plan_add`].
+pub fn plan_give(
+    schema: &Schema,
+    attributes: &[Attribute],
+    every_point: bool,
+    descriptors: Descriptors,
+) -> Result<Change, AttributeError> {
+    let mut all = Change {
+        every_point,
+        ..Change::default()
+    };
+    for attribute in attributes {
+        let change = plan_add(schema, attribute, descriptors)?;
+        if change.added.is_empty() {
+            all.written.push(attribute.name().to_owned());
+        }
+        all.added.extend(change.added);
+    }
+    Ok(all)
+}
+
 /// The change of a `remove_attribute(s)` (ST-6). A name that the points do not
 /// have is passed over; `X`, `Y` and `Z`, which the model of a pipeline
 /// refuses, too.
