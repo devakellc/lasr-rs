@@ -165,12 +165,12 @@ impl File {
     /// of the first is given, whatever arrived first.
     pub(super) fn read_blocks(
         &self,
-        ranges: impl ExactSizeIterator<Item = (u64, u64)>,
+        ranges: &[(u64, u64)],
         mut take: impl FnMut(usize, UnitBytes) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let what = "a strip or tile";
         if ranges.len() == 1 {
-            for (at, len) in ranges {
+            for &(at, len) in ranges {
                 let read = self.read_by(at, len, what, |range| self.source.read(range));
                 take(0, read?.into())?;
             }
@@ -185,7 +185,7 @@ impl File {
                 first = Some((i, e));
             }
         };
-        for (i, (at, len)) in ranges.enumerate() {
+        for (i, &(at, len)) in ranges.iter().enumerate() {
             match at.checked_add(len) {
                 Some(end) if end > self.head.len() as u64 => {
                     asked.push((i, at, len));

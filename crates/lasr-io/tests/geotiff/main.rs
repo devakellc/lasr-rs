@@ -15,6 +15,7 @@
 //!   what it read from them, those of the writer, and files that lie;
 //! - `read_beside`: the CRS in the file `.aux.xml` beside a raster;
 //! - `read_remote`: what a window of a remote raster costs;
+//! - `read_store`: the strips and tiles that are kept between two reads;
 //! - `hostile`: damaged files, through the body of the fuzz target.
 
 // Miri isolates the tests from the file system.
@@ -45,6 +46,7 @@ mod read;
 mod read_beside;
 #[cfg(feature = "remote")]
 mod read_remote;
+mod read_store;
 mod vrt;
 
 use std::io::{self, Cursor};

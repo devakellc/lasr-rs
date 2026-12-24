@@ -5,7 +5,8 @@
 //! opening holds a few bytes for each of the file, and reading a window what
 //! [`GeoTiff::memory`] says, within what the file could unpack to; that the
 //! cells lie somewhere; that a window which lies in one that was read is
-//! read too, with the same cells; and that a remote file gives the same. The file `.aux.xml` in which its CRS may lie
+//! read too, with the same cells; and that a remote file with a store
+//! gives the same. The file `.aux.xml` in which its CRS may lie
 //! has a body of its own, [`beside`].
 //!
 //! It is the body of the target `geotiff_read` of the fuzz package, and it is
@@ -57,17 +58,21 @@ pub fn read(data: &[u8], meter: Meter) -> bool {
     if tiff.memory() > MOST {
         return false;
     }
-    // The same as a remote file, whose strips and tiles are asked for together.
+    // The same as a remote file, whose strips and tiles are asked for together,
+    // with a store for all that a window meets, or for less.
+    let wanted = (tiff.store_for(SIDE, SIDE) / (1 + size as u64 % 3)).min(MOST);
     let far = GeoTiff::open(Arc::new(MemorySource::new(
         Location::parse("https://a.example/fuzzed.tif").expect("a URL"),
         data.to_vec(),
     )))
-    .expect("opened before");
+    .expect("opened before")
+    .with_store(wanted);
+    assert!(far.store_memory() <= wanted);
     let get = |band, rows: &Range<u32>, cols: &Range<u32>| {
         let get = |tiff: &GeoTiff| {
             let mut cells = vec![7.0f32; rows.len() * cols.len()];
             Budget::new(0)
-                .with_fixed(tiff.memory() as usize + (64 << 10))
+                .with_fixed((tiff.memory() + tiff.store_memory()) as usize + (64 << 10))
                 .run(meter, "reading a window", size, || {
                     tiff.read(band, rows.clone(), cols.clone(), &mut cells)
                         .map_err(|e| said(&e))

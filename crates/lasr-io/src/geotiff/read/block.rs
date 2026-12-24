@@ -192,8 +192,8 @@ impl Block {
         }
     }
 
-    /// Undoes the predictor of a row. Returns whether its samples have their
-    /// highest byte first then.
+    /// Undoes the predictor of a row. The samples of predictor 3 have their
+    /// highest byte first then, the others as in the file.
     pub(super) fn unpredict(
         &mut self,
         row: Range<usize>,
@@ -201,18 +201,15 @@ impl Block {
         sample: Sample,
         stride: usize,
         big: bool,
-    ) -> bool {
+    ) {
         let row = &mut self.bytes[row];
         match predictor {
-            2 => {
-                match sample.bytes() {
-                    1 => add::<1>(row, stride, big),
-                    2 => add::<2>(row, stride, big),
-                    4 => add::<4>(row, stride, big),
-                    _ => add::<8>(row, stride, big),
-                }
-                big
-            }
+            2 => match sample.bytes() {
+                1 => add::<1>(row, stride, big),
+                2 => add::<2>(row, stride, big),
+                4 => add::<4>(row, stride, big),
+                _ => add::<8>(row, stride, big),
+            },
             3 => {
                 // The differences of bytes, `stride` apart.
                 for i in stride..row.len() {
@@ -228,14 +225,18 @@ impl Block {
                         *to = from;
                     }
                 }
-                true
             }
-            _ => big,
+            _ => {}
         }
     }
 
-    pub(super) fn line(&self, row: Range<usize>) -> &[u8] {
-        &self.bytes[row]
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// The bytes, which it no longer holds.
+    pub(super) fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.bytes)
     }
 }
 
@@ -374,14 +375,23 @@ impl Sample {
         macro_rules! convert {
             ($t:ty, $none:expr) => {{
                 let none = $none;
-                for (bytes, to) in bytes.chunks(stride).zip(to) {
-                    let (value, _) = bytes.split_first_chunk().expect("a sample for each");
+                let cell = |bytes: &[u8; size_of::<$t>()]| {
                     let value = if big {
-                        <$t>::from_be_bytes(*value)
+                        <$t>::from_be_bytes(*bytes)
                     } else {
-                        <$t>::from_le_bytes(*value)
+                        <$t>::from_le_bytes(*bytes)
                     };
-                    *to = if none(value) { NODATA } else { value as f32 };
+                    if none(value) { NODATA } else { value as f32 }
+                };
+                if stride == size_of::<$t>() {
+                    // The same, in a form that the compiler makes fast.
+                    for (bytes, to) in bytes.as_chunks().0.iter().zip(to) {
+                        *to = cell(bytes);
+                    }
+                    return;
+                }
+                for (bytes, to) in bytes.chunks(stride).zip(to) {
+                    *to = cell(bytes.first_chunk().expect("a sample for each"));
                 }
             }};
         }

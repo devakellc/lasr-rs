@@ -3602,8 +3602,14 @@ decoded once per run even with buffers, saves little (OQ-9).
   gets no more memory for that. A strip or tile that is not compressed is read
   in pieces of 1 MiB, however long it is. Of a remote file, the strips, tiles
   and pieces that a window needs are asked for together, up to 16 MiB at a time,
-  so that IO-10 merges them and asks for the others side by side. Damage is an
-  error that names the file and the strip or tile.
+  so that IO-10 merges them and asks for the others side by side. Strips and
+  tiles that were unpacked can be kept for the reads that follow, by all threads
+  together, up to a number of bytes that the caller gives and counts in the
+  memory of the run; none are without it. One that several threads want at once
+  is unpacked once, and the ones not used for longest go first. Chunks lie side
+  by side, and a strip runs through all of them: kept with the strips that a row
+  of chunks meets, each is unpacked once, and else once for every chunk. Damage
+  is an error that names the file and the strip or tile.
 - **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
   overviews and the resampling methods of lasR.
 
@@ -5619,10 +5625,10 @@ v0.23 did not change how lasR reads EPT tiles.
 
   Opening a GeoTIFF file may hold 128 KiB plus 8 `n`, and taking the CRS from
   the text of the file beside it what a WKT may, and `n` more. Reading a window
-  of it may hold what the reader says of itself, and 64 KiB: the bytes of a
-  strip or tile packed and unpacked, a row, and the tables of the decoder. The
-  target reads windows of 48 by 48 cells, and only where a strip or tile unpacks
-  within 16 MiB in all.
+  of it may hold what the reader says of itself and of its store, and 64 KiB:
+  the bytes of a strip or tile packed and unpacked, a row, and the tables of the
+  decoder. The target reads windows of 48 by 48 cells, and only where a strip or
+  tile unpacks within 16 MiB in all.
 
   An input is at most 256 KiB long, four times what the reader asks for at once,
   and 512 KiB for the LAZ reader: a chunk table longer than the 64 KiB it asks
@@ -8227,6 +8233,9 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
 - QR-12: `tiff` is out and `weezl` is in (D295). `ruzstd` and `weezl` are
   dependencies of `lasr-io` now, each without one of its own.
 - QR-8: the target `geotiff_read` and what its calls may hold.
+- After the review: the no-data values that GDAL takes (V342), a remote window
+  whose strips and tiles are asked for together, and a store of the unpacked
+  ones, which a caller gives a size.
 - After the answers to its questions: a raster without GeoTIFF keys has the CRS
   of the `.aux.xml` beside it (IO-59, D316).
 - New: D295, V337, V338 and V342, OQ-297 to OQ-299.
