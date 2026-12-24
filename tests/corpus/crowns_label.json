@@ -1,0 +1,105 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "617a262c1994"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "3059c8d84d81"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "",
+      "res": 1.0,
+      "uid": "e2d43cb5248c",
+      "window": 1.0
+    },
+    {
+      "algoname": "local_maximum",
+      "connect": "e2d43cb5248c",
+      "filter": [
+        ""
+      ],
+      "min_height": 2.0,
+      "output": "@OUT@/tops.geojson",
+      "uid": "d0c86bdd05c0",
+      "ws": 5.0
+    },
+    {
+      "algoname": "region_growing",
+      "connect1": "e2d43cb5248c",
+      "connect2": "d0c86bdd05c0",
+      "filter": [],
+      "max_cr": 10.0,
+      "output": "@OUT@/crowns.tif",
+      "th_cr": 0.55,
+      "th_seed": 0.45,
+      "th_tree": 2.0,
+      "uid": "8d855d72437a"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "int",
+      "description": "Tree segmentation ID",
+      "filter": [],
+      "name": "tree_id",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "83b38509eabb"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": false,
+      "connect": "8d855d72437a",
+      "filter": [],
+      "operator": "=",
+      "output": "",
+      "store_in_attribute": "tree_id",
+      "uid": "e9fbc33cba4e"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/labels.laz",
+      "uid": "cf77573887c6"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

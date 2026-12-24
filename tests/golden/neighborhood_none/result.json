@@ -1,0 +1,12 @@
+[
+  {
+    "local_maximum": [
+      "@OUT@/tops.geojson"
+    ]
+  },
+  {
+    "neighborhood_metrics": [
+      "@OUT@/metrics.geojson"
+    ]
+  }
+]

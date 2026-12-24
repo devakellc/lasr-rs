@@ -21,7 +21,11 @@ use running::Running;
 use serde_json::Value;
 
 /// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+const NOT_YET: [&str; 3] = [
+    "does not run this stage yet",
+    "is planned for phase 3",
+    "is planned for phase 4",
+];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
 const LEAST: (usize, usize) = (145, 21);
@@ -300,6 +304,12 @@ impl Case<'_> {
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
+                    // P4b-2 brings the comparison of features, and takes this out.
+                    assert!(
+                        file.extension().is_none_or(|e| e != "geojson"),
+                        "{id}: nothing compares the features of {}",
+                        file.display()
+                    );
                     let is_cloud = file.extension().is_some_and(|e| e == "las" || e == "laz");
                     if is_cloud && self.of["expect"]["outcome"] == "ok" {
                         compared += usize::from(self.compare_points(file));

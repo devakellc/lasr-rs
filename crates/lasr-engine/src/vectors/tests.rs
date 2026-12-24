@@ -48,6 +48,8 @@ fn pieces_that_wait_in_the_spill_file_are_numbered_in_their_turn() {
         Ok(())
     });
     assert!(outcome.error.is_none(), "{:?}", outcome.error);
+    // With the spill file, without which Windows does not remove the directory.
+    drop(sink);
     let of_run = merged.file().take().unwrap();
     let named = ReadyFile::of(of_run.writer, 6 * CHUNKS as u64).unwrap();
     named.commit().unwrap();
