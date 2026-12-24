@@ -131,8 +131,9 @@ fn a_piece_that_many_chunks_need_is_decoded_once() {
     }
 }
 
-/// A file without a chunk table is read in one pass, in batches, also when chunks
-/// and an ordered output on one thread wait for each other.
+/// A file without a chunk table is read in one pass, in batches, or in another by a
+/// chunk that a later one is ahead of. With an ordered output, for which chunks wait
+/// too, `shares` reads it.
 #[test]
 fn a_file_without_a_chunk_table_is_read_in_passes() {
     let directory = directory();
@@ -464,10 +465,11 @@ fn each_chunk_holds_an_index_against_the_points_it_is_given() {
     }
 }
 
-/// The same where pieces of many LAZ chunks are decoded whole.
+/// The same where pieces of many LAZ chunks are decoded whole. It needs no fixture:
+/// the name puts it among the long tests that the nightly job runs.
 #[test]
 #[ignore = "takes a minute without optimizations"]
-fn an_index_beside_joined_pieces() {
+fn large_fixtures_an_index_beside_joined_pieces() {
     let [data, reversed] = and_reversed(17_000);
     indexed(&data, 1, &data, true);
     indexed(&data, 1, &reversed, false);

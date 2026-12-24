@@ -528,7 +528,8 @@ def of_runs(part: str, title: str):
                          fields.get("estimated_mib", ""), fields.get("reserved_mib", ""),
                          f"{len(counted)} of {len(runs)}"])
         table(title, ["Who", "Case", "Threads", "Options", "Seconds", "CPU seconds", "Units decoded",
-                      "X and Y alone", "Highest peak, MiB", "Estimated for chunks", "Reserved", "Rounds that count"], rows)
+                      "X and Y first", "Highest peak, MiB", "Estimated for chunks", "Reserved",
+                      "Rounds that count"], rows)
     return show
 
 

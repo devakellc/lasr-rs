@@ -3307,3 +3307,150 @@ what would be fetched without a shared cache.
 ```sh
 cargo test -p lasr-io --test ept -- --ignored --nocapture replay
 ```
+
+## The engine beside lasR (P2a-4h)
+
+The whole engine (`lasr_engine::run`), with a stage that counts the points,
+against lasR's `nothing`, on the four benchmark tiles. **The measurement of
+record is still to be made**: every place marked "to be measured" waits for it,
+and the figures under "Trials" were taken on a machine that a dozen other jobs
+used. They compare variants by units decoded and CPU time, not by wall time.
+
+### How to make it
+
+```sh
+sg docker -c 'tools/bench/engine.sh OUT'
+```
+
+- `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
+  that does not exist yet. The tree must have no changes.
+- It takes about two hours, by an estimate from trials, on the machine of the
+  other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles come
+  first. `PARTS="tile tiles"` runs these alone.
+- It needs that machine alone, docker with the image of `tools/reference`, 5 GB in
+  `/dev/shm` and 15 GB of memory. While others keep more than half a CPU busy it
+  does not begin, nor go on with the next part, and it gives up after ten
+  minutes.
+- A round counts for a table when neither of its processes was disturbed, by the
+  limits of `tools/bench/readers.py`. The tables say how many count. Fewer than
+  five give no verdict: then the machine was not quiet enough.
+- `OUT/tables.md` holds the tables for the places below, `OUT/engine.log` every
+  process, and `OUT/replay.log` the replay of the remote query. The log goes to
+  `tools/bench/results`.
+
+Before anything is timed the script holds the points against lasR's: how many of
+the core and of the buffer, the sums of their coordinates and how many are
+ground. In trials all agreed, for one tile and, on parts of them, for the four by
+file with and without a buffer.
+
+### One tile: QR-1 and QR-2
+
+Commit, date, machine: to be measured. Table: to be measured (`tile`).
+
+- QR-1, loaded: to be measured. The readers alone were 1.27 to 1.82 times as fast
+  as lasR (P1-11).
+- QR-2, X, Y, Z and the classification against all attributes: to be measured.
+- The engine against the readers alone: to be measured. In a trial the joining of
+  the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16 threads.
+
+### Four tiles
+
+Table: to be measured (`tiles`). lasR has an index beside each file for the
+buffer, whose making is not in its time; the engine has none.
+
+### The memory: QR-7
+
+Table: to be measured (`memory`). The highest peak in the trials, with a budget of
+4,096 MiB, was 3,928 MiB: by file, loaded, with a buffer of 20 m and 4 threads,
+where 3,037 were estimated for the chunks and 256 reserved.
+
+### The numbers of D214 and D242
+
+Table: to be measured (`most`). Until then they stay (OQ-219).
+
+### Small chunks, small files, and a chunk beyond the budget
+
+Tables: to be measured (`fine`, `small`, `beyond`).
+
+### QR-4 through the engine
+
+The recording of the remote benchmark query from the local test server, 8 threads,
+chunks with 20 m of buffer, counted on 2026-12-24. The counts do not depend on
+the load of the machine. "16 MiB" bounds the tiles that chunks share, with nothing for
+points that wait and one chunk after the other: which tiles are dropped then
+depends on the order in which they arrive.
+
+| Chunks | Mode | Memory for tiles | Requests for tiles | Bytes | Of the requests, again | Tiles decoded |
+|---|---|---|---|---|---|---|
+| 1 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 4 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 16 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 64 | streaming | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 4 | loaded | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 16 | loaded | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 64 | loaded | default | 1,592 | 390,893,192 (+0.0 %) | 0 | 1,592 |
+| 4 | streaming | 16 MiB, one chunk at a time | 1,614 | 397,095,092 (+1.6 %) | 22 | 1,753 |
+| 16 | streaming | 16 MiB, one chunk at a time | 1,612 | 397,193,006 (+1.6 %) | 20 | 1,986 |
+| 64 | streaming | 16 MiB, one chunk at a time | 1,862 | 453,795,889 (+16.1 %) | 270 | 3,032 |
+| 4 | loaded | 16 MiB, one chunk at a time | 1,614 | 397,095,092 (+1.6 %) | 22 | 1,753 |
+| 16 | loaded | 16 MiB, one chunk at a time | 1,613 | 397,182,820 (+1.6 %) | 21 | 1,986 |
+| 64 | loaded | 16 MiB, one chunk at a time | 1,862 | 453,803,022 (+16.1 %) | 270 | 3,032 |
+
+- At the default limits each tile is asked for once and decoded once, as QR-4 and
+  IO-12 ask.
+- What is asked for again is counted as such: the requests that the server saw
+  beyond the first of each tile are those that the counter gives.
+- With 16 MiB each chunk decodes its tiles itself. The requests are nearly those
+  of the reads alone (P2a-4e): 22, 22 and 282 again.
+- Up to 16 chunks at once, with the same 16 MiB, asked for no tile again: those
+  that run together take a tile before it is dropped.
+
+```sh
+cargo test --release -p lasr-engine --test runs -- --ignored --nocapture replay
+```
+
+### Trials
+
+Units decoded and CPU time, 4 threads on 4 CPUs, budget of 4 GiB where no other
+is named. The tiles hold 3,919 units. "Before" is the engine of P2a-4f.
+
+| Four tiles | Units before | CPU s | Units now | X and Y first | CPU s |
+|---|---|---|---|---|---|
+| By file, buffer 20 m, streaming | 4,992 | 180 | 3,919 | 0 | 152 |
+| By file, buffer 20 m, loaded | 7,208 | 260 | 4,094 | 2,857 | 192 |
+| Grid of 250 m, buffer 10 m, streaming | 7,192 | 287 | 4,500 | 2,938 | 177 |
+| Grid of 250 m, buffer 10 m, loaded | 7,179 | 293 | 4,457 | 2,944 | 193 |
+| Squares of 20 m, buffer 5 m, streaming, 1 GiB | 10,274 | 385 | 6,415 | 4,745 | 305 |
+
+- "Before" of the last row is the present engine without a look.
+- The first row was taken before the look was built, which it does not need.
+
+What a look at X and Y costs, as a part of decoding, on one thread, the best of
+five:
+
+| File | Point format | Of all attributes | Of X, Y, Z and classification |
+|---|---|---|---|
+| a benchmark tile | 6 | 0.40 | 0.69 |
+| the same, converted, without colours | 7 | 0.44 | 0.70 |
+| the same, converted, without colours | 8 | 0.42 | 0.71 |
+| a node of 20,250 points | 7 | 0.47 | 0.67 |
+| `bcts_1.laz` | 1 | no look: X and Y are not stored apart | |
+
+What it gives, CPU seconds of a query on one thread. In the mixed file every piece
+lies everywhere, so that no look spares anything. "Every piece" is a trial
+without the stop after four looks in vain.
+
+| File | Query | Attributes | No look | Every piece | As built |
+|---|---|---|---|---|---|
+| tile, 905 pieces | 2 % | all | 35.7 | 20.1 | 19.8 |
+| tile, 905 pieces | 2 % | few | 21.5 | 17.9 | 17.9 |
+| tile, 905 pieces | 35 % | all | 35.3 | 29.9 | 28.1 |
+| tile, 905 pieces | 35 % | few | 19.5 | 22.0 | 18.2 |
+| mixed, 50 pieces | 2 % | all | 2.72 | 3.84 | 2.90 |
+| mixed, 50 pieces | 2 % | few | 1.53 | 2.58 | 1.69 |
+| mixed, 50 pieces | 35 % | all | 2.74 | 3.74 | 2.92 |
+| mixed, 50 pieces | 35 % | few | 1.52 | 2.56 | 1.66 |
+
+- A chunk beyond its budget: 10 million points loaded as one chunk on 4 threads
+  with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s
+  as built, with peaks of 631 and 633 MiB.
