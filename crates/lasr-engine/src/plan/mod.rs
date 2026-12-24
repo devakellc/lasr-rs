@@ -260,6 +260,16 @@ impl Chunks {
         self.entries.len()
     }
 
+    /// The boxes of the sources that are `noprocess`, in a run by file.
+    pub fn not_asked(&self) -> impl Iterator<Item = BoundingBox> + '_ {
+        let flags = match &self.cut {
+            Cut::File { noprocess } => noprocess.as_deref(),
+            _ => None,
+        };
+        let sources = flags.unwrap_or_default().iter().zip(&self.sources);
+        sources.filter(|(is, _)| **is).map(|(_, s)| s.bounds)
+    }
+
     /// Whether there is no chunk.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()

@@ -400,7 +400,9 @@ fn a_chunk_that_is_stopped_gives_no_scale() {
     let of = |points: &Points| points.raster(both.bounds, both.bounds, 0.5, [5.0, 0.5]);
     let [expected, other] = [of(&fine), of(&both.within(fine.bounds))];
     let found = in_two_ways(&|dir| {
+        // Behind a stage that reads points: else the chunk is no part of the run.
         let stages = json!([
+            {"algoname": "summarise"},
             {"algoname": "stop_if", "condition": "outside_bbox", "xmin": x0 + 1.0,
                 "ymin": y0, "xmax": x1, "ymax": y1},
             stage(0.5, [5.0, 0.5], &dir.text("a.tif")),

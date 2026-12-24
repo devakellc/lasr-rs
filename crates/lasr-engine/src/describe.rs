@@ -398,24 +398,22 @@ pub(crate) fn cells_around(operation: &Operation, res: f64) -> Option<u32> {
     }
 }
 
-/// How many cells beyond the region of a chunk the raster of a filter of cells can have a
-/// value for the points in that region, by all the stages before it (DM-30): as far as
-/// a window reaches, and then each filter. A `spikefree` has none there (D357).
-pub(crate) fn cells_beyond(pipeline: &Pipeline, stage: usize) -> u32 {
+/// By what the raster of a filter of cells can have values beyond the region of a chunk
+/// for the points in it (DM-30): the window of the `rasterize` that its cells come from,
+/// and the cells that this filter and those before it reach. A `spikefree` has no values
+/// there (D357), and counts as one without a window.
+pub(crate) fn beyond(pipeline: &Pipeline, stage: usize) -> (f64, u32) {
     let res = cell(pipeline, stage).unwrap_or_default();
-    let (mut at, mut all) = (Some(stage), 0_u32);
+    let (mut at, mut of_points, mut all) = (Some(stage), res, 0_u32);
     while let Some(stage) = at {
         let operation = pipeline.stages()[stage].operation();
-        all = all.saturating_add(match operation {
-            // Saturates.
-            Operation::Rasterize { res, window, .. } => {
-                ((window - res) / (2.0 * res)).ceil().max(0.0) as u32
-            }
-            _ => cells_around(operation, res).unwrap_or_default(),
-        });
+        if let Operation::Rasterize { window, .. } = operation {
+            of_points = *window;
+        }
+        all = all.saturating_add(cells_around(operation, res).unwrap_or_default());
         at = pipeline.connection(stage);
     }
-    all
+    (of_points, all)
 }
 
 /// What a filter of the cells of a raster of resolution `res` needs, which takes the

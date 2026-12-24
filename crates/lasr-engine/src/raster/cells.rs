@@ -88,6 +88,19 @@ impl Block {
         }
     }
 
+    /// By how many rows or columns this one goes beyond another, on the side where it does
+    /// most.
+    fn beyond(&self, other: &Self) -> u32 {
+        if self.is_empty() || other.is_empty() {
+            return 0;
+        }
+        let along = |a: &Range<u32>, b: &Range<u32>| {
+            let (before, behind) = (b.start.saturating_sub(a.start), a.end.saturating_sub(b.end));
+            before.max(behind)
+        };
+        along(&self.rows, &other.rows).max(along(&self.cols, &other.cols))
+    }
+
     /// The cells of both.
     pub fn shared(&self, other: &Self) -> Self {
         let both = |a: &Range<u32>, b: &Range<u32>| {
@@ -167,7 +180,7 @@ pub(crate) fn grown(b: &BoundingBox, by: f64) -> Result<BoundingBox, Error> {
 }
 
 /// The cells of a merged raster.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct MergedCells {
     grid: Grid,
     /// The box that the grid is over.
@@ -183,6 +196,8 @@ pub struct MergedCells {
     half: f64,
     /// The cells beyond its region that a chunk writes ([`Self::reaching`]).
     reached: u32,
+    /// The regions of `noprocess` sources, in which it writes none of these (D383).
+    left_out: Vec<Block>,
     buffer: Buffer,
     independent: bool,
 }
@@ -226,6 +241,7 @@ impl MergedCells {
             by_query: chunks.by_query(),
             half: half(res, window),
             reached: 0,
+            left_out: Vec::new(),
             buffer: chunks.buffer(),
             independent: independent_files,
         })
@@ -233,41 +249,66 @@ impl MergedCells {
 
     /// The same, of a stage whose chunks write so many cells more around their regions,
     /// for those that lie in the region of no chunk (DM-30): [`gap`](Self::gap) says how
-    /// many are needed. With queries or `independent_files` none are written.
-    #[must_use]
-    pub fn reaching(self, cells: u32) -> Self {
-        Self {
-            reached: cells,
-            ..self
-        }
-    }
-
-    /// How many cells around their regions the chunks have to write so that together
-    /// they write every cell that can have a value, which none has that is more than
-    /// `most` cells from every region.
+    /// many are needed. With queries or `independent_files` none are written, and none
+    /// in the region of a `noprocess` source (D383).
     ///
     /// # Errors
     ///
     /// Those of [`Grid::aligned`].
-    pub fn gap(&self, chunks: &Chunks, most: u32) -> Result<u32, Error> {
-        if most == 0 || self.independent || self.by_query {
-            return Ok(0);
-        }
-        let blocks = self.regions(chunks)?;
-        let size = [self.grid.nrows(), self.grid.ncols()];
-        Ok(gaps::gap(&blocks, size, most))
+    pub fn reaching(self, cells: u32, chunks: &Chunks) -> Result<Self, Error> {
+        let left_out = match cells {
+            0 => Ok(Vec::new()),
+            _ => chunks.not_asked().map(|b| self.region(&b)).collect(),
+        };
+        Ok(Self {
+            reached: cells,
+            left_out: left_out?,
+            ..self
+        })
     }
 
-    /// The cells of the regions of the chunks: the aligned core region of each and what
-    /// DM-29 gives to its closed box.
-    pub(super) fn regions(&self, chunks: &Chunks) -> Result<Vec<Block>, Error> {
+    /// How many cells around their regions the chunks have to write so that together
+    /// they write every cell that can have a value: one that is `reach` cells or less from
+    /// a cell in which a point of a chunk counts, the window of these cells included. The
+    /// regions of `noprocess` sources need none (D383).
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Grid::aligned`].
+    pub fn gap(&self, chunks: &Chunks, reach: u32) -> Result<u32, Error> {
+        if self.independent || self.by_query {
+            return Ok(0);
+        }
+        let mut blocks = self.regions(chunks)?;
+        let mut of_window = 0;
+        if self.half > 0.0 {
+            // The cells of D142: a point on a line can count one farther than `half` says.
+            for (core, region) in self.cores(chunks).zip(&blocks) {
+                of_window = of_window.max(square(&self.grid, self.half, &core?).beyond(region));
+            }
+        }
+        for bounds in chunks.not_asked() {
+            blocks.push(self.region(&bounds)?);
+        }
+        let size = [self.grid.nrows(), self.grid.ncols()];
+        Ok(gaps::gap(&blocks, size, reach.saturating_add(of_window)))
+    }
+
+    /// The boxes of the core regions of the chunks that have one.
+    fn cores(&self, chunks: &Chunks) -> impl Iterator<Item = Result<BoundingBox, Error>> {
         let cores = chunks.iter().filter_map(|chunk| chunk.core().bounds());
-        let of = |core: BoundingBox| {
-            let core = moved_by(self.moved.as_ref(), &core)?;
-            let aligned = Grid::aligned(&core, self.grid.resolution())?;
-            Ok(block_of(&self.grid, &aligned).around(&self.closed(&core)))
-        };
-        cores.map(of).collect()
+        cores.map(|core| moved_by(self.moved.as_ref(), &core))
+    }
+
+    /// The cells of a region: those of its box aligned and what DM-29 gives to the box.
+    fn region(&self, core: &BoundingBox) -> Result<Block, Error> {
+        let aligned = Grid::aligned(core, self.grid.resolution())?;
+        Ok(block_of(&self.grid, &aligned).around(&self.closed(core)))
+    }
+
+    /// The cells of the regions of the chunks.
+    pub(super) fn regions(&self, chunks: &Chunks) -> Result<Vec<Block>, Error> {
+        self.cores(chunks).map(|core| self.region(&core?)).collect()
     }
 
     /// The grid of the raster, whatever the chunks.
@@ -530,6 +571,8 @@ impl MergedCells {
             };
             if !of.is_empty() {
                 parts.reached = Block::clipped(grid, ends(&of.rows), ends(&of.cols));
+                let left_out = self.left_out.iter().map(|b| b.shared(&parts.reached));
+                parts.left_out = left_out.filter(|b| !b.is_empty()).collect();
             }
         }
         Ok(parts)
@@ -675,8 +718,7 @@ impl ChunkCells {
     /// How the chunk writes a cell for a metric that does not stream, or for any
     /// metric in a file of its own; `None` when it does not (DM-30, DM-31).
     pub fn rank(&self, cell: Cell) -> Option<Rank> {
-        let written = self.parts.blocks().iter().any(|b| b.contains(cell));
-        if !written || self.is_blank(cell) {
+        if !self.parts.contains(cell) || self.is_blank(cell) {
             return None;
         }
         Some(if self.ranked && !self.parts.aligned.contains(cell) {
@@ -817,13 +859,19 @@ struct Parts {
     aligned: Block,
     /// Those that DM-29 gives to the points of its closed box.
     closed: Block,
-    /// Those that the window of a point in this box can reach (D142).
+    /// Those that the window of a point in this box can reach (D142), or a filter of
+    /// cells (D356).
     reached: Block,
+    /// The blocks of `reached` that it does not write (D383).
+    left_out: Vec<Block>,
 }
 
 impl Parts {
-    fn blocks(&self) -> [&Block; 3] {
-        [&self.aligned, &self.closed, &self.reached]
+    fn contains(&self, cell: Cell) -> bool {
+        let is_left_out = || self.left_out.iter().any(|b| b.contains(cell));
+        self.aligned.contains(cell)
+            || self.closed.contains(cell)
+            || self.reached.contains(cell) && !is_left_out()
     }
 
     fn hull(&self) -> Block {

@@ -374,6 +374,7 @@ with evidence; the step is named.
 | D355 | The cells that `spikefree`, `focal` and `pit_fill` write behind a matrix | Every cell of the box around the moved region in which they have a value: beside a query that was turned the raster goes on as far as the buffer. The rule of ST-14 would leave holes in what they fill. The documentation of the stages says it. Answers OQ-335 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D356 | The cells between files that `focal` and `pit_fill` reach | The rule of the owner's D142 holds for them too: a chunk of a merged raster also writes the cells that lie in the region of no chunk and that a value of the raster it takes can reach along the whole chain, and reads what these need. It writes only as many around its region as the farthest of them asks for, so that the buffer does not grow where the regions leave no cell out. Not with queries nor with `independent_files` | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D357 | The cells between files of `spikefree` | They have no data in a run of several chunks by file, as in lasR and as with `triangulate`: a triangle can span a gap of any width, and what it is there goes by the points that the chunk has read. A later stage of the chunk finds none there either, so that what `focal` makes of them does not depend on the chunk that writes it | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D383 | A `noprocess` source beside files that `focal` and `pit_fill` filter | Its region counts as one where the cells that lie between files are sought (D356): the filters write nothing in it, and read no wider for it. A `rasterize` with a window keeps to D142 | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -917,16 +918,17 @@ ymax' = round((ymax − r/2) / r) × r + r
     rows from `floor((ymax' − ymax − h) / r)` to
     `floor((ymax' − ymin + h) / r)`, clipped to the grid. Without them, the
     cells between and around the boxes of the files that hold no point, and
-    that only a window reaches, would depend on how the run is cut (V162).
-
+    that only a window reaches, would depend on how the run is cut (V162);
   - for `focal` and `pit_fill`, also the cells around its region of so many rows
     and columns that together the chunks write every cell of the grid, and no
-    more than a value can reach: `h / r` rounded up for the window of a
-    `rasterize`, and the need of each filter of the chain (D356). It is 0 where
-    the regions of the chunks leave no cell out. A gap wider than twice the reach
-    keeps cells that nobody writes, and these have no value in a run of one chunk
-    either. A `spikefree` writes the cells of its region alone, and its window
-    has no data in the cells of no region (D357).
+    more than a value can reach: the cells of the item before this one for the
+    window of a `rasterize`, and as many more as the filters of the chain need
+    (D356). It is 0 where the regions of the chunks leave no cell out. A gap
+    wider than twice the reach keeps cells that nobody writes, and these have no
+    value in a run of one chunk either. The region of a `noprocess` source counts
+    as one of a chunk here, and these cells are not written in it (D383). A
+    `spikefree` writes the cells of its region alone, and its window has no data
+    in the cells of no region (D357).
 
   The last two do not apply to queries: a rectangle or a circle writes the cells
   of its own region, and the chunks that an automatic split makes of a
@@ -8746,8 +8748,6 @@ P3a-3, the reader of GeoTIFF files (2026-12-24), in `lasr_io::geotiff`:
   of the `.aux.xml` beside it (IO-59, D316).
 - New: D295, V337, V338 and V342, OQ-297 to OQ-299.
 
-  points (ST-14, D324). New: V359 and V360.
-
 P3a-5, a raster as a product of its chunk (2026-12-24):
 
 - DM-30 says what the window of a chunk holds for later stages, and which of its
@@ -8762,4 +8762,4 @@ P3b-6, `spikefree`, `focal` and `pit_fill` as stages (2026-12-24):
   names their bands have.
 - DM-30 and FX-15: `focal` and `pit_fill` write the cells between files, and
   read what these need.
-- New: D330, D355 to D357, V367 to V369, V375, OQ-334 and OQ-335.
+- New: D330, D355 to D357, D383, V367 to V369, V375, OQ-334 and OQ-335.

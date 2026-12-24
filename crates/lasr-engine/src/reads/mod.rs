@@ -278,8 +278,8 @@ fn needs(
 
 /// How many cells around the region of each chunk a filter of cells writes into the raster
 /// of a run by file or by grid (DM-30, D356): as many as the cells need that lie in the
-/// region of no chunk, 0 where the regions leave none. They do not go by the buffer, and
-/// are the same when a chunk is split.
+/// region of no chunk nor in that of a `noprocess` source (D383), 0 where these leave
+/// none. They do not go by the buffer, and are the same when a chunk is split.
 fn cells_beyond(
     pipeline: &Pipeline,
     catalog: &Catalog,
@@ -313,8 +313,9 @@ fn cells_beyond(
                 },
             )?),
         };
-        let gap = MergedCells::new(chunks, res, res, false)
-            .and_then(|cells| cells.gap(chunks, describe::cells_beyond(pipeline, index)));
+        let (window, reach) = describe::beyond(pipeline, index);
+        let gap =
+            MergedCells::new(chunks, res, window, false).and_then(|cells| cells.gap(chunks, reach));
         all.push(gap.map_err(|error| ReadError::Stage {
             stage: checks::name(pipeline, index),
             error,

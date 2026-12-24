@@ -222,7 +222,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let independent = plan.pipeline().catalog().independent_files;
         let of_run = || {
             let cells = MergedCells::behind(chunks, moved, res, window, independent)?;
-            Ok::<_, lasr_core::Error>(cells.reaching(plan.cells_beyond(index)))
+            cells.reaching(plan.cells_beyond(index), chunks)
         };
         let windows = match setup.is_taken() {
             true => {

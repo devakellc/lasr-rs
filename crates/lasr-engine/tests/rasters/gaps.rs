@@ -191,6 +191,85 @@ fn a_chain_reaches_into_the_corner_of_an_l() {
     }
 }
 
+/// A point on a line of cells counts in one cell farther than the window of these is wide,
+/// as its coordinates are rounded (D142), and a filter goes on from there.
+#[test]
+fn points_on_the_lines_of_cells_reach_one_farther() {
+    let mut r = Rng(17);
+    let mut farther = 0;
+    for (res, cells) in [(0.1, 3.0), (0.1, 5.0), (0.2, 3.0), (0.2, 5.0)] {
+        for _ in 0..6 {
+            // Edges on lines, and as many cells between the files as nobody reaches.
+            let [x, y] = [0, 1].map(|_| r.below(4000) as f64 * res);
+            let side = 12.0 * res;
+            let of = |x: f64| [x, y, x + side, y + side];
+            let tiles = [of(x), of(x + side + 14.0 * res)].map(|b| tile(&mut r, b, 60));
+            let dir = Dir::new();
+            let files = written(&dir, &tiles);
+            let stages = |dir: &Dir| {
+                json!([
+                    {"algoname": "rasterize", "uid": "r", "res": res, "window": cells * res,
+                        "method": "z_mean"},
+                    {"algoname": "focal", "connect": "r", "size": 3.0 * res,
+                        "output": dir.text("a.tif")},
+                ])
+            };
+            assert!(is_that_of_one(&files, &json!({}), &stages) > 100);
+            let plan = Input::new(&files, &json!({}), &stages(&dir));
+            let width = plan.plan().chunks().buffer().width();
+            let least = ((cells - 1.0) / 2.0 + 1.0) * res;
+            farther += usize::from(width > least);
+        }
+    }
+    assert!(farther > 0);
+}
+
+/// Nothing is written in the tile of a `noprocess` source, and no more is read for it
+/// (D383).
+#[test]
+fn a_source_that_is_not_asked_for_is_no_gap() {
+    let dir = Dir::new();
+    let mut r = Rng(23);
+    let at = |x: f64| [100.0 + x, 200.0, 120.0 + x, 220.0];
+    // The second touches the first, the third is 6 m from it.
+    let tiles = [0.0, 20.0, 46.0].map(|x| tile(&mut r, at(x), 2000));
+    let files = written(&dir, &tiles);
+    let stages = |dir: &Dir| {
+        json!([{"algoname": "rasterize", "uid": "r", "res": 1, "method": "max"},
+            {"algoname": "focal", "connect": "r", "size": 9, "output": dir.text("a.tif")}])
+    };
+    let width = |files: &[String], catalog: Value| {
+        let input = Input::new(files, &catalog, &stages(&dir));
+        input.plan().chunks().buffer().width()
+    };
+    let touching = width(&files[..2], json!({}));
+    assert_eq!(
+        width(&files[..2], json!({"noprocess": [false, true]})),
+        touching
+    );
+    // 6 m lie between the second and the third.
+    let catalog = json!({"noprocess": [false, true, false]});
+    assert!(width(&files, catalog.clone()) > 6.0);
+    let all = run(&files, &json!({}), &stages, 1).image("a.tif");
+    let found = run(&files, &catalog, &stages, 4).image("a.tif");
+    let ncols = found.size[0] as usize;
+    let mut between = 0;
+    for (at, (value, of_all)) in found.bands[0].1.iter().zip(&all.bands[0].1).enumerate() {
+        let x = found.origin[0] + (at % ncols) as f64;
+        if (121.0..139.0).contains(&x) {
+            assert_eq!(*value, NODATA, "{x}");
+        } else if (142.0..145.0).contains(&x) {
+            // The third reaches here, with the values of a run that asks for all.
+            between += usize::from(*value != NODATA);
+            assert!(
+                *value == NODATA || value.to_bits() == of_all.to_bits(),
+                "{x}"
+            );
+        }
+    }
+    assert!(between > 30, "{between}");
+}
+
 /// Where the regions of the chunks leave no cell out, nothing more is read; else as much
 /// as the farthest cell needs, and never more than the filter reaches.
 #[test]
@@ -259,12 +338,11 @@ fn a_surface_has_no_values_between_files() {
             assert!(!is_between || *value == NODATA, "{x}: {value}");
         }
         assert!(data_of(&surface) < data_of(&one.image("s.tif")));
-        // The filter has a value where a cell of the raster that is written is near.
+        // The filter takes the raster as it is written, and nothing from between files.
         let expected = focal_of(&surface, 3.0, "mean");
-        let has = |image: &Image| -> Vec<bool> {
-            image.bands[0].1.iter().map(|v| *v != NODATA).collect()
-        };
-        assert!(has(&focal) == has(&expected));
+        let bits =
+            |image: &Image| -> Vec<u32> { image.bands[0].1.iter().map(|v| v.to_bits()).collect() };
+        assert!(bits(&focal) == bits(&expected));
         assert!(
             before.is_none_or(|before| before == found.files),
             "{threads}"
@@ -277,7 +355,7 @@ fn check(seeds: std::ops::Range<u64>) {
     let (mut with_gap, mut values) = (0, 0);
     for seed in seeds {
         let mut r = Rng(seed);
-        let res = r.pick(&[0.5, 0.7, 1.0, 2.0]);
+        let res = r.pick(&[0.1, 0.2, 0.5, 0.7, 1.0, 2.0]);
         let (mut tiles, mut at) = (Vec::new(), [50.0, 80.0]);
         for _ in 0..2 + r.below(3) {
             let side = [0, 1].map(|_| r.pick(&[4.0, 6.0, 9.3, 14.0]));
@@ -288,7 +366,7 @@ fn check(seeds: std::ops::Range<u64>) {
             at[axis] += side[axis] + r.pick(&[0.0, 0.01, 0.6, 3.0, 6.0, 20.0]);
         }
         let mut chain = vec![json!({"algoname": "rasterize", "uid": "0", "res": res,
-            "window": res * r.pick(&[1.0, 1.0, 2.0, 3.3]),
+            "window": res * r.pick(&[1.0, 2.0, 3.0, 3.3, 5.0]),
             "method": r.pick(&["max", "z_mean", "count"])})];
         for number in 1..2 + r.below(3) {
             let mut stage = match r.below(2) {
