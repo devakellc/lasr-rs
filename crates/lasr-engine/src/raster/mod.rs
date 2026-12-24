@@ -34,4 +34,4 @@ pub use cells::{Block, ChunkCells, FileCells, MergedCells, Moved, Rank};
 pub use cloud::{Cloud, Metrics};
 pub use patch::{Merge, Patch};
 pub use store::{Layout, MIN_MEMORY, STORE_MEMORY, Store, store_memory};
-pub use window::{BandWindow, RasterWindow};
+pub use window::RasterWindow;

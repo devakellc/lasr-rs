@@ -17,16 +17,11 @@ use crate::pipeline::ProductKind;
 /// their [`centre`](RasterView::centre).
 #[derive(Debug)]
 pub struct RasterWindow {
-    bands: Vec<BandWindow>,
-}
-
-/// A band of a [`RasterWindow`].
-#[derive(Debug)]
-pub struct BandWindow {
     cells: ChunkCells,
     /// The cells that hold what a run of one chunk would give them.
     complete: Block,
-    values: Vec<f32>,
+    /// Those of each band, at least one.
+    values: Vec<Vec<f32>>,
 }
 
 impl RasterWindow {
@@ -53,42 +48,13 @@ impl RasterWindow {
             all.absorb(layout, &patch);
             all
         });
-        let bands = all.into_values().map(|values| BandWindow {
+        Self {
             cells: cells.clone(),
             complete: complete.clone(),
-            values,
-        });
-        Self {
-            bands: bands.collect(),
+            values: all.into_values().collect(),
         }
     }
 
-    /// Its bands, at least one.
-    pub fn bands(&self) -> &[BandWindow] {
-        &self.bands
-    }
-}
-
-impl Connectable for RasterWindow {
-    fn kind(&self) -> ProductKind {
-        ProductKind::Raster
-    }
-
-    fn held(&self) -> usize {
-        let values = self.bands.iter().map(|band| band.values.capacity());
-        size_of::<f32>() * values.sum::<usize>()
-    }
-
-    fn raster(&self) -> Option<&dyn RasterView> {
-        self.band(0)
-    }
-
-    fn band(&self, band: usize) -> Option<&dyn RasterView> {
-        self.bands.get(band).map(|band| band as _)
-    }
-}
-
-impl BandWindow {
     /// The place of a cell among the values.
     #[inline]
     fn slot(&self, cell: Cell) -> Option<usize> {
@@ -100,13 +66,33 @@ impl BandWindow {
     }
 }
 
-impl RasterView for BandWindow {
+impl Connectable for RasterWindow {
+    fn kind(&self) -> ProductKind {
+        ProductKind::Raster
+    }
+
+    fn held(&self) -> usize {
+        let values = self.values.iter().map(Vec::capacity);
+        size_of::<f32>() * values.sum::<usize>()
+    }
+
+    fn raster(&self) -> Option<&dyn RasterView> {
+        Some(self)
+    }
+}
+
+impl RasterView for RasterWindow {
+    fn bands(&self) -> usize {
+        self.values.len()
+    }
+
     fn cell(&self, x: f64, y: f64) -> Option<Cell> {
         self.cells.cell(x, y)
     }
 
-    fn value(&self, cell: Cell) -> Option<f32> {
-        let value = self.values[self.slot(cell)?];
+    fn value(&self, band: usize, cell: Cell) -> Option<f32> {
+        let values = &self.values[band];
+        let value = values[self.slot(cell)?];
         // Not of a NaN either.
         (value != NODATA && !value.is_nan()).then_some(value)
     }
@@ -132,7 +118,8 @@ impl RasterView for BandWindow {
         [self.complete.rows.clone(), self.complete.cols.clone()]
     }
 
-    fn copy_block(&self, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+    fn copy_block(&self, band: usize, rows: Range<u32>, cols: Range<u32>, cells: &mut [f32]) {
+        let values = &self.values[band];
         assert_eq!(
             cells.len() as u64,
             rows.len() as u64 * cols.len() as u64,
@@ -155,8 +142,8 @@ impl RasterView for BandWindow {
             row: shared.rows.start,
             col: shared.cols.start,
         };
-        let from = self.slot(from).unwrap_or(self.values.len());
-        let of_here = self.values[from..].chunks(here.cols.len());
+        let from = self.slot(from).unwrap_or(values.len());
+        let of_here = values[from..].chunks(here.cols.len());
         let to = cells.chunks_mut(cols.len());
         let to = to.skip((shared.rows.start - rows.start) as usize);
         for (to, from) in to.zip(of_here).take(shared.rows.len()) {

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 
-use lasr_core::{Cell, NODATA, PointCloud, RasterView};
+use lasr_core::{Cell, NODATA, PointCloud};
 use lasr_engine::engine::{Engine, Execute, Own, Points, StageChunk, StageRun};
 use lasr_engine::output::OutputFiles;
 use lasr_engine::plan;
@@ -87,28 +87,25 @@ fn cells(rows: Range<u32>, cols: Range<u32>) -> impl Iterator<Item = Cell> {
 }
 
 fn window(chunk: &StageChunk<'_>) -> Window {
-    let first = chunk.connected_raster().unwrap();
-    let mut bands: Vec<&dyn RasterView> = Vec::new();
-    while let Some(band) = chunk.connected_band(bands.len()).unwrap() {
-        bands.push(band);
-    }
-    let [rows, cols] = first.complete();
+    let raster = chunk.connected_raster().unwrap();
+    let [rows, cols] = raster.complete();
     let mut window = Window::default();
-    for cell in cells(first.rows(), first.cols()) {
-        let centre = first.centre(cell);
-        assert_eq!(first.cell(centre[0], centre[1]), Some(cell));
-        let values = bands.iter().map(|band| band.value(cell).map(f32::to_bits));
+    for cell in cells(raster.rows(), raster.cols()) {
+        let centre = raster.centre(cell);
+        assert_eq!(raster.cell(centre[0], centre[1]), Some(cell));
+        let values = (0..raster.bands()).map(|band| raster.value(band, cell).map(f32::to_bits));
         let is_complete = rows.contains(&cell.row) && cols.contains(&cell.col);
         let of = (values.collect(), is_complete);
         assert!(window.values.insert(key(centre), of).is_none());
     }
     // The block that a stage copies is what the cells say, also beyond the window.
     let around = |r: Range<u32>| r.start.saturating_sub(2)..r.end + 2;
-    let (rows, cols) = (around(first.rows()), around(first.cols()));
-    for band in bands {
+    let (rows, cols) = (around(raster.rows()), around(raster.cols()));
+    for band in 0..raster.bands() {
         let mut block = vec![1.0; rows.len() * cols.len()];
-        band.copy_block(rows.clone(), cols.clone(), &mut block);
-        let of = cells(rows.clone(), cols.clone()).map(|cell| band.value(cell).unwrap_or(NODATA));
+        raster.copy_block(band, rows.clone(), cols.clone(), &mut block);
+        let of = cells(rows.clone(), cols.clone())
+            .map(|cell| raster.value(band, cell).unwrap_or(NODATA));
         assert!(of.eq(block));
     }
     window
@@ -299,11 +296,11 @@ fn a_raster_behind_a_matrix_is_over_the_moved_points() {
                 let place = raster.centre(cell).map(f64::floor);
                 assert_eq!(place, [x.floor(), y.floor()]);
                 *seen.entry(place.map(|v| v as i64)).or_insert(0.0) += 1.0;
-                assert!(raster.value(cell).is_some());
+                assert!(raster.value(0, cell).is_some());
             }
             for cell in cells(raster.rows(), raster.cols()) {
                 let place = raster.centre(cell).map(|v| v.floor() as i64);
-                assert_eq!(raster.value(cell), seen.get(&place).copied());
+                assert_eq!(raster.value(0, cell), seen.get(&place).copied());
             }
         };
         let engine = Engine::with(&plan, |setup| {

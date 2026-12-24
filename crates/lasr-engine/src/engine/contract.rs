@@ -116,7 +116,10 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// To take one: [`Setup::connection`] tells what the stage is connected to, before the
 /// run. A raster has several makers, each with a type of its own: it is asked for by
 /// [`StageChunk::connected_raster`], as a [`RasterView`], and never by type, and the type
-/// of each maker says how it is one ([`Connectable::raster`]). A triangulation has one
+/// of each maker says how it is one ([`Connectable::raster`]). How many bands it has and
+/// what they are called is known before the run, also to the checks of the plan:
+/// [`Pipeline::bands`](pipeline::Pipeline::bands) of the stage that the connection names,
+/// or of the stage itself for those of the raster that it makes. A triangulation has one
 /// type for all makers, as a matrix has, and [`StageChunk::connected`] gives it. The
 /// product of the run is there in every call, also in a streaming run; that of a chunk
 /// makes the run load its chunks ([`Loads::Connection`](crate::describe::Loads)), and
@@ -145,7 +148,11 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// }
 ///
 /// impl RasterView for OneCell {
-///     fn value(&self, cell: Cell) -> Option<f32> {
+///     fn bands(&self) -> usize {
+///         1
+///     }
+///     fn value(&self, band: usize, cell: Cell) -> Option<f32> {
+///         assert_eq!(band, 0, "a raster without this band");
 ///         self.0.map(|mean| mean as f32).filter(|_| cell == Cell { row: 0, col: 0 })
 ///     }
 ///     // ...
@@ -154,6 +161,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 /// #     fn raster_size(&self) -> [u32; 2] { [1; 2] }
 /// #     fn rows(&self) -> Range<u32> { 0..1 }
 /// #     fn cols(&self) -> Range<u32> { 0..1 }
+/// #     fn complete(&self) -> [Range<u32>; 2] { [0..1, 0..1] }
 /// }
 ///
 /// /// A stage that takes it.
@@ -161,7 +169,7 @@ use crate::runner::{self, Error, Ordered, Pool};
 ///     Points(|chunk: &StageChunk<'_>, points: &mut PointCloud| {
 ///         let raster = chunk.connected_raster()?;
 ///         // ...
-/// #       let _ = (raster.value(Cell { row: 0, col: 0 }), points);
+/// #       let _ = (raster.value(0, Cell { row: 0, col: 0 }), points);
 ///         Ok(())
 ///     })
 /// }
@@ -346,19 +354,11 @@ pub trait Connectable: Any + Send + Sync {
     /// The bytes of memory that it holds.
     fn held(&self) -> usize;
 
-    /// The product as the window of a raster, for a type whose [`kind`](Self::kind) is
-    /// [`ProductKind::Raster`]: every such type gives one, since the stages that take a
-    /// raster read it by [`StageChunk::connected_raster`] alone.
-    fn raster(&self) -> Option<&dyn RasterView> {
-        None
-    }
-
-    /// A band of the raster, from 0, the first of which is that of
-    /// [`raster`](Self::raster); `None` beyond the last. A raster of several bands says
-    /// what they are.
-    fn band(&self, band: usize) -> Option<&dyn RasterView> {
-        self.raster().filter(|_| band == 0)
-    }
+    /// The product as the window of a raster when its [`kind`](Self::kind) is
+    /// [`ProductKind::Raster`], else `None`: the stages that take a raster read it by
+    /// [`StageChunk::connected_raster`] alone, and [`StageChunk::give`] refuses one that
+    /// is `None` here.
+    fn raster(&self) -> Option<&dyn RasterView>;
 }
 
 /// The stage whose product a stage takes.
@@ -646,8 +646,9 @@ impl<'c> StageChunk<'c> {
     ///
     /// # Errors
     ///
-    /// A second one, one of another kind than the stage makes for a chunk, and one
-    /// given from [`Execute::points`]: defects of the stage.
+    /// A second one, one of another kind than the stage makes for a chunk, a raster that
+    /// is none or has other bands than [`Pipeline::bands`](pipeline::Pipeline::bands)
+    /// says, and one given from [`Execute::points`]: defects of the stage.
     pub fn give(&self, product: impl Connectable) -> Result<(), Error> {
         let products = self.products.filter(|_| self.is_giving);
         let slot = products.and_then(|all| all.get(self.stage));
@@ -657,6 +658,19 @@ impl<'c> StageChunk<'c> {
             return Err(Error::Misused(
                 "a stage gives a product that it does not make",
             ));
+        }
+        if product.kind() == ProductKind::Raster {
+            let bands = product
+                .raster()
+                .map(RasterView::bands)
+                .ok_or(Error::Misused(
+                    "a stage gives a raster that cannot be read as one",
+                ))?;
+            if bands != self.pipeline.bands(self.stage).len() {
+                return Err(Error::Misused(
+                    "a stage gives a raster with another number of bands than it makes",
+                ));
+            }
         }
         if !self.pipeline.is_taken(self.stage) {
             return Ok(());
@@ -686,24 +700,13 @@ impl<'c> StageChunk<'c> {
     ///
     /// # Errors
     ///
-    /// The stage has no `connect`, asks before the product is there, or its maker gave
-    /// what is no raster: a defect of lasr-rs.
+    /// The stage has no `connect`, asks before the product is there, or takes one of
+    /// another kind: a defect of lasr-rs.
     pub fn connected_raster(&self) -> Result<&'c dyn RasterView, Error> {
         let raster = self.taken()?.raster();
         raster.ok_or(Error::Misused(
             "a stage takes a product that is no raster as one",
         ))
-    }
-
-    /// A band of the raster that the stage takes, from 0; `None` beyond the last: for a
-    /// stage that works on each, as `focal` does (ST-10).
-    ///
-    /// # Errors
-    ///
-    /// Those of [`connected_raster`](Self::connected_raster).
-    pub fn connected_band(&self, band: usize) -> Result<Option<&'c dyn RasterView>, Error> {
-        self.connected_raster()?;
-        Ok(self.taken()?.band(band))
     }
 
     /// The product that the stage takes.
