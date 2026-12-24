@@ -3008,7 +3008,7 @@ cheap. The owner chose both on 2026-12-22 (D80, D81).
   whether 5 % of refusals let pass is within what it accepts is not known, nor
   whether 64 requests in flight are welcome.
 - One in twenty and three intervals are a first setting. The plan's note for
-  P2b-4 says what a real host has to show, and two refinements of the reviewer
+  P2b-4b says what a real host has to show, and two refinements of the reviewer
   that were only simulated.
 
 ### The rule as built

@@ -139,7 +139,7 @@ GitHub Actions on `devakellc/lasr-rs`.
   arm64 and Windows x86-64, with and without the default features; a compile
   check for Linux arm64 without the `remote` feature; `cargo deny`. The build
   for Linux arm64 with `remote`, whose TLS crypto provider is native code, is
-  checked at each release (P2b-4, QR-9).
+  checked at each release (P2b-4a, QR-9).
 - The repository is public since 2026-12-24, and the standard runners of GitHub
   cost a public one nothing, so that only the time counts: the tests of each
   system run in parts side by side, which `tools/ci/tests.py` cuts by how long
@@ -243,11 +243,11 @@ counts that match lasR and PDAL. `lasr info` works.
 | P1-11 | `lasr info`, `lasr version` and a reader-level benchmark harness | CL-3, CL-4, QR-1, QR-2 | `lasr info --json` gives the fields of CL-4 for every fixture; its golden files are this project's own, reviewed when committed, and their counts, bounds, scales and offsets agree with `pdal info` in the image. `lasr version` prints what CL-3 says. QR-1 and QR-2 are measured with the harness and recorded. Delivered in four pull requests. The first half (branch `p1-11a-info`, pull request 23) meets: `lasr version`, whose commit is that of the golden files (`version_names_the_program_and_the_reference`); `lasr info`, with and without `--json`, for LAS, LAZ and COPC files, directories and VPC files, with the exit statuses of CL-1 and the streams of CL-2 (D101, D102), each file opened once; a golden file for each of the 86 fixtures of `tests/data` that can be opened, for two directories, and for the nine sources of the data directory (`tests/golden/info`), and a test that names the seven that are refused, each with the reason and a part of its message, and fails on a file of `tests/data` that is in no list (`every_fixture_has_a_golden_file_or_a_reason`); `run.sh info`, in the nightly job, in which the kind, version, point format, count, bounds, scales, offsets, records, EPSG codes and unit name of the files of these golden files agree with `pdal info`, bounds to the 10 digits PDAL prints and to the bit with the header, read apart; the harness, `crates/lasr-io/examples/readers`, whose modes, threads, batches and checks a test runs on small fixtures (`tests/readers_harness.rs`), and `tools/bench/readers.sh`, which runs it beside lasR as P1-0 did, tried on small files only. A VPC whose hrefs are URLs is read already, each file with one request (`the_remote_files_of_a_vpc_are_read_once`). The second half (branch `p1-11b-info-remote`, pull request 43) meets: LAS, LAZ and COPC files, a VPC and an EPT dataset over HTTP and on S3, which give in JSON and in text what they give on disk, with one request for each file read (`every_kind_of_source_gives_what_it_gives_on_disk`); the report on the readable sources beside those that cannot be read, in the form of CL-4 (D104, D150, D164), beside a header that makes a reader panic (D173), beside a directory that is not there or cannot be listed (D167), and beside a server that does not answer, which is given up after 3 files, as is one that redirects to such a server (D168, D170; `crates/lasr-cli/tests/info_remote.rs`, `info.rs`, and `catalog/readable.rs` of lasr-io); and that no query string, credential or hidden name reaches either stream. P1-11c (pull request 48) prepared the measurement of QR-1 and QR-2 on the machine at AWS. The record (branch `p1-11d-record`, pull request 52; section P1-11 of `docs/benchmarks.md`): both are met at 1, 4, 8 and 16 threads, the readers loading the tile 1.27, 1.30, 1.44 and 1.82 times as fast as lasR, and a pruned load being 1.67 to 1.71 times as fast as a whole one, with every round counting. Done 2026-12-23 |
 | P1-12 | Close what an audit of phase 1 found open: small gaps in the tests, and the texts | VF-4, VF-6, IO-4 | The points that the readers of COPC and EPT give are written as LAS and LAZ and read again, with the records that IO-23 keeps, which completes the round trip of VF-4 at the level of sources (`crates/lasr-io/tests/las/writer_sources.rs`). A test holds the default of each setting of the remote stack to the number of the specification, and does not compile once a setting is added without one (`the_defaults_are_those_of_the_specification`). A job of the nightly workflow, `public-server`, runs the test of P1-5 that reads from a public server, which no job ran. The `Debug` of a location shows neither a password nor a signature. What the last reviews of P1-9e and P1-11b found untested has a test. D183, D185 and D188 are recorded, and so are the date and the pull request of each package of phase 1; notes that waited for another package say what it built. Branch `p1-12-close-phase-1`. Done 2026-12-23, pull request 51 |
 
-The open question that phase 1 leaves to P2b-4:
+The open question that phase 1 leaves to P2b-4b:
 
 | Question | Package | What the package does until it is answered |
 |---|---|---|
-| OQ-6 | P1-5, for the defaults only | Builds IO-6 and IO-10 with the values of the specification as settings and tests them against the local server; P2b-4 confirms them on a second host |
+| OQ-6 | P1-5, for the defaults only | Builds IO-6 and IO-10 with the values of the specification as settings and tests them against the local server; P2b-4b confirms them on a second host |
 
 What P1-5 part 1 leaves to the packages that build on it:
 
@@ -348,7 +348,7 @@ What P1-9 leaves:
   waited for, since one that is read shows that the server gives files (IO-45).
   A read given up ends with `Error::Cancelled`, for which `Error::concerns_run`
   is true: a reader that skips missing units (IO-17) must drop it, or it would
-  end a run that goes on. A request in flight ends by itself (D169); P2b-4
+  end a run that goes on. A request in flight ends by itself (D169); P2b-4b
   looks at that again.
 - Remote headers that bring few bytes, or late, at which the rule of the limit
   was slow until P1-5c: `docs/benchmarks.md` has the cases, and `cargo test
@@ -661,7 +661,7 @@ What P1-5 part 2 leaves to the packages that build on it:
   reading, P1-5d). No panic is involved, so the guard of D130 does not cover
   it. A worker kept from taking a job while it is the only one that could
   watch would; it is not built.
-- P2b-4. D80 and D81 rest on a simulation and a local server; one in twenty
+- P2b-4b. D80 and D81 rest on a simulation and a local server; one in twenty
   (`failure_percent`) and three intervals are a first setting. The comparison
   can be run again, with rule E, the runner-up G'w and fixed limits beside the
   rule: `crates/lasr-io/src/scheduler/compare.rs` says how, and
@@ -677,7 +677,7 @@ What P1-5 part 2 leaves to the packages that build on it:
   `--allow-missing` and some objects that are absent or refused, which are
   answers: the limit must not fall. An object that always gets a 500 ends such
   a run now (D149), and is no longer part of this one.
-- P2b-4, two refinements of the reviewer of P1-5c, simulated only and not
+- P2b-4b, two refinements of the reviewer of P1-5c, simulated only and not
   built, to be tried with those runs. Judge the failures over the last 40
   requests or three intervals, whichever is more, and forget them after a
   halving: at 4 % refused, 267 s instead of 560 s, but 20 of 6,000 drawn
@@ -686,12 +686,12 @@ What P1-5 part 2 leaves to the packages that build on it:
   for small reads with broken objects among them, which it cures, but 25 drawn
   workloads instead of 11. Since D149 a run ends at the first broken object, so
   that it helps only with reads that succeed on a later attempt.
-- P2b-4, a third, from the review of the rule as built: at least two failures
+- P2b-4b, a third, from the review of the rule as built: at least two failures
   before the limit is halved or a raise taken back. In a small run a single
   refusal among fewer than 20 answers halves it: 300 tiles with 8 refusals took
   24.8 s, measured, about 4 s at a fixed 64. It helped in some small runs in the
   simulation, and is not built.
-- P2b-4, on the same hosts: how long requests of metadata that nobody waits for
+- P2b-4b, on the same hosts: how long requests of metadata that nobody waits for
   any more stay in flight, and whether a read waits for their places (D169). A
   server that never answers holds one for 30 to 80 s with the defaults. How many
   places they hold belongs to that look: each reader that comes and goes while a
@@ -699,7 +699,7 @@ What P1-5 part 2 leaves to the packages that build on it:
   servers show that this matters, the owner is asked again, with option (c) of
   OQ-120: such a request is closed when it has not ended after some seconds, for
   which the client needs a way to end one request.
-- P2b-4 too: one limit serves every host. A host at 16 KiB/s with 20 tiles
+- P2b-4b too: one limit serves every host. A host at 16 KiB/s with 20 tiles
   beside a fast one with 2,000 had 15 bodies cut, with every rule tried, and
   no read failed (simulated). Whether that asks for a limit per host is for
   the owner, on what the second host shows.
@@ -1187,7 +1187,8 @@ only when the input heights are already normalised, which needs phase 3.
 | P2b-1 | Raster model and store: grid of a run, windows, masks, merging of shared cells | DM-27, DM-30 to DM-33, IO-57 | The grid of a raster window (DM-30) follows lasR's `Raster::set_chunk`: it is not `Grid::aligned` (P1-1) of an aligned box, which aligning again grows by a cell. At a resolution of 7 m, which does not divide the tile edges, the raster of the `bcts` tiles and of the benchmark tiles equals the raster of the same points in one chunk, for `max`, `min`, `count` and `mean`. The circular cases give lasR's cells at buffer 0 and at buffer 10. A chunk writes the cells of DM-30: with a window of 3 cells the rasters of the L-shape by file and by grid are that of one chunk (D142), a rectangle query that is split gives the raster of the same query unsplit and nothing outside its region, a point exactly at the end of the need counts at a resolution of 0.2 (EN-15), a circle is masked for `count` as for `z_mean`, and `independent_files` writes no cell that only a window reaches and keeps the value of an aligned core region over one of a closed box, whatever the order (DM-32). The store works from a scratch file within its memory limit Corpus cases: `rasterize_circles_buffer` and `rasterize_circles_buffer0`, `rasterize_circle_edge` and `rasterize_circle_covering` (DM-27, DM-31, D23: the grid of the whole circle; no mask for a circle that holds its clipped box), `rasterize_l_shape` and `rasterize_l_shape_negative` (V21: the cell of a point on the edge of a box, beside no other tile, DM-30), `rasterize_l_shape_query_edge` (DM-29: a buffer point on the outer line of a query's raster is not in its last row: 36.5, not 48.4), `rasterize_scales_chunks` (V8, V160, D136: the cell of the source's coordinate; the raster in chunks equals the one in one chunk), `rasterize_grid_chunks_streaming` (V1, V8, V21), `rasterize_cell_lines_*`, `rasterize_negative`, `rasterize_bcts_max_1m` (V21: 16 cells) |
 | P2b-2 | GeoTIFF writer and VRT | IO-55, IO-56, IO-58 | GDAL, with `GTIFF_REPORT_COMPD_CS=YES` (without it GDAL 3.8 reports keys 3072 and 4096 as a projected CRS alone), reads back the same values, the CRS in each of the three forms of IO-56, the band names and the no-data value. A file with omitted tiles and a BigTIFF file read correctly. Files are the same bytes for every thread count Corpus cases: `rasterize_vrt`, `rasterize_vrt_empty` and `rasterize_per_chunk_empty` (V34), `rasterize_per_chunk`, `rasterize_tags`, `stop_if_streaming_rasterize` (V18, EN-47), the `crs_*` cases for the CRS of rasters, among them `crs_wkt2_compound_root_code`, whose keys are those of the part codes of D29, 28992 and 5709 (D31, V65) |
 | P2b-3 | `rasterize` with metrics | FX-13 to FX-15, ST-8 | Rasters equal lasR's cell for cell for `max`, `min` and `count`, and within 1e-5 relative for the other metrics, on the cases where lasR's result does not depend on V8 or V21; the other cases are compared with the single-chunk run. The buffer of a window is that of D138 and D142: with cells of 1 m, a window of 3 m and an edge between chunks at 1.25, a `z_mean` whose cell from 1 to 2 is 30 in one chunk is 30 in two, not the 10 that a buffer counted from the core region gives when a point at 2.5 is missed; the same with the edge on each of the four sides, on a cell line, at negative coordinates, and in the files written per chunk Corpus cases: `rasterize_metrics`, `rasterize_all_metrics`, `rasterize_metrics_sparse`, `rasterize_window`, `rasterize_window_whole`, `rasterize_window_chunks` (V161: the three chunks agree with `rasterize_window_whole`), `rasterize_l_shape_window`, `rasterize_l_shape_negative_window` and `rasterize_l_shape_window_whole` (V21, V161, V162: by file, `rasterize_l_shape_window` equals `rasterize_l_shape_window_whole` in every cell, the five that only a window reaches and lasR leaves empty included, which a planner without D142 leaves empty too), `rasterize_l_shape_window_chunks` (the same by grid, two such cells), `rasterize_l_shape_negative_window_whole` (what `rasterize_l_shape_negative_window` must equal), `rasterize_l_shape_window_queries` (lasR's cells, none outside the rectangles), `rasterize_default_value`, `rasterize_streaming_metrics`, `rasterize_dsm`, `rasterize_extrabytes_filter`, `rasterize_streaming_filter` |
-| P2b-4 | Benchmarks, documentation, release | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6) and settles what D80 and D81 left open on the limit of IO-6, by the six runs and the two refinements of the note on P2b-4 below the table of phase 1, before version 0.1.0. The release build for Linux arm64 with the `remote` feature is checked (QR-9). The README covers installation and running a pipeline; a reference describes the JSON format for pipelines written by hand and the supported stages. Binaries are built for the supported platforms, with the license texts of the dependencies and a changelog. Version 0.1.0 is tagged A release binary built with the `remote` feature carries the third-party notices of its dependencies, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13) |
+| P2b-4a | What a release needs besides the measurements: the reference of the JSON of a pipeline, installation, licenses, the workflow of the releases | QR-9, D13 | `docs/pipelines.md` describes the JSON for pipelines written by hand and each stage that runs, and the README installation and a first pipeline; a test runs every example of both and fails when a stage has no section. `lasr version --licenses` prints the third-party notices of the binary, the text of CDLA-Permissive-2.0 for the bundled root certificates included (D13), and continuous integration fails when they are stale. A workflow builds, starts and packs the binaries of the four platforms with the `remote` feature, Linux arm64 among them (QR-9), with licenses, a changelog and checksums, and ends in a draft release. Done 2026-12-24 |
+| P2b-4b | Benchmarks and the release itself | QR-3, QR-5 to QR-7, VF-5 | The tile benchmark and the remote benchmark are recorded against lasR. The remote benchmark also runs at default settings on a second host that the owner names, which confirms or changes the defaults of the I/O scheduler (OQ-6) and settles what D80 and D81 left open on the limit of IO-6, by the six runs and the two refinements of the note on P2b-4b below the table of phase 1, before version 0.1.0. The version is set to 0.1.0, the changelog names `rasterize` and the date, and version 0.1.0 is tagged; the owner publishes the draft that the workflow makes |
 
 **Exit.** Every phase 2 stage passes conformance. QR-3 to QR-7 pass, or each
 miss has a recorded decision. Version 0.1.0 exists.
@@ -1340,14 +1341,14 @@ exits.
 | CL-1, CL-2 | P2a-8 |
 | CL-3, CL-4 | P1-11 |
 | QR-1, QR-2 | P1-11 |
-| QR-3, QR-5 to QR-7 | P2b-4 |
+| QR-3, QR-5 to QR-7 | P2b-4b |
 | QR-8 | Each parser's work package |
 | QR-9 to QR-12, QR-14, QR-15 | P0-1 |
 | QR-13 | Phase 3b |
 | VF-1, VF-2 | P0-2 |
 | VF-3 | P2a-6 |
 | VF-4 | Exits of phases 1, 2a and 2b |
-| VF-5 | P2b-4 |
+| VF-5 | P2b-4b |
 | VF-6 | P1-5; the replay of recorded traffic: P2a-4 |
 | VF-7 | P0-3 |
 | BN-1 | Phase 6 |
