@@ -332,8 +332,9 @@ or `pit_fill <lap_size> <thr_lap> <thr_spk> <med_size> <dil_radius>`.
 and those that lasR makes in each case, little-endian `f32`, no data −9999.
 
 The tier 1 test is `golden_files_of_lasr` of
-`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the bit,
-but for the windows that lasR shrinks (V295) and the 141 cells of V310.
+`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
+bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
+141 cells of V310.
 
 ## The fixtures as PDAL reads them
 

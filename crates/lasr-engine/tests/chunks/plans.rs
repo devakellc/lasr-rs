@@ -244,8 +244,40 @@ fn gps_times_of_two_encodings() {
         merged.contains("adjusted.las") && merged.contains("week.las"),
         "{merged}"
     );
+    assert!(
+        merged.contains("`gps_time_type` of `write_las`"),
+        "{merged}"
+    );
     let one = refusal(&of(json!({"chunk": 1e4}), json!([las("/nowhere/*.las")])));
     assert!(one.contains("the file of the chunk"), "{one}");
+
+    // What the user states is that of all, whichever comes first (D140); of the
+    // stage that states it alone.
+    let [adjusted, week] = files.clone();
+    for files in [[adjusted.clone(), week.clone()], [week, adjusted]] {
+        for value in ["week", "adjusted"] {
+            for (catalog, output) in [
+                (json!({}), "/nowhere/o.las"),
+                (json!({"chunk": 1e4}), "/nowhere/*.las"),
+            ] {
+                let stated = json!({"algoname": "write_las", "output": output,
+                    "gps_time_type": value});
+                let run = |stages| run(&files, catalog.clone(), json!({}), stages);
+                assert_eq!(run(json!([stated])).plan().warnings(), []);
+                let other = output.replace("nowhere", "elsewhere");
+                let error = refusal(&run(json!([stated, las(&other)])));
+                assert!(
+                    error.contains("stage 4") && error.contains("two encodings"),
+                    "{error}"
+                );
+                let error = refusal(&run(json!([las(&other), stated])));
+                assert!(
+                    error.contains("stage 3") && error.contains("two encodings"),
+                    "{error}"
+                );
+            }
+        }
+    }
 
     let planned = |catalog: Value, stages: Value| {
         let run = of(catalog, stages);
@@ -517,7 +549,7 @@ fn octree(points: &[[f64; 3]], half: f64) -> Value {
 /// octree (EN-13): for chunks above a million points kept is right to 10 %.
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
-fn large_fixtures_estimates_of_an_octree() {
+fn large_fixtures_benchmark_estimates_of_an_octree() {
     let data = std::env::var("LASR_RS_DATA").expect("LASR_RS_DATA");
     let path = Path::new(&data).join("benchmark/USGS_LPC_CA_NorthCoastRanges_B23_502379.laz");
     let source = std::sync::Arc::new(LocalFile::open(path).unwrap());

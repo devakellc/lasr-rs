@@ -20,13 +20,13 @@
 //! read the count that their chunk table allows (IO-24), which is lasR's for
 //! one of them and not for the other (V27).
 
-use lasr_core::attribute::canonical;
 use lasr_core::cloud::PointCloud;
 use lasr_core::crs::{Crs, LASF_PROJECTION};
 use lasr_core::flags::Flag;
 use lasr_io::las::LasFile;
 use serde_json::Value;
 
+pub(super) use super::files::{extra_bytes, is_canonical};
 use super::golden::{self, Case, Digest};
 use super::{open, read_all, try_open};
 
@@ -243,49 +243,6 @@ fn compare_summary(case: &Case, inputs: &[Input], problems: &mut Vec<String>) {
             }
         }
     }
-}
-
-/// The canonical attributes of DM-2: what is not one of them in a schema
-/// read from a LAS file comes from its extra bytes.
-pub(super) fn is_canonical(name: &str) -> bool {
-    use canonical::*;
-    [X, Y, Z].contains(&name)
-        || [
-            INTENSITY,
-            RETURN_NUMBER,
-            NUMBER_OF_RETURNS,
-            CLASSIFICATION,
-            USER_DATA,
-            SCAN_ANGLE,
-            POINT_SOURCE_ID,
-            GPS_TIME,
-            SCANNER_CHANNEL,
-            R,
-            G,
-            B,
-            NIR,
-        ]
-        .iter()
-        .any(|a| a.name() == name)
-}
-
-/// The extra bytes of each record, rebuilt from the columns of the
-/// extra-bytes attributes in schema order: typed values little-endian,
-/// opaque bytes as read.
-pub(super) fn extra_bytes(cloud: &PointCloud) -> Vec<Vec<u8>> {
-    let mut records = vec![Vec::new(); cloud.len()];
-    for (i, attribute) in cloud.schema().attributes().iter().enumerate() {
-        if is_canonical(attribute.name()) {
-            continue;
-        }
-        let column = &cloud.columns()[i];
-        let width = attribute.storage().size();
-        let bytes = column.as_bytes();
-        for (p, record) in records.iter_mut().enumerate() {
-            record.extend_from_slice(&bytes[p * width..(p + 1) * width]);
-        }
-    }
-    records
 }
 
 /// A point cloud lasR wrote from `input`, against its summary.

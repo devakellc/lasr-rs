@@ -182,6 +182,8 @@ impl Made {
             extended_source: false,
             single_source: true,
             timed_sources: &[],
+            most_points: None,
+            changed: &[],
         };
         LasPlan::new(options, &content).unwrap_or_else(|e| panic!("{e}"))
     }

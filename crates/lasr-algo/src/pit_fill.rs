@@ -1,8 +1,8 @@
 //! `pit_fill`: a canopy height model without its cavities and spikes (ST-22).
 //!
-//! Ported from `chm_prep` by Benoît St-Onge, Geophoton inc.
-//! (<https://github.com/Geophoton-inc/cavity_fill_v_3>, version of 2 October
-//! 2023, GNU General Public License), as lasR holds it with the no-data
+//! Ported from `chm_prep` by Benoît St-Onge, Geophoton inc. (version of 2
+//! October 2023, GNU General Public License,
+//! <https://github.com/Geophoton-inc/chm_prep>), as lasR holds it with the no-data
 //! values that Jean-Romain Roussel added: `src/vendor/geophoton/chm_prep.cpp`
 //! and `src/LASRstages/pitfill.cpp` of lasR, commit `c16f7aa9` (`v0.23`,
 //! GPL-3.0). The algorithm is that of St-Onge, B., 2008, Methods for improving
@@ -108,14 +108,16 @@ impl Parameters {
         })
     }
 
-    /// How many cells beyond a cell its result depends on, in each direction:
-    /// the margin that a part of a raster needs for the results of the whole
+    /// How many cells beyond a cell its result depends on at most, in each
+    /// direction: the margin that a part of a raster needs for the results of the whole
     /// (EN-15). 23 for the default.
     ///
     /// The median reaches half its window; a value to fill with, 20 cells from
     /// there; what makes that cell a cavity, the radius of the growth; and its
     /// Laplacian half its window and, for an odd one, a cell more, since the
-    /// first cell whose window fits is left out.
+    /// first cell whose window fits is left out. An even `med_size` with an odd
+    /// `lap_size` needs a cell less, since the one reaches farther to the south
+    /// and east and the other to the north and west.
     pub fn reach(&self) -> u32 {
         (self.med_size / 2)
             .saturating_add(SEARCH as u32)

@@ -94,7 +94,7 @@ INPUTS = (
     ("holes", made_holes,
      focal(1, 0.5) + focal(5, 1) + focal(0.6, 0.1) + focal(1.4, 0.1)
      + focal(0.45, 0.1, ("max",)) + focal(0.3, 0.1) + focal(0.44, 0.1, ("max",))
-     + focal(1.5, 1, ("mean",)) + focal(100, 1, ("mean", "median"))
+     + focal(0, 1, ("max",)) + focal(1.5, 1, ("mean",)) + focal(100, 1, ("mean", "median"))
      # Every cell but those of the last row and column is a cavity.
      + pit_fill(*VARIANTS, (1, -1, -2, 3, 0),
                 # Only a cell without data makes such a Laplacian.

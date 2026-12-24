@@ -318,7 +318,9 @@ pub fn summarise(zwbin: f64, iwbin: f64, metrics: &[&str], filter: &[&str]) -> R
 }
 
 /// Writes LAS or LAZ files (ST-9). lasR writes no buffer point, and chooses
-/// the version and the format when they are not given.
+/// the version and the format when they are not given. The encoding of the GPS
+/// times is what the headers of the sources say: `gps_time_type` (D140), which
+/// lasR does not have, is a key of the JSON alone.
 ///
 /// # Errors
 ///
@@ -336,6 +338,7 @@ pub fn write_las(
         keep_buffer,
         version,
         pdrf,
+        gps_time_type: None,
     };
     Stage::new(operation, owned(filter), ofile)
 }

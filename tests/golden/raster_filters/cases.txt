@@ -50,6 +50,7 @@ focal sum 0.3 0.1
 focal min 0.3 0.1
 focal max 0.3 0.1
 focal max 0.44 0.1
+focal max 0 1
 focal mean 1.5 1
 focal mean 100 1
 focal median 100 1

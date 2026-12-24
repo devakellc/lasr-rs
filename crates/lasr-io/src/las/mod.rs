@@ -50,5 +50,5 @@ pub use laz::Unit;
 pub use records::{MAX_EVLR_BYTES, MAX_EVLRS, MAX_VLR_BYTES};
 pub use region::Region;
 pub use writer::{
-    LasContent, LasOptions, LasPlan, LasWriter, Piece, RUN_POINTS, Run, TimedSource, Written,
+    LasContent, LasOptions, LasPlan, LasWriter, Mark, Piece, RUN_POINTS, Run, TimedSource, Written,
 };

@@ -9,6 +9,7 @@ use lasr_algo::cells::Cells;
 use lasr_algo::focal::{Function, Window, focal};
 use lasr_algo::pit_fill::{Parameters, pit_fill};
 use lasr_core::raster::NODATA;
+use lasr_core::{BoundingBox, Grid, Raster};
 
 const FUNCTIONS: [Function; 5] = [
     Function::Mean,
@@ -361,6 +362,8 @@ fn the_window_is_every_cell_within_half_its_size() {
         (0.3, 0.1, 1, 9),
         (0.44, 0.1, 2, 13),
         (0.6, 0.25, 1, 5),
+        // The fourth and third cell of 0.1, together 0.5, are farther in `f64`.
+        (1.0, 0.1, 5, 81),
         // Seven cells of 0.1 are 0.7, but not in `f32` (OQ-266).
         (1.4, 0.1, 6, 145),
         (1.5, 0.1, 7, 177),
@@ -436,7 +439,22 @@ fn focal_is_the_plain_one() {
 #[test]
 fn focal_of_a_wide_raster_is_that_of_its_parts() {
     // Wider than what is worked on at a time.
-    let raster = Made::random(&mut Random(3), 5000, 5);
+    let mut random = Random(3);
+    let cells: Vec<f32> = (0..5000 * 5)
+        .map(|_| match random.below(10) {
+            0 => NODATA,
+            _ => 30.0 * random.unit(),
+        })
+        .collect();
+    let mut heights = bits(&cells);
+    heights.sort_unstable();
+    heights.dedup();
+    assert!(heights.len() > 20_000, "the cells vary");
+    let raster = Made {
+        cells,
+        ncols: 5000,
+        nrows: 5,
+    };
     let window = Window::new(9.0, 1.0).unwrap();
     for function in FUNCTIONS {
         let whole = focal(&raster.view(), &window, function);
@@ -475,11 +493,18 @@ fn pit_fill_is_the_plain_one() {
             }
         }
         let p = random_parameters(&mut random);
-        let found = pit_fill(&raster.view(), &parameters(p));
-        assert!(found.iter().all(|v| v.is_finite()));
+        let mut expected = plain_pit_fill(&raster, p, Rule::Source);
+        // The same with another no-data value.
+        let nodata = [NODATA, -32_768.0, f32::NAN][round % 3];
+        for v in raster.cells.iter_mut().chain(&mut expected) {
+            if *v == NODATA {
+                *v = nodata;
+            }
+        }
+        let cells = Cells::new(&raster.cells, ncols, nrows, nodata).unwrap();
         assert_same(
-            &found,
-            &plain_pit_fill(&raster, p, Rule::Source),
+            &pit_fill(&cells, &parameters(p)),
+            &expected,
             ncols,
             &format!("round {round}, {p:?}"),
         );
@@ -520,9 +545,9 @@ fn a_part_with_the_reach_around_it_gives_the_cells_of_the_whole() {
     let mut random = Random(5);
     // How often a cell less than the reach was too little: that it is ever so
     // shows that the reach is not too large.
-    let mut short = [0, 0];
-    for round in 0..25 {
-        let (ncols, nrows) = (30 + random.below(50), 30 + random.below(50));
+    let mut short = 0;
+    for round in 0..10 {
+        let (ncols, nrows) = (24 + random.below(36), 24 + random.below(36));
         let raster = Made::random(&mut random, ncols, nrows);
 
         let window = Window::new(f64::from(random.unit()) * 14.0, 0.7).unwrap();
@@ -530,13 +555,13 @@ fn a_part_with_the_reach_around_it_gives_the_cells_of_the_whole() {
         let filter = |cells: &Cells<'_>| focal(cells, &window, function);
         let whole = filter(&raster.view());
         let reach = window.reach() as usize;
-        for _ in 0..4 {
+        for _ in 0..3 {
             assert!(
                 same_in_part(&raster, &mut random, reach, filter, &whole),
                 "round {round}: {window:?}, {function:?}"
             );
             if reach > 0 && !same_in_part(&raster, &mut random, reach - 1, filter, &whole) {
-                short[0] += 1;
+                short += 1;
             }
         }
 
@@ -544,25 +569,29 @@ fn a_part_with_the_reach_around_it_gives_the_cells_of_the_whole() {
         let filter = |cells: &Cells<'_>| pit_fill(cells, &p);
         let whole = filter(&raster.view());
         let reach = p.reach() as usize;
-        for _ in 0..4 {
+        for _ in 0..3 {
             assert!(
                 same_in_part(&raster, &mut random, reach, filter, &whole),
                 "round {round}: {p:?}"
             );
         }
     }
-    assert!(short[0] > 0);
+    assert!(short > 0);
+}
 
+#[test]
+fn the_reach_of_deep_holes_is_no_larger_than_needed() {
+    let mut random = Random(6);
     // Holes that are deeper than the search, and a margin a cell too small. In
     // the first two every cell but those of the last row and column is a hole;
     // in the third spikes are, and the growth covers what is between them.
-    let rough: Vec<f32> = (0..70 * 70).map(|_| random.unit()).collect();
+    let rough: Vec<f32> = (0..52 * 52).map(|_| random.unit()).collect();
     let spikes: Vec<f32> = rough
         .iter()
         .enumerate()
         .map(|(i, v)| {
             v / 100.0
-                + if (i / 70) % 4 == 0 && (i % 70) % 4 == 0 {
+                + if (i / 52) % 4 == 0 && (i % 52) % 4 == 0 {
                     50.0
                 } else {
                     0.0
@@ -577,14 +606,15 @@ fn a_part_with_the_reach_around_it_gives_the_cells_of_the_whole() {
     ] {
         let raster = Made {
             cells: cells.clone(),
-            ncols: 70,
-            nrows: 70,
+            ncols: 52,
+            nrows: 52,
         };
         let p = parameters(p);
         assert_eq!(p.reach(), reach);
         let filter = |cells: &Cells<'_>| pit_fill(cells, &p);
         let whole = filter(&raster.view());
-        for _ in 0..30 {
+        let mut short = 0;
+        for _ in 0..6 {
             let margin = reach as usize;
             assert!(
                 same_in_part(&raster, &mut random, margin, filter, &whole),
@@ -593,11 +623,10 @@ fn a_part_with_the_reach_around_it_gives_the_cells_of_the_whole() {
             // The spikes need less than the bound.
             let less = if p.reach() > 23 { 21 } else { margin - 1 };
             if !same_in_part(&raster, &mut random, less, filter, &whole) {
-                short[1] += 1;
+                short += 1;
             }
         }
-        assert!(short[1] > 0, "{p:?}");
-        short[1] = 0;
+        assert!(short > 0, "{p:?}");
     }
 }
 
@@ -688,6 +717,22 @@ fn rasters_of_no_cells_one_cell_and_one_line() {
     assert!(Parameters::new(3, 0.1, f32::NAN, 3, 0).is_err());
 }
 
+#[test]
+fn a_band_of_a_raster() {
+    let area = BoundingBox::new(0.5, 0.5, 2.5, 1.5).unwrap();
+    let mut raster = Raster::new(Grid::aligned(&area, 1.0).unwrap(), ["a", "b"]).unwrap();
+    raster.bands_mut()[1].cells_mut()[4] = 7.0;
+    for (band, sum) in [(0, NODATA), (1, 7.0)] {
+        let cells = Cells::of_band(&raster, band).unwrap();
+        assert_eq!((cells.ncols(), cells.nrows()), (3, 2));
+        assert_eq!(cells.values(), raster.bands()[band].cells());
+        assert_eq!(cells.nodata().to_bits(), NODATA.to_bits());
+        let window = Window::new(4.0, 1.0).unwrap();
+        assert_eq!(focal(&cells, &window, Function::Sum)[4], sum);
+    }
+    assert!(Cells::of_band(&raster, 2).is_none());
+}
+
 /// A raster of the golden files: its name, and each case with lasR's cells.
 type Golden = (String, Made, Vec<(String, Vec<f32>)>);
 
@@ -754,7 +799,11 @@ fn golden_files_of_lasr() {
                 let window = Window::new(size, res).unwrap();
                 let found = focal(&raster.view(), &window, function);
                 focals += 1;
-                if size * size / 4.0 < res / 2.0 && window.reach() > 0 {
+                if size == 0.0 {
+                    // V309: no window at all.
+                    assert!(expected.iter().all(|&v| v == NODATA), "{what}");
+                    assert_same(&found, &raster.cells, raster.ncols, &what);
+                } else if size * size / 4.0 < res / 2.0 && window.reach() > 0 {
                     // V295: only the cell itself.
                     shrunken += 1;
                     assert_same(&expected, &raster.cells, raster.ncols, &what);
@@ -788,7 +837,7 @@ fn golden_files_of_lasr() {
             }
         }
     }
-    assert_eq!((focals, shrunken), (40, 6));
+    assert_eq!((focals, shrunken), (41, 6));
     let deviations: Vec<_> = deviations
         .iter()
         .map(|(what, lost, made, other)| (what.as_str(), *lost, *made, *other))

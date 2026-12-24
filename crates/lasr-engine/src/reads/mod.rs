@@ -110,6 +110,13 @@ pub struct ChunkEstimate {
     /// The bytes that hold one unit while it is decoded, the largest: as they are
     /// in the file, and its points.
     pub decoding: u64,
+    /// The bytes of [`memory`](Self::memory) that each further batch of a chunk
+    /// that streams needs too: a unit, decoded, with the stage that needs most
+    /// beside it. The rasters of the chunk are there once.
+    pub batch: u64,
+    /// The bytes that it needs for each point that a loaded chunk keeps, with the
+    /// stage that needs most.
+    pub per_point: f64,
 }
 
 /// What a chunk reads.
@@ -500,6 +507,21 @@ impl<'c> ReadPlan<'c> {
         Ok(density)
     }
 
+    /// The pipeline.
+    pub fn pipeline(&self) -> &'c Pipeline {
+        self.pipeline
+    }
+
+    /// The catalog, whose sources the chunks name by their places.
+    pub fn catalog(&self) -> &'c Catalog {
+        self.catalog
+    }
+
+    /// What opens the sources.
+    pub fn sources(&self) -> &'c ByteSources {
+        self.sources
+    }
+
     /// The mode of the run.
     pub fn mode(&self) -> Mode {
         self.mode
@@ -689,6 +711,12 @@ impl<'c> ReadPlan<'c> {
         }
     }
 
+    /// The source that decides the schema of a chunk, by its place in the catalog
+    /// ([`SchemaOfChunk::first`]), without making the schema.
+    pub(crate) fn decides(&self, chunk: &Chunk) -> usize {
+        self.of_run.unwrap_or_else(|| Self::first_of(chunk))
+    }
+
     /// The source that decides the schema of a chunk by itself (DM-9).
     fn first_of(chunk: &Chunk) -> usize {
         let sources = chunk.sources();
@@ -790,11 +818,14 @@ impl<'c> ReadPlan<'c> {
         } else {
             0.0
         };
-        let memory = points * per_point + cells + decoding;
+        let batch = points * per_point + decoding;
+        let memory = batch + cells;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),
             decoding: whole_number(decoding),
+            batch: whole_number(batch),
+            per_point,
         })
     }
 }
