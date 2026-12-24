@@ -147,7 +147,8 @@ nothing is cut. `sampling_poisson` can keep a few other points at the new edges.
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
 and are never counted or written unless asked for. A stage that needs more
-buffer than `buffer` gets it by itself, so that `buffer` is for `write_las` with
+buffer than `buffer` gets it by itself, which `lasr plan` and the `log_file` say
+when `buffer` is not 0. So `buffer` is for `write_las` with
 `keep_buffer` and for the rare case that a stage asks for more in a warning.
 With `independent_files` there is none, and results have seams.
 
@@ -866,7 +867,8 @@ of the triangulation: `method`, `window`, `default_value` and `filter` are
 errors beside `connect`. One warning for the run counts the cells that points
 beyond the buffer of their chunk could change: first those with a value, then
 those without, which are most where points are far apart. A larger `buffer` makes
-them fewer.
+them fewer. When `focal` or `pit_fill` take the raster, the warning is for what
+they write, and names the stage; for each of them when several take one raster.
 
 The name of `output` says how many files there are:
 
@@ -1520,6 +1522,53 @@ the same file, in whatever order they come:
 Unlike lasR: the format is chosen so that no attribute is lost, a chunk without
 points makes no file, and points of the buffer are written only with
 `keep_buffer`.
+
+## From points to a terrain model
+
+The stages above in one pipeline: noise is found and deleted, the ground is
+found, and two rasters of 1 m are made, the terrain model from the ground and
+the surface model from the highest points.
+
+```json
+{
+  "processing": {"ncores": 4},
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_sor", "k": 8, "m": 6, "class": 18},
+    {"algoname": "filter", "filter": "Classification == 18"},
+    {"algoname": "classify_with_csf", "cloth_resolution": 1},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification %in% 2 9"},
+    {"algoname": "rasterize", "connect": "ground", "res": 1,
+     "output": "dtm.tif"},
+    {"algoname": "rasterize", "res": 1, "method": "max", "output": "dsm.tif"}
+  ]
+}
+```
+
+- [`classify_with_sor`](#classify_with_sor) gives class 18 to isolated points
+  and [`filter`](#filter) deletes them, before the ground is looked for: a point
+  far below it would hold the cloth up.
+- [`classify_with_csf`](#classify_with_csf) finds the ground;
+  [`classify_with_ptd`](#classify_with_ptd) is another way. Leave it out where the
+  files have their ground classified already, which most deliveries do.
+- [`triangulate`](#triangulate) takes the ground, class 2, and the water, class
+  9, and `rasterize` with [`connect`](#rasterize) reads the heights between
+  those points, so that the terrain model has no holes under trees.
+- The second `rasterize` sees every point that is left. Points of high noise that
+  the file already had, class 7, would be in it: a `filter` of
+  `"Classification != 7"` on the reader leaves them out from the start.
+- Both rasters have the same cells. Subtract the first from the second in a GIS
+  or with `gdal_calc.py` for the heights of trees and buildings, a canopy height
+  model.
+
+To subtract the ground from the points themselves instead, and so to write
+normalised points or metrics of heights, takes `transform_with` a triangulation,
+which is [planned](#stages-of-lasr-that-are-not-here). A surface model of first
+returns has pits where the first return came from below the top of a crown:
+[`pit_fill`](#pit_fill) with `connect` on that `rasterize` fills them, and
+[`spikefree`](#spikefree) makes one without them.
 
 ## Running a pipeline
 

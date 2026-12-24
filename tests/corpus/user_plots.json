@@ -1,0 +1,109 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/terrain/west.laz",
+        "@TESTDATA@/terrain/east.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "f012bc3397ad"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "radius": [
+        11.28,
+        11.28,
+        11.28
+      ],
+      "uid": "691040e7e465",
+      "xcenter": [
+        273440.0,
+        273480.0,
+        273530.0
+      ],
+      "ycenter": [
+        5274460.0,
+        5274440.0,
+        5274430.0
+      ]
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/plot_*.las",
+      "uid": "a9d21a24a726"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification %in% 2 9"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "620d36a6d015",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "620d36a6d015",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "af6c38f3b71c"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "metrics": [
+        "z_mean",
+        "z_p95",
+        "i_median",
+        "count"
+      ],
+      "output": "",
+      "uid": "f157e747d600",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/plot_*_norm.las",
+      "uid": "33005aa38450"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

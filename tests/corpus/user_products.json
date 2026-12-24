@@ -1,0 +1,90 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/terrain/west.laz",
+        "@TESTDATA@/terrain/east.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "1933920b4701"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "6205f392c0b6"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification == 2"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "5528ca08c805",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "5528ca08c805",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "291f25b37be7"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/*_norm.laz",
+      "uid": "959c06d35f34"
+    },
+    {
+      "algoname": "rasterize",
+      "connect": "5528ca08c805",
+      "filter": [],
+      "output": "@OUT@/dtm.tif",
+      "res": 1.0,
+      "uid": "e30963b5d230"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "@OUT@/chm.tif",
+      "res": 1.0,
+      "uid": "672bee2732ca",
+      "window": 1.0
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

@@ -1141,6 +1141,18 @@ impl Pipeline {
         self.makers[index]
     }
 
+    /// Whether a later stage writes a raster made out of that of the stage at a place, be
+    /// it through others.
+    pub(crate) fn is_written_later(&self, index: usize) -> bool {
+        let later = self.stages.iter().enumerate().skip(index + 1);
+        let mut written =
+            later.filter(|(_, stage)| stage.operation().makes_raster() && stage.output().is_some());
+        written.any(|(at, _)| {
+            let mut before = std::iter::successors(Some(at), |&at| self.connection(at));
+            before.any(|at| at == index)
+        })
+    }
+
     /// Whether a later stage takes the product of the stage at a place.
     pub fn is_taken(&self, index: usize) -> bool {
         self.connections.contains(&Some(index))

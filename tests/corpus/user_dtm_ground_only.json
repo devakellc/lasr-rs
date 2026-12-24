@@ -1,0 +1,58 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/terrain/west.laz",
+        "@TESTDATA@/terrain/east.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "560349f90679"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        "Classification == 2"
+      ],
+      "output": "",
+      "uid": "f3fbc5f56b83"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        ""
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "5fb30b471c32",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "rasterize",
+      "connect": "5fb30b471c32",
+      "filter": [],
+      "output": "@OUT@/dtm.tif",
+      "res": 1.0,
+      "uid": "d802e5f54356"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

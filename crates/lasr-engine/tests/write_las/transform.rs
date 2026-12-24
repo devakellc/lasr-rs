@@ -15,14 +15,24 @@ use super::{files, golden};
 const CASES: &[(&str, &str, &[&str])] = &[
     ("load_raster_band", "band.laz", &[]),
     ("load_raster_dtm", "loaded.laz", &[]),
-    // Triangles at the edge of the query, which points beyond could change.
+    // Triangles at the edge of the query, which points beyond the buffer of 24 m could
+    // change. With all points read 5 of these 10 have another height, and none of the
+    // other 9,056.
     (
         "normalize_raster",
         "normalized_raster.laz",
-        &["41 cells", "326 points is not sure"],
+        &["41 cells", "value of 10 points is not sure"],
     ),
     ("normalize_raster_chunks", "strip.laz", &[]),
-    ("normalize_raster_nearest", "normalized_nearest.laz", &[]),
+    // In cells without ground, near the edge of the query: a cell beyond the buffer of
+    // 10 m, of which the chunk has read nothing, has its centre no farther away than the
+    // cell that the point takes. Only by reading on can one tell that none of them has a
+    // ground point there: with all points read every height is the same.
+    (
+        "normalize_raster_nearest",
+        "normalized_nearest.laz",
+        &["value of 29 points is not sure"],
+    ),
 ];
 
 /// How many values differ by V330, near the edge of the query, beyond which lasR reads no
