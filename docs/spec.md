@@ -409,6 +409,7 @@ with evidence; the step is named.
 | D424 | A query that is stopped before it reads (D403) | It owns no points: those that it shares go to the first query that is not stopped, wherever that is known before the chunk reads, as for `stop_if` (EN-47). It is asked for each raster, so that a query that is stopped after one still counts there. In a raster of a triangulation, or of a filter of cells over one, a stopped chunk leaves its cells to the others in the same way. A query that fails under `--keep-going`, or whose points a `head n` cuts off, keeps what it owns: that is known only while the run goes, the run says which chunk failed, and nothing may depend on the order of execution | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D427 | A cell of the merged raster of a triangulation where queries overlap, and the chunk that writes it has no value | It takes the value of another chunk only if that chunk is sure of it; otherwise it is no data, and is counted in the warning if the chunk that writes it is not sure either. The count is that of the chunk that writes the cell, which does not know what the others gave: it may count a cell that another filled with a sure value, so too many, never too few. A value that is not sure could be wrong without a word, since the first can be sure that there is none (ST-12). Answers OQ-340 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D429 | The exit line of normalised heights and a point at the hull | The 0.1 m stay for every point. One beyond them counts as explained only if the script shows its cause by exact arithmetic: in lasr-rs it lies outside the hull of the ground points, by no more than what lasR takes for inside (V329, 0.14 mm), and its value is that of the nearest ground point (D250). Any other point beyond 0.1 m fails the line, and so do more than 10 explained ones in 1,000,000. lasR is not followed: beside several triangles its value is that of the one that comes last. Answers OQ-341 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D431 | A filter over a `load_raster` in a run by file whose files do not touch | It writes the cells of the regions of the files alone (DM-30) and leaves the gap between them without data: a run answers for the regions of its chunks and reads no more than they need. One `chunk`, or a query over the whole area, gives the gap too | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -970,7 +971,7 @@ ymax' = round((ymax − r/2) / r) × r + r
     in the cells of no region (D357). A filter of a `load_raster`, be it through
     others, writes the cells of the regions alone: a file has values everywhere,
     and a run in one chunk, whose region is the box around all files, has them
-    between the files too. The region is here the block around the cells of the
+    between the files too (D431). The region is here the block around the cells of the
     first two items, whose corners these can leave out: a filter can have a
     value there.
 
@@ -9505,6 +9506,7 @@ P3-2, the preparation of the exit of phase 3 (2026-12-24):
 - ST-12: a cell of a merged raster of a triangulation has a value of another file
   or query where the first has none. New: OQ-340, D427.
 - New: OQ-341 and D429, a point beside the hull and the exit of phase 3.
+- New: D431, a filter over a `load_raster` and the gaps between files.
 - On cut dense strips every cell of `spikefree` and of the DTM that is not lasR's
   was followed to its cause: V470, D418, and V341 and V369 say that lasR's
   rounding decides too.
