@@ -810,7 +810,7 @@ PIPELINE = b"""\
 {"algoname": "rasterize", "res": 1, "window": 3.0, "method": ["max", "z_mean"],
  "default_value": -1, "output": "*.tif"},
 {"algoname": "write_las", "output": "{XMIN}.laz", "keep_buffer": true,
- "version": 4, "pdrf": 7.0}]}
+ "version": 4, "pdrf": 7.0, "gps_time_type": "week"}]}
 """
 
 

@@ -124,6 +124,8 @@ pub fn laz(data: Vec<u8>, pdrf: Option<u8>) -> Vec<u8> {
         extended_source: false,
         single_source: true,
         timed_sources: timed.as_slice(),
+        most_points: None,
+        changed: &[],
     };
     let plan = LasPlan::new(&options, &content).unwrap_or_else(|e| panic!("{e}"));
     let mut writer = LasWriter::create(&plan, Cursor::new(Vec::new())).unwrap();
