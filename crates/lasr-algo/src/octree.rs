@@ -32,7 +32,8 @@ mod write;
 #[cfg(test)]
 mod tests;
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
+use std::collections::BinaryHeap;
 
 use rayon::prelude::*;
 
@@ -78,7 +79,10 @@ impl Default for Options {
 pub type Check<'a, E> = dyn Fn() -> Result<(), E> + Sync + 'a;
 
 /// The points after which a [`Check`] is called again.
-const ASK: usize = 1 << 16;
+const ASK: usize = if cfg!(test) { 1 << 6 } else { 1 << 16 };
+
+/// The most points that are sorted at once, which nothing can stop.
+const PIECE: usize = if cfg!(test) { 1 << 8 } else { 1 << 19 };
 
 /// An octree and how it is filled.
 #[derive(Clone, Debug, PartialEq)]
@@ -254,24 +258,76 @@ impl Tree {
     /// Puts the numbers of the points of an octant in the order of the file: by
     /// GPS time, scanner channel and return number (IO-69), then by Y, X and Z,
     /// then by their bytes, so that one set of points has one order.
-    pub fn sort(&self, records: &[u8], points: &mut [u32]) {
-        points.sort_unstable_by(|&a, &b| order(self.at(records, a), self.at(records, b)));
+    /// Many are sorted in pieces, in parallel on the pool of the caller, so that
+    /// `check` is called now and then.
+    ///
+    /// # Errors
+    ///
+    /// Those of `check`, which leave the numbers in any order.
+    pub fn sort<E: Send>(
+        &self,
+        records: &[u8],
+        points: &mut [u32],
+        check: &Check<'_, E>,
+    ) -> Result<(), E> {
+        let at = |i: u32| self.at(records, i);
+        points.par_chunks_mut(PIECE).try_for_each(|piece| {
+            check()?;
+            piece.sort_unstable_by(|&a, &b| order(at(a), at(b)));
+            Ok(())
+        })?;
+        if points.len() <= PIECE {
+            return Ok(());
+        }
+        let mut merged = Vec::with_capacity(points.len());
+        let mut pieces: Vec<_> = points.chunks(PIECE).map(|p| p.iter().copied()).collect();
+        let next = |piece: usize, from: &mut std::iter::Copied<std::slice::Iter<'_, u32>>| {
+            let point = from.next()?;
+            Some(Reverse(Next {
+                record: at(point),
+                point,
+                piece,
+            }))
+        };
+        let first = pieces.iter_mut().enumerate();
+        let mut heads: BinaryHeap<_> = first.filter_map(|(i, from)| next(i, from)).collect();
+        while let Some(Reverse(head)) = heads.pop() {
+            if merged.len() % ASK == 0 {
+                check()?;
+            }
+            merged.push(head.point);
+            heads.extend(next(head.piece, &mut pieces[head.piece]));
+        }
+        points.copy_from_slice(&merged);
+        Ok(())
     }
 
     /// The records of an octant in the order of the file.
-    fn sorted(&self, records: &[u8]) -> Vec<u8> {
+    fn sorted<E: Send>(&self, records: &[u8], check: &Check<'_, E>) -> Result<Vec<u8>, E> {
         let mut points: Vec<u32> = (0..(records.len() / self.record) as u32).collect();
-        self.sort(records, &mut points);
-        self.gather(records, &points)
+        self.sort(records, &mut points, check)?;
+        self.gather(records, &points, check)
     }
 
     /// The records of these numbers.
-    pub fn gather(&self, records: &[u8], points: &[u32]) -> Vec<u8> {
+    ///
+    /// # Errors
+    ///
+    /// Those of `check`, which is called now and then.
+    pub fn gather<E>(
+        &self,
+        records: &[u8],
+        points: &[u32],
+        check: &Check<'_, E>,
+    ) -> Result<Vec<u8>, E> {
         let mut out = Vec::with_capacity(points.len() * self.record);
-        for &i in points {
-            out.extend_from_slice(self.at(records, i));
+        for some in points.chunks(ASK) {
+            check()?;
+            for &i in some {
+                out.extend_from_slice(self.at(records, i));
+            }
         }
-        out
+        Ok(out)
     }
 
     fn at<'r>(&self, records: &'r [u8], i: u32) -> &'r [u8] {
@@ -343,6 +399,33 @@ fn order(a: &[u8], b: &[u8]) -> Ordering {
         .then_with(|| rest(a).cmp(&rest(b)))
         .then_with(|| a.cmp(b))
 }
+
+/// The next point of a sorted piece of an octant, ordered as the file is.
+struct Next<'a> {
+    record: &'a [u8],
+    point: u32,
+    piece: usize,
+}
+
+impl Ord for Next<'_> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        order(self.record, other.record)
+    }
+}
+
+impl PartialOrd for Next<'_> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Next<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
+}
+
+impl Eq for Next<'_> {}
 
 /// The points that [`Tree::sample`] works on.
 struct Records<'a, E> {

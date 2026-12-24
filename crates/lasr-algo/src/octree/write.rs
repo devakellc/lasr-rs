@@ -414,7 +414,10 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
             }
         }
         let ready: Vec<_> = ready.into_iter().collect();
-        self.encode(&ready, |tree, (key, records)| (*key, tree.sorted(records)))
+        let check = self.check;
+        self.encode(&ready, |tree, (key, records)| {
+            Ok((*key, tree.sorted(records, check)?))
+        })
     }
 
     /// Puts the points of an octant into its parent, when they are few and it has
@@ -461,7 +464,7 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
         for (records, nodes) in &mut sampled {
             let base = &nodes[0];
             if base.points.len() < LEAST {
-                let own = tree.gather(records, &base.points);
+                let own = tree.gather(records, &base.points, check)?;
                 if self.give_up(base.key, own, above).is_none() {
                     nodes.remove(0);
                 }
@@ -474,8 +477,8 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
             .collect();
         self.encode(&nodes, |tree, (records, node)| {
             let mut points = node.points.clone();
-            tree.sort(records, &mut points);
-            (node.key, tree.gather(records, &points))
+            tree.sort(records, &mut points, check)?;
+            Ok((node.key, tree.gather(records, &points, check)?))
         })
     }
 
@@ -483,7 +486,7 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
     fn encode<T: Sync>(
         &mut self,
         nodes: &[T],
-        records: impl Fn(&Tree, &T) -> (Key, Vec<u8>) + Sync,
+        records: impl Fn(&Tree, &T) -> Result<(Key, Vec<u8>), S::Error> + Sync,
     ) -> Result<(), S::Error> {
         // What is encoded waits for those before it.
         let threads = compute(self.pool, rayon::current_num_threads);
@@ -492,9 +495,12 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
             let ready = compute(self.pool, || {
                 let ready = some.par_iter().with_max_len(1).map(|node| {
                     check()?;
-                    let (key, records) = records(tree, node);
+                    let (key, records) = records(tree, node)?;
                     let mut open = file.open(key)?;
-                    file.add(&mut open, &records)?;
+                    for some in records.chunks(OUT / tree.record * tree.record) {
+                        check()?;
+                        file.add(&mut open, some)?;
+                    }
                     file.end(open)
                 });
                 ready.collect::<Result<Vec<_>, _>>()
@@ -521,7 +527,7 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
             let full = records.len() as u64 >= (self.left() / 3).min(PART);
             if !records.is_empty() && (full || next.is_empty()) {
                 let mut part = Part::default();
-                store.put(&mut part.list, &tree.sorted(&records))?;
+                store.put(&mut part.list, &tree.sorted(&records, self.check)?)?;
                 parts.push(part);
                 self.takes(3 * records.len() as u64);
                 records.clear();
@@ -563,8 +569,8 @@ pub(super) const WINDOW: usize = 4;
 const STEP: u64 = if cfg!(test) { 1 << 10 } else { 8 << 20 };
 /// The most bytes that [`Writer::merge`] sorts at once, which nothing can stop.
 const PART: u64 = 32 << 20;
-/// The bytes that a node is given at once by [`Writer::merge`].
-const OUT: usize = 1 << 20;
+/// The bytes that a node is given at once, which are compressed before the next.
+pub(super) const OUT: usize = if cfg!(test) { 1 << 12 } else { 1 << 20 };
 
 /// A sorted part of an octant.
 #[derive(Default)]

@@ -7,7 +7,7 @@ use std::io::BufWriter;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use lasr_algo::octree::{Check, Input, Key, Nodes, Pass, Sampling, Space, Store, Tree};
+use lasr_algo::octree::{Check, Input, Key, LEAST, Nodes, Pass, Sampling, Space, Store, Tree};
 use lasr_core::PointCloud;
 use lasr_core::attribute::Scaling;
 use lasr_io::copc::{CopcPlan, CopcWriter, EncodedNode, NodeEncoder, Octree, VoxelKey};
@@ -166,10 +166,12 @@ impl CopcFile {
     }
 
     /// What encoding nodes takes on so many threads: for each the records of a node
-    /// and what compresses them, and the nodes that wait for those before them.
-    pub(super) fn encoding_memory(&self, threads: u64) -> u64 {
-        let most = self.options.octree.max_points.min(1 << 20);
-        let records = u64::from(most) * u64::from(self.plan.las().record_length());
+    /// and what compresses them, and the nodes that wait for those before them. A
+    /// file of few points has neither full nodes nor one for each thread.
+    pub(super) fn encoding_memory(&self, threads: u64, points: u64) -> u64 {
+        let threads = threads.min(points.div_ceil(LEAST as u64));
+        let most = u64::from(self.options.octree.max_points.min(1 << 20)).min(points);
+        let records = most * u64::from(self.plan.las().record_length());
         let node = self.plan.encoding_memory(most as usize);
         threads.saturating_mul(node.saturating_add(records.saturating_mul(2)))
     }
@@ -332,7 +334,7 @@ impl Copc {
             Some(now) => (now.saturating_sub(self.before)).saturating_sub(self.input.held()),
             None => (self.input.store().held.load(Ordering::Relaxed)).saturating_add(FILLING),
         };
-        let beside = beside.saturating_add(self.file.encoding_memory(threads));
+        let beside = beside.saturating_add(self.file.encoding_memory(threads, self.points));
         let first = Pass::memory(tree, DEPTHS, bounds);
         let asked = self.memory.sampling.saturating_add(first);
         Sampling {

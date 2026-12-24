@@ -500,12 +500,15 @@ fn nothing_gives_no_node() {
 /// Points that differ in no field that sorts have one order all the same.
 #[test]
 fn equal_places_are_told_apart_by_their_bytes() {
-    let records: Vec<_> = (0..200)
+    // More than are sorted at once.
+    let records: Vec<_> = (0..1_000)
         .map(|extra| record([5, 6, 7], 1, 0, 3.0, extra))
         .collect();
     let tree = tree(&records, &small());
     let turned: Vec<_> = records.iter().rev().copied().collect();
-    let [a, b] = [&records, &turned].map(|records| tree.sorted(records.as_flattened()));
+    let none = || Ok::<(), ()>(());
+    let sorted = |records: &Vec<[u8; LEN]>| tree.sorted(records.as_flattened(), &none).unwrap();
+    let [a, b] = [&records, &turned].map(sorted);
     assert!(a == b);
 }
 
@@ -566,6 +569,61 @@ fn a_stop_ends_it() {
             after += 1 + after / 4;
         }
     }
+}
+
+/// Each step over many points asks as it goes: the hashes, which points stay, and
+/// where the others go.
+#[test]
+fn every_step_of_sampling_asks() {
+    let records = scan(3_000, 11);
+    let options = Options {
+        max_depth: Some(1),
+        ..small()
+    };
+    let tree = tree(&records, &options);
+    let calls = AtomicU64::new(0);
+    let check = || {
+        calls.fetch_add(1, Relaxed);
+        Ok::<(), ()>(())
+    };
+    tree.sample(Key::ROOT, records.as_flattened(), &check)
+        .unwrap();
+    assert_eq!(calls.into_inner(), 3 * records.len().div_ceil(ASK) as u64);
+}
+
+/// A single node of many points is loaded, sorted and encoded piece by piece, and the
+/// check is called before each.
+#[test]
+fn a_large_node_asks_while_it_is_encoded() {
+    let records = scan(3_000, 12);
+    let mut tree = tree(&records, &small());
+    tree.deepest = 0;
+    let store = Memory::default();
+    let mut input = Input::new(&store, LEN, u64::MAX, None);
+    input.add(records.as_flattened()).unwrap();
+    let calls = AtomicU64::new(0);
+    let check = || {
+        calls.fetch_add(1, Relaxed);
+        Ok(())
+    };
+    let mut file = File::default();
+    input
+        .finish(&tree, sampling(u64::MAX), None, &mut file, &check)
+        .unwrap();
+    assert_eq!(file.0.len(), 1);
+    let n = records.len();
+    let steps = [
+        // Each block, and the end of the list.
+        n.div_ceil(BLOCK / LEN) + 1,
+        // The hashes; the node; its pieces sorted, merged and gathered; and encoded.
+        n.div_ceil(ASK),
+        1,
+        n.div_ceil(PIECE),
+        n.div_ceil(ASK),
+        n.div_ceil(ASK),
+        (n * LEN).div_ceil(super::write::OUT),
+    ];
+    assert_eq!(calls.into_inner(), steps.iter().sum::<usize>() as u64);
 }
 
 /// What a pass is counted for is what it holds, for a flat cloud and a high one.

@@ -727,14 +727,15 @@ impl<'c> LasOutputs<'c> {
                 let (coming, _) = copc.memory(share, most);
                 // The rest is done after the last chunk, whose memory is free then, with
                 // what the budget leaves.
-                let after = LEAST_MEMORY.saturating_add(copc.encoding_memory(threads));
+                let after = LEAST_MEMORY
+                    .saturating_add(copc.encoding_memory(threads, most.unwrap_or(u64::MAX)));
                 run = run.saturating_add(coming);
                 run = run.saturating_add(after.saturating_sub(budget / 2));
             } else {
                 let (coming, sampling) = copc.memory(share, Some(waiting.most));
                 point = point.saturating_add(copc.point_memory());
                 at_most = at_most.saturating_add(coming).saturating_add(sampling);
-                run = run.saturating_add(copc.encoding_memory(threads));
+                run = run.saturating_add(copc.encoding_memory(threads, u64::MAX));
             }
         }
         LasMemory {

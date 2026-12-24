@@ -134,6 +134,41 @@ fn a_file_says_when_its_memory_was_too_little() {
     }
 }
 
+/// What the process holds beside the file counts, and so does what encodes its nodes on
+/// each thread: either alone can leave too little (IO-66).
+#[test]
+fn a_file_counts_what_the_process_holds_and_what_encodes() {
+    let dir = Dir::new();
+    let document = document(&two(&dir), &dir.text("all.copc.laz"));
+    let warns = |threads: usize, all: u64, beside: usize| {
+        let held = std::sync::Mutex::new(Vec::new());
+        // After the file was created.
+        let hold = |cloud: PointCloud| {
+            let mut held = held.lock().unwrap();
+            if held.is_empty() {
+                *held = vec![1_u8; beside];
+            }
+            cloud
+        };
+        let how = How {
+            threads,
+            batch: Some(3_000),
+            change: &hold,
+            copc: CopcMemory { all, ..NONE },
+            ..How::default()
+        };
+        let done = run(&document, how).unwrap();
+        assert_eq!(done.error, None);
+        done.warnings
+            .iter()
+            .any(|w| w.contains("exceeded the budget"))
+    };
+    assert!(warns(1, 256 << 20, 512 << 20));
+    // More than 2 MiB for each thread, and no test beside this one holds so much.
+    assert!(warns(64, 128 << 20, 1));
+    assert!(!warns(1, 1 << 40, 1));
+}
+
 /// `bbox` holds every point up to the rounding of a coordinate, half a step; the cube
 /// holds them all then too, and its depth is that of the box (IO-68).
 #[test]
