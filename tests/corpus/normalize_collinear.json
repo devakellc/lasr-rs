@@ -1,0 +1,78 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/window.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "2ea3827c0f5c"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "abee0d22e35a"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Y < 2001"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "fefd3f24316f",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "fefd3f24316f",
+      "filter": [],
+      "operator": "-",
+      "output": "",
+      "store_in_attribute": "",
+      "uid": "39f6ad202202"
+    },
+    {
+      "algoname": "summarise",
+      "filter": [
+        ""
+      ],
+      "iwbin": 50.0,
+      "output": "",
+      "uid": "bc05e523cc7e",
+      "zwbin": 2.0
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/line.las",
+      "uid": "5abdb845444c"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

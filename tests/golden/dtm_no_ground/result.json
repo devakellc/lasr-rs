@@ -1,0 +1,7 @@
+[
+  {
+    "rasterize": [
+      "@OUT@/no_ground.tif"
+    ]
+  }
+]

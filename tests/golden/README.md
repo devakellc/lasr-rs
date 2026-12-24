@@ -8,7 +8,7 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 4.7 MB: 213 cases, of which 1.8 MB of raster cells, most of
+They take about 7.4 MB: 261 cases, of which 2.7 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
 `written/` 1.5 MB.
 
@@ -20,7 +20,9 @@ tests/golden/
   <case>/result.json       the result JSON lasR returned
   <case>/stdout.txt        what lasR printed, for cases that keep it (info)
   <case>/<name>.tif.json   header of a raster output
-  <case>/<name>.tif.f32    its cells
+  <case>/<name>.tif.f32    its cells, unless they take more than 100 KB
+  <case>/<name>.tif.ranges.json  the cells that lasR does not repeat, with the
+                           lowest and highest value over several runs
   <case>/<name>.vrt        a VRT output, as written
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
@@ -210,8 +212,9 @@ GeoTIFF or VRT output becomes a header, `<name>.json`, and its cells,
 | `resolution` | `[x, y]`, both positive |
 | `geotransform` | GDAL's six numbers |
 | `extent` | `[xmin, ymin, xmax, ymax]` |
-| `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, and `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data |
+| `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data, and `sha256`, of the cells of the band as in `<name>.f32` |
 | `crs` | `epsg` when GDAL finds one; `wkt` as GDAL reads it, not comparable |
+| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the three larger rasters in its `CELLS_KEPT` |
 | `driver`, `compression`, `source` | `GTiff` or `VRT`, the compression lasR used, the file name |
 
 `<name>.f32` holds `width × height × bands` little-endian 32-bit floats: band
@@ -223,6 +226,39 @@ at byte `4 × ((b × height + r) × width + c)`. Its centre is at
 `max`, `min` and `count`, and within a relative 1e-5 for the other metrics
 (VF-2). The band `sum` is the correctly rounded sum of the valid cells, as
 `gpstime` below.
+
+A raster without a file of cells is compared through `sha256`, so only where
+lasr-rs gives lasR's cells bit for bit.
+
+### Cells that lasR does not repeat
+
+`triangulate` adds noise from the clock of the machine (V296). A case with a
+`Runs` line (`runs` and `runs_why` in the manifest) was run that many times, and
+`<name>.tif.ranges.json` lists per band the cells that were not the same in every
+run: `[row, column, lowest, highest, runs without data]`, the two values null when
+no run gave one. `<name>.f32` holds the first run. A raster agrees when at least
+999 of 1,000 of its cells lie within the range, widened by 1 mm to either side,
+or are empty where a run left them empty; for a cell that is not listed the range
+is its one value. `golden.py --check` compares a new run by that rule, and
+[mod.rs](../../crates/lasr-io/tests/golden/mod.rs) has it for tests
+(`Ranges`).
+
+### Tolerances of phase 3
+
+They are those of the exit of phase 3 ([plan](../../docs/plan.md), section 8),
+since triangulations depend on lasR's noise and some stages on the order of equal
+heights. For the cases here:
+
+- rasters of a triangulation of ground (`dtm_*` but `dtm_lattice`,
+  `normalize_raster`): at most 1 cell in 5,000, or one, by more than 1 mm;
+- heights above a triangulation or a raster of it (`normalize_*`): at most 1
+  point in 10,000, or one, by more than a step;
+- `spikefree_distinct`: 1 cell in 10,000, or one, beyond 10⁻⁵ relative;
+  `spikefree_mixed` and `spikefree_adaptive`, whose clouds have equal heights: 1
+  in 200;
+- `classify_ptd` and `classify_ptd_filter`: 1 point in 1,000, the first seed not
+  counted (V335);
+- `focal_*` and `pit_fill_*`: exact.
 
 A VRT output is also kept as lasR wrote it, and each GeoTIFF it lists has its
 own header and cells.
