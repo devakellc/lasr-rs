@@ -1493,10 +1493,11 @@ of tiles, 487 of the 1,592 tiles having more than one request
   Point data is never kept but by the cache of read units (IO-12).
 - **IO-12.** A read unit that several chunks need is fetched once: its bytes are
   kept until the last chunk that needs it, as the plan knows, has decoded it.
-  The bytes so kept are limited (default 256 MiB); beyond the limit the units
+  The bytes so kept are limited (default 256 MiB), those of two windows of the
+  plan together while both live (IO-50); beyond the limit the units
   needed latest are dropped and fetched again when their turn comes. What is
   dropped so is what no chunk decodes at that moment, the unit whose next chunk
-  comes last first. A unit that no chunk has decoded yet counts for IO-14, and
+  comes last first, of the window that adds to them. A unit that no chunk has decoded yet counts for IO-14, and
   for this limit from then on. A unit is asked for in the place of the first
   chunk that needs it, with one request for those of a chunk that lie close
   (IO-10) and none for two chunks together; one that was dropped is asked for
