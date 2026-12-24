@@ -297,6 +297,11 @@ with evidence; the step is named.
 | D267 | The memory of the store of a merged raster | 256 MiB at most for each raster, a quarter of the budget for all of a run, and at least 2 MiB each. What does not fit goes to the scratch file. Answers OQ-239 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D268 | A point on the outer edge of a raster that rounding leaves outside | It is in the last row or column, on each of the four sides, when it lies less than 1e-6 of a cell beyond the edge. No point is lost by where the origin lies. Answers OQ-240 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 | D269 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster | With `--keep-going` the patches of a streaming chunk are gathered and merged once, when nothing of it can fail any more, and their memory counts in its estimate (EN-13), so that a failed chunk leaves nothing. Without it a failure ends the run, and batches are merged as they come, so that a streaming chunk holds no window (EN-27). Answers OQ-241 with neither option alone: (a) with `--keep-going`, (b) without | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D275 | How the bands of a raster lie in its file | Each band in tiles of its own: a program that shows one band of many reads its tiles alone, and tiles of no data are left out band by band. Answers OQ-244 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D276 | What else goes when a raster is replaced | The `.aux.xml`, `.ovr` and `.msk` beside it, as in GDAL and lasR, but never an input of the run: overviews and masks of the old raster would be shown for the new one. Answers OQ-245 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D277 | GeoTIFF keys of a LAS file that do harm in a raster | Key 1025 is written as 1, for 2 moves the raster by half a cell in GDAL; damaged keys give way to the code when they hold one, else to nothing, with a warning. Answers OQ-246 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D278 | The revision of GeoTIFF keys that are copied | 1.1 when key 4096 holds an EPSG code, so that GDAL shows the vertical CRS without being asked. The codes of GeoTIFF 1.0, 5101 to 5112 and 5171, keep their revision, for GDAL loses them at 1.1; they are not replaced by the codes of today, which would change what the source says. Answers OQ-247 with option (b) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
+| D279 | The level of Deflate for rasters | 6, GDAL's default. P2b-4 measures the whole run. Answers OQ-248 with option (a) | Main session, 2026-12-24, on the owner's delegation of 2026-12-23 |
 
 ## 2. Terms
 
@@ -3405,26 +3410,54 @@ file is decoded once per run even with buffers (OQ-9).
 ### 5.11 GeoTIFF
 
 - **IO-55.** Rasters are written as tiled GeoTIFF: 32-bit float samples,
-  512 × 512 tiles, Deflate compression with the floating-point predictor,
-  BigTIFF when the file may exceed 4 GiB. Band names and the no-data value are
-  written the way GDAL writes them (tags 42112 and 42113). Georeferencing is
-  written as pixel scale and tie point tags.
+  512 × 512 tiles, Deflate compression with the floating-point predictor (level
+  6, D279), each band in tiles of its own, one band after the other (D275).
+  The directory comes first and the tiles in order after it, so that an output
+  must seek, once, at its end. The file is a BigTIFF when its tiles would pass
+  4 GiB if none of them compressed, which the grid and the bands tell before a
+  cell is known: from 3,724 tiles, all bands together, some 976 million cells.
+  Band names and the no-data value are written the way GDAL writes them (tags
+  42112 and 42113); a character of a name that XML cannot hold becomes a space.
+  Georeferencing is written as pixel scale and tie point tags. The cells of a
+  tile beyond the last row or column are no-data. A raster of more than
+  2,147,483,647 columns, rows or tiles, which GDAL does not read, or of more
+  than 65,535 bands is an error with the plan.
 - **IO-56.** The CRS is written in the first of these forms that applies:
   1. the GeoTIFF key records of the source, copied as they are, when the CRS
-     came from LAS GeoTIFF keys and was not replaced;
-  2. GeoKeys holding the EPSG codes, when the horizontal code and its kind
-     are known, from a WKT (DM-36) or from the EPSG table (DM-40): key 3072
-     for a projected CRS or 2048 for a geographic one, and key 4096 for the
-     vertical part of a compound CRS, in which case the key directory is
-     written at revision 1.1.1. The codes of the parts of a compound WKT
-     that D29 takes from the table are written so too (D31; GDAL writes
-     user-defined keys for lasR, V65);
+     came from LAS GeoTIFF keys and was not replaced, but for three things
+     (D277, D278). `GTRasterTypeGeoKey` (1025) is written as 1 where it is
+     something else: with 2 GDAL moves the raster by half a cell. The revision
+     of the keys, 1.0 in LAS files, is written as 1.1 when key 4096 holds an
+     EPSG code, for GDAL to show the vertical CRS; not for the codes of GeoTIFF
+     1.0 (5101 to 5112 and 5171, such as 5103 for NAVD88), which GDAL knows in
+     keys of revision 1.0 alone. And records that are not whole are not copied,
+     since GDAL then ignores every key: a directory that declares more keys than
+     it holds or whose version is not 1, a value beyond its record, a record
+     that was not read. The next forms are for them;
+  2. GeoKeys holding the EPSG codes, when the horizontal code and its kind are
+     known, from a WKT (DM-36) or from the EPSG table (DM-40): key 3072 for a
+     projected CRS or 2048 for a geographic one, and key 4096 for the vertical
+     part of a compound CRS, in which case the key directory is written at
+     revision 1.1.1 (1.1.0 for those codes of GeoTIFF 1.0). The codes of the
+     parts of a compound WKT that D29 takes from the table are written so too
+     (D31; GDAL writes user-defined keys for lasR, V65);
   3. no keys, a warning, and the WKT in a file `<name>.tif.aux.xml` beside the
      raster, in the form GDAL reads, when a WKT is known (read, or from the
-     EPSG table);
+     EPSG table) of at most 100,000 bytes, the most that GDAL reads: with a
+     longer one, GDAL does not open the raster for a program that asks for
+     exceptions;
   4. nothing, with a warning.
 
-  A stale `.aux.xml` is removed when a raster is replaced.
+  A source without CRS, or whose WKT is blank, gives no warning. When the
+  vertical part of a compound CRS alone has no code, the second form holds the
+  horizontal part, with a warning. GDAL 3.8 shows the vertical part of the
+  first two forms without being asked, but that of a code of GeoTIFF 1.0 only
+  with `GTIFF_REPORT_COMPD_CS=YES`.
+
+  When a raster or a VRT is replaced, what GDAL takes for its parts by their
+  names is removed once the new file is there: `<name>.aux.xml`, unless the new
+  raster has its own, the overviews `<name>.ovr` and the mask `<name>.msk`
+  (D276). A file that the run reads is never removed.
 - **IO-57.** A merged raster is assembled in a store of fixed geometry: in
   memory when small, else a scratch file beside the output. Chunks and
   batches merge their cells into it as they complete, with the rule of DM-32,
@@ -3447,7 +3480,12 @@ file is decoded once per run even with buffers (OQ-9).
   carries the CRS, as in lasR. Where two of these files overlap, the later
   one shows, as in lasR. The VRT lists the file of every chunk; when chunks
   have no point, lasR lists the files of the first chunks instead (V34,
-  `rasterize_vrt_empty`).
+  `rasterize_vrt_empty`). A cell shows the last file that has a value there. The
+  files are named by their path from the directory of the VRT. Its CRS is the
+  WKT, when one is known that GDAL reads, else the EPSG codes
+  (`EPSG:3005+5713`); one of user-defined keys is left out, with a warning.
+  Files whose grids are not whole cells apart, and a VRT of more than
+  2,147,483,647 columns or rows, are errors.
 - **IO-59.** `load_raster` reads single-band GeoTIFF files, with strips or
   tiles, uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are
   ZSTD), with or without predictor, classic or BigTIFF. A tile or strip of
@@ -5284,6 +5322,10 @@ v0.23 did not change how lasR reads EPT tiles.
 | V253 | `write_las` per chunk creates and lists a file of 0 points for a chunk whose points the condition of the stage all leaves out, `filter = "Z > 100000"` (run in the reference image on `edges/scales`); a chunk of which the reader keeps none makes no file | No file for either (ST-9) | No empty files, as for V35 |
 | V254 | A `write_las` to one file for the run writes a file of 0 points when the condition of the stage leaves none, and no file, without a word, when the reader keeps none (run in the reference image on `edges/scales`) | A file of 0 points for both, but none, with a warning, when no chunk gives a point and one failed (ST-9, OQ-199) | What runs next finds the file that the pipeline names, and not one of an earlier run |
 | V287 | A point on an edge of the box of a file, on any of the four sides, can be in no cell: the edges of the grid (DM-28) are computed with `f64`, and one can lie inside the box by the last bits, which makes the point lie outside. A point at x = −20857.7 with cells of 0.1, whose grid ends at −20857.700000000004, and one at x = −262143.9 with cells of 0.3 are missing from `max` and `count` (run in the reference image) | Such a point, less than 1e-6 of a cell beyond the edge, is on it (DM-29, OQ-240) | Defect: a point is lost, for a difference that `snap` forgives at every other cell line |
+| V291 | Tiles of 256 × 256 cells, the bands of a cell side by side (`INTERLEAVE=PIXEL`): seen in the rasters of the corpus | 512 × 512, each band in tiles of its own (IO-55, D275) | A band is read, and a tile compressed, without the others |
+| V292 | GDAL writes the GeoTIFF keys of a raster from the EPSG code, with the names of the CRS and of its base and the codes of its units (keys 1026, 2049, 2054, 3076; `rasterize_metrics`), and user-defined keys for a CRS without a code of EPSG (`crs_wkt_esri_authority`) | The keys of the source, of revision 1.1 when they hold a vertical EPSG code, else the codes alone (keys 1024, 1025, 3072 or 2048, 4096), else the WKT in a `.aux.xml` (IO-56) | Names and definitions need a CRS database (D4). GDAL finds the same CRS |
+| V293 | GDAL, through which lasR creates a raster, deletes the files `.aux.xml`, `.ovr` and `.msk` beside one that it replaces (run in the reference image on GDAL 3.8.4) | The same three, once the new raster is there, but no file that the run reads (IO-56, D276) | An input is not lost |
+| V294 | The CRS of a VRT is the WKT 1 that GDAL makes (`rasterize_vrt`: without the vertical part, V22) | The WKT that is known, else the EPSG codes, with the vertical one (IO-58) | No CRS database (D4) |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -5475,6 +5517,11 @@ they stay cheap:
 | OQ-239 | The memory of the store of a merged raster (IO-57), for which the specification has no number. Options: (a) 256 MiB at most for each raster, and a quarter of the budget for all those of a run, at least 2 MiB each, as built (`store_memory`): 8,192 × 8,192 cells of a metric that does not stream, or twice as many of `max`, `min` or `count`, need no scratch file with a budget of 1 GiB or more; (b) a share of the budget without the upper limit: fewer scratch files on large machines, and less for the chunks; (c) an option of the user. Recommendation: (a). Answered on 2026-12-24 (D267): (a) | Answered; built |
 | OQ-240 | A point on the outer edge of a raster that the rounding of the grid leaves outside (V287). Options: (a) it is in the last row or column when it lies less than 1e-6 of a cell beyond the edge, as built: a chunked and an unchunked run agree and no point is lost, and such cells differ from lasR's; (b) as lasR: the point is in no cell. Recommendation: (a). Answered on 2026-12-24 (D268): (a) | Answered; built |
 | OQ-241 | A chunk that fails with `--keep-going` after some of its batches were merged into a raster (EN-44, IO-57). The store cannot take them back. Options: (a) the patches of a chunk that streams are gathered and merged once, when nothing of the chunk can fail any more, so that a failed chunk leaves nothing, as in the files of points; it takes the memory of the cells that the chunk wrote, 4 bytes for each and band; (b) batches are merged as they come, and the report names the chunk whose part of the raster is incomplete. The store takes both. Recommendation: (a). Answered on 2026-12-24 (D269): (a) with `--keep-going`, (b) without | Answered; to be built by P2b-3 |
+| OQ-244 | How the bands of a raster lie in its file. lasR has them side by side, in tiles of 256 × 256 cells (V291). Options: (a) each band in tiles of its own, as built: a program that shows or reads one band of many reads its tiles alone, a tile of no-data in one band is left out of it, and what a tile takes in memory does not grow with the bands; (b) side by side: a program that wants every band of a few cells reads fewer tiles. Recommendation: (a). Answered on 2026-12-24 (D275): (a) | Answered; built |
+| OQ-245 | What else lies beside a raster that is replaced. IO-56 removes `<name>.tif.aux.xml`. Overviews (`.ovr`) and masks (`.msk`) made for the old raster with another program are taken by GDAL for those of the new one, so that a map shows the old raster when zoomed out; GDAL deletes them when it creates a raster, and so does lasR (V293). Options: (a) the `.aux.xml` alone, since no requirement names the others; (b) the three, as lasR. Recommendation: (b). Answered on 2026-12-24 (D276): (b) | Answered; built |
+| OQ-246 | GeoTIFF keys of a LAS file that do harm in a raster. IO-56 said that they are copied as they are. Key 1025 with the value 2 (`PixelIsPoint`), which says nothing of points, moves the raster by half a cell in GDAL; keys that are damaged in one place make GDAL ignore them all (both run in the reference image). Options: (a) write 1 for key 1025, and for damaged keys the code, when they hold one, else nothing with a warning, as built; (b) copy them all the same. Recommendation: (a). Answered on 2026-12-24 (D277): (a) | Answered; built |
+| OQ-247 | The vertical CRS of keys that are copied. LAS files hold keys of revision 1.0, also with key 4096 (the `bcts` tiles: 3005 and 5713). GDAL 3.8 then shows the horizontal CRS alone, unless `GTIFF_REPORT_COMPD_CS=YES` is set; with revision 1.1 it shows both (run in the reference image). Options: (a) copy the revision as it is, as IO-56 said; (b) write 1.1 when key 4096 holds a code, all else copied, as for the second form of IO-56. Recommendation: (b). Answered on 2026-12-24 (D278): (b), but for the codes of GeoTIFF 1.0 (5101 to 5112 and 5171), with which GDAL finds no vertical CRS in keys of revision 1.1, asked for it or not, and with revision 1.0 the CRS of today when asked (each code from 1 to 32766 run in the reference image) | Answered; built |
+| OQ-248 | The level of Deflate for rasters, which decides their size and most of the time to write them. Measured once with `miniz_oxide` 0.9.1 on a busy machine, one thread, a tile of 512 × 512: the 1 m raster of the `bcts` tiles 27 ms and 275 KB at level 1, 78 ms and 264 KB at level 6; five metrics at 5 m, 7 ms and 194 KB, 21 ms and 158 KB. Options: (a) 6, GDAL's default, as built; (b) 1: a third of the time, 4 to 50 % more bytes. Recommendation: (a), as a raster is small beside the points it is made from; P2b-4 measures the whole run. Answered on 2026-12-24 (D279): (a) | Answered; built |
 
 ## 15. References
 
@@ -7407,3 +7454,16 @@ P2b-1, rasters before `rasterize` is a stage (2026-12-24):
   what ends it. EN-23 counts that memory also when there is a scratch file.
 - EN-12 and EN-27 name what a run with `--keep-going` gathers (D269).
 - New: V287, OQ-239 to OQ-241, answered with OQ-22 by D266 to D269.
+
+P2b-2, the GeoTIFF writer and the VRT (2026-12-24), in `lasr_io::geotiff`:
+
+- IO-55 says how the bands lie in a file, when it is a BigTIFF, what lies beyond
+  the last row and column, and which rasters are refused. IO-56 says what is
+  changed in keys that are copied and which are not, that no WKT longer than
+  GDAL reads is written, and when there is no warning. IO-58 says which CRS a
+  VRT carries, how it names its files and when it is refused.
+- `miniz_oxide`, which QR-12 lists, is a dependency of `lasr-io` now, with
+  `adler2` (0BSD, MIT or Apache-2.0), the one crate it brings, and so is `rayon`.
+- After the answers to its questions: what lies beside a raster that is replaced
+  goes, and copied keys with a vertical EPSG code are of revision 1.1 (IO-56).
+- New: V291 to V294, OQ-244 to OQ-248, answered by D275 to D279.

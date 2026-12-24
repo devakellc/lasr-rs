@@ -1,0 +1,112 @@
+<VRTDataset rasterXSize="14" rasterYSize="8">
+  <SRS>EPSG:3005+5713</SRS>
+  <GeoTransform>-0.5, 0.1, 0, 0.30000000000000004, 0, -0.1</GeoTransform>
+  <VRTRasterBand dataType="Float32" band="1">
+    <Description>z</Description>
+    <NoDataValue>-9999</NoDataValue>
+    <ColorInterp>Gray</ColorInterp>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">bcts_1.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">&#32;a&amp;b &lt;c&gt; &quot;d'.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="2" yOff="1" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">./NITF_IM:0:e.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="4" yOff="2" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">é\f%20.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="6" yOff="3" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">g
+ h.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="8" yOff="4" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">.//i:\j.tif</SourceFilename>
+      <SourceBand>1</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="10" yOff="5" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+  </VRTRasterBand>
+  <VRTRasterBand dataType="Float32" band="2">
+    <Description>n</Description>
+    <NoDataValue>-9999</NoDataValue>
+    <ColorInterp>Undefined</ColorInterp>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">bcts_1.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">&#32;a&amp;b &lt;c&gt; &quot;d'.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="2" yOff="1" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">./NITF_IM:0:e.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="4" yOff="2" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">é\f%20.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="6" yOff="3" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">g
+ h.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="8" yOff="4" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+    <ComplexSource>
+      <SourceFilename relativeToVRT="1">.//i:\j.tif</SourceFilename>
+      <SourceBand>2</SourceBand>
+      <SourceProperties RasterXSize="4" RasterYSize="3" DataType="Float32" BlockXSize="512" BlockYSize="512" />
+      <SrcRect xOff="0" yOff="0" xSize="4" ySize="3" />
+      <DstRect xOff="10" yOff="5" xSize="4" ySize="3" />
+      <NODATA>-9999</NODATA>
+    </ComplexSource>
+  </VRTRasterBand>
+</VRTDataset>
