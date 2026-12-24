@@ -18,7 +18,7 @@ use super::refusal::{About, Refusal, parse_refusal};
 use super::region::Region;
 use crate::batch::Asked;
 use crate::error::{Error, Failure};
-use crate::http::{Answer, Refused, Reply};
+use crate::http::{Answer, Refused, Reply, Stamp};
 use crate::location::{Location, Url};
 use crate::warning::{Warning, WarningKind};
 
@@ -214,6 +214,7 @@ impl S3Object {
                 bytes: Vec::new(),
                 length: said.size,
                 redirected: false,
+                stamp: Stamp::default(),
             });
         }
         let mut answered = format!("S3 answered {}", refused.status_text());
@@ -434,6 +435,7 @@ mod tests {
             bytes: b"x".to_vec(),
             length: Some(1),
             redirected: false,
+            stamp: Stamp::default(),
         })
     }
 

@@ -51,6 +51,7 @@ fn a_range_over_the_end_is_as_long_as_the_object() {
         let told = Told {
             length,
             redirected: false,
+            stamp: Stamp::default(),
         };
         object.learn(told, given, Some(range))
     };
@@ -1732,10 +1733,12 @@ fn nothing_is_kept_beside_a_whole_object() {
             name: name.clone(),
             asked,
             known: None,
+            version: None,
         };
         let told = Told {
             length: Some(100),
             redirected: false,
+            stamp: Stamp::default(),
         };
         cache.resolve(key, bytes, told);
         let kept = &cache.ready[&name];

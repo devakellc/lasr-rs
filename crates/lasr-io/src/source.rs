@@ -571,6 +571,37 @@ pub(crate) fn expect_length(source: &Arc<dyn ByteSource>, length: u64) {
     let _ = (source, length);
 }
 
+/// What tells the object of a remote source from one that takes its place, once
+/// its first bytes were read (D219); nothing for a server that sends neither
+/// `ETag` nor `Last-Modified`.
+#[cfg(feature = "remote")]
+pub(crate) use crate::scheduler::Version;
+/// Without remote sources none is ever made.
+#[cfg(not(feature = "remote"))]
+pub(crate) type Version = u64;
+
+/// The [`Version`] of the object of `source`.
+pub(crate) fn version(source: &Arc<dyn ByteSource>) -> Option<Version> {
+    #[cfg(feature = "remote")]
+    return crate::scheduler::scheduled(source).and_then(|(_, object)| object.version());
+    #[cfg(not(feature = "remote"))]
+    {
+        let _ = source;
+        None
+    }
+}
+
+/// Tells `source` the version of its object, learned by another open of it: an
+/// answer of another one is then an error (IO-1).
+pub(crate) fn expect_version(source: &Arc<dyn ByteSource>, version: Version) {
+    #[cfg(feature = "remote")]
+    if let Some((_, object)) = crate::scheduler::scheduled(source) {
+        object.expect_version(version);
+    }
+    #[cfg(not(feature = "remote"))]
+    let _ = (source, version);
+}
+
 /// Whether an answer to `source` came after a redirect.
 pub(crate) fn was_redirected(source: &Arc<dyn ByteSource>) -> bool {
     #[cfg(feature = "remote")]

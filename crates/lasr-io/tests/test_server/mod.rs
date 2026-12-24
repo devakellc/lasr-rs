@@ -228,6 +228,8 @@ struct Shared {
 struct State {
     objects: HashMap<String, Arc<Vec<u8>>>,
     dir: Option<PathBuf>,
+    /// The headers that every answer with the object at a path has.
+    headers: HashMap<String, Vec<(String, String)>>,
     faults: HashMap<String, VecDeque<Fault>>,
     any_faults: VecDeque<Fault>,
     seen: Vec<Seen>,
@@ -347,6 +349,16 @@ impl TestServer {
             .lock()
             .objects
             .insert(path.to_string(), Arc::new(bytes.into()));
+    }
+
+    /// From now on, each answer that sends the object at `path` has these
+    /// headers in place of those given before, such as its `ETag`.
+    pub fn describe_as(&self, path: &str, headers: &[(&str, &str)]) {
+        let headers = headers.iter().map(|&(n, v)| (n.to_string(), v.to_string()));
+        self.shared
+            .lock()
+            .headers
+            .insert(path.to_string(), headers.collect());
     }
 
     /// Serves the files of `dir`: the path `/a/b.laz` is the file `a/b.laz`
@@ -1048,6 +1060,7 @@ fn answer(
     let Some(object) = shared.object(path) else {
         return write_head(stream, 404, &extra, Some(0)).is_ok();
     };
+    extra.extend(shared.lock().headers.get(path).cloned().unwrap_or_default());
     let length = object.len() as u64;
     let range = header(request, "range").and_then(parse_range);
     let (status, body) = match range {

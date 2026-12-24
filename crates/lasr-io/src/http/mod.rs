@@ -39,6 +39,7 @@ mod roots;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::hash::{DefaultHasher, Hasher};
 use std::io;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -90,6 +91,46 @@ pub struct Answer {
     pub length: Option<u64>,
     /// Whether a redirect led to the answer (IO-15).
     pub redirected: bool,
+    /// What the answer says of the version of the object that it sends.
+    pub(crate) stamp: Stamp,
+}
+
+/// What an answer says of the version of its object, to be told from another
+/// (D219): its `ETag` and its `Last-Modified`, none where it has none. Hashes
+/// of them, so that ten thousand are small whatever servers send.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Stamp {
+    tag: Option<u64>,
+    modified: Option<u64>,
+}
+
+impl Stamp {
+    /// The stamp of these headers. A weak tag, `W/"..."`, counts as the strong
+    /// one of the same text, as HTTP compares the tags of a GET (RFC 9110,
+    /// section 8.8.3.2): the same server may send either for one file.
+    pub(crate) fn of(tag: Option<&str>, modified: Option<&str>) -> Self {
+        let hash = |text: &str| {
+            let mut hasher = DefaultHasher::new();
+            hasher.write(text.as_bytes());
+            hasher.finish()
+        };
+        let given = |text: Option<&str>| {
+            text.map(str::trim)
+                .filter(|text| !text.is_empty())
+                .map(hash)
+        };
+        Self {
+            tag: given(tag.map(|tag| tag.trim().trim_start_matches("W/"))),
+            modified: given(modified),
+        }
+    }
+
+    /// Whether the two are of two versions: both have a tag, or a date, and it
+    /// is not the same. What only one of them has says nothing.
+    pub(crate) fn differs(self, other: Self) -> bool {
+        let differ = |a: Option<u64>, b: Option<u64>| a.zip(b).is_some_and(|(a, b)| a != b);
+        differ(self.tag, other.tag) || differ(self.modified, other.modified)
+    }
 }
 
 /// How a request deviates from a plain GET: what S3 needs (P1-6).
@@ -352,6 +393,7 @@ impl HttpClient {
                 bytes: Vec::new(),
                 length: None,
                 redirected: false,
+                stamp: Stamp::default(),
             }));
         }
         let fail = |failure, cause| Error::Request {
@@ -577,6 +619,7 @@ impl HttpClient {
                     bytes,
                     length: total,
                     redirected: false,
+                    stamp: head.stamp,
                 }))
             }
             (200, Asked::Range(range)) => match head.content_length {
@@ -586,6 +629,7 @@ impl HttpClient {
                         length: Some(bytes.len() as u64),
                         bytes,
                         redirected: false,
+                        stamp: head.stamp,
                     }))
                 }
                 // The body is not read: it may be large, and the connection
@@ -602,6 +646,7 @@ impl HttpClient {
                             bytes: Vec::new(),
                             length: Some(total),
                             redirected: false,
+                            stamp: Stamp::default(),
                         }))
                     }
                     _ if options.keep_refusals => refuse(body),
@@ -646,6 +691,7 @@ impl HttpClient {
                     bytes,
                     length,
                     redirected: false,
+                    stamp: head.stamp,
                 }))
             }
             (206, Asked::Whole { .. }) => {
@@ -723,6 +769,7 @@ struct Head {
     content_length: Option<u64>,
     content_range: Option<String>,
     location: Option<String>,
+    stamp: Stamp,
     /// `x-amz-bucket-region`, where S3 says which region a bucket is in.
     bucket_region: Option<String>,
     /// The first content coding other than `identity`, of any
@@ -772,6 +819,7 @@ impl Head {
             content_length,
             content_range: value(header::CONTENT_RANGE).map(str::to_string),
             location: value(header::LOCATION).map(str::to_string),
+            stamp: Stamp::of(value(header::ETAG), value(header::LAST_MODIFIED)),
             bucket_region: headers
                 .get("x-amz-bucket-region")
                 .and_then(|value| value.to_str().ok())

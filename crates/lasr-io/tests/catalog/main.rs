@@ -11,6 +11,8 @@
 //! - `remote`: files and VPC files behind URLs, from the local test server:
 //!   what they cost in requests, and that the catalog and its errors are the
 //!   same whatever the order of the answers;
+//! - `replaced`: a remote file that another took the place of since the catalog
+//!   read its header (D219);
 //! - `vpc`: what a VPC supplies, and what is filled from its files;
 //! - `hostile`: VPC files that lie, are cut, mutated or made to cost memory.
 
@@ -44,6 +46,8 @@ mod inputs;
 mod readable;
 #[cfg(feature = "remote")]
 mod remote;
+#[cfg(feature = "remote")]
+mod replaced;
 mod vpc;
 
 use std::path::{Path, PathBuf};
