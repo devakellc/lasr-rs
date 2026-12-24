@@ -3709,8 +3709,63 @@ decoded once per run even with buffers, saves little (OQ-9).
   once, and else once for every chunk. Damage is an error that names the file
   and the strip or tile.
 
-- **IO-60.** `write_cog` (phase 5) writes a Cloud Optimized GeoTIFF with
-  overviews and the resampling methods of lasR.
+- **IO-60.** `write_cog` (phase 5) writes the raster of an earlier stage as one
+  Cloud Optimized GeoTIFF for the run. Its keys are `connect`, `output` and
+  `resampling`.
+  - `connect` names a stage that makes a raster, any of them, whether that stage
+    writes a file or not (OQ-390, V415). The file covers the grid of the run, and
+    a cell has the value of the chunk whose core it lies in, whatever files the
+    other stage writes (OQ-395, V419). Several stages may take the same raster.
+  - `output` is required and ends in `.tif` or `.tiff`. It takes no `*` and no
+    tag, is not the file of another stage, and its directory must be there.
+    These, a `connect` to a stage without a raster and an unknown method are
+    errors at plan time (V420).
+  - `resampling` is `nearest`, `bilinear` (the default), `cubic`, `cubicspline`,
+    `lanczos`, `average` or `mode`, in capitals or not.
+  - The run ends as with a merged raster: a file under a temporary name, which
+    replaces an older one; the files beside it that spoke of the older one are
+    removed (IO-56, V421); chunks that failed under `--keep-going` leave no data
+    and a warning (OQ-394).
+
+  The full image has the tiles, the compression, the names, the no-data value and
+  the georeferencing of IO-55 and IO-56. An overview has half the columns and
+  rows of the image before it, rounded down and at least one, and there is one
+  after the other until neither side is over 512; a raster that small has none.
+  An overview has the no-data value, but no names and no georeferencing.
+
+  The order in the file is that of the COG driver of GDAL. After the header comes
+  the description of the layout that GDAL looks for (its "ghost area"), then every
+  directory, that of the full image first and the overviews from the largest to
+  the smallest, then the tiles, those of the smallest overview first and those of
+  the full image last. Each tile stands between its length and a copy of its last
+  four bytes, so that a reader that knows the layout gets a tile without its entry
+  in the tables. Bands are separate, one after the other, which the description
+  names as GDAL 3.11 and later do (OQ-391, V416). A tile without a value is
+  written like the others (OQ-392). It is a BigTIFF when the tiles of all images
+  would pass 4 GiB if none of them compressed.
+
+  Overviews hold the values that GDAL 3.8.4 gives them, bit for bit:
+  - each is made from the one before it, not from the full image, also with
+    `nearest`;
+  - a cell of an overview is centred on the part of the image before it that it
+    covers, whose sides are the ratios of the two sizes, 2 or a little more. The
+    weights of `bilinear`, `cubic`, `cubicspline` and `lanczos` reach 1, 2, 2 and
+    3 such parts from the centre, first along the rows, then along the columns;
+    `average` takes the cells under the part, `mode` their most frequent value,
+    of equal ones that which first came to its number, and `nearest` one cell;
+  - cells without data take no part, and the weights of the others are scaled to
+    make up for them. `cubic` and `lanczos` give no data where, along a row or a
+    column, the longest run of cells with data is shorter than half of the cells
+    that they reach;
+  - a result that is by chance the no-data value becomes the number next to it
+    that GDAL takes, -9999.001;
+  - NaN is no data, except for `nearest`, which copies it (OQ-393, V417).
+
+  The bytes are the same for every number of threads and any memory limit. The
+  overviews are made in strips of eight tiles, so that the writer holds some rows
+  of tiles and not the raster. The compressed overviews, which come before the
+  full image in the file but are made from it, wait in the memory that the run
+  gives them and beyond it in a file in the directory of temporary files.
 
 lasR writes ZSTD at level 9. Deflate is the default here because writing it
 needs no native code (section 12, V5).
@@ -6362,6 +6417,13 @@ v0.23 did not change how lasR reads EPT tiles.
 | V359 | Behind `transform_with` a matrix `summarise` takes the area of the box around the four moved corners of the core region: a file of 1,022.7 square units has 2,030.6 of them once it is turned, and about half its density (`transformwith.cpp`, `summary.cpp`; read, and run in the reference image) | The area of the region itself: a turn changes nothing, a scale does as in lasR (D324) | Defect |
 | V360 | `load_matrix` takes any last row and `transform_with` leaves it aside, so that a projective matrix moves points as if that row were `0 0 0 1`, without a word (`loadmatrix.cpp`, `StageMatrix::transform` in `Stage.cpp`; read) | An error at plan time (ST-14) | The points would lie elsewhere than the matrix says |
 | V365 | `remove_attribute(s)` and `keep_attributes` say nothing of a name that the points do not have: `i` in the first removes nothing, in the second drops `Intensity` (run in the reference image) | The same result, with a warning for each stage (ST-6, D341) | A mistyped or short name goes unnoticed, and what reads the attribute later reads 0 |
+| V415 | `write_cog` reads the file that the other stage wrote and refuses a stage without one ("the source raster is not written on disk"), such as `load_raster` or a raster with `output` "" (`writecog.cpp`; run in the reference image) | The raster of the run, with or without a file (IO-60, OQ-390) | Nothing is written only to be read again |
+| V416 | The bands of a COG are interleaved by pixel, the only way of the driver of GDAL 3.8.4 | Each band in tiles of its own, as IO-55 has it (OQ-391) | A reader of one band fetches that band alone; the layout of GDAL 3.11 and later |
+| V417 | A NaN in the raster spreads to the cells of the overviews that it has a part in (GDAL 3.8.4, `overview.cpp`; read) | NaN counts as no data (OQ-393) | One cell does not blank its neighbours at each level |
+| V418 | `write_cog` compresses with ZSTD at level 9 | Deflate with the same predictor (IO-55) | As V5 |
+| V419 | With a source of one file per chunk, `write_cog` makes a mosaic of the files, in which the last file wins where two overlap (`writecog.cpp`; read) | The value of the chunk whose core holds the cell (IO-60, OQ-395) | One rule for merged rasters and COGs |
+| V420 | A missing directory for the output of `write_cog` is an error after all chunks are done ("while finalizing"), and so is a missing `connect`, "Unitialized pointer to Stage" (run in the reference image) | Errors at plan time (IO-60) | The work of a run is not lost |
+| V421 | A `.tif.ovr` beside a COG that is replaced stays (run in the reference image), and GDAL then shows the overviews of the older raster | Removed with the other files that IO-56 names | Defect |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6628,6 +6690,12 @@ they stay cheap:
 | OQ-330 | The oldest glibc that the binaries of a release for Linux run with. A program needs the version of the machine that links it, or a later one that its functions ask for. Options: (a) 2.35, by building on Ubuntu 22.04, the oldest image of GitHub's runners: Ubuntu 22.04, Debian 12, Fedora 36 and later, but not RHEL 8 and 9, Debian 11 or Ubuntu 20.04, whose users build from source; (b) 2.28, by building in a container of an older system, which adds an image to pin and to keep; (c) no glibc, by linking musl, whose memory allocator is slower with many threads and would have to be measured or replaced by a new dependency. Recommendation: (a) for 0.1.0, as built, and (b) once somebody asks, since clusters often run RHEL. Answered on 2026-12-24 (D334): (a) | Answered; built |
 | OQ-331 | Whether the binaries of a release are signed. They are not: a browser on macOS marks what it fetched, and the system then refuses to start it until the user allows it, and Windows warns of a program that it does not know. `curl` and `tar` do not mark. Options: (a) no signature, and the README says what to do, as built; (b) an Apple developer account and a certificate for Windows, which cost money each year and need secrets in the workflow. Recommendation: (a). Answered on 2026-12-24 (D335): (a) | Answered; built |
 | OQ-332 | A name in `remove_attribute(s)` or `keep_attributes` that is of no attribute. The names are full ones, so that `i` in the first removes nothing, and in the second drops `Intensity`, which reads as 0 from then on; lasR says nothing (V365). Options: (a) as lasR; (b) the result of lasR, with a warning that names the stage and the names; (c) an error at plan time, which stops pipelines that run in lasR, such as one that removes an attribute that only some datasets have. Recommendation: (b). Answered on 2026-12-24 (D341): (b) | Answered; built |
+| OQ-390 | What `write_cog` takes as its source. lasR opens the file that the other stage wrote and refuses one without a file, `load_raster` and `output` "" (V415). Options: (a) the raster of the run, with or without a file; (b) as lasR. Recommendation: (a): every pipeline of lasR gives the same, and the raster need not be written twice. Built: (a); (b) is one check at plan time | Phase 5; built |
+| OQ-391 | Several bands in a COG. Options: (a) each band in tiles of its own, as IO-55 (D275) and as GDAL writes since 3.11 on request (`INTERLEAVE=BAND`). GDAL 3.8.4 validates and reads it, but takes the places of tiles from the tables; readers in browsers that show several bands together make more requests; (b) all bands of a pixel side by side, as lasR. Recommendation: (a): the bands of a lasR raster are separate quantities that are looked at one by one. (b) needs a second way of compressing tiles | Phase 5; built |
+| OQ-392 | Tiles without a value in a COG. IO-55 leaves them out and gives them the length 0. Options: (a) written, as lasR does, about 1 KB each; (b) left out, which GDAL reads, but not every reader for the web. Recommendation: (a). Built: (a); (b) is a condition in one place | Phase 5; built |
+| OQ-393 | A NaN in a raster of which overviews are made (V417). Options: (a) it is no data, but for `nearest`; (b) it spreads, as in GDAL. Recommendation: (a) | Phase 5; built |
+| OQ-394 | The COG of a run with `--keep-going` in which chunks failed, or of one without a point or whose chunks were all stopped. Options: (a) as a merged raster (EN-46, D317, D319): no data and a warning, a file of no data, no file; (b) no COG as soon as one chunk failed. Recommendation: (a) | Phase 5; built |
+| OQ-395 | A source with one file per chunk or a VRT (V419). Options: (a) the raster over the grid of the run, each cell from the chunk whose core holds it; (b) the mosaic of the files. They differ only where files overlap or have different values at their edges. Recommendation: (a) | Phase 5; built |
 
 ## 15. References
 
