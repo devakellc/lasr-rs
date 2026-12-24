@@ -51,6 +51,8 @@ pub(super) struct OfChunk {
     pub(super) outputs: Vec<Option<Made>>,
     pub(super) counted: Vec<Counted>,
     pub(super) warnings: Vec<String>,
+    /// The bytes of the outputs, as the stages say, and of the warnings.
+    pub(super) held: usize,
 }
 
 /// An error of a stage, with its name.
@@ -370,12 +372,22 @@ impl<'e> Stages for Work<'e, '_, '_> {
             }
         }
         self.telling.stages(chunk.plan().place(), &counted);
-        let outputs = states.into_iter();
-        let outputs = outputs.map(|state| state.map(InChunk::output).transpose());
+        let warnings = std::mem::take(&mut *lock(&warnings));
+        // Asked here, once: at the output it is asked for under a lock.
+        let mut held = warnings.iter().map(String::capacity).sum::<usize>();
+        let mut outputs = Vec::with_capacity(states.len());
+        for state in states {
+            let output = state.map(InChunk::output).transpose()?;
+            outputs.push(output.map(|(output, bytes)| {
+                held = held.saturating_add(bytes);
+                output
+            }));
+        }
         let made = OfChunk {
-            outputs: outputs.collect::<Result<_, _>>()?,
+            outputs,
             counted,
-            warnings: std::mem::take(&mut *lock(&warnings)),
+            warnings,
+            held,
         };
         chunk.runner().push(self.joined, made)
     }

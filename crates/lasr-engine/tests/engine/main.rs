@@ -6,6 +6,7 @@
 //!   logs, with everything that can fail;
 //! - `late`: what is known once the last point is read: units left out, points beside
 //!   boxes, a server that sends something else;
+//! - `waiting`: the outputs of chunks that wait for one before them;
 //! - `made`: what the tests run.
 
 // Miri isolates the tests from the file system.
@@ -23,3 +24,4 @@ mod made;
 #[allow(dead_code)]
 #[path = "../requests/server.rs"]
 mod server;
+mod waiting;

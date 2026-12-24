@@ -35,8 +35,8 @@ pub(super) enum Found {
     None,
     /// Of a unit that every chunk decodes whole, or of a batch of it.
     Unit { id: UnitId, outside: u64, lost: u64 },
-    /// Of a file with an index, of which each chunk decodes other records: the
-    /// records, and whether they are lost.
+    /// Of a file with an index, of which chunks decode other records, and one that
+    /// reads it by file all: the records, and whether they are lost.
     Records(Vec<(u64, bool)>),
 }
 
