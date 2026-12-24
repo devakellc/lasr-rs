@@ -1,0 +1,57 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "f99f26f208f4"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "252a2f218f98"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification %in% 2 9"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "2ca42046ec66",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "rasterize",
+      "connect": "2ca42046ec66",
+      "filter": [],
+      "output": "@OUT@/dtm_2m.tif",
+      "res": 2.0,
+      "uid": "be41d320bb95"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

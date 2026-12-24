@@ -1,0 +1,71 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "0be8c69f7e59"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "8d19bc2ef0d0",
+      "xmax": [
+        273500.0
+      ],
+      "xmin": [
+        273400.0
+      ],
+      "ymax": [
+        5274500.0
+      ],
+      "ymin": [
+        5274400.0
+      ]
+    },
+    {
+      "algoname": "sampling_voxel",
+      "filter": [
+        "Classification == 2"
+      ],
+      "method": "random",
+      "output": "",
+      "res": 5.0,
+      "shuffle_size": 0,
+      "uid": "4ca8c0bd3e27"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/voxels_ground.laz",
+      "uid": "bfa155aba33b"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

@@ -1,0 +1,57 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/synthetic/edges/tiles/west.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "ff5b2ecf0af9"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "cdc1d9190671"
+    },
+    {
+      "algoname": "triangulate",
+      "filter": [
+        "Classification == 2"
+      ],
+      "max_edge": 0.0,
+      "output": "",
+      "uid": "a19018ccff05",
+      "use_attribute": "Z"
+    },
+    {
+      "algoname": "rasterize",
+      "connect": "a19018ccff05",
+      "filter": [],
+      "output": "@OUT@/lattice_4m.tif",
+      "res": 4.0,
+      "uid": "99efa30a9ac6"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

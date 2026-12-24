@@ -1,0 +1,110 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "599d5c708fc8"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "4a804a2d31f6",
+      "xmax": [
+        273500.0
+      ],
+      "xmin": [
+        273400.0
+      ],
+      "ymax": [
+        5274500.0
+      ],
+      "ymin": [
+        5274400.0
+      ]
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "double",
+      "description": "Value of the cell",
+      "filter": [],
+      "name": "cell",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "e9e250271d43"
+    },
+    {
+      "algoname": "add_attribute",
+      "data_type": "double",
+      "description": "Value between the centres",
+      "filter": [],
+      "name": "between",
+      "offset": 0.0,
+      "output": "",
+      "scale": 1.0,
+      "uid": "9ccc22271841"
+    },
+    {
+      "algoname": "load_raster",
+      "band": 1,
+      "file": "@TESTDATA@/raster/topo_10m.tif",
+      "filter": [],
+      "output": "",
+      "uid": "43c66f6dcbd5"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": false,
+      "connect": "43c66f6dcbd5",
+      "filter": [],
+      "operator": "=",
+      "output": "",
+      "store_in_attribute": "cell",
+      "uid": "2fc47ed44661"
+    },
+    {
+      "algoname": "transform_with",
+      "bilinear": true,
+      "connect": "43c66f6dcbd5",
+      "filter": [],
+      "operator": "=",
+      "output": "",
+      "store_in_attribute": "between",
+      "uid": "c56761bdd942"
+    },
+    {
+      "algoname": "write_las",
+      "filter": [
+        ""
+      ],
+      "keep_buffer": false,
+      "output": "@OUT@/loaded.laz",
+      "uid": "cfe6a1660b43"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}
