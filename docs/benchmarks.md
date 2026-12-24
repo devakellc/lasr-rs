@@ -3325,11 +3325,11 @@ sg docker -c 'tools/bench/engine.sh OUT'
 - `LASR_RS_DATA` names the data directory with the tiles, and `OUT` a directory
   that does not exist yet. The tree must have no changes.
 - It takes about two hours, by an estimate from trials, on the machine of the
-  other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles come
-  first. `PARTS="tile tiles"` runs these alone.
-- It needs that machine alone, docker with the image of `tools/reference`, 5 GB in
-  `/dev/shm` and 15 GB of memory. While others keep more than half a CPU busy it
-  does not begin, nor go on with the next part, and it gives up after ten
+  other measurements of 2026-12-23; one tile (QR-1, QR-2) and the four tiles
+  come first. `PARTS="tile tiles"` runs these alone.
+- It needs that machine alone, docker with the image of `tools/reference`, 5 GB
+  in `/dev/shm` and 15 GB of memory. While others keep more than half a CPU busy
+  it does not begin, nor go on with the next part, and it gives up after ten
   minutes.
 - A round counts for a table when neither of its processes was disturbed, by the
   limits of `tools/bench/readers.py`. The tables say how many count. Fewer than
@@ -3340,18 +3340,19 @@ sg docker -c 'tools/bench/engine.sh OUT'
 
 Before anything is timed the script holds the points against lasR's: how many of
 the core and of the buffer, the sums of their coordinates and how many are
-ground. In trials all agreed, for one tile and, on parts of them, for the four by
-file with and without a buffer.
+ground. In trials all agreed, for one tile and, on parts of them, for the four
+by file with and without a buffer.
 
 ### One tile: QR-1 and QR-2
 
 Commit, date, machine: to be measured. Table: to be measured (`tile`).
 
-- QR-1, loaded: to be measured. The readers alone were 1.27 to 1.82 times as fast
-  as lasR (P1-11).
+- QR-1, loaded: to be measured. The readers alone were 1.27 to 1.82 times as
+  fast as lasR (P1-11).
 - QR-2, X, Y, Z and the classification against all attributes: to be measured.
-- The engine against the readers alone: to be measured. In a trial the joining of
-  the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16 threads.
+- The engine against the readers alone: to be measured. In a trial the joining
+  of the parts of the loaded tile into one cloud took 0.23 s of 4.8 on 16
+  threads.
 
 ### Four tiles
 
@@ -3360,9 +3361,9 @@ buffer, whose making is not in its time; the engine has none.
 
 ### The memory: QR-7
 
-Table: to be measured (`memory`). The highest peak in the trials, with a budget of
-4,096 MiB, was 3,928 MiB: by file, loaded, with a buffer of 20 m and 4 threads,
-where 3,037 were estimated for the chunks and 256 reserved.
+Table: to be measured (`memory`). The highest peak in the trials, with a budget
+of 4,096 MiB, was 3,928 MiB: by file, loaded, with a buffer of 20 m and 4
+threads, where 3,037 were estimated for the chunks and 256 reserved.
 
 ### The numbers of D214 and D242
 
@@ -3374,11 +3375,11 @@ Tables: to be measured (`fine`, `small`, `beyond`).
 
 ### QR-4 through the engine
 
-The recording of the remote benchmark query from the local test server, 8 threads,
-chunks with 20 m of buffer, counted on 2026-12-24. The counts do not depend on
-the load of the machine. "16 MiB" bounds the tiles that chunks share, with nothing for
-points that wait and one chunk after the other: which tiles are dropped then
-depends on the order in which they arrive.
+The recording of the remote benchmark query from the local test server, 8
+threads, chunks with 20 m of buffer, counted on 2026-12-24. The counts do not
+depend on the load of the machine. "16 MiB" bounds the tiles that chunks share,
+with nothing for points that wait and one chunk after the other: which tiles are
+dropped then depends on the order in which they arrive.
 
 | Chunks | Mode | Memory for tiles | Requests for tiles | Bytes | Of the requests, again | Tiles decoded |
 |---|---|---|---|---|---|---|
@@ -3396,8 +3397,8 @@ depends on the order in which they arrive.
 | 16 | loaded | 16 MiB, one chunk at a time | 1,613 | 397,182,820 (+1.6 %) | 21 | 1,986 |
 | 64 | loaded | 16 MiB, one chunk at a time | 1,862 | 453,803,022 (+16.1 %) | 270 | 3,032 |
 
-- At the default limits each tile is asked for once and decoded once, as QR-4 and
-  IO-12 ask.
+- At the default limits each tile is asked for once and decoded once, as QR-4
+  and IO-12 ask.
 - What is asked for again is counted as such: the requests that the server saw
   beyond the first of each tile are those that the counter gives.
 - With 16 MiB each chunk decodes its tiles itself. The requests are nearly those
@@ -3436,8 +3437,8 @@ five:
 | a node of 20,250 points | 7 | 0.47 | 0.67 |
 | `bcts_1.laz` | 1 | no look: X and Y are not stored apart | |
 
-What it gives, CPU seconds of a query on one thread. In the mixed file every piece
-lies everywhere, so that no look spares anything. "Every piece" is a trial
+What it gives, CPU seconds of a query on one thread. In the mixed file every
+piece lies everywhere, so that no look spares anything. "Every piece" is a trial
 without the stop after four looks in vain.
 
 | File | Query | Attributes | No look | Every piece | As built |
@@ -3452,5 +3453,5 @@ without the stop after four looks in vain.
 | mixed, 50 pieces | 35 % | few | 1.52 | 2.56 | 1.66 |
 
 - A chunk beyond its budget: 10 million points loaded as one chunk on 4 threads
-  with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s
-  as built, with peaks of 631 and 633 MiB.
+  with a budget of 300 MiB took 7.8 s with one unit in work at once and 2.4 s as
+  built, with peaks of 631 and 633 MiB.
