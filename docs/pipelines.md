@@ -1551,6 +1551,10 @@ of 2:
 }
 ```
 
+Between two stages that write triangles, `triangulate` with an `output` or
+[`hulls`](#hulls), it cannot stop a query that overlaps another one when they write
+one file for the run. Put it before the first of them, or use two runs.
+
 Unlike lasR: it works in every pipeline, also in one that streams.
 
 ### `summarise`

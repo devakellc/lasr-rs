@@ -100,7 +100,7 @@ pub enum ReadError {
         chunks: usize,
     },
     /// A `stop_if` that stops a query between two stages that write triangles, where
-    /// queries share points (D424).
+    /// queries share points (D437).
     StopBetween {
         /// The `stop_if`.
         stage: StageName,
@@ -293,8 +293,8 @@ impl fmt::Display for ReadError {
                 f,
                 "{stage}: it stops a query between {first} and {last}, which both write \
                  triangles, and queries of this run share points, whose triangles would be \
-                 lost from one of the files: put it before both or behind both, or write \
-                 them in two runs"
+                 lost from one of the files: put it before {first}, or write them in two \
+                 runs"
             ),
             Self::RasterFile { stage, error } => write!(f, "{stage}: {error}"),
             Self::RasterBeside { stage, file } => {

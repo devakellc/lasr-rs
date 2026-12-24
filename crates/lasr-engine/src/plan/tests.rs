@@ -296,9 +296,11 @@ impl Points {
 /// have it (D423). Gives how many points were of nobody, later, own and earlier in the run,
 /// and of how many the query says another thing.
 fn agree_on_owners(chunks: &Chunks, points: &[Points]) -> [usize; 5] {
-    // Some are stopped, whole queries and pieces of them (D424).
-    owners_without(chunks, points, |place| place % 3 != 0);
-    owners_without(chunks, points, |place| place % 2 != 0);
+    // Some queries are stopped (D424), in runs that split none.
+    if chunks.iter().all(|chunk| chunk.piece().is_none()) {
+        owners_without(chunks, points, |place| place % 3 != 0);
+        owners_without(chunks, points, |place| place % 2 != 0);
+    }
     owners_without(chunks, points, |_| true)
 }
 

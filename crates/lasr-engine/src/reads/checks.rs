@@ -277,7 +277,7 @@ pub(super) fn crowns(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
 }
 
 /// That queries which share points get to all stages that write triangles or to none: a
-/// point keeps one owner, and a query that is stopped owns none (D424).
+/// point keeps one owner, and a query that is stopped owns none (D424, D437).
 pub(super) fn triangles(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     let mut writers = plan.writers_of_triangles();
     let (Some(first), Some(last)) = (writers.next(), writers.last()) else {
@@ -286,14 +286,18 @@ pub(super) fn triangles(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
     if plan.pipeline.catalog().independent_files {
         return Ok(());
     }
-    let is_of_run = plan
-        .writers_of_triangles()
-        .any(|writer| plan.descriptions[writer].product == Product::Vectors(Files::Merged));
+    // Files of each query have its triangles whatever the others own (D423).
+    let mut all = plan.writers_of_triangles();
+    let is_of_run =
+        |writer: usize| plan.descriptions[writer].product == Product::Vectors(Files::Merged);
+    if !all.any(is_of_run) {
+        return Ok(());
+    }
     let between = plan.chunks.iter().find_map(|chunk| {
         let stop = plan
             .stopped_at(&chunk)
             .filter(|at| (first..last).contains(at))?;
-        Owners::is_shared(&plan.chunks, &chunk, is_of_run).then_some(stop)
+        Owners::is_shared(&plan.chunks, &chunk).then_some(stop)
     });
     between.map_or(Ok(()), |stop| {
         Err(ReadError::StopBetween {
