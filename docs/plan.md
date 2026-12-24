@@ -142,11 +142,12 @@ GitHub Actions on `devakellc/lasr-rs`.
   checked at each release (P2b-4, QR-9).
 - The repository is public since 2026-12-24, and the standard runners of GitHub
   cost a public one nothing, so that only the time counts: the tests of each
-  system run in parts side by side, which `tools/ci/tests.py` cuts by how long the
-  test programs take. Larger runners are billed all the same: none is used. A
-  change of documents alone runs nothing. A branch takes in `main` before the run
-  on which it is merged, so that the merge gives the tree that was tested,
-  documents apart; it is not merged otherwise.
+  system run in parts side by side, which `tools/ci/tests.py` cuts by how long
+  the test programs take. Larger runners are billed all the same: none is used.
+  A change of documents alone runs nothing, but one of the specification does,
+  whose tables two tests compare with the code. A branch takes in `main` before
+  the run on which it is merged, so that the merge gives the tree that was
+  tested, documents apart; it is not merged otherwise.
 - Every night on `main`, and by hand for a branch, by the workflow `nightly.yml`,
   which this plan and the specification mean where they say nightly. The
   interoperability job in its image; the reads from an S3 server; the read of 64
