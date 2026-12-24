@@ -902,7 +902,8 @@ impl Execute for Changing {
 /// the run instead of moving points between cells.
 #[test]
 fn a_stage_that_loses_the_places_ends_the_run() {
-    let changes: [(fn(&mut PointCloud), bool); 3] = [
+    type Change = fn(&mut PointCloud);
+    let changes: [(Change, bool); 3] = [
         (|_| {}, true),
         (|points| points.set_source_places(None), false),
         (|points| _ = points.parts_mut(), false),

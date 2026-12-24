@@ -307,7 +307,8 @@ fn plans_of_other_pipelines() {
         for (form, end) in [(&["--json"][..], "json"), (&[], "txt")] {
             let output = lasr(&scratch.0, &[&["plan", &file], &MACHINE[..], form].concat());
             let error = String::from_utf8(output.stderr).unwrap();
-            assert_eq!((output.status.code(), error.as_str()), (Some(0), ""));
+            assert_eq!(output.status.code(), Some(0), "{error}");
+            assert_eq!(error, "");
             let printed = String::from_utf8(output.stdout).unwrap();
             let path = golden.join(format!("{name}.{end}"));
             if bless {
@@ -429,8 +430,9 @@ fn every_option_is_taken_and_nothing_is_written() {
     assert_eq!((status, error.as_str()), (Some(0), ""));
     assert!(out.contains("\"threads\": 1\n"), "{out}");
     // A sixteenth of 2 GiB is for the results that wait (EN-31), and nothing for the
-    // I/O layer, which local files do not use (EN-23).
-    let memory = r#""memory": {"budget":2147483648,"chunks":2013265920}"#;
+    // I/O layer, which local files do not use (EN-23). The rest is for what waits at
+    // the file.
+    let memory = r#""memory": {"budget":2147483648,"chunks":2009965920}"#;
     assert!(out.contains(memory), "{out}");
     assert_eq!(scratch.names(), BTreeSet::from(["p.json".to_owned()]));
 }
@@ -449,6 +451,9 @@ fn refusals_of_plan_time() {
     let input = write("c.json", pipeline(WEST, &to_itself));
     let damaged = r#""synthetic/defects/truncated_last_record.las""#;
     let damaged = write("d.json", pipeline(damaged, SUMMARISE));
+    let later = r#", {"algoname": "write_las", "output": "never-made/a.las"}"#;
+    let times = r#""synthetic/gps/adjusted.las", "synthetic/gps/week.las""#;
+    let times = write("f.json", pipeline(times, later));
     let twice = write("e.json", pipeline(&format!("{WEST}, {WEST}"), SUMMARISE));
     let two = scratch.0.join("r.json").to_str().unwrap().to_owned();
     let directory = scratch.0.to_str().unwrap();
@@ -461,6 +466,8 @@ fn refusals_of_plan_time() {
         (&[&input], "it is an input of the run"),
         (&[&damaged], "the last point record is cut"),
         (&[&twice], "west.las"),
+        // What a stage refuses, by the headers.
+        (&[&times], "GPS times of two encodings"),
         (&[&good, "--report", &good], "it is an input of the run"),
         (&[&good, "--report", &two, "--result", &two], "--report"),
         (&[&good, "--result", directory], "it is a directory"),
@@ -527,6 +534,115 @@ fn warnings_of_a_plan() {
     }
 }
 
+/// What a stage warns of before the run is told by both commands, once, and is in
+/// the report.
+#[test]
+fn warnings_of_a_stage() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("a.las")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}", "version": 2}}"#);
+    let source = r#""synthetic/pdrf6/dataset.laz""#;
+    let file = scratch.write("p.json", pipeline(source, &writer));
+    let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+    for (command, options) in [("plan", &[][..]), ("run", &["--no-progress"])] {
+        let arguments = [&[command, &file, "--report", &report], options].concat();
+        let (status, _, error) = run(&arguments);
+        assert_eq!(status, Some(0), "{error}");
+        assert_eq!(error.lines().count(), 1, "{error}");
+        assert!(error.starts_with("warning: ") && error.contains("no field for"));
+    }
+    let report = fs::read_to_string(report).unwrap();
+    assert_eq!(report.matches("no field for").count(), 1, "{report}");
+}
+
+/// The plan and the run say the same of the memory of the chunks (EN-13, EN-23): what
+/// the stages take is in both.
+#[test]
+fn a_run_takes_the_memory_that_its_plan_says() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("*.laz")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let raster = |name: &str| {
+        let output = scratch.0.join(name).to_str().unwrap().replace('\\', "\\\\");
+        format!(
+            r#", {{"algoname": "rasterize", "res": 0.5, "window": 0.5, "method": ["max"],
+            "output": "{output}"}}"#
+        )
+    };
+    let (of_run, of_chunks) = (raster("a.tif"), raster("*.tif"));
+    let mut found = Vec::new();
+    for stage in ["", &writer, &of_run, &of_chunks] {
+        let file = scratch.write("p.json", pipeline(WEST, &format!("{SUMMARISE}{stage}")));
+        let (status, plan, error) = run(&[&["plan", &file, "--json"], &MACHINE[..]].concat());
+        assert_eq!((status, error.as_str()), (Some(0), ""));
+        let plan: serde_json::Value = serde_json::from_str(&plan).unwrap();
+        let report = scratch.0.join("report.json").to_str().unwrap().to_owned();
+        let options = ["--no-progress", "--report", &report];
+        let (status, _, error) = run(&[&["run", &file], &options[..], &MACHINE].concat());
+        assert_eq!(status, Some(0), "{error}");
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(report).unwrap()).unwrap();
+        let largest = &plan["estimate"]["largest_memory"];
+        assert_eq!(report["plan"]["estimated"]["chunk_memory"], *largest);
+        let for_chunks = plan["memory"]["chunks"].as_u64().unwrap();
+        found.push((largest.as_u64().unwrap(), for_chunks));
+    }
+    // The writer takes some for each chunk, as that of a raster for each does, and the
+    // store of a raster of the run is there beside the chunks.
+    assert!(found[1].0 > found[0].0, "{found:?}");
+    assert!(found[2].1 < found[0].1, "{found:?}");
+    assert!(found[3].0 > found[0].0, "{found:?}");
+}
+
+/// EN-10: what the raster of a pipeline is refused for ends a plan as it ends the run,
+/// with the same words, and names the stage once.
+#[test]
+fn a_plan_refuses_the_rasters_that_a_run_refuses() {
+    let scratch = Scratch::new();
+    let west = fs::read(data().join("synthetic/edges/tiles/west.las")).unwrap();
+    fs::write(scratch.0.join("west.las"), west).unwrap();
+    fs::hard_link(
+        scratch.0.join("west.las"),
+        scratch.0.join("beside.tif.aux.xml"),
+    )
+    .unwrap();
+    let path = |name: &str| scratch.0.join(name).to_str().unwrap().replace('\\', "/");
+    let wkt = repository().join("tests/data/wkt/gdal_esri102003_wkt1.wkt");
+    let wkt = serde_json::json!(fs::read_to_string(wkt).unwrap());
+    for (name, res, why) in [
+        ("a.img", "5", ".tif"),
+        ("{XMIN}.vrt", "5", "no tag"),
+        ("a.tif", "1e-7", "cells"),
+        ("beside.tif", "5", ".aux.xml"),
+    ] {
+        let stages = format!(
+            r#", {{"algoname": "set_crs", "wkt": {wkt}}}, {{"algoname": "rasterize",
+            "res": {res}, "window": {res}, "method": ["max"], "output": "{}"}}"#,
+            path(name)
+        );
+        let file = pipeline(&format!("{:?}", path("west.las")), &stages);
+        let file = scratch.write("p.json", file);
+        let [plan, ran] = ["plan", "run"].map(|command| {
+            let (status, text, error) = run(&[command, &file]);
+            assert_eq!((status, text.as_str()), (Some(2), ""), "{command}: {error}");
+            assert_eq!(error.matches("rasterize").count(), 1, "{command}: {error}");
+            assert!(error.contains(why), "{command}: {error}");
+            error
+        });
+        assert_eq!(plan, ran);
+    }
+}
+
 /// A chunk that needs more than the budget is told of (EN-25).
 #[test]
 fn a_chunk_beyond_the_budget() {
@@ -544,6 +660,31 @@ fn a_chunk_beyond_the_budget() {
         error.ends_with("; the `chunk` option makes smaller chunks\n"),
         "{error}"
     );
+}
+
+/// Smaller chunks are no advice where the stages take more than there is for each,
+/// whatever its size (EN-24).
+#[test]
+fn chunks_that_a_stage_makes_too_large() {
+    let scratch = Scratch::new();
+    let output = scratch
+        .0
+        .join("*.laz")
+        .to_str()
+        .unwrap()
+        .replace('\\', "\\\\");
+    let writer = format!(r#", {{"algoname": "write_las", "output": "{output}"}}"#);
+    let file = scratch.write(
+        "p.json",
+        pipeline(r#""lasr/ept-test-multi/ept.json""#, &writer),
+    );
+    let options = ["--threads", "8", "--memory", "4M", "--no-progress"];
+    let (status, _, error) = run(&[&["plan", &file], &options[..]].concat());
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.ends_with("; fewer threads need less\n"), "{error}");
+    let (status, _, error) = run(&[&["run", &file], &options[..]].concat());
+    assert_eq!(status, Some(0), "{error}");
+    assert!(error.contains("may exceed the budget\n"), "{error}");
 }
 
 /// The name of a chunk is that of a file, and acts on no terminal.
