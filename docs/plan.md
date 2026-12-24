@@ -142,23 +142,26 @@ GitHub Actions on `devakellc/lasr-rs`.
   checked at each release (P2b-4, QR-9).
 - The repository is public since 2026-12-24, and the standard runners of GitHub
   cost a public one nothing, so that only the time counts: the tests of each
-  system run in parts side by side, which `tools/ci/tests.py` cuts by how long the
-  test programs take. Larger runners are billed all the same: none is used. A
-  change of documents alone runs nothing. A branch takes in `main` before the run
-  on which it is merged, so that the merge gives the tree that was tested,
-  documents apart; it is not merged otherwise.
-- Every night on `main`, and by hand for a branch, by the workflow `nightly.yml`,
-  which this plan and the specification mean where they say nightly. The
-  interoperability job in its image; the reads from an S3 server; the read of 64
-  bytes from a public server, by the one test that asks for a host outside; Miri
-  on the `cast` module of `lasr-core`; short runs of every fuzz target, with the
-  nightly toolchain: each target of `fuzz/Cargo.toml` in a job of its own,
-  for 300 s or as long as asked, on a pinned nightly and `cargo-fuzz`, from
-  the seeds and what the last run on `main` found, the input that failed and
-  the inputs found kept as artifacts (QR-8). The tests
-  of the fuzz package, on stable at every pull request (Linux), run the same
-  bodies over the seeds with the allocator that counts their memory; those of
-  `lasr-io`, on the three platforms, check the size of the columns only.
+  system run in parts side by side, which `tools/ci/tests.py` cuts by how long
+  the test programs take. Larger runners are billed all the same: none is used.
+  A change of documents alone runs nothing, but one of the specification does,
+  whose tables two tests compare with the code. A branch takes in `main` before
+  the run on which it is merged, so that the merge gives the tree that was
+  tested, documents apart; it is not merged otherwise.
+- Every night on `main`, and by hand for a branch, by the workflow
+  `nightly.yml`, which this plan and the specification mean where they say
+  nightly. The interoperability job in its image and, beside it, the tests of
+  lasR's large fixtures, the two also alone for a branch before its merge
+  (`reference_only`); the reads from an S3 server; the read of 64 bytes from a
+  public server, by the one test that asks for a host outside; Miri on the
+  `cast` module of `lasr-core`; short runs of every fuzz target, with the
+  nightly toolchain: each target of `fuzz/Cargo.toml` in a job of its own, for
+  300 s or as long as asked, on a pinned nightly and `cargo-fuzz`, from the
+  seeds and what the last run on `main` found, the input that failed and the
+  inputs found kept as artifacts (QR-8). The tests of the fuzz package, on
+  stable at every pull request (Linux), run the same bodies over the seeds with
+  the allocator that counts their memory; those of `lasr-io`, on the three
+  platforms, check the size of the columns only.
 
 ## 3. Overview
 
