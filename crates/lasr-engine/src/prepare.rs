@@ -156,7 +156,8 @@ impl Settings {
     }
 
     /// The memory for the chunks of a run: the budget less what the I/O layer
-    /// takes and what waits at each merged file of points (EN-23).
+    /// takes and what waits at each merged file of points and for the results of the
+    /// stages (EN-23, EN-31).
     pub fn chunk_memory(&self, plan: &ReadPlan<'_>) -> u64 {
         let merged = |p: &&Product| matches!(p, Product::Points(Files::Merged));
         let products = plan.descriptions().iter().map(|d| &d.product);
@@ -164,6 +165,7 @@ impl Settings {
         let reserved = [
             self.http.scheduler.reserved_bytes(),
             sinks.saturating_mul(WAITING_MEMORY),
+            crate::engine::join::memory(self.memory),
         ];
         runner::chunk_memory(self.memory, &reserved)
     }

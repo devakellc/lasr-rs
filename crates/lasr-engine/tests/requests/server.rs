@@ -22,6 +22,8 @@ struct Shared {
     failing: Mutex<bool>,
     /// A path and the bytes of it that are not there.
     lost: Mutex<Option<(String, std::ops::Range<usize>)>>,
+    /// The tag of every object, and a date when it has one.
+    stamp: Mutex<(u8, Option<&'static str>)>,
 }
 
 /// It serves until the process of the tests ends.
@@ -72,6 +74,16 @@ impl Server {
     )]
     pub fn lose(&self, path: &str, bytes: std::ops::Range<usize>) {
         *self.shared.lost.lock().unwrap() = Some((path.to_owned(), bytes));
+    }
+
+    /// Gives every object another tag and this date, from now on.
+    #[allow(
+        dead_code,
+        reason = "not every program that has this server changes its objects"
+    )]
+    pub fn stamp(&self, date: &'static str) {
+        let mut stamp = self.shared.stamp.lock().unwrap();
+        *stamp = (stamp.0 + 1, Some(date));
     }
 
     /// The most requests that waited at once.
@@ -161,9 +173,11 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
             }
         };
         let length = body.len();
+        let (tag, date) = *shared.stamp.lock().unwrap();
+        let date = date.map_or(String::new(), |date| format!("Last-Modified: {date}\r\n"));
         write!(
             stream,
-            "HTTP/1.1 {head}\r\nETag: \"1\"\r\nAccept-Ranges: bytes\r\nContent-Length: {length}\r\n\r\n"
+            "HTTP/1.1 {head}\r\nETag: \"{tag}\"\r\n{date}Accept-Ranges: bytes\r\nContent-Length: {length}\r\n\r\n"
         )?;
         if !is_head {
             stream.write_all(body)?;

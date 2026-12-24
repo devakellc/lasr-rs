@@ -1229,8 +1229,10 @@ text of `Execute` is for the author of a stage):
   points is a `Points`. `info` makes its text in `end` and prints it in `join`.
 - P2a-7b. A stage shares its merged file with its `OrderedSink::owning`, makes
   both in `prepare`, and commits the file in `result`; the file of a chunk it
-  commits in `commit`. A chunk whose later stage fails to commit keeps the files
-  that earlier ones committed (OQ-212): the result does not list them.
+  commits in `commit`. A file that is not wanted after all it discards
+  (`OutputFile::discard`), and does not just drop. A chunk whose later stage
+  fails to commit keeps the files that earlier ones committed (OQ-212): the
+  result does not list them.
 - P2a-8b. The command prints what `Settings::tell` gets, and the warnings from
   before the run; the engine tells the later ones, and each failed chunk as it
   fails. It writes the result and the report to their files.

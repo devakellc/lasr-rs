@@ -11,7 +11,7 @@ mod chunk;
 mod contract;
 mod dynamic;
 mod ended;
-mod join;
+pub(crate) mod join;
 mod stages;
 mod telling;
 
@@ -171,7 +171,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         let telling = Telling::start(plan, &mut settings, start);
         let telling = match telling {
             Ok(telling) => telling,
-            Err(error) => return Ended::before(settings.files, of_output(error)),
+            Err(error) => return Ended::before(plan, &settings, start, of_output(error)),
         };
         let mut closing = Closing::new(plan, &telling, &settings, late);
         let error = self.chunks(&settings, &telling, &mut closing);
@@ -224,7 +224,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         } else {
             0
         };
-        let waiting = join::memory(plan.chunks().len(), settings.budget);
+        let waiting = join::memory(settings.budget);
         let reserved = [needs.run, reading.reserved_bytes(plan), io, waiting];
         let mut runner = Runner::new(settings.pool, chunk_memory(settings.budget, &reserved));
         runner.keep_going = settings.keep_going;
@@ -242,16 +242,22 @@ impl<'p, 'c> Engine<'p, 'c> {
             files: settings.files,
             tell: &tell,
         };
+        let mut of_stages = Vec::new();
+        for (index, stage) in self.stages.iter().enumerate() {
+            let Some(stage) = stage else { continue };
+            match caught(|| stage.sink()) {
+                Ok(sink) => of_stages.extend(sink),
+                Err(error) => {
+                    let error = chunk::named(error, || contract::name(plan.pipeline(), index));
+                    return Some(of_run(error));
+                }
+            }
+        }
         let mut joined = Joined::new(plan, &self.stages, run_of);
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
             let mut sinks: Vec<&dyn Ordered> = vec![&sink];
-            sinks.extend(
-                self.stages
-                    .iter()
-                    .flatten()
-                    .filter_map(|stage| stage.sink()),
-            );
+            sinks.append(&mut of_stages);
             let work = Work {
                 plan,
                 stages: &self.stages,

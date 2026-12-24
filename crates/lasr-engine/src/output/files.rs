@@ -44,6 +44,9 @@ struct State {
     /// The final names of the files that were created, and neither committed nor
     /// discarded, be they open or dropped.
     unnamed: HashSet<PathBuf>,
+    /// The names of those that were committed, but for the ones of chunks that ended
+    /// well.
+    named: HashSet<PathBuf>,
     /// The directories made for the outputs, each after the one it is in.
     made: Vec<PathBuf>,
 }
@@ -204,6 +207,16 @@ impl OutputFiles {
         self.0.lock().unnamed.contains(output.target())
     }
 
+    /// Whether an output was committed.
+    pub(crate) fn is_named(&self, output: &OutputPath) -> bool {
+        self.0.lock().named.contains(output.target())
+    }
+
+    /// The chunk of an output ended well: nobody will ask for it.
+    pub(crate) fn settle(&self, output: &OutputPath) {
+        self.0.lock().named.remove(output.target());
+    }
+
     /// Ends the run, well or not: every file that is not committed is removed,
     /// or kept when the user asked for it, and every directory that was made for
     /// one and holds nothing. Called again, it tries again what failed.
@@ -316,6 +329,7 @@ impl OutputFile {
                 Ok(()) => {
                     state.open.remove(&self.id);
                     state.unnamed.remove(self.output.target());
+                    state.named.insert(self.output.target().to_owned());
                     return Ok(());
                 }
                 Err(error) if may_pass(&error, wait) => {
