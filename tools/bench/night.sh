@@ -6,9 +6,9 @@
 #
 # First it looks at what the measurements need, and builds, so that what is missing is
 # said in the first minutes. Then come the PIECES, each into a directory of OUT with its
-# name. Each takes two hours at most and stands for itself, so that a shorter gap in the
+# name. Each takes two and a half hours at most and stands for itself, so that a shorter gap in the
 # work of the machine is of use too; those that PIECES names, or without it the first
-# five, which take some six and a half hours:
+# five, which take some seven and three quarter hours:
 #
 # - engine: tools/bench/engine.sh, one tile, the four and the memory;
 # - raster: tools/bench/whole.sh, the raster of the four tiles beside lasR;
@@ -77,8 +77,10 @@ for one in "${pieces[@]}"; do
     engine) script=engine parts="tile tiles memory" ;;
     raster) script=whole parts="cells raster" ;;
     remote)
-        script=whole parts="memory remote second"
-        [ -z "${OFFLINE:-}" ] || parts=memory
+        # The memory has a verdict only when the cells are lasR's; last, so that what
+        # comes before is measured whatever they are.
+        script=whole parts="memory remote second cells"
+        [ -z "${OFFLINE:-}" ] || parts="memory cells"
         ;;
     dtm) script=terrain parts="dtm surfaces" ;;
     ground) script=terrain parts="ground noise" ;;

@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Tests of the verdicts of the tables: logs as the scripts write them, whole and then
+with one thing wrong, which no target may be met with.
+
+    python3 tools/bench/test_tables.py
+"""
+
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import engine
+import terrain
+import whole
+
+SETUP = {"part": "setup", "commit": "0" * 40, "changes": 0, "at": "now", "cpu": "one", "cpus": 36,
+         "on": "own", "rounds": 7, "unchecked": False, "query": whole.QUERY}
+DONE = {"part": "done", "at": "now"}
+QUIET = {"steal_pct": 0.0, "foreign_cpus": 0.0}
+BUSY = {"steal_pct": 9.0, "foreign_cpus": 20.0}
+CELLS = {"part": "cells", "fields": {"same_place": "yes", "ours": "85253", "lasr": "85253",
+                                     "alone": "0", "differ": "0", "beyond_1_mm": "0", "most": "0.0"}}
+
+
+def ran(part: str, who: str, case: str, threads: int, n: int, wall: float, **more) -> dict:
+    what = {key: more.pop(key) for key in ("strategy", "file") if key in more}
+    fields = {"wall_s": wall, "cpu_s": wall * threads, "peak_mib": 1000} | more
+    return {"part": part, "who": who, "case": case, "threads": threads, "round": n, "fields": fields,
+            "watch": QUIET} | what
+
+
+def of_engine() -> list:
+    runs = [ran("tile", who, "tile-load", 8, n, wall) for n in range(1, 8)
+            for who, wall in (("lasr", 3.0), ("lasr-spare", 2.5), ("engine", 2.0))]
+    runs += [ran("memory", "engine", "file-load", 16, n, 2.0, peak_mib=3000) for n in range(1, 8)]
+    return [SETUP, {"part": "same", "of": "tile"}, {"part": "same", "of": "file"}, *runs, DONE]
+
+
+def of_whole() -> list:
+    runs = [CELLS]
+    for n in range(1, 8):
+        for threads, ours, loop in ((1, 16.0, 16.0), (16, 1.25, 1.0)):
+            runs.append(ran("raster", "loop", "compute", threads, n, loop))
+            runs.append(ran("raster", "lasr-rs", "raster", threads, n, ours))
+            for who, wall in (("lasr", 20.0 / threads * 1.5), ("lasr-spare", 20.0 / threads * 1.2)):
+                if threads > 1 or who == "lasr":
+                    runs.append(ran("raster", who, "raster-raster", threads, n, wall, strategy="nested",
+                                    peak_mib=1500, before_mib=200))
+    runs += [ran("memory", "lasr-rs", "raster", 16, n, 2.0) for n in range(1, 4)]
+    for n in range(1, 6):
+        counts = {"requests": 800, "retries": 1, "throttled": 0, "bytes": 1}
+        runs.append(ran("remote", "lasr-rs", "defaults", 16, n, 30.0, status=0, kept=58_636_837,
+                        io={"metadata": counts, "points": counts}))
+        runs.append(ran("remote", "lasr", "concurrent_files", 16, n, 150.0, status=0, npoints="58636837"))
+    return [SETUP, *runs, DONE]
+
+
+def of_terrain() -> list:
+    runs = [CELLS | {"part": "alike", "case": "dtm"}]
+    for n in range(1, 8):
+        for threads in (1, 8):
+            for who, wall in (("lasr", 3.0), ("lasr-spare", 2.5), ("lasr-rs", 2.0)):
+                if threads > 1 or who != "lasr-spare":
+                    runs.append(ran("dtm", who, "dtm", threads, n, wall, file="tile"))
+    return [SETUP, *runs, DONE]
+
+
+def copy(entries: list) -> list:
+    return json.loads(json.dumps(entries))
+
+
+class Tables(unittest.TestCase):
+    def shown(self, module, entries: list, names: tuple, every=False, cut=False) -> str:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "a.log"
+            path.write_text("".join(json.dumps(e) + "\n" for e in entries), "utf-8")
+            log, out = module.Log(str(path), every, cut), io.StringIO()
+            with contextlib.redirect_stdout(out):
+                engine.tell(log)
+                for name in names:
+                    module.TABLES[name](log)
+        return out.getvalue()
+
+    def rows(self, text: str, start: str) -> list:
+        """The last cells of the lines that begin so."""
+        found = [line for line in text.splitlines() if line.startswith(start)]
+        self.assertTrue(found, f"{start} in {text}")
+        return [line.strip("| ").rsplit("| ", 1)[-1] for line in found]
+
+    # The engine: QR-1 and QR-7.
+
+    def tile(self, entries: list, **options) -> str:
+        text = self.shown(engine, entries, ("tile",), **options)
+        return self.rows(text, "| load: the engine / lasR | 8")[0]
+
+    def budget(self, entries: list, **options) -> str:
+        return self.rows(self.shown(engine, entries, ("memory",), **options), "| engine | file-load")[0]
+
+    def test_a_whole_log_of_the_engine(self):
+        self.assertEqual(self.tile(of_engine()), "yes")
+        self.assertEqual(self.budget(of_engine()), "yes")
+
+    def test_lasr_on_one_cpu_more_decides_too(self):
+        entries = of_engine()
+        for e in entries:
+            if e.get("who") == "lasr-spare":
+                e["fields"]["wall_s"] = 1.9
+        self.assertEqual(self.tile(entries), "no")
+        entries = [e for e in of_engine() if e.get("who") != "lasr-spare"]
+        self.assertIn("fewer than 5 rounds", self.tile(entries))
+
+    def test_points_that_were_not_compared(self):
+        entries = [e for e in of_engine() if e["part"] != "same"]
+        self.assertIn("not compared", self.tile(entries))
+        self.assertIn("not compared", self.budget(entries))
+        entries[0] = SETUP | {"unchecked": True}
+        self.assertIn("**The points were not compared**", self.shown(engine, entries, ()))
+
+    def test_a_trial_and_a_cut_log(self):
+        entries = of_engine()
+        entries[0] = SETUP | {"on": "0-7"}
+        self.assertIn("a trial", self.tile(entries))
+        self.assertIn("a trial", self.budget(entries))
+        self.assertIn("not judged", self.tile(of_engine(), every=True))
+        cut = of_engine()[:-1]
+        self.assertIn("**The log is cut**", self.shown(engine, cut, (), cut=True))
+        self.assertNotIn("is cut", self.shown(engine, of_engine(), (), cut=True))
+        self.assertIn("not every run", self.budget(cut, cut=True))
+        with self.assertRaises(SystemExit):
+            self.tile(cut)
+
+    def test_the_peak_of_a_disturbed_round(self):
+        entries = of_engine()
+        entries[-2]["fields"]["peak_mib"], entries[-2]["watch"] = 9000, BUSY
+        text = self.shown(engine, entries, ("memory",))
+        self.assertIn("| 9000 |", text)
+        self.assertEqual(self.budget(entries), "no")
+
+    def test_a_peak_that_is_not_known(self):
+        entries = of_engine()
+        entries[-2]["fields"]["peak_mib"] = 0
+        self.assertIn("not known", self.budget(entries))
+        self.assertIn("| not known |", self.shown(engine, entries, ("memory",)))
+
+    def test_rounds_that_others_disturbed(self):
+        entries = of_engine()
+        disturbed = [e for e in entries if e.get("who") == "engine" and e["part"] == "tile"][:3]
+        for e in disturbed:
+            e["watch"] = BUSY
+        self.assertIn("fewer than 5 rounds", self.tile(entries))
+
+    def test_a_missing_round_pairs_no_others(self):
+        entries = of_engine()
+        for e in entries:
+            if e["part"] == "tile" and e["round"] >= 4:
+                e["fields"]["wall_s"] *= 10
+        gone = next(e for e in entries if e.get("who") == "lasr" and e["round"] == 3)
+        entries.remove(gone)
+        text = self.shown(engine, entries, ("tile",))
+        self.assertIn("| 1.50 (1.50 to 1.50) | 6 of 7 |", text)
+
+    # The program: QR-3, QR-5, QR-6 and QR-7.
+
+    def raster(self, entries: list, **options) -> tuple:
+        text = self.shown(whole, entries, ("raster",), **options).split("**QR-3")[1]
+        cells = next(line for line in text.splitlines() if line.startswith("| 16 |")).split(" | ")
+        return cells[3], cells[6].rstrip(" |")
+
+    def scaling(self, entries: list) -> str:
+        return self.rows(self.shown(whole, entries, ("scaling",)), "| the raster | 16")[0]
+
+    def memory(self, entries: list, **options) -> str:
+        return self.rows(self.shown(whole, entries, ("memory",), **options), "| raster | 16")[0]
+
+    def test_a_whole_log_of_the_program(self):
+        self.assertEqual(self.raster(of_whole()), ("yes", "yes"))
+        self.assertEqual(self.scaling(of_whole()), "yes")
+        self.assertEqual(self.memory(of_whole()), "yes")
+
+    def test_cells_that_are_not_those_of_lasr(self):
+        for field, value in (("differ", "41000"), ("alone", "1"), ("same_place", "no")):
+            entries = copy(of_whole())
+            entries[1]["fields"][field] = value
+            for verdict in (*self.raster(entries), self.scaling(entries), self.memory(entries)):
+                self.assertEqual(verdict, "not judged: the cells are not lasR's")
+
+    def test_cells_that_were_given_up(self):
+        entries = [e for e in of_whole() if e["part"] != "cells"]
+        entries.insert(1, {"part": "given up", "of": "cells", "why": "it hung"})
+        for verdict in (*self.raster(entries), self.scaling(entries), self.memory(entries)):
+            self.assertIn("were not compared", verdict)
+
+    def test_the_fastest_run_of_lasr_decides(self):
+        entries = of_whole()
+        for e in entries:
+            if e.get("who") == "lasr-spare" and e["threads"] == 16:
+                e["fields"]["wall_s"] = 1.2
+        self.assertEqual(self.raster(entries)[0], "no")
+        # One that was hardly timed may have been the fastest.
+        entries = of_whole()
+        for e in entries:
+            if e.get("who") == "lasr-spare" and e["round"] > 2:
+                e["watch"] = BUSY
+        self.assertIn("fewer than 5 rounds", self.raster(entries)[0])
+
+    def test_the_peak_beside_lasr(self):
+        for ours, before, verdict in ((1400, 200, "no"), (1400, 50, "yes"), (1600, 50, "no"),
+                                      (0, 200, "not judged: a peak is not known")):
+            entries = of_whole()
+            for e in entries:
+                if e.get("part") == "raster" and e["who"] == "lasr-rs":
+                    e["fields"]["peak_mib"] = ours
+                if e.get("part") == "raster" and e["who"].startswith("lasr") and e["who"] != "lasr-rs":
+                    e["fields"]["before_mib"] = before
+            self.assertEqual(self.raster(entries)[1], verdict)
+
+    def test_a_trial_of_the_program(self):
+        entries = of_whole()
+        entries[0] = SETUP | {"on": "0-7"}
+        text = self.shown(whole, entries, tuple(whole.TABLES))
+        self.assertNotIn(" yes |\n", text.split("**QR-5")[0])
+        self.assertEqual(text.split("- Complete")[1].count("a trial"), 4)
+
+    def test_a_peak_over_the_budget(self):
+        entries = of_whole()
+        one = next(e for e in entries if e["part"] == "memory")
+        one["fields"]["peak_mib"], one["watch"] = 9000, BUSY
+        self.assertEqual(self.memory(entries), "no")
+        del one["fields"]["peak_mib"]
+        self.assertIn("not known", self.memory(entries))
+
+    def remote(self, entries: list) -> list:
+        text = self.shown(whole, entries, ("remote",))
+        return [line.rstrip(".").rsplit(": ", 1)[-1] for line in text.splitlines() if line.startswith("- ")]
+
+    def ours(self, entries: list) -> list:
+        return [e for e in entries if e["part"] == "remote" and e["who"] == "lasr-rs"]
+
+    def test_the_remote_query(self):
+        self.assertEqual(self.remote(of_whole()), ["yes"] * 4)
+
+    def test_a_failed_run_of_ours(self):
+        entries = copy(of_whole())
+        one = self.ours(entries)[2]["fields"]
+        one["status"] = 1
+        one["io"]["points"]["retries"] = 1800
+        complete, retries, slowest, _ = self.remote(entries)
+        self.assertEqual((complete, retries, slowest), ("no", "no", "no"))
+        # Without a report its requests are not known.
+        del one["io"], one["kept"]
+        complete, retries, slowest, _ = self.remote(entries)
+        self.assertEqual((complete, slowest), ("no", "no"))
+        self.assertIn("not known", retries)
+
+    def test_too_few_points_of_ours(self):
+        entries = of_whole()
+        self.ours(entries)[0]["fields"]["kept"] -= 1
+        complete, _, slowest, _ = self.remote(entries)
+        self.assertEqual((complete, slowest), ("no", "no"))
+
+    def test_an_incomplete_run_of_lasr(self):
+        entries = of_whole()
+        theirs = [e for e in entries if e["part"] == "remote" and e["who"] == "lasr"]
+        theirs[0]["fields"] |= {"npoints": "1000", "wall_s": 3.0}
+        theirs[1]["fields"] |= {"status": 1, "wall_s": 2.0}
+        text = self.shown(whole, entries, ("remote",))
+        self.assertIn("lasR's best complete run 150.0 s", text)
+        for e in theirs:
+            e["fields"]["status"] = 1
+        self.assertIn("there is no time of lasR", self.shown(whole, entries, ("remote",)))
+
+    def test_runs_that_say_nothing_of_qr5(self):
+        entries = of_whole()
+        entries[0] = SETUP | {"query": whole.QUERY | {"rectangle": [0, 0, 1, 1]}}
+        self.assertEqual(self.shown(whole, entries, ("remote",)).count("not the query of QR-5"), 4)
+        short = [e for e in of_whole() if e.get("round", 0) < 5]
+        self.assertEqual(self.shown(whole, short, ("remote",)).count("fewer than 5 runs"), 4)
+        long = of_whole()
+        self.ours(long)[0]["fields"]["wall_s"] = 100.0
+        self.assertIn("a run took longer", self.remote(long)[-1])
+
+    # The terrain: the exit of phase 3.
+
+    def dtm(self, entries: list, threads: int) -> str:
+        return self.rows(self.shown(terrain, entries, ("dtm",)), f"| dtm | tile | {threads}")[0]
+
+    def test_a_whole_log_of_terrain(self):
+        self.assertEqual([self.dtm(of_terrain(), threads) for threads in (1, 8)], ["yes"] * 2)
+
+    def test_a_dtm_that_is_not_that_of_lasr(self):
+        for field, value, holds in (("beyond_1_mm", "17", True), ("beyond_1_mm", "18", False),
+                                    ("alone", "18", False), ("most", "0.2", False),
+                                    ("same_place", "no", False)):
+            entries = copy(of_terrain())
+            entries[1]["fields"][field] = value
+            verdict = self.dtm(entries, 1)
+            self.assertEqual(verdict, "yes" if holds else verdict)
+            self.assertEqual(verdict.startswith("not judged"), not holds)
+        entries = [e for e in of_terrain() if e["part"] != "alike"]
+        self.assertIn("were not compared", self.dtm(entries, 1))
+
+    def test_a_dtm_beside_lasr_on_one_cpu_more(self):
+        entries = of_terrain()
+        for e in entries:
+            if e.get("who") == "lasr-spare":
+                e["fields"]["wall_s"] = 1.0
+        self.assertEqual([self.dtm(entries, threads) for threads in (1, 8)], ["yes", "no"])
+
+    def test_every_second_round_runs_backwards(self):
+        for n, order in ((1, [0, 1, 2]), (2, [2, 1, 0])):
+            ran_in = []
+            engine.in_turn(n, [lambda i=i: ran_in.append(i) for i in range(3)])
+            self.assertEqual(ran_in, order)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -5,10 +5,12 @@ reads both: for tools/bench/whole.py.
     python3 cells.py OURS LASR
 
 The line CHECK says whether they lie at the same place, how many cells each has with
-a value, how many have one in one raster alone, and how many differ by more than a
-part in 100,000, as the tests of the corpus allow, and by how much at most.
+a value, how many have one in one raster alone, how many differ by more than a part in
+100,000, as the tests of the corpus allow, how many by more than 1 mm, which the exit
+of phase 3 counts for a DTM, and by how much at most; and the bytes of each file.
 """
 
+import os
 import sys
 
 import numpy
@@ -37,7 +39,8 @@ def main() -> None:
         apart = numpy.abs(ours - lasr)[both]
         fields |= {"alone": (known != theirs).sum(),
                    "differ": (apart > 1e-5 * numpy.abs(lasr[both])).sum(),
-                   "most": apart.max(initial=0)}
+                   "beyond_1_mm": (apart > 1e-3).sum(), "most": apart.max(initial=0)}
+    fields |= {"bytes": ",".join(str(os.path.getsize(path)) for path in sys.argv[1:3])}
     print("CHECK", *(f"{name}={value}" for name, value in fields.items()))
 
 

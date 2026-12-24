@@ -4254,21 +4254,21 @@ sg docker -c 'LASR_RS_DATA=DATA tools/bench/night.sh OUT'
 sg docker -c 'LASR_RS_DATA=DATA PIECES="rest hosts" tools/bench/night.sh OTHER'
 ```
 
-It is in pieces of two hours at most, each of which can run alone, in any order,
+It is in pieces of two and a half hours at most, each of which can run alone, in any order,
 when the machine is free for so long. Without `PIECES` it runs the first five.
 
 | Piece | Script, parts | For | Length, estimated |
 |---|---|---|---|
 | all | `night.sh`: checks and builds | what is missing is said here | 10 min |
-| `engine` | `engine.sh`: `tile`, `tiles`, `memory`, and the replay | QR-1, QR-2, QR-4, QR-7 | 1 h 40 min |
-| `raster` | `whole.sh`: `cells`, `raster` | QR-3, QR-6 | 1 h 55 min |
-| `remote` | `whole.sh`: `memory`, `remote`, `second` | QR-7, QR-5, OQ-6 | 40 min |
-| `dtm` | `terrain.sh`: `dtm`, `surfaces` | the exit of phase 3 | 1 h 5 min |
+| `engine` | `engine.sh`: `tile`, `tiles`, `memory`, and the replay | QR-1, QR-2, QR-4, QR-7 | 1 h 55 min |
+| `raster` | `whole.sh`: `cells`, `raster` | QR-3, QR-6 | 2 h 20 min |
+| `remote` | `whole.sh`: `memory`, `remote`, `second`, `cells` | QR-7, QR-5, OQ-6 | 45 min |
+| `dtm` | `terrain.sh`: `dtm`, `surfaces` | the exit of phase 3 | 1 h 15 min |
 | `ground` | `terrain.sh`: `ground`, `noise` | the exit of phase 3 | 1 h 30 min |
 | `rest` | `engine.sh`: `most`, `fine`, `beyond`, `small`, `look` | D214, D242 | 1 h 35 min |
 | `hosts` | `hosts.py`: `headers`, `slow`, `stops`, `absent`, `long` | OQ-6, both hosts | 1 h 40 min |
 
-The first five take seven hours. The lengths follow from the CPU time on cut
+The first five take seven and three quarter hours. The lengths follow from the CPU time on cut
 tiles, from the times of P0-6 and P3-0 and from the bounds of each run; those of
 `ivf` and of the voxels are a guess. `hosts` needs no quiet machine. The most of
 `raster` is one thread: with `ROUNDS=5` a piece is shorter by two sevenths, but
@@ -4303,10 +4303,25 @@ then no round may be disturbed.
 
 - Of `lasr run` the whole process is timed, of lasR `exec()` alone, after one
   over a small file. Both have the tiles in memory and write there.
+- **lasR on one CPU more**: with N workers it has its main thread beside them.
+  Everything with a target also runs on N + 1 CPUs, as in P1-11, where that made
+  1.70 of 1.82 at 16 threads, and the faster of the two is what `lasr` is held
+  against.
+- **No verdict without a comparison that passed**: QR-1 and the engine's QR-7 need
+  the points of both to be the same, QR-3, QR-6 and the program's QR-7 the cells,
+  and the DTM the tolerance of the exit of phase 3. Nor is there one for a trial on
+  CPUs that were given, for fewer than five rounds that count, or when a peak or the
+  requests of a run are not known; the tables say which it was, and
+  `tools/bench/test_tables.py` tries each on logs with one thing wrong.
+- **A peak counts** whatever disturbed its round. That of lasR includes R, some 200
+  MiB before anything runs, and is held against `lasr` with and without it.
+- Every second round runs in the opposite order.
+- **The compression of rasters is not the same**: `lasr` writes Deflate at level 6,
+  lasR ZSTD at level 9, which its code fixes. The log has the size of both files.
 - **QR-3**: "lasR's best strategy" is the fastest of `concurrent_points(n)`,
-  `concurrent_files(n)` and, with four files, `nested(4, n / 4)` for the same
-  number of threads, and `sequential()` for one. The peak is held against that of
-  the same strategy.
+  `concurrent_files(n)`, with whole tiles and with chunks of 500 m, and, with four
+  files, `nested(4, n / 4)` for the same number of threads, and `sequential()` for
+  one. The peak is held against that of the same strategy.
 - **QR-6**: the speed-up of the raster, and of the raster with `write_las` to one
   LAZ file for each tile, over that of `examples/compute.rs` of `lasr-engine` in
   the same round: a loop on 8 KiB for each thread, which waits for nothing.

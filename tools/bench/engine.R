@@ -15,7 +15,8 @@
 #
 # time runs the pipeline once on lasR's small example, untimed, which starts what
 # the first exec() of a process starts, then once on the files: the wall time of
-# exec(), the CPU time of the process and its highest resident memory. check gives
+# exec(), the CPU time of the process, its highest resident memory and what R and the
+# library took before the first exec(). check gives
 # the points: how many of each chunk with those of the buffer, and of all core
 # points the sums of the coordinates, how many are of class 2 and how many each chunk has.
 
@@ -72,11 +73,14 @@ if (what == "check") {
   }
   small <- system.file("extdata", "las14_pdrf6.laz", package = "lasR",
                        lib.loc = rlib)
+  resident <- function(name) {
+    line <- grep(name, readLines("/proc/self/status"), value = TRUE)
+    as.numeric(gsub("[^0-9]", "", line)) / 1024
+  }
+  before <- resident("^VmRSS")
   invisible(go(pipeline(tempfile(fileext = ".tif")), small))
   p <- pipeline(sub("^raster:", "", case))
   t <- system.time(go(p, files, buffer = buffer, chunk = chunk))
-  status <- readLines("/proc/self/status")
-  peak <- as.numeric(gsub("[^0-9]", "", grep("^VmHWM", status, value = TRUE)))
-  cat(sprintf("RESULT wall_s=%.4f cpu_s=%.2f peak_mib=%.0f\n", t[["elapsed"]],
-              t[["user.self"]] + t[["sys.self"]], peak / 1024))
+  cat(sprintf("RESULT wall_s=%.4f cpu_s=%.2f peak_mib=%.0f before_mib=%.0f\n", t[["elapsed"]],
+              t[["user.self"]] + t[["sys.self"]], resident("^VmHWM"), before))
 }
