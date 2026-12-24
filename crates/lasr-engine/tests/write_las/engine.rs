@@ -25,6 +25,8 @@ pub struct On<'a> {
     pub threads: usize,
     pub budget: u64,
     pub keep_going: bool,
+    /// Whether incomplete files stay.
+    pub keep_partial: bool,
     /// Whether the chunks are loaded, by a stage at the end that asks for it.
     pub loaded: bool,
     /// Whether the mode of the plan is not looked at.
@@ -41,6 +43,7 @@ impl Default for On<'_> {
             threads: 2,
             budget: 1 << 32,
             keep_going: false,
+            keep_partial: false,
             loaded: false,
             any_mode: false,
             hook: &|_, _| Ok(()),
@@ -108,7 +111,7 @@ pub fn on_engine(document: &Value, on: On<'_>) -> Result<Gave, String> {
     (on.made)();
     let told = std::sync::Mutex::new(engine.warnings().to_vec());
     let pool = Pool::separate(NonZeroUsize::new(on.threads).unwrap()).unwrap();
-    let files = OutputFiles::new(false, None).unwrap();
+    let files = OutputFiles::new(on.keep_partial, None).unwrap();
     let tell = |message: Message<'_>| {
         if let Message::Warning(warning) = message {
             told.lock().unwrap().push(warning.to_owned());

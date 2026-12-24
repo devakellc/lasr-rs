@@ -200,8 +200,10 @@ impl MergedLas {
         let merged = self.file().take().ok_or(FINISHED)?;
         let (file, written) = finish(merged.writer, points)?;
         if points == 0 && merged.failed > 0 {
+            let name = printable(file.output().name()).into_owned();
+            file.discard();
             return Ok(MergedEnd::NotWritten(WriteWarning::NotWritten {
-                file: printable(file.output().name()).into_owned(),
+                file: name,
                 failed: merged.failed,
             }));
         }
@@ -501,13 +503,19 @@ impl<'c> ChunkWriter<'c> {
                 file: None,
             });
         }
-        let Some(writer) = self.own.filter(|_| self.has_core) else {
-            return Ok(ChunkEnd {
-                points: 0,
-                file: None,
-            });
+        let none = ChunkEnd {
+            points: 0,
+            file: None,
+        };
+        let Some(writer) = self.own else {
+            return Ok(none);
         };
         let (file, written) = finish(*writer, self.given)?;
+        if !self.has_core {
+            // Begun with points of the buffer, before it was known (V35).
+            file.discard();
+            return Ok(none);
+        }
         Ok(ChunkEnd {
             points: self.given,
             file: Some(ReadyFile { file, written }),

@@ -499,9 +499,9 @@ fn a_killed_run_leaves_no_false_file() {
             assert_eq!(out.read(name), b"before", "{name}");
         }
         let names = out.names();
-        // The file of a chunk is begun when so many points wait, or at its end.
+        // Of chunks there may be some or none: two run at once.
         let begun = names.iter().any(|name| name.contains(".part"));
-        assert_eq!(begun, output == "a.las", "{names:?}");
+        assert!(begun || output == "*.las", "{names:?}");
         for name in names {
             if !name.contains(".part") && !["a.las", "2.las"].contains(&name.as_str()) {
                 assert_eq!(points(&out.read(&name)).len(), 3_000, "{name}");
@@ -577,6 +577,46 @@ fn a_merged_file_to_which_no_chunk_comes() {
                 w.contains("write_las") && w.contains("a.las") && w.contains("no chunk comes")
             });
             assert_eq!(told.count(), 1, "{:?}", gave.warnings);
+        }
+    }
+}
+
+/// Files that are left out on purpose are no defect of the stage, and leave nothing
+/// behind, also where incomplete files are kept (D237, V253).
+#[test]
+fn files_that_are_not_to_be() {
+    let dir = Dir::new();
+    let files = four(&dir);
+    for keep_partial in [false, true] {
+        for (output, failed) in [("a.laz", 1), ("*.las", 0), ("*.las", 1)] {
+            let out = Dir::new();
+            std::fs::write(out.0.join(output.replace('*', "0")), "before").unwrap();
+            let names = out.names();
+            let stages = json!([
+                {"algoname": "write_las", "output": out.text(output),
+                    "filter": ["Intensity < 0"]},
+                {"algoname": "nothing", "stream": true},
+            ]);
+            let on = On {
+                keep_going: true,
+                keep_partial,
+                hook: &|chunk, points| match failed {
+                    0 => Ok(()),
+                    _ => fails(chunk, points),
+                },
+                ..On::default()
+            };
+            let gave = on_engine(&document(&files, &stages), on).unwrap();
+            assert_eq!(gave.ended.message, None, "{output}");
+            assert_eq!(gave.ended.failed.len(), failed, "{output}");
+            assert_eq!(gave.files.concat(), [""; 0]);
+            assert_eq!(out.names(), names);
+            assert_eq!(out.read(&names[0]), b"before");
+            let told = gave
+                .warnings
+                .iter()
+                .filter(|w| w.contains("was not written"));
+            assert_eq!(told.count(), usize::from(output == "a.laz"));
         }
     }
 }
