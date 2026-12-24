@@ -415,9 +415,14 @@ fn line_without_secrets(line: &str) -> String {
         };
         let is_whole = redacted(&plain) == plain;
         if is_user || url.contains(['?', '@']) || (url.contains('#') && !is_s3) {
-            // Of a user with a space, what is before it says nothing.
-            let part = if is_user { rest } else { url };
-            return cut(shown, first_url(&redacted(part)));
+            let shown_url = redacted(if is_user { rest } else { url });
+            // What follows an `@` need not be a host: it may be of the sentence.
+            let end = match shown_url.find("://") {
+                Some(at) if is_user || url.contains('@') => at + 3,
+                None if is_user || url.contains('@') => 0,
+                _ => shown_url.len(),
+            };
+            return cut(shown, first_url(&shown_url[..end]));
         }
         if after.contains("://") {
             return cut(shown, first_url(&redacted(url)));
@@ -456,7 +461,7 @@ mod tests {
             ),
             (
                 "of HTTPS://u:SECRET@h/a.las?sig=SECRET, and\n  'http://h/b#SECRET' too",
-                "of HTTPS://h/a.las...\n  'http://h/b...",
+                "of HTTPS://...\n  'http://h/b...",
             ),
             ("/vsicurl/https://h/x?SECRET", "/vsicurl/https://h/x..."),
             // A user without its `@`, or with it written `%40`.
@@ -466,7 +471,7 @@ mod tests {
             ),
             ("read https://jane%40SECRET/x: no", "read https://...: no"),
             // Every scheme.
-            ("ftp://u:SECRET@h/a", "ftp://h/a..."),
+            ("ftp://u:SECRET@h/a", "ftp://..."),
             ("s3://b/k?X-Amz-Signature=SECRET", "s3://b/k..."),
             ("s3://b/k#1.las: 404", "s3://b/k#1.las: 404"),
             // Spaces in the query string and in the user.
@@ -474,14 +479,16 @@ mod tests {
                 "url https://h/a.las?name=a b&sig=SECRET c SECRET",
                 "url https://h/a.las...",
             ),
+            ("of https://u:1 SECRET@h/a failed", "of https://..."),
+            // An `@` of the sentence makes no host.
             (
-                "of https://u:1 SECRET@h/a failed",
-                "of https://h/a failed...",
+                "https://h/a.las: attribute 'n@me' is not known",
+                "https://...",
             ),
             // Two URLs, apart and in one word.
             (
                 "https://h:80: no, \"https://u:SECRET@h/a\"",
-                "https://h:80: no, \"https://h/a...",
+                "https://h:80: no, \"https://...",
             ),
             ("https://h/a,https://u:SECRET/x", "https://h/a,https..."),
             (

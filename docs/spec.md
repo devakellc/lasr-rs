@@ -3497,25 +3497,28 @@ pub trait StreamingStage: Stage {
   Windows so is a name that Windows does not have. An output is a local file: a
   URL or a `/vsi…/` name is refused.
 - **EN-35.** The names of all output files are computed at plan time. Two
-  outputs with the same name after expansion, and an output that is an input
-  of the run once both paths are made canonical, fail the run before reading.
-  lasR compares nothing (V228). The files of EN-48, the report and the result
-  count as outputs. A path is canonical without links, `.` and `..`, also where
-  its last parts are not there yet; on macOS and Windows without the case of its
+  outputs with the same name after expansion, and an output that is an input of
+  the run once both paths are made canonical, fail the run before reading. lasR
+  compares nothing (V228). The files of EN-48, the report and the result count
+  as outputs. A path is canonical without links, `.` and `..`, also where its
+  last parts are not there yet; on macOS and Windows without the case of its
   letters, whatever the disk does with it. Two files that are there are also one
   when the disk says so (device and inode, on Windows the volume and the number
   of the file): hard links, two mounts of one directory, names on a disk that
-  ignores case. Not found are: outside macOS and Windows two new outputs whose
-  names differ in case on such a disk; two new outputs in two mounts of one
-  directory; and files of a disk that gives them no number. An output is refused
-  too when it is the directory of another, is there and is no regular file or
-  may not be written to, or lies among the tiles or the hierarchy files of an
-  EPT dataset that is read, whose directories are looked for beside the
-  `ept.json` as given and beside the file that it leads to; a tile that is
-  itself a link protects only its own name. A text of EN-48, the report or the
-  result may go to a terminal, a pipe, a device, or an open file of a process
+  ignores case. So are compared an output that is there and every file in the
+  directories of the tiles and of the hierarchy of a local EPT dataset that is
+  read, links followed; they are listed once, and only when an output is there.
+  Not found are: outside macOS and Windows two new outputs whose names differ in
+  case on such a disk; two new outputs in two mounts of one directory; files of
+  a disk that gives them no number; and those of a network share that is mounted
+  twice under different device numbers. An output is refused too when it is the
+  directory of another, is there and is no regular file or may not be written
+  to, or lies among the tiles or the hierarchy files of an EPT dataset that is
+  read, whose directories are looked for beside the `ept.json` as given and
+  beside the file that it leads to. A text of EN-48, the report or the result
+  may go to a terminal, a pipe, a device, or an open file of a process
   (`/dev/stdout`, `/dev/fd/3`, `/proc/self/fd/3`, no other name of `/proc`): it
-  is added there, and nothing is replaced.
+  is added there, and nothing is replaced. One that is not open is refused.
 - **EN-36.** Parent directories of outputs are created. An existing file is
   replaced when its replacement is committed, not before. On Unix the new file
   then takes the read, write and execute bits of the old one, and until then only

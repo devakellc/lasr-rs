@@ -7,6 +7,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use super::name::System;
 use super::{OutputError, OutputName, OutputPath, shown};
@@ -272,7 +273,7 @@ impl OutputFile {
             // A share may have none: the file is whole all the same.
             let _ = fs::set_permissions(&self.path, mode);
         }
-        let mut wait = std::time::Duration::from_millis(10);
+        let mut wait = FIRST_WAIT;
         loop {
             // Held while the file is renamed, so that nothing appears after
             // the end of the run; not while waiting.
@@ -285,7 +286,7 @@ impl OutputFile {
                     state.open.remove(&self.id);
                     return Ok(());
                 }
-                Err(error) if cfg!(windows) && is_held(&error) && wait.as_millis() < 1000 => {
+                Err(error) if may_pass(&error, wait) => {
                     drop(state);
                     std::thread::sleep(wait);
                     wait *= 2;
@@ -419,12 +420,19 @@ const TRIES: u32 = 100;
 /// another run, which had made it, removes it before the file is there.
 fn open_in_dir(path: &Path, options: &OpenOptions, made: &mut Vec<PathBuf>) -> io::Result<File> {
     let mut opened = options.open(path);
+    let mut wait = FIRST_WAIT;
     for _ in 0..TRIES {
         match &opened {
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                make_dir(path.parent().unwrap_or(Path::new("")), made)?;
+            }
+            // Of a directory that is being removed.
+            Err(e) if may_pass(e, wait) => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
             _ => break,
         }
-        make_dir(path.parent().unwrap_or(Path::new("")), made)?;
         opened = options.open(path);
     }
     opened
@@ -435,6 +443,7 @@ fn open_in_dir(path: &Path, options: &OpenOptions, made: &mut Vec<PathBuf>) -> i
 /// that it removes is created again.
 fn make_dir(dir: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
     let mut error = io::Error::from(ErrorKind::NotFound);
+    let mut wait = FIRST_WAIT;
     for _ in 0..TRIES {
         match fs::create_dir(dir) {
             Ok(()) => {
@@ -450,6 +459,12 @@ fn make_dir(dir: &Path, made: &mut Vec<PathBuf>) -> io::Result<()> {
             }
             Err(_) if dir.is_dir() => return Ok(()),
             Err(e) if e.kind() == ErrorKind::AlreadyExists && !is_there(dir) => error = e,
+            // Of one that is being removed.
+            Err(e) if may_pass(&e, wait) => {
+                std::thread::sleep(wait);
+                wait *= 2;
+                error = e;
+            }
             Err(e) => return Err(e),
         }
     }
@@ -483,9 +498,19 @@ fn synced(file: &File) -> io::Result<()> {
     }
 }
 
-/// Whether Windows refuses to rename a file since another program holds it for a
-/// moment, as those against viruses do with every new file: access denied, a
-/// sharing violation (32) or a lock (33), which have no kind of their own.
+/// The first wait for an error that may pass; each next one is twice as long.
+const FIRST_WAIT: Duration = Duration::from_millis(10);
+
+/// Whether to try again after this wait, the last below a second: on Windows
+/// alone, where a file that is held for a moment and a directory that is being
+/// removed refuse what is asked of them.
+fn may_pass(error: &io::Error, wait: Duration) -> bool {
+    cfg!(windows) && is_held(error) && wait < Duration::from_secs(1)
+}
+
+/// Whether Windows refuses a file since another program holds it for a moment,
+/// as those against viruses do with every new file: access denied, a sharing
+/// violation (32) or a lock (33), which have no kind of their own.
 fn is_held(error: &io::Error) -> bool {
     error.kind() == ErrorKind::PermissionDenied || matches!(error.raw_os_error(), Some(32 | 33))
 }
@@ -511,7 +536,9 @@ fn open_in_place(path: &Path) -> io::Result<File> {
             return Ok(open.into());
         }
     }
-    OpenOptions::new().append(true).open(path)
+    // On Windows it is never a file, and a pipe may refuse a client that asks
+    // only to append.
+    OpenOptions::new().write(true).append(cfg!(unix)).open(path)
 }
 
 /// Writes a whole text, such as the report or the result of a run, that is there

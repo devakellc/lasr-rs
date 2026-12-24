@@ -178,8 +178,8 @@ fn the_log_has_the_options_and_a_line_for_each_chunk() {
          Chunk 2/4 (b): 12 points, 1.25 s, completed\n\
          Chunk 1/4 (a\\n\\u{1b}[31m): 0 points, 0.00 s, completed without points\n\
          Chunk 3/4 (c): 0 points, 0.00 s, stopped\n\
-         Chunk 4/4 (d): 0 points, 0.00 s, ERROR: cannot read https://host/a.las...\\nanswer\n\
-         warning of https://host/a.las...\n"
+         Chunk 4/4 (d): 0 points, 0.00 s, ERROR: cannot read https://...\\nanswer\n\
+         warning of https://...\n"
     );
 }
 
@@ -277,22 +277,19 @@ fn the_report_holds_what_en_49_asks_for() {
     let failed = &made["failed_chunks"];
     assert_eq!(failed["listed"][0]["name"], "a\u{9b}");
     assert_eq!(failed["listed"][1]["index"], 2);
-    assert_eq!(
-        failed["listed"][1]["error"],
-        "reading https://host/a.las..."
-    );
+    assert_eq!(failed["listed"][1]["error"], "reading https://...");
     assert_eq!(
         made["outside_bounds"]["listed"][0]["location"],
         "https://host/a.las"
     );
     assert_eq!(made["outside_bounds"]["without_owner"], 1);
-    assert_eq!(made["warnings"]["listed"][0], "odd https://host/a.las...");
+    assert_eq!(made["warnings"]["listed"][0], "odd https://...");
     assert_eq!(made["partial_files"]["listed"][0], "o/a.las.0123.part");
     // Nothing that acts on a terminal.
     assert!(!report.to_json().contains('\u{9b}'));
 
     report.outcome = Outcome::Failed(format!("no {SIGNED}"));
-    assert_eq!(json(&report)["error"], "no https://host/a.las...");
+    assert_eq!(json(&report)["error"], "no https://...");
     report.outcome = Outcome::Interrupted;
     assert_eq!(json(&report)["outcome"], "interrupted");
 }
@@ -330,9 +327,9 @@ fn the_reasons_of_units_left_out_hold_no_secret() {
     report.missing_pages(&host, &missing);
     let made = json(&report);
     let page = &made["skipped_units"]["pages"]["listed"][0];
-    assert_eq!(page["reason"], "invalid location 'https://host/a.las...");
+    assert_eq!(page["reason"], "invalid location 'https://...");
     let tile = &made["skipped_units"]["tiles"]["listed"][0];
-    assert_eq!(tile["reason"], "no https://host/a.las...");
+    assert_eq!(tile["reason"], "no https://...");
 }
 
 /// Every list has an end, and the report says what it leaves out: the first

@@ -254,6 +254,56 @@ mod unix {
         assert_eq!(last_of(&[set], &[&beside]), None);
     }
 
+    /// The file of a tile under a name that is outside the dataset.
+    #[test]
+    fn a_tile_under_another_name_is_a_tile() {
+        let dir = Dir::new();
+        for made in ["set/ept-data", "set/ept-hierarchy", "store"] {
+            std::fs::create_dir_all(dir.path(made)).unwrap();
+        }
+        let input = dir.write("set/ept.json", "{}");
+        dir.write("store/linked.laz", "tile");
+        dir.write("set/ept-data/0-0-0-0.laz", "tile");
+        dir.write("set/ept-hierarchy/0-0-0-0.json", "{}");
+        dir.write("other.las", "before");
+        symlink(
+            "../../store/linked.laz",
+            dir.path("set/ept-data/1-0-0-0.laz"),
+        )
+        .unwrap();
+        for (file, name) in [
+            ("set/ept-data/0-0-0-0.laz", "hard.laz"),
+            ("set/ept-hierarchy/0-0-0-0.json", "hard.json"),
+        ] {
+            std::fs::hard_link(dir.path(file), dir.path(name)).unwrap();
+        }
+        let mut claims = Claims::new([&input]).unwrap();
+        for name in ["store/linked.laz", "hard.laz", "hard.json"] {
+            let error = claims.claim_text("log_file", &dir.path(name)).unwrap_err();
+            assert!(
+                error.to_string().contains("a file of an EPT dataset"),
+                "{error}"
+            );
+        }
+        for name in ["other.las", "store/new.laz"] {
+            claims.claim(&dir.name(name), None).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_that_is_not_open_is_refused() {
+        let mut claims = Claims::new([]).unwrap();
+        let error = claims.claim_text("--report", Path::new("/dev/fd/99999"));
+        let error = error.unwrap_err().to_string();
+        assert!(error.contains("it is no open file"), "{error}");
+        claims
+            .claim_text("--report", Path::new("/dev/fd/2"))
+            .unwrap();
+        claims
+            .claim_text("--report", Path::new("/dev/stdout"))
+            .unwrap();
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn a_file_behind_proc_is_a_file() {

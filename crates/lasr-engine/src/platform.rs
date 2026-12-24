@@ -69,10 +69,11 @@ pub fn file_id(path: &Path) -> Option<FileId> {
             size_of::<FILE_ID_INFO>() as u32,
         )
     };
-    if done != 0 {
+    let number = u128::from_le_bytes(found.FileId.Identifier);
+    if done != 0 && number != 0 && number != u128::MAX {
         return Some(FileId {
             disk: found.VolumeSerialNumber,
-            file: u128::from_le_bytes(found.FileId.Identifier),
+            file: number,
         });
     }
     // Disks such as FAT have the short number alone.

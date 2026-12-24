@@ -99,7 +99,8 @@ struct Folder {
 /// one file, whatever the disk does. What is not found: elsewhere, two new
 /// outputs whose names differ in case, on a disk that takes them for one, such
 /// as a USB stick or a share; two new outputs in one directory that is mounted
-/// twice; and a disk that gives its files no identity.
+/// twice; a disk that gives its files no identity; and a share that is mounted
+/// twice under different device numbers.
 #[derive(Debug)]
 pub struct Claims {
     system: System,
@@ -110,9 +111,12 @@ pub struct Claims {
     ids: HashMap<FileId, Holder>,
     /// Every directory above an output, and the first output below it.
     above: HashMap<PathBuf, Holder>,
-    /// The tiles and the hierarchy of the EPT datasets of the input.
-    datasets: HashSet<PathBuf>,
+    /// The directories of the tiles and of the hierarchy of the EPT datasets of
+    /// the input, by their paths with the case folded.
+    datasets: HashMap<PathBuf, PathBuf>,
     dataset_ids: HashSet<FileId>,
+    /// The files in them, read when the first output that is there asks.
+    tiles: Option<HashSet<FileId>>,
     /// The directories of the outputs, by the name they were given with.
     folders: HashMap<PathBuf, Folder>,
 }
@@ -139,8 +143,9 @@ impl Claims {
             files: HashMap::new(),
             ids: HashMap::new(),
             above: HashMap::new(),
-            datasets: HashSet::new(),
+            datasets: HashMap::new(),
             dataset_ids: HashSet::new(),
+            tiles: None,
             folders: HashMap::new(),
         };
         for input in inputs {
@@ -164,8 +169,8 @@ impl Claims {
                 }
                 for part in ["ept-data", "ept-hierarchy"] {
                     let part = resolved(&info.with_file_name(part))?;
-                    claims.datasets.insert(claims.key(&part));
                     claims.dataset_ids.extend(file_id(&part));
+                    claims.datasets.insert(claims.key(&part), part);
                 }
             }
             if let Some(id) = file_id(&target) {
@@ -204,12 +209,7 @@ impl Claims {
     /// Those of [`claim`](Self::claim) and of [`OutputName::new`].
     pub fn claim_text(&mut self, owner: &str, path: &Path) -> Result<OutputPath, OutputError> {
         if is_device(path, self.system) {
-            // Such as standard output that the shell sends to a file.
-            let held = file_id(path).and_then(|id| self.ids.get(&id));
-            if let Some(&held) = held {
-                let what = self.describe(held, Holder::Input);
-                return Err(Asked { owner, path }.collides(format!("{what}, under another name")));
-            }
+            self.check_open(Asked { owner, path })?;
             return Ok(OutputPath {
                 name: path.to_string_lossy().into_owned(),
                 target: path.to_owned(),
@@ -273,10 +273,7 @@ impl Claims {
             return Err(asked.collides(format!("the directory of {what}")));
         }
         if let Some(id) = file_id(&target) {
-            if let Some(&held) = self.ids.get(&id) {
-                let what = self.describe(held, holder);
-                return Err(asked.collides(format!("{what}, under another name")));
-            }
+            self.check_id(asked, id, holder)?;
             self.ids.insert(id, holder);
         }
         self.files.insert(key, holder);
@@ -285,6 +282,53 @@ impl Claims {
             target,
             in_place: false,
         })
+    }
+
+    /// Checks what a text is added to: that an open file of a process is there,
+    /// before the run and not when its report is written; and, where the shell
+    /// sends it to a file, that this is no other of the run.
+    fn check_open(&mut self, asked: Asked<'_>) -> Result<(), OutputError> {
+        // To look at a pipe of Windows is to connect to it.
+        if self.system.windows {
+            return Ok(());
+        }
+        let found = match asked.path.metadata() {
+            Ok(found) => found,
+            // Those are always open, also where there is no `/proc`.
+            Err(_) if matches!(asked.path.to_str(), Some("/dev/stdout" | "/dev/stderr")) => {
+                return Ok(());
+            }
+            Err(error) => return Err(asked.refused(format!("it is no open file: {error}"))),
+        };
+        if found.is_dir() {
+            return Err(asked.refused("it is a directory".into()));
+        }
+        match file_id(asked.path) {
+            Some(id) if found.is_file() => self.check_id(asked, id, Holder::Input),
+            _ => Ok(()),
+        }
+    }
+
+    /// Checks that a file that is there is no other of the run under another
+    /// name.
+    fn check_id(
+        &mut self,
+        asked: Asked<'_>,
+        id: FileId,
+        holder: Holder,
+    ) -> Result<(), OutputError> {
+        if let Some(&held) = self.ids.get(&id) {
+            let what = self.describe(held, holder);
+            return Err(asked.collides(format!("{what}, under another name")));
+        }
+        if self.tiles.is_none() {
+            self.tiles = Some(files_in(self.datasets.values())?);
+        }
+        if self.tiles.as_ref().is_some_and(|tiles| tiles.contains(&id)) {
+            let what = "a file of an EPT dataset that the run reads, under another name";
+            return Err(asked.collides(what.into()));
+        }
+        Ok(())
     }
 
     /// The directory of an output, without links, once it is known that the
@@ -307,7 +351,7 @@ impl Claims {
                     let what = self.describe(*held, holder);
                     return Err(asked.collides(format!("in a directory of the name of {what}")));
                 }
-                of_input |= self.datasets.contains(&key)
+                of_input |= self.datasets.contains_key(&key)
                     || (!self.dataset_ids.is_empty()
                         && file_id(folder).is_some_and(|id| self.dataset_ids.contains(&id)));
                 self.above.entry(key).or_insert(holder);
@@ -355,6 +399,29 @@ impl Claims {
         }
         folded(&path.to_string_lossy()).into()
     }
+}
+
+/// What the disk calls the files in some directories, links followed: a tile may
+/// be a link, and have other names. One look for each file: 100,000 take
+/// 0.22 s in a release build on a local disk (ext4) whose directory is in the
+/// memory of the system; a network disk takes longer.
+fn files_in<'a>(dirs: impl Iterator<Item = &'a PathBuf>) -> Result<HashSet<FileId>, OutputError> {
+    let mut files = HashSet::new();
+    for dir in dirs {
+        let failed = |error| OutputError::File {
+            doing: "look at the files of the input in",
+            name: shown(dir),
+            error,
+        };
+        let entries = match dir.read_dir() {
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            entries => entries.map_err(failed)?,
+        };
+        for entry in entries {
+            files.extend(file_id(&entry.map_err(failed)?.path()));
+        }
+    }
+    Ok(files)
 }
 
 /// The text without the case of its letters. Windows compares capitals, one
