@@ -2,9 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use rayon::prelude::*;
-
-use super::{Key, Tree, hash, takes};
+use super::{Cells, Key, Tree, hash, takes};
 
 /// The octants from one of them to a depth, and the points that they keep of
 /// those seen so far. A point that a better one drives out goes on to the octants
@@ -14,103 +12,73 @@ use super::{Key, Tree, hash, takes};
 pub struct Pass {
     tree: Tree,
     base: Key,
-    /// The depth of the octants that points are given back for.
-    to: u32,
-    octants: BTreeMap<Key, Sampled>,
+    /// The depths that are sampled.
+    depths: u32,
+    /// Those of each depth after those above it, by their numbers ([`number`]).
+    octants: Vec<Option<Box<Sampled>>>,
 }
 
 /// An octant of a pass.
 #[derive(Debug)]
 struct Sampled {
+    key: Key,
+    cells: Cells,
     /// The place of the holder of each cell, from 1; 0 for none.
-    cells: Vec<u32>,
+    holders: Vec<u32>,
     records: Vec<u8>,
     hashes: Vec<u64>,
 }
 
-/// The most points whose hashes are computed at once.
-const BATCH: usize = 1 << 16;
+impl Sampled {
+    fn new(tree: &Tree, key: Key) -> Box<Self> {
+        let cells = (tree.grid * tree.grid) as usize;
+        Box::new(Self {
+            key,
+            cells: tree.cells(key),
+            holders: vec![0; cells],
+            // Never more, so that they do not grow. The system gives the memory
+            // when it is written to.
+            records: Vec::with_capacity(cells * tree.record),
+            hashes: Vec::with_capacity(cells),
+        })
+    }
+}
+
+/// The octants above those of a depth below the base of a pass: where the numbers
+/// of that depth begin.
+fn number(depth: u32) -> usize {
+    ((1 << (3 * depth)) - 1) / 7
+}
 
 impl Pass {
-    /// A pass over the points of `base` that samples the octants above the depth
-    /// `to`.
-    pub fn new(tree: &Tree, base: Key, to: u32) -> Self {
+    /// A pass over the points of `base` that samples octants of this many depths,
+    /// at most 4, or as many as the tree has above its deepest.
+    pub fn new(tree: &Tree, base: Key, depths: u32) -> Self {
+        let depths = depths.min(tree.deepest - base.depth).min(4);
         Self {
             tree: tree.clone(),
             base,
-            to: to.min(tree.deepest),
-            octants: BTreeMap::new(),
+            depths,
+            octants: (0..number(depths)).map(|_| None).collect(),
         }
     }
 
-    /// The most memory that a pass over `depths` depths takes: the grids of its
-    /// octants, 8 of them to one above, and a point for each cell; no more points
-    /// than there are.
-    pub fn memory(tree: &Tree, depths: u32, points: u64) -> u64 {
-        let octants: u64 = (0..depths).map(|depth| 8u64.saturating_pow(depth)).sum();
-        let cells = octants * u64::from(tree.grid) * u64::from(tree.grid);
-        // Lists that grow take up to twice what they hold.
-        cells * 4 + cells.min(points) * 2 * (tree.record as u64 + 8)
-    }
-
-    /// Takes the next points, and gives those that go below to `below`.
-    ///
-    /// # Errors
-    ///
-    /// Those of `below`.
-    pub fn add<E>(
-        &mut self,
-        records: &[u8],
-        mut below: impl FnMut(Key, &[u8]) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let len = self.tree.record;
-        let mut out = vec![0; len];
-        for records in records.chunks(BATCH * len) {
-            let hashes: Vec<u64> = records
-                .par_chunks_exact(len)
-                .with_min_len(1024)
-                .map(hash)
-                .collect();
-            for (record, hash) in records.chunks_exact(len).zip(hashes) {
-                self.point(record, hash, &mut out, &mut below)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn point<E>(
-        &mut self,
-        record: &[u8],
-        mut hash: u64,
-        out: &mut [u8],
-        below: &mut impl FnMut(Key, &[u8]) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let tree = &self.tree;
-        out.copy_from_slice(record);
-        let mut key = self.base;
-        while key.depth < self.to {
-            let octant = self.octants.entry(key).or_insert_with(|| Sampled {
-                cells: vec![0; (tree.grid * tree.grid) as usize],
-                records: Vec::new(),
-                hashes: Vec::new(),
-            });
-            let slot = &mut octant.cells[tree.cell(tree.cells(key), out) as usize];
-            let Some(holder) = slot.checked_sub(1) else {
-                octant.hashes.push(hash);
-                octant.records.extend_from_slice(out);
-                // At most the cells of a grid.
-                *slot = octant.hashes.len() as u32;
-                return Ok(());
+    /// The most memory that a pass over `depths` depths from the root takes for
+    /// points in the box `bounds`: the octants that the box meets, each with its
+    /// grid and a point for each cell.
+    pub fn memory(tree: &Tree, depths: u32, bounds: [f64; 6]) -> u64 {
+        let root = tree.space.cube(Key::ROOT);
+        let octants = (0..depths.min(tree.deepest).min(4)).map(|depth| {
+            let size = tree.space.size(depth);
+            let along = |axis: usize| {
+                let place = |at: f64| ((at - root[axis]) / size) as u64;
+                let last = place(bounds[axis + 3]).min((1 << depth) - 1);
+                last.saturating_sub(place(bounds[axis])) + 1
             };
-            let holder = holder as usize;
-            let held = &mut octant.records[holder * tree.record..][..tree.record];
-            if takes((hash, out), (octant.hashes[holder], held)) {
-                held.swap_with_slice(out);
-                std::mem::swap(&mut octant.hashes[holder], &mut hash);
-            }
-            key = key.child(tree.space.child(tree.space.middle(key), out));
-        }
-        below(key, out)
+            along(0) * along(1) * along(2)
+        });
+        let cells = u64::from(tree.grid) * u64::from(tree.grid);
+        octants.sum::<u64>() * cells * (4 + 8 + tree.record as u64)
     }
 
     /// The octree it samples.
@@ -118,11 +86,66 @@ impl Pass {
         &self.tree
     }
 
+    /// The octants that points go on to: one of a number below this.
+    pub(super) fn below(&self) -> usize {
+        1 << (3 * self.depths)
+    }
+
+    /// Takes the next points, and gives those that no octant of the pass keeps to
+    /// `below`, with the octant they go on to and its number.
+    ///
+    /// # Errors
+    ///
+    /// Those of `below`.
+    pub(super) fn add<E>(
+        &mut self,
+        records: &[u8],
+        mut below: impl FnMut(usize, Key, &[u8]) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let len = self.tree.record;
+        let mut out = vec![0; len];
+        for record in records.chunks_exact(len) {
+            out.copy_from_slice(record);
+            if let Some((number, key)) = self.point(&mut out) {
+                below(number, key, &out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes a point, in the place of which it leaves the one that goes on, if one
+    /// does.
+    fn point(&mut self, out: &mut [u8]) -> Option<(usize, Key)> {
+        let tree = &self.tree;
+        let mut own = hash(out);
+        let (mut key, mut at) = (self.base, 0);
+        for depth in 0..self.depths {
+            let octant =
+                self.octants[number(depth) + at].get_or_insert_with(|| Sampled::new(tree, key));
+            let slot = &mut octant.holders[tree.cell(&octant.cells, out) as usize];
+            let Some(holder) = slot.checked_sub(1) else {
+                octant.hashes.push(own);
+                octant.records.extend_from_slice(out);
+                // At most the cells of a grid.
+                *slot = octant.hashes.len() as u32;
+                return None;
+            };
+            let holder = holder as usize;
+            let held = &mut octant.records[holder * tree.record..][..tree.record];
+            if takes((own, out), (octant.hashes[holder], held)) {
+                held.swap_with_slice(out);
+                std::mem::swap(&mut octant.hashes[holder], &mut own);
+            }
+            let child = tree.space.child(octant.cells.middle, out);
+            key = octant.key.child(child);
+            at = at << 3 | child as usize;
+        }
+        Some((at, key))
+    }
+
     /// The octants that keep a point, with their records.
-    pub fn end(self) -> BTreeMap<Key, Vec<u8>> {
-        self.octants
-            .into_iter()
-            .map(|(key, octant)| (key, octant.records))
-            .collect()
+    pub(super) fn end(self) -> BTreeMap<Key, Vec<u8>> {
+        let octants = self.octants.into_iter().flatten();
+        octants.map(|octant| (octant.key, octant.records)).collect()
     }
 }

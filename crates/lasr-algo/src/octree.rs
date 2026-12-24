@@ -87,6 +87,17 @@ pub struct Tree {
     most: usize,
 }
 
+/// Where a point of an octant is in it.
+#[derive(Clone, Copy, Debug)]
+struct Cells {
+    /// The corner of its grid.
+    low: [f64; 2],
+    /// The side of a cell.
+    size: f64,
+    /// The edges between the octants below.
+    middle: [f64; 3],
+}
+
 /// An octant and the points it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node {
@@ -162,16 +173,20 @@ impl Tree {
         2.0 * self.space.halfsize() / f64::from(self.density)
     }
 
-    /// The corner of an octant and the size of the cells of its grid.
-    fn cells(&self, key: Key) -> ([f64; 2], f64) {
-        let low = [self.space.edge(key, 0), self.space.edge(key, 1)];
-        (low, self.space.size(key.depth) / f64::from(self.grid))
+    /// The grid of an octant.
+    fn cells(&self, key: Key) -> Cells {
+        let cube = self.space.cube(key);
+        Cells {
+            low: [cube[0], cube[1]],
+            size: self.space.size(key.depth) / f64::from(self.grid),
+            middle: self.space.middle(key),
+        }
     }
 
-    /// The cell that a point of an octant is in, of [`Self::cells`].
-    fn cell(&self, (low, size): ([f64; 2], f64), record: &[u8]) -> u32 {
+    /// The cell of an octant that a point is in.
+    fn cell(&self, cells: &Cells, record: &[u8]) -> u32 {
         let place = |axis: usize| {
-            let at = (self.space.coordinate(record, axis) - low[axis]) / size;
+            let at = (self.space.coordinate(record, axis) - cells.low[axis]) / cells.size;
             (at as u32).min(self.grid - 1)
         };
         place(1) * self.grid + place(0)
@@ -259,11 +274,19 @@ fn estimate(bounds: [f64; 6], mut points: u64, most: u64) -> u32 {
     depth
 }
 
-/// FNV-1a over the bytes of a record, as lasR takes it.
+/// A hash of the bytes of a record, 8 at a time. lasR takes FNV-1a, a byte at a
+/// time: another choice as even as its own, and several times slower.
 fn hash(record: &[u8]) -> u64 {
-    record.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    })
+    let (words, rest) = record.as_chunks::<8>();
+    let mut last = [0; 8];
+    last[..rest.len()].copy_from_slice(rest);
+    let mix = |hash: u64, word: [u8; 8]| {
+        let hash = (hash ^ u64::from_le_bytes(word)).wrapping_mul(0x9fb2_1c65_1e98_df25);
+        hash ^ hash >> 32
+    };
+    let hash = mix(words.iter().copied().fold(0, mix), last);
+    // Once more, so that the last bytes reach every bit.
+    mix(hash, [0; 8])
 }
 
 /// Whether a point takes the cell of another. Points of one hash are told apart
@@ -351,7 +374,7 @@ impl Records<'_> {
     fn stays(&self, key: Key, points: &[u32]) -> Vec<bool> {
         let tree = self.tree;
         let cells = tree.cells(key);
-        let cell = |i: u32| tree.cell(cells, tree.at(self.bytes, i));
+        let cell = |i: u32| tree.cell(&cells, tree.at(self.bytes, i));
         let point = |i: u32| (self.hashes[i as usize], tree.at(self.bytes, i));
         let mut stays = vec![false; points.len()];
         let mut meet = |holder: &mut Option<usize>, at: usize| match *holder {

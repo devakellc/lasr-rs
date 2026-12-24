@@ -111,9 +111,23 @@ struct Memory {
     most: AtomicU64,
 }
 
+/// The input of `records` with this memory, and what it kept at most.
+fn finish<N: Nodes<String>>(
+    mut input: Input<&Memory>,
+    records: &[[u8; LEN]],
+    tree: &Tree,
+    memory: u64,
+    nodes: &mut N,
+) -> Result<(), String> {
+    for some in records.chunks(1_000) {
+        input.add(some.as_flattened()).unwrap();
+    }
+    input.finish(tree, memory, None, nodes, &|| Ok(()))
+}
+
 const BLOCK: usize = 7 * LEN;
 
-impl Store for Memory {
+impl Store for &Memory {
     type List = Vec<u8>;
     type Error = String;
 
@@ -181,12 +195,9 @@ fn guessed(
     guess: Option<&Tree>,
 ) -> Vec<(Key, Vec<u8>)> {
     let store = Memory::default();
-    let mut input = Input::new(&store, LEN, memory, guess.cloned());
-    for some in records.chunks(1_000) {
-        input.add(some.as_flattened()).unwrap();
-    }
+    let input = Input::new(&store, LEN, memory, guess.cloned());
     let mut file = File::default();
-    input.finish(tree, &mut file).unwrap();
+    finish(input, records, tree, memory, &mut file).unwrap();
     assert_eq!(store.held.into_inner(), 0);
     let most = store.most.into_inner() as usize;
     assert!(most <= records.len() * LEN, "each point is kept once");
@@ -472,6 +483,58 @@ fn nothing_gives_no_node() {
     assert!(tree.sample(Key::ROOT, &[]).is_empty());
 }
 
+/// The check of the caller ends the work, whatever it does then.
+#[test]
+fn a_stop_ends_it() {
+    let records = scan(3_000, 9);
+    let tree = tree(&records, &small());
+    for memory in [u64::MAX, 0] {
+        for after in 0..6 {
+            let calls = AtomicU64::new(0);
+            let store = Memory::default();
+            let mut input = Input::new(&store, LEN, 0, None);
+            input.add(records.as_flattened()).unwrap();
+            let check = || match calls.fetch_add(1, Relaxed) {
+                n if n == after => Err("stop".into()),
+                _ => Ok(()),
+            };
+            let end = input.finish(&tree, memory, None, &mut File::default(), &check);
+            if calls.load(Relaxed) > after {
+                assert_eq!((end, calls.into_inner()), (Err("stop".into()), after + 1));
+            } else {
+                assert!(memory > 0 && after > 1);
+            }
+        }
+    }
+}
+
+/// What a pass is counted for is what it holds, for a flat cloud and a high one.
+#[test]
+fn a_pass_holds_what_it_says() {
+    let mut random = Random(10);
+    for high in [100, 10_000] {
+        let records: Vec<_> = (0..3_000)
+            .map(|_| {
+                let at = [10_000, 10_000, high / 2].map(|side| random.below(side));
+                record(at, 1, 0, 0.0, 0)
+            })
+            .collect();
+        let tree = tree(&records, &small());
+        let mut pass = Pass::new(&tree, Key::ROOT, 3);
+        pass.add(records.as_flattened(), |_, _, _| Ok::<(), ()>(()))
+            .unwrap();
+        let octants = pass.end().len() as u64;
+        let each = u64::from(tree.grid * tree.grid) * (LEN as u64 + 12);
+        let said = Pass::memory(&tree, 3, bounds(&records));
+        assert!(
+            octants * each <= said && said <= 73 * each,
+            "{octants} {said}"
+        );
+        // A flat cloud is in the middle of the cube, on both sides of it.
+        assert!(high > 100 || said <= (1 + 2 * 4 + 2 * 16) * each);
+    }
+}
+
 /// An error of the store or of the file ends the work.
 #[test]
 fn an_error_ends_it() {
@@ -500,9 +563,8 @@ fn an_error_ends_it() {
     for memory in [u64::MAX, 0] {
         let mut file = Full(AtomicU64::new(0));
         let store = Memory::default();
-        let mut input = Input::new(&store, LEN, memory, None);
-        input.add(records.as_flattened()).unwrap();
-        let end = input.finish(&tree, &mut file);
+        let input = Input::new(&store, LEN, memory, None);
+        let end = finish(input, &records, &tree, memory, &mut file);
         assert_eq!(end, Err("full".into()));
         assert_eq!(file.0.into_inner(), 4);
     }

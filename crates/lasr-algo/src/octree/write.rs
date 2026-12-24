@@ -46,7 +46,7 @@ pub trait Store: Sync {
 }
 
 /// Makes the nodes of a file.
-pub trait Nodes<E>: Sync {
+pub trait Nodes<E: Send>: Sync {
     /// A node whose records come.
     type Open;
     /// A node that is ready for the file.
@@ -106,17 +106,17 @@ fn place(deepest: u32, a: Key, b: Key) -> Ordering {
 /// The points of a file as they come, before their number and their bounds are
 /// known, which fix the octree (IO-68).
 ///
-/// They wait in the store. When they are more than `memory` holds with what
-/// sampling them takes, and a tree was guessed, the first pass over them begins at
-/// once with that tree, so that they are kept once and not twice. A guess
-/// that turns out wrong costs that time and no more: the file is the same.
+/// They wait in the store. When they are more than it is to keep, and a tree was
+/// guessed, the first pass over them begins at once with that tree, so that they
+/// are kept once and not twice. A guess that turns out wrong costs that time and
+/// no more: the file is the same.
 #[derive(Debug)]
-pub struct Input<'s, S: Store> {
-    store: &'s S,
-    memory: u64,
+pub struct Input<S: Store> {
+    store: S,
+    /// The bytes that may wait before the pass begins.
+    most: u64,
     /// The tree that the points will have if nothing changes them.
     guess: Option<Tree>,
-    record: usize,
     waiting: S::List,
     begun: Option<Begun<S::List>>,
 }
@@ -126,33 +126,42 @@ pub struct Input<'s, S: Store> {
 struct Begun<L> {
     pass: Pass,
     base: Key,
-    /// The depth that they go to.
-    to: u32,
-    below: BTreeMap<Key, L>,
+    /// The octants that they go to, by their numbers.
+    below: Vec<Option<(Key, L)>>,
 }
 
 impl<L: Default> Begun<L> {
     fn new(tree: &Tree, base: Key) -> Self {
-        let to = tree.deepest.min(base.depth + DEPTHS);
+        let pass = Pass::new(tree, base, DEPTHS);
         Self {
-            pass: Pass::new(tree, base, to),
+            below: (0..pass.below()).map(|_| None).collect(),
+            pass,
             base,
-            to,
-            below: BTreeMap::new(),
         }
     }
 
     fn add<S: Store<List = L>>(&mut self, records: &[u8], store: &S) -> Result<(), S::Error> {
         let below = &mut self.below;
-        self.pass.add(records, |key, record| {
-            store.put(below.entry(key).or_default(), record)
+        self.pass.add(records, |number, key, record| {
+            let (_, list) = below[number].get_or_insert_with(|| (key, L::default()));
+            store.put(list, record)
         })
     }
 
     /// Takes all points of a list.
-    fn drain<S: Store<List = L>>(&mut self, mut list: L, store: &S) -> Result<(), S::Error> {
+    fn drain<S: Store<List = L>>(&mut self, list: L, store: &S) -> Result<(), S::Error> {
+        self.drain_checked(list, store, &|| Ok(()))
+    }
+
+    fn drain_checked<S: Store<List = L>>(
+        &mut self,
+        mut list: L,
+        store: &S,
+        check: &dyn Fn() -> Result<(), S::Error>,
+    ) -> Result<(), S::Error> {
         let mut records = Vec::new();
         loop {
+            check()?;
             store.take(&mut list, &mut records)?;
             if records.is_empty() {
                 return Ok(());
@@ -167,18 +176,22 @@ fn cost(bytes: u64, record: usize) -> u64 {
     bytes.saturating_add(Tree::sampling_memory(bytes / record as u64))
 }
 
-impl<'s, S: Store> Input<'s, S> {
-    /// No point yet, of records of `record` bytes. `memory` is for
-    /// [`finish`](Self::finish).
-    pub fn new(store: &'s S, record: usize, memory: u64, guess: Option<Tree>) -> Self {
+impl<S: Store> Input<S> {
+    /// No point yet, of records of `record` bytes. The first pass begins when more
+    /// than `most` bytes of them wait.
+    pub fn new(store: S, record: usize, most: u64, guess: Option<Tree>) -> Self {
         Self {
             store,
-            memory,
+            most,
             guess: guess.filter(|tree| tree.record == record && tree.deepest > 0),
-            record,
             waiting: S::List::default(),
             begun: None,
         }
+    }
+
+    /// The store.
+    pub fn store(&self) -> &S {
+        &self.store
     }
 
     /// Takes the next points.
@@ -188,22 +201,40 @@ impl<'s, S: Store> Input<'s, S> {
     /// Those of the store. The input is of no use after one.
     pub fn add(&mut self, records: &[u8]) -> Result<(), S::Error> {
         if let Some(begun) = &mut self.begun {
-            return begun.add(records, self.store);
+            return begun.add(records, &self.store);
         }
         self.store.put(&mut self.waiting, records)?;
-        if cost(self.store.bytes(&self.waiting), self.record) > self.memory
+        self.begin()
+    }
+
+    /// Takes the points of a list of the store.
+    ///
+    /// # Errors
+    ///
+    /// Those of the store, as for [`add`](Self::add).
+    pub fn append(&mut self, list: S::List) -> Result<(), S::Error> {
+        if let Some(begun) = &mut self.begun {
+            return begun.drain(list, &self.store);
+        }
+        self.store.append(&mut self.waiting, list)?;
+        self.begin()
+    }
+
+    /// Begins the first pass, when it is time.
+    fn begin(&mut self) -> Result<(), S::Error> {
+        if self.store.bytes(&self.waiting) > self.most
             && let Some(tree) = self.guess.take()
         {
             let begun = self.begun.insert(Begun::new(&tree, Key::ROOT));
-            begun.drain(std::mem::take(&mut self.waiting), self.store)?;
+            begun.drain(std::mem::take(&mut self.waiting), &self.store)?;
         }
         Ok(())
     }
 
     /// Samples the points, all of which lie in the cube of `tree`, and writes the
-    /// nodes in the order of D373. The octants are sampled in parallel, on the pool
-    /// of the caller, as many subtrees together as `memory` holds with what
-    /// sampling takes. One that it does not hold alone is cut into the subtrees
+    /// nodes in the order of D373. The octants are sampled in parallel, on `pool` or,
+    /// without one, that of the caller, whose thread calls the store and writes. As
+    /// many subtrees are sampled together as `memory` holds with what that takes. One that it does not hold alone is cut into the subtrees
     /// three depths below in a [`Pass`], which takes what [`Pass::memory`] says
     /// beyond `memory`, and once more for each three depths that are cut again. An
     /// octant of the deepest that `memory` does not hold is sorted through the
@@ -211,14 +242,24 @@ impl<'s, S: Store> Input<'s, S> {
     ///
     /// # Errors
     ///
-    /// Those of the store and of the nodes.
-    pub fn finish<N: Nodes<S::Error>>(self, tree: &Tree, nodes: &mut N) -> Result<(), S::Error> {
-        let store = self.store;
+    /// Those of the store, of the nodes, and of `check`, which is called now and then
+    /// and ends the work with its error.
+    pub fn finish<N: Nodes<S::Error>>(
+        self,
+        tree: &Tree,
+        memory: u64,
+        pool: Option<&rayon::ThreadPool>,
+        nodes: &mut N,
+        check: &dyn Fn() -> Result<(), S::Error>,
+    ) -> Result<(), S::Error> {
+        let store = &self.store;
         let mut writer = Writer {
             tree,
-            memory: self.memory,
+            memory,
+            pool,
             store,
             nodes,
+            check,
         };
         let mut none = BTreeMap::new();
         let mut points = self.waiting;
@@ -229,7 +270,7 @@ impl<'s, S: Store> Input<'s, S> {
             for records in begun.pass.end().into_values() {
                 store.put(&mut points, &records)?;
             }
-            for list in begun.below.into_values() {
+            for (_, list) in begun.below.into_iter().flatten() {
                 store.append(&mut points, list)?;
             }
         }
@@ -246,11 +287,21 @@ impl<'s, S: Store> Input<'s, S> {
 /// Octants that wait for those below, with their records.
 type Upper = BTreeMap<Key, Vec<u8>>;
 
-struct Writer<'a, S, N> {
+struct Writer<'a, S: Store, N> {
     tree: &'a Tree,
     memory: u64,
+    pool: Option<&'a rayon::ThreadPool>,
     store: &'a S,
     nodes: &'a mut N,
+    check: &'a dyn Fn() -> Result<(), S::Error>,
+}
+
+/// Does work on a pool, or on that of the caller.
+fn compute<T: Send>(pool: Option<&rayon::ThreadPool>, work: impl FnOnce() -> T + Send) -> T {
+    match pool {
+        Some(pool) => pool.install(work),
+        None => work(),
+    }
 }
 
 impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
@@ -271,18 +322,16 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
             return self.merge(base, points);
         }
         let mut begun = Begun::new(self.tree, base);
-        begun.drain(points, self.store)?;
+        begun.drain_checked(points, self.store, self.check)?;
         self.below(begun, above)
     }
 
     /// Writes a subtree whose upper octants are sampled.
     fn below(&mut self, begun: Begun<S::List>, above: &mut Upper) -> Result<(), S::Error> {
-        let Begun {
-            pass,
-            base,
-            to,
-            below,
-        } = begun;
+        let Begun { pass, base, below } = begun;
+        let to = self.tree.deepest.min(base.depth + DEPTHS);
+        let mut below: Vec<(Key, S::List)> = below.into_iter().flatten().collect();
+        below.sort_unstable_by_key(|(key, _)| *key);
         let mut upper = pass.end();
         let mut together = Vec::new();
         let mut cost = 0;
@@ -330,7 +379,9 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
     /// Writes whole subtrees, in the order of their keys, from memory.
     fn subtrees(&mut self, lists: Vec<(Key, S::List)>, above: &mut Upper) -> Result<(), S::Error> {
         let (tree, store) = (self.tree, self.store);
-        let sampled = lists.into_par_iter().map(|(key, mut list)| {
+        let mut loaded = Vec::new();
+        for (key, mut list) in lists {
+            (self.check)()?;
             let mut records = Vec::with_capacity(store.bytes(&list) as usize);
             let mut next = Vec::new();
             loop {
@@ -340,10 +391,17 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
                 }
                 records.extend_from_slice(&next);
             }
-            let nodes = tree.sample(key, &records);
-            Ok((records, nodes))
+            loaded.push((key, records));
+        }
+        let mut sampled: Vec<(Vec<u8>, Vec<Node>)> = compute(self.pool, || {
+            let loaded = loaded.into_par_iter();
+            let sampled = loaded.map(|(key, records)| {
+                let mut nodes = tree.sample(key, &records);
+                nodes[1..].par_sort_unstable_by(|a, b| place(tree.deepest, a.key, b.key));
+                (records, nodes)
+            });
+            sampled.collect()
         });
-        let mut sampled: Vec<(Vec<u8>, Vec<Node>)> = sampled.collect::<Result<_, _>>()?;
         for (records, nodes) in &mut sampled {
             let base = &nodes[0];
             if base.points.len() < LEAST {
@@ -352,7 +410,7 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
                     nodes.remove(0);
                 }
             }
-            nodes.par_sort_unstable_by(|a, b| place(tree.deepest, a.key, b.key));
+            nodes.sort_unstable_by(|a, b| place(tree.deepest, a.key, b.key));
         }
         let nodes: Vec<(&[u8], &Node)> = sampled
             .iter()
@@ -372,15 +430,20 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
         records: impl Fn(&Tree, &T) -> (Key, Vec<u8>) + Sync,
     ) -> Result<(), S::Error> {
         // What is encoded waits for those before it.
-        for some in nodes.chunks(4 * rayon::current_num_threads()) {
+        let threads = compute(self.pool, rayon::current_num_threads);
+        for some in nodes.chunks(WINDOW * threads) {
+            (self.check)()?;
             let (tree, file) = (self.tree, &*self.nodes);
-            let ready = some.par_iter().with_max_len(1).map(|node| {
-                let (key, records) = records(tree, node);
-                let mut open = file.open(key)?;
-                file.add(&mut open, &records)?;
-                file.end(open)
+            let ready = compute(self.pool, || {
+                let ready = some.par_iter().with_max_len(1).map(|node| {
+                    let (key, records) = records(tree, node);
+                    let mut open = file.open(key)?;
+                    file.add(&mut open, &records)?;
+                    file.end(open)
+                });
+                ready.collect::<Result<Vec<_>, _>>()
             });
-            for node in ready.collect::<Result<Vec<_>, _>>()? {
+            for node in ready? {
                 self.nodes.write(node)?;
             }
         }
@@ -395,6 +458,7 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
         let mut records = Vec::new();
         let mut next = Vec::new();
         loop {
+            (self.check)()?;
             store.take(&mut points, &mut next)?;
             records.extend_from_slice(&next);
             // The records, the same in order, and their numbers.
@@ -422,6 +486,7 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
         while let Some(Reverse(mut head)) = heads.pop() {
             out.extend_from_slice(&head.record);
             if out.len() >= OUT {
+                (self.check)()?;
                 self.nodes.add(&mut node, &out)?;
                 out.clear();
             }
@@ -435,6 +500,8 @@ impl<S: Store, N: Nodes<S::Error>> Writer<'_, S, N> {
     }
 }
 
+/// The nodes that are encoded together, for each thread.
+pub(super) const WINDOW: usize = 4;
 /// The bytes that a node is given at once by [`Writer::merge`].
 const OUT: usize = 1 << 20;
 

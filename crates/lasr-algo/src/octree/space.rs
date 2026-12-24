@@ -129,11 +129,6 @@ impl Space {
         2.0 * self.halfsize / f64::from(depth).exp2()
     }
 
-    /// The lower edge of an octant along an axis.
-    pub(super) fn edge(&self, key: Key, axis: usize) -> f64 {
-        self.cube(key)[axis]
-    }
-
     /// The edges between the octants below one.
     pub(super) fn middle(&self, key: Key) -> [f64; 3] {
         let upper = self.cube(key.child(7));
