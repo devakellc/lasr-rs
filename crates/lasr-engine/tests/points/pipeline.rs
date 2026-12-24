@@ -119,7 +119,8 @@ pub fn plan(
         Operation::ClassifyWithIvf { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
-        | Operation::ClassifyWithCsf { .. } => {
+        | Operation::ClassifyWithCsf { .. }
+        | Operation::ClassifyWithPtd { .. } => {
             attributes::plan_edit(schema, "Classification", false, descriptors)
         }
         _ => Ok(Change::default()),

@@ -613,6 +613,12 @@ impl<'c> StageChunk<'c> {
         self.running.runner()
     }
 
+    /// The bytes that the estimate of the chunk has for what one stage lays over its
+    /// points: the largest cloth or triangulation of its stages.
+    pub(super) fn laid(&self) -> u64 {
+        self.running.laid()
+    }
+
     /// The chunk of the plan: its name, its place, its core region.
     pub fn plan(&self) -> &'c plan::Chunk {
         self.running.plan()

@@ -31,8 +31,8 @@ use lasr_io::Location;
 
 use super::json::{scaling, storage};
 use super::{
-    Cloth, Extreme, Matrix, Metrics, Operation, Operator, PipelineError, PixelMethod, Query, Stage,
-    StageName, StopCondition,
+    Cloth, Densification, Extreme, Matrix, Metrics, Operation, Operator, PipelineError,
+    PixelMethod, Query, Stage, StageName, StopCondition,
 };
 
 type Result = std::result::Result<Stage, PipelineError>;
@@ -390,6 +390,30 @@ pub fn write_las(
         gps_time_type: None,
     };
     Stage::new(operation, owned(filter), ofile)
+}
+
+/// Gives a class to the ground points that the progressive densification of a
+/// triangulation finds, and class 7 to outliers among them (ST-19). lasR takes a `res`
+/// of 10 and a `distance` of 2 and leaves class 7 and 18 out by its filter, where the
+/// default of `Densification` is that of its engine, 50 and 1. Lengths are in the unit
+/// of the coordinates but for `buffer`, which is in metres: how far beyond the points
+/// the ground is thought to go on.
+///
+/// # Errors
+///
+/// A `distance`, `res` or `spacing` that is not above 0, a `buffer` below 0, and an
+/// `angle` that is not one from 0 to 90 degrees.
+pub fn classify_with_ptd(
+    densification: Densification,
+    classification: u8,
+    filter: &[&str],
+) -> Result {
+    let operation = Operation::ClassifyWithPtd {
+        parameters: super::single(&densification),
+        ring: None,
+        class: classification,
+    };
+    Stage::new(operation, owned(filter), "")
 }
 
 /// Keeps one point of each voxel (FX-18). lasR's `res` is 2, its `method` always

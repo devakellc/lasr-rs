@@ -3836,6 +3836,7 @@ CPUs). The parameters are `distance` 2, `angle` 30, `res` 10 and `spacing` 0.25.
 ```sh
 cargo build --release -p lasr-algo --example ptd
 RAYON_NUM_THREADS=1 target/release/examples/ptd square.bin 2 30 10 0.25
+target/release/examples/ptd Topography.bin 2 30 10 0.25 chunks 100 30
 ```
 
 How far the classes are from lasR's (D320, V344), by the review of the kernel on
@@ -3869,6 +3870,58 @@ against lasR's:
 - Neither surface is higher than the other on average. The two builds of lasR differ
   as much between them on `Megaplot.las` and `MixedConifer.las`, but not on
   `Topography.las`.
+
+### In chunks (P3c-3c)
+
+The classes of the clouds cut into squares, each classified with the points of a
+buffer around it, against those of the whole, with the parameters above: the
+points that are ground or outliers in one only, and those that are outliers in
+one only. The stage asks for 30 m. Whole, the clouds have 24,508, 7,649 and
+10,488 ground points and 975, 63 and 335 outliers.
+
+| Buffer, m | `Topography.las`, 100 m | 50 m | `MixedConifer.las`, 50 m | `Megaplot.las`, 100 m | 50 m |
+|---|---|---|---|---|---|
+| 0 | 359, 1,163 | 463, 1,269 | 33, 141 | 199, 448 | 285, 530 |
+| 5 | 182, 973 | 186, 1,020 | 20, 95 | 169, 450 | 185, 416 |
+| 10 | 183, 1,032 | 185, 1,039 | 31, 123 | 150, 395 | 165, 423 |
+| 20 | 181, 1,033 | 182, 1,051 | 14, 109 | 152, 389 | 153, 400 |
+| 30 | 183, 1,022 | 184, 1,033 | 30, 115 | 145, 415 | 127, 417 |
+| 40 | 181, 1,012 | 180, 983 | 9, 73 | 133, 414 | 134, 390 |
+| 80 | 141, 1,021 | 159, 1,048 | 0, 0 | 139, 417 | 123, 384 |
+
+- From 5 m on a wider buffer gains little, so what is left is not mainly at the
+  edges. The cells of `spacing` and of `res` start at the box of the points of
+  each chunk, and the numbers of the vertices, which seed the planes that find
+  outliers, are its own. lasR in the same chunks of 100 m differs from lasR on
+  the whole `Topography.las` in 183 points too (found by the review of the
+  stage), so that this belongs to the method. With 80 m every chunk of
+  `MixedConifer.las` holds the whole cloud.
+
+What the bare 0.75 of lasR does (OQ-307): the clouds with their steps read as
+feet, and `distance`, `res`, `spacing` and the ring converted.
+
+| Cloud | Metres: ground | Outliers | Feet: ground | Outliers |
+|---|---|---|---|---|
+| `Topography.las` | 24,508 | 975 | 15,639 | 9,832 |
+| `MixedConifer.las` | 7,649 | 63 | 7,057 | 708 |
+| `Megaplot.las` | 10,488 | 335 | 8,936 | 1,870 |
+
+With the 0.75 m of D342 the stage finds 24,445 and 1,026 in feet, 7,634 and 94,
+and 10,502 and 312: as in metres but for the cells, which begin at whole units.
+
+What `lasr plan` tells of a chunk of the benchmark tile 502378, 45,243,335
+points on 1 km², with `summarise` after the stage, and the points of the buffer
+counted:
+
+| Chunk | Points | `spacing` 0.25 | `spacing` 1 |
+|---|---|---|---|
+| The tile | 45,243,335 | 6.2 GiB | 2.1 GiB |
+| 500 m | 19,063,660 | 1.9 GiB | 919 MiB |
+| 250 m | 5,890,800 | 591 MiB | 285 MiB |
+
+`lasr run` of the same with 5 threads, on the busy machine, took 70 s and 3.6 GiB
+at most for the tile whole, and 59 s and 2.6 GiB in chunks of 500 m, one run
+each.
 
 ## `spikefree` (P3b-3b)
 

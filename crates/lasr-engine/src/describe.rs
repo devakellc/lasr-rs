@@ -15,7 +15,7 @@ use std::fmt;
 use std::path::Path;
 
 use lasr_algo::counts::COUNTED;
-use lasr_algo::{Function, MetricSet, Operand, csf, ipf, sor};
+use lasr_algo::{Function, MetricSet, Operand, csf, ipf, ptd, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
@@ -44,6 +44,9 @@ pub struct Description {
     pub loads: Option<Loads>,
     /// The buffer it needs; `None` for none (EN-15).
     pub buffer: Option<BufferNeed>,
+    /// Whether it measures lengths or angles in space, so that points with geographic
+    /// coordinates are refused at plan time (D343).
+    pub measures_space: bool,
     /// Whether what it makes depends on the order in which it gets the
     /// points, be it by the last bit of a sum (EN-21), so that the points of a
     /// chunk must come in reading order.
@@ -200,6 +203,8 @@ pub enum Loads {
     Order,
     /// It makes a product of a chunk that a later stage takes, or takes one (EN-32).
     Connection,
+    /// The points that are ground are found by a triangulation of all (ST-19).
+    Densification,
 }
 
 /// The buffer that a stage needs for itself, in the unit of the coordinates but for
@@ -298,6 +303,8 @@ pub enum OnePerChunk {
     Cloth,
     /// A threshold, by the distances of all its points (FX-23).
     Threshold,
+    /// A triangulation, whose cells begin at the box of its points (ST-19).
+    Triangulation,
 }
 
 impl fmt::Display for OnePerChunk {
@@ -305,6 +312,7 @@ impl fmt::Display for OnePerChunk {
         f.write_str(match self {
             Self::Cloth => "a cloth",
             Self::Threshold => "a threshold",
+            Self::Triangulation => "a triangulation",
         })
     }
 }
@@ -338,6 +346,9 @@ pub struct Memory {
     /// For each point, the product that it gives to later stages, which stays until
     /// the chunk ends: beside what every stage after it needs.
     pub product_per_point: f64,
+    /// The densification of the ground, whose memory goes by the points and by the cells
+    /// of its candidates (ST-19).
+    pub densification: Option<ptd::Parameters>,
 }
 
 impl Memory {
@@ -442,6 +453,7 @@ fn cell(pipeline: &Pipeline, stage: usize, cell_of: impl Fn(usize) -> Option<f64
         | Operation::Nothing { .. }
         | Operation::LoadMatrix { .. }
         | Operation::TransformWith { .. }
+        | Operation::ClassifyWithPtd { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
         | Operation::SamplingVoxel { .. }
@@ -469,6 +481,11 @@ const MASKS: f64 = 3.0;
 /// (`lasr_algo::compact`).
 const FLAGS: f64 = 2.0;
 
+/// The class of a point as a number, beside the masks of those that match and those
+/// that get one.
+const CLASS: f64 = 8.0 + 2.0 * MASK;
+
+/// The values of a metric, and the sorted ones (`lasr_algo::Sample`).
 /// The values of a metric, and the sorted ones (`lasr_algo::Sample`): the threads of a
 /// raster together hold those of no more points than there are.
 const SAMPLE: f64 = 16.0;
@@ -518,6 +535,7 @@ impl Description {
             attributes: Attributes::default(),
             loads: None,
             buffer: None,
+            measures_space: false,
             needs_order: false,
             keeps_chunks: None,
             one_per_chunk: None,
@@ -650,6 +668,22 @@ impl Description {
                 d.attributes.reads = Names::these([canonical::X, canonical::Y, written]);
                 d.attributes.writes = set([written]);
             }
+            Operation::ClassifyWithPtd { parameters, .. } => {
+                let class = canonical::CLASSIFICATION;
+                d.attributes.writes = set([class.name()]);
+                // The points that get none keep theirs, but for one.
+                let [x, y, z] = [canonical::X, canonical::Y, canonical::Z];
+                d.attributes.reads = filtered(&[x, y, z, class.name()]);
+                d.loads = Some(Loads::Densification);
+                d.one_per_chunk = Some(OnePerChunk::Triangulation);
+                // As in lasR (`LASRptd::need_buffer`), whatever its parameters.
+                d.buffer = Some(BufferNeed::of_metres(30.0));
+                d.measures_space = true;
+                // Of the lowest points of a cell the first counts.
+                d.needs_order = true;
+                d.memory.per_point += CLASS;
+                d.memory.densification = Some(*parameters);
+            }
             Operation::WriteLas { keep_buffer, .. } => {
                 d.product = Product::Points(files);
                 d.result_key = Some("write_las");
@@ -723,6 +757,7 @@ impl Description {
                 d.attributes.reads = filtered(&[x, y, z, class.name()]);
                 d.loads = Some(Loads::Cloth);
                 d.one_per_chunk = Some(OnePerChunk::Cloth);
+                d.measures_space = true;
                 // As in lasR (`LASRcsf::need_buffer`), and no more: with other points
                 // the cloth is another one.
                 let width = 5.0 * f64::from(parameters.cloth_resolution);

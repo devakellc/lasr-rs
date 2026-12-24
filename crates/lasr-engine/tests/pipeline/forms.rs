@@ -423,6 +423,38 @@ fn values_that_are_refused() {
             "`iwbin` must be a number above 0",
         ),
         (
+            json!({"algoname": "classify_with_ptd", "distance": 0}),
+            "`distance` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "res": -1}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "res": 1e60}),
+            "`res` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "spacing": 1e-60}),
+            "`spacing` must be a number above 0",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "angle": 91}),
+            "`angle` must be a number of degrees from 0 to 90",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "buffer_size": -1}),
+            "`buffer_size` must be 0 or a number above it",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "max_iter": -1}),
+            "`max_iter` must be a whole number from 0 to 2147483647",
+        ),
+        (
+            json!({"algoname": "classify_with_ptd", "class": 256}),
+            "`class` must be a class from 0 to 255",
+        ),
+        (
             json!({"algoname": "sampling_voxel"}),
             "the key `res` is missing",
         ),

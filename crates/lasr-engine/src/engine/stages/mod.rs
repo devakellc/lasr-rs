@@ -5,6 +5,7 @@ mod attributes;
 mod cells;
 mod cloth;
 mod delete;
+mod densify;
 mod info;
 mod load_raster;
 mod matrix;
@@ -131,6 +132,11 @@ pub(super) fn made<'p, 'c: 'p>(
         | Operation::RemoveAttributes(_)
         | Operation::RemoveRgb
         | Operation::KeepAttributes(_) => some(attributes::change(setup)),
+        Operation::ClassifyWithPtd {
+            parameters,
+            ring,
+            class,
+        } => some(densify::ground(setup, *parameters, *ring, *class)),
         // Without `spatial` it does nothing (ST-20).
         Operation::Sort { spatial: false } => None,
         Operation::Sort { spatial: true } => some(cells::sort(setup)?),

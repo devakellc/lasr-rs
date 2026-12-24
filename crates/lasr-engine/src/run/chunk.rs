@@ -79,12 +79,14 @@ impl<'c, S: Stages> Run<'_, 'c, S> {
             keeps_places: false,
             spare: 0,
             times: AtomicU8::new(0),
+            laid: 0,
         };
         if !self.plan.reads(&chunk) {
             let state = self.stages.begin(&running)?;
             return self.stages.end(&running, state);
         }
         let (listed, admission) = window.begin(self.plan, place, self.batches, self.memory);
+        running.laid = listed.estimate.laid;
         let units = Arc::clone(&listed.units);
         let _ending = Ending {
             run: self,

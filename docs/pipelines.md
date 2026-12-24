@@ -139,9 +139,9 @@ also on an edge that two share. Queries that touch or overlap can share points,
 which then count in each of them. A chunk without `chunk` or queries that is too
 large for a COPC file or an EPT dataset is cut further along its octree, unless
 a stage gives something for each chunk. The result is the same, but for the few
-stages that judge a chunk as a whole, `classify_with_csf` and
-`classify_with_sor`: a warning names them then, and with `chunk` nothing is cut.
-`sampling_poisson` can keep a few other points at the new edges.
+stages that judge a chunk as a whole, `classify_with_csf`, `classify_with_ptd`
+and `classify_with_sor`: a warning names them then, and with `chunk` nothing is
+cut. `sampling_poisson` can keep a few other points at the new edges.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
@@ -378,6 +378,8 @@ Two warnings say that ground is missing, each with what helps:
 - the cloth ended at its first step, since `time_step` is below about 0.4: give
   a larger one. More `iterations` do not help.
 
+Points in degrees are refused: project them first.
+
 ```json
 {
   "pipeline": [
@@ -455,6 +457,51 @@ queries of a reader. A later stage can leave the points out by their class.
 
 Unlike lasR: the result does not depend on the chunks. `force_map` is read and
 changes nothing.
+
+### `classify_with_ptd`
+
+Gives a class to the ground points. It is the progressive densification of a
+triangulation (PTD): the lowest points of large cells make a first surface, and
+points near it are added until none is left. Added points that stand out from
+those around them become noise, class 7.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `distance` | 1 | How far from the plane of its triangle a point may lie to be added |
+| `angle` | 30 | The largest angle, 0 to 90 degrees, between that plane and the lines from the point to the corners |
+| `res` | 50 | The side of the cells whose lowest points come first; larger than the largest building |
+| `spacing` | 0.25 | Only the lowest point of each cell of this side is looked at, and triangles smaller than it are left |
+| `max_iter` | 50 | The most passes over the points |
+| `buffer_size` | 30 m in any unit | How far the surface goes on beyond the points of the chunk, level at the edge |
+| `class` | 2 | The class that it gives to the ground, 0 to 255 |
+| `filter` | none | The points that it looks at and that can get a class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. Points that have `class` already are set to 1
+first. It reads a buffer of 30 m by itself, converted by the CRS. Points in
+degrees are refused: project them first.
+
+Leave noise below the ground out first, by the filter or with a stage for noise.
+Every chunk has a triangulation of its own, so that a few classes differ when
+the chunks are others, about 1 in 400 on a hilly test file in chunks of 100 m;
+lasR does the same. Which ground points become noise is partly chance. That
+moves a surface through the ground by some centimetres.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_ptd", "distance": 2, "res": 10,
+     "filter": "Classification != 7"},
+    {"algoname": "summarise", "filter": "Classification == 2"}
+  ]
+}
+```
+
+Unlike lasR: the classes do not depend on the number of threads, points that the
+filter leaves out keep their class, and a point is noise from 0.75 m on also
+where heights are in feet, where lasR takes 0.75 feet.
 
 ### `classify_with_sor`
 
@@ -1260,7 +1307,7 @@ that names the stage.
 | Stages | State |
 |---|---|
 | `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
-| `classify_with_ptd`, `focal`, `pit_fill`, `spikefree`, `triangulate` | planned, phase 3 |
+| `focal`, `pit_fill`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

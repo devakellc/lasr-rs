@@ -12,16 +12,16 @@ use lasr_algo::{Change, Descriptors, Operand, UnreadOnce, attributes};
 use lasr_core::alias::canonical_of_alias;
 use lasr_core::attribute::canonical;
 use lasr_core::cloud::{GpsTimeType, MAX_POINTS};
-use lasr_core::{Attribute, Crs, Schema};
+use lasr_core::{Attribute, Crs, CrsKind, LinearUnit, Schema};
 use lasr_io::las::PointFormat;
-use lasr_io::{CatalogSource, ChunkWarnings, Location};
+use lasr_io::{Catalog, CatalogSource, ChunkWarnings, Location, describe_crs};
 
 use super::error::{GpsSources, NAMES_TOLD, ReadError, ReadWarning};
 use super::far::Fit;
 use super::share::{Density, edges};
 use super::units::kept_of_plain;
 use super::{Mode, ReadPlan};
-use crate::describe::{Names, needs_one_chunk};
+use crate::describe::{Description, Names, needs_one_chunk};
 use crate::output::{ChunkTags, Claims, OutputName, OutputPath};
 use crate::pipeline::{
     Operation, Pipeline, PixelMethod, ProductKind, Stage, StageName, is_coordinate,
@@ -195,7 +195,8 @@ pub(crate) fn change(
         Operation::ClassifyWithIvf { .. }
         | Operation::ClassifyWithSor { .. }
         | Operation::ClassifyWithIpf { .. }
-        | Operation::ClassifyWithCsf { .. } => {
+        | Operation::ClassifyWithCsf { .. }
+        | Operation::ClassifyWithPtd { .. } => {
             let class = canonical::CLASSIFICATION;
             attributes::plan_edit(schema, class.name(), false, descriptors)
         }
@@ -237,6 +238,60 @@ pub(super) fn after_matrix(plan: &ReadPlan<'_>) -> Result<(), ReadError> {
         }),
         _ => Ok(()),
     }
+}
+
+/// That no stage which measures in space ([`measures_space`]) gets points with
+/// geographic coordinates (D343), given the CRS of the points where each stage is.
+///
+/// [`measures_space`]: crate::describe::Description::measures_space
+pub(super) fn measures_space(
+    pipeline: &Pipeline,
+    descriptions: &[Description],
+    crs: &[Option<Crs>],
+) -> Result<(), ReadError> {
+    for (index, (description, crs)) in descriptions.iter().zip(crs).enumerate() {
+        let info = crs.as_ref().map(Crs::info);
+        if let Some(info) = info.filter(|_| description.measures_space)
+            && info.horizontal_kind == Some(CrsKind::Geographic)
+        {
+            return Err(ReadError::Geographic {
+                stage: name(pipeline, index),
+                crs: describe_crs(info),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Warns of a stage that measures in space where the sources have heights in units that
+/// are known and differ (D342): it takes that of the first. After a `set_crs` they are
+/// in its unit. A CRS that says nothing of heights is no reason for a warning.
+pub(super) fn units_of_heights(
+    pipeline: &Pipeline,
+    descriptions: &[Description],
+    catalog: &Catalog,
+) -> Option<ReadWarning> {
+    let stages = pipeline.stages();
+    let before = stages
+        .iter()
+        .take_while(|stage| !matches!(stage.operation(), Operation::SetCrs { .. }));
+    let index = descriptions[..before.count()]
+        .iter()
+        .position(|d| d.measures_space)?;
+    let unit = |source: &CatalogSource| source.crs()?.info().vertical_unit.clone();
+    let source = catalog.sources().first()?;
+    let first = unit(source)?;
+    // The two feet differ by 2e-6, which is nothing to a length of a stage.
+    let differs = |unit: &LinearUnit| (unit.factor / first.factor - 1.0).abs() > 1e-5;
+    let mut others = (catalog.sources().iter())
+        .filter_map(|source| Some((source, unit(source).filter(differs)?)));
+    let (other, its) = others.next()?;
+    Some(ReadWarning::Heights {
+        stage: name(pipeline, index),
+        first: (source.location().clone(), first.name),
+        other: (other.location().clone(), its.name),
+        count: 1 + others.count(),
+    })
 }
 
 /// Checks the raster files against the points: that each meets a chunk, as lasR asks, and

@@ -35,7 +35,7 @@ use std::f64::consts::SQRT_2;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use lasr_algo::csf;
+use lasr_algo::{csf, ptd};
 use lasr_core::cloud::MAX_POINTS;
 use lasr_core::{BoundingBox, Crs, CrsKind, Schema, SourcePlaces};
 use lasr_io::copc::MissingPages;
@@ -128,6 +128,9 @@ pub struct ChunkEstimate {
     /// The bytes that it needs for each point that a loaded chunk keeps, with the
     /// stage that needs most.
     pub per_point: f64,
+    /// The bytes of [`memory`](Self::memory) that one stage has for what it lays over all
+    /// points, a cloth (ST-18) or a triangulation (ST-19): of the largest of them.
+    pub laid: u64,
     /// The bytes of the cells that a streaming chunk gathers for merged rasters in
     /// a run that keeps going (D269); they are no part of [`memory`](Self::memory).
     pub gathered: u64,
@@ -201,6 +204,10 @@ pub struct ReadPlan<'c> {
     sources: &'c ByteSources,
     settings: ReadSettings,
     descriptions: Vec<Description>,
+    /// The metres in one unit of the coordinates where each stage is.
+    units: Vec<f64>,
+    /// The metres in one unit of the heights where each stage is.
+    units_of_heights: Vec<f64>,
     mode: Mode,
     decoded: Decoded,
     chunks: Chunks,
@@ -264,15 +271,9 @@ fn needs(
     descriptions: &[Description],
 ) -> Vec<Need> {
     let by_area = queries(pipeline).is_empty();
-    // Of the CRS of the first source (DM-39), or of a `set_crs`.
-    let mut crs = crs.cloned();
+    let all = crs_of_stages(pipeline, crs).into_iter().zip(descriptions);
     let mut own = Vec::with_capacity(descriptions.len());
-    for (index, (stage, description)) in pipeline.stages().iter().zip(descriptions).enumerate() {
-        if let Operation::SetCrs { epsg, wkt } = stage.operation() {
-            // One that cannot be read was refused.
-            let given = Crs::given(*epsg, wkt.as_deref());
-            crs = given.ok().flatten().map(|given| given.crs);
-        }
+    for (index, (crs, description)) in all.enumerate() {
         let factor = metres_of_unit(crs.as_ref(), latitude);
         own.push(description.buffer.map(|need| {
             let distance = match by_area {
@@ -306,6 +307,23 @@ fn is_turned(matrix: Matrix) -> bool {
     !matrix.keeps_squares()
 }
 
+/// The CRS of the points where each stage is: that of the first source (DM-39) or of a
+/// `set_crs`.
+fn crs_of_stages(pipeline: &Pipeline, crs: Option<&Crs>) -> Vec<Option<Crs>> {
+    let mut crs = crs.cloned();
+    let stages = pipeline.stages().iter();
+    stages
+        .map(|stage| {
+            if let Operation::SetCrs { epsg, wkt } = stage.operation() {
+                // One that cannot be read was refused.
+                let given = Crs::given(*epsg, wkt.as_deref());
+                crs = given.ok().flatten().map(|given| given.crs);
+            }
+            crs.clone()
+        })
+        .collect()
+}
+
 /// The metres in one unit of the coordinates: of a geographic CRS those of a degree of
 /// longitude at this latitude, which are fewer than those of one of latitude (D309). A
 /// CRS without a known unit counts as metres (D253).
@@ -315,6 +333,14 @@ fn metres_of_unit(crs: Option<&Crs>, latitude: f64) -> f64 {
         return 111_320.0 * latitude.abs().min(89.0).to_radians().cos();
     }
     let unit = info.and_then(|info| info.linear_unit.as_ref());
+    unit.map_or(1.0, |unit| unit.factor)
+}
+
+/// The metres in one unit of the heights: that of the vertical CRS where it is known,
+/// else that of the coordinates, else 1 (D342).
+fn metres_of_height(crs: Option<&Crs>) -> f64 {
+    let info = crs.map(Crs::info);
+    let unit = info.and_then(|info| info.vertical_unit.as_ref().or(info.linear_unit.as_ref()));
     unit.map_or(1.0, |unit| unit.factor)
 }
 
@@ -332,13 +358,13 @@ fn farthest_y(sources: impl Iterator<Item = BoundingBox>, queries: &[Query]) -> 
         .map_or(of_sources, |of_queries| of_queries.min(of_sources))
 }
 
-/// Whether a need in metres takes its unit from the CRS of the catalog: that of a stage
-/// before every `set_crs`.
-fn converts_by_catalog(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
+/// Whether a need in metres takes its unit from the CRS of the catalog, or a stage is
+/// checked by it: one before every `set_crs`.
+fn goes_by_the_crs(pipeline: &Pipeline, descriptions: &[Description]) -> bool {
     let all = pipeline.stages().iter().zip(descriptions);
     let mut before =
         all.take_while(|(stage, _)| !matches!(stage.operation(), Operation::SetCrs { .. }));
-    before.any(|(_, d)| d.buffer.is_some_and(|need| need.metres > 0.0))
+    before.any(|(_, d)| d.measures_space || d.buffer.is_some_and(|need| need.metres > 0.0))
 }
 
 /// The depth limit of the reader (IO-35).
@@ -442,15 +468,21 @@ impl<'c> ReadPlan<'c> {
         };
         let options = pipeline.catalog();
         let queries = queries(pipeline);
+        // A VPC may leave the CRS to the file (DM-39).
+        if goes_by_the_crs(pipeline, &descriptions) {
+            catalog.fill_those(sources, |index| index == 0)?;
+        }
+        let crs = crs_of_stages(pipeline, catalog.crs());
+        checks::measures_space(pipeline, &descriptions, &crs)?;
+        warnings.extend(checks::units_of_heights(pipeline, &descriptions, catalog));
+        let boxes = catalog.sources().iter().map(|source| source.bounds());
+        let latitude = farthest_y(boxes, queries);
+        let units: Vec<f64> = (crs.iter())
+            .map(|crs| metres_of_unit(crs.as_ref(), latitude))
+            .collect();
         let buffer = if options.independent_files {
             Buffer::NONE
         } else {
-            // A VPC may leave the CRS to the file (DM-39).
-            if converts_by_catalog(pipeline, &descriptions) {
-                catalog.fill_those(sources, |index| index == 0)?;
-            }
-            let boxes = catalog.sources().iter().map(|source| source.bounds());
-            let latitude = farthest_y(boxes, queries);
             let needs = needs(pipeline, catalog.crs(), latitude, &descriptions);
             Buffer::new(options.buffer, needs)?
         };
@@ -476,6 +508,11 @@ impl<'c> ReadPlan<'c> {
             catalog,
             sources,
             settings,
+            units,
+            units_of_heights: crs
+                .iter()
+                .map(|crs| metres_of_height(crs.as_ref()))
+                .collect(),
             descriptions,
             mode,
             chunks,
@@ -689,7 +726,8 @@ impl<'c> ReadPlan<'c> {
             | Operation::ClassifyWithSor { .. }
             | Operation::ClassifyWithIpf { .. }
             | Operation::LoadMatrix { .. }
-            | Operation::TransformWith { .. } => false,
+            | Operation::TransformWith { .. }
+            | Operation::ClassifyWithPtd { .. } => false,
         })
     }
 
@@ -974,11 +1012,16 @@ impl<'c> ReadPlan<'c> {
         &self.decoded
     }
 
-    /// Whether a stage goes by the points around a point (FX-17 to FX-24), most of them of
-    /// equal ones by the first.
+    /// Whether a stage goes by the points around a point (FX-17 to FX-24, ST-19), most of
+    /// them of equal ones by the first.
     pub(crate) fn goes_by_neighbours(&self) -> bool {
         let mut loads = self.descriptions.iter().map(|d| d.loads);
-        loads.any(|loads| matches!(loads, Some(Loads::Cells | Loads::Neighbours)))
+        loads.any(|loads| {
+            matches!(
+                loads,
+                Some(Loads::Cells | Loads::Neighbours | Loads::Densification)
+            )
+        })
     }
 
     /// What the stages say of themselves, in order.
@@ -1267,6 +1310,35 @@ impl<'c> ReadPlan<'c> {
         Ok(ChunkReads { sources, estimate })
     }
 
+    /// The metres in one unit of the coordinates where a stage is: 1 without a CRS
+    /// that says it (D253, D309).
+    pub fn metres_of_unit(&self, stage: usize) -> f64 {
+        self.units.get(stage).copied().unwrap_or(1.0)
+    }
+
+    /// The metres in one unit of the heights where a stage is: 1 without a CRS that says
+    /// it (D342).
+    pub fn metres_of_height(&self, stage: usize) -> f64 {
+        self.units_of_heights.get(stage).copied().unwrap_or(1.0)
+    }
+
+    /// The bytes that finding the ground at a stage among so many points of a chunk and
+    /// its buffer takes (ST-19), where a matrix has moved them included.
+    fn densified(&self, stage: usize, chunk: &Chunk, points: f64, of: &ptd::Parameters) -> u64 {
+        let moved = self.pipeline.moved_before(stage);
+        let moved = moved.and_then(|_| self.box_at(stage, chunk));
+        let core = moved.unwrap_or(chunk.frame());
+        let reach = self.chunks.buffer().reach();
+        let bounds = BoundingBox::new(
+            core.xmin() - reach,
+            core.ymin() - reach,
+            core.xmax() + reach,
+            core.ymax() + reach,
+        );
+        let points = whole_number(points);
+        bounds.map_or(u64::MAX, |bounds| ptd::memory(points, &bounds, of))
+    }
+
     /// The bytes that the estimate of a chunk has for its cloths (ST-18): those of the
     /// largest, since each goes with its stage.
     pub(crate) fn cloth_memory(&self, chunk: &Chunk) -> u64 {
@@ -1363,6 +1435,7 @@ impl<'c> ReadPlan<'c> {
         let schemas = checks::schemas(self.pipeline, schema.schema());
         let (mut cells, mut gathered, mut held) = (0.0, 0.0, 0.0);
         let mut products = 0.0;
+        let mut densified = 0;
         let stopped = self.stopped_at(chunk).unwrap_or(usize::MAX);
         let all = schemas.iter().zip(&self.descriptions).enumerate();
         for (index, (schema, d)) in all.take(stopped) {
@@ -1385,6 +1458,9 @@ impl<'c> ReadPlan<'c> {
                 cells += all;
             }
             products += d.memory.product_per_point;
+            let of = d.memory.densification;
+            densified =
+                densified.max(of.map_or(0, |of| self.densified(index, chunk, reads.kept, &of)));
         }
         // Products stay, whichever stage needs most.
         per_point += held + products + places;
@@ -1403,14 +1479,17 @@ impl<'c> ReadPlan<'c> {
             }
         }
         let batch = points * per_point + decoding;
+        // Each goes with its stage: two are never there together.
+        let laid = self.cloth_memory(chunk).max(densified);
         let read = windows as f64 + reading as f64;
-        let memory = batch + cells + read + self.cloth_memory(chunk) as f64;
+        let memory = batch + cells + read + laid as f64;
         Ok(ChunkEstimate {
             reads,
             memory: whole_number(memory),
             decoding: whole_number(decoding),
             batch: whole_number(batch),
             per_point,
+            laid,
             gathered: whole_number(gathered),
         })
     }
@@ -1421,7 +1500,8 @@ mod tests {
     use std::f64::consts::SQRT_2;
 
     use super::{
-        RasterFile, ReadPlan, ReadSettings, farthest_y, needs, open_rasters, whole_number,
+        RasterFile, ReadPlan, ReadSettings, farthest_y, metres_of_height, needs, open_rasters,
+        whole_number,
     };
     use crate::describe::{BufferNeed, Description, describe};
     use crate::pipeline::{self, Pipeline, Query};
@@ -1495,6 +1575,31 @@ mod tests {
             assert_eq!(needs[3].distance, 21.0);
             assert_eq!(needs[2].distance, 0.0);
         }
+    }
+
+    /// D342: of heights that a vertical CRS has, those of the coordinates beside it, or
+    /// metres.
+    #[test]
+    fn the_unit_of_the_heights_is_that_of_the_vertical_crs() {
+        let foot = 1200.0 / 3937.0;
+        for (horizontal, vertical, metres) in [
+            (None, None, 1.0),
+            (Some(26917), None, 1.0),
+            (Some(2229), None, foot),
+            (Some(2229), Some(5703), 1.0),
+            (Some(2229), Some(6360), foot),
+            (Some(26917), Some(8228), 0.3048),
+            // A vertical code that is not known.
+            (Some(2229), Some(5030), foot),
+        ] {
+            let crs = Crs::from_codes(horizontal, vertical);
+            assert_eq!(
+                metres_of_height(Some(&crs)),
+                metres,
+                "{horizontal:?} {vertical:?}"
+            );
+        }
+        assert_eq!(metres_of_height(None), 1.0);
     }
 
     /// A turn about z by degrees that scales x, and moves.
@@ -1780,6 +1885,8 @@ mod tests {
             ];
             all.extend(stages.iter().map(|name| match *name {
                 "set_crs" => serde_json::json!({"algoname": "set_crs", "epsg": 2229}),
+                // With no need in metres.
+                "classify_with_ptd" => serde_json::json!({"algoname": name, "buffer_size": 5}),
                 name => serde_json::json!({"algoname": name}),
             }));
             let text = serde_json::json!({ "pipeline": all }).to_string();
@@ -1818,6 +1925,14 @@ mod tests {
         near(buffer(broken, 0.0, &["filter"]), 0.5);
         let error = buffer(broken, 20.0, &["filter", "set_crs"]).unwrap_err();
         assert!(error.contains("broken.las"), "{error}");
+        // D343: so for a stage that measures in space.
+        for name in ["classify_with_ptd", "classify_with_csf"] {
+            let stages = ["filter", name];
+            let error = buffer(&geographic, 0.0, &stages).unwrap_err();
+            assert!(error.contains("geographic coordinates"), "{error}");
+            let error = buffer(broken, 0.0, &stages).unwrap_err();
+            assert!(error.contains("broken.las"), "{error}");
+        }
     }
 
     #[test]

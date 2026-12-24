@@ -32,9 +32,10 @@ pub(super) fn ticks(cell: &str) -> Vec<&str> {
 }
 
 /// The stages of phase 3 that are read.
-const OF_PHASE_3: [&str; 12] = [
+const OF_PHASE_3: [&str; 13] = [
     "load_raster",
     "classify_with_csf",
+    "classify_with_ptd",
     "load_matrix",
     "transform_with",
     "classify_with_sor",
@@ -142,13 +143,15 @@ fn every_stage_of_the_catalogue_has_its_outcome() {
             refused.push(name.to_owned());
         }
     }
-    assert_eq!(supported, 30, "the stages of phase 2 and twelve of phase 3");
-    assert_eq!(refused.len(), 19, "{refused:?}");
+    assert_eq!(
+        supported, 31,
+        "the stages of phase 2 and thirteen of phase 3"
+    );
+    assert_eq!(refused.len(), 18, "{refused:?}");
 
     // Every other name that lasR's parser knows (`Engine::parse`, with the
     // stages of R) is in the table.
     for name in [
-        "classify_with_ptd",
         "focal",
         "hulls",
         "local_maximum",
