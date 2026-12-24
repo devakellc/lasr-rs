@@ -69,6 +69,19 @@ pub enum OutputError {
     },
 }
 
+impl OutputError {
+    /// The message without what writes the file, for one that begins with it.
+    pub(crate) fn of_owner(&self) -> String {
+        match self {
+            Self::Name { name, reason, .. } => format!("cannot write '{name}': {reason}"),
+            Self::Collision { name, holder, .. } => {
+                format!("cannot write '{name}': it is {holder}")
+            }
+            Self::File { .. } | Self::Ended { .. } => self.to_string(),
+        }
+    }
+}
+
 impl fmt::Display for OutputError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

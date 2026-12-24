@@ -17,6 +17,11 @@ const ON_THE_EDGE: f64 = 1e-6;
 /// another: one by where it lies in its cell, and one by the rounding at each end.
 pub(super) const SPREAD: u32 = 3;
 
+/// The most cells along a row or a column that a point is taken to count in: more than
+/// a block of cells whose values are computed has, of which such a point meets all from
+/// one side on.
+const MOST_MET: u32 = 1 << 29;
+
 /// A rectangle of cells of a grid.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Block {
@@ -399,14 +404,31 @@ impl ChunkCells {
             first < i64::from(of.end) && last >= i64::from(of.start)
         };
         let is_met = meets(ends[0], &self.hull.rows) && meets(ends[1], &self.hull.cols);
-        is_met.then_some(ends)
+        let shown = |[first, last]: [i64; 2], of: &Range<u32>| {
+            let most = i64::from(MOST_MET);
+            if last - first < most {
+                [first, last]
+            } else if first >= i64::from(of.start) {
+                [first, first + most - 1]
+            } else {
+                let last = last.min(i64::from(of.end) - 1);
+                [last - most + 1, last]
+            }
+        };
+        is_met.then(|| {
+            [
+                shown(ends[0], &self.hull.rows),
+                shown(ends[1], &self.hull.cols),
+            ]
+        })
     }
 
     /// Every point counts in at least as many cells along a row, and along a column, and
     /// in no more than [`SPREAD`] others.
     pub(super) fn least_met(&self) -> u32 {
         // Saturates.
-        ((2.0 * self.half / self.frame.resolution()).floor() as u32).max(1)
+        let least = (2.0 * self.half / self.frame.resolution()).floor() as u32;
+        least.clamp(1, MOST_MET - SPREAD)
     }
 
     /// Whether points count in the cells of a window and not in one.

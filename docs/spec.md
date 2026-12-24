@@ -3553,32 +3553,31 @@ decoded once per run even with buffers, saves little (OQ-9).
 
   The VRT and its files are one output: all of them are claimed (EN-35), and they
   get their names together when the run ends, the files in the order of the
-  chunks and the VRT last (OQ-319). A run that fails or is stopped leaves none of
-  them, and an older VRT with its own files. The files are renamed one after the
-  other: who opens an older VRT of the same name in that moment can see new files
-  through it, but no VRT ever names a file that is not there. An older file that
-  the new VRT does not list, as of a chunk that is no more, stays: nothing says
-  whose it is. What lies beside the VRT and its files goes as IO-56 says.
+  chunks and the VRT last (D328). A run that fails or is stopped before leaves
+  none of them, and an older VRT with its own files. An older VRT of the same name
+  may list the files that are replaced, so it is taken away before the first of
+  them is, under a temporary name beside it (EN-37), and removed at the end. No
+  VRT ever shows old and new files together, or names a file that is not there.
+  What the renames can leave:
+  - a process that is killed among them leaves new files, older ones that were
+    not replaced yet, and no VRT; the older VRT is then a `.part` file. Where no
+    file was there to be replaced, the older VRT has its name until the new one
+    takes it;
+  - a file that cannot get its name ends the run with an error, which says how
+    many of the files are new. The files after it, and the VRT, are not written.
+    The older VRT is put back when no file was replaced, and else removed, as the
+    error says too.
+
+  An older file that the new VRT does not list, as of a chunk that is no more,
+  stays: nothing says whose it is. What lies beside the VRT and its files goes as
+  IO-56 says.
 
   A chunk that failed in a run that keeps going has no file, and the VRT lists
   those of the others: it shows no data there, may be smaller for it, and a
   warning says so (OQ-318). It lists none for a chunk that was stopped before the
   stage (EN-47), nor for one whose core region is empty (EN-46). Without any file
   there is no VRT, and an earlier one stays, with a warning unless all chunks
-  were stopped.
-- **IO-59.** `load_raster` reads single-band GeoTIFF files, with strips or
-  tiles, uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are
-  ZSTD), with or without predictor, classic or BigTIFF. A tile or strip of
-  zero bytes reads as no-data. The no-data tag may hold a number or `nan`.
-  The pixel-is-point convention (key 1025) is honoured. A rotated or sheared
-  raster and any other format are refused with a message that says why. Only
-  the window a chunk needs is read.
-
-  `<chunk>_<stem>.tif` and a VRT file that lists them in chunk order and
-  carries the CRS, as in lasR. Where two of these files overlap, the later
-  one shows, as in lasR. The VRT lists the file of every chunk; when chunks
-  have no point, lasR lists the files of the first chunks instead (V34,
-  `rasterize_vrt_empty`).
+  were stopped; so it is too when no query meets a source.
 - **IO-59.** `load_raster` reads the one band that is asked for from GeoTIFF
   files of one band or more, stored by pixel or by band, with strips or tiles,
   uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are ZSTD), with
@@ -4058,7 +4057,8 @@ A stage provides:
   reading order; `end`; and `commit`, once every stage of the chunk has ended,
   where the files of the chunk get their names (EN-37). `merge` comes last, when
   every stage has committed: what a chunk adds to a product of the run that
-  cannot be taken back, such as the cells of a raster (D269);
+  cannot be taken back, such as the cells of a raster (D269). What goes wrong in
+  a chunk from there on ends the run, with `--keep-going` too;
 - the calls of the run, in a single thread: `join`, with the output of each
   chunk in the order of the chunks, while others still run (EN-31); after the
   last chunk `finish` of every stage, then `result` of every stage, which gives
@@ -4246,8 +4246,9 @@ pub trait Execute: Sync {
   or committed. A process that is killed (`kill -9`) removes nothing: its
   `.part` files stay, and the directories it created, but no scratch file, and
   no incomplete file under a final name. The files that a VRT lists are
-  per-chunk files that are committed at the end of the run, with it (IO-58). No
-  later run removes a `.part` file, since another run may be writing it.
+  per-chunk files that are committed at the end of the run, with it (IO-58), which
+  says what a process that is killed there leaves. No later run removes a `.part`
+  file, since another run may be writing it.
 
 ### 6.8 Determinism
 
@@ -4397,7 +4398,8 @@ pub trait Execute: Sync {
   has no window: lasR ends the run there with an error of GDAL (D203); no
   point cloud file is written for a chunk without core points (lasR writes one
   of 0 points for a chunk of buffer points, V35); a merged
-  raster covers the grid of DM-27 even when no chunk held a point.
+  raster covers the grid of DM-27 even when no chunk held a point, and also when
+  no query meets a source, so that there is no chunk.
 - **EN-47.** `stop_if` is decided at plan time, from the core box of the
   chunk (`outside_bbox`: the boxes do not meet, with strict comparisons) or
   its index (`chunk_id_below`: the index is less than `index − 1`). When
@@ -8228,3 +8230,11 @@ P2b-3, the `.vrt` output of `rasterize` (2026-12-24):
   chunks fail or are stopped, what an older one leaves, and how the files are
   named when the VRT is a link. EN-37 and EN-39 name the exception.
 - New: V354, OQ-318 and OQ-319.
+
+The reviews of P2b-1b and P2b-3 (2026-12-24):
+
+- IO-58 follows D328: an older VRT is taken away before a file that it may list
+  is replaced, and it says what a killed run and a failed rename leave. The
+  second text of IO-59, for one band alone, is gone.
+- EN-46 names the raster of a run without a chunk, which is written.
+- 6.5: what goes wrong once a chunk merges ends the run.

@@ -1,6 +1,7 @@
 //! What the points of a cloud give to the cells of a raster (FX-10 to FX-15).
 
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
 
 use lasr_algo::{Function, Mask, Metric, MetricSet, Sample, StageFilter};
@@ -85,8 +86,8 @@ pub struct Cloud<'a> {
     pub layout: &'a Layout,
 }
 
-/// The points that a thread looks at between two questions whether to go on: some tens
-/// of milliseconds of work.
+/// The points that all threads together look at between two questions whether to go on:
+/// some tens of milliseconds of work for one.
 const ASKED: usize = 1 << 20;
 
 /// Where a point counts: the first of its rows and of its columns, counted from those
@@ -113,6 +114,8 @@ struct Near {
 struct Room {
     of: Mutex<Rest>,
     freed: Condvar,
+    /// The points that were looked at.
+    looks: AtomicUsize,
 }
 
 /// What is left of a [`Room`].
@@ -251,6 +254,7 @@ impl Cloud<'_> {
                 kept: Vec::new(),
             }),
             freed: Condvar::new(),
+            looks: AtomicUsize::new(0),
         };
         let threads = rayon::current_num_threads();
         let wide = CELLS / all.cols.len().max(1);
@@ -375,9 +379,9 @@ impl Cloud<'_> {
             if self.cells.rank(cell).is_none() {
                 continue;
             }
-            work.asked += count;
-            if work.asked >= ASKED {
-                work.asked = 0;
+            // It may wrap.
+            let looks = room.looks.fetch_add(count, Ordering::Relaxed);
+            if looks / ASKED != looks.wrapping_add(count) / ASKED {
                 check()?;
             }
             let is_large = count > self.points.len() / (4 * rayon::current_num_threads());
@@ -460,6 +464,4 @@ struct Work {
     /// The points of a cell.
     points: Vec<u32>,
     sample: Sample,
-    /// How many were looked at since `check` was asked.
-    asked: usize,
 }
