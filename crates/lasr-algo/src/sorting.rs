@@ -33,7 +33,7 @@ pub fn by_cells(coordinates: &Coordinates, size: f64) -> Result<Vec<u32>, CellEr
 }
 
 /// Puts the points of a cloud into an order, as [`by_cells`] gives it: all its
-/// columns and flags. Beside the cloud it needs the memory of one column at a
+/// columns, its flags and the places that its sources give. Beside the cloud it needs the memory of one column at a
 /// time. Indexes built on the cloud no longer hold (DM-10).
 ///
 /// # Errors
@@ -53,6 +53,10 @@ pub fn reorder(cloud: &mut PointCloud, order: &[u32]) -> Result<(), Error> {
         "an order that names a point beyond the cloud"
     );
     let flags = gather(cloud.flags(), order);
+    let mut places = cloud.take_source_places();
+    if let Some(places) = &mut places {
+        places.reorder(order);
+    }
     cloud.replace_columns(flags, |column| match column.values() {
         Values::U8(v) => gather(v, order).into(),
         Values::I8(v) => gather(v, order).into(),
@@ -65,7 +69,9 @@ pub fn reorder(cloud: &mut PointCloud, order: &[u32]) -> Result<(), Error> {
         Values::F32(v) => gather(v, order).into(),
         Values::F64(v) => gather(v, order).into(),
         Values::Bytes { width, data } => gather_bytes(width, data, order),
-    })
+    })?;
+    cloud.set_source_places(places);
+    Ok(())
 }
 
 fn gather<T: Copy + Send + Sync>(values: &[T], order: &[u32]) -> Vec<T> {
@@ -89,6 +95,8 @@ fn gather_bytes(width: NonZeroU16, data: &[u8], order: &[u32]) -> Column {
 
 #[cfg(test)]
 mod tests {
+    use lasr_core::{Scaling, SourcePlaces};
+
     use super::*;
     use crate::removal::tests::{cloud, picked};
 
@@ -106,6 +114,26 @@ mod tests {
             let again = by_cells(&Coordinates::of(&sorted), 10.0).unwrap();
             assert!(again.into_iter().eq(0..n as u32));
         }
+    }
+
+    #[test]
+    fn the_places_of_the_sources_go_along() {
+        let mut moved = cloud(3);
+        let of = |stored: Vec<i32>, scale| {
+            SourcePlaces::new(
+                stored.clone(),
+                stored,
+                [Scaling::new(scale, 0.0).unwrap(); 2],
+            )
+        };
+        let places = [of(vec![1, 2], 0.5), of(vec![3], 0.25)];
+        moved.set_source_places(Some(SourcePlaces::joined(&places)));
+        reorder(&mut moved, &[1, 2, 0]).unwrap();
+        let expected = [of(vec![2], 0.5), of(vec![3], 0.25), of(vec![1], 0.5)];
+        assert_eq!(
+            moved.source_places(),
+            Some(&SourcePlaces::joined(&expected))
+        );
     }
 
     #[test]

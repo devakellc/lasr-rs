@@ -18,6 +18,7 @@ use crate::output::{OutputError, OutputFiles, OutputPath, ScratchFile};
 use crate::pipeline::{ConnectKey, Operation};
 use crate::plan::Chunks;
 use crate::raster::{Block, ChunkCells, Layout, MergedCells, Patch, Store};
+use crate::raster_file::RasterFile;
 use crate::runner::Error;
 use crate::trees::{Finals, Tree, Trees};
 
@@ -32,8 +33,8 @@ pub(super) struct Crowns {
     parameters: Parameters,
     /// The name of the band, that of the raster in which they grow, as in lasR.
     name: [String; 1],
-    /// The place of the stage that makes this raster.
-    maker: usize,
+    /// The place of the stage where the points are as the cells of this raster lie.
+    at: usize,
     res: f64,
     /// Where the cells of the chunks wait that have a file each, once prepared.
     waiting: Option<Waiting>,
@@ -90,11 +91,16 @@ impl Crowns {
                 setup.name()
             ));
         }
-        let res = cell(pipeline, maker).ok_or(Error::Misused("a raster without cells"))?;
+        // Those of a file lie where they are, whatever moved the points before; that they are
+        // on a grid of the run the plan has checked.
+        let file = setup.plan().raster(maker);
+        let at = file.map_or(maker, |_| setup.index());
+        let res = cell(pipeline, maker, |_| file.map(RasterFile::cell));
+        let res = res.ok_or(Error::Misused("a raster without cells"))?;
         Ok(Some(Self {
             parameters,
             name: [pipeline.bands(maker).into_iter().next().unwrap_or_default()],
-            maker,
+            at,
             res,
             waiting: None,
         }))
@@ -104,8 +110,9 @@ impl Crowns {
         &self.name
     }
 
-    pub(super) fn maker(&self) -> usize {
-        self.maker
+    /// The stage whose points lie as the cells do: matrices behind it move them alone.
+    pub(super) fn at(&self) -> usize {
+        self.at
     }
 
     pub(super) fn res(&self) -> f64 {

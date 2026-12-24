@@ -149,7 +149,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             _ => return Ok(None),
         };
         // The cells of crowns lie where the raster has them in which they grow.
-        let moved = moved_before(plan, crowns.as_ref().map_or(index, |crowns| crowns.maker()))?;
+        let moved = moved_before(plan, crowns.as_ref().map_or(index, |crowns| crowns.at()))?;
         if let Some(output) = stage.output() {
             let extension = Path::new(output).extension();
             let ends = |with: &str| extension.is_some_and(|end| end.eq_ignore_ascii_case(with));
@@ -728,12 +728,6 @@ impl StdError for NotTogether {
     }
 }
 
-/// Whether a stage writes a raster with the parts of this module.
-fn writes_raster(operation: &Operation) -> bool {
-    // No stage can take that of crowns, so that it does not say that it makes one.
-    operation.makes_raster() || matches!(operation, Operation::RegionGrowing { .. })
-}
-
 fn file_of(
     path: &OutputPath,
     grid: &Grid,
@@ -972,7 +966,7 @@ impl Execute for Rasterize<'_, '_> {
         let outputs = self.plan.outputs();
         let stages = self.plan.pipeline().stages().iter().enumerate();
         let rasters = stages.filter(|(index, stage)| {
-            writes_raster(stage.operation()) && outputs.of_run(*index).is_some()
+            stage.operation().writes_raster() && outputs.of_run(*index).is_some()
         });
         self.limit = store_memory(run.budget, rasters.count());
         self.keep_going = run.keep_going;
@@ -983,7 +977,7 @@ impl Execute for Rasterize<'_, '_> {
             To::Nothing => Needs::default(),
             To::Run(merged) => Needs {
                 run: merged.layout.memory(self.limit),
-                chunk: 0,
+                ..Needs::default()
             },
             To::Chunks { largest, vrt, .. } => Needs {
                 // The names of the files that wait for the VRT, or for the numbers of
@@ -993,6 +987,7 @@ impl Execute for Rasterize<'_, '_> {
                     false => 0,
                 },
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
+                ..Needs::default()
             },
         };
         Needs {

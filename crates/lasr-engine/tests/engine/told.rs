@@ -97,8 +97,8 @@ fn warnings_have_an_order() {
     // More than the budget: the runner warns of the first chunk before it starts, and
     // at the end of all (EN-25).
     let needs = Needs {
-        run: 0,
         chunk: 1 << 40,
+        ..Needs::default()
     };
     let (ended, told, report) = told(&input, needs, &call, |_| {});
     assert!(ended.error.is_none());
