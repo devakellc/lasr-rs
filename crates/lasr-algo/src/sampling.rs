@@ -1,6 +1,6 @@
 //! One point of each voxel or cell: the stages `sampling_voxel`,
 //! `sampling_pixel` and `filter_grid`; and points that keep a distance:
-//! `sampling_poisson` ([`poisson`]).
+//! `sampling_poisson` ([`poisson()`]).
 //!
 //! Each function takes the points that the filter of the stage matches, and
 //! gives those that go, for [`mark_removed`](crate::removal::mark_removed).
