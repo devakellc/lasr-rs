@@ -11,7 +11,7 @@ use std::sync::{Mutex, PoisonError};
 
 use rayon::prelude::*;
 
-use super::error::Error;
+use super::error::{Error, panics_so_far};
 use super::memory::Warning;
 use crate::pipeline::Options;
 
@@ -141,7 +141,8 @@ pub(super) fn on_pool() -> bool {
 
 /// Calls `job`, whose panic is an error (EN-20).
 pub(super) fn caught<T>(job: impl FnOnce() -> T) -> Result<T, Error> {
-    panic::catch_unwind(AssertUnwindSafe(job)).map_err(|payload| Error::panicked(&*payload))
+    let since = panics_so_far();
+    panic::catch_unwind(AssertUnwindSafe(job)).map_err(|payload| Error::panicked(&*payload, since))
 }
 
 /// What `job` gives for each number below `count`, in their order, computed in

@@ -3488,7 +3488,9 @@ Before reading any point the planner decides what to read and how.
   pool run at once, whatever the memory (D214): each has a thread of its own,
   and small chunks would otherwise all start. When the system refuses such a
   thread while other chunks run, it is asked again once one of them has ended,
-  and the run gives one warning.
+  and the run gives one warning; when none runs any more, it is asked again for
+  half a second, since a thread leaves the system a moment after its chunk
+  ended.
 - **EN-25.** A chunk whose estimate exceeds what EN-23 leaves runs alone. One
   warning for the run gives the number of such chunks, the first of them and the
   largest estimate, and suggests the `chunk` option when it applies.
@@ -3708,21 +3710,21 @@ pub trait StreamingStage: Stage {
   per-chunk files (EN-39), does depend on time. The error is reported once, with
   its context. A panic in a job is reported as an internal error with its
   location, which is that of another panic only when two of the same text come
-  at the same time and one was in a parallel loop, which hands it to another
-  thread; one of a thread that reads headers for the catalog, or that opens an
-  EPT dataset, names the file that was read: the `ept.json`, or the tile when it
-  came while a probe tile was opened. The message says that it is a defect of
-  lasr-rs to be reported. The catalog of a run ends with it, and it is not taken
-  for an error of that file, for which something could be left out (EN-44);
-  `lasr info` names the source and prints the others (D173, CL-4). The thread
-  goes on with the next file. The text of such a panic, and of one in an attempt
-  of a request (5.2), is repeated only when it is a literal of the code: one
-  made as the program ran may hold a part of a location that no message shows
-  (IO-4). The program prints on standard error the place of each panic in the
-  code, once for each place, without its text, and what called it when
-  `RUST_BACKTRACE` asks. One in the bookkeeping of the I/O scheduler cancels the
-  run, and its message is the error of every remote read not yet given (D130,
-  5.2).
+  in jobs that run at the same time and one was in a parallel loop, which hands
+  it to another thread; one of a thread that reads headers for the catalog, or
+  that opens an EPT dataset, names the file that was read: the `ept.json`, or
+  the tile when it came while a probe tile was opened. The message says that it
+  is a defect of lasr-rs to be reported. The catalog of a run ends with it, and
+  it is not taken for an error of that file, for which something could be left
+  out (EN-44); `lasr info` names the source and prints the others (D173, CL-4).
+  The thread goes on with the next file. The text of such a panic, and of one in
+  an attempt of a request (5.2), is repeated only when it is a literal of the
+  code: one made as the program ran may hold a part of a location that no
+  message shows (IO-4). The program prints on standard error the place of each
+  panic in the code, once for each place, without its text, and what called it
+  when `RUST_BACKTRACE` asks. One in the bookkeeping of the I/O scheduler
+  cancels the run, and its message is the error of every remote read not yet
+  given (D130, 5.2).
 - **EN-44.** With the option to keep going, a chunk that fails is reported on
   standard error and recorded in the run report (EN-49), as an object with its
   `index`, `name` and `error`, in chunk order; the other chunks run, and the
@@ -3756,14 +3758,18 @@ pub trait StreamingStage: Stage {
   chunks before a failed one included: no chunk is started, no piece of an
   output is written and no request is made any more, and running chunks stop at
   their next check. The signals are `SIGINT`, `SIGTERM` and `SIGHUP`, and Ctrl-C
-  and Ctrl-Break on Windows (D216). A second one, of any of them, ends the
+  and Ctrl-Break on Windows (D216). A `SIGINT`, or a Ctrl-C or Ctrl-Break, that
+  comes half a second or more after the first signal of any kind ends the
   program at once, as if nobody listened, for a run that is stuck where nothing
-  is checked. A program that was started with one of them ignored, as by `nohup`
-  or by a shell that starts it in the background, goes on ignoring that one. The
-  error of the run is then the signal, the first that came, also when a chunk
-  had failed before, and the exit status is 130 for `SIGINT` and on Windows, 143
-  for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes after the last
-  chunk ended changes nothing in them.
+  is checked. Every other signal after the first is ignored: one often comes
+  twice, as when a terminal is closed, from `timeout`, or from a program that
+  passes a Ctrl-C on, and who sends `SIGTERM` or `SIGHUP` follows with `SIGKILL`
+  when it matters. A program that was started with one of them ignored, as by
+  `nohup` or by a shell that starts it in the background, goes on ignoring that
+  one. The error of the run is then the signal, the first that came, also when a
+  chunk had failed before, and the exit status is 130 for `SIGINT` and on
+  Windows, 143 for `SIGTERM` and 129 for `SIGHUP` (CL-1); a signal that comes
+  after the last chunk ended changes nothing in them.
 - **EN-46.** When a chunk has no point left after a stage, the remaining
   stages are skipped for that chunk, as in lasR; `summarise` still counts its
   area (D192), and with metrics gives the chunk its row (ST-3, D25). A
@@ -4946,7 +4952,7 @@ they stay cheap:
 | OQ-152 | A panic in the work of a chunk, in a stage or while its points are decoded, with `--keep-going`. EN-44 ends the run for a panic while a header is read, a defect that says nothing of the file. Options: (a) the chunk has failed, as after any error of it, and the others run, as built: the stages are shared and never changed (6.5), so that nothing of the panic is left, and most such defects are met on the points of one chunk; the message says that it is a defect to be reported, and the exit status is 1; (b) the run ends. A panic of an output ends the run in both. Recommendation: (a). Answered on 2026-12-24 (D213): (a) | Answered |
 | OQ-153 | Numbers that EN-22, EN-24 and EN-30 leave open. As built, none measured: at most two chunks at once for each thread of the pool, so that some wait for data while others compute; 64 MiB in memory and 16 GiB in the spill file for the pieces that wait at each ordered output; a budget of 1 GiB when the system does not tell its memory. Options: (a) these, checked on the benchmark tiles and on the replay of the remote query by P2a-4f, which has readers and stages; (b) more chunks at once with few threads, for remote sources whose requests wait longer than the points take to decode, which read-ahead (IO-14) is to cover; (c) no limit of the spill file but the disk. Recommendation: (a). Answered on 2026-12-24 (D214): (a) | Answered; checked by P2a-4f |
 | OQ-154 | The limit of the control group when others share the group. The limit itself says nothing of what other processes of the group hold: a job of 8 GiB whose other program holds 6 would have a budget of 4.8 GiB. Options: (a) the limit alone; (b) at each level the limit less what the group holds and cannot give back, so that "available" means the same as for the system, as built and as EN-22 says. What it can give back is its file cache, the inactive and the active part: both are taken back when memory is short, and the active one alone can be most of what a group holds (51 of 83 GB in one that was looked at), so that `memory.current` less `inactive_file`, which container tools show, would leave much too little. `memory.high`, above which the kernel slows a group down and does not end a process, counts as a limit too. Recommendation: (b). Answered on 2026-12-24 (D215): (b) | Answered |
-| OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, and `SIGHUP`, which comes when a terminal is closed, end a program that does not listen to them at once, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to; (b) both cancel the run in the same way, with the exit statuses 143 and 129 that a shell gives for them, and a second signal of any of the three ends the program, as built and as EN-45 says. On Windows only Ctrl-C and Ctrl-Break are listened to in both. Recommendation: (b). Answered on 2026-12-24 (D216): (b) | Answered |
+| OQ-155 | Signals beside the interrupt (EN-45). `SIGTERM`, which batch systems, `docker stop` and `systemd` send, and `SIGHUP`, which comes when a terminal is closed, end a program that does not listen to them at once, and outputs that were not committed stay under their temporary names. Options: (a) only the interrupt is listened to; (b) both cancel the run in the same way, with the exit statuses 143 and 129 that a shell gives for them, and only a `SIGINT` that comes half a second or more after the first of any of the three ends the program at once, since one signal often comes twice, as EN-45 says. On Windows only Ctrl-C and Ctrl-Break are listened to in both. Recommendation: (b). Answered on 2026-12-24 (D216): (b) | Answered |
 | OQ-166 | An output of `write_las` that ends neither with `.las` nor with `.laz`. LASlib goes by the extension and writes text, other formats, or a LAS file under another name than the result gives (V226). Options: (a) an error with the pipeline, before anything is read, as built; (b) as lasR, which needs a writer of text that nothing else asks for; (c) a LAS file under the name as given. `a.copc.las`, which no option of COPC makes, is written as `a.las`, as lasR does. Recommendation: (a). Answered on 2026-12-24 (D204): (a) | Answered |
 | OQ-167 | Whether an output is sent to the disk (`fsync`) before it takes its name (EN-37). Without it a power cut can leave an empty or cut file under the final name on some file systems, and some network disks say that they are full only then. Measured on 2026-12-24 on the development machine (ext4 on a cloud disk, other work running): 11 to 44 ms more for each file of 100 kB, and no difference beyond the noise for files of 20 MB and 1 GB. Options: (a) always, as built; (b) never; (c) a setting. Recommendation: (a): the coordinator of a chunk waits, not a thread of the pool. Answered on 2026-12-24 (D205): (a) | Answered |
 | OQ-168 | A `.lax` index that lies beside an existing `a.las` or `a.laz` when the output of that name replaces the file. It describes the points of the old file: lasR and other LASlib programs then use it (V86), and lasr-rs drops it with a warning or ends a later run with an error (IO-48, D191). Options: (a) it is left, as lasR does, and as built; (b) it is left, with a warning that names it; (c) it is removed when the new file is committed, as IO-56 does with a stale `.aux.xml`. The old index is wrong unless the new file holds the same points in the same order, as after a rerun. But `a.las` and `a.laz` share `a.lax`, so that removing it could take the index of an input, and a run does not delete a file that it did not make. Recommendation: (b). P2a-7 would build it. Answered on 2026-12-24 (D206): (b) | Answered; built by P2a-7 |
@@ -6704,7 +6710,7 @@ P2a-4b, the pool, the coordinators, admission, the ordered sink and `platform`
 - EN-43 says which error is the first: the one that a single thread would meet.
   The first in time would change from run to run. It costs the time that the
   chunks before the failed one still take, as IO-45 has it for the files of a
-  catalog. EN-45 says what a signal does, at once, and what a second does, and
+  catalog. EN-45 says what a signal does, at once, and what later ones do, and
   CL-1 has an exit status for each.
 - EN-22 takes from the limit of a control group what the group holds.
 - EN-24 bounds the chunks that run at once and says what a refused thread does,

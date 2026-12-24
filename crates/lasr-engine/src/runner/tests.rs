@@ -514,8 +514,44 @@ fn panics_of_one_text_keep_their_places() {
     });
 }
 
+/// Chunk 0 leaves a panic on every thread that no job of the runner catches, as
+/// a loop does that hands on one of several. Chunk 1 comes after it and panics
+/// with the same text on another thread than the one of its job.
+#[test]
+fn a_panic_of_an_earlier_job_is_not_taken_for_another() {
+    ends(|| {
+        let pool = pool(2);
+        let runner = Runner {
+            keep_going: true,
+            ..Runner::new(&pool, 1)
+        };
+        let nothing = || std::hint::black_box(None::<()>);
+        let line = AtomicU64::new(0);
+        let outcome = runner.run(&[1; 2], &[], |chunk| {
+            chunk.compute(|| {
+                if chunk.place() == 0 {
+                    rayon::broadcast(|_| {
+                        assert!(std::panic::catch_unwind(|| nothing().unwrap()).is_err());
+                    });
+                    return;
+                }
+                let own = rayon::current_thread_index().unwrap();
+                rayon::broadcast(|on| {
+                    if on.index() != own {
+                        line.store(u64::from(line!()) + 1, SeqCst);
+                        nothing().unwrap();
+                    }
+                });
+            })
+        });
+        let place = here(line.into_inner() as u32);
+        let error = &outcome.failed[0].1;
+        assert!(error.to_string().contains(&place), "{error} not at {place}");
+    });
+}
+
 /// The system refuses a thread while others run: the run goes on, and asks again
-/// when one ended. It ends when nothing runs and it gives none.
+/// when one ended. It ends when nothing runs and it gives none for a while.
 #[test]
 fn a_run_asks_again_for_a_thread() {
     ends(|| {
@@ -564,7 +600,52 @@ fn a_run_asks_again_for_a_thread() {
         };
         assert!((1..=2).contains(running));
         assert_eq!(started.into_inner().unwrap(), (0..9).collect::<Vec<_>>());
-        runner.start(&shared, &[1; 9], &mut Peak::start(), |_| none());
+
+        // The thread of a chunk that ended is still there for a moment.
+        let runner = Runner::new(&pool, 1);
+        let (asked, given) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let warning = thread::scope(|scope| {
+            runner.start(&shared, &[1; 41], &mut Peak::start(), |index| {
+                if index > 0 && asked.fetch_add(1, SeqCst) % 4 < 3 {
+                    return none();
+                }
+                given.fetch_add(1, SeqCst);
+                let shared = &shared;
+                scope.spawn(move || drop(Ended { shared, index }));
+                Ok(())
+            })
+        });
+        assert!(!shared.stop.is_set() && warning.is_none());
+        assert_eq!(given.into_inner(), 41);
+
+        // Never again after chunk 0; then not even once.
+        let ended = Shared {
+            id: 0,
+            pool: &pool,
+            sinks: &[],
+            seed: 0,
+            keep_going: false,
+            stop: Stop::new(),
+            running: Mutex::new(BTreeMap::new()),
+            changed: Condvar::new(),
+        };
+        thread::scope(|scope| {
+            runner.start(&ended, &[1; 9], &mut Peak::start(), |index| {
+                if index > 0 {
+                    return none();
+                }
+                let shared = &ended;
+                scope.spawn(move || drop(Ended { shared, index }));
+                Ok(())
+            })
+        });
+        assert_eq!(ended.stop.into_first().unwrap().0.chunk, 1);
+        let asked = AtomicUsize::new(0);
+        runner.start(&shared, &[1; 9], &mut Peak::start(), |_| {
+            asked.fetch_add(1, SeqCst);
+            none()
+        });
+        assert_eq!(asked.into_inner(), 1);
         let (place, error) = shared.stop.into_first().unwrap();
         assert_eq!(place.chunk, 0);
         assert_eq!(

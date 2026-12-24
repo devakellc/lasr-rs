@@ -86,6 +86,12 @@ use self::stop::{Place, Stop};
 /// memory, when nothing else happens.
 const LOOK: Duration = Duration::from_millis(50);
 
+/// How often a thread is asked for again when the system refuses one and no
+/// chunk runs, though one ran before, and the pause before each: the thread of
+/// a chunk leaves the system a moment after the chunk ended.
+const TRIES: u32 = 100;
+const PAUSE: Duration = Duration::from_millis(5);
+
 /// How chunks are run. [`Runner::new`] gives what most callers want, and the
 /// fields can be changed.
 #[derive(Clone, Copy)]
@@ -147,7 +153,7 @@ impl<'a> Runner<'a> {
         work: impl Fn(&Chunk<'_>) -> Result<T, Error> + Sync,
     ) -> Outcome<T> {
         static RUNS: AtomicU64 = AtomicU64::new(1);
-        error::note_places();
+        let _places = error::note_places();
         let mut peak = Peak::start();
         let count = estimates.len();
         let shared = Shared {
@@ -234,6 +240,8 @@ impl<'a> Runner<'a> {
         // The chunks that ran when the system refused a thread: it is asked again
         // once one of them ended.
         let mut refused = None;
+        // How often it was refused with nothing running since it last gave one.
+        let mut tries = 0;
         let mut warning = None;
         let mut released = false;
         let mut release = || {
@@ -277,10 +285,13 @@ impl<'a> Runner<'a> {
                 }
                 running.insert(next, estimates[next]);
                 match spawn(next) {
-                    Ok(()) => next += 1,
+                    Ok(()) => (next, tries) = (next + 1, 0),
                     Err(error) => {
                         running.remove(&next);
-                        if running.is_empty() {
+                        if running.is_empty() && next > 0 && tries < TRIES {
+                            tries += 1;
+                            break;
+                        } else if running.is_empty() {
                             let place = Place {
                                 chunk: next,
                                 step: 0,
@@ -297,6 +308,9 @@ impl<'a> Runner<'a> {
             }
             if !running.is_empty() {
                 drop(shared.changed.wait_timeout(running, LOOK));
+            } else if tries > 0 {
+                drop(running);
+                thread::sleep(PAUSE);
             }
         }
         if shared.stop.is_set() {

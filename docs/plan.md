@@ -1239,7 +1239,8 @@ closure for each chunk; its module text says what the closure may do.
 - P2a-7. `Commit` writes the merged file, and `end_chunk` with `complete` false
   takes a chunk back out of it (D212), which `LasWriter` cannot do yet. `Run`
   needs the two methods of `Piece` that take its bytes out and put them back.
-- P2a-8. `Interrupt::listen` once the command line is read, its `signal` for
+- P2a-8. `Interrupt::listen` once the command line is read, kept until the
+  program ends, since a signal can come twice; its `signal` for
   `Runner::interrupted`, `Error::exit_status` for CL-1, `threads` and
   `default_budget` with their warnings, and those of `Outcome::warnings`. It
   looks at `signal` again before it commits merged files. The panic hook of the

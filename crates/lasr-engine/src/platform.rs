@@ -24,7 +24,8 @@
 
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
 
 /// The memory that the process may use: the smaller of what the system says is
 /// available and what the limits of the control groups of the process leave, where
@@ -80,21 +81,66 @@ impl Signal {
         }
     }
 
-    /// Its bit in a set, never 0.
-    const fn bit(self) -> u8 {
-        1 << self as u8
+    /// Its number in [`First`], never 0.
+    const fn code(self) -> u64 {
+        self as u64 + 1
     }
 }
 
-/// The bit of the first signal since [`Interrupt::listen`], 0 before.
-static SIGNALLED: AtomicU8 = AtomicU8::new(0);
+/// The first signal since [`Interrupt::listen`], and when it came. Both are in
+/// one number, so that a handler that comes in the middle of another finds both
+/// or none: the nanoseconds of a clock that never goes back, above the two bits
+/// of the code of the signal, and 0 before any came.
+#[derive(Debug)]
+struct First(AtomicU64);
+
+static FIRST: First = First(AtomicU64::new(0));
+
+/// An interrupt that comes this long after the first signal is meant to end the
+/// program. One signal often comes twice: from a shell and the system when a
+/// terminal is closed, from `timeout` to a process and to its group, from a
+/// program that passes on the Ctrl-C that the terminal gave to both.
+const MEANT: Duration = Duration::from_millis(500);
+
+impl First {
+    /// Notes a signal that came at `now`, unless one came before. Gives whether
+    /// this one ends the program at once. It uses the atomic alone, and so may
+    /// be called in a handler.
+    fn note(&self, signal: Signal, now: Duration) -> bool {
+        let now = now.as_nanos() as u64;
+        let new = (now << 2) | signal.code();
+        let (order, failed) = (Ordering::SeqCst, Ordering::SeqCst);
+        match self.0.compare_exchange(0, new, order, failed) {
+            Ok(_) => false,
+            Err(first) => {
+                signal == Signal::Interrupt
+                    && now.saturating_sub(first >> 2) >= MEANT.as_nanos() as u64
+            }
+        }
+    }
+
+    fn signal(&self) -> Option<Signal> {
+        let code = self.0.load(Ordering::SeqCst) & 3;
+        Signal::ALL.into_iter().find(|signal| signal.code() == code)
+    }
+
+    fn clear(&self) {
+        self.0.store(0, Ordering::SeqCst);
+    }
+}
 /// Whether there is an [`Interrupt`].
 static LISTENING: AtomicBool = AtomicBool::new(false);
 
 /// Listens to the signals that ask the program to stop ([`Signal`]) until it is
 /// dropped (EN-45). The first is noted, and the program goes on, to stop as after
-/// an error. A second one, of any kind, ends the program at once, as if nobody
-/// listened: it may be stuck where nothing is checked.
+/// an error. An interrupt that comes half a second or more after it ends the
+/// program at once, as if nobody listened: the program may be stuck where
+/// nothing is checked. Any other that follows is ignored: one signal often comes
+/// twice, and who sends `SIGTERM` or `SIGHUP` sends `SIGKILL` when it matters.
+///
+/// A program keeps this until it ends. Once it is dropped, a signal does what it
+/// did before, and the repeat of the one that stopped the run would cut off what
+/// the program does last.
 ///
 /// This is for a program. A library called from R or Python leaves the signals
 /// to them.
@@ -118,7 +164,7 @@ impl Interrupt {
                 "the signals are listened to already",
             ));
         }
-        SIGNALLED.store(0, Ordering::SeqCst);
+        FIRST.clear();
         match system::Handler::install() {
             Ok(handler) => Ok(Self { handler }),
             Err(error) => {
@@ -130,8 +176,7 @@ impl Interrupt {
 
     /// The first signal that came, if one did.
     pub fn signal(&self) -> Option<Signal> {
-        let bit = SIGNALLED.load(Ordering::SeqCst);
-        Signal::ALL.into_iter().find(|signal| signal.bit() == bit)
+        FIRST.signal()
     }
 }
 
@@ -241,9 +286,9 @@ mod signal {
     use std::io;
     use std::mem::MaybeUninit;
     use std::ptr;
-    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
-    use super::{SIGNALLED, Signal};
+    use super::{FIRST, Signal};
 
     fn number(signal: Signal) -> libc::c_int {
         match signal {
@@ -264,19 +309,49 @@ mod signal {
         }
     }
 
-    /// It uses an atomic, `sigaction` and `raise`, which a handler may.
+    /// It uses an atomic, `clock_gettime`, `sigaction` and `raise`, which a
+    /// handler may.
     extern "C" fn note(came: libc::c_int) {
         let Some(signal) = Signal::ALL.into_iter().find(|&s| number(s) == came) else {
             return;
         };
-        let first = SIGNALLED.compare_exchange(0, signal.bit(), Ordering::SeqCst, Ordering::SeqCst);
-        if first.is_err() {
-            // The second, of any kind, ends the program. It is held until the
-            // handler returns.
+        if FIRST.note(signal, now()) {
+            // It is held until the handler returns, and then ends the program.
             let _ = exchange(signal, Some(&default()));
             // SAFETY: `raise` takes a number and may be called in a handler.
             unsafe { libc::raise(came) };
         }
+    }
+
+    /// The time since some moment, by a clock that nobody sets.
+    fn now() -> Duration {
+        let mut now = MaybeUninit::<libc::timespec>::zeroed();
+        // SAFETY: `now` is memory of the right size and alignment to write to.
+        // The call may be made in a handler.
+        let status = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, now.as_mut_ptr()) };
+        if status != 0 {
+            // No system lacks this clock. All signals would then come at once.
+            return Duration::ZERO;
+        }
+        // SAFETY: the call wrote it; zero bytes are a value too.
+        let now = unsafe { now.assume_init() };
+        Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    }
+
+    /// Has the first signal come at another time than it did.
+    #[cfg(test)]
+    pub(super) fn came_at(change: impl Fn(Duration) -> Duration) {
+        let signal = FIRST.signal().unwrap();
+        let at = change(now());
+        FIRST.clear();
+        assert!(!FIRST.note(signal, at));
+    }
+
+    /// Sends a signal to the thread itself, which has it when this returns.
+    #[cfg(test)]
+    pub(super) fn raise(signal: Signal) {
+        // SAFETY: the call takes a number.
+        assert_eq!(unsafe { libc::raise(number(signal)) }, 0);
     }
 
     impl Handler {
@@ -625,7 +700,7 @@ mod system {
 mod system {
     use std::io;
     use std::mem::MaybeUninit;
-    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     use windows_sys::Win32::Foundation::{BOOL, FALSE, TRUE};
     use windows_sys::Win32::System::Console::{
@@ -634,10 +709,12 @@ mod system {
     use windows_sys::Win32::System::ProcessStatus::{
         K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
     };
-    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::SystemInformation::{
+        GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-    use super::{ProcessMemory, SIGNALLED, Signal};
+    use super::{FIRST, ProcessMemory, Signal};
 
     pub(super) fn available() -> Option<u64> {
         // SAFETY: a structure of integers, which zero bytes are a value of.
@@ -672,9 +749,17 @@ mod system {
     /// Called by the system on a thread of its own. `FALSE` leaves the event to
     /// the handler before, which ends the program.
     pub(super) unsafe extern "system" fn note(event: u32) -> BOOL {
-        let first = matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT)
-            && SIGNALLED.swap(Signal::Interrupt.bit(), Ordering::SeqCst) == 0;
-        if first { TRUE } else { FALSE }
+        if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+            return FALSE;
+        }
+        // SAFETY: the call takes nothing and gives the milliseconds since the
+        // system started.
+        let now = Duration::from_millis(unsafe { GetTickCount64() });
+        if FIRST.note(Signal::Interrupt, now) {
+            FALSE
+        } else {
+            TRUE
+        }
     }
 
     impl Handler {
@@ -699,16 +784,46 @@ mod system {
 // How the numbers fit the system is in tests/platform.rs, a process of its own.
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_a_late_interrupt_ends_the_program() {
+        use std::time::Duration;
+
+        use super::{First, Signal};
+
+        let start = Duration::from_secs(100_000_000);
+        for first in Signal::ALL {
+            let noted = First(0.into());
+            assert_eq!(noted.signal(), None);
+            assert!(!noted.note(first, start));
+            for (after, late) in [(0, false), (499, false), (500, true), (90_000_000, true)] {
+                let now = start + Duration::from_millis(after);
+                for second in Signal::ALL {
+                    let ends = late && second == Signal::Interrupt;
+                    assert_eq!(
+                        noted.note(second, now),
+                        ends,
+                        "{first:?} {second:?} {after}"
+                    );
+                }
+            }
+            // By a clock of another core, which may be a little behind.
+            assert!(!noted.note(Signal::Interrupt, start - Duration::from_nanos(1)));
+            assert_eq!(noted.signal(), Some(first));
+        }
+    }
+
     #[cfg(windows)]
     #[test]
-    fn the_first_interrupt_is_noted_and_the_second_ends_the_program() {
+    fn the_first_interrupt_is_noted_and_a_late_one_ends_the_program() {
+        use std::time::Duration;
+
         use windows_sys::Win32::Foundation::{FALSE, TRUE};
         use windows_sys::Win32::System::Console::{
             CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT,
         };
 
         use super::system::note;
-        use super::{Interrupt, Signal};
+        use super::{FIRST, Interrupt, Signal};
 
         // SAFETY: the handler may be called at any time, by any thread.
         let send = |event| unsafe { note(event) };
@@ -719,7 +834,13 @@ mod tests {
             assert_eq!(interrupt.signal(), None);
             assert_eq!(send(event), TRUE);
             assert_eq!(interrupt.signal(), Some(Signal::Interrupt));
-            assert_eq!(send(event), FALSE);
+            // As if the first came later than now, however slow the machine,
+            // and as if it came when the system started.
+            for (at, taken) in [(100_000_000, TRUE), (0, FALSE)] {
+                FIRST.clear();
+                assert!(!FIRST.note(Signal::Interrupt, Duration::from_secs(at)));
+                assert_eq!(send(event), taken);
+            }
         }
     }
 
@@ -785,17 +906,53 @@ mod tests {
                     });
                     let failure = outcome.error.unwrap();
                     assert!(matches!(failure.error, Error::Interrupted(_)));
+                    say("ended");
+                    std::io::stdin().lines().for_each(drop);
                     std::process::exit(failure.error.exit_status().into());
                 }
-                "stuck" => {
+                // The first came long ago, or just now however slow the machine.
+                "early" | "late" => {
                     say("ready");
                     while interrupt.signal().is_none() {
                         thread::sleep(Duration::from_millis(1));
                     }
+                    let hour = Duration::from_secs(3600);
+                    signal::came_at(|now| match part.as_str() {
+                        "early" => now + hour,
+                        _ => now.saturating_sub(Duration::from_millis(500)),
+                    });
                     say("noted");
-                    loop {
-                        thread::sleep(Duration::from_secs(1));
+                    std::io::stdin().lines().for_each(drop);
+                    std::process::exit(interrupt.signal().unwrap().exit_status().into());
+                }
+                // It comes while the last chunk ends: the run has all of it, or
+                // was interrupted, and the program knows of the signal.
+                "end" => {
+                    let (pool, _) = Pool::global(1.try_into().unwrap()).unwrap();
+                    drop(interrupt);
+                    let mut seen = 0;
+                    for _ in 0..200 {
+                        let interrupt = Interrupt::listen().unwrap();
+                        let signal = || interrupt.signal();
+                        let mut runner = Runner::new(&pool, 1);
+                        runner.interrupted = &signal;
+                        let outcome = runner.run(&[1], &[], |_| {
+                            signal::raise(Signal::Terminate);
+                            Ok(())
+                        });
+                        signal::raise(Signal::Terminate);
+                        assert_eq!(interrupt.signal(), Some(Signal::Terminate));
+                        assert_eq!(outcome.results.len(), 1);
+                        match outcome.error {
+                            None => assert_eq!(outcome.results, [Some(())]),
+                            Some(e) => {
+                                assert!(matches!(e.error, Error::Interrupted(Signal::Terminate)));
+                                seen += 1;
+                            }
+                        }
                     }
+                    say(&format!("{seen} interrupted"));
+                    std::process::exit(143);
                 }
                 "ignored" => {
                     say("ready");
@@ -879,6 +1036,10 @@ mod tests {
                 let mut playing = Playing::start("run");
                 playing.wait_for("chunk 0");
                 playing.send(signal);
+                // Again, before the program ends.
+                playing.wait_for("ended");
+                playing.send("-TERM");
+                playing.send("-HUP");
                 assert_eq!(playing.end().code(), Some(status));
             }
             let statuses = Signal::ALL.map(|signal| i32::from(signal.exit_status()));
@@ -886,14 +1047,41 @@ mod tests {
         }
 
         #[test]
-        fn a_second_one_of_any_kind_ends_a_program_that_is_stuck() {
-            for (first, second) in [(0, 0), (0, 1), (1, 2), (2, 0)] {
-                let mut playing = Playing::start("stuck");
+        fn a_signal_may_come_as_the_run_ends() {
+            assert_eq!(Playing::start("end").end().code(), Some(143));
+        }
+
+        #[test]
+        fn one_that_comes_twice_does_not_cut_the_program_off() {
+            for (first, _, status) in SIGNALS {
+                let mut playing = Playing::start("early");
                 playing.wait_for("ready");
-                playing.send(SIGNALS[first].0);
+                playing.send(first);
                 playing.wait_for("noted");
-                playing.send(SIGNALS[second].0);
-                assert_eq!(playing.end().signal(), Some(SIGNALS[second].1));
+                for (second, ..) in SIGNALS {
+                    playing.send(second);
+                }
+                assert_eq!(playing.end().code(), Some(status));
+            }
+        }
+
+        #[test]
+        fn an_interrupt_long_after_the_first_ends_the_program_and_no_other_does() {
+            for (first, _, status) in SIGNALS {
+                for interrupted in [false, true] {
+                    let mut playing = Playing::start("late");
+                    playing.wait_for("ready");
+                    playing.send(first);
+                    playing.wait_for("noted");
+                    playing.send("-TERM");
+                    playing.send("-HUP");
+                    if interrupted {
+                        playing.send("-INT");
+                        assert_eq!(playing.child.wait().unwrap().signal(), Some(2));
+                    } else {
+                        assert_eq!(playing.end().code(), Some(status));
+                    }
+                }
             }
         }
 
