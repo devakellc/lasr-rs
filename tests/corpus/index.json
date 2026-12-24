@@ -6479,7 +6479,19 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V404"
+          ],
+          "touches": "the area of the circles, by 6 * 10^-9 of 1,199 square metres, and the densities by it",
+          "fields": [
+            "/1/summary/area",
+            "/1/summary/density",
+            "/1/summary/pulse_density"
+          ]
+        }
+      ]
     },
     {
       "id": "user_products",

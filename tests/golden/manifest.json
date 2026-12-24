@@ -27127,7 +27127,19 @@
     "user_plots": {
       "description": "Plots of an inventory: circles of 11.28 m, each written as it is and normalised, with metrics of its heights. The second lies on both tiles.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V404"
+          ],
+          "touches": "the area of the circles, by 6 * 10^-9 of 1,199 square metres, and the densities by it",
+          "fields": [
+            "/1/summary/area",
+            "/1/summary/density",
+            "/1/summary/pulse_density"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "plot_east_2.las.json",
