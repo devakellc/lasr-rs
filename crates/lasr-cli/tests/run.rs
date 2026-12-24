@@ -20,19 +20,21 @@ use std::time::Duration;
 use running::Running;
 use serde_json::Value;
 
-const NOT_YET: &str = "does not run this stage yet";
+/// The engine does not run a stage yet, or no phase before the third has it.
+const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (101, 21);
-const LEAST_LARGE: (usize, usize) = (63, 8);
+const LEAST: (usize, usize) = (142, 21);
+const LEAST_LARGE: (usize, usize) = (103, 21);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
-const REFUSED: [&str; 7] = [
+const REFUSED: [&str; 8] = [
     "filter_text_after_number",
     "reader_flag_on_stage",
     "reader_head_on_stage",
     "summarise_las15",
     "summarise_metrics_name_tail",
+    "transform_matrix_unchecked",
     "write_las_gps_adjusted_first",
     "write_las_gps_week_first",
 ];
@@ -270,7 +272,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if error.contains(NOT_YET) {
+        if NOT_YET.iter().any(|text| error.contains(text)) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return None;
         }
@@ -289,11 +291,12 @@ impl Case<'_> {
                 assert!(deviates, "{id}: lasR fails");
             }
             for stage in found.as_array().unwrap() {
-                let files = stage
+                // One of `load_matrix` is the bare matrix.
+                let values = stage
                     .as_object()
-                    .unwrap()
-                    .values()
-                    .filter_map(Value::as_array);
+                    .into_iter()
+                    .flat_map(|stage| stage.values());
+                let files = values.filter_map(Value::as_array);
                 for file in files.flatten().filter_map(Value::as_str) {
                     let file = Path::new(file);
                     assert!(file.is_file(), "{id}: {}", file.display());
@@ -394,6 +397,76 @@ fn the_texts_of_info_are_no_result() {
     assert_eq!(result.as_array().unwrap().len(), 1);
     let classes = &result[0]["summary"]["npoints_per_class"];
     assert_eq!(*classes, serde_json::json!([[7, 225]]));
+}
+
+/// The stages on voxels and cells: `plan` names the buffer that they need together, and
+/// `run` gives one point of each cell, here by file and in one chunk (FX-19, EN-15).
+#[test]
+fn stages_on_cells_leave_one_point_of_each() {
+    let scratch = Scratch::new();
+    let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let stages = r#", {"algoname": "filter_grid", "res": 40, "operator": "max"},
+        {"algoname": "classify_with_ivf", "res": 20, "n": 1}, {"algoname": "sort"},
+        {"algoname": "summarise"}"#;
+    let file = scratch.pipeline(&[&west, &east], stages);
+    let (status, plan, error) = run(&["plan", &file, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    let plan: Value = serde_json::from_str(&plan).unwrap();
+    // 40 and twice 20.
+    let told = plan.to_string();
+    assert!(told.contains(r#""buffer":80.0"#), "{told}");
+    let mut summaries = Vec::new();
+    for chunk in ["", r#""chunk": 1e6, "#] {
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replace(r#""files""#, &format!(r#"{chunk}"files""#)),
+        )
+        .unwrap();
+        let (status, printed, error) = run(&["run", &file, "--no-progress"]);
+        assert_eq!(status, Some(0), "{error}");
+        let result: Value = serde_json::from_str(&printed).unwrap();
+        summaries.push(result[0]["summary"]["npoints"].as_u64().unwrap());
+    }
+    assert_eq!(summaries[0], summaries[1]);
+    assert!((9..=24).contains(&summaries[0]), "{summaries:?}");
+}
+
+/// ST-18: `plan` names the buffer of five times the resolution, and `run` finds ground,
+/// the same on one thread and on more; what makes no sense is refused by both.
+#[test]
+fn a_cloth_finds_the_ground() {
+    let scratch = Scratch::new();
+    let file = data("synthetic/pdrf6/dataset.las");
+    let stages = |more: &str| {
+        format!(
+            r#", {{"algoname": "classify_with_csf", "class": 77{more}}},
+            {{"algoname": "summarise"}}"#
+        )
+    };
+    let pipeline = scratch.pipeline(&[&file], &stages(r#", "cloth_resolution": 0.75"#));
+    let (status, plan, error) = run(&["plan", &pipeline, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert!(plan.contains("3.75"), "{plan}");
+    let printed = ["1", "4"].map(|threads| {
+        let (status, printed, error) =
+            run(&["run", &pipeline, "--no-progress", "--threads", threads]);
+        assert_eq!(status, Some(0), "{error}");
+        printed
+    });
+    assert_eq!(printed[0], printed[1]);
+    let result: Value = serde_json::from_str(&printed[0]).unwrap();
+    let classes = result[0]["summary"]["npoints_per_class"].clone();
+    let ground = classes.as_array().unwrap().iter().find(|c| c[0] == 77);
+    assert!(ground.unwrap()[1].as_u64().unwrap() > 0, "{classes}");
+
+    let refused = scratch.pipeline(&[&file], &stages(r#", "time_step": 0"#));
+    for command in ["plan", "run"] {
+        let (status, printed, error) = run(&[command, &refused]);
+        assert_eq!((status, printed.as_str()), (Some(2), ""), "{error}");
+        let expected = "'classify_with_csf': `time_step` must be a number above 0";
+        assert!(error.contains(expected), "{error}");
+    }
 }
 
 /// A run that did all: the result alone on standard output, or in its file, and
@@ -601,6 +674,32 @@ fn every_warning_is_told_once() {
     assert_eq!(error.lines().count(), listed.len(), "{error}{report}");
 }
 
+/// `plan` names the buffer of the stages that find noise and `run` gives the points their
+/// class; both warn of a radius that lasR takes for a square, once (ST-17, D288).
+#[test]
+fn stages_that_find_noise() {
+    let scratch = Scratch::new();
+    let [west, east] = ["west", "east"].map(|t| data(&format!("synthetic/edges/tiles/{t}.las")));
+    let stages = r#", {"algoname": "classify_with_sor", "k": 8, "m": 1, "class": 30},
+        {"algoname": "classify_with_ipf", "radius": 14.5, "n": 0, "class": 31},
+        {"algoname": "summarise"}"#;
+    let file = scratch.pipeline(&[&west, &east], stages);
+    let (status, plan, error) = run(&["plan", &file, "--json"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert!(plan.contains(r#""buffer": 24.5"#), "{plan}");
+    assert_eq!(error.matches("square root").count(), 1, "{error}");
+    let (status, printed, error) = run(&["run", &file, "--no-progress"]);
+    assert_eq!(status, Some(0), "{error}");
+    assert_eq!(error.matches("square root").count(), 1, "{error}");
+    let result: Value = serde_json::from_str(&printed).unwrap();
+    let classes = &result[0]["summary"]["npoints_per_class"];
+    let of = |class: u64| {
+        let classes = classes.as_array().unwrap();
+        classes.iter().any(|entry| entry[0].as_u64() == Some(class))
+    };
+    assert!(of(30) && of(31), "{classes}");
+}
+
 /// A signal while the result waits for its reader ends the program, with nothing left
 /// to clean up.
 #[cfg(unix)]
@@ -712,7 +811,7 @@ fn a_reader_that_leaves_during_a_run() {
     for name in ["progress_file", "log_file"] {
         let scratch = Scratch::new();
         let file = scratch.pipeline(&[&data("synthetic/edges/tiles/west.las")], SUMMARISE);
-        // Enough chunks that it is not over when the reader leaves.
+        // The log is larger than a pipe, so that no run ends before somebody reads it.
         let text = fs::read_to_string(&file).unwrap();
         fs::write(
             &file,
@@ -720,21 +819,30 @@ fn a_reader_that_leaves_during_a_run() {
         )
         .unwrap();
         let pipe = pipe_at(&scratch, "pipe");
-        with_options(&file, &format!("\"{name}\": \"{pipe}\""));
+        // The progress is a few bytes: there the log is read when its reader is gone.
+        let log = pipe_at(&scratch, "log");
+        let (options, script) = match name {
+            "log_file" => (String::new(), r#"head -c 1 "$0""#),
+            _ => (
+                format!("\"log_file\": \"{log}\", "),
+                r#"exec 3<>"$1"; head -c 1 "$0"; exec 4<"$1" 3>&-; cat <&4 >/dev/null"#,
+            ),
+        };
+        with_options(&file, &format!("{options}\"{name}\": \"{pipe}\""));
         let mut child = Running::of(lasr(&["run", &file, "--no-progress"]).spawn().unwrap());
         // Reads what there is first, one byte, and is gone.
-        let mut reader = Command::new("head");
-        set(&mut reader, &["-c", "1", &pipe]);
+        let mut reader = Command::new("sh");
+        set(&mut reader, &["-c", script, &pipe, &log]);
         assert_eq!(running::output(&mut reader).stdout.len(), 1, "{name}");
         let status = child.status();
         assert_eq!(status.code(), Some(0), "{name}: {}", child.error());
         let output = child.end();
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(error.matches("warning: ").count(), 1, "{name}: {error}");
-        assert!(
-            error.contains("the run goes on without it"),
-            "{name}: {error}"
-        );
+        assert!(error.contains(&pipe), "{name}: {error}");
+        // The last write of the progress, when all chunks are through, says no more.
+        let goes_on = error.contains("the run goes on without it");
+        assert!(goes_on || name == "progress_file", "{name}: {error}");
         assert!(
             serde_json::from_slice::<Value>(&output.stdout).is_ok(),
             "{name}"

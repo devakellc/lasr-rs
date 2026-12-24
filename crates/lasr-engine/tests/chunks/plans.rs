@@ -62,9 +62,14 @@ fn planned_cases(large: bool) -> Vec<(String, String)> {
             let data = std::env::var("LASR_RS_DATA").unwrap_or_default();
             text = text.replace("@TESTDATA@", &quoted(golden::path("tests/data")));
             text = text.replace("@DATA@", &quoted(data.into()));
-            let Ok(read) = pipeline::read(text.as_bytes()) else {
-                refused.push((id, "not a pipeline".to_owned()));
-                continue;
+            let read = match pipeline::read(text.as_bytes()) {
+                Ok(read) => read,
+                // `WAITING` of `fuzz/src/pipeline.rs` names them, by package.
+                Err(error) if error.to_string().contains("is planned for phase 3") => continue,
+                Err(error) => {
+                    refused.push((id, format!("not a pipeline: {error}")));
+                    continue;
+                }
             };
             let run = match Run::try_of(read.pipeline) {
                 Ok(run) => run,
@@ -104,6 +109,7 @@ fn every_case_of_the_small_fixtures_is_planned() {
         "defect_truncated_last_record",
         "edit_attribute_missing",
         "filter_text_after_number",
+        "load_matrix_check",
         "summarise_las15",
         "summarise_metrics_name_tail",
         "write_las_gps_adjusted_first",
@@ -117,8 +123,10 @@ fn every_case_of_the_small_fixtures_is_planned() {
 fn large_fixtures_every_case_is_planned() {
     let refused = planned_cases(true);
     let ids: Vec<&str> = refused.iter().map(|(id, _)| id.as_str()).collect();
-    // Each is refused by the parser, for the forms that it does not take.
+    // One raster is beside the points; the parser refuses the others, for the forms
+    // that it does not take.
     let expected = [
+        "load_raster_outside",
         "processing_independent_files_query",
         "reader_flag_on_stage",
         "reader_head_on_stage",
@@ -201,6 +209,69 @@ fn a_chunk_that_stays_whole_says_why() {
         }
         other => panic!("{other:?}"),
     }
+    // After a matrix a raster runs over the one chunk, which stays one.
+    let identity = json!([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    let moved = json!([
+        {"algoname": "load_matrix", "uid": "m", "matrix": identity},
+        {"algoname": "transform_with", "connect": "m"},
+        {"algoname": "rasterize", "res": 1, "window": 1, "method": ["z_p50"],
+         "output": "/nowhere/out.tif"},
+    ]);
+    let run = run(&copc, none(), none(), moved).split_at(1);
+    let plan = run.plan();
+    assert_eq!(plan.chunks().len(), 1);
+    match plan.whole(&plan.chunks().get(0).unwrap()) {
+        Some(Whole::Stage(stage, KeepsChunks::Moved)) => assert_eq!(stage.algoname, "rasterize"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// D333: one warning when chunks are cut on which stages depend, with all of these.
+#[test]
+fn stages_that_depend_on_the_chunk_are_told_of_a_split() {
+    let made = directory();
+    let data = bytes("tests/data/synthetic/edges/scales/fine.las");
+    let copc = [write(&made, "fine", &data, Kind::Copc, CUBE)];
+    let cloth = json!({"algoname": "classify_with_csf"});
+    let load = json!({"algoname": "nothing", "loop": true});
+    let warnings = |catalog: Value, stages: Value, target: u64| {
+        let run = run(&copc, catalog, json!({}), stages).split_at(target);
+        let plan = run.plan();
+        let is_cut = plan.chunks().iter().any(|chunk| chunk.piece().is_some());
+        let warnings: Vec<String> = plan.warnings().iter().map(ToString::to_string).collect();
+        (is_cut, warnings)
+    };
+    let sor = json!({"algoname": "classify_with_sor"});
+    let two = json!([cloth, load, sor]);
+    let (is_cut, found) = warnings(json!({}), two.clone(), 1);
+    assert!(is_cut);
+    let expected = "chunks of more than 1 points are cut into pieces, on which results depend: \
+                    stage 3, 'classify_with_csf' has a cloth of its own for each piece, stage 5, \
+                    'classify_with_sor' has a threshold of its own for each piece; with the option \
+                    `chunk` the chunks have the size that you give, and none is cut";
+    assert_eq!(found, [expected]);
+    // Other stages, chunks that are small enough, and those of a grid.
+    let ipf = json!({"algoname": "classify_with_ipf"});
+    assert_eq!(warnings(json!({}), json!([load, ipf]), 1), (true, vec![]));
+    assert_eq!(warnings(json!({}), two.clone(), 1 << 40), (false, vec![]));
+    assert_eq!(warnings(json!({"chunk": 1e4}), two, 1), (false, vec![]));
+}
+
+/// EN-15: a cloth changes classes by what is around, so that its need adds to that of a
+/// later stage, and that of an earlier one to its own.
+#[test]
+fn the_need_of_a_cloth_adds_up_with_others() {
+    let file = [fixture("synthetic/edges/scales/fine.las")];
+    let cloth = json!({"algoname": "classify_with_csf", "cloth_resolution": 2});
+    let ipf = json!({"algoname": "classify_with_ipf", "radius": 3});
+    let reach = |stages: Value| {
+        let run = run(&file, json!({"chunk": 20.0}), json!({}), stages);
+        run.plan().chunks().buffer().width()
+    };
+    assert_eq!(reach(json!([cloth])), 10.0);
+    assert_eq!(reach(json!([cloth, ipf])), 13.0);
+    assert_eq!(reach(json!([ipf, cloth])), 13.0);
+    assert_eq!(reach(json!([cloth, cloth])), 20.0);
 }
 
 /// A chunk that a `stop_if` stops before any stage needs points reads none, and

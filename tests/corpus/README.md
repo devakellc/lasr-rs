@@ -70,6 +70,12 @@ value continuing on the next comment lines:
   them (below). The CRS of summaries and rasters is not tagged here either:
   `golden.py` derives those entries from the CRS records of the sources.
   Everything goes into `tests/golden/manifest.json`.
+- `Runs: <n>, <why>`, or `Runs: <n>, two values, <why>`, for a case whose rasters
+  lasR does not repeat (V296): how many runs give the range of each cell that
+  `golden.py` keeps, and whether a cell must have the lowest or the highest value
+  of its range and none between. `run.sh run --ranges` runs it so often, and only
+  then does `golden.py` write new ranges; otherwise, and with `--check`, each run
+  must lie within those that are committed.
 - `Shows:` what lasR did that the specification describes otherwise or not
   at all, as observed. Every row of section 12 it cites must also be named by
   a deviation of the case, from the `Deviations:` line or derived by
@@ -106,7 +112,7 @@ regenerating changes nothing when nothing changed.
 
 ## What the corpus covers
 
-223 cases: 212 made by lasR and 11 hand-written; 213 have golden files, 10
+286 cases: 272 made by lasR and 14 hand-written; 274 have golden files, 12
 check an error or a crash.
 
 - The reader in its three forms (`reader_*`, `summarise_*`, `query_*`): by
@@ -142,6 +148,16 @@ check an error or a crash.
   buffer 0 and 10, a window in one chunk and in three, two files of other
   scales in chunks, tiles around an empty corner, points on cell lines,
   negative coordinates, `dsm()`.
+- The stages of phase 3, on one thread. `load_matrix` and `transform_with` a
+  matrix (`transform_matrix_*`, `load_matrix_check`); `load_raster` with a file on
+  the grid, one beside it with two bands, and one that meets no chunk
+  (`load_raster_*`); `triangulate` and rasters of it, whole and in chunks, with
+  `max_edge` above and below 0, of an attribute, of no ground, on a lattice
+  (`dtm_*`, `chm_tin_first`); `transform_with` a triangulation or a raster, also
+  with no, one, two and collinear ground points (`normalize_*`); `focal_*`,
+  `pit_fill_*` and `spikefree_*`, the last also on points of distinct heights;
+  `filter_grid_*`, the three `sampling_*`, `sort_spatial` and the five
+  `classify_*`, some with a filter or in chunks.
 - `write_las` to LAS and LAZ, merged and per chunk, with and without
   `keep_buffer`, with `version` and `pdrf`, bounded COPC and EPT queries.
 - The processing options (`processing_*`): the four strategies, `buffer`,

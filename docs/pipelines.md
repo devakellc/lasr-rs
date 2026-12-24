@@ -71,13 +71,14 @@ these, all optional:
 - The first stage is `build_catalog`, which gives the sources. A pipeline has
   exactly one `reader`, and the stages that need points come after it.
 - `connect` is the `uid` of an earlier stage whose product a stage uses, such as
-  a triangulation. No stage that runs today has one.
+  the matrix of a `load_matrix` or the raster of a `load_raster`.
 - A list of one element may be written as the element alone: `"files": "a.las"`.
   Only `names`, `keep` and `noprocess` must be arrays.
 - Whole numbers may be written `4` or `4.0`.
 - A key that a stage does not have gives a warning, so that a typing error is
-  seen. So does a key that has no effect where it is. A value that makes no
-  sense is an error, before anything is read.
+  seen. So do most keys that have no effect where they are; the sections below
+  name the others. A value that makes no sense is an error, before anything is
+  read.
 
 ## The sources
 
@@ -133,16 +134,21 @@ The points are processed in chunks, several at once. A chunk is, in this order:
   left out;
 - one source.
 
-Each point belongs to exactly one chunk, also on an edge that two share. A chunk
-without `chunk` or queries that is too large for a COPC file or an EPT dataset
-is cut further along its octree when no stage could tell: the result is the
-same.
+Between squares, and between sources, each point belongs to exactly one chunk,
+also on an edge that two share. Queries that touch or overlap can share points,
+which then count in each of them. A chunk without `chunk` or queries that is too
+large for a COPC file or an EPT dataset is cut further along its octree, unless
+a stage gives something for each chunk. The result is the same, but for the few
+stages that judge a chunk as a whole, `classify_with_csf`, `classify_with_ptd`
+and `classify_with_sor`: a warning names them then, and with `chunk` nothing is
+cut. `sampling_poisson` can keep a few other points at the new edges.
 
 The buffer is what a stage sees beyond the edge of its chunk, so that a result
 has no seam there. Its points are read for the stages that look at neighbours
 and are never counted or written unless asked for. A stage that needs more
-buffer than `buffer` gets it by itself. The stages that run today look at no
-neighbours, so that a buffer only costs time, unless `write_las` writes it.
+buffer than `buffer` gets it by itself, so that `buffer` is for `write_las` with
+`keep_buffer` and for the rare case that a stage asks for more in a warning.
+With `independent_files` there is none, and results have seams.
 
 ## Processing
 
@@ -331,6 +337,202 @@ It has no keys and needs a reader before it.
 
 Unlike lasR: values that are set later are kept.
 
+### `classify_with_csf`
+
+Gives a class to the ground points. It is the cloth simulation filter (CSF): the
+points are turned upside down, a cloth falls on them, and those near the cloth
+are ground.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `class_threshold` | 0.5 | How near to the cloth a point must be, in height |
+| `cloth_resolution` | 0.5 | The distance between the threads of the cloth; a larger one is quicker and coarser |
+| `rigidness` | 1 | How stiff the cloth is, from 0; steep ground needs a soft one |
+| `iterations` | 500 | The most steps that it falls |
+| `time_step` | 0.65 | The time of a step |
+| `slope_smooth` | `false` | Lays the cloth on steep slopes that it did not reach |
+| `class` | 2 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that the cloth sees and that can get the class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. Points that have `class` already are set to 0
+first, and those of class 9, water, keep it. It reads a buffer of 5 times
+`cloth_resolution` by itself.
+
+Every chunk has a cloth of its own, which starts at its lowest point, so that
+classes differ when the chunks are others, as in lasR. How much depends on the
+cloth and the ground, and no warning tells it. On 120 m of a hilly tile, squares
+of 40 m gave 246,685 points of ground in place of 250,094 with a
+`cloth_resolution` of 0.5, but 94,930 in place of 182,118 with 1. Try the size
+of the chunks on a piece of the data first.
+
+Leave noise far below the ground
+out by the filter, after a stage for noise has found it: one such point holds
+the cloth up around it, and a few can leave next to no ground, however many the
+steps.
+
+Two warnings say that ground is missing, each with what helps:
+
+- the cloth still fell when its `iterations` were used up: give more. On steep
+  ground with few `iterations` a cloth can be held up without this warning;
+- the cloth ended at its first step, since `time_step` is below about 0.4: give
+  a larger one. More `iterations` do not help.
+
+Points in degrees are refused: project them first.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_csf", "cloth_resolution": 1,
+     "filter": "Classification != 7"},
+    {"algoname": "summarise", "filter": "Classification == 2"}
+  ]
+}
+```
+
+Unlike lasR: the classes do not depend on the number of threads.
+
+### `classify_with_ipf`
+
+Gives a class to isolated points: those with at most `n` others nearer than
+`radius`. It is the isolated point filter of lasR, for noise.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `radius` | 1 | How far it looks, in the units of the coordinates |
+| `n` | 0 | The most neighbours of an isolated point |
+| `class` | 18 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that count as neighbours and that can get the class |
+
+It needs a reader before it, and points with a classification. It reads a buffer
+of `radius` by itself. A later stage can leave the points out by their class.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_ipf", "radius": 1, "n": 2},
+    {"algoname": "summarise", "filter": "Classification != 18"}
+  ]
+}
+```
+
+Unlike lasR: `radius` is the distance. lasR looks only as far as its square
+root, so that a pipeline written for lasR with 4 finds the same points here with
+2; for any other radius than 1 a warning says so.
+
+### `classify_with_ivf`
+
+Gives a class to isolated points: those of a voxel, a box in space, when the 26
+voxels around it hold fewer than `n` points together. It is the isolated voxel
+filter of lasR, for noise.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | 5 | The side of the voxels |
+| `res_x`, `res_y`, `res_z` | the value of `res` | The side along one axis |
+| `n` | 6 | The least number of points around that keeps a voxel |
+| `class` | 18 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that are counted and that can get the class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. The points of the voxel itself do not count, so
+that a dense group far from everything else is isolated too. It reads a buffer
+of twice the larger of `res_x` and `res_y` by itself, a little more for the
+queries of a reader. A later stage can leave the points out by their class.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_ivf", "res": 4, "n": 10},
+    {"algoname": "summarise", "filter": "Classification != 18"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks. `force_map` is read and
+changes nothing.
+
+### `classify_with_ptd`
+
+Gives a class to the ground points. It is the progressive densification of a
+triangulation (PTD): the lowest points of large cells make a first surface, and
+points near it are added until none is left. Added points that stand out from
+those around them become noise, class 7.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `distance` | 1 | How far from the plane of its triangle a point may lie to be added |
+| `angle` | 30 | The largest angle, 0 to 90 degrees, between that plane and the lines from the point to the corners |
+| `res` | 50 | The side of the cells whose lowest points come first; larger than the largest building |
+| `spacing` | 0.25 | Only the lowest point of each cell of this side is looked at, and triangles smaller than it are left |
+| `max_iter` | 50 | The most passes over the points |
+| `buffer_size` | 30 m in any unit | How far the surface goes on beyond the points of the chunk, level at the edge |
+| `class` | 2 | The class that it gives to the ground, 0 to 255 |
+| `filter` | none | The points that it looks at and that can get a class |
+
+Lengths are in the units of the coordinates. It needs a reader before it, and
+points with a classification. Points that have `class` already are set to 1
+first. It reads a buffer of 30 m by itself, converted by the CRS. Points in
+degrees are refused: project them first.
+
+Leave noise below the ground out first, by the filter or with a stage for noise.
+Every chunk has a triangulation of its own, so that a few classes differ when
+the chunks are others, about 1 in 400 on a hilly test file in chunks of 100 m;
+lasR does the same. Which ground points become noise is partly chance. That
+moves a surface through the ground by some centimetres.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_ptd", "distance": 2, "res": 10,
+     "filter": "Classification != 7"},
+    {"algoname": "summarise", "filter": "Classification == 2"}
+  ]
+}
+```
+
+Unlike lasR: the classes do not depend on the number of threads, points that the
+filter leaves out keep their class, and a point is noise from 0.75 m on also
+where heights are in feet, where lasR takes 0.75 feet.
+
+### `classify_with_sor`
+
+Gives a class to statistical outliers: the points whose mean distance to their
+`k` nearest neighbours is more than `m` standard deviations above the mean of
+all points of the chunk.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `k` | 10 | The number of neighbours, 2 or more |
+| `m` | 3 | The number of standard deviations |
+| `class` | 18 | The class that it gives, 0 to 255 |
+| `filter` | none | The points that count as neighbours and that can get the class |
+
+It needs a reader before it, and points with a classification. It reads a buffer
+of 10 m by itself. The mean and the deviation are those of a chunk with its
+buffer, so that other chunks can give points near the limit another class.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "forest.copc.laz"},
+    {"algoname": "reader"},
+    {"algoname": "classify_with_sor", "k": 8, "m": 6},
+    {"algoname": "summarise", "filter": "Classification != 18"}
+  ]
+}
+```
+
+Unlike lasR: an `m` with a fraction is not cut to a whole number.
+
 ### `edit_attribute`
 
 Sets an attribute to one value, for the points that meet the filter or for all.
@@ -377,6 +579,35 @@ reader before it.
 
 What is not to be read at all is better left out by the filter of the reader.
 
+### `filter_grid`
+
+Keeps the highest or the lowest point of each cell and deletes the others.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the cells, in the units of the coordinates |
+| `operator` | `max` | `max` keeps the highest point, `min` the lowest |
+| `filter` | none | The points among which it chooses; those that do not match are deleted too |
+
+It needs a reader before it. The cells lie on whole multiples of `res`. Of
+several points at the same height the first stays, in the order of the files. It
+reads a buffer of `res` by itself, a little more for the queries of a reader.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "filter_grid", "res": 10, "operator": "min"},
+    {"algoname": "write_las", "output": "lowest.laz"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks, and an `operator` that is
+neither of the two is an error. The default is that of lasR's pipelines; its R
+function writes `min` unless told otherwise.
+
 ### `info`
 
 Prints a description of the source of each chunk to standard error: its extent,
@@ -422,6 +653,91 @@ is told in a warning.
 }
 ```
 
+### `load_matrix`
+
+Gives a matrix to a later [`transform_with`](#transform_with), which moves the
+points by it.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `matrix` | required | Its 16 numbers, row after row; the last row is `0, 0, 0, 1` |
+| `check` | `true` | Refuses a matrix that does more than turn and shift: one that scales, shears or mirrors |
+
+It needs no points. Give it a `uid`, by which `transform_with` names it. The
+example is under that stage. This one gives the matrix alone:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "load_matrix",
+     "matrix": [1, 0, 0, 100, 0, 1, 0, 0, 0, 0, 1, -5, 0, 0, 0, 1]}
+  ]
+}
+```
+
+It is in the result as four rows, without the name of the stage:
+
+```json
+[[[1.0, 0.0, 0.0, 100.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, -5.0],
+  [0.0, 0.0, 0.0, 1.0]]]
+```
+
+### `load_raster`
+
+Gives one band of a raster file, such as a terrain model, to a later stage that
+names it in `connect`. No stage that takes a raster runs yet: until one does,
+this one only checks the file.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `file` | required | A GeoTIFF: a path or a URL, as for the [sources](#the-sources) |
+| `band` | `1` | The band, counted from 1 |
+
+It needs no points and writes nothing. The raster is not held whole: each chunk
+reads the cells that its points need, so that it can be far larger than the
+memory. The cells are taken where the file has them, which need not be on
+multiples of their size. A cell without data stays one, and so is one that holds
+NaN.
+
+A file that does not meet the points, that has no such band, or that is turned
+is an error before anything is read. Nothing is converted: when the file is
+known to have another CRS than the points, a warning says so.
+
+A compressed file is unpacked in strips or tiles, which are kept for the next
+chunks. When an eighth of the memory has no room for those of a row of chunks, a
+warning names the `--memory` that has. A file in tiles needs less than one in
+strips.
+
+The first of these pipelines makes a raster, and the second loads it:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "min"],
+     "output": "heights.tif"}
+  ]
+}
+```
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "load_raster", "uid": "lowest", "file": "heights.tif",
+     "band": 2},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: a cell that holds NaN is one without data, also when the file does
+not say so.
+
 ### `nothing`
 
 Does nothing with the points, for measuring how long a read takes.
@@ -443,6 +759,77 @@ With any of them it needs a reader before it; with none, no point is read.
   ]
 }
 ```
+
+### `rasterize`
+
+Makes a raster: of the points in each cell it computes one value for each
+metric, such as the highest `Z`.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of a cell, in the units of the coordinates |
+| `method` | required | One [metric](#metrics) or an array of them; each is a band |
+| `window` | that of `res` | The side of the square around the centre of a cell whose points count for it. One larger than `res` smooths and fills gaps |
+| `default_value` | none | The value of a cell that has points, all of which the `filter` leaves out |
+| `output` | none | The file, `.tif`, `.tiff` or `.vrt` |
+| `filter` | none | The points that count |
+
+It needs a reader before it, and reads by itself the buffer that its cells need.
+A cell without a point is no-data. A raster of nothing but `max`, `min` and
+`count`, without a larger window, is made batch by batch in little memory;
+`default_value` has no effect on it.
+
+The name of `output` says how many files there are:
+
+- `top.tif` is one GeoTIFF for the run. It is the same whatever the chunks.
+- `top/*.tif` is one for each chunk, named as those of
+  [`write_las`](#write_las).
+- `top.vrt` is one for each chunk, such as `west_top.tif`, and a virtual raster
+  that shows them as one. All get their names together when the run ends. A run
+  that is killed at that moment can leave new files and no `.vrt`.
+
+The files are read by GDAL and QGIS, and have the CRS of the points as far as a
+GeoTIFF can say it, else a warning.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "method": ["max", "count"],
+     "output": "top.tif", "filter": "Classification != 7"}
+  ]
+}
+```
+
+gives the names of the files, in the order of the chunks, and for a `.vrt` that
+name alone:
+
+```json
+[{"rasterize": ["top.tif"]}]
+```
+
+A virtual raster of the mean height, smoothed over 30 units, with a file for each
+square of 50:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 50},
+    {"algoname": "reader"},
+    {"algoname": "rasterize", "res": 10, "window": 30, "method": "z_mean",
+     "output": "means/mean.vrt"}
+  ]
+}
+```
+
+`lasr plan` shows for these two what the stage costs: the mode `streaming` for
+the first, `loaded` with a buffer for the second, whose chunks are larger by the
+points around them.
+
+Unlike lasR: one raster for the run does not depend on how it is cut into chunks,
+where lasR loses or changes cells along the edges. Other formats of GDAL are not
+written.
 
 ### `remove_attribute`
 
@@ -489,6 +876,104 @@ it.
 }
 ```
 
+### `sampling_pixel`
+
+Thins the points to one for each cell of a grid.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the cells, in the units of the coordinates |
+| `method` | `random` | Which point stays: `random` any, `max` and `min` that with the highest or lowest value |
+| `use_attribute` | `Z` | The attribute whose value `max` and `min` compare |
+| `shuffle_size` | 10000 | For `random`: above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
+| `filter` | none | The points that it thins; the others stay |
+
+It needs a reader before it. The cells lie on whole multiples of `res`. Of
+several points with the same value the first stays, in the order of the files.
+It reads a buffer of `res` by itself, a little more for the queries of a reader.
+
+The random order is made from the points themselves, so that the same points stay
+in every run and however the run is cut into chunks.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sampling_pixel", "res": 5, "method": "max",
+     "use_attribute": "Intensity"},
+    {"algoname": "write_las", "output": "brightest.laz"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks. `random` keeps as many
+points as lasR, but not the same ones, unless `shuffle_size` is 0.
+
+### `sampling_poisson`
+
+Thins the points so that no two are nearer to each other than a distance, and
+fills the space as far as that allows.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `distance` | required | The least distance in space, in the units of the coordinates |
+| `shuffle_size` | 10000 | Above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
+| `filter` | none | The points that it thins; the others stay |
+
+It needs a reader before it. It reads a buffer of 5 times `distance` by itself,
+and of `distance` in the order of the files. Whether a point stays depends on
+the points around it, for these on those around them, and so on. So other chunks
+can keep a few other points, and two points on either side of an edge can be
+nearer than `distance`. In the order of the files this is frequent, and a
+warning says so when there are several chunks. That order also keeps more
+points than a random one.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sampling_poisson", "distance": 2},
+    {"algoname": "write_las", "output": "thinned.laz"}
+  ]
+}
+```
+
+Unlike lasR: a random order keeps about as many points as lasR, but not the same
+ones, and the same ones in every run.
+
+### `sampling_voxel`
+
+Thins the points to one for each voxel, a cube in space.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `res` | required | The side of the voxels, in the units of the coordinates |
+| `method` | `random` | Which point stays; there is no other |
+| `shuffle_size` | 10000 | Above 0 the points are taken in a random order, whatever the number; 0 or less takes them in the order of the files |
+| `filter` | none | The points that it thins; the others stay |
+
+It needs a reader before it. The voxels lie on whole multiples of `res`. It
+reads a buffer of `res` by itself, a little more for the queries of a reader.
+
+The random order is made from the points themselves, so that the same points stay
+in every run and however the run is cut into chunks.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sampling_voxel", "res": 2},
+    {"algoname": "summarise"}
+  ]
+}
+```
+
+Unlike lasR: the result does not depend on the chunks. It keeps as many points
+as lasR, but not the same ones, unless `shuffle_size` is 0.
+
 ### `set_crs`
 
 Replaces the CRS that the stages after it see. The coordinates stay as they are.
@@ -513,6 +998,33 @@ It takes one of the two, or both, and then the WKT counts. It needs no points.
 
 Unlike lasR: with both keys the WKT counts, not the code; and with neither the
 stage is an error and does not remove the CRS.
+
+### `sort`
+
+Puts the points of each chunk in the order of squares of 50 m, row by row from
+the north and in a row from the west. Those of a square keep their order.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `spatial` | `true` | `false` leaves the points as they are |
+
+It needs a reader before it and takes no `filter`. It is of use for points that
+lie in no order: a file that follows the flight lines or tiles already gets no
+smaller by it.
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles"},
+    {"algoname": "reader"},
+    {"algoname": "sort"},
+    {"algoname": "write_las", "output": "sorted.laz"}
+  ]
+}
+```
+
+Unlike lasR: the squares have 50 m also where the CRS is in feet; those of lasR
+have 15 feet there.
 
 ### `stop_if`
 
@@ -620,6 +1132,42 @@ gives, on two tiles without a CRS:
 | `metrics` | For each metric an array with a value for each chunk, in the order of the chunks |
 | `crs` | The EPSG code, 0 when there is none, and the WKT, empty when there is none |
 
+### `transform_with`
+
+Moves the points by the matrix of an earlier [`load_matrix`](#load_matrix).
+
+| Key | Default | Meaning |
+|---|---|---|
+| `connect` | required | The `uid` of the stage that has the matrix |
+| `operator` | `-` | Without effect on a matrix |
+| `store_in_attribute` | none | Without effect on a matrix |
+| `bilinear` | `true` | Without effect on a matrix |
+
+The last three are for the heights of a raster or a triangulation, by which it
+does not move points yet: `lasr run` refuses that.
+
+It needs a reader before it. The new coordinates are rounded to the step of the
+file. After any matrix, a stage that makes or reads a raster, such as
+`rasterize`, can follow only in a run of one chunk. So can a stage that looks at
+neighbours after a matrix that tilts, or that `check` of `load_matrix` let pass.
+
+This turns the points by 90 degrees around the origin and shifts them:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/"},
+    {"algoname": "reader"},
+    {"algoname": "load_matrix", "uid": "turn",
+     "matrix": [0, -1, 0, 5000, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]},
+    {"algoname": "transform_with", "connect": "turn"},
+    {"algoname": "write_las", "output": "turned.laz"}
+  ]
+}
+```
+
+Unlike lasR: coordinates are rounded, not cut off.
+
 ### `write_las`
 
 Writes the points to LAS or LAZ files, by the extension of the name.
@@ -721,9 +1269,9 @@ up to a third more of 1 GiB in what was measured. Where a job is stopped at a
 limit, give a budget well below it.
 
 **The result** is a JSON array with an element for each stage that gives
-something, in the order of the pipeline: today `summarise` and `write_las`. A
-pipeline without such a stage gives `[]`. Progress, warnings, errors and the
-text of `info` go to standard error.
+something, in the order of the pipeline: `load_matrix`, `rasterize`,
+`summarise` and `write_las`. A pipeline without such a stage gives `[]`.
+Progress, warnings, errors and the text of `info` go to standard error.
 
 **The report** says how the run went:
 
@@ -758,8 +1306,8 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `rasterize` | `lasr plan` plans it, with a warning; `lasr run` does not run it yet |
-| `classify_with_csf`, `classify_with_ipf`, `classify_with_ivf`, `classify_with_ptd`, `classify_with_sor`, `filter_grid`, `focal`, `load_matrix`, `load_raster`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree`, `transform_with`, `triangulate` | planned, phase 3 |
+| `rasterize` with `connect`, `transform_with` a raster or a triangulation | planned, phase 3 |
+| `focal`, `pit_fill`, `spikefree`, `triangulate` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |
 | `write_pcd`, `write_vpc` | left to a later version |

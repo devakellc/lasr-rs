@@ -10,17 +10,21 @@ use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
+use lasr_algo::ptd;
 use lasr_algo::quote;
 use lasr_core::cloud::GpsTimeType;
 use lasr_core::{Attribute, BoundingBox, Scaling, StorageType};
 use lasr_io::{Location, MAX_WARNINGS_PER_KIND};
 use serde_json::value::RawValue;
 
+use lasr_algo::csf;
+
 use super::catalogue::{self, Unsupported};
 use super::error::shown_message;
 use super::{
-    CatalogOptions, INDEPENDENT_FILES, Metrics, Operation, Options, Pipeline, PipelineError,
-    PipelineWarning, Query, Stage, StageName, StopCondition, UNUSED_FILTER,
+    CatalogOptions, Extreme, INDEPENDENT_FILES, Matrix, Metrics, Operation, Operator, Options,
+    Pipeline, PipelineError, PipelineWarning, PixelMethod, Query, Stage, StageName, StopCondition,
+    UNUSED_FILTER, as_single, single,
 };
 
 /// What a document holds.
@@ -297,6 +301,17 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
     if !output.is_empty() && !operation.takes_output() {
         warnings.unused_output(&stage_name);
     }
+    if let Some((key, reason)) = object.without_effect {
+        warnings.push(PipelineWarning::NoEffect {
+            stage: Some(stage_name.clone()),
+            key,
+            reason,
+        });
+    }
+    let connect = match operation.links().takes {
+        [] => None,
+        _ => object.text("connect").map_err(|r| refused(r.into()))?,
+    };
     warnings.unknown(Some(&stage_name), object);
     let stage = Stage::new(operation, filter, &output).map_err(|error| match error {
         PipelineError::Stage { reason, .. } => refused(reason.into()),
@@ -305,6 +320,7 @@ fn stage(number: usize, raw: &RawValue, warnings: &mut Warnings) -> Result<Stage
         }
         other => other,
     })?;
+    let stage = stage.with_connect(&connect.unwrap_or_default());
     Ok(match uid {
         Some(uid) => stage.with_uid(&uid),
         None => stage,
@@ -427,6 +443,84 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 default_value: object.number("default_value")?.map(|value| value as f32),
             }
         }
+        "load_raster" => {
+            let file = object.required("file", Object::text)?;
+            let file = Location::parse(&file)
+                .map_err(|error| shown_message(&format!("in `file`: {error}")))?;
+            let band = object.integer("band")?.unwrap_or(1);
+            Operation::LoadRaster {
+                file,
+                // What does not fit is no band of any file.
+                band: u32::try_from(band)
+                    .map_err(|_| format!("`band` counts from 1, and is {band}"))?,
+            }
+        }
+        "load_matrix" => {
+            let numbers =
+                object.required("matrix", |object, key| object.list(key, NUMBERS, number))?;
+            let numbers: Result<[f64; 16], _> = numbers.try_into();
+            let numbers = numbers.map_err(|numbers: Vec<f64>| {
+                format!("`matrix` must hold 16 numbers, and holds {}", numbers.len())
+            })?;
+            Operation::LoadMatrix {
+                matrix: Matrix::new(numbers).map_err(|error| error.to_string())?,
+                check: object.boolean("check")?.unwrap_or(true),
+            }
+        }
+        "transform_with" => Operation::TransformWith {
+            operator: match object.text("operator")?.as_deref() {
+                None | Some("-") => Operator::Subtract,
+                Some("+") => Operator::Add,
+                Some("=") => Operator::Set,
+                Some(other) => {
+                    let reason = format!(
+                        "`operator` must be `-`, `+` or `=`, and is '{}'",
+                        quote(other)
+                    );
+                    return Err(reason.into());
+                }
+            },
+            bilinear: object.boolean("bilinear")?.unwrap_or(true),
+            store_in: (object.text("store_in_attribute")?).filter(|name| !name.is_empty()),
+        },
+        "classify_with_ptd" => {
+            // As `LASRptd::set_parameters` has them, not as the builder of lasR. That
+            // reads a `rotation` too, and makes no use of it.
+            if object.number("rotation")?.is_some_and(|angle| angle != 0.0) {
+                object.without_effect = Some((
+                    "rotation",
+                    "the cells of this stage are not turned, nor are those of lasR",
+                ));
+            }
+            let of = ptd::Parameters::default();
+            let mut or = |key, default| -> Result<f64, String> {
+                Ok(object.number(key)?.unwrap_or(default))
+            };
+            let parameters = ptd::Parameters {
+                distance: or("distance", of.distance)?,
+                angle: or("angle", of.angle)?,
+                res: or("res", of.res)?,
+                spacing: or("spacing", of.spacing)?,
+                buffer: of.buffer,
+                outlier: of.outlier,
+                max_iter: match object.integer("max_iter")? {
+                    None => of.max_iter,
+                    Some(count) => match i32::try_from(count) {
+                        Ok(count @ 0..) => count.unsigned_abs(),
+                        _ => {
+                            let most = i32::MAX;
+                            let reason = "`max_iter` must be a whole number from 0 to";
+                            return Err(format!("{reason} {most}").into());
+                        }
+                    },
+                },
+            };
+            Operation::ClassifyWithPtd {
+                parameters: single(&parameters),
+                ring: object.number("buffer_size")?.map(as_single),
+                class: class(object, 2)?,
+            }
+        }
         "write_las" => {
             let mut small = |key| -> Result<Option<u8>, String> {
                 // What does not fit is out of the range of both keys too.
@@ -451,11 +545,141 @@ fn operation(name: &str, object: &mut Object<'_>) -> Result<Operation, Fault> {
                 },
             }
         }
+        "sampling_voxel" => {
+            // lasR has one method here, and reads none.
+            pixel_method(object, &["random"])?;
+            Operation::SamplingVoxel {
+                res: object.required("res", Object::number)?,
+                shuffle_size: shuffle_size(object)?,
+            }
+        }
+        "sampling_pixel" => Operation::SamplingPixel {
+            res: object.required("res", Object::number)?,
+            method: pixel_method(object, &["random", "min", "max"])?,
+            use_attribute: object.text("use_attribute")?.unwrap_or_else(|| "Z".into()),
+            shuffle_size: shuffle_size(object)?,
+        },
+        "sampling_poisson" => Operation::SamplingPoisson {
+            distance: object.required("distance", Object::number)?,
+            shuffle_size: shuffle_size(object)?,
+        },
+        "filter_grid" => Operation::FilterGrid {
+            res: object.required("res", Object::number)?,
+            operator: match object.text("operator")?.as_deref() {
+                // The default of the stage; that of lasR's function is `min`.
+                None | Some("" | "max") => Extreme::Highest,
+                Some("min") => Extreme::Lowest,
+                Some(other) => {
+                    let reason = format!(
+                        "`operator` must be `min` or `max`, and is '{}'",
+                        quote(other)
+                    );
+                    return Err(reason.into());
+                }
+            },
+        },
+        "classify_with_ivf" => {
+            let all = object.number("res")?.unwrap_or(5.0);
+            let mut side = |key| object.number(key).map(|side| side.unwrap_or(all));
+            let res = [side("res_x")?, side("res_y")?, side("res_z")?];
+            let n = object.integer("n")?.unwrap_or(6);
+            // How lasR counts, which changes no result.
+            object.boolean("force_map")?;
+            Operation::ClassifyWithIvf {
+                res,
+                n: u32::try_from(n)
+                    .map_err(|_| "`n` must be a number of points from 0 to 4294967295")?,
+                class: class(object, 18)?,
+            }
+        }
+        "sort" => Operation::Sort {
+            spatial: object.boolean("spatial")?.unwrap_or(true),
+        },
+        "classify_with_csf" => {
+            // As the builder of lasR has them, which never writes `rigidness`.
+            let of = csf::Parameters::default();
+            // lasR rounds them so, which changes the result (ST-18).
+            let mut single = |key, default: f32| {
+                let value = object.number(key);
+                value.map(|value| value.map_or(default, |value| value as f32))
+            };
+            let class_threshold = single("class_threshold", of.class_threshold)?;
+            let cloth_resolution = single("cloth_resolution", of.cloth_resolution)?;
+            let time_step = single("time_step", of.time_step)?;
+            let mut count = |key: &str, default: u32| match object.integer(key)? {
+                None => Ok(default),
+                Some(count) => match i32::try_from(count) {
+                    Ok(count @ 0..) => Ok(count.unsigned_abs()),
+                    _ => Err(format!(
+                        "`{key}` must be a whole number from 0 to {}",
+                        i32::MAX
+                    )),
+                },
+            };
+            Operation::ClassifyWithCsf {
+                parameters: csf::Parameters {
+                    class_threshold,
+                    cloth_resolution,
+                    time_step,
+                    rigidness: count("rigidness", of.rigidness)?,
+                    iterations: count("iterations", of.iterations)?,
+                    slope_smooth: object.boolean("slope_smooth")?.unwrap_or(of.slope_smooth),
+                },
+                class: class(object, 2)?,
+            }
+        }
+        "classify_with_sor" => Operation::ClassifyWithSor {
+            k: count(object, "k", 10, "neighbours from 2")?,
+            m: object.number("m")?.unwrap_or(3.0),
+            class: class(object, 18)?,
+        },
+        "classify_with_ipf" => Operation::ClassifyWithIpf {
+            radius: object.number("radius")?.unwrap_or(1.0),
+            n: count(object, "n", 0, "points from 0")?,
+            class: class(object, 18)?,
+        },
         "build_catalog" => {
             return Err("it must be the first stage, and the only one of its name".into());
         }
         other => return Err(Fault::Unsupported(None, catalogue::unsupported(other))),
     })
+}
+
+/// The `method` of a stage `sampling_*`, one of those `allowed`.
+fn pixel_method(object: &mut Object<'_>, allowed: &[&str]) -> Result<PixelMethod, Fault> {
+    let method = object.text("method")?;
+    let method = method.as_deref().unwrap_or("random");
+    match method {
+        _ if !allowed.contains(&method) => {
+            let names: Vec<String> = allowed.iter().map(|name| format!("`{name}`")).collect();
+            let names = names.join(" or ");
+            let reason = format!("`method` must be {names}, and is '{}'", quote(method));
+            Err(reason.into())
+        }
+        "min" => Ok(PixelMethod::Min),
+        "max" => Ok(PixelMethod::Max),
+        _ => Ok(PixelMethod::Random),
+    }
+}
+
+/// The `shuffle_size` of a stage `sampling_*`.
+fn shuffle_size(object: &mut Object<'_>) -> Result<i32, Fault> {
+    let size = object.integer("shuffle_size")?.unwrap_or(10_000);
+    Ok(i32::try_from(size).map_err(|_| "`shuffle_size` is out of range")?)
+}
+
+/// A number of points; `what` says of which, and from where on.
+fn count(object: &mut Object<'_>, key: &str, absent: usize, what: &str) -> Result<usize, Fault> {
+    let count = object.integer(key)?.map(usize::try_from);
+    let count = count.unwrap_or(Ok(absent));
+    Ok(count.map_err(|_| format!("`{key}` must be a number of {what}"))?)
+}
+
+/// The `class` that a stage gives.
+fn class(object: &mut Object<'_>, default: u8) -> Result<u8, Fault> {
+    let class = object.integer("class")?;
+    let class = class.map_or(Ok(default), u8::try_from);
+    Ok(class.map_err(|_| "`class` must be a class from 0 to 255")?)
 }
 
 /// The queries of a reader, circles first (DM-19).
@@ -544,12 +768,17 @@ const INTEGERS: &str = "an array of integers";
 #[derive(Default)]
 struct Object<'a> {
     members: BTreeMap<String, &'a RawValue>,
+    /// A key that was read and changes nothing, and why.
+    without_effect: Option<(&'static str, &'static str)>,
 }
 
 impl<'a> Object<'a> {
     fn new(raw: &'a RawValue) -> Option<Self> {
         let members = serde_json::from_str(raw.get()).ok()?;
-        Some(Self { members })
+        Some(Self {
+            members,
+            without_effect: None,
+        })
     }
 
     fn take(&mut self, key: &str) -> Option<&'a RawValue> {

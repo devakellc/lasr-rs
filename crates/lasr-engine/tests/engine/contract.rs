@@ -18,8 +18,6 @@ use super::made::{Input, no_files, pool, run, tiles};
 struct Noted<'t> {
     name: &'static str,
     calls: &'t Mutex<Vec<(usize, String)>>,
-    /// The stage whose product it reads, and where.
-    reads: Option<(usize, &'static str)>,
     /// Whether it removes every point.
     empties: bool,
     /// The chunk that fails, and the call.
@@ -37,14 +35,7 @@ impl Noted<'_> {
     }
 
     fn call(&self, chunk: &StageChunk<'_>, call: &'static str) -> Result<(), Error> {
-        self.note(chunk.plan().place(), call)?;
-        if let Some((stage, at)) = self.reads
-            && at == call
-        {
-            let product: &String = chunk.product(stage)?;
-            assert_eq!(product, chunk.plan().name());
-        }
-        Ok(())
+        self.note(chunk.plan().place(), call)
     }
 }
 
@@ -90,8 +81,6 @@ impl Execute for Noted<'_> {
 
     fn end(&self, chunk: &StageChunk<'_>, taken: usize) -> Result<usize, Error> {
         self.call(chunk, "end")?;
-        chunk.give(chunk.plan().name().to_owned())?;
-        assert!(chunk.give(()).is_err());
         Ok(taken)
     }
 
@@ -153,7 +142,6 @@ fn calls(
     let new = |name| Noted {
         name,
         calls: &noted,
-        reads: None,
         empties: false,
         fails: None,
     };
@@ -187,12 +175,7 @@ const OF_RUN: [&str; 4] = ["a finish", "b finish", "a result", "b result"];
 
 #[test]
 fn a_loaded_stage_ends_before_the_next_begins() {
-    let (first, second, run, taken) = calls(
-        true,
-        &json!({}),
-        |[_, b]| b.reads = Some((1, "points")),
-        false,
-    );
+    let (first, second, run, taken) = calls(true, &json!({}), |_| {}, false);
     let expected = [
         "a begin", "a points", "a take", "a end", "b begin", "b points", "b take", "b end",
         "a commit", "b commit", "a join", "b join",
@@ -206,12 +189,7 @@ fn a_loaded_stage_ends_before_the_next_begins() {
 
 #[test]
 fn a_streaming_stage_begins_and_ends_with_the_others() {
-    let (first, _, run, _) = calls(
-        false,
-        &json!({}),
-        |[_, b]| b.reads = Some((1, "end")),
-        false,
-    );
+    let (first, _, run, _) = calls(false, &json!({}), |_| {}, false);
     // One batch: each file is one unit.
     let expected = [
         "a begin", "b begin", "a points", "b points", "a take", "b take", "a end", "b end",
@@ -266,7 +244,6 @@ fn a_stopped_chunk_does_not_exist_for_the_stages_behind() {
         let new = |name| Noted {
             name,
             calls: &noted,
-            reads: None,
             empties: false,
             fails: None,
         };

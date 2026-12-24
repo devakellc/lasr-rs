@@ -41,3 +41,7 @@ missing_safety_doc = "deny"
 # of overflow and the debug assertions of the dev profile.
 [profile.dev.package.laz]
 opt-level = 3
+
+# As the LAZ codec: a tile of a raster takes a second to compress unoptimised.
+[profile.dev.package.miniz_oxide]
+opt-level = 3

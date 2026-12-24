@@ -1,0 +1,50 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@TESTDATA@/heights/topography.laz"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "e353b722b6a4"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "00dd5ce636e8"
+    },
+    {
+      "algoname": "spikefree",
+      "filter": [
+        "ReturnNumber == 1"
+      ],
+      "freeze_distance": 1.0,
+      "height_buffer": 0.5,
+      "output": "@OUT@/spikefree.tif",
+      "res": 2.0,
+      "uid": "2e876fd4bb54"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

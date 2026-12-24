@@ -8,9 +8,9 @@ run of the corpus in the reference image; see
 They are a faithful record of lasR, never adjusted to the specification. Do
 not edit them by hand.
 
-They take about 4.7 MB: 213 cases, of which 1.8 MB of raster cells, most of
+They take about 8.5 MB: 274 cases, of which 3.0 MB of raster cells, most of
 it the 1 m raster of the `bcts` tiles; `inputs/` takes 0.3 MB more and
-`written/` 1.5 MB.
+`written/` 1.5 MB, `geotiff/` 0.4 MB, `geotiff_read/` 1.0 MB.
 
 ## Layout
 
@@ -20,12 +20,26 @@ tests/golden/
   <case>/result.json       the result JSON lasR returned
   <case>/stdout.txt        what lasR printed, for cases that keep it (info)
   <case>/<name>.tif.json   header of a raster output
-  <case>/<name>.tif.f32    its cells
+  <case>/<name>.tif.f32    its cells, unless they take more than 100 KB
+  <case>/<name>.tif.ranges.json  the cells that lasR does not repeat, with the
+                           lowest and highest value over several runs
   <case>/<name>.vrt        a VRT output, as written
   <case>/<name>.las.json   summary of a point cloud output (also .laz.json)
   <case>/<name>.las        the file itself, when under 100 KB (also .laz)
+  <case>/<name>.las.classes.u8  the class of each point, a byte each, where a
+                           test compares classes with a tolerance
   <case>/<name>.txt        a small text output (log, progress, profile)
   grid/cells.txt           grid alignment and cells of points, from lasR's Grid
+  csf/                     what lasR's cloth simulation makes of clouds
+  delaunay/triangles.txt   triangulations, from lasR's delaunator
+  delaunay/frozen.txt      the same with frozen triangles, from lasR's hporro
+  delaunay/spikefree.txt   surfaces of lasR's spikefree
+  delaunay/ptd.txt         ground and outliers, from lasR's PTD
+  delaunay/ptd_large.txt   the same of three whole clouds
+  delaunay/ptd_jittered.txt  the same of 20,000 points, 315 of them outliers
+  raster_filters/          what lasR's focal and pit_fill make of rasters
+  index/queries.txt        neighbours and points of shapes, from lasR's indexes
+  noise/<cloud>.txt        the points that lasR classifies as noise (noise.py)
   inputs/<path>.json       what PDAL reads from the LAS fixture tests/data/<path>
   info/<path>.json         what lasr info --json prints for tests/data/<path>
   info/large/<path>.json   the same for a source of the data directory
@@ -43,6 +57,10 @@ tests/golden/
   copc/<name>.json         what lasR and PDAL read from it under queries
   written/<name>.las, .laz a file that the writer of lasr-rs wrote
   written/<name>.json      what lasR, PDAL and LAStools read from it (written.py)
+  geotiff/<name>.tif, .vrt a raster that the writer of lasr-rs wrote
+  geotiff/gdal.json        what GDAL reads from them (geotiff.py)
+  geotiff_read/<name>.tif  a raster that GDAL wrote (geotiff_read.py)
+  geotiff_read/gdal.json   how, and what GDAL reads from it
 ```
 
 The files of `info/` are not lasR's: they record what lasr-rs prints (CL-4),
@@ -84,6 +102,14 @@ warnings), `pdal` (as in `inputs/`, with the codes of the CRS and
 points of a file lasR wrote from it, and the `epsg` of `summarise`).
 `alias.las` has an extra-bytes attribute named `z`, which PDAL takes for its
 dimension Z: its `pdal` holds the values of that attribute there.
+
+Nor are those of `geotiff/`: tests of `lasr-io`
+([files.rs](../../crates/lasr-io/tests/geotiff/files.rs)) write them, and check
+that the writer still writes the same bytes and that GDAL read what it was given.
+`vrt.vrt` names its files `vrt_<i>.tif`, in their order, by names that not every
+system has, which the script gives them. `past_4_gib.head` and
+`past_4_gib.<byte>` are the start and the last tile, at that byte, of a file of
+4.3 GB.
 
 In every file the output directory of the run is written `@OUT@`, the
 placeholder of the corpus.
@@ -212,8 +238,9 @@ GeoTIFF or VRT output becomes a header, `<name>.json`, and its cells,
 | `resolution` | `[x, y]`, both positive |
 | `geotransform` | GDAL's six numbers |
 | `extent` | `[xmin, ymin, xmax, ymax]` |
-| `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, and `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data |
+| `bands` | Per band: `name` (the metric, as lasR wrote it), `data_type`, `nodata`, `valid_cells`, `min`, `max`, `sum` over the cells that are not no-data, and `sha256`, of the cells of the band as in `<name>.f32` |
 | `crs` | `epsg` when GDAL finds one; `wkt` as GDAL reads it, not comparable |
+| `cells` | The name of the file of cells, or null when there is none: `golden.py` keeps cells of up to 100 KB, and of the three larger rasters in its `CELLS_KEPT` |
 | `driver`, `compression`, `source` | `GTiff` or `VRT`, the compression lasR used, the file name |
 
 `<name>.f32` holds `width × height × bands` little-endian 32-bit floats: band
@@ -225,6 +252,61 @@ at byte `4 × ((b × height + r) × width + c)`. Its centre is at
 `max`, `min` and `count`, and within a relative 1e-5 for the other metrics
 (VF-2). The band `sum` is the correctly rounded sum of the valid cells, as
 `gpstime` below.
+
+A raster without a file of cells is compared through `sha256`, so only where
+lasr-rs gives lasR's cells bit for bit.
+
+### Cells that lasR does not repeat
+
+`triangulate` adds random numbers to the coordinates, from `std::random_device`
+and so without a seed that could be set (V296). A case with a `Runs` line (`runs`,
+`two_values` and `runs_why` in the manifest) was run that many times, and
+`<name>.tif.ranges.json` lists per band the cells that were not the same in every
+run: `[row, column, lowest, highest, runs without data]`, the two values null when
+no run gave one. `<name>.f32` holds the first run. A raster agrees when at least
+999 of 1,000 of its cells lie within the range, widened by 1 mm to either side,
+or are empty where a run left them empty; for a cell that is not listed the range
+is its one value. With `two_values` a cell must lie within 1 mm of the lowest or
+of the highest value: in `dtm_lattice` each diagonal of a square gives one, and
+none gives what lies between.
+
+Another run gives other files, so the manifest keeps the SHA-256 of each file of
+such a case. `golden.py --check` compares the files with it and the cells with
+their header, and every run that it finds with the ranges; it names the case, the
+run and the number of cells that lie outside.
+[mod.rs](../../crates/lasr-io/tests/golden/mod.rs) has the digests and the rule
+for tests (`Case::ranges`).
+
+### Tolerances of phase 3
+
+They are those of the exit of phase 3 ([plan](../../docs/plan.md), section 8),
+since triangulations depend on lasR's noise and some stages on the order of equal
+heights. "Or one" is for cases too small for the share. For the cases here:
+
+| Cases | May differ | None by more than |
+|---|---|---|
+| `dtm_*` but `dtm_lattice`, and the DTM of `normalize_raster` | 1 cell in 5,000, or one, by more than 1 mm or in having data | 0.1 m |
+| `dtm_lattice`, `chm_tin_first` | 1 cell in 1,000 outside the ranges above | |
+| `normalize_*` | 1 point in 10,000, or one, by more than a step | 0.1 m |
+| `load_raster_*` | no value, by more than 10⁻⁵ relative | |
+| `spikefree_distinct`, `spikefree_filter`, `spikefree_height_buffer` | 1 cell in 10,000, or one, by more than 10⁻⁵ relative or in having data | |
+| `spikefree_mixed`, `spikefree_adaptive`, whose clouds have equal heights | 1 cell in 200, likewise | |
+| `focal_*`, `pit_fill_*` | none | |
+| `classify_sor`, `classify_ipf`, `hw_classify_sor_filter`, `hw_classify_ipf_filter` | the class of 1 point in 10,000, or one | |
+| `classify_ptd*` | 1 point in 1,000 that is ground or in class 7 in one only, the first seed not counted (V335). Which of the two such a point is, is not compared (D320): on points of which none lies on a side of a triangle `delaunay/ptd.txt` does so | |
+| `classify_csf*`, `classify_ivf*`, `filter_grid_*`, `sampling_*`, `*sort_*`, `transform_matrix_*` | none | |
+| `sampling_voxel_random`, `sampling_poisson_random` | the points; their number not in the first, and by 1 in 100 in the second | |
+
+The deviations of a case come on top. The classes that have a tolerance are kept
+point by point: `<cloud>.classes.u8` has a byte for each point, in the order of
+the file, for each cloud of a case with `classify_with_sor`, `_ipf` or `_ptd`
+(`Case::classes`).
+
+No case catches a wrong rule for ties, four points on one circle or several at
+one place, since lasR decides them by its noise: with the lowest return of each
+place instead of the highest (D249) no cell of `chm_tin_first` lies outside its
+range, and in `dtm_lattice` either diagonal passes. P3b-1 and P3b-4 test ties by
+values worked out by hand.
 
 A VRT output is also kept as lasR wrote it, and each GeoTIFF it lists has its
 own header and cells.
@@ -317,6 +399,91 @@ the number of cells, which no case reaches: both give the same file.
 The tier 1 test is `crates/lasr-core/tests/grid_golden.rs`: every aligned
 edge must equal lasR's to the bit, and every cell lasR's.
 
+## Triangulations
+
+`delaunay/triangles.txt` is made by
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) in the reference
+image with lasR's own delaunator (`tools/reference/run.sh delaunay`), of the
+stored X and Y of 500 ground points of lasR's `Topography.las` and of five
+generated sets: 1,480 points and 2,674 triangles. The format is at the head of
+[delaunay_cases.cpp](../../tools/reference/delaunay_cases.cpp). Between points
+on one circle the sides are those that the order of the points gives; the stage
+of lasR moves the points at random first.
+
+The tier 1 test is `crates/lasr-algo/tests/delaunay_golden.rs`: every triangle
+with no fourth point on its circle must be in both triangulations, and the
+circle of every other triangle of lasR's must be empty too.
+
+`delaunay/frozen.txt` is made by the same step with lasR's incremental code, by
+the rule with which `spikefree` freezes triangles: 800 points of
+`Topography.las`, 500 generated ones, and 8 that show what lasR does with a
+point on the side of a frozen triangle (V321), with 1,918 triangles. The format
+and the rule are at the head of
+[frozen_cases.cpp](../../tools/reference/frozen_cases.cpp). The tier 1 test is
+`crates/lasr-algo/tests/frozen_golden.rs`: every triangle and which are frozen
+must be the same, but for the 8 points.
+
+`delaunay/spikefree.txt` is made by the same step with lasR's own `spikefree`:
+six generated clouds of a canopy, 3,768 points, with a fixed `freeze_distance`
+and with 0, some of whose points a filter leaves out. The last has points on the
+four sides of its box, which is one of whole cells. No two points have one height,
+so that lasR leaves nothing open. The format is at the head of
+[spikefree_cases.cpp](../../tools/reference/spikefree_cases.cpp). The tier 1 test
+is `crates/lasr-algo/tests/spikefree_golden.rs`: every cell must be within 10⁻⁵
+relative, and the same cells without data.
+
+`delaunay/ptd.txt` is made by the same step with lasR's `PTD`: the classes of
+5,561 generated points in eight sets, and before them random numbers and orders
+of equal keys from the C++ library. The format is at the head of
+[ptd_cases.cpp](../../tools/reference/ptd_cases.cpp). The tier 1 tests are
+`crates/lasr-algo/tests/ptd_golden.rs`, where every class must be the same but
+that of the first seed (V335), and those of
+`crates/lasr-algo/src/ptd/like_cpp.rs`. `delaunay/ptd_large.txt` has the classes
+of `Topography.las`, `MixedConifer.las` and `Megaplot.las`, in the format that
+[delaunay_cases.py](../../tools/reference/delaunay_cases.py) gives, for the test
+of the large fixtures beside it, by D320. `delaunay/ptd_jittered.txt` has those
+of 20,000 generated points in the same format: every class, that of each outlier
+too, must be lasR's. The points were chosen by lasR alone: those on which it
+finds the same when it leaves no cell out (V322).
+
+## Filters of rasters
+
+`raster_filters/` is not made from a corpus run:
+[raster_filter_cases.py](../../tools/reference/raster_filter_cases.py) calls the
+functions of lasR's own library in the reference image
+(`tools/reference/run.sh filters`). `golden.py` neither compares nor removes the
+directory.
+
+`cases.txt` has a line `I <name> <ncols> <nrows> <raster>` for each input, whose
+cells are the first band of `<raster>` of this directory, or are in `cells.f32`
+when that is `-`, and after it a line for each case: `focal <fun> <size> <res>`
+or `pit_fill <lap_size> <thr_lap> <thr_spk> <med_size> <dil_radius>`.
+`cells.f32` holds, in the order of the lines, the cells of each input marked `-`
+and those that lasR makes in each case, little-endian `f32`, no data −9999.
+
+The tier 1 test is `golden_files_of_lasr` of
+`crates/lasr-algo/tests/raster_filters.rs`: every cell equals lasR's to the
+bit, but for the windows that lasR shrinks (V295), a `size` of 0 (V309) and the
+141 cells of V310.
+
+## The cloth simulation
+
+`csf/` is not made from a corpus run either:
+[csf_cases.py](../../tools/reference/csf_cases.py) calls the class of lasR's own
+library in the reference image (`tools/reference/run.sh csf`), with one thread.
+`golden.py` neither compares nor removes the directory.
+
+A line of `cases.txt` and `large.txt` is a case: the cloud, the six parameters in
+the order of the first line, the number of particles, a digest of the bits of
+their heights, the number of ground points, and a digest of the class of each
+point, 1 or 0 (FNV-1a over words of 64 bits). The cloud is a file of `data/lasr`
+in `large.txt`, and in `cases.txt` the place, from 0, of a cloud in `clouds.bin`:
+its number of points (`i32`), a scale and three offsets (`f64`), and x, y, z of
+each point (`i32`), little-endian.
+
+The tests are `golden_files_of_lasr` and `golden_files_of_lasr_large_fixtures` of
+`crates/lasr-algo/src/csf/tests.rs`: every height and every class equals lasR's.
+
 ## The fixtures as PDAL reads them
 
 `inputs/` is not made from a corpus run either:
@@ -362,6 +529,18 @@ numbers; type 0, the deprecated arrays and the bytes no descriptor covers,
 which the specification carries as opaque bytes, are not attributes here.
 `manifest.json` lists the files and the PDAL version. The tier 1 test is
 `crates/lasr-io/tests/las/fixtures.rs`.
+
+## Points kept by voxels and cells
+
+`voxels/` is not made from a corpus run:
+[voxels.py](../../tools/reference/voxels.py) runs the stages `sampling_voxel`,
+`sampling_pixel`, `sampling_poisson`, `filter_grid`, `classify_with_ivf` and
+`sort` of lasR on four clouds of 300 to 1,990 points, one of them a piece of
+`Topography.las` (`tools/reference/run.sh voxels`). `golden.py` neither compares
+nor removes the directory. Each file holds the points of a cloud, then for each
+stage what lasR ran and what it kept, classified or sorted; the lines are
+described at the top of the script. Where lasR draws random numbers only the
+count is kept. The tier 1 test is `crates/lasr-algo/tests/voxels.rs`.
 
 ## Intervals selected with `.lax` files
 

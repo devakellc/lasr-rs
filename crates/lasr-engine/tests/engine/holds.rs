@@ -231,26 +231,6 @@ fn what_remote_reads_take_holds_chunks_back() {
     assert_eq!(at_once(&input, Needs::default(), false), 1);
 }
 
-/// A product cannot be given with the points, in a loaded run as in a streaming one,
-/// where the batches would each give one.
-#[test]
-fn a_product_is_not_given_with_the_points() {
-    for loaded in [false, true] {
-        let input = Input::new(&tiles(), &json!({}), &stages(loaded));
-        let plan = input.plan();
-        let call = |call: &str, chunk: Option<&StageChunk<'_>>| match (call, chunk) {
-            ("points", Some(chunk)) => chunk.give(1_u8),
-            _ => Ok(()),
-        };
-        let engine = hooked(&plan, Needs::default(), &call);
-        let ended = run(engine, &pool(2), &no_files(), |_| {});
-        assert!(
-            ended.message.unwrap().contains("a product is given"),
-            "{loaded}"
-        );
-    }
-}
-
 /// EN-43: a panic before the first chunk is an error of the run, with a report.
 #[test]
 fn a_panic_before_the_chunks_is_an_error() {
@@ -360,5 +340,38 @@ fn the_output_of_a_stage_is_in_the_order_of_the_chunks() {
         assert!(ended.error.is_none(), "{:?}", ended.message);
         let all: Vec<usize> = (0..plan.chunks().len()).collect();
         assert_eq!(*chunks.lock().unwrap(), all);
+    }
+}
+
+/// EN-24, EN-26: a stage of a loaded chunk may use what the chunk was let in with for its
+/// units, which is a part of the estimate: with one unit at a time that of one, 2.5 MiB
+/// for the decoder and what the unit takes. A chunk that streams still decodes.
+#[test]
+fn a_loaded_chunk_has_memory_to_spare() {
+    for loaded in [true, false] {
+        let input = Input::new(&tiles(), &json!({}), &stages(loaded));
+        let plan = input.plan();
+        let of = |place: usize| {
+            let chunk = plan.chunks().get(place).unwrap();
+            plan.units(&chunk).unwrap().estimate
+        };
+        let call = |call: &str, chunk: Option<&StageChunk<'_>>| {
+            if let Some(chunk) = chunk.filter(|_| call == "points") {
+                let estimate = of(chunk.plan().place());
+                let least = estimate.decoding + (5 << 19);
+                match loaded {
+                    true => assert!((least..2 * least).contains(&chunk.spare())),
+                    false => assert_eq!(chunk.spare(), 0),
+                }
+            }
+            Ok(())
+        };
+        let ended = run(
+            hooked(&plan, Needs::default(), &call),
+            &pool(1),
+            &no_files(),
+            |_| {},
+        );
+        assert!(ended.error.is_none(), "{loaded}: {:?}", ended.message);
     }
 }

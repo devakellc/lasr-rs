@@ -21,7 +21,9 @@ use std::fmt;
 use std::io::Write;
 use std::time::Instant;
 
-pub use contract::{Execute, Message, Needs, Points, Setup, StageChunk, StageRun};
+pub use contract::{
+    Connectable, Connection, Execute, Message, Needs, Points, RunKind, Setup, StageChunk, StageRun,
+};
 pub use ended::{Ended, FailedChunk};
 pub use outlook::Outlook;
 pub use stages::{Own, Refused};
@@ -214,8 +216,21 @@ impl<'p, 'c> Engine<'p, 'c> {
         for (index, stage) in self.stages.iter_mut().enumerate() {
             let Some(stage) = stage else { continue };
             let prepared = caught(|| {
+                stage.told(RunKind {
+                    budget: settings.budget,
+                    keep_going: settings.keep_going,
+                });
                 let of = stage.needs(threads);
-                stage.prepare(settings.files).map(|()| of)
+                stage.prepare(settings.files)?;
+                let links = plan.pipeline().stages()[index].operation().links();
+                let product = stage.product();
+                let kind = product.map(|product| product.kind());
+                if links.of_run && plan.pipeline().is_taken(index) && kind != links.makes {
+                    return Err(Error::Misused("a stage does not make its product"));
+                }
+                let held = product.map_or(0, |product| product.held() as u64);
+                let run = of.run.max(held);
+                Ok(Needs { run, ..of })
             });
             let of = match prepared.flatten() {
                 Ok(of) => of,
@@ -226,7 +241,8 @@ impl<'p, 'c> Engine<'p, 'c> {
             };
             needs = needs.and(of);
         }
-        let (reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
+        let (mut reading, for_chunks) = outlook::memory(plan, settings.budget, needs);
+        reading.gathers = settings.keep_going;
         let waiting = join::memory(settings.budget);
         let mut runner = Runner::new(settings.pool, for_chunks);
         runner.keep_going = settings.keep_going;
@@ -240,6 +256,7 @@ impl<'p, 'c> Engine<'p, 'c> {
         let tell = |message: Message<'_>| telling.message(message);
         let run_of = OfRun {
             crs: plan.catalog().crs(),
+            interrupted: settings.interrupted,
             pool: settings.pool,
             files: settings.files,
             tell: &tell,
@@ -255,6 +272,11 @@ impl<'p, 'c> Engine<'p, 'c> {
                 }
             }
         }
+        let mut products = Vec::with_capacity(self.stages.len());
+        for stage in &self.stages {
+            // It was asked before, and did not panic.
+            products.push(stage.as_ref().and_then(|stage| stage.product()));
+        }
         let mut joined = Joined::new(plan, &self.stages, run_of);
         let mut outcome = {
             let sink = OrderedSink::new(&mut joined, waiting, None);
@@ -264,6 +286,7 @@ impl<'p, 'c> Engine<'p, 'c> {
                 plan,
                 stages: &self.stages,
                 files: settings.files,
+                of_run: &products,
                 joined: &sink,
                 telling,
             };
@@ -276,8 +299,14 @@ impl<'p, 'c> Engine<'p, 'c> {
                 None => Ok(()),
             };
             let finished = caught(|| joined.finish(check)).flatten();
-            let mut files = (0..self.stages.len()).filter_map(|k| plan.outputs().of_run(k));
-            let is_forgotten = files.any(|file| settings.files.is_unnamed(file));
+            // The file of a VRT whose chunk failed went with the chunk.
+            let failed: HashSet<usize> = (outcome.outcome.failed.iter())
+                .map(|(place, _)| *place)
+                .collect();
+            let mut files = (0..self.stages.len())
+                .flat_map(|k| plan.outputs().at_the_end(k))
+                .filter(|(place, _)| place.is_none_or(|place| !failed.contains(&place)));
+            let is_forgotten = files.any(|(_, file)| settings.files.is_unnamed(file));
             let finished = finished.and_then(|results| match is_forgotten {
                 true => Err(Error::Misused(
                     "a stage neither commits nor discards its file of the run",

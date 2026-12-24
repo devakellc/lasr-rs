@@ -1,0 +1,46 @@
+{
+  "_comment": "Hand-written, not lasR's output: lasR's builder of classify_with_ipf has no filter.",
+  "_description": "classify_with_ipf with the points of class 2 as its filter.",
+  "_covers": "ST-17, the filter of classify_with_ipf",
+  "_golden": "yes",
+  "_deviations": "V301, V305: lasR gives class 18 to points of other classes too and looks as far as the square root of the radius, lasr-rs gives it to points of class 2 alone and looks 2 m far [ipf_ground.laz#attribute:Classification, ipf_ground.laz#points]",
+  "processing": {
+    "ncores": [
+      1,
+      0
+    ],
+    "strategy": "sequential",
+    "progress": false
+  },
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "files": [
+        "@DATA@/lasr/Topography.las"
+      ],
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "independent_files": false,
+      "filter": [],
+      "output": "",
+      "uid": "hw_catalog"
+    },
+    {
+      "algoname": "reader"
+    },
+    {
+      "algoname": "classify_with_ipf",
+      "radius": 2.0,
+      "n": 3,
+      "class": 18,
+      "filter": [
+        "Classification == 2"
+      ]
+    },
+    {
+      "algoname": "write_las",
+      "output": "@OUT@/ipf_ground.laz",
+      "keep_buffer": false
+    }
+  ]
+}

@@ -236,7 +236,10 @@ impl WindowRun {
             .collect();
         let listed = places.clone().zip(chunks).zip(of_sources);
         let listed = listed.map(|((place, chunk), of_sources)| {
-            chunk.map(|(units, estimate)| {
+            chunk.map(|(units, mut estimate)| {
+                if settings.gathers {
+                    estimate = estimate.gathering();
+                }
                 let chunk = plan.chunks().get(place);
                 let sources = chunk.iter().flat_map(|chunk| chunk.sources());
                 let of_source = |(source, of): (&ChunkSource, Estimate)| Kept {

@@ -20,7 +20,8 @@
 //! catalog of the sources of a run ([`catalog`], IO-43 to IO-47), for
 //! local files, directories and virtual point clouds; and the schema of a
 //! chunk of several sources, with the conversion of their points into it
-//! ([`chunk_schema`], DM-9, DM-14). What S3 needs of
+//! ([`chunk_schema`], DM-9, DM-14); and the writer of GeoTIFF and VRT files of
+//! section 5.11 ([`geotiff`], IO-55, IO-56, IO-58). What S3 needs of
 //! section 5.3 before its objects can be opened is in [`s3`] (IO-18 to
 //! IO-21): signed requests, credentials, regions and endpoints.
 
@@ -36,6 +37,7 @@ mod cutoff;
 mod env;
 pub mod ept;
 mod error;
+pub mod geotiff;
 #[cfg(feature = "remote")]
 mod http;
 mod json;
@@ -68,6 +70,7 @@ pub use open_files::{MAX_OPEN_FILES, open_files_lowered};
 pub use settings::{HttpSettings, SchedulerSettings};
 pub use source::{ByteSource, ByteSources, LocalFile, count_refetched};
 pub use units::{ChunkUnits, UnitBytes, Units};
+pub use warning::describe as describe_crs;
 pub use warning::{AliasRenamed, MAX_LISTED_ALIASES, MAX_WARNINGS_PER_KIND, Warning, WarningKind};
 
 /// Version of lasr-rs. Every crate of the workspace has the same version.

@@ -3,18 +3,23 @@
 use std::num::NonZeroUsize;
 
 use lasr_engine::pipeline::{
-    CatalogOptions, Document, Operation, Options, Pipeline, Query, Stage, StopCondition, stages,
+    CatalogOptions, Cloth, Densification, Document, Extreme, Operation, Operator, Options,
+    Pipeline, PixelMethod, Query, Stage, StopCondition, stages,
 };
 use lasr_io::Location;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::{cases, fuzz_pipeline, load, path, read};
 
 /// The messages of the cases that are refused, in their order.
-const REFUSED: [(&str, &str); 5] = [
+const REFUSED: [(&str, &str); 6] = [
     (
         "filter_text_after_number",
         "stage 3, 'summarise': `filter`: the filter 'Z > 205 & Z < 210' is not a condition: '205 & Z < 210' is not a decimal number; give several conditions as several filters",
+    ),
+    (
+        "load_matrix_check",
+        "stage 3, 'load_matrix': the matrix does not only turn and move points: it scales or shears them, which `check` false allows",
     ),
     (
         "processing_independent_files_query",
@@ -36,18 +41,28 @@ const REFUSED: [(&str, &str); 5] = [
 
 #[test]
 fn every_pipeline_is_read_without_a_warning() {
-    let mut refused = Vec::new();
+    let (mut refused, mut waiting) = (Vec::new(), Vec::new());
     for (name, file) in cases() {
         match read(&load(&file)) {
             Ok(document) => assert_eq!(document.warnings, [], "{name}"),
             Err(error) => {
-                refused.push((name, error.to_string()));
+                let error = error.to_string();
+                if error.ends_with("it is planned for phase 3 of lasr-rs") {
+                    waiting.push(name);
+                } else {
+                    refused.push((name, error));
+                }
             }
         }
     }
     let expected = REFUSED.map(|(name, message)| (name.to_owned(), message.to_owned()));
     assert_eq!(refused, expected);
     assert_eq!(REFUSED.map(|(name, _)| name), fuzz_pipeline::REFUSED);
+    let named = fuzz_pipeline::WAITING.iter().flat_map(|(_, cases)| *cases);
+    let mut named: Vec<&str> = named.copied().collect();
+    named.sort_unstable();
+    waiting.sort_unstable();
+    assert_eq!(waiting, named);
 }
 
 fn texts(value: &Value) -> Vec<&str> {
@@ -73,6 +88,10 @@ fn string(value: &Value) -> &str {
 
 fn boolean(value: &Value) -> bool {
     value.as_bool().expect("a boolean")
+}
+
+fn whole(value: &Value) -> i32 {
+    value.as_i64().unwrap().try_into().unwrap()
 }
 
 /// The stage that a constructor makes from the arguments that lasR's was
@@ -153,10 +172,99 @@ fn construct(json: &Value) -> Stage {
                 default,
             )
         }
+        "load_raster" => {
+            let band = take("band").as_u64().unwrap().try_into().unwrap();
+            stages::load_raster(string(take("file")), band)
+        }
+        "load_matrix" => {
+            let matrix = numbers(take("matrix")).try_into().unwrap();
+            stages::load_matrix(matrix, boolean(take("check")))
+        }
+        "transform_with" => {
+            let operator = match string(take("operator")) {
+                "-" => Operator::Subtract,
+                "+" => Operator::Add,
+                "=" => Operator::Set,
+                other => panic!("{other}"),
+            };
+            let store = Some(string(take("store_in_attribute"))).filter(|name| !name.is_empty());
+            let bilinear = boolean(take("bilinear"));
+            stages::transform_with(string(take("connect")), operator, store, bilinear)
+        }
+        "classify_with_ptd" => {
+            let densification = Densification {
+                distance: number(take("distance")),
+                angle: number(take("angle")),
+                res: number(take("res")),
+                spacing: number(take("spacing")),
+                max_iter: take("max_iter").as_u64().unwrap().try_into().unwrap(),
+                // lasR's never writes it.
+                ..Densification::default()
+            };
+            let class = take("class").as_u64().unwrap().try_into().unwrap();
+            stages::classify_with_ptd(densification, class, &filter)
+        }
         "write_las" => {
             let [version, pdrf] =
                 ["version", "pdrf"].map(|k| take(k).as_u64().map(|v| u8::try_from(v).unwrap()));
             stages::write_las(output, &filter, boolean(take("keep_buffer")), version, pdrf)
+        }
+        "sampling_voxel" => {
+            assert_eq!(take("method"), "random");
+            stages::sampling_voxel(number(take("res")), &filter, whole(take("shuffle_size")))
+        }
+        "sampling_pixel" => {
+            let method = match string(take("method")) {
+                "random" => PixelMethod::Random,
+                "min" => PixelMethod::Min,
+                "max" => PixelMethod::Max,
+                other => panic!("{other}"),
+            };
+            let (res, size) = (number(take("res")), whole(take("shuffle_size")));
+            stages::sampling_pixel(res, &filter, method, string(take("use_attribute")), size)
+        }
+        "sampling_poisson" => {
+            let (distance, size) = (number(take("distance")), whole(take("shuffle_size")));
+            stages::sampling_poisson(distance, &filter, size)
+        }
+        "filter_grid" => {
+            let operation = match string(take("operator")) {
+                "min" => Extreme::Lowest,
+                "max" => Extreme::Highest,
+                other => panic!("{other}"),
+            };
+            stages::filter_with_grid(number(take("res")), operation, &filter)
+        }
+        "classify_with_ivf" => {
+            let res = ["res_x", "res_y", "res_z"].map(|k| number(take(k)));
+            let [n, class] = ["n", "class"].map(|k| whole(take(k)));
+            let (n, class) = (n.try_into().unwrap(), class.try_into().unwrap());
+            stages::classify_with_ivf(&res, n, class, &filter)
+        }
+        "sort" => stages::sort_points(boolean(take("spatial"))),
+        "classify_with_csf" => {
+            let mut single = |k| number(take(k)) as f32;
+            let cloth = Cloth {
+                class_threshold: single("class_threshold"),
+                cloth_resolution: single("cloth_resolution"),
+                time_step: single("time_step"),
+                iterations: take("iterations").as_u64().unwrap().try_into().unwrap(),
+                slope_smooth: boolean(take("slope_smooth")),
+                // lasR's never writes it.
+                rigidness: 1,
+            };
+            let class = take("class").as_u64().unwrap().try_into().unwrap();
+            stages::classify_with_csf(cloth, class, &filter)
+        }
+        "classify_with_sor" => {
+            let [k, class] = ["k", "class"].map(|key| take(key).as_u64().unwrap());
+            let m = number(take("m"));
+            stages::classify_with_sor(k as usize, m, class as u8, &filter)
+        }
+        "classify_with_ipf" => {
+            let [n, class] = ["n", "class"].map(|key| take(key).as_u64().unwrap());
+            let radius = number(take("radius"));
+            stages::classify_with_ipf(radius, n as usize, class as u8, &filter)
         }
         other => panic!("{other}"),
     };
@@ -172,7 +280,7 @@ fn constructors_make_what_the_reader_reads() {
     let mut seen = std::collections::BTreeSet::new();
     for (name, file) in cases() {
         // Those written by hand leave out keys that lasR always writes.
-        if name.starts_with("hw_") || fuzz_pipeline::REFUSED.contains(&&*name) {
+        if name.starts_with("hw_") || fuzz_pipeline::refused(&name) {
             continue;
         }
         println!("{name}");
@@ -219,8 +327,94 @@ fn constructors_make_what_the_reader_reads() {
         assert_ne!(found.stage_name(0), made.stage_name(0), "{name}");
         seen.extend(elements.iter().map(|e| string(&e["algoname"]).to_owned()));
     }
-    // Every stage of phase 2 but the names that lasR's builders never write.
-    assert_eq!(seen.len(), 15, "{seen:?}");
+    // Every stage of phase 2 but the names that lasR's builders never write, and thirteen of
+    // phase 3.
+    assert_eq!(seen.len(), 28, "{seen:?}");
+}
+
+/// `rotation` is read and changes nothing, as in lasR: told once, where it would turn.
+#[test]
+fn a_rotation_of_the_seed_cells_is_told_of() {
+    for (rotation, told) in [(json!(30), 1), (json!(0), 0), (json!(null), 0)] {
+        let mut stage = json!({"algoname": "classify_with_ptd", "rotation": rotation});
+        if rotation.is_null() {
+            stage.as_object_mut().unwrap().remove("rotation");
+        }
+        let text = json!({"processing": {"files": ["a.las"]},
+            "pipeline": [{"algoname": "reader"}, stage]});
+        let warnings = read(&text).unwrap().warnings;
+        let warnings: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+        assert_eq!(warnings.len(), told, "{warnings:?}");
+        assert!(
+            warnings
+                .iter()
+                .all(|w| w.contains("rotation") && w.contains("not turned"))
+        );
+    }
+}
+
+/// What `classify_with_ptd` is without its keys, as the engine of lasR has it, and with
+/// all of them, in single precision; the constructor makes the same.
+#[test]
+fn a_densification_is_read_as_lasr_reads_it() {
+    let of = |stage: Value| {
+        let document = json!({"pipeline": [{"algoname": "reader"}, stage],
+                              "processing": {"files": ["a.las"]}});
+        read(&document).unwrap().pipeline.stages()[1].clone()
+    };
+    let made = stages::classify_with_ptd(Densification::default(), 2, &[]).unwrap();
+    let bare = of(json!({"algoname": "classify_with_ptd"}));
+    assert_eq!(bare, made.with_uid("stage-2"));
+    let Operation::ClassifyWithPtd {
+        parameters,
+        ring,
+        class,
+    } = bare.operation()
+    else {
+        panic!()
+    };
+    let of_lasr = [
+        parameters.distance,
+        parameters.angle,
+        parameters.res,
+        parameters.spacing,
+    ];
+    assert_eq!(of_lasr, [1.0, 30.0, 50.0, 0.25]);
+    assert_eq!((parameters.buffer, parameters.max_iter), (30.0, 50));
+    assert_eq!((*ring, *class), (None, 2));
+
+    let every = of(
+        json!({"algoname": "classify_with_ptd", "distance": 0.8, "angle": 12.1,
+                          "res": 25, "spacing": 0.1, "max_iter": 0, "class": 0,
+                          "filter": "Z > 1", "buffer_size": 0.3}),
+    );
+    let densification = Densification {
+        distance: 0.8,
+        angle: 12.1,
+        res: 25.0,
+        spacing: 0.1,
+        max_iter: 0,
+        ..Densification::default()
+    };
+    let made = stages::classify_with_ptd(densification, 0, &["Z > 1"]).unwrap();
+    let Operation::ClassifyWithPtd {
+        parameters,
+        ring,
+        class,
+    } = every.operation()
+    else {
+        panic!()
+    };
+    assert_eq!(parameters.distance, f64::from(0.8_f32));
+    assert_eq!((*ring, *class), (Some(f64::from(0.3_f32)), 0));
+    let Operation::ClassifyWithPtd {
+        parameters: same, ..
+    } = made.operation()
+    else {
+        panic!()
+    };
+    assert_eq!(parameters, same);
+    assert_eq!(every.filter(), made.filter());
 }
 
 /// The stages of a pipeline written by hand.
@@ -274,6 +468,82 @@ fn absent_keys_take_the_defaults_of_lasr() {
     assert!(every.filter().is_empty());
     assert!(stages::delete_points(&[]).is_err());
 
+    // Those of phase 3 have no such case.
+    let of = |stage: Value| {
+        let document = json!({"pipeline": [{"algoname": "reader"}, stage],
+                              "processing": {"files": ["a.las"]}});
+        read(&document).unwrap().pipeline.stages()[1].clone()
+    };
+    let second = |stage: Stage| stage.with_uid("stage-2");
+    for (stage, made) in [
+        (
+            json!({"algoname": "sampling_voxel", "res": 3}),
+            stages::sampling_voxel(3.0, &[], 10_000),
+        ),
+        (
+            json!({"algoname": "sampling_pixel", "res": 3}),
+            stages::sampling_pixel(3.0, &[], PixelMethod::Random, "Z", 10_000),
+        ),
+        (
+            json!({"algoname": "sampling_poisson", "distance": 3}),
+            stages::sampling_poisson(3.0, &[], 10_000),
+        ),
+        // The highest, though lasR's function takes the lowest.
+        (
+            json!({"algoname": "filter_grid", "res": 3}),
+            stages::filter_with_grid(3.0, Extreme::Highest, &[]),
+        ),
+        (
+            json!({"algoname": "filter_grid", "res": 3, "operator": ""}),
+            stages::filter_with_grid(3.0, Extreme::Highest, &[]),
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "force_map": true}),
+            stages::classify_with_ivf(&[5.0], 6, 18, &[]),
+        ),
+        (
+            json!({"algoname": "classify_with_ivf", "res": 2, "res_y": 3}),
+            stages::classify_with_ivf(&[2.0, 3.0, 2.0], 6, 18, &[]),
+        ),
+        (json!({"algoname": "sort"}), stages::sort_points(true)),
+    ] {
+        assert_eq!(of(stage.clone()), second(made.unwrap()), "{stage}");
+    }
+    let cloth = stages::classify_with_csf(Cloth::default(), 2, &[]).unwrap();
+    assert_eq!(
+        of(json!({"algoname": "classify_with_csf"})),
+        cloth.with_uid("stage-2")
+    );
+    let every = json!({"algoname": "classify_with_csf", "slope_smooth": true, "class": 7,
+                       "class_threshold": 0, "cloth_resolution": 0.1, "rigidness": 3,
+                       "iterations": 0, "time_step": 1e-3, "filter": "Z > 1"});
+    let cloth = Cloth {
+        slope_smooth: true,
+        class_threshold: 0.0,
+        cloth_resolution: 0.1,
+        rigidness: 3,
+        iterations: 0,
+        time_step: 1e-3,
+    };
+    let cloth = stages::classify_with_csf(cloth, 7, &["Z > 1"]).unwrap();
+    assert_eq!(of(every), cloth.with_uid("stage-2"));
+    // Those that classify noise have no such case.
+    for (name, made) in [
+        (
+            "classify_with_sor",
+            stages::classify_with_sor(10, 3.0, 18, &[]),
+        ),
+        (
+            "classify_with_ipf",
+            stages::classify_with_ipf(1.0, 0, 18, &[]),
+        ),
+    ] {
+        let stages = json!([{"algoname": "build_catalog", "files": ["a.las"]},
+                            {"algoname": "reader"}, {"algoname": name}]);
+        let read = read(&json!({"pipeline": stages})).unwrap().pipeline;
+        assert_eq!(read.stages()[1], uid(made.unwrap()));
+    }
+
     let both = handwritten("hw_reader_circles_and_rectangles").pipeline;
     let Operation::Reader(queries) = both.stages()[0].operation() else {
         panic!()
@@ -304,7 +574,12 @@ fn constructors_check_their_arguments() {
     );
 
     let nan = f64::NAN;
+    let steep = Densification {
+        angle: nan,
+        ..Densification::default()
+    };
     for (made, expected) in [
+        (stages::classify_with_ptd(steep, 2, &[]), "`angle`"),
         (
             stages::reader_circles(&[], &[], &[1.0], &[], None),
             "no query",
@@ -375,6 +650,47 @@ fn constructors_check_their_arguments() {
             "`window`",
         ),
         (stages::rasterize(1.0, 1.0, &[], &[], "", None), "`method`"),
+        (stages::sampling_voxel(0.0, &[], 1), "`res`"),
+        (
+            stages::sampling_pixel(nan, &[], PixelMethod::Max, "Z", 1),
+            "`res`",
+        ),
+        (
+            stages::sampling_pixel(1.0, &[], PixelMethod::Max, "", 1),
+            "`use_attribute`",
+        ),
+        (stages::sampling_poisson(-1.0, &[], 1), "`distance`"),
+        (
+            stages::sampling_poisson(1e-160, &[], 1),
+            "`distance` is too small",
+        ),
+        (
+            stages::filter_with_grid(f64::INFINITY, Extreme::Lowest, &[]),
+            "`res`",
+        ),
+        (
+            stages::classify_with_ivf(&[1.0, 2.0], 6, 18, &[]),
+            "neither one side nor three",
+        ),
+        (
+            stages::classify_with_ivf(&[1.0, 1.0, 0.0], 6, 18, &[]),
+            "`res_z`",
+        ),
+        (
+            stages::classify_with_csf(
+                Cloth {
+                    cloth_resolution: f32::NAN,
+                    ..Cloth::default()
+                },
+                2,
+                &[],
+            ),
+            "`cloth_resolution`",
+        ),
+        (stages::classify_with_sor(1, 6.0, 18, &[]), "`k`"),
+        (stages::classify_with_sor(8, nan, 18, &[]), "`m`"),
+        (stages::classify_with_ipf(0.0, 1, 18, &[]), "`radius`"),
+        (stages::classify_with_ipf(nan, 1, 18, &[]), "`radius`"),
         (stages::write_las("", &[], false, None, None), "`output`"),
         (
             stages::write_las("a.copc.laz", &[], false, None, None),

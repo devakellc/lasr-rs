@@ -540,10 +540,13 @@ impl<'c> LasOutputs<'c> {
         };
         let of_chunk = reads.chunk_schema(chunk)?;
         let mut schema = Schema::clone(of_chunk.schema.schema());
-        for stage in &self.pipeline.stages()[..writer.stage] {
+        for (index, stage) in self.pipeline.stages()[..writer.stage].iter().enumerate() {
             // What cannot be done is an error of the plan of the run.
             if let Ok(change) = change(stage, &schema) {
                 let _ = change.apply_to_schema(&mut schema);
+            }
+            if let Some(matrix) = self.pipeline.moves_by(index) {
+                let _ = matrix.schema(&mut schema);
             }
         }
         let times = Times::new(kind.encoding, writer.stated, writer.all_set);

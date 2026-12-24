@@ -340,7 +340,10 @@ fn of_chunk(
                         writer.add(chunk, *to, &cloud, TileTimes::default())?
                     }
                     Some((_, None)) => {}
-                    None => chunk.compute(|| apply(stage, &mut cloud))?,
+                    None => chunk.compute(|| match pipeline.moves_by(index) {
+                        Some(matrix) => matrix.apply(&mut cloud).unwrap(),
+                        None => apply(stage, &mut cloud),
+                    })?,
                 }
             }
             Ok(())

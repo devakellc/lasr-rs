@@ -1,0 +1,88 @@
+{
+  "pipeline": [
+    {
+      "algoname": "build_catalog",
+      "buffer": 0.0,
+      "chunk": 0.0,
+      "files": [
+        "@DATA@/lasr/MixedConifer.las"
+      ],
+      "filter": [],
+      "independent_files": false,
+      "output": "",
+      "uid": "1b200652bff1"
+    },
+    {
+      "algoname": "reader",
+      "filter": [
+        ""
+      ],
+      "output": "",
+      "uid": "fe0a3c2b7410"
+    },
+    {
+      "algoname": "rasterize",
+      "filter": [
+        ""
+      ],
+      "method": [
+        "max"
+      ],
+      "output": "@OUT@/max.tif",
+      "res": 2.0,
+      "uid": "601a62e89a97",
+      "window": 2.0
+    },
+    {
+      "algoname": "focal",
+      "connect": "601a62e89a97",
+      "filter": [],
+      "fun": "max",
+      "output": "@OUT@/size_1.tif",
+      "size": 1.0,
+      "uid": "e0ef97ff6a6d"
+    },
+    {
+      "algoname": "focal",
+      "connect": "601a62e89a97",
+      "filter": [],
+      "fun": "max",
+      "output": "@OUT@/size_4.tif",
+      "size": 4.0,
+      "uid": "6cc91d326553"
+    },
+    {
+      "algoname": "focal",
+      "connect": "601a62e89a97",
+      "filter": [],
+      "fun": "max",
+      "output": "@OUT@/size_6.tif",
+      "size": 6.0,
+      "uid": "291b7ac720b1"
+    },
+    {
+      "algoname": "focal",
+      "connect": "601a62e89a97",
+      "filter": [],
+      "fun": "max",
+      "output": "@OUT@/size_20.tif",
+      "size": 20.0,
+      "uid": "df9ba2c573db"
+    }
+  ],
+  "processing": {
+    "buffer": 0.0,
+    "chunk": 0.0,
+    "independent_files": false,
+    "log_file": "",
+    "ncores": [
+      1,
+      0
+    ],
+    "profile_file": "",
+    "progress": false,
+    "progress_file": "",
+    "strategy": "sequential",
+    "verbose": false
+  }
+}

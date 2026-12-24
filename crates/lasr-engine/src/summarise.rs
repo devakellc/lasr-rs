@@ -27,7 +27,7 @@ pub struct Summarise<'a> {
 pub struct ChunkSummary {
     /// The counts of its points.
     pub counts: Counts,
-    /// The area of its core region (DM-19).
+    /// The area of its core region (DM-19), where the stage is (D324).
     pub area: f64,
     /// A value for each metric, in the order of the stage.
     pub metrics: Vec<Option<f32>>,
