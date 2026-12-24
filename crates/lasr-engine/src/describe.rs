@@ -20,7 +20,7 @@ use lasr_algo::{Function, MetricSet, csf, ipf, sor};
 use lasr_core::attribute::canonical;
 use lasr_core::{Attribute, Schema, StorageType};
 
-use crate::engine::Triangulation;
+use crate::engine::{Heights, Triangulation};
 use crate::pipeline::{Metrics, Operation, Operator, Pipeline, ProductKind, Stage};
 
 /// What a stage says of itself (6.5).
@@ -401,6 +401,18 @@ pub fn describe_with(
                     let coordinates = [canonical::X, canonical::Y, canonical::Z];
                     description.attributes.reads = Names::these(coordinates);
                     description.attributes.writes = set(coordinates);
+                }
+                let makes = pipeline.stages()[maker].operation().links().makes;
+                if let (
+                    Some(ProductKind::Triangulation),
+                    Operation::TransformWith { operator, .. },
+                ) = (makes, stage.operation())
+                {
+                    // Where the nearest vertex is found, and the new values once that is
+                    // made.
+                    let beside = Heights::MAKING.max(STORED);
+                    description.memory.per_point += Heights::PER_POINT + beside;
+                    description.memory.compacts = *operator != Operator::Set;
                 }
                 let cell = cell(pipeline, maker, &cell_of);
                 if let (Some(cell), Operation::TransformWith { operator, .. }) =

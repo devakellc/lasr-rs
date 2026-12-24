@@ -10147,7 +10147,20 @@
     "normalize_add": {
       "description": "transform_with() a triangulation with the operator +: the height of the ground is added to that of each point.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "added.laz#records",
+            "added.laz#header:global_encoding",
+            "added.laz#header:number_of_vlrs",
+            "added.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "added.laz.json",
@@ -10159,7 +10172,31 @@
     "normalize_attribute": {
       "description": "hag(): the height above ground in an attribute, on 80 by 80 m of Topography.las, and the height of the ground in another. HAG, an integer of scale 1, takes the scale of Z, 0.00025 (ST-13).",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "hag.laz#records",
+            "hag.laz#header:global_encoding",
+            "hag.laz#header:number_of_vlrs",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "hag.laz#header:version",
+            "hag.laz#header:header_size",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "hag.laz.json",
@@ -10183,7 +10220,18 @@
     "normalize_collinear": {
       "description": "Heights above 30 ground points on one line, which make no triangle: lasR keeps all points, each above the ground point nearest to it.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "line.las#header:guid",
+            "line.las#header:file_source_id"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "line.las.json",
@@ -10195,7 +10243,20 @@
     "normalize_max_edge": {
       "description": "Heights above a triangulation without the triangles whose longest edge is 12 m or more: the points in its holes are deleted, those outside its hull not.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_max_edge.laz#records",
+            "normalized_max_edge.laz#header:global_encoding",
+            "normalized_max_edge.laz#header:number_of_vlrs",
+            "normalized_max_edge.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "normalized_max_edge.laz.json",
@@ -10207,7 +10268,31 @@
     "normalize_no_ground": {
       "description": "transform_with() a triangulation of no point: = changes nothing, and - deletes every point.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "kept.las#records",
+            "kept.las#header:global_encoding",
+            "kept.las#header:number_of_vlrs",
+            "kept.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "kept.las#header:version",
+            "kept.las#header:header_size",
+            "kept.las#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "kept.las.json",
@@ -10350,7 +10435,20 @@
     "normalize_topography": {
       "description": "normalize(): heights above the triangulation of ground and water, on 100 by 100 m of Topography.las.",
       "handwritten": false,
-      "deviations": [],
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized.laz#records",
+            "normalized.laz#header:global_encoding",
+            "normalized.laz#header:number_of_vlrs",
+            "normalized.laz#header:offset_to_point_data"
+          ]
+        }
+      ],
       "files": [
         "result.json",
         "normalized.laz.json",

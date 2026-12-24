@@ -32,8 +32,8 @@ installed, on Linux (x86-64 and arm64), macOS (arm64) and Windows (x86-64).
   the ground; `classify_with_ipf` and `classify_with_sor` for noise;
   `load_matrix`, and `load_raster`, which reads GeoTIFF files; and
   `transform_with`, which moves points by a matrix or gives them heights above
-  a raster. The
-  [reference](docs/pipelines.md) describes each, with examples.
+  a raster or a triangulation. The [reference](docs/pipelines.md) describes each,
+  with examples.
 - `--keep-going` for chunks that fail, `--allow-missing` for datasets with
   holes, a run report, a progress file, a log and timings.
 

@@ -437,6 +437,30 @@ fn the_memory_grows_with_what_a_stage_holds() {
         );
     }
     assert_eq!(memory("triangulate", json!({})).product_per_point, 70.0);
+    // The tree and the values of the vertices, with these as they are sorted, and later the
+    // new values; a point without a value goes, but not with `=`.
+    for (more, compacts) in [
+        (json!({}), true),
+        (json!({"operator": "=", "store_in_attribute": "Z"}), false),
+    ] {
+        let mut taker = json!({"algoname": "transform_with", "connect": "t"});
+        taker
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let text = json!({"pipeline": [
+            {"algoname": "build_catalog", "files": ["a.las"]},
+            {"algoname": "reader"},
+            {"algoname": "triangulate", "uid": "t", "max_edge": 0, "use_attribute": "Z"},
+            taker,
+        ]});
+        let found = describe(&read(&text).unwrap().pipeline).remove(2);
+        assert_eq!(
+            (found.memory.per_point, found.memory.compacts),
+            (38.0, compacts)
+        );
+        assert_eq!((found.buffer, found.loads), (None, Some(Loads::Connection)));
+    }
     // FX-23 and FX-24, with the points that are found.
     for (name, least, most) in [
         ("classify_with_sor", 34.0, 34.2),

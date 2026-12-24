@@ -22,10 +22,12 @@ pub struct Heights<'t> {
 }
 
 impl<'t> Heights<'t> {
-    /// The bytes that they hold for each point of the triangulation, 22, with those that
-    /// are taken beside while they are made: the X, Y and value of each vertex as they
-    /// are sorted, and its X and Y again in columns.
-    pub(crate) const PER_POINT: f64 = 46.0;
+    /// The bytes that they hold for each point of the triangulation: the tree and the
+    /// value.
+    pub(crate) const PER_POINT: f64 = 22.0;
+    /// Those that they take beside while they are made: the X, Y and value of each vertex
+    /// as they are sorted.
+    pub(crate) const MAKING: f64 = 16.0;
 
     /// Those of a triangulation.
     ///
@@ -34,10 +36,9 @@ impl<'t> Heights<'t> {
     /// Scales of X and Y between which there is no distance.
     pub fn new(of: &'t Triangulation) -> Result<Self, index::Error> {
         let (plane, sites, values) = of.places();
-        let mut all: Vec<_> = (sites.iter().zip(values))
-            .filter(|(_, value)| value.is_finite())
-            .map(|(&site, &value)| (site, value))
-            .collect();
+        let mut all = Vec::with_capacity(sites.len());
+        let with_value = (sites.iter().zip(values)).filter(|(_, value)| value.is_finite());
+        all.extend(with_value.map(|(&site, &value)| (site, value)));
         // One for each place. The order of the sites is that of the coordinates.
         all.sort_unstable_by_key(|(site, _)| *site);
         // The number that is stored, which a negative scale turns around.

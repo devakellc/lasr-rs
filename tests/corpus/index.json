@@ -2904,7 +2904,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "added.laz#records",
+            "added.laz#header:global_encoding",
+            "added.laz#header:number_of_vlrs",
+            "added.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_attribute",
@@ -2918,7 +2931,31 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "hag.laz#records",
+            "hag.laz#header:global_encoding",
+            "hag.laz#header:number_of_vlrs",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "hag.laz#header:version",
+            "hag.laz#header:header_size",
+            "hag.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_bcts_chunks",
@@ -2946,7 +2983,18 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V49"
+          ],
+          "touches": "guid and file_source_id, which lasR sets to 0",
+          "fields": [
+            "line.las#header:guid",
+            "line.las#header:file_source_id"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_max_edge",
@@ -2960,7 +3008,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized_max_edge.laz#records",
+            "normalized_max_edge.laz#header:global_encoding",
+            "normalized_max_edge.laz#header:number_of_vlrs",
+            "normalized_max_edge.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_no_ground",
@@ -2974,7 +3035,31 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "kept.las#records",
+            "kept.las#header:global_encoding",
+            "kept.las#header:number_of_vlrs",
+            "kept.las#header:offset_to_point_data"
+          ]
+        },
+        {
+          "ids": [
+            "V93"
+          ],
+          "touches": "the version, LAS 1.2 in lasR and 1.4 in lasr-rs, which defines extra bytes, and with it the header size and the offset to the point data",
+          "fields": [
+            "kept.las#header:version",
+            "kept.las#header:header_size",
+            "kept.las#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_one_point",
@@ -3113,7 +3198,20 @@
       "expect": {
         "outcome": "ok"
       },
-      "deviations": []
+      "deviations": [
+        {
+          "ids": [
+            "V25"
+          ],
+          "touches": "the WKT record lasR adds, and with it bit 4 of the global encoding, the number of records and the offset to the point data",
+          "fields": [
+            "normalized.laz#records",
+            "normalized.laz#header:global_encoding",
+            "normalized.laz#header:number_of_vlrs",
+            "normalized.laz#header:offset_to_point_data"
+          ]
+        }
+      ]
     },
     {
       "id": "normalize_two_points",

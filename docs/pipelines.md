@@ -917,35 +917,59 @@ gives, on two tiles without a CRS:
 
 ### `transform_with`
 
-Gives the points heights above the ground, from the raster of an earlier
-[`rasterize`](#rasterize) or [`load_raster`](#load_raster), or moves them by the
-matrix of a [`load_matrix`](#load_matrix).
+Gives the points heights above the ground, from the triangles of an earlier
+[`triangulate`](#triangulate) or the raster of a [`rasterize`](#rasterize) or
+[`load_raster`](#load_raster), or moves them by the matrix of a
+[`load_matrix`](#load_matrix).
 
 | Key | Default | Meaning |
 |---|---|---|
-| `connect` | required | The `uid` of the stage that has the raster or the matrix |
-| `operator` | `-` | What is done with the value of the raster at a point: `-` takes it from Z, `+` adds it to Z, `=` stores it as it is |
+| `connect` | required | The `uid` of the stage that has the triangles, the raster or the matrix |
+| `operator` | `-` | What is done with the value of the triangles or the raster at a point: `-` takes it from Z, `+` adds it to Z, `=` stores it as it is |
 | `store_in_attribute` | none | The attribute that takes the result, which `=` needs; without it Z does |
-| `bilinear` | `true` | The value between the centres of the four cells around the point; with `false`, that of its own cell |
+| `bilinear` | `true` | Of a raster: the value between the centres of the four cells around the point; with `false`, that of its own cell |
 
 The last three are without effect on a matrix. The stage needs a reader before
 it.
 
-With a raster, the attribute must be there, such as from an
+With triangles or a raster, the attribute must be there, such as from an
 [`add_attribute`](#add_attribute), and be an `int` or a `double`. An `int` whose
 scale is 1 takes the scale of Z, so that it holds more than whole metres. Of a
-raster with several bands the first counts. A raster that `rasterize` made before
-a matrix moved the points is an error: it lies where they were.
+raster with several bands the first counts. Triangles or a raster that were made
+before a matrix moved the points are an error: they lie where the points were.
+
+With triangles, a point takes the value between the corners of its triangle, and
+outside all of them that of the nearest corner. One point to triangulate is
+therefore enough for a chunk. In a hole that `max_edge` leaves there is no value.
 
 A point beside the raster, or in a cell without data, takes the value of the
 nearest cell that has one. In a run of several chunks that cell can be beyond
-what the chunk read: a warning then counts the points whose value is not sure,
-and a larger `buffer` makes them fewer. When there is no value at all, `-` and
-`+` delete the points, with a warning, and `=` leaves them as they are.
+what the chunk read, as can points that would change its triangles: a warning
+then counts the points whose value is not sure, and a larger `buffer` makes them
+fewer.
+
+A point without a value is deleted by `-` and `+`, with a warning, and left as
+it is by `=`.
 
 With a matrix, the new coordinates are rounded to the step of the file. After one
 that tilts, or that `check` of `load_matrix` let pass, no stage that looks at
 neighbours can follow, unless the run has one chunk.
+
+This gives the points their heights above the ground, by the triangles of the
+ground points. One chunk takes all points, as these tiles are far apart:
+
+```json
+{
+  "pipeline": [
+    {"algoname": "build_catalog", "files": "tiles/", "chunk": 1000},
+    {"algoname": "reader"},
+    {"algoname": "triangulate", "uid": "ground", "max_edge": 0,
+     "use_attribute": "Z", "filter": "Classification == 2"},
+    {"algoname": "transform_with", "connect": "ground"},
+    {"algoname": "write_las", "output": "above.laz"}
+  ]
+}
+```
 
 This makes a model of the ground and takes it from the heights, without writing
 the model. One chunk takes all points, as these tiles are far apart:
@@ -1000,13 +1024,15 @@ This turns the points by 90 degrees around the origin and shifts them:
 
 Unlike lasR: a chunk reads the cells of the raster that it needs beyond its
 points, so that heights at its edge are right; what is deleted or not sure is
-told; and coordinates moved by a matrix are rounded, not cut off.
+told; a chunk with one or two points to triangulate has heights, where lasR
+deletes its points; and coordinates moved by a matrix are rounded, not cut off.
 
 ### `triangulate`
 
 Joins the points of a chunk to triangles (a Delaunay triangulation), between
 whose corners a later stage reads heights or another value. By itself it gives
-nothing: [`rasterize`](#rasterize) with `connect` makes a raster of it.
+nothing: [`rasterize`](#rasterize) with `connect` makes a raster of it, and
+[`transform_with`](#transform_with) gives the points heights above it.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -1184,7 +1210,6 @@ that names the stage.
 
 | Stages | State |
 |---|---|
-| `transform_with` a triangulation | planned, phase 3 |
 | `classify_with_ivf`, `classify_with_ptd`, `filter_grid`, `focal`, `pit_fill`, `sampling_pixel`, `sampling_poisson`, `sampling_voxel`, `sort`, `spikefree` | planned, phase 3 |
 | `hulls`, `local_maximum`, `neighborhood_metrics`, `region_growing`, `svd` | planned, phase 4 |
 | `write_cog`, `write_lax`, and `write_las` to a `.copc.laz` file | phase 5 |

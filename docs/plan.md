@@ -856,14 +856,11 @@ What P2a-8b leaves to the parts after it. `run` in `crates/lasr-cli/src/run.rs`
 gives the order of a run and why:
 
 - P2b-1. `crates/lasr-cli/tests/run.rs` runs the corpus through the program, and
-  leaves out a case that is refused with `does not run this stage yet`. A new
+  leaves out a case that is refused with `is planned for phase 3`. A new
   stage brings its cases in: raise `LEAST` and `LEAST_LARGE` there, and name the
   stage in the README. It compares the result, and the point records of the
   files, but for those whose points a deviation names, which are for the tests of
   the engine: `lasr-cli` may not use `lasr-io` (AR-1).
-- The last stage that is refused. `lasr plan` makes the stages through
-  `Outlook`, where one that is not built is a warning, with its memory not
-  counted. Once every stage is built, `Making::looks` goes.
 - Later, small and rare. A log, a timings or a progress file that is a pipe holds
   the run once the pipe is full and its reader, still there, reads no more, also
   against `SIGTERM`: the engine waits in the write, and only the second Ctrl-C

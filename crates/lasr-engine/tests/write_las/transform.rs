@@ -1,5 +1,5 @@
-//! The cases of the corpus with `transform_with` a raster (ST-13), against the points that
-//! lasR wrote.
+//! The cases of the corpus with `transform_with` a raster or a triangulation (ST-13),
+//! against the points that lasR wrote.
 
 use std::sync::Arc;
 
@@ -11,8 +11,20 @@ use super::engine::{On, on_engine};
 use super::run::{Dir, data, placed};
 use super::{files, golden};
 
-/// The cases, the files of points that they write, and parts of what is told.
-const CASES: &[(&str, &str, &[&str])] = &[
+/// A case, the file of points that it writes, and parts of what is told.
+type Case = (&'static str, &'static str, &'static [&'static str]);
+
+/// Those over the fixtures of the repository.
+const SMALL: &[Case] = &[
+    ("normalize_collinear", "line.las", &[]),
+    (
+        "normalize_no_ground",
+        "kept.las",
+        &["no point to triangulate"],
+    ),
+];
+
+const CASES: &[Case] = &[
     ("load_raster_band", "band.laz", &[]),
     ("load_raster_dtm", "loaded.laz", &[]),
     // Triangles at the edge of the query, which points beyond could change.
@@ -23,6 +35,11 @@ const CASES: &[(&str, &str, &[&str])] = &[
     ),
     ("normalize_raster_chunks", "strip.laz", &[]),
     ("normalize_raster_nearest", "normalized_nearest.laz", &[]),
+    ("normalize_add", "added.laz", &[]),
+    ("normalize_attribute", "hag.laz", &[]),
+    ("normalize_bcts_chunks", "strip.laz", &[]),
+    ("normalize_max_edge", "normalized_max_edge.laz", &[]),
+    ("normalize_topography", "normalized.laz", &[]),
 ];
 
 /// How many values differ by V330, near the edge of the query, beyond which lasR reads no
@@ -49,13 +66,22 @@ fn document(id: &str, out: &Dir) -> Value {
     document
 }
 
-/// Each case with one thread and with several, which write the same bytes.
+#[test]
+fn points_as_lasr_wrote_them() {
+    check(SMALL);
+}
+
 #[test]
 #[ignore = "needs the data directory LASR_RS_DATA"]
 fn large_fixtures_points_as_lasr_wrote_them() {
     data().expect("LASR_RS_DATA");
+    check(CASES);
+}
+
+/// Each case with one thread and with several, which write the same bytes.
+fn check(cases: &[Case]) {
     let mut problems = Vec::new();
-    for (id, name, expected) in CASES {
+    for (id, name, expected) in cases {
         let case = golden::Manifest::load().case(id);
         let mut first: Option<Vec<u8>> = None;
         for threads in [8, 1] {

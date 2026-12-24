@@ -5432,7 +5432,8 @@ the filters of cells, whose needs are in their own requirements.
   exactly, without aliases, as in lasR. The value is rounded and clamped to the
   storage type, as in ST-4. A point outside the triangulation
   takes the value of the nearest vertex, or of the nearest cell that has one
-  (D250), of equally near ones that of the smaller X, then Y (D287), and so does
+  (D250), of equally near ones that of the smaller X, then Y (D287; where chunks
+  store X and Y with other scales or offsets, rounding decides), and so does
   every point of a chunk that has a ground point but no triangulation (V336); in
   a hole that `max_edge` leaves it has no value. Points that are not sure
   (ST-11) are counted in a warning; with a raster, a point
@@ -9063,7 +9064,7 @@ P3b-5a, `transform_with` a raster (2026-12-24):
   rounded to `f32`, what an infinity in a raster does, and what a point beside
   the raster or the window of its chunk gets.
 - Where the value of a point comes from is behind a trait of the engine; the
-  triangulation (P3b-5) becomes another source behind it.
+  triangulation (P3b-5b) is another source behind it.
 - `tests/golden/transform_with`: 20 runs of lasR's stage over rasters with holes,
   beside a plain look at every cell. Of 46,779 points 3 differ between the two,
   each as near to one cell as to another (D287). The corpus cases
@@ -9075,3 +9076,12 @@ P3b-5a, `transform_with` a raster (2026-12-24):
   With a buffer of 5 lasR has ours in the first, and with one of 24 in the second
   but for one, by a step of the file (run in the reference image).
 - New: V400 and V401.
+
+P3b-5b, `transform_with` a triangulation (2026-12-24):
+
+- The value of a triangulation at every point (`Heights`): in a triangle, in a
+  hole of `max_edge` none, and outside that of the nearest vertex that has a
+  finite value, found in a tree of the vertices. ST-13 says what decides between
+  equally near ones where chunks store X and Y differently.
+- The nine corpus cases of a triangulation give lasR's points, but for V336. Their
+  entries name the headers that differ, by V25, V49 and V93.

@@ -20,11 +20,11 @@ use std::time::{Duration, Instant};
 use running::Running;
 use serde_json::Value;
 
-/// The engine does not run a stage yet, or no phase before the third has it.
-const NOT_YET: [&str; 2] = ["does not run this stage yet", "is planned for phase 3"];
+/// No phase before the third has the stage.
+const NOT_YET: &str = "is planned for phase 3";
 /// The cases that run when this was written, and the files whose points are compared:
 /// that none of them is lost.
-const LEAST: (usize, usize) = (145, 21);
+const LEAST: (usize, usize) = (149, 23);
 const LEAST_LARGE: (usize, usize) = (96, 12);
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
@@ -272,7 +272,7 @@ impl Case<'_> {
         let pipeline = scratch.at("p.json");
         fs::write(&pipeline, text).unwrap();
         let (status, printed, error) = run(&["run", &pipeline, "--no-progress"]);
-        if NOT_YET.iter().any(|text| error.contains(text)) {
+        if error.contains(NOT_YET) {
             assert_eq!((status, printed.as_str()), (Some(2), ""), "{id}: {error}");
             return None;
         }
