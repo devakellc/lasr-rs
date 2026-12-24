@@ -18,15 +18,15 @@ use super::tiff::Tiff;
 
 /// How a run goes.
 #[derive(Clone, Copy, Debug)]
-struct Way {
-    threads: usize,
-    budget: u64,
-    keep_going: bool,
+pub struct Way {
+    pub threads: usize,
+    pub budget: u64,
+    pub keep_going: bool,
 }
 
 /// Of one thread and of several, with chunks that merge as they stream and at their
 /// ends, and with a store that has all it needs and one that has the least.
-const WAYS: [Way; 4] = [
+pub const WAYS: [Way; 4] = [
     Way {
         threads: 1,
         budget: 1 << 32,
@@ -50,7 +50,7 @@ const WAYS: [Way; 4] = [
 ];
 
 /// What a raster file holds.
-fn image(bytes: &[u8]) -> Image {
+pub fn image(bytes: &[u8]) -> Image {
     let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
     let tiff = Tiff::open(bytes.len() as u64, &read);
     let text = tiff.text(42112);
@@ -68,26 +68,26 @@ fn image(bytes: &[u8]) -> Image {
 }
 
 /// How a run ended, what it warned of, and the files that it left.
-struct Made {
-    ended: Ended,
-    warnings: Vec<String>,
-    files: BTreeMap<String, Vec<u8>>,
+pub struct Made {
+    pub ended: Ended,
+    pub warnings: Vec<String>,
+    pub files: BTreeMap<String, Vec<u8>>,
 }
 
 impl Made {
-    fn well(self) -> Self {
+    pub fn well(self) -> Self {
         assert_eq!(self.ended.message, None);
         assert_eq!(self.ended.failed.len(), 0);
         self
     }
 
-    fn image(&self, name: &str) -> Image {
+    pub fn image(&self, name: &str) -> Image {
         let names: Vec<_> = self.files.keys().collect();
         image(self.files.get(name).unwrap_or_else(|| panic!("{names:?}")))
     }
 
     /// The names that each `rasterize` gives in the result.
-    fn results(&self, dir: &Dir) -> Vec<Vec<String>> {
+    pub fn results(&self, dir: &Dir) -> Vec<Vec<String>> {
         let results = self.ended.results.iter().filter_map(|result| match result {
             StageResult::Rasterize(names) => Some(names),
             _ => None,
@@ -112,7 +112,7 @@ fn files_of(dir: &Dir) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
+pub fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)) -> Made {
     let input = Input::of(text.as_bytes());
     let plan = input.plan();
     let engine = Engine::new(&plan).unwrap_or_else(|e| panic!("{e}"));
@@ -138,7 +138,7 @@ fn made(text: &str, dir: &Dir, way: Way, interrupted: &(dyn Fn() -> bool + Sync)
 }
 
 /// The two that differ most, for the many cases of a test that has to be fast.
-const FAR: [Way; 2] = [WAYS[0], WAYS[3]];
+pub const FAR: [Way; 2] = [WAYS[0], WAYS[3]];
 
 fn in_two_ways(text: &dyn Fn(&Dir) -> String) -> Made {
     in_ways(&FAR, text)
@@ -641,13 +641,30 @@ fn chunks_that_are_stopped_give_no_raster() {
     assert_eq!(of("a.tif", 0.0, 1.0), []);
 }
 
+/// A name that GDAL would read as the text of a VRT (IO-58).
+#[cfg(unix)]
+#[test]
+fn a_vrt_whose_files_gdal_would_not_find_is_refused_before_the_run() {
+    for name in ["a<VRTDataset.vrt", "a<VRTDataset/a.vrt"] {
+        let dir = Dir::new();
+        let stage = json!({"algoname": "rasterize", "res": 5, "window": 5,
+            "method": ["max"], "output": dir.text(name)});
+        let input = Input::new(&super::made::tiles(), &json!({}), &json!([stage]));
+        let refused = Engine::new(&input.plan()).err().unwrap().to_string();
+        assert!(refused.contains("needs another name"), "{refused}");
+        assert!(dir.names().is_empty());
+    }
+}
+
 /// What can be known before the run is refused before it.
 #[test]
 fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
     for (name, res, why) in [
         ("a.tif", 1e-7, "cells"),
         ("*_a.tif", 1e-7, "cells"),
-        ("a.vrt", 5.0, ".vrt"),
+        ("a.vrt", 1e-7, "cells"),
+        ("*_a.vrt", 5.0, "no tag"),
+        ("{XMIN}.VRT", 5.0, "no tag"),
         ("a.asc", 5.0, ".tif"),
         ("a", 5.0, ".tif"),
     ] {
@@ -655,7 +672,11 @@ fn a_raster_that_cannot_be_written_is_refused_before_the_run() {
         let stage = json!({"algoname": "rasterize", "res": res, "window": res,
             "method": ["max"], "output": dir.text(name)});
         let input = Input::new(&super::made::tiles(), &json!({}), &json!([stage]));
-        let refused = Engine::new(&input.plan()).err().unwrap().to_string();
+        // The names of files are looked at with the plan, the rest with the stages.
+        let refused = match input.try_plan() {
+            Ok(plan) => Engine::new(&plan).err().unwrap().to_string(),
+            Err(error) => error.to_string(),
+        };
         assert!(
             refused.contains("rasterize") && refused.contains(why),
             "{refused}"

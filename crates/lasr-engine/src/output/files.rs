@@ -319,6 +319,26 @@ impl OutputFile {
         self.file()?.set_len(bytes)
     }
 
+    /// Sends what was written to the disk and closes the file, which waits for its name:
+    /// a run may have more of them than a process may have open. Waits for the disk, as
+    /// [`commit`](Self::commit) then does not.
+    ///
+    /// # Errors
+    ///
+    /// What the system refuses, such as bytes that do not reach a full disk.
+    pub fn close(&mut self) -> Result<(), OutputError> {
+        let Some(file) = self.file.take() else {
+            return Ok(());
+        };
+        // A network disk says only here that it is full, and without it a
+        // power cut could leave an empty file under the name (D205).
+        synced(&file).map_err(|error| OutputError::File {
+            doing: "write",
+            name: printable(self.output.name()).into_owned(),
+            error,
+        })
+    }
+
     /// Ends the file: what was written goes to the disk, and the file takes its
     /// name, in the place of a file that has it already, whose mode it takes on
     /// Unix, though not its owner nor its access lists. Waits for the disk: not for a thread of the pool (EN-19).
@@ -328,17 +348,13 @@ impl OutputFile {
     /// What the system refuses, such as bytes that do not reach a full disk;
     /// a run that has ended. The file that was there is then still there.
     pub fn commit(mut self) -> Result<(), OutputError> {
+        self.close()?;
         let name = printable(self.output.name()).into_owned();
         let failed = |doing, error| OutputError::File {
             doing,
             name: name.clone(),
             error,
         };
-        if let Some(file) = self.file.take() {
-            // A network disk says only here that it is full, and without it a
-            // power cut could leave an empty file under the name (D205).
-            synced(&file).map_err(|e| failed("write", e))?;
-        }
         #[cfg(unix)]
         if let Ok(replaced) = fs::metadata(self.output.target()) {
             use std::os::unix::fs::PermissionsExt;

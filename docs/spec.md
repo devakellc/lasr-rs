@@ -3542,6 +3542,28 @@ decoded once per run even with buffers, saves little (OQ-9).
   database of the reference image. A CRS of user-defined keys is left out, with
   a warning. Files whose grids are not whole cells apart, and a VRT of more than
   2,147,483,647 columns or rows, are errors.
+
+  The extension may be in capitals. A run has one VRT, so that its name can hold
+  no tag (EN-34), as in lasR. The files lie beside the name that the user gave.
+  When that name is a link, the VRT is written where the link leads (EN-36), and
+  names its files from there, which is where GDAL looks for them (run on GDAL
+  3.8.4). What of this is wrong is found before the run (EN-10).
+
+  The VRT and its files are one output: all of them are claimed (EN-35), and they
+  get their names together when the run ends, the files in the order of the
+  chunks and the VRT last (OQ-319). A run that fails or is stopped leaves none of
+  them, and an older VRT with its own files. The files are renamed one after the
+  other: who opens an older VRT of the same name in that moment can see new files
+  through it, but no VRT ever names a file that is not there. An older file that
+  the new VRT does not list, as of a chunk that is no more, stays: nothing says
+  whose it is. What lies beside the VRT and its files goes as IO-56 says.
+
+  A chunk that failed in a run that keeps going has no file, and the VRT lists
+  those of the others: it shows no data there, may be smaller for it, and a
+  warning says so (OQ-318). It lists none for a chunk that was stopped before the
+  stage (EN-47), nor for one whose core region is empty (EN-46). Without any file
+  there is no VRT, and an earlier one stays, with a warning unless all chunks
+  were stopped.
 - **IO-59.** `load_raster` reads single-band GeoTIFF files, with strips or
   tiles, uncompressed or with Deflate, LZW or ZSTD (lasR's own rasters are
   ZSTD), with or without predictor, classic or BigTIFF. A tile or strip of
@@ -4211,17 +4233,19 @@ pub trait Execute: Sync {
   checked before reading. A spill file is made before anything is read (EN-10).
   They lose their name as they are created or, on Windows, when they are closed,
   so that nothing is left of them however the program ends. A per-chunk file is
-  committed when its chunk completes; a merged file at the end of the run.
+  committed when its chunk completes; a merged file, and a VRT with its files
+  (IO-58), at the end of the run.
 - **EN-38.** Merged outputs are assembled in chunk order: points and features
   are appended in that order (EN-30); raster cells follow DM-32.
 - **EN-39.** After a failure or a cancellation, committed per-chunk files stay
   and everything uncommitted is removed, with the directories that were created
   and are empty, unless the user asks to keep partial outputs, which are then
   left under their temporary names. Once the run has ended, nothing is created
-  or committed. A process that is killed (`kill -9`) removes nothing: its `.part`
-  files stay, and the directories it created, but no scratch file, and no
-  incomplete file under a final name. No later run removes a `.part` file, since
-  another run may be writing it.
+  or committed. A process that is killed (`kill -9`) removes nothing: its
+  `.part` files stay, and the directories it created, but no scratch file, and
+  no incomplete file under a final name. The files that a VRT lists are
+  per-chunk files that are committed at the end of the run, with it (IO-58). No
+  later run removes a `.part` file, since another run may be writing it.
 
 ### 6.8 Determinism
 
@@ -5910,6 +5934,7 @@ v0.23 did not change how lasR reads EPT tiles.
 | V335 | `classify_with_ptd` never classifies its first seed, the westernmost: the lists of ground and outliers start one vertex too late (`get_ground_fid`, `get_spikes_fid`, read). Of 100 points on almost level ground, each a seed, 99 became ground, and the one left out was the westernmost, with `max_iter` 0 and 50 (run in the reference image) | It is classified like the others (ST-19); comparisons with lasR name the point | Defect |
 | V336 | Without a triangulation, `transform_with` with `-` deletes every point of the chunk when fewer than three points are ground, though one or two have a height; when all ground points lie on one line it kept all 500 points of a test (run in the reference image) | With one ground point or more every point takes the value of the nearest, with the warning of ST-11; with none they are deleted as in lasR, with a warning that names the chunk and counts them (ST-13) | A few ground points are better than none, and no loss is silent |
 | V353 | GDAL takes the format of a raster from the extension of its name (`GDALdataset::create_file`): `.img`, `.asc` and many more, and an unknown one ends the run | GeoTIFF for `.tif` and `.tiff`, a VRT for `.vrt`; anything else is refused before the run (ST-8) | The other formats need GDAL |
+| V354 | The files that a VRT lists appear under their names as the chunks are done, and the VRT at the end (`StageRaster::set_chunk`, `finalize`, read). A run that fails leaves new files beside an older VRT, or without one; one without any file ends with an error | All get their names together when the run ends; without any file no VRT is written (IO-58) | An older VRT never shows a part of a new run |
 
 A behaviour of lasR that looks like a defect and is not listed here is
 reproduced, and raised as an open question, not silently changed.
@@ -6143,6 +6168,8 @@ they stay cheap:
 | OQ-315 | The raster of a run whose every chunk `stop_if` stopped before the stage. EN-46 writes the raster of a run without a point, all no-data; EN-47 says that a stopped chunk gives nothing and that EN-46 does not apply to it. Options: (a) no file, as `write_las` (ST-9): built; (b) a raster of no-data on the grid of DM-27. Recommendation: (a). Answered on 2026-12-24 (D317): (a) | Answered; built |
 | OQ-316 | The extension of a raster that is no `.vrt`. Options: (a) only `.tif` and `.tiff`, anything else refused before the run: built; (b) a GeoTIFF under any name, with a warning. GDAL reads such a file whatever its name, but a pipeline made for lasR meant another format. Recommendation: (a). Answered on 2026-12-24 (D318): (a) | Answered; built |
 | OQ-317 | A run with `--keep-going` in which chunks failed and no other gave a raster a value. Options: (a) as OQ-199 for `write_las`: no file, an earlier one stays, and a warning: built; (b) a raster of no-data, which cannot be told from one of a place without points. Recommendation: (a). Answered on 2026-12-24 (D319): (a) | Answered; built |
+| OQ-318 | The VRT of a run with `--keep-going` in which some chunks failed. Options: (a) it lists the files of the other chunks, and a warning says that it shows no data where chunks failed: built, as a merged raster holds the values of the others (D319); (b) no VRT, and the files of the others without one; (c) neither. An older file of a failed chunk stays under its name in each, and is not listed. Recommendation: (a) | Open; built as (a) |
+| OQ-319 | When the files that a VRT lists get their names. Options: (a) with the VRT, when the run ends: built. An older VRT stays whole when the run fails, but a run that is stopped after hours leaves none of its files, and until the end there is room for both on the disk; (b) each when its chunk ends, as other files of chunks (EN-37): a run that is stopped leaves what is done, and an older VRT of the same name then shows old and new files together. Recommendation: (a); who wants to keep what is done can ask for `*_<stem>.tif` | Open; built as (a) |
 
 ## 15. References
 
@@ -8192,3 +8219,10 @@ P2b-1b, `rasterize` on the engine (2026-12-24):
 - EN-12 and EN-27 are built: the estimate of a chunk counts the cells of its
   rasters, and with `--keep-going` those that a streaming chunk gathers.
 - New: V353, OQ-315 to OQ-317.
+
+P2b-3, the `.vrt` output of `rasterize` (2026-12-24):
+
+- IO-58 says that a VRT and its files are one output, what happens to it when
+  chunks fail or are stopped, what an older one leaves, and how the files are
+  named when the VRT is a link. EN-37 and EN-39 name the exception.
+- New: V354, OQ-318 and OQ-319.

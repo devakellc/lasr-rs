@@ -236,3 +236,95 @@ impl<'a> Tiff<'a> {
         Some(words.flat_map(|&v| (v as u16).to_le_bytes()).collect())
     }
 }
+
+/// A VRT as lasr-rs writes it, one element to a line. The rasters that it lists are
+/// read by who asks for its cells.
+pub struct Vrt {
+    pub ncols: usize,
+    pub nrows: usize,
+    /// The west edge, the north edge and the resolution.
+    pub origin: [f64; 3],
+    pub bands: Vec<VrtBand>,
+}
+
+pub struct VrtBand {
+    pub name: String,
+    /// The names of the files from the directory of the VRT, each with the row and the
+    /// column of its first cell.
+    pub files: Vec<(String, [usize; 2])>,
+}
+
+impl Vrt {
+    pub fn parse(text: &str) -> Self {
+        fn after<'t>(line: &'t str, start: &str, end: &str) -> Option<&'t str> {
+            let rest = &line[line.find(start)? + start.len()..];
+            Some(&rest[..rest.find(end)?])
+        }
+        let number = |line: &str, name: &str| {
+            let of = after(line, &format!(" {name}=\""), "\"").unwrap();
+            of.parse::<usize>().unwrap()
+        };
+        let mut lines = text.lines();
+        let head = lines.next().unwrap();
+        let mut vrt = Self {
+            ncols: number(head, "rasterXSize"),
+            nrows: number(head, "rasterYSize"),
+            origin: [0.0; 3],
+            bands: Vec::new(),
+        };
+        for line in lines {
+            if let Some(numbers) = after(line, "<GeoTransform>", "<") {
+                let of: Vec<f64> = numbers.split(", ").map(|n| n.parse().unwrap()).collect();
+                assert_eq!([of[1], 0.0, 0.0], [-of[5], of[2], of[4]]);
+                vrt.origin = [of[0], of[3], of[1]];
+            } else if line.contains("<VRTRasterBand") {
+                assert_eq!(number(line, "band"), vrt.bands.len() + 1);
+                vrt.bands.push(VrtBand {
+                    name: String::new(),
+                    files: Vec::new(),
+                });
+            }
+            let Some(band) = vrt.bands.last_mut() else {
+                continue;
+            };
+            if let Some(name) = after(line, "<Description>", "</") {
+                band.name = name.to_owned();
+            } else if let Some(name) = after(line, "<SourceFilename relativeToVRT=\"1\">", "</") {
+                let name = ["&lt;<", "&gt;>", "&quot;\"", "&#32; ", "&amp;&"]
+                    .iter()
+                    .fold(name.to_owned(), |name, of| {
+                        let (escaped, plain) = of.split_at(of.len() - 1);
+                        name.replace(escaped, plain)
+                    });
+                band.files.push((name, [0; 2]));
+            } else if line.contains("<DstRect ") {
+                let at = ["yOff", "xOff"].map(|name| number(line, name));
+                band.files.last_mut().unwrap().1 = at;
+            }
+        }
+        vrt
+    }
+
+    /// The cells of a band, row by row: where files overlap the last that has a value.
+    /// `read` gives the bytes of a file by its name.
+    pub fn band(&self, band: usize, read: &dyn Fn(&str) -> Vec<u8>) -> Vec<f32> {
+        let mut cells = vec![-9999.0; self.ncols * self.nrows];
+        for (name, [row, col]) in &self.bands[band].files {
+            let bytes = read(name);
+            let part = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
+            let tiff = Tiff::open(bytes.len() as u64, &part);
+            let [west, north, res] = tiff.origin();
+            assert_eq!(res, self.origin[2]);
+            let near = |a: f64, b: f64| (a - b).abs() < 0.01 * res;
+            assert!(near(west, self.origin[0] + *col as f64 * res), "{name}");
+            assert!(near(north, self.origin[1] - *row as f64 * res), "{name}");
+            for (i, value) in tiff.band(band).into_iter().enumerate() {
+                if value != -9999.0 {
+                    let (r, c) = (i / tiff.ncols, i % tiff.ncols);
+                    cells[(row + r) * self.ncols + col + c] = value;
+                }
+            }
+        }
+        cells
+    }
+}

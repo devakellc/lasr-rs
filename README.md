@@ -14,8 +14,9 @@ queries and flags, those that filter points or stop (`filter`, `stop_if`), that
 change attributes or the CRS (`edit_attribute`, `add_attribute`,
 `remove_attribute`, `keep_attributes`, `add_rgb`, `remove_rgb`, `set_crs`), and
 `summarise`, `rasterize`, `info` and `nothing`. A raster is a GeoTIFF, one for the
-run or one for each chunk; a `.vrt` is not written yet. A pipeline with another
-stage is refused before anything is read.
+run or one for each chunk, and an output that ends in `.vrt` is a VRT that shows
+those of the chunks as one. A pipeline with another stage is refused before
+anything is read.
 
 ```sh
 lasr info tiles/ --json

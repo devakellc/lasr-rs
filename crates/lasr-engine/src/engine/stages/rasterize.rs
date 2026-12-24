@@ -1,14 +1,15 @@
-//! `rasterize` (ST-8): one raster for the run, or one for each chunk.
+//! `rasterize` (ST-8): one raster for the run, or one for each chunk, which a VRT may
+//! show as one (IO-58).
 
 use std::error::Error as StdError;
-use std::io;
-use std::path::{Path, PathBuf};
+use std::io::{self, BufWriter};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use lasr_algo::StageFilter;
 use lasr_core::{Crs, Grid, PointCloud, ReadTiles, Tile};
 use lasr_io::Location;
-use lasr_io::geotiff::{GeoTiffPlan, remove_beside};
+use lasr_io::geotiff::{GeoTiffPlan, VrtPlan, remove_beside};
 
 use crate::engine::{Execute, Needs, RunKind, Setup, StageChunk, StageRun};
 use crate::output::{OutputError, OutputFile, OutputFiles, OutputPath};
@@ -31,8 +32,6 @@ pub(super) struct Rasterize<'p, 'c> {
     filter: Option<&'c StageFilter>,
     metrics: Metrics,
     crs: Option<Crs>,
-    /// Whether the CRS goes into a file beside each raster.
-    has_aux: bool,
     keep_going: bool,
     /// The memory of the store of the run.
     limit: u64,
@@ -49,7 +48,16 @@ enum To {
         aux: Vec<Option<OutputPath>>,
         /// What the largest file takes to be written, as a plan.
         largest: Option<Box<GeoTiffPlan>>,
+        vrt: Option<Mosaic>,
     },
+}
+
+/// The VRT that lists the files of the chunks.
+struct Mosaic {
+    path: OutputPath,
+    /// The path from its directory to that of the files, with a `/` at the end unless
+    /// they are one.
+    dir: String,
 }
 
 /// The raster of the run.
@@ -86,14 +94,13 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         };
         let extension = Path::new(output).extension();
         let ends = |with: &str| extension.is_some_and(|end| end.eq_ignore_ascii_case(with));
-        if ends("vrt") {
-            let reason = "this version of lasr-rs does not run this stage yet for a .vrt output";
-            return Err(reason.into());
-        }
-        if !ends("tif") && !ends("tiff") {
+        if !ends("tif") && !ends("tiff") && !ends("vrt") {
             // GDAL takes the format from it for lasR (OQ-316).
             let output = printable(output);
-            let reason = format!("a raster is a GeoTIFF, so '{output}' must end in .tif or .tiff");
+            let reason = format!(
+                "a raster is a GeoTIFF, so '{output}' must end in .tif or .tiff, or \
+                 in .vrt for a VRT of one for each chunk"
+            );
             return Err(reason.into());
         }
         let streams = setup.description().streams();
@@ -106,10 +113,8 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         let crs = setup.crs()?;
         let owner = setup.name().to_string();
         let chunks = plan.chunks();
-        let mut has_aux = false;
         let mut planned = |path: &OutputPath, grid: &Grid| -> Result<_, Refusal> {
             let file = file_of(path, grid, &metrics, crs.as_ref())?;
-            has_aux = file.aux_xml().is_some();
             for warning in file.warnings() {
                 let warning = warning.to_string();
                 if !warnings.contains(&warning) {
@@ -142,14 +147,19 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             let mut largest: Option<(u64, OutputPath, Grid)> = None;
             let files = || {
                 chunks.iter().filter_map(|chunk| {
-                    let path = plan.outputs().of_chunk(index, chunk.place())?;
+                    let path = plan.outputs().of(index, chunk.place())?;
                     Some((chunk, path))
                 })
             };
+            let vrt = plan.outputs().vrt(index);
+            let mut listed: Vec<(Grid, &OutputPath)> = Vec::new();
             for (chunk, path) in files() {
                 let Some(grid) = cells.grid(&chunk)? else {
                     continue;
                 };
+                if vrt.is_some() {
+                    listed.push((grid, path));
+                }
                 let side = grid.ncols().max(grid.nrows());
                 let tiles = u64::from(grid.tile_rows()) * u64::from(grid.tile_cols());
                 if widest.as_ref().is_none_or(|(most, ..)| side > *most) {
@@ -176,10 +186,25 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                     aux[chunk.place()] = Some(claims.claim_beside(&owner, path, AUX)?);
                 }
             }
+            let vrt = vrt.map(|path| -> Result<_, Refusal> {
+                let vrt = Mosaic::new(path)?;
+                if listed.is_empty() {
+                    return Ok(vrt);
+                }
+                let shown = vrt_of(path, listed.iter().map(|(g, _)| g), &metrics, crs.as_ref())?;
+                // GDAL would read the VRT itself so as well.
+                shown.check_name(path.name())?;
+                for (_, file) in &listed {
+                    shown.check_name(&vrt.name_of(file)?)?;
+                }
+                warnings.extend(shown.warnings().iter().map(ToString::to_string));
+                Ok(vrt)
+            });
             To::Chunks {
                 cells,
                 aux,
                 largest: largest.map(Box::new),
+                vrt: vrt.transpose()?,
             }
         };
         Ok(Some(Self {
@@ -187,7 +212,6 @@ impl<'p, 'c> Rasterize<'p, 'c> {
             filter: stage.filter().of_stage(),
             metrics,
             crs,
-            has_aux,
             keep_going: false,
             limit: 0,
             threads: 1,
@@ -260,11 +284,69 @@ impl<'p, 'c> Rasterize<'p, 'c> {
         Ok((Files { raster, aux }, summary.tiles))
     }
 
+    /// Writes the VRT of the files that the chunks made, under its temporary name.
+    fn write_vrt(
+        &self,
+        vrt: &Mosaic,
+        cells: &FileCells,
+        run: &StageRun<'_>,
+        sum: &mut Sum,
+    ) -> Result<(), Error> {
+        let shown = printable(vrt.path.name());
+        if sum.listed.is_empty() {
+            if sum.failed > 0 {
+                run.warn(format!(
+                    "{shown} was not written: it has no raster to show, and {} chunks failed; a \
+                     file that had the name before was left as it was",
+                    sum.failed
+                ));
+            } else if sum.chunks > 0 {
+                run.warn(format!(
+                    "{shown} was not written: no chunk has an area, and so none has a raster"
+                ));
+            }
+            return Ok(());
+        }
+        if sum.failed > 0 {
+            run.warn(format!(
+                "{shown} shows no data where {} chunks failed: it lists the rasters of the others \
+                 alone",
+                sum.failed
+            ));
+        }
+        let chunks = self.plan.chunks();
+        let mut grids = Vec::with_capacity(sum.listed.len());
+        let mut names = Vec::with_capacity(sum.listed.len());
+        for (place, files) in &sum.listed {
+            let chunk = chunks.get(*place);
+            let chunk = chunk.ok_or(Error::Misused("a chunk that the plan does not have"))?;
+            let grid = cells.grid(&chunk).map_err(|e| Error::Run(Box::new(e)))?;
+            grids.push(grid.ok_or(Error::Misused("a raster of a chunk without cells"))?);
+            names.push(vrt.name_of(files.raster.output())?);
+        }
+        let written = vrt_of(&vrt.path, &grids, &self.metrics, self.crs.as_ref());
+        let written = written.map_err(|error| Error::Run(Box::new(error)))?;
+        let raster = run.files().create(&vrt.path).map_err(of_output)?;
+        let mut raster = BufWriter::with_capacity(1 << 16, raster);
+        let of_run = |error| Error::Run(Box::new(error));
+        written.write(&names, &mut raster).map_err(of_run)?;
+        let raster = raster.into_inner().map_err(|error| {
+            of_output(OutputError::File {
+                doing: "write",
+                name: shown.clone().into_owned(),
+                error: error.into_error(),
+            })
+        })?;
+        sum.files = Some(Files { raster, aux: None });
+        Ok(())
+    }
+
     /// Gives a raster and the file beside it their names, and removes what the old
     /// raster left there (IO-56). Gives the name, and what could not be removed.
     fn commit_files(&self, files: Files) -> Result<(String, Vec<String>), Error> {
         let path = files.raster.output().clone();
         files.raster.commit().map_err(of_output)?;
+        let has_aux = files.aux.is_some();
         if let Some(aux) = files.aux {
             aux.commit().map_err(of_output)?;
         }
@@ -281,7 +363,7 @@ impl<'p, 'c> Rasterize<'p, 'c> {
                 let mut claims = claims.lock().unwrap_or_else(PoisonError::into_inner);
                 claims.holds(path)
             };
-            if let Err(error) = remove_beside(name, self.has_aux && number == 0, is_of_run) {
+            if let Err(error) = remove_beside(name, has_aux && number == 0, is_of_run) {
                 warnings.push(format!(
                     "{error}: it is of the raster that was replaced, and GDAL takes it for a part \
                      of the new one"
@@ -300,6 +382,83 @@ fn file_of(
 ) -> Result<GeoTiffPlan, lasr_io::Error> {
     let location = Location::Local(PathBuf::from(path.name()));
     GeoTiffPlan::new(&location, grid, metrics.names().iter().cloned(), crs)
+}
+
+fn vrt_of<'a>(
+    path: &OutputPath,
+    grids: impl IntoIterator<Item = &'a Grid, IntoIter: Clone>,
+    metrics: &Metrics,
+    crs: Option<&Crs>,
+) -> Result<VrtPlan, lasr_io::Error> {
+    let location = Location::Local(PathBuf::from(path.name()));
+    VrtPlan::new(&location, grids, metrics.names().iter().cloned(), crs)
+}
+
+impl Mosaic {
+    /// Its files are beside the name that the user gave. GDAL looks for them from where
+    /// that name leads when it is a link, and any program does from the VRT itself.
+    fn new(path: &OutputPath) -> Result<Self, Refusal> {
+        let given = Path::new(path.name());
+        let dir = if given.is_symlink() {
+            let of_files = match given.parent() {
+                Some(dir) if dir != Path::new("") => dir,
+                _ => Path::new("."),
+            };
+            let refused = |why: &str| {
+                let name = printable(path.name());
+                format!("the VRT '{name}' is a link, and {why}")
+            };
+            let of_files = of_files.canonicalize();
+            let of_files = of_files.map_err(|e| refused(&format!("its directory: {e}")))?;
+            let of_vrt = path.target().parent().unwrap_or(Path::new(""));
+            // Of a link that leads to no file yet, the directory may be missing too.
+            let of_vrt = of_vrt.canonicalize().unwrap_or_else(|_| of_vrt.to_owned());
+            relative(&of_vrt, &of_files).ok_or_else(|| {
+                refused("its files cannot be named from the directory that it leads to")
+            })?
+        } else {
+            String::new()
+        };
+        Ok(Self {
+            path: path.clone(),
+            dir,
+        })
+    }
+
+    /// How the VRT names one of its files.
+    fn name_of(&self, file: &OutputPath) -> Result<String, Error> {
+        let name = Path::new(file.name()).file_name().and_then(|n| n.to_str());
+        let name = name.ok_or(Error::Misused("a raster without a name"))?;
+        Ok(format!("{}{name}", self.dir))
+    }
+}
+
+/// The path from a directory to another, both without links, with a `/` after each of
+/// its parts; `None` where there is none or it is no text.
+fn relative(from: &Path, to: &Path) -> Option<String> {
+    let (mut from, mut to) = (from.components().peekable(), to.components().peekable());
+    let mut shared = 0;
+    while from.peek().is_some() && from.peek() == to.peek() {
+        from.next();
+        to.next();
+        shared += 1;
+    }
+    let mut path = String::new();
+    for part in from {
+        // Another drive, or no whole path.
+        if shared == 0 || !matches!(part, Component::Normal(_)) {
+            return None;
+        }
+        path += "../";
+    }
+    for part in to {
+        let Component::Normal(name) = part else {
+            return None;
+        };
+        path += name.to_str()?;
+        path += "/";
+    }
+    Some(path)
 }
 
 fn of_output(error: OutputError) -> Error {
@@ -340,6 +499,16 @@ impl ReadTiles for Checked<'_> {
 struct Files {
     raster: OutputFile,
     aux: Option<OutputFile>,
+}
+
+impl Files {
+    /// Leaves them to wait for their names, closed.
+    fn close(&mut self) -> Result<(), Error> {
+        self.raster.close().map_err(of_output)?;
+        self.aux
+            .as_mut()
+            .map_or(Ok(()), |aux| aux.close().map_err(of_output))
+    }
 }
 
 /// What a chunk holds for the raster of the run: no more than twice the smaller of its
@@ -399,6 +568,8 @@ pub(super) struct Made {
 pub(super) struct Sum {
     names: Vec<String>,
     files: Option<Files>,
+    /// Those that a VRT lists, by the places of their chunks, in order.
+    listed: Vec<(usize, Files)>,
     /// The chunks that came to the stage, and those of them that failed.
     chunks: u64,
     failed: u64,
@@ -427,8 +598,11 @@ impl Execute for Rasterize<'_, '_> {
                 run: merged.layout.memory(self.limit),
                 chunk: 0,
             },
-            To::Chunks { largest, .. } => Needs {
-                run: 0,
+            To::Chunks { largest, vrt, .. } => Needs {
+                // The names of the files that wait for the VRT.
+                run: vrt
+                    .as_ref()
+                    .map_or(0, |_| 1024 * self.plan.chunks().len() as u64),
                 chunk: largest.as_ref().map_or(0, |file| file.memory(2 * threads)),
             },
         }
@@ -515,7 +689,7 @@ impl Execute for Rasterize<'_, '_> {
             store,
             gathered,
         } = state;
-        let To::Chunks { aux, .. } = &self.to else {
+        let To::Chunks { aux, vrt, .. } = &self.to else {
             return Ok(Made {
                 gathered: cells.map(|cells| (cells, gathered)),
                 ..Made::default()
@@ -531,7 +705,10 @@ impl Execute for Rasterize<'_, '_> {
         let runner = chunk.runner();
         let to = (chunk.files(), runner.pool());
         let check = || runner.check();
-        let (files, _) = self.write(&file, &store, (path, aux), to, &check)?;
+        let (mut files, _) = self.write(&file, &store, (path, aux), to, &check)?;
+        if vrt.is_some() {
+            files.close()?;
+        }
         Ok(Made {
             files: Some(files),
             ..Made::default()
@@ -539,6 +716,10 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn commit(&self, chunk: &StageChunk<'_>, made: &mut Made) -> Result<(), Error> {
+        if matches!(self.to, To::Chunks { vrt: Some(_), .. }) {
+            // The files of a VRT get their names with it.
+            return Ok(());
+        }
         if let Some(files) = made.files.take() {
             let (name, warnings) = self.commit_files(files)?;
             made.name = Some(name);
@@ -560,20 +741,29 @@ impl Execute for Rasterize<'_, '_> {
         &self,
         _: &StageRun<'_>,
         sum: &mut Sum,
-        _: &plan::Chunk,
+        chunk: &plan::Chunk,
         made: Option<Made>,
     ) -> Result<(), Error> {
         sum.chunks += 1;
         match made {
-            Some(made) => sum.names.extend(made.name),
+            Some(made) => {
+                sum.names.extend(made.name);
+                sum.listed
+                    .extend(made.files.map(|files| (chunk.place(), files)));
+            }
             None => sum.failed += 1,
         }
         Ok(())
     }
 
     fn finish(&self, run: &StageRun<'_>, sum: &mut Sum) -> Result<(), Error> {
-        let To::Run(merged) = &self.to else {
-            return Ok(());
+        let merged = match &self.to {
+            To::Run(merged) => merged,
+            To::Chunks { cells, vrt, .. } => {
+                return vrt
+                    .as_ref()
+                    .map_or(Ok(()), |vrt| self.write_vrt(vrt, cells, run, sum));
+            }
         };
         if sum.chunks == 0 {
             // `stop_if` stopped them all (EN-47, OQ-315).
@@ -597,6 +787,11 @@ impl Execute for Rasterize<'_, '_> {
     }
 
     fn result(&self, run: &StageRun<'_>, mut sum: Sum) -> Result<Option<StageResult>, Error> {
+        // The VRT last: a new one never names a file that is not there.
+        for (_, files) in sum.listed.drain(..) {
+            let (_, warnings) = self.commit_files(files)?;
+            warnings.iter().for_each(|warning| run.warn(warning));
+        }
         if let Some(files) = sum.files.take() {
             let (name, warnings) = self.commit_files(files)?;
             sum.names.push(name);

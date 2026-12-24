@@ -290,8 +290,14 @@ impl<'p, 'c> Engine<'p, 'c> {
                 None => Ok(()),
             };
             let finished = caught(|| joined.finish(check)).flatten();
-            let mut files = (0..self.stages.len()).filter_map(|k| plan.outputs().of_run(k));
-            let is_forgotten = files.any(|file| settings.files.is_unnamed(file));
+            // The file of a VRT whose chunk failed went with the chunk.
+            let failed: HashSet<usize> = (outcome.outcome.failed.iter())
+                .map(|(place, _)| *place)
+                .collect();
+            let mut files = (0..self.stages.len())
+                .flat_map(|k| plan.outputs().at_the_end(k))
+                .filter(|(place, _)| place.is_none_or(|place| !failed.contains(&place)));
+            let is_forgotten = files.any(|(_, file)| settings.files.is_unnamed(file));
             let finished = finished.and_then(|results| match is_forgotten {
                 true => Err(Error::Misused(
                     "a stage neither commits nor discards its file of the run",

@@ -21,7 +21,7 @@ use serde_json::Value;
 const NOT_YET: &str = "does not run this stage yet";
 /// The cases that run when this was written: that none of them is lost.
 const LEAST: usize = 86;
-const LEAST_LARGE: usize = 73;
+const LEAST_LARGE: usize = 75;
 
 /// The cases of which lasr-rs refuses what lasR runs, by deviations that say so.
 const REFUSED: [&str; 7] = [

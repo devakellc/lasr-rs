@@ -11,7 +11,7 @@ use serde_json::Value;
 #[path = "../../lasr-io/tests/geotiff/reader.rs"]
 mod tiff;
 
-use tiff::Tiff;
+use tiff::{Tiff, Vrt};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
@@ -71,7 +71,8 @@ fn document(id: &str, dir: &Scratch, out: &Scratch, change: impl Fn(String) -> S
 
 /// Compares the cells of a file with those of lasR, but for those that a deviation
 /// names: the tests of `lasr-engine` say what these are.
-fn compare(id: &str, manifest: &Value, name: &str, bytes: &[u8]) {
+fn compare(id: &str, manifest: &Value, name: &str, files: &BTreeMap<String, Vec<u8>>) {
+    let bytes = &files[name];
     let golden = repository().join("tests/golden").join(id);
     let header = json(&golden.join(format!("{name}.json")));
     let cells = std::fs::read(golden.join(header["cells"].as_str().unwrap())).unwrap();
@@ -79,26 +80,47 @@ fn compare(id: &str, manifest: &Value, name: &str, bytes: &[u8]) {
         .chunks(4)
         .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
         .collect();
-    let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
-    let tiff = Tiff::open(bytes.len() as u64, &read);
+    let (ncols, nrows, bands) = if name.ends_with(".vrt") {
+        let vrt = Vrt::parse(std::str::from_utf8(bytes).unwrap());
+        // One for each chunk, in order, all of them written.
+        let listed = vrt.bands[0].files.iter();
+        let listed: Vec<_> = listed.map(|(n, _)| n.strip_prefix("./").unwrap()).collect();
+        assert!(
+            files.keys().filter(|n| *n != name).eq(&listed),
+            "{listed:?}"
+        );
+        let read = |name: &str| files[&name[2..]].clone();
+        let bands = 0..vrt.bands.len();
+        let bands: Vec<_> = bands.map(|band| vrt.band(band, &read)).collect();
+        if id == "rasterize_vrt_empty" {
+            // lasR lists the first file four times (V34).
+            assert_eq!([vrt.ncols, vrt.nrows], [21, 107]);
+            assert!(bands[0].iter().any(|&v| v != -9999.0));
+            return;
+        }
+        (vrt.ncols, vrt.nrows, bands)
+    } else {
+        let read = |at: u64, n: usize| bytes[at as usize..][..n].to_vec();
+        let tiff = Tiff::open(bytes.len() as u64, &read);
+        let bands = 0..tiff.nbands;
+        let bands = bands.map(|band| tiff.band(band)).collect();
+        (tiff.ncols, tiff.nrows, bands)
+    };
     let of = |key: &str| header[key].as_u64().unwrap() as usize;
-    assert_eq!(
-        [tiff.ncols, tiff.nrows],
-        [of("width"), of("height")],
-        "{id}"
-    );
+    assert_eq!([ncols, nrows], [of("width"), of("height")], "{id}");
+    assert_eq!(header["bands"].as_array().unwrap().len(), bands.len());
     let named = manifest["cases"][id]["deviations"].as_array().unwrap();
-    for (band, golden) in cells.chunks(tiff.ncols * tiff.nrows).enumerate() {
+    for (band, golden) in cells.chunks(ncols * nrows).enumerate() {
         let of = header["bands"][band]["name"].as_str().unwrap();
         let field = format!("{name}#band:{of}");
         let skipped = named.iter().filter_map(|d| d["cells"][&field].as_array());
         let skipped: Vec<_> = skipped.flatten().collect();
-        for (i, (&ours, &lasr)) in tiff.band(band).iter().zip(golden).enumerate() {
+        for (i, (&ours, &lasr)) in bands[band].iter().zip(golden).enumerate() {
             let near = (ours - lasr).abs() <= 1e-5 * lasr.abs();
             if near {
                 continue;
             }
-            let at = serde_json::json!([i / tiff.ncols, i % tiff.ncols]);
+            let at = serde_json::json!([i / ncols, i % ncols]);
             assert!(
                 skipped.contains(&&at),
                 "{id} {field} {at}: {ours}, lasR {lasr}"
@@ -128,8 +150,8 @@ fn is_as_lasr(id: &str, manifest: &Value) {
         if let Some(first) = &first {
             assert!(&files == first, "{id} {way:?}");
         } else {
-            for (name, bytes) in &files {
-                compare(id, manifest, name, bytes);
+            for name in files.keys() {
+                compare(id, manifest, name, &files);
             }
             assert!(!files.is_empty(), "{id}");
             first = Some(files);
@@ -143,8 +165,7 @@ fn cases(large: bool) -> Vec<String> {
     let cases = cases.filter(|case| {
         let text = std::fs::read_to_string(repository().join(case["file"].as_str().unwrap()));
         let text = text.unwrap();
-        // The VRT is for P2b-3.
-        text.contains("@DATA@") == large && !text.contains(".vrt")
+        text.contains("@DATA@") == large
     });
     let ids = cases.map(|case| case["id"].as_str().unwrap().to_owned());
     ids.filter(|id| id.starts_with("rasterize_")).collect()
@@ -226,6 +247,45 @@ fn a_full_disk_ends_the_run_and_leaves_no_file() {
             assert!(error.contains(what), "{id} {memory}: {error}");
             let left = BTreeMap::from([(name.to_owned(), b"before".to_vec())]);
             assert_eq!(out.files(), left, "{id} {memory} {goes_on:?}");
+        }
+    }
+}
+
+/// The files of a VRT wait for their names until the run ends: more of them than a
+/// process may have open, and all of them go when the disk is full at the last.
+#[cfg(unix)]
+#[test]
+fn a_vrt_has_more_files_than_a_process_may_have_open() {
+    for full in [false, true] {
+        let (dir, out) = (Scratch::new(), Scratch::new());
+        let file = document("rasterize_cell_lines_per_chunk", &dir, &out, |text| {
+            let mut document: Value = serde_json::from_str(&text).unwrap();
+            let stages = document["pipeline"].as_array_mut().unwrap();
+            stages[0]["chunk"] = 5.into();
+            let raster = stages.last_mut().unwrap();
+            raster["output"] = out.0.join("a.vrt").to_str().unwrap().into();
+            document["processing"]["chunk"] = 5.into();
+            document.to_string()
+        });
+        std::fs::write(out.0.join("a.vrt"), "before").unwrap();
+        // The VRT is the one file beyond it, whether a block is of 512 or 1024 bytes.
+        let limits = if full { "ulimit -f 32;" } else { "" };
+        let script = format!(r#"trap '' XFSZ; ulimit -n 64; {limits} exec "$0" "$@""#);
+        let mut command = Command::new("sh");
+        command.args(["-c", &script, env!("CARGO_BIN_EXE_lasr"), "run"]);
+        let output = command.arg(file).args(["--threads", "2"]).output().unwrap();
+        let error = String::from_utf8(output.stderr).unwrap();
+        let files = out.files();
+        if full {
+            assert_eq!(output.status.code(), Some(1), "{error}");
+            assert!(error.contains("a.vrt"), "{error}");
+            let left = BTreeMap::from([("a.vrt".to_owned(), b"before".to_vec())]);
+            assert_eq!(files, left);
+        } else {
+            assert_eq!(output.status.code(), Some(0), "{error}");
+            assert!(files.len() > 100, "{}", files.len());
+            assert!(files["a.vrt"].len() > 32768);
+            assert!(files.iter().all(|(n, f)| n == "a.vrt" || f.len() < 16384));
         }
     }
 }
