@@ -1138,12 +1138,10 @@ impl<'c> ReadPlan<'c> {
         let stages = self.pipeline.stages().iter();
         let mut before = stages.take(self.stopped_at(chunk).unwrap_or(usize::MAX));
         let mut sources = of_chunk.schema.sources()[of_chunk.before..].iter();
-        // Tops of points are known by them (ST-30), those of cells by the cells.
         before.any(|stage| {
             let operation = stage.operation();
             matches!(operation, Operation::Rasterize { .. })
-                || (operation.links().makes == Some(ProductKind::Trees)
-                    && stage.connect().is_none())
+                || operation.links().makes == Some(ProductKind::Trees)
         }) && sources.any(|source| source.coordinates()[..2] != [Conversion::Same; 2])
     }
 
